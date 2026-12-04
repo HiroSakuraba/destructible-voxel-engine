@@ -100,6 +100,7 @@ message(STATUS "DVE geometry profile: ${DVE_GEOMETRY_MODE_NORMALIZED}")
 
 add_library(dve_core
     src/render/lighting_options.cpp
+    src/render/regional_light_importance.cpp
     src/material_surface_detail.cpp
     src/compressed_texture.cpp
     src/texture_native_cook.cpp
@@ -3943,6 +3944,9 @@ if(DVE_BUILD_TESTS AND DVE_BUILD_RHI)
     add_executable(dve_ux1_lighting_options_tests tests/test_ux1_lighting_options.cpp)
     target_link_libraries(dve_ux1_lighting_options_tests PRIVATE dve::core)
     add_test(NAME dve_ux1_lighting_options_tests COMMAND dve_ux1_lighting_options_tests)
+    add_executable(dve_li1_regional_importance_tests tests/test_li1_regional_importance.cpp)
+    target_link_libraries(dve_li1_regional_importance_tests PRIVATE dve::core)
+    add_test(NAME dve_li1_regional_importance_tests COMMAND dve_li1_regional_importance_tests)
     add_executable(dve_specular_shading_tests tests/test_specular_shading.cpp)
     target_link_libraries(dve_specular_shading_tests PRIVATE dve::render_bridge)
     add_test(NAME dve_specular_shading_tests COMMAND dve_specular_shading_tests)

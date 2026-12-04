@@ -43,10 +43,10 @@ RegionDirtyOfferResult RegionDirtyDispatcher::offer(std::uint32_t world, std::ui
     if (static_cast<std::size_t>(std::popcount(static_cast<unsigned>(channels))) > queue_.task_capacity())
         return RegionDirtyOfferResult::Invalid;
     if (edits.size() > config_.maximumBufferedEdits - bufferedEdits_) return RegionDirtyOfferResult::Backpressure;
-    // Allocation and copy finish before mutating observable queue state.
-    Buffered buffer{world, lod, id, channels, {edits.begin(),edits.end()}, 0};
-    if (buffer.edits.empty()) return RegionDirtyOfferResult::Accepted;
-    ingress_.push_back(std::move(buffer));
+    if (edits.empty()) return RegionDirtyOfferResult::Accepted;
+    auto& entry = ingress_.emplace_back();
+    try { entry.edits.assign(edits.begin(), edits.end()); } catch (...) { ingress_.pop_back(); throw; }
+    entry.world = world; entry.lod = lod; entry.id = id; entry.channels = channels; entry.ageTicks = 0;
     bufferedEdits_ += edits.size();
     totalOffered_ += edits.size();
     return RegionDirtyOfferResult::Accepted;

@@ -99,6 +99,7 @@ endif()
 message(STATUS "DVE geometry profile: ${DVE_GEOMETRY_MODE_NORMALIZED}")
 
 add_library(dve_core
+    src/render/wavelet_env_sampler.cpp
     src/material_surface_detail.cpp
     src/compressed_texture.cpp
     src/texture_native_cook.cpp
@@ -3936,6 +3937,9 @@ if(DVE_BUILD_TESTS AND DVE_BUILD_RHI)
     add_executable(dve_material_transport_tests tests/test_material_transport.cpp)
     target_link_libraries(dve_material_transport_tests PRIVATE dve::render_bridge)
     add_test(NAME dve_material_transport_tests COMMAND dve_material_transport_tests)
+    add_executable(dve_wf1_wavelet_env_tests tests/test_wf1_wavelet_env.cpp)
+    target_link_libraries(dve_wf1_wavelet_env_tests PRIVATE dve::core)
+    add_test(NAME dve_wf1_wavelet_env_tests COMMAND dve_wf1_wavelet_env_tests)
     add_executable(dve_scene_lighting_tests tests/test_scene_lighting.cpp)
     target_link_libraries(dve_scene_lighting_tests PRIVATE dve::render_bridge)
     add_test(NAME dve_scene_lighting_tests COMMAND dve_scene_lighting_tests)

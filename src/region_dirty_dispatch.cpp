@@ -43,10 +43,23 @@ RegionDirtyOfferResult RegionDirtyDispatcher::offer(std::uint32_t world, std::ui
     if (static_cast<std::size_t>(std::popcount(static_cast<unsigned>(channels))) > queue_.task_capacity())
         return RegionDirtyOfferResult::Invalid;
     if (edits.size() > config_.maximumBufferedEdits - bufferedEdits_) return RegionDirtyOfferResult::Backpressure;
-    // Allocation and copy finish before mutating observable queue state.
-    Buffered buffer{world, lod, id, channels, {edits.begin(),edits.end()}, 0};
-    if (buffer.edits.empty()) return RegionDirtyOfferResult::Accepted;
-    ingress_.push_back(std::move(buffer));
+    if (edits.empty()) return RegionDirtyOfferResult::Accepted;
+    // Build the entry in place: constructing a temporary Buffered and moving it into the deque
+    // trips GCC 15's -Wfree-nonheap-object on the moved-from temporary at -O3 (a false
+    // positive). The deque grows first; if the copy throws, the empty entry is removed again,
+    // so a failed offer leaves the observable queue state unchanged.
+    auto& entry = ingress_.emplace_back();
+    try {
+        entry.edits.assign(edits.begin(), edits.end());
+    } catch (...) {
+        ingress_.pop_back();
+        throw;
+    }
+    entry.worldId = world;
+    entry.lod = lod;
+    entry.objectId = id;
+    entry.channels = channels;
+    entry.cursor = 0;
     bufferedEdits_ += edits.size();
     totalOffered_ += edits.size();
     return RegionDirtyOfferResult::Accepted;

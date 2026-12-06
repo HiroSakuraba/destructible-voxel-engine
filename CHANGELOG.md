@@ -1,3 +1,19 @@
+# Unreleased — Windows CI: MSVC 14.52 and vcpkg zlib
+
+- The hosted Windows runner moved from MSVC Build Tools 14.51 to 14.52. With Jolt's `/fp:fast`,
+  14.52 drops the `-0.0f` sign masks Jolt 5.5/5.6 use in `Quat::operator*`,
+  `Quat::sMultiplyImaginary` and `Vec3`/`Vec4::FlipSign`, which broke the simulation
+  (`dve_jolt_solver_smoke`, `dve_jolt_extended_tests`, `dve_game_scene_loader_tests`).
+  `cmake/DveJoltMsvcSignFix.cmake` backports Jolt 5.7.0's fix (masks built from `0x80000000`)
+  into the fetched Jolt 5.6.0 source on every platform. GCC emits identical code and constants
+  for the patched sources, so Linux/macOS results, replay hashes and golden images are unchanged.
+  A `DVE_JOLT_SOURCE_DIR` checkout that still has the old masks is rejected on MSVC 14.52+ with a
+  clear message instead of building a broken simulation.
+- Local Windows builds with Visual Studio 18.12+ (MSVC 14.52) are affected the same way;
+  reconfigure once so the fetched Jolt source is patched.
+- Third-party notices: current vcpkg zlib ports ship `libz.dll`/`libz.lib`; the zlib manifest
+  entry now matches those names as well (`dve_third_party_notices_check_Editor`/`_Tools`).
+
 # Unreleased — Layered Surface (material Batch 6)
 
 - Material-panel stack editing for a base plus four overlays, reusable leaf sources,

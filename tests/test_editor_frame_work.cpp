@@ -20,6 +20,19 @@ namespace {
 using namespace dve;
 using namespace dve::editor;
 
+// Sanitizer builds (-O1 ASan/UBSan) get 3x headroom over the Release bound.
+#if defined(__SANITIZE_ADDRESS__)
+constexpr double kUpdateBudgetMicroseconds = 1200.0;
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(undefined_behavior_sanitizer)
+constexpr double kUpdateBudgetMicroseconds = 1200.0;
+#else
+constexpr double kUpdateBudgetMicroseconds = 400.0;
+#endif
+#else
+constexpr double kUpdateBudgetMicroseconds = 400.0;
+#endif
+
 void require(bool condition, const std::string& message) {
     if (!condition) throw std::runtime_error(message);
 }
@@ -92,8 +105,11 @@ void test_update_cost_with_many_objects() {
     }
     std::sort(samples.begin(), samples.end());
     std::printf("update() with 10,004 objects: median %.1f us\n", samples[samples.size() / 2]);
-    // Was ~1,450 us (Release); generous bound so slow or instrumented builds still pass.
-    require(samples[samples.size() / 2] < 400.0, "update() still scales with the object count");
+    // Was ~1,450 us (Release); generous bound so slow builds still pass. The -O1 ASan/UBSan
+    // preset lands right around 400 us on hosted runners (medians of 403-412 us failed the
+    // nightly job), so instrumented builds get 3x headroom; the old per-object refresh costs
+    // several milliseconds there and still fails.
+    require(samples[samples.size() / 2] < kUpdateBudgetMicroseconds, "update() still scales with the object count");
 }
 
 void test_animating_signal() {

@@ -298,7 +298,7 @@ jobs:
       - name: Name the runner image
         id: image
         # ImageOS/ImageVersion are runner shell variables, not part of the `env` expression
-        # context: written as ${{ env.ImageOS }} the key was the constant "dve-vcpkg-archives--",
+        # context: read as env.ImageOS the key was the constant "dve-vcpkg-archives--",
         # so it never changed with the image and the save step below never ran again.
         run: |
           echo "os=${ImageOS:-unknown}" >> "$GITHUB_OUTPUT"

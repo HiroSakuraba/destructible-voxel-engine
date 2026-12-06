@@ -262,6 +262,7 @@ bool destroy_live_environment_renderer(rhi::IDevice& device,
     if (r.cascadeConstants) destroy(device.destroy_buffer(r.cascadeConstants, &local));
     if (r.skyboxVertices) destroy(device.destroy_buffer(r.skyboxVertices, &local));
     if (r.skyboxIndices) destroy(device.destroy_buffer(r.skyboxIndices, &local));
+    if (r.timestampPool) destroy(device.destroy_timestamp_query_pool(r.timestampPool, &local));
     r = {};
     return ok;
 }
@@ -756,8 +757,23 @@ bool record_live_environment_frame(rhi::IDevice& device,
         return true;
     };
 
+    auto timestamp_delta_ms = [&](std::uint64_t beginTick, std::uint64_t endTick) -> double {
+        const auto caps = device.capabilities();
+        const std::uint64_t mask = caps.timestampValidBits >= 64U
+            ? ~std::uint64_t{0U}
+            : ((std::uint64_t{1U} << caps.timestampValidBits) - 1U);
+        const std::uint64_t delta = (endTick - beginTick) & mask;
+        return static_cast<double>(delta) * caps.timestampPeriodNanoseconds * 1.0e-6;
+    };
+    const bool wantTimestamps = frame.measureGpuTimestamps && device.capabilities().timestampQueries;
+    if (wantTimestamps && !renderer.timestampPool) {
+        renderer.timestampPool = device.create_timestamp_query_pool(2U, "Live environment GPU timestamps", error);
+        if (!renderer.timestampPool) return fail();
+    }
+
     if (frame.depthPrepassOnly) {
         if (!begin_label("Live depth prepass")) return fail();
+        if (wantTimestamps && !device.write_timestamp(commands, renderer.timestampPool, 0U, error)) return fail();
         rhi::RenderPassDesc prepass;
         prepass.debugName = "Live depth prepass";
         prepass.depth = rhi::RenderPassDepthAttachment{frame.depthTarget, true, 1.0F};
@@ -777,14 +793,23 @@ bool record_live_environment_frame(rhi::IDevice& device,
                                        item.draw->instanceCount;
         }
         if (!device.end_render_pass(commands, error) || !end_label()) return fail();
+        if (wantTimestamps && !device.write_timestamp(commands, renderer.timestampPool, 1U, error)) return fail();
         const auto prepassSubmitted = device.submit(commands, error);
         if (!prepassSubmitted) return fail();
+        if (wantTimestamps) {
+            std::array<std::uint64_t, 2> ticks{};
+            if (!device.fence_complete(prepassSubmitted) ||
+                !device.resolve_timestamps(renderer.timestampPool, 0U, ticks, error)) return fail();
+            stats.gpuTimestampsValid = true;
+            stats.gpuDepthPrepassMilliseconds = timestamp_delta_ms(ticks[0], ticks[1]);
+        }
         renderer.retiredGroups.push_back({prepassSubmitted, std::move(transientGroups)});
         if (!dashrShadowGroups.empty())
             frame.dashrRenderer->retiredBindGroups.push_back({prepassSubmitted, std::move(dashrShadowGroups)});
         if (fence) *fence = prepassSubmitted;
         return true;
     }
+    if (wantTimestamps && !device.write_timestamp(commands, renderer.timestampPool, 0U, error)) return fail();
 
     if (frame.drawShadowCasters) {
         if (!begin_label("Live shadow cascades")) return fail();
@@ -992,8 +1017,16 @@ bool record_live_environment_frame(rhi::IDevice& device,
     if (!device.end_render_pass(commands, error)) return fail();
     if (!atlas_state(rhi::ResourceState::ShaderRead, rhi::ResourceState::DepthWrite)) return fail();
     if (!end_label()) return fail();
+    if (wantTimestamps && !device.write_timestamp(commands, renderer.timestampPool, 1U, error)) return fail();
     const auto submitted = device.submit(commands, error);
     if (!submitted) return fail();
+    if (wantTimestamps) {
+        std::array<std::uint64_t, 2> ticks{};
+        if (!device.fence_complete(submitted) ||
+            !device.resolve_timestamps(renderer.timestampPool, 0U, ticks, error)) return fail();
+        stats.gpuTimestampsValid = true;
+        stats.gpuMainPassMilliseconds = timestamp_delta_ms(ticks[0], ticks[1]);
+    }
     renderer.retiredGroups.push_back({submitted,std::move(transientGroups)});
     if (!dashrShadowGroups.empty()) {
         frame.dashrRenderer->retiredBindGroups.push_back(

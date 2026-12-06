@@ -54,6 +54,22 @@ int main() {
         cache.invalidate();
         REQUIRE(cache.assign(candidates,keys,slots,&error));
         REQUIRE(!cache.reused_last_call());
+        // Full 1920x1080 at 8x8 tiles produces 240*135*4 = 129,600 candidates.
+        std::vector<SplitRcProbeCandidate> full1080p(240U * 135U * 4U);
+        for(std::size_t t=0;t<240U*135U;++t) {
+            const float x = static_cast<float>(t % 240U) * 0.05F - 6.0F;
+            const float z = static_cast<float>(t / 240U) * 0.05F - 3.0F;
+            for(int level=0;level<4;++level) {
+                full1080p[t*4U + static_cast<std::size_t>(level)] = {
+                    {x, 0.25F, z, 0.25F}, {level, 2, 0, 0}};
+            }
+        }
+        REQUIRE(cache.assign(full1080p,keys,slots,&error));
+        REQUIRE(slots.size()==full1080p.size() && keys.size()==262144U);
+        REQUIRE(cache.assign(full1080p,keys,slots,&error));
+        REQUIRE(cache.reused_last_call());
+        std::vector<SplitRcProbeCandidate> tooMany(kMaxSplitRcProbeCandidates + 1U, candidates[0]);
+        REQUIRE(!cache.assign(tooMany,keys,slots,&error));
         std::cout<<"CPU world-space probe layout and invalidation PASS\n";
         return 0;
     } catch(const std::exception& e) {

@@ -63,6 +63,28 @@ struct PlayerRenderView {
     std::span<const MaterialDecal> decals{};
 };
 
+struct GpuPassTimings {
+    bool valid{};
+    double depthPrepassMs{};
+    double aoMs{};
+    double giRaysMs{};
+    double giTemporalMs{};
+    double giUpsampleMs{};
+    double rcCascadesMs{};
+    double rcGatherMs{};
+    double splitRcSurfaceMs{};
+    double splitRcPrepareMs{};
+    double splitRcTraceMs{};
+    double splitRcAccumulateMs{};
+    double splitRcMergeMs{};
+    double splitRcGatherMs{};
+    double splitRcUpsampleMs{};
+    double splitRcTotalGpuMs{};
+    double mainSceneMs{};
+    double tonemapMs{};
+    double totalGpuMs{};
+};
+
 struct PlayerRenderStats {
     double renderMilliseconds{};   // scene trace/raster
     double resolveMilliseconds{};  // HDR -> RGBA8
@@ -76,6 +98,7 @@ struct PlayerRenderStats {
     render::CpuFogStats fog;
     std::uint64_t scaledPolygonAssets{};
     std::uint64_t scaledPolygonCopies{};
+    GpuPassTimings gpu;
 };
 
 // Receives finished frames (CPU backends). Implementations: SDL streaming texture, memory.

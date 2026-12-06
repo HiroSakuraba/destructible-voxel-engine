@@ -148,6 +148,7 @@ struct LiveEnvironmentRendererResources {
     // named RHI debug labels (the diagnostics.gpu_markers setting resolves
     // to this at creation time). Labels are balanced on every exit path.
     bool emitDebugLabels{};
+    rhi::TimestampQueryPoolHandle timestampPool{};
     [[nodiscard]] bool valid() const noexcept;
 };
 
@@ -205,6 +206,7 @@ struct LiveEnvironmentFrameDesc {
     std::span<const ProbeFloat4> localProbeWords{};
     std::uint64_t localProbeRevision{};
     std::array<rhi::TextureViewHandle,2> localReflectionCubes{};
+    bool measureGpuTimestamps{false};
 };
 
 struct LiveEnvironmentFrameStats {
@@ -241,6 +243,9 @@ struct LiveEnvironmentFrameStats {
     std::uint64_t cascadeConstantRanges{};
     std::uint32_t cascadesRendered{};
     std::uint64_t debugLabelsEmitted{};
+    bool gpuTimestampsValid{};
+    double gpuDepthPrepassMilliseconds{};
+    double gpuMainPassMilliseconds{};
 };
 
 [[nodiscard]] bool create_live_environment_renderer(

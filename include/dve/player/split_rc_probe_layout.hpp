@@ -13,6 +13,11 @@
 
 namespace dve::player {
 
+// Covers 100% visible 8x8 tiles across 4 cascade levels at 1080p (129,600) and
+// 1440p (230,400) while keeping per-frame Split RC storage buffers under
+// Vulkan's 128 MiB minimum maxStorageBufferRange guarantee.
+inline constexpr std::size_t kMaxSplitRcProbeCandidates = 262144U;
+
 struct SplitRcProbeCandidate {
     std::array<float,4> positionSpacing{};
     std::array<std::int32_t,4> levelSheet{};
@@ -33,8 +38,8 @@ public:
                 std::vector<std::uint32_t>& assignments,
                 std::string* error = nullptr) {
         reused_ = false;
-        if(samples.size() > 65536U) {
-            if(error)*error = "split RC exceeds 65536 probe candidates";
+        if(samples.size() > kMaxSplitRcProbeCandidates) {
+            if(error)*error = "split RC exceeds probe candidate limit";
             invalidate(); return false;
         }
         // Do not store or reuse malformed samples, even if their bit patterns compare equal.

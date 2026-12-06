@@ -791,6 +791,7 @@ int run(int argc, char** argv) {
     FrameTimes renderTimes;
     FrameTimes frameTimes;
     FrameTimes tickTimes;
+    std::vector<GpuPassTimings> gpuFrames;
     std::uint64_t framesRendered = 0;
     // Opt-in fly camera, independent of gameplay and the saved scene camera.
     bool cameraReady = false, forwardKey = false, backKey = false, leftKey = false, rightKey = false;
@@ -844,6 +845,7 @@ int run(int argc, char** argv) {
         if (!renderer->present(&error)) return false;
         const PlayerRenderStats stats = renderer->last_stats();
         renderTimes.add(stats.renderMilliseconds);
+        if (stats.gpu.valid) gpuFrames.push_back(stats.gpu);
         frameTimes.add(std::chrono::duration<double, std::milli>(Clock::now() - frameStart).count());
         ++framesRendered;
         return true;
@@ -1043,6 +1045,52 @@ int run(int argc, char** argv) {
               << "render_ms_max=" << format_ms(renderTimes.maximum) << '\n'
               << "frame_ms_avg=" << format_ms(frameTimes.average()) << '\n'
               << "tick_ms_avg=" << format_ms(tickTimes.average()) << '\n';
+    if (!gpuFrames.empty()) {
+        const std::size_t startIndex = gpuFrames.size() >= 2U ? 1U : 0U;
+        const auto format_gpu_ms = [](double ms) {
+            std::ostringstream s;
+            s << std::fixed << std::setprecision(3) << ms;
+            return s.str();
+        };
+        const auto percentile = [&](auto getter, double p) -> double {
+            std::vector<double> vals;
+            vals.reserve(gpuFrames.size() - startIndex);
+            for (std::size_t i = startIndex; i < gpuFrames.size(); ++i) vals.push_back(getter(gpuFrames[i]));
+            std::sort(vals.begin(), vals.end());
+            const std::size_t idx = static_cast<std::size_t>(std::clamp(p, 0.0, 1.0) * static_cast<double>(vals.size() - 1U));
+            return vals[idx];
+        };
+        const auto any_nonzero = [&](auto getter) -> bool {
+            for (std::size_t i = 0U; i < gpuFrames.size(); ++i)
+                if (getter(gpuFrames[i]) > 0.0) return true;
+            return false;
+        };
+        const auto print_pass = [&](const char* name, auto getter) {
+            if (!any_nonzero(getter)) return;
+            std::cout << "gpu_" << name << "_ms_median=" << format_gpu_ms(percentile(getter, 0.50))
+                      << " p95=" << format_gpu_ms(percentile(getter, 0.95))
+                      << " min=" << format_gpu_ms(percentile(getter, 0.0)) << '\n';
+        };
+        std::cout << "gpu_timestamp_warm_frames=" << (gpuFrames.size() - startIndex) << '\n';
+        print_pass("depth_prepass", [](const GpuPassTimings& g) { return g.depthPrepassMs; });
+        print_pass("ao", [](const GpuPassTimings& g) { return g.aoMs; });
+        print_pass("gi_rays", [](const GpuPassTimings& g) { return g.giRaysMs; });
+        print_pass("gi_temporal", [](const GpuPassTimings& g) { return g.giTemporalMs; });
+        print_pass("gi_upsample", [](const GpuPassTimings& g) { return g.giUpsampleMs; });
+        print_pass("rc_cascades", [](const GpuPassTimings& g) { return g.rcCascadesMs; });
+        print_pass("rc_gather", [](const GpuPassTimings& g) { return g.rcGatherMs; });
+        print_pass("split_rc_surface", [](const GpuPassTimings& g) { return g.splitRcSurfaceMs; });
+        print_pass("split_rc_prepare", [](const GpuPassTimings& g) { return g.splitRcPrepareMs; });
+        print_pass("split_rc_trace", [](const GpuPassTimings& g) { return g.splitRcTraceMs; });
+        print_pass("split_rc_accumulate", [](const GpuPassTimings& g) { return g.splitRcAccumulateMs; });
+        print_pass("split_rc_merge", [](const GpuPassTimings& g) { return g.splitRcMergeMs; });
+        print_pass("split_rc_gather", [](const GpuPassTimings& g) { return g.splitRcGatherMs; });
+        print_pass("split_rc_upsample", [](const GpuPassTimings& g) { return g.splitRcUpsampleMs; });
+        print_pass("split_rc_total", [](const GpuPassTimings& g) { return g.splitRcTotalGpuMs; });
+        print_pass("main_scene", [](const GpuPassTimings& g) { return g.mainSceneMs; });
+        print_pass("tonemap", [](const GpuPassTimings& g) { return g.tonemapMs; });
+        print_pass("total", [](const GpuPassTimings& g) { return g.totalGpuMs; });
+    }
     for (const GameRenderObject& object : app->world().render_objects()) {
         if (object.name == nullptr || object.name->empty()) continue;
         std::ostringstream position;

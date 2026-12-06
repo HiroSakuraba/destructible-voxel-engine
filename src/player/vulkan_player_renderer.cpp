@@ -277,6 +277,7 @@ public:
         if (lighting_.valid()) (void)render::destroy_environment_lighting(*device_, lighting_, &ignored);
         if (atlas_.valid()) (void)render::destroy_cascaded_shadow_atlas(*device_, atlas_, &ignored);
         if (swapchain_) (void)device_->destroy_swapchain(swapchain_, &ignored);
+        if (gpuTimestamps_) (void)device_->destroy_timestamp_query_pool(gpuTimestamps_, &ignored);
     }
 
     bool initialize(std::string* error) {
@@ -743,10 +744,17 @@ public:
         frame.drawMaterials = true;
         frame.drawShadowCasters = shadowsOn;
         frame.refreshStaticShadowCasters = true;
+        const bool gpuTs = gpu_timestamps_enabled();
+        frame.measureGpuTimestamps = gpuTs;
         render::LiveEnvironmentFrameStats liveStats;
         rhi::FenceHandle fence;
         if (!render::record_live_environment_frame(*device_, lighting_, plan, atlas_, live_, frame, liveStats,
                                                    &fence, error)) return stage_failed("live frame recording", error);
+        if (liveStats.gpuTimestampsValid) {
+            stats_.gpu.valid = true;
+            stats_.gpu.mainSceneMs = liveStats.gpuMainPassMilliseconds;
+            recompute_gpu_total();
+        }
         stats_.polygons.submittedInstances = draws_.size();
         stats_.polygons.submittedTriangles = liveStats.materialTriangles;
         stats_.renderMilliseconds = milliseconds_since(start);
@@ -766,7 +774,14 @@ public:
                               const RenderEnvironment& environment,std::string* error) {
         const auto experimentStart=Clock::now();
         auto splitStamp=experimentStart;const bool profile=std::getenv("DVE_SPLIT_RC_PROFILE")!=nullptr;
-        const auto mark=[&](const char* label){if(profile){std::fprintf(stderr,"[split RC profile] %s %.2f ms\n",label,milliseconds_since(splitStamp));splitStamp=Clock::now();}};
+        const bool wantGpuTs=(gpu_timestamps_enabled() || profile) && ensure_gpu_timestamps(error);
+        const auto mark=[&](const char* label, double gpuMs = -1.0){
+            if(profile){
+                if(gpuMs>=0.0)std::fprintf(stderr,"[split RC profile] %s %.2f ms (gpu %.3f ms)\n",label,milliseconds_since(splitStamp),gpuMs);
+                else std::fprintf(stderr,"[split RC profile] %s %.2f ms\n",label,milliseconds_since(splitStamp));
+                splitStamp=Clock::now();
+            }
+        };
         struct V {float x,y,z,w;};struct Query {std::uint32_t slot,dir;};
         struct Gather {std::array<std::uint32_t,4> probe;V normal;};
         struct PrepareSurface {V origin;std::array<std::uint32_t,4> slots;std::array<std::uint32_t,4> sampleInfo;};
@@ -856,23 +871,47 @@ public:
             if(!merges[level].pipeline||!scatters[level].pipeline)return fail();}
         auto g=stage(shader_blobs::split_rc_diffuse_gather_cs(),{R,R,R,R,R,W},{{0,kb,{},0,keys.size()*4U,{}},{1,ob,{},0,keys.size()*4U,{}},{2,a,{},0,static_cast<std::size_t>(bins)*sizeof(V),{}},{3,db,{},0,sizeof(directions),{}},{4,gq,{},0,gather.size()*sizeof(Gather),{}},{5,go,{},0,gather.size()*sizeof(V),{}}});
         if(!prepare.pipeline||!clear.pipeline||!split.pipeline||!accum.pipeline||!resolve.pipeline||!g.pipeline)return fail();
-        const auto run=[&](Stage st,std::uint32_t groups){const auto cmd=device_->begin_commands(rhi::QueueKind::Compute,"split RC experiment",error);if(!cmd||!device_->bind_compute_bind_group(cmd,0U,st.group,error)||!device_->dispatch(cmd,st.pipeline,groups,1U,1U,error))return false;const auto fence=device_->submit(cmd,error);return fence&&device_->fence_complete(fence);};
+        const auto run=[&](Stage st,std::uint32_t groups,double* outGpuMs=nullptr){
+            const auto cmd=device_->begin_commands(rhi::QueueKind::Compute,"split RC experiment",error);
+            if(!cmd)return false;
+            if(wantGpuTs && !device_->write_timestamp(cmd,gpuTimestamps_,0U,error))return false;
+            if(!device_->bind_compute_bind_group(cmd,0U,st.group,error)||!device_->dispatch(cmd,st.pipeline,groups,1U,1U,error))return false;
+            if(wantGpuTs && !device_->write_timestamp(cmd,gpuTimestamps_,1U,error))return false;
+            const auto fence=device_->submit(cmd,error);
+            if(!fence||!device_->fence_complete(fence))return false;
+            if(wantGpuTs){
+                double ms=0.0;
+                if(!resolve_timestamp_pair(0U,1U,ms,error))return false;
+                if(outGpuMs)*outGpuMs+=ms;
+            }
+            return true;
+        };
         mark("create stages");
-        if(!run(prepare,static_cast<std::uint32_t>((rayCount+63U)/64U)))return fail();
-        mark("prepare GPU rays");
-        if(!run(clear,(bins+63U)/64U))return fail();
-        mark("clear GPU buffers");
+        double gpuPrepareMs=0.0,gpuClearMs=0.0,gpuTraceMs=0.0,gpuSplitMs=0.0,gpuAccumMs=0.0,gpuResolveMs=0.0,gpuMergeMs=0.0,gpuGatherMs=0.0,gpuUpsampleMs=0.0;
+        if(!run(prepare,static_cast<std::uint32_t>((rayCount+63U)/64U),&gpuPrepareMs))return fail();
+        mark("prepare GPU rays", wantGpuTs ? gpuPrepareMs : -1.0);
+        if(!run(clear,(bins+63U)/64U,&gpuClearMs))return fail();
+        mark("clear GPU buffers", wantGpuTs ? gpuClearMs : -1.0);
         rhi::BindGroupDesc traceGd;traceGd.layout=splitTraceLayout_;traceGd.entries={{0,rb,{},0,rayCount*sizeof(SplitTraceInput),{}},{1,tb,{},0,rayCount*sizeof(SplitTraceOutput),{}}};auto traceGroup=device_->create_bind_group(traceGd,error);if(!traceGroup)return fail();
-        bool traceOk=false;{const auto cmd=device_->begin_commands(rhi::QueueKind::Graphics,"split RC player rays",error);if(cmd&&device_->transition_texture(cmd,depth_,ResourceState::DepthWrite,ResourceState::ShaderRead,error)&&device_->bind_compute_bind_group(cmd,0U,aoGroup_,error)&&device_->bind_compute_bind_group(cmd,1U,traceGroup,error)&&device_->dispatch(cmd,splitTracePipeline_,static_cast<std::uint32_t>((rayCount+63U)/64U),1U,1U,error)&&device_->transition_texture(cmd,depth_,ResourceState::ShaderRead,ResourceState::DepthWrite,error)){const auto fence=device_->submit(cmd,error);traceOk=fence&&device_->fence_complete(fence);}}
+        bool traceOk=false;{const auto cmd=device_->begin_commands(rhi::QueueKind::Graphics,"split RC player rays",error);
+            if(cmd&&device_->transition_texture(cmd,depth_,ResourceState::DepthWrite,ResourceState::ShaderRead,error)&&
+               (!wantGpuTs||device_->write_timestamp(cmd,gpuTimestamps_,0U,error))&&
+               device_->bind_compute_bind_group(cmd,0U,aoGroup_,error)&&device_->bind_compute_bind_group(cmd,1U,traceGroup,error)&&
+               device_->dispatch(cmd,splitTracePipeline_,static_cast<std::uint32_t>((rayCount+63U)/64U),1U,1U,error)&&
+               (!wantGpuTs||device_->write_timestamp(cmd,gpuTimestamps_,1U,error))&&
+               device_->transition_texture(cmd,depth_,ResourceState::ShaderRead,ResourceState::DepthWrite,error)){
+                const auto fence=device_->submit(cmd,error);
+                traceOk=fence&&device_->fence_complete(fence)&&(!wantGpuTs||resolve_timestamp_pair(0U,1U,gpuTraceMs,error));
+            }}
         {std::string ignored;(void)device_->destroy_bind_group(traceGroup,&ignored);}if(!traceOk)return fail();
-        mark("trace");
-        if(!run(split,static_cast<std::uint32_t>((rayCount+63U)/64U)))return fail();mark("interval split");
-        if(!run(accum,static_cast<std::uint32_t>((intervalCount+63U)/64U)))return fail();mark("accumulate");
-        if(!run(resolve,(bins+63U)/64U))return fail();mark("resolve");
+        mark("trace", wantGpuTs ? gpuTraceMs : -1.0);
+        if(!run(split,static_cast<std::uint32_t>((rayCount+63U)/64U),&gpuSplitMs))return fail();mark("interval split", wantGpuTs ? gpuSplitMs : -1.0);
+        if(!run(accum,static_cast<std::uint32_t>((intervalCount+63U)/64U),&gpuAccumMs))return fail();mark("accumulate", wantGpuTs ? gpuAccumMs : -1.0);
+        if(!run(resolve,(bins+63U)/64U,&gpuResolveMs))return fail();mark("resolve", wantGpuTs ? gpuResolveMs : -1.0);
         if(!device_->read_buffer(ad,0U,std::as_writable_bytes(std::span(diag)),error))return fail();if(diag[0]||diag[1]||diag[2]){set_error(error,"split RC experiment rejected or overflowed interval samples");return fail();}
-        for(unsigned iteration=0;iteration<4;++iteration){const unsigned level=3U-iteration;const auto count=levelQueries[level].size();if(count&&(!run(merges[level],static_cast<std::uint32_t>((count+63U)/64U))||!run(scatters[level],static_cast<std::uint32_t>((count+63U)/64U))))return fail();}
-        mark("merge");
-        if(!run(g,static_cast<std::uint32_t>((gather.size()+63U)/64U)))return fail();
+        for(unsigned iteration=0;iteration<4;++iteration){const unsigned level=3U-iteration;const auto count=levelQueries[level].size();if(count&&(!run(merges[level],static_cast<std::uint32_t>((count+63U)/64U),&gpuMergeMs)||!run(scatters[level],static_cast<std::uint32_t>((count+63U)/64U),&gpuMergeMs)))return fail();}
+        mark("merge", wantGpuTs ? gpuMergeMs : -1.0);
+        if(!run(g,static_cast<std::uint32_t>((gather.size()+63U)/64U),&gpuGatherMs))return fail();
         // Full-resolution receiver reconstruction needs the current depth and the
         // existing screen-space camera constants, not the coarse tile's normal.
         auto upsample=stage(shader_blobs::player_split_rc_upsample_cs(),
@@ -885,12 +924,27 @@ public:
         const auto cmd=device_->begin_commands(rhi::QueueKind::Graphics,"split RC upsample",error);
         if(!cmd||!device_->transition_texture(cmd,depth_,ResourceState::DepthWrite,ResourceState::ShaderRead,error)||
            !device_->transition_texture(cmd,giTexture_,ResourceState::ShaderRead,ResourceState::ShaderWrite,error)||
+           (wantGpuTs && !device_->write_timestamp(cmd,gpuTimestamps_,0U,error))||
            !device_->bind_compute_bind_group(cmd,0U,upsample.group,error)||
            !device_->dispatch(cmd,upsample.pipeline,(width_+7U)/8U,(height_+7U)/8U,1U,error)||
+           (wantGpuTs && !device_->write_timestamp(cmd,gpuTimestamps_,1U,error))||
            !device_->transition_texture(cmd,giTexture_,ResourceState::ShaderWrite,ResourceState::ShaderRead,error)||
            !device_->transition_texture(cmd,depth_,ResourceState::ShaderRead,ResourceState::DepthWrite,error))return fail();
         const auto upFence=device_->submit(cmd,error);if(!upFence||!device_->fence_complete(upFence))return fail();
-        mark("GPU gather and upsample");
+        if(wantGpuTs && !resolve_timestamp_pair(0U,1U,gpuUpsampleMs,error))return fail();
+        mark("GPU gather and upsample", wantGpuTs ? (gpuGatherMs + gpuUpsampleMs) : -1.0);
+        if(wantGpuTs){
+            stats_.gpu.valid=true;
+            stats_.gpu.splitRcPrepareMs=gpuPrepareMs+gpuClearMs;
+            stats_.gpu.splitRcTraceMs=gpuTraceMs;
+            stats_.gpu.splitRcAccumulateMs=gpuSplitMs+gpuAccumMs+gpuResolveMs;
+            stats_.gpu.splitRcMergeMs=gpuMergeMs;
+            stats_.gpu.splitRcGatherMs=gpuGatherMs;
+            stats_.gpu.splitRcUpsampleMs=gpuUpsampleMs;
+            stats_.gpu.splitRcTotalGpuMs=gpuPrepareMs+gpuClearMs+gpuTraceMs+gpuSplitMs+gpuAccumMs+gpuResolveMs+gpuMergeMs+gpuGatherMs+gpuUpsampleMs;
+            recompute_gpu_total();
+            if(profile)std::fprintf(stderr,"[split RC profile] isolated GPU upsample %.3f ms, total GPU stages %.3f ms\n",gpuUpsampleMs,stats_.gpu.splitRcTotalGpuMs);
+        }
         if(profile)std::fprintf(stderr,"[split RC] experimental GI: %zu rays, %u bins, %.2f ms\n",rayCount,bins,milliseconds_since(experimentStart));
         clean();return true;
     }
@@ -911,7 +965,7 @@ public:
                 {s.position[0]-origin.x,s.position[1]-origin.y,s.position[2]-origin.z,spacing},{level,sheet,0,0}});
         }
         if(candidates.empty())return true;
-        if(candidates.size()>65536U){set_error(error,"split RC diagnostic exceeds 65536 probe candidates");return false;}
+        if(candidates.size()>kMaxSplitRcProbeCandidates){set_error(error,"split RC diagnostic exceeds "+std::to_string(kMaxSplitRcProbeCandidates)+" probe candidates");return false;}
         // The GPU hash pass is retained only as an explicit diagnostic.
         // Normal execution builds the identical keys and assignments on the CPU:
         // no probe-dispatch fence and no three GPU->CPU buffer readbacks.
@@ -1198,9 +1252,15 @@ public:
         prepass.drawMaterials = false;
         prepass.drawShadowCasters = false;
         prepass.depthPrepassOnly = true;
+        const bool gpuTs = gpu_timestamps_enabled();
+        prepass.measureGpuTimestamps = gpuTs;
         render::LiveEnvironmentFrameStats prepassStats;
         if (!render::record_live_environment_frame(*device_, lighting_, plan, atlas_, live_, prepass, prepassStats,
                                                    nullptr, error)) return false;
+        if (prepassStats.gpuTimestampsValid) {
+            stats_.gpu.valid = true;
+            stats_.gpu.depthPrepassMs = prepassStats.gpuDepthPrepassMilliseconds;
+        }
         struct alignas(16) SsaoConstants {
             Matrix viewProjection;
             Matrix inverseViewProjection;
@@ -1297,13 +1357,32 @@ public:
         if (!device_->write_buffer(aoConstants_, 0U, std::as_bytes(std::span(&constants, 1U)), error)) return false;
         const rhi::CommandListHandle commands = device_->begin_commands(rhi::QueueKind::Graphics, "player ambient occlusion", error);
         if (!commands) return false;
+        const bool screenGpuTs = gpuTs && ensure_gpu_timestamps(error);
+        struct TimedSpan { std::uint32_t begin{}, end{}; double* target{}; };
+        std::vector<TimedSpan> timedSpans;
+        std::uint32_t nextTsSlot = 0U;
+        const auto begin_ts = [&](std::uint32_t& slot) -> bool {
+            if (!screenGpuTs) return true;
+            slot = nextTsSlot++;
+            return device_->write_timestamp(commands, gpuTimestamps_, slot, error);
+        };
+        const auto end_ts = [&](std::uint32_t beginSlot, double* target) -> bool {
+            if (!screenGpuTs) return true;
+            const std::uint32_t endSlot = nextTsSlot++;
+            if (!device_->write_timestamp(commands, gpuTimestamps_, endSlot, error)) return false;
+            timedSpans.push_back({beginSlot, endSlot, target});
+            return true;
+        };
         if (!device_->transition_texture(commands, depth_, ResourceState::DepthWrite, ResourceState::ShaderRead, error))
             return false;
         const auto fullscreen_pass = [&](rhi::TextureHandle target, rhi::GraphicsPipelineHandle pipeline,
                                          const char* name, float clear, rhi::BindGroupHandle group,
-                                         std::uint32_t targetWidth, std::uint32_t targetHeight) {
+                                         std::uint32_t targetWidth, std::uint32_t targetHeight,
+                                         double* gpuTarget = nullptr) {
             if (!device_->transition_texture(commands, target, ResourceState::ShaderRead, ResourceState::RenderTarget, error))
                 return false;
+            std::uint32_t bSlot = 0U;
+            if (gpuTarget && !begin_ts(bSlot)) return false;
             rhi::RenderPassDesc pass;
             pass.debugName = name;
             pass.colors.push_back({target, true, clear, clear, clear, clear});
@@ -1315,15 +1394,18 @@ public:
                 !device_->bind_index_buffer(commands, triangleIndices_, 0U, rhi::IndexFormat::Uint32, error) ||
                 !device_->draw_indexed(commands, 3U, 1U, 0U, 0, 0U, error) ||
                 !device_->end_render_pass(commands, error)) return false;
+            if (gpuTarget && !end_ts(bSlot, gpuTarget)) return false;
             return device_->transition_texture(commands, target, ResourceState::RenderTarget, ResourceState::ShaderRead, error);
         };
-        if (aoOn && !fullscreen_pass(aoTexture_, aoTraced ? tracedAoPipeline_ : aoPipeline_, "player ambient occlusion", 1.0F, aoGroup_, width_, height_))
+        if (aoOn && !fullscreen_pass(aoTexture_, aoTraced ? tracedAoPipeline_ : aoPipeline_, "player ambient occlusion", 1.0F, aoGroup_, width_, height_, &stats_.gpu.aoMs))
             return false;
         if (giCascades && !splitExperiment) {
             // Top level first: each level reads the one above it.
             const float maxDistance = std::max(environment.globalIlluminationMaxDistanceMeters, 0.1F);
             const float firstLength = std::max(maxDistance / 85.0F, 2.0F * grid_.cell_meters());
             const auto dirRes0 = static_cast<float>(kRcBaseDirections);
+            std::uint32_t rcBeginSlot = 0U;
+            if (!begin_ts(rcBeginSlot)) return false;
             for (std::size_t i = kRcLevels; i-- > 0U;) {
                 const std::uint32_t spacing = kRcBaseSpacing << i;
                 const std::uint32_t dirRes = kRcBaseDirections << i;
@@ -1345,6 +1427,7 @@ public:
                                      probesX * dirRes, probesY * dirRes))
                     return false;
             }
+            if (!end_ts(rcBeginSlot, &stats_.gpu.rcCascadesMs)) return false;
             SsaoConstants gather = constants;
             gather.rcLevel = {0.0F, dirRes0, static_cast<float>(kRcBaseSpacing), static_cast<float>(kRcLevels)};
             gather.rcProbes = {static_cast<float>((static_cast<std::uint32_t>(width_) + kRcBaseSpacing - 1U) / kRcBaseSpacing),
@@ -1352,16 +1435,16 @@ public:
                                0.0F, 0.0F};
             if (!device_->write_buffer(rcConstants_[kRcLevels], 0U, std::as_bytes(std::span(&gather, 1U)), error)) return false;
             if (!fullscreen_pass(giTexture_, rcGatherPipeline_, "player radiance cascade gather", 0.0F,
-                                 rcGroups_[kRcLevels], width_, height_)) return false;
+                                 rcGroups_[kRcLevels], width_, height_, &stats_.gpu.rcGatherMs)) return false;
         } else if (giTraced && !splitExperiment) {
             const std::size_t current = 1U - giHistoryIndex_;
             const std::size_t previous = giHistoryIndex_;
             if (giTemporalPipeline_ && giUpsamplePipeline_ && giRaw_) {
-                if (!fullscreen_pass(giRaw_, giPipeline_, "player GI rays", 0.0F, aoGroup_, halfWidth(), halfHeight()) ||
+                if (!fullscreen_pass(giRaw_, giPipeline_, "player GI rays", 0.0F, aoGroup_, halfWidth(), halfHeight(), &stats_.gpu.giRaysMs) ||
                     !fullscreen_pass(giHistory_[current], giTemporalPipeline_, "player GI temporal", 0.0F,
-                                     giTemporalGroups_[previous], halfWidth(), halfHeight()) ||
+                                     giTemporalGroups_[previous], halfWidth(), halfHeight(), &stats_.gpu.giTemporalMs) ||
                     !fullscreen_pass(giTexture_, giUpsamplePipeline_, "player GI upsample", 0.0F,
-                                     giUpsampleGroups_[current], width_, height_))
+                                     giUpsampleGroups_[current], width_, height_, &stats_.gpu.giUpsampleMs))
                     return false;
                 giHistoryIndex_ = current;
                 historyValid_ = true;
@@ -1373,13 +1456,24 @@ public:
         const bool captureSurfaces = (splitExperiment && !reuseSplitFrame) || forceDebug;
         if (captureSurfaces) {
             if (!ensure_split_surface_debug(error)) return false;
-            if (!device_->bind_compute_bind_group(commands, 0U, splitSurfaceGroup_, error) ||
-                !device_->dispatch(commands, splitSurfacePipeline_, (splitSurfaceCount_ + 63U) / 64U, 1U, 1U, error)) return false;
+            std::uint32_t surfBegin = 0U;
+            if (!begin_ts(surfBegin) ||
+                !device_->bind_compute_bind_group(commands, 0U, splitSurfaceGroup_, error) ||
+                !device_->dispatch(commands, splitSurfacePipeline_, (splitSurfaceCount_ + 63U) / 64U, 1U, 1U, error) ||
+                !end_ts(surfBegin, &stats_.gpu.splitRcSurfaceMs)) return false;
         }
         if (!device_->transition_texture(commands, depth_, ResourceState::ShaderRead, ResourceState::DepthWrite, error))
             return false;
         const auto fence = device_->submit(commands, error);
         if (!fence) return false;
+        if (!timedSpans.empty()) {
+            if (!device_->fence_complete(fence)) return false;
+            std::vector<std::uint64_t> ticks(nextTsSlot);
+            if (!device_->resolve_timestamps(gpuTimestamps_, 0U, ticks, error)) return false;
+            stats_.gpu.valid = true;
+            for (const auto& span : timedSpans)
+                *span.target = timestamp_delta_ms(ticks[span.begin], ticks[span.end]);
+        }
         if (captureSurfaces) {
             std::vector<SplitSurfaceSample> samples(splitSurfaceCount_);
             if (!device_->fence_complete(fence) || !device_->read_buffer(splitSurfaceBuffer_, 0U,
@@ -1447,6 +1541,43 @@ private:
     static bool stage_failed(const char* stage, std::string* error) {
         if (error && error->empty()) *error = std::string("Vulkan player renderer: ") + stage + " failed";
         return false;
+    }
+
+    static bool gpu_timestamps_enabled() {
+        const char* flag = std::getenv("DVE_GPU_TIMESTAMPS");
+        return flag && std::strcmp(flag, "1") == 0;
+    }
+
+    bool ensure_gpu_timestamps(std::string* error) {
+        if (!device_ || !device_->capabilities().timestampQueries) return false;
+        if (!gpuTimestamps_) {
+            gpuTimestamps_ = device_->create_timestamp_query_pool(32U, "player GPU pass timestamps", error);
+        }
+        return static_cast<bool>(gpuTimestamps_);
+    }
+
+    double timestamp_delta_ms(std::uint64_t beginTick, std::uint64_t endTick) const {
+        const auto caps = device_->capabilities();
+        const std::uint64_t mask = caps.timestampValidBits >= 64U
+            ? ~std::uint64_t{0U}
+            : ((std::uint64_t{1U} << caps.timestampValidBits) - 1U);
+        const std::uint64_t delta = (endTick - beginTick) & mask;
+        return static_cast<double>(delta) * caps.timestampPeriodNanoseconds * 1.0e-6;
+    }
+
+    bool resolve_timestamp_pair(std::uint32_t beginSlot, std::uint32_t endSlot, double& outMs, std::string* error) {
+        std::array<std::uint64_t, 2> ticks{};
+        if (!device_->resolve_timestamps(gpuTimestamps_, beginSlot, ticks, error)) return false;
+        (void)endSlot;
+        outMs = timestamp_delta_ms(ticks[0], ticks[1]);
+        return true;
+    }
+
+    void recompute_gpu_total() {
+        const auto& g = stats_.gpu;
+        stats_.gpu.totalGpuMs = g.depthPrepassMs + g.aoMs + g.giRaysMs + g.giTemporalMs + g.giUpsampleMs +
+                                g.rcCascadesMs + g.rcGatherMs + g.splitRcSurfaceMs + g.splitRcTotalGpuMs +
+                                g.mainSceneMs + g.tonemapMs;
     }
 
     bool update_local_probe_resources(const PlayerRenderView& view,
@@ -1793,11 +1924,13 @@ private:
         if (!device_->write_buffer(presentConstants_, 0U, std::as_bytes(std::span(&constants, 1U)), error)) return false;
         const rhi::CommandListHandle commands = device_->begin_commands(rhi::QueueKind::Graphics, "player present", error);
         if (!commands) return false;
+        const bool tonemapGpuTs = gpu_timestamps_enabled() && ensure_gpu_timestamps(error);
         if (!device_->transition_texture(commands, hdr_, ResourceState::RenderTarget, ResourceState::ShaderRead, error) ||
             !device_->transition_texture(commands, depth_, ResourceState::DepthWrite, ResourceState::ShaderRead, error))
             return false;
         if (targetState != ResourceState::RenderTarget &&
             !device_->transition_texture(commands, target, targetState, ResourceState::RenderTarget, error)) return false;
+        if (tonemapGpuTs && !device_->write_timestamp(commands, gpuTimestamps_, 0U, error)) return false;
         rhi::RenderPassDesc pass;
         pass.debugName = "player tonemap";
         pass.colors.push_back({target, true, 0.0F, 0.0F, 0.0F, 1.0F});
@@ -1809,6 +1942,7 @@ private:
             !device_->bind_index_buffer(commands, triangleIndices_, 0U, rhi::IndexFormat::Uint32, error) ||
             !device_->draw_indexed(commands, 3U, 1U, 0U, 0, 0U, error) ||
             !device_->end_render_pass(commands, error)) return false;
+        if (tonemapGpuTs && !device_->write_timestamp(commands, gpuTimestamps_, 1U, error)) return false;
         if (!device_->transition_texture(commands, hdr_, ResourceState::ShaderRead, ResourceState::RenderTarget, error) ||
             !device_->transition_texture(commands, depth_, ResourceState::ShaderRead, ResourceState::DepthWrite, error))
             return false;
@@ -1817,6 +1951,13 @@ private:
             !device_->transition_texture(commands, target, ResourceState::RenderTarget, after, error)) return false;
         const rhi::FenceHandle fence = device_->submit(commands, error);
         if (!fence) return false;
+        if (tonemapGpuTs) {
+            double tonemapMs = 0.0;
+            if (!device_->fence_complete(fence) || !resolve_timestamp_pair(0U, 1U, tonemapMs, error)) return false;
+            stats_.gpu.valid = true;
+            stats_.gpu.tonemapMs = tonemapMs;
+            recompute_gpu_total();
+        }
         lastFence_ = fence;
         if (!readBack) return true;
         if (!device_->read_texture(target, 0U, 0U, std::as_writable_bytes(std::span(frame_.pixels)),
@@ -1915,6 +2056,7 @@ private:
 
     VulkanPlayerRendererOptions options_;
     std::unique_ptr<rhi::VulkanDevice> device_;
+    rhi::TimestampQueryPoolHandle gpuTimestamps_{};
     rhi::SwapchainHandle swapchain_{};
     rhi::TextureFormat swapchainFormat_{rhi::TextureFormat::BGRA8Unorm};
     bool swapchainStale_{};

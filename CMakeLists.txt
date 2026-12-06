@@ -1725,6 +1725,8 @@ if(DVE_ENABLE_JOLT)
         set(JPH_USE_CPU_COMPUTE OFF CACHE BOOL "" FORCE)
         # MSVC: Jolt defaults to the static CRT (/MT); DVE and every other dependency use the DLL CRT (/MD).
         set(USE_STATIC_MSVC_RUNTIME_LIBRARY OFF CACHE BOOL "" FORCE)
+        include(cmake/DveJoltMsvcSignFix.cmake)
+        dve_check_jolt_msvc_sign_masks("${DVE_JOLT_SOURCE_DIR}")
         add_subdirectory("${DVE_JOLT_SOURCE_DIR}/Build" "${CMAKE_BINARY_DIR}/_deps/jolt-build" EXCLUDE_FROM_ALL)
         set(DVE_JOLT_TARGET Jolt)
     endif()
@@ -1758,6 +1760,9 @@ if(DVE_ENABLE_JOLT)
             GIT_SHALLOW TRUE
             SOURCE_SUBDIR Build)
         FetchContent_MakeAvailable(JoltPhysics)
+        # MSVC 14.52 + /fp:fast drops Jolt 5.6's -0.0f sign masks; backport Jolt 5.7.0's fix.
+        include(cmake/DveJoltMsvcSignFix.cmake)
+        dve_patch_jolt_msvc_sign_masks("${joltphysics_SOURCE_DIR}")
         set(DVE_JOLT_TARGET Jolt)
     endif()
 

@@ -72,7 +72,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/ktx-install
-          key: libktx-${{ env.KTX_COMMIT }}-${{ runner.os }}-shared-v1
+          # ImageOS: a libktx built on one runner image is not reused on another (ubuntu-latest
+          # moved from 24.04 to 26.04 with a different GCC and glibc).
+          key: libktx-${{ env.KTX_COMMIT }}-${{ env.ImageOS }}-shared-v2
       - name: Checkout pinned Khronos libktx release
         if: steps.ktx-cache.outputs.cache-hit != 'true'
         run: |
@@ -89,8 +91,16 @@ jobs:
       - name: Compile and install upstream libktx (not DVE mocks)
         if: steps.ktx-cache.outputs.cache-hit != 'true'
         run: |
+          # basisu's SSE kernel file stops with "#error Please check your compiler options" when
+          # the compiler predefines __AVX__; on the ubuntu-26.04 image (which installs Ubuntu's
+          # amd64v3 package variant) it fires with only -msse4.1 on the command line, while stock
+          # 26.04 GCC targets baseline x86-64. The next line logs the predefined ISA macros. The SSE kernels
+          # only speed up basisu *encoding*; this job uses libktx as an independent KTX2 reader,
+          # so they are turned off rather than fighting the image's ISA defaults.
+          echo | c++ -dM -E -x c++ - | grep -E '__(SSE4_1|AVX|AVX2|FMA)__' || true
           cmake -S "$RUNNER_TEMP/KTX-Software" -B "$RUNNER_TEMP/ktx-build" -G Ninja \
             -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON \
+            -DBASISU_SUPPORT_SSE=OFF \
             -DKTX_FEATURE_TOOLS=OFF -DKTX_FEATURE_TESTS=OFF \
             -DKTX_FEATURE_VK_UPLOAD=OFF -DKTX_FEATURE_GL_UPLOAD=OFF \
             -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/ktx-install"

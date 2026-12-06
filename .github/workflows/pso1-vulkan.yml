@@ -43,7 +43,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install software Vulkan implementation
-        run: sudo apt-get update && sudo apt-get install -y ninja-build mesa-vulkan-drivers libvulkan1
+        # Pinned to the ubuntu-26.04 release-pocket lavapipe. Mesa 26.2.4-1ubuntu1~26.04.1 (from
+        # -updates) answers the vkGetPipelineCacheData size query with 32 bytes, then writes only
+        # 20 and returns VK_SUCCESS, so the header (and its pipelineCacheUUID) is cut short.
+        # DVE correctly refuses to persist such a blob, which is exactly what this job asserts
+        # against, so the newer driver can never pass. 26.0.3 returns the full 32-byte header.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --allow-downgrades ninja-build libvulkan1 \
+            mesa-vulkan-drivers=26.0.3-1ubuntu1
+          dpkg -l mesa-vulkan-drivers | tail -1
       - name: Configure Vulkan targets
         run: |
           cmake -S . -B build-pso1-gpu -G Ninja -DCMAKE_BUILD_TYPE=Release \

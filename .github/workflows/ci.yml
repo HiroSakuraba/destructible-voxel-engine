@@ -295,14 +295,22 @@ jobs:
         uses: mozilla-actions/sccache-action@v0.0.11
         with:
           version: "v0.18.0"
+      - name: Name the runner image
+        id: image
+        # ImageOS/ImageVersion are runner shell variables, not part of the `env` expression
+        # context: read as env.ImageOS the key was the constant "dve-vcpkg-archives--",
+        # so it never changed with the image and the save step below never ran again.
+        run: |
+          echo "os=${ImageOS:-unknown}" >> "$GITHUB_OUTPUT"
+          echo "version=${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
       - name: Restore vcpkg binary archives (libpng, libjpeg-turbo)
         id: vcpkg-cache
         uses: actions/cache/restore@v4
         with:
           path: .cache/vcpkg-archives
-          key: dve-vcpkg-archives-${{ env.ImageOS }}-${{ env.ImageVersion }}
+          key: dve-vcpkg-archives-${{ steps.image.outputs.os }}-${{ steps.image.outputs.version }}
           restore-keys: |
-            dve-vcpkg-archives-${{ env.ImageOS }}-
+            dve-vcpkg-archives-${{ steps.image.outputs.os }}-
       - name: Install libpng/libjpeg-turbo with the runner's vcpkg (classic mode)
         run: |
           # --vcpkg-root: the developer environment points VCPKG_ROOT at Visual Studio's own vcpkg.

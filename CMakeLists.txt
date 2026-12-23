@@ -56,6 +56,7 @@ option(DVE_ENABLE_PBF_LIQUID "Build the bounded PBF/XPBD liquid prototype" ON)
 option(DVE_ENABLE_SIMULATION_ENERGY_COMPILER "Build the native relational simulation-energy compiler" ON)
 option(DVE_ENABLE_BSPLINE_CLOTH "Build the quadratic B-spline cloth proxy and FEM foundation" ON)
 option(DVE_ENABLE_GRID_FLUIDS "Build the native MAC-grid smoke, fire, and FLIP-transfer foundation" ON)
+option(DVE_ENABLE_RTP_PLUGIN "Build RealTimeParticle (2026) plugin & Slang Xe2 kernels for Intel Arc B570 XPU" ON)
 option(DVE_ENABLE_FLIP_LIQUIDS "Build the free-surface FLIP/APIC liquid foundation" ON)
 option(DVE_ENABLE_BOX2D "Build the optional Box2D 3.1+ sprite/2D rigid-body backend" OFF)
 option(DVE_FETCH_BOX2D "Fetch the pinned supported Box2D source when no installed/source target is supplied" OFF)
@@ -301,6 +302,12 @@ endif()
 if(DVE_ENABLE_GRID_FLUIDS)
     target_sources(dve_core PRIVATE src/grid_fluid.cpp)
     target_compile_definitions(dve_core PUBLIC DVE_ENABLE_GRID_FLUIDS=1)
+endif()
+if(DVE_ENABLE_RTP_PLUGIN)
+    target_sources(dve_core PRIVATE src/rtp_plugin.cpp)
+    target_compile_definitions(dve_core PUBLIC DVE_ENABLE_RTP_PLUGIN=1)
+    include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/DveSlangShaders.cmake")
+    dve_add_slang_shader_suite(dve_rtp_slang_shaders "${CMAKE_CURRENT_SOURCE_DIR}/shaders/rtp_shaders.slang")
 endif()
 if(DVE_ENABLE_FLIP_LIQUIDS)
     if(NOT DVE_ENABLE_GRID_FLUIDS)
@@ -1960,6 +1967,7 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
         src/player/frame_image.cpp
         src/player/player_input.cpp
         src/player/cpu_player_renderer.cpp
+        src/player/rtp_volume_pass.cpp
         src/player/player_app.cpp)
     add_library(dve::player_runtime ALIAS dve_player_runtime)
     target_include_directories(dve_player_runtime PUBLIC ${DVE_PUBLIC_INCLUDE_DIRS})
@@ -4353,4 +4361,27 @@ if(DVE_ENABLE_KTX2_EXPORT)
         target_link_libraries(dve_texture_ktx2_export_tests PRIVATE ${DVE_KTX_LIBRARY})
         add_test(NAME dve_texture_ktx2_export_tests COMMAND dve_texture_ktx2_export_tests)
     endif()
+endif()
+
+if(DVE_ENABLE_RTP_PLUGIN AND BUILD_TESTING)
+    add_executable(dve_rtp_plugin_tests tests/test_rtp_plugin.cpp)
+    target_link_libraries(dve_rtp_plugin_tests PRIVATE dve_core)
+    add_test(NAME dve_rtp_plugin_tests
+             COMMAND dve_rtp_plugin_tests
+             WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+
+    add_executable(dve_rtp_composite_tests
+        tests/test_rtp_composite.cpp
+        src/player/rtp_volume_pass.cpp
+        src/player/frame_image.cpp
+        src/rgba8_png.cpp
+    )
+    target_include_directories(dve_rtp_composite_tests PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/player
+    )
+    target_link_libraries(dve_rtp_composite_tests PRIVATE dve_core)
+    add_test(NAME dve_rtp_composite_tests
+             COMMAND dve_rtp_composite_tests
+             WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 endif()

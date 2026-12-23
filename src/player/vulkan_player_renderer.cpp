@@ -1,4 +1,5 @@
 #include "dve/player/vulkan_player_renderer.hpp"
+#include "rtp_volume_pass.hpp"
 #include "dve/player/split_rc_probe_layout.hpp"
 #include "dve/player/indirect_lighting_ownership.hpp"
 
@@ -586,6 +587,8 @@ public:
     }
 
     bool render(const PlayerRenderView& view, std::string* error) override {
+        lastCamera_ = view.camera;
+        lastRtpVolume_ = view.rtpVolume;
         if (!hdr_) { set_error(error, "renderer has no size; call resize() first"); return false; }
         const auto start = Clock::now();
         stats_ = {};
@@ -1962,6 +1965,7 @@ private:
         if (!readBack) return true;
         if (!device_->read_texture(target, 0U, 0U, std::as_writable_bytes(std::span(frame_.pixels)),
                                    static_cast<std::size_t>(width) * 4U, error)) return false;
+        if (lastRtpVolume_ != nullptr) composite_rtp_volume_rgba8(*lastRtpVolume_, lastCamera_, frame_);
         captured_ = true;
         const rhi::CommandListHandle back = device_->begin_commands(rhi::QueueKind::Graphics, "capture reset", error);
         if (!back || !device_->transition_texture(back, target, ResourceState::CopySource, targetState, error))
@@ -2188,6 +2192,8 @@ private:
     Rgba8Image frame_;
     bool rendered_{};
     bool captured_{};
+    render::PolygonCamera lastCamera_{};
+    const dve::rtp::RtpVolumeView* lastRtpVolume_{};
     PlayerRenderStats stats_{};
 };
 

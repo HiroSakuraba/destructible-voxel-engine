@@ -1,4 +1,5 @@
 #include "dve/player/player_renderer.hpp"
+#include "rtp_volume_pass.hpp"
 #include "dve/render/scene_lighting.hpp"
 
 #include "dve/polygon_asset.hpp"
@@ -581,6 +582,7 @@ public:
         draw_ocean_surface(view.ocean,view.oceanTime,view.waterVolume,view.camera,target_,frame_.pixels);
         draw_water_spray(view.waterSpray,view.camera,target_,frame_.pixels);
         draw_racing_effects(view.racingEffects,view.camera,target_,frame_.pixels);
+        if (view.rtpVolume != nullptr) composite_rtp_volume_rgba8(*view.rtpVolume, view.camera, frame_);
         if(view.prototypeHud)draw_prototype_hud(frame_.pixels,frame_.width,frame_.height,*view.prototypeHud);
         stats_.resolveMilliseconds = milliseconds_since(resolveStart);
         rendered_ = true;

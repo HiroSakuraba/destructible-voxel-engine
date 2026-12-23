@@ -31,6 +31,9 @@
 #include "dve/platform/sdl_application_host.hpp"
 #include "dve/player/frame_image.hpp"
 #include "dve/player/player_app.hpp"
+#if defined(DVE_ENABLE_RTP_PLUGIN)
+#include "dve/rtp_plugin.hpp"
+#endif
 #include "dve/player/player_renderer.hpp"
 #if defined(DVE_PLAYER_HAVE_VULKAN)
 #include "dve/player/vulkan_player_renderer.hpp"
@@ -208,6 +211,7 @@ window / rendering
                             cascades: radiance cascades)
   --gi-rays N               vulkan: rays per texel for bounce GI (default 32; half-resolution texels,
                             accumulated over frames; more = smoother, slower)
+  --rtp-preset PATH         load a RealTimeParticle (.rtpp) preset via RtpPlugin (Intel B570 XPU)
   --ibl split-sum|she       vulkan: glossy reflection model (default split-sum;
                              SHE fits asynchronously, fallback for sharp surfaces)
   --sky colors|physical     override the scene's sky model (physical: atmosphere sky, sun colour and
@@ -258,6 +262,7 @@ struct Options {
     bool vulkan{};
     bool vsync{true};
     std::string aoMode{"screen"};   // vulkan: screen | voxel | off
+    std::filesystem::path rtpPreset{};
     std::string giMode{"ambient"};  // vulkan: ambient | bounce | cascades
     std::uint32_t giRays{32};       // vulkan: rays per traced-GI texel
     std::string skyOverride;        // "" (scene), colors | physical
@@ -367,6 +372,9 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
             const unsigned long rays = std::strtoul(v->c_str(), &end, 10);
             if (end == v->c_str() || *end != '\0' || rays < 1UL || rays > 128UL) return bad("--gi-rays must be 1..128");
             options.giRays = static_cast<std::uint32_t>(rays);
+        } else if (argument == "--rtp-preset") {
+            if (!(v = value())) return bad("--rtp-preset needs a .rtpp path");
+            options.rtpPreset = *v;
         } else if (argument == "--ibl") {
             if (!(v = value()) || (*v != "split-sum" && *v != "she"))
                 return bad("--ibl must be split-sum or she");
@@ -666,6 +674,30 @@ int run(int argc, char** argv) {
     int windowHeight = options.windowSize ? options.windowSize->second : static_cast<int>(settings.height);
     std::string videoDriver = "none";
     std::string presenter = "none";
+#if defined(DVE_ENABLE_RTP_PLUGIN)
+    std::unique_ptr<dve::rtp::RtpPlugin> rtpPlugin;
+    bool rtpAnchoredToScene = false;
+    if (!options.rtpPreset.empty()) {
+        rtpPlugin = std::make_unique<dve::rtp::RtpPlugin>();
+        if (!rtpPlugin->loadPreset(options.rtpPreset)) {
+            std::cerr << "dve_player: failed to load --rtp-preset: " << options.rtpPreset.string() << '\n';
+            return kExitUsage;
+        }
+        dve::render::LightingOptions req{};
+        req.directMode = dve::render::DirectMode::RayTraced;
+        req.indirectMode = dve::render::IndirectMode::DynamicGI;
+        req.ao = dve::render::AO::RTAO;
+        dve::render::LightRegistry reg;
+        dve::render::AliasTable alias;
+        dve::RegionDirtyDispatchStats ds{};
+        const auto rep = rtpPlugin->runSynchronizedTick(req, reg, alias, ds);
+        std::cout << "dve_player: RtpPlugin active preset=" << rep.presetName
+                  << " bricks=" << rep.activeSparseBricks
+                  << " li1_lights=" << rep.li1LightsRegistered
+                  << " peak_temp_k=" << rep.peakTempK
+                  << " shards=" << rep.fractureShards << '\n';
+    }
+#endif
     if (!options.headless) {
         platform::WindowDesc window;
         window.title = app->manifest().name;
@@ -682,6 +714,8 @@ int run(int argc, char** argv) {
         }
         const char* driver = SDL_GetCurrentVideoDriver();
         videoDriver = driver != nullptr ? driver : "unknown";
+
+
         if (options.vulkan) {
             // The Vulkan renderer owns the window's swapchain; an SDL renderer on the same window
             // would fight it for the surface.
@@ -840,6 +874,16 @@ int run(int argc, char** argv) {
         }
         if (!options.skyOverride.empty())
             view.environment.skyMode = options.skyOverride == "physical" ? SkyMode::Physical : SkyMode::Colors;
+#if defined(DVE_ENABLE_RTP_PLUGIN)
+        if (rtpPlugin && rtpPlugin->hasPreset()) {
+            if (!rtpAnchoredToScene) {
+                rtpPlugin->setWorldCenter(view.camera.target.x, view.camera.target.y, view.camera.target.z, 1.4F);
+                rtpAnchoredToScene = true;
+            }
+            rtpPlugin->tick(1.0F / 60.0F);
+            view.rtpVolume = &rtpPlugin->volumeView();
+        }
+#endif
         if (!renderer->render(view, &error)) return false;
         if (captureWindow && blitter && options.windowScreenshot) blitter->request_screenshot(*options.windowScreenshot);
         if (!renderer->present(&error)) return false;

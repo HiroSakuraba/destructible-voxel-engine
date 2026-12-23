@@ -13,6 +13,7 @@
 
 #include "dve/audio/audio_asset.hpp"
 #include "dve/audio/audio_recorder.hpp"
+#include "dve/audio/procedural_sound.hpp"
 #include "dve/audio/spatializer.hpp"
 #include "dve/audio/synthesizer.hpp"
 
@@ -27,6 +28,9 @@ inline constexpr std::size_t kMaxStreamVoices = 8;
 inline constexpr std::size_t kMaxLogicalSampleVoices = 128;
 inline constexpr std::size_t kMaxPhysicalSampleVoices = 48;
 inline constexpr std::size_t kMaxAudioCaptureSinks = 8;
+inline constexpr std::size_t kMaxProceduralVoices = 24;
+// Only sounds of Important priority or higher may take the last few procedural voices.
+inline constexpr std::size_t kReservedProceduralVoices = 4;
 
 enum class AudioBusId : std::uint8_t { Master, Music, Dialogue, Effects, Ambience, UserInterface, Reverb };
 enum class AudioDynamicRange : std::uint8_t { Full, Medium, Night };
@@ -91,6 +95,21 @@ struct PlayStreamDesc {
     std::uint64_t deviceGeneration{}; // zero accepts current device; nonzero rejects stale requests
 };
 
+// A live procedural sound. It shares handles with samples, so stop(), set_source_emitter() and
+// set_source_gain() work on it too.
+struct PlayProceduralDesc {
+    ProceduralPatch patch;
+    AudioBusId bus{AudioBusId::Effects};
+    AudioPriority priority{AudioPriority::Normal};
+    AudioEmitterState emitter{};
+    float gain{1.0F};
+    float pitch{1.0F};      // resamples the finished sound; prefer the patch's own parameters
+    float velocity{1.0F};
+    bool spatialized{true};
+    std::uint64_t sampleFrame{};
+    std::uint64_t variation{}; // zero: a new performance every time
+};
+
 struct AudioBusParameters {
     float gain{1.0F};
     float lowPassHertz{20000.0F};
@@ -124,6 +143,8 @@ struct AudioMixerMeters {
     std::uint32_t physicalSampleVoices{};
     std::uint32_t virtualSampleVoices{};
     std::uint32_t streamVoices{};
+    std::uint32_t proceduralVoices{};
+    std::uint64_t rejectedProceduralVoices{}; // the pool was full
     std::uint64_t streamUnderrunFrames{};
     std::uint32_t synthVoices{};
     std::uint64_t renderedFrames{};
@@ -180,6 +201,13 @@ public:
 
     AudioSourceHandle play_sample(const PlaySampleDesc& desc) noexcept;
     AudioSourceHandle play_stream(const PlayStreamDesc& desc) noexcept;
+    // Builds the generator on the calling (control) thread and starts it at the next render.
+    // One-shots end by themselves; sustained sounds run until stop(). Returns an empty handle when
+    // the pool is full.
+    AudioSourceHandle play_procedural(const PlayProceduralDesc& desc) noexcept;
+    // Live tuning, by index from find_procedural_parameter(). Smoothed; safe to call every frame.
+    bool set_procedural_parameter(AudioSourceHandle source, std::size_t parameter, float value) noexcept;
+    bool trigger_procedural(AudioSourceHandle source, float velocity = 1.0F) noexcept;
     bool stop(AudioSourceHandle source, float fadeSeconds = 0.02F) noexcept;
     bool set_source_emitter(AudioSourceHandle source, const AudioEmitterState& emitter) noexcept;
     bool set_source_gain(AudioSourceHandle source, float gain) noexcept;

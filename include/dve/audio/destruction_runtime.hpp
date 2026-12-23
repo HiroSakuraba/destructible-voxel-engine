@@ -72,6 +72,19 @@ struct MaterialDestructionAudioBinding {
     std::string collapseEvent;
 };
 
+// Synthesizes a material's destruction live instead of playing recorded events. `patch` is what a
+// solid break of this material sounds like (an Impact patch, normally from a preset); every event
+// scales its strength, size, cracking, pieces, dust and thump from the measured impulse, volume
+// and mass.
+struct ProceduralDestructionBinding {
+    std::uint16_t material{};
+    ProceduralPatch patch;
+    float gain{1.0F};
+};
+// The patch actually played for one event. Exposed for tools and tests.
+[[nodiscard]] ProceduralPatch procedural_destruction_patch(const ProceduralPatch& material,
+                                                           const DestructionAudioEvent& event) noexcept;
+
 struct DestructionAudioRuntimeMetrics {
     std::uint64_t submittedStimuli{};
     std::uint64_t compiledEvents{};
@@ -79,6 +92,8 @@ struct DestructionAudioRuntimeMetrics {
     std::uint64_t missingMappings{};
     std::uint64_t missingEvents{};
     std::uint64_t truncatedExecutions{};
+    std::uint64_t proceduralSounds{};
+    std::uint64_t rejectedProceduralSounds{}; // the mixer had no free voice
     std::size_t activeClusters{};
 };
 
@@ -92,6 +107,9 @@ public:
 
     bool bind_material(MaterialDestructionAudioBinding binding, std::string* error = nullptr);
     void set_default_binding(MaterialDestructionAudioBinding binding);
+    // A procedural binding takes precedence over the material's event binding.
+    bool bind_procedural_material(ProceduralDestructionBinding binding, std::string* error = nullptr);
+    bool unbind_procedural_material(std::uint16_t material) noexcept;
 
     void submit_voxel_edits(std::span<const VoxelAudioEdit> edits, double timeSeconds) noexcept;
     void submit_contacts(std::span<const PhysicsContactAudio> contacts, double timeSeconds) noexcept;
@@ -111,6 +129,7 @@ private:
     DestructionAudioCompiler compiler_;
     std::unordered_map<std::uint16_t, MaterialDestructionAudioBinding> bindings_;
     MaterialDestructionAudioBinding defaultBinding_{};
+    std::unordered_map<std::uint16_t, ProceduralDestructionBinding> proceduralBindings_;
     DestructionAudioRuntimeMetrics metrics_{};
 };
 

@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -32,6 +33,7 @@
 #include "dve/player/frame_image.hpp"
 #include "dve/player/player_app.hpp"
 #if defined(DVE_ENABLE_RTP_PLUGIN)
+#include "dve/render/scene_voxel_grid.hpp"
 #include "dve/rtp_plugin.hpp"
 #endif
 #include "dve/player/player_renderer.hpp"
@@ -211,7 +213,13 @@ window / rendering
                             cascades: radiance cascades)
   --gi-rays N               vulkan: rays per texel for bounce GI (default 32; half-resolution texels,
                             accumulated over frames; more = smoother, slower)
-  --rtp-preset PATH         load a RealTimeParticle (.rtpp) preset via RtpPlugin (Intel B570 XPU)
+  --rtp-preset PATH         play a RealTimeParticle (.rtpp) fire or smoke effect in the scene
+  --rtp-at X,Y,Z            foot of the effect in world metres (default: the ground under the
+                            point the camera looks at)
+  --rtp-size f              half the effect's width in metres (default: the effect's own size)
+  --rtp-quality low|medium|high   smoke grid 24, 40 or 56 cells wide (default medium)
+  --rtp-once                play a one-shot effect once instead of looping it
+  --rtp-impacts             voxel damage inside the effect's volume sets off a burst there
   --ibl split-sum|she       vulkan: glossy reflection model (default split-sum;
                              SHE fits asynchronously, fallback for sharp surfaces)
   --sky colors|physical     override the scene's sky model (physical: atmosphere sky, sun colour and
@@ -263,6 +271,11 @@ struct Options {
     bool vsync{true};
     std::string aoMode{"screen"};   // vulkan: screen | voxel | off
     std::filesystem::path rtpPreset{};
+    std::string rtpQuality{"medium"};       // low | medium | high
+    std::optional<Float3> rtpPosition;      // foot of the effect, world metres
+    float rtpHalfWidth{};                   // 0: the effect's own size
+    bool rtpLoop{true};
+    bool rtpImpacts{};
     std::string giMode{"ambient"};  // vulkan: ambient | bounce | cascades
     std::uint32_t giRays{32};       // vulkan: rays per traced-GI texel
     std::string skyOverride;        // "" (scene), colors | physical
@@ -375,6 +388,26 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
         } else if (argument == "--rtp-preset") {
             if (!(v = value())) return bad("--rtp-preset needs a .rtpp path");
             options.rtpPreset = *v;
+        } else if (argument == "--rtp-at") {
+            Float3 p{};
+            char extra{};
+            if (!(v = value()) || std::sscanf(v->c_str(), "%f,%f,%f%c", &p.x, &p.y, &p.z, &extra) != 3 ||
+                !std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) return bad("--rtp-at needs X,Y,Z");
+            options.rtpPosition = p;
+        } else if (argument == "--rtp-size") {
+            if (!(v = value())) return bad("--rtp-size needs metres");
+            char* end = nullptr;
+            options.rtpHalfWidth = std::strtof(v->c_str(), &end);
+            if (end == v->c_str() || *end != '\0' || !(options.rtpHalfWidth >= 0.25F && options.rtpHalfWidth <= 50.0F))
+                return bad("--rtp-size must be 0.25..50");
+        } else if (argument == "--rtp-quality") {
+            if (!(v = value()) || (*v != "low" && *v != "medium" && *v != "high"))
+                return bad("--rtp-quality must be low, medium or high");
+            options.rtpQuality = *v;
+        } else if (argument == "--rtp-once") {
+            options.rtpLoop = false;
+        } else if (argument == "--rtp-impacts") {
+            options.rtpImpacts = true;
         } else if (argument == "--ibl") {
             if (!(v = value()) || (*v != "split-sum" && *v != "she"))
                 return bad("--ibl must be split-sum or she");
@@ -676,26 +709,33 @@ int run(int argc, char** argv) {
     std::string presenter = "none";
 #if defined(DVE_ENABLE_RTP_PLUGIN)
     std::unique_ptr<dve::rtp::RtpPlugin> rtpPlugin;
-    bool rtpAnchoredToScene = false;
+    render::SceneVoxelGrid rtpSceneGrid;
+    std::vector<render::SceneGridObject> rtpSceneObjects;
+    std::vector<dve::rtp::RtpCollider> rtpImpacts;
+    bool rtpPlaced = false;
+    Float3 rtpCenter{};
     if (!options.rtpPreset.empty()) {
-        rtpPlugin = std::make_unique<dve::rtp::RtpPlugin>();
+        dve::rtp::RtpPluginConfig config;
+        config.quality = options.rtpQuality == "low" ? dve::rtp::RtpVolumeQuality::Low
+                       : options.rtpQuality == "high" ? dve::rtp::RtpVolumeQuality::High : dve::rtp::RtpVolumeQuality::Medium;
+        config.loop = options.rtpLoop;
+        config.workerSlabs = options.threads;
+        // A window keeps its frame rate and shows the newest finished step; headless runs wait for
+        // every step so their frames stay reproducible.
+        config.asynchronous = !options.headless;
+        rtpPlugin = std::make_unique<dve::rtp::RtpPlugin>(config);
         if (!rtpPlugin->loadPreset(options.rtpPreset)) {
             std::cerr << "dve_player: failed to load --rtp-preset: " << options.rtpPreset.string() << '\n';
             return kExitUsage;
         }
-        dve::render::LightingOptions req{};
-        req.directMode = dve::render::DirectMode::RayTraced;
-        req.indirectMode = dve::render::IndirectMode::DynamicGI;
-        req.ao = dve::render::AO::RTAO;
-        dve::render::LightRegistry reg;
-        dve::render::AliasTable alias;
-        dve::RegionDirtyDispatchStats ds{};
-        const auto rep = rtpPlugin->runSynchronizedTick(req, reg, alias, ds);
-        std::cout << "dve_player: RtpPlugin active preset=" << rep.presetName
-                  << " bricks=" << rep.activeSparseBricks
-                  << " li1_lights=" << rep.li1LightsRegistered
-                  << " peak_temp_k=" << rep.peakTempK
-                  << " shards=" << rep.fractureShards << '\n';
+        if (options.rtpImpacts)
+            app->world().on_damage([&rtpImpacts](const GameDamageEvent& hit) {
+                if (hit.removedVoxelCount == 0U || rtpImpacts.size() >= 8U) return;
+                dve::rtp::RtpCollider mark;
+                mark.center = hit.worldCenter;
+                mark.radius = hit.radius;
+                rtpImpacts.push_back(mark);
+            });
     }
 #endif
     if (!options.headless) {
@@ -714,8 +754,6 @@ int run(int argc, char** argv) {
         }
         const char* driver = SDL_GetCurrentVideoDriver();
         videoDriver = driver != nullptr ? driver : "unknown";
-
-
         if (options.vulkan) {
             // The Vulkan renderer owns the window's swapchain; an SDL renderer on the same window
             // would fight it for the surface.
@@ -876,10 +914,42 @@ int run(int argc, char** argv) {
             view.environment.skyMode = options.skyOverride == "physical" ? SkyMode::Physical : SkyMode::Colors;
 #if defined(DVE_ENABLE_RTP_PLUGIN)
         if (rtpPlugin && rtpPlugin->hasPreset()) {
-            if (!rtpAnchoredToScene) {
-                rtpPlugin->setWorldCenter(view.camera.target.x, view.camera.target.y, view.camera.target.z, 1.4F);
-                rtpAnchoredToScene = true;
+            rtpSceneObjects.clear();
+            for (const GameRenderObject& object : view.objects) {
+                if (!object.enabled || object.kind != GameGeometryKind::Voxel || object.voxels == nullptr) continue;
+                const float voxel = object.voxelSizeMeters > 0.0F ? object.voxelSizeMeters : kDefaultMetersPerVoxel;
+                rtpSceneObjects.push_back({object.id, object.voxels, object.transform,
+                                           multiply(object.voxelScale, voxel), object.materials});
             }
+            render::SceneVoxelGridSettings gridSettings;
+            // Fine enough that no wall slips between the smoke's own cells.
+            gridSettings.cellMeters = 0.5F * rtpPlugin->cellSize();
+            Float3 place = options.rtpPosition.value_or(view.camera.target);
+            bool sceneChanged = rtpSceneGrid.update(rtpSceneObjects, gridSettings, rtpPlaced ? rtpCenter : place);
+            if (!rtpPlaced) {
+                if (!options.rtpPosition) {
+                    // Stand on whatever lies under the point the camera looks at.
+                    const float stride = 0.5F * rtpSceneGrid.cell_meters();
+                    const Float3 above = place;
+                    for (float drop = 0.0F; !rtpSceneGrid.empty() && drop < 20.0F; drop += stride) {
+                        const Float3 below{above.x, above.y - drop, above.z};
+                        if (rtpSceneGrid.cell_at_world(below) == 0U) continue;
+                        // Inside a solid: climb to its top instead.
+                        place = below;
+                        for (float climb = 0.0F; climb < 20.0F && rtpSceneGrid.cell_at_world(place) != 0U; climb += stride)
+                            place.y += stride;
+                        break;
+                    }
+                }
+                rtpCenter = place;
+                rtpPlugin->setWorldCenter(place.x, place.y, place.z, options.rtpHalfWidth);
+                rtpPlaced = sceneChanged = true;
+            }
+            if (sceneChanged)
+                rtpPlugin->setSolids([&](Float3 p) { return rtpSceneGrid.cell_at_world(p) != 0U; });
+            rtpPlugin->setSunDirection(view.environment.sunDirection);
+            for (const dve::rtp::RtpCollider& hit : rtpImpacts) rtpPlugin->triggerImpact(hit.center, hit.radius);
+            rtpImpacts.clear();
             rtpPlugin->tick(1.0F / 60.0F);
             view.rtpVolume = &rtpPlugin->volumeView();
         }

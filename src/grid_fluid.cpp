@@ -4,12 +4,36 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <functional>
 #include <limits>
 #include <numeric>
+#include <thread>
 #include <utility>
 
+#include "dve/job_system.hpp"
+
 namespace dve {
+
+void run_grid_fluid_slabs(std::uint32_t workerSlabs, std::uint32_t planes,
+                          const std::function<void(std::uint32_t, std::uint32_t)>& body) {
+    std::uint32_t slabs = workerSlabs == 0U ? std::max(1U, std::thread::hardware_concurrency()) : workerSlabs;
+    slabs = std::min(slabs, planes);
+    if (slabs <= 1U) { body(0U, planes); return; }
+    static JobSystem jobs;
+    jobs.parallel_for(slabs, [&](std::size_t slab) {
+        const auto begin = static_cast<std::uint32_t>(static_cast<std::uint64_t>(planes) * slab / slabs);
+        const auto end = static_cast<std::uint32_t>(static_cast<std::uint64_t>(planes) * (slab + 1U) / slabs);
+        body(begin, end);
+    });
+}
+
 namespace {
+
+void for_each_slab(const GridFluidSettings& settings, std::uint32_t planes,
+                   const std::function<void(std::uint32_t, std::uint32_t)>& body) {
+    run_grid_fluid_slabs(settings.workerSlabs, planes, body);
+}
+
 
 constexpr float kEpsilon = 1.0e-6F;
 
@@ -24,6 +48,11 @@ void set_error(std::string* error, std::string message) {
 [[nodiscard]] bool finite(Float3 value) noexcept {
     return finite(value.x) && finite(value.y) && finite(value.z);
 }
+
+// Inline twins of the out-of-line dve::transform helpers: the advection inner loops call these
+// tens of times per cell.
+[[nodiscard]] inline Float3 minus(Float3 a, Float3 b) noexcept { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
+[[nodiscard]] inline Float3 scaled(Float3 a, float s) noexcept { return {a.x * s, a.y * s, a.z * s}; }
 
 [[nodiscard]] Float3 cross_product(Float3 a, Float3 b) noexcept {
     return {
@@ -118,9 +147,9 @@ void set_error(std::string* error, std::string message) {
     x = std::clamp(x, 0.0F, maximumX);
     y = std::clamp(y, 0.0F, maximumY);
     z = std::clamp(z, 0.0F, maximumZ);
-    const std::uint32_t x0 = static_cast<std::uint32_t>(std::floor(x));
-    const std::uint32_t y0 = static_cast<std::uint32_t>(std::floor(y));
-    const std::uint32_t z0 = static_cast<std::uint32_t>(std::floor(z));
+    const std::uint32_t x0 = static_cast<std::uint32_t>(x);
+    const std::uint32_t y0 = static_cast<std::uint32_t>(y);
+    const std::uint32_t z0 = static_cast<std::uint32_t>(z);
     const std::uint32_t x1 = std::min(x0 + 1U, sizeX - 1U);
     const std::uint32_t y1 = std::min(y0 + 1U, sizeY - 1U);
     const std::uint32_t z1 = std::min(z0 + 1U, sizeZ - 1U);
@@ -222,115 +251,114 @@ void set_error(std::string* error, std::string message) {
                                 std::uint32_t traceOrder) noexcept {
     const Float3 firstVelocity = sample_velocity(settings, velocity, position);
     if (traceOrder <= 1U) {
-        return clamp_position(subtract(position, multiply(firstVelocity, deltaSeconds)), settings);
+        return clamp_position(minus(position, scaled(firstVelocity, deltaSeconds)), settings);
     }
     const Float3 midpoint = clamp_position(
-        subtract(position, multiply(firstVelocity, 0.5F * deltaSeconds)), settings);
+        minus(position, scaled(firstVelocity, 0.5F * deltaSeconds)), settings);
     const Float3 midpointVelocity = sample_velocity(settings, velocity, midpoint);
-    return clamp_position(subtract(position, multiply(midpointVelocity, deltaSeconds)), settings);
+    return clamp_position(minus(position, scaled(midpointVelocity, deltaSeconds)), settings);
 }
 
-[[nodiscard]] std::pair<float, float> centered_source_range(
-    const GridFluidSettings& settings,
-    const std::vector<float>& source,
-    Float3 position) noexcept {
-    const float invCell = 1.0F / settings.cellSize;
-    const float gx = std::clamp(position.x * invCell - 0.5F, 0.0F,
-                                static_cast<float>(settings.dimensions.x - 1U));
-    const float gy = std::clamp(position.y * invCell - 0.5F, 0.0F,
-                                static_cast<float>(settings.dimensions.y - 1U));
-    const float gz = std::clamp(position.z * invCell - 0.5F, 0.0F,
-                                static_cast<float>(settings.dimensions.z - 1U));
-    const std::uint32_t x0 = static_cast<std::uint32_t>(std::floor(gx));
-    const std::uint32_t y0 = static_cast<std::uint32_t>(std::floor(gy));
-    const std::uint32_t z0 = static_cast<std::uint32_t>(std::floor(gz));
-    const std::uint32_t x1 = std::min(x0 + 1U, settings.dimensions.x - 1U);
-    const std::uint32_t y1 = std::min(y0 + 1U, settings.dimensions.y - 1U);
-    const std::uint32_t z1 = std::min(z0 + 1U, settings.dimensions.z - 1U);
-    float minimum = std::numeric_limits<float>::max();
-    float maximum = -std::numeric_limits<float>::max();
-    for (const std::uint32_t z : {z0, z1}) {
-        for (const std::uint32_t y : {y0, y1}) {
-            for (const std::uint32_t x : {x0, x1}) {
-                const float value = source[cell_index(settings.dimensions, x, y, z)];
-                minimum = std::min(minimum, value);
-                maximum = std::max(maximum, value);
-            }
-        }
+// The eight cells around a point and its interpolation weights, shared by every field sampled there.
+// Interpolates in the same order as sample_lattice, so the values are the same to the last bit.
+struct CenteredStencil {
+    std::array<std::size_t, 8> cells{};   // x fastest, then y, then z
+    float tx{}, ty{}, tz{};
+
+    CenteredStencil(const GridFluidSettings& settings, Float3 position) noexcept {
+        const GridFluidDimensions& size = settings.dimensions;
+        const float invCell = 1.0F / settings.cellSize;
+        const float x = std::clamp(position.x * invCell - 0.5F, 0.0F, static_cast<float>(size.x - 1U));
+        const float y = std::clamp(position.y * invCell - 0.5F, 0.0F, static_cast<float>(size.y - 1U));
+        const float z = std::clamp(position.z * invCell - 0.5F, 0.0F, static_cast<float>(size.z - 1U));
+        const auto x0 = static_cast<std::uint32_t>(x), y0 = static_cast<std::uint32_t>(y), z0 = static_cast<std::uint32_t>(z);
+        tx = x - static_cast<float>(x0); ty = y - static_cast<float>(y0); tz = z - static_cast<float>(z0);
+        const std::size_t right = x0 + 1U < size.x ? 1U : 0U, up = y0 + 1U < size.y ? size.x : 0U,
+                          ahead = z0 + 1U < size.z ? static_cast<std::size_t>(size.x) * size.y : 0U;
+        const std::size_t base = cell_index(size, x0, y0, z0);
+        cells = {base, base + right, base + up, base + right + up,
+                 base + ahead, base + right + ahead, base + up + ahead, base + right + up + ahead};
     }
-    return {minimum, maximum};
+    [[nodiscard]] float sample(const std::vector<float>& v) const noexcept {
+        const float c00 = v[cells[0]] + (v[cells[1]] - v[cells[0]]) * tx;
+        const float c10 = v[cells[2]] + (v[cells[3]] - v[cells[2]]) * tx;
+        const float c01 = v[cells[4]] + (v[cells[5]] - v[cells[4]]) * tx;
+        const float c11 = v[cells[6]] + (v[cells[7]] - v[cells[6]]) * tx;
+        const float c0 = c00 + (c10 - c00) * ty, c1 = c01 + (c11 - c01) * ty;
+        return c0 + (c1 - c0) * tz;
+    }
+    [[nodiscard]] std::pair<float, float> range(const std::vector<float>& v) const noexcept {
+        float minimum = v[cells[0]], maximum = minimum;
+        for (std::size_t i = 1U; i < 8U; ++i) {
+            minimum = std::min(minimum, v[cells[i]]);
+            maximum = std::max(maximum, v[cells[i]]);
+        }
+        return {minimum, maximum};
+    }
+};
+
+// Advects several cell-centred fields along one shared back-trace.
+struct ScalarField {
+    const std::vector<float>* source{};
+    std::vector<float> forward;
+    std::vector<float> backward;
+    bool nonnegative{};
+};
+
+[[nodiscard]] Float3 cell_center(const GridFluidSettings& settings, std::uint32_t x, std::uint32_t y,
+                                 std::uint32_t z) noexcept {
+    return {(static_cast<float>(x) + 0.5F) * settings.cellSize,
+            (static_cast<float>(y) + 0.5F) * settings.cellSize,
+            (static_cast<float>(z) + 0.5F) * settings.cellSize};
 }
 
-void advect_centered_first_order(const GridFluidState& state,
-                                 const std::vector<float>& source,
-                                 std::vector<float>& destination,
-                                 float deltaSeconds) {
+void advect_scalars(const GridFluidState& state, std::vector<ScalarField>& fields, float deltaSeconds) {
     const GridFluidSettings& settings = state.settings;
-    for (std::uint32_t z = 0U; z < settings.dimensions.z; ++z) {
-        for (std::uint32_t y = 0U; y < settings.dimensions.y; ++y) {
-            for (std::uint32_t x = 0U; x < settings.dimensions.x; ++x) {
-                const std::size_t index = cell_index(settings.dimensions, x, y, z);
-                if (state.cellTypes[index] == GridFluidCellType::Solid) {
-                    destination[index] = 0.0F;
-                    continue;
-                }
-                const Float3 position{
-                    (static_cast<float>(x) + 0.5F) * settings.cellSize,
-                    (static_cast<float>(y) + 0.5F) * settings.cellSize,
-                    (static_cast<float>(z) + 0.5F) * settings.cellSize,
-                };
-                const Float3 sourcePosition = trace_back(
-                    settings, state.velocity, position, deltaSeconds, settings.traceOrder);
-                destination[index] = sample_centered(settings, source, sourcePosition);
-            }
-        }
+    const GridFluidDimensions dimensions = settings.dimensions;
+    const std::size_t count = state.cellTypes.size();
+    const bool macCormack = settings.scalarAdvection == GridFluidAdvection::MacCormack;
+    std::vector<Float3> traced(macCormack ? count : 0U);
+    for (ScalarField& field : fields) {
+        field.forward.assign(count, 0.0F);
+        if (macCormack) field.backward.assign(count, 0.0F);
     }
-}
-
-void advect_centered(const GridFluidState& state,
-                     const std::vector<float>& source,
-                     std::vector<float>& destination,
-                     float deltaSeconds,
-                     GridFluidAdvection scheme,
-                     bool nonnegative) {
-    destination.assign(source.size(), 0.0F);
-    advect_centered_first_order(state, source, destination, deltaSeconds);
-    if (scheme == GridFluidAdvection::SemiLagrangian) {
-        if (nonnegative) {
-            for (float& value : destination) value = std::max(0.0F, value);
+    const auto sweep = [&](const auto& cell) {
+        for_each_slab(settings, dimensions.z, [&](std::uint32_t begin, std::uint32_t end) {
+            for (std::uint32_t z = begin; z < end; ++z)
+                for (std::uint32_t y = 0U; y < dimensions.y; ++y)
+                    for (std::uint32_t x = 0U; x < dimensions.x; ++x) {
+                        const std::size_t index = cell_index(dimensions, x, y, z);
+                        if (state.cellTypes[index] != GridFluidCellType::Solid) cell(x, y, z, index);
+                    }
+        });
+    };
+    sweep([&](std::uint32_t x, std::uint32_t y, std::uint32_t z, std::size_t index) {
+        const Float3 position = trace_back(settings, state.velocity, cell_center(settings, x, y, z),
+                                           deltaSeconds, settings.traceOrder);
+        if (macCormack) traced[index] = position;
+        const CenteredStencil stencil(settings, position);
+        for (ScalarField& field : fields) {
+            const float value = stencil.sample(*field.source);
+            field.forward[index] = !macCormack && field.nonnegative ? std::max(0.0F, value) : value;
         }
-        return;
-    }
-    std::vector<float> backward(source.size(), 0.0F);
-    GridFluidState backwardState = state;
-    advect_centered_first_order(backwardState, destination, backward, -deltaSeconds);
-    for (std::uint32_t z = 0U; z < state.settings.dimensions.z; ++z) {
-        for (std::uint32_t y = 0U; y < state.settings.dimensions.y; ++y) {
-            for (std::uint32_t x = 0U; x < state.settings.dimensions.x; ++x) {
-                const std::size_t index = cell_index(state.settings.dimensions, x, y, z);
-                if (state.cellTypes[index] == GridFluidCellType::Solid) {
-                    destination[index] = 0.0F;
-                    continue;
-                }
-                const Float3 position{
-                    (static_cast<float>(x) + 0.5F) * state.settings.cellSize,
-                    (static_cast<float>(y) + 0.5F) * state.settings.cellSize,
-                    (static_cast<float>(z) + 0.5F) * state.settings.cellSize,
-                };
-                const Float3 sourcePosition = trace_back(state.settings,
-                                                         state.velocity,
-                                                         position,
-                                                         deltaSeconds,
-                                                         state.settings.traceOrder);
-                const auto [minimum, maximum] = centered_source_range(
-                    state.settings, source, sourcePosition);
-                const float corrected = destination[index] +
-                                        0.5F * (source[index] - backward[index]);
-                destination[index] = std::clamp(corrected, minimum, maximum);
-                if (nonnegative) destination[index] = std::max(0.0F, destination[index]);
-            }
+    });
+    if (!macCormack) return;
+    sweep([&](std::uint32_t x, std::uint32_t y, std::uint32_t z, std::size_t index) {
+        const Float3 position = trace_back(settings, state.velocity, cell_center(settings, x, y, z),
+                                           -deltaSeconds, settings.traceOrder);
+        const CenteredStencil stencil(settings, position);
+        for (ScalarField& field : fields) field.backward[index] = stencil.sample(field.forward);
+    });
+    sweep([&](std::uint32_t, std::uint32_t, std::uint32_t, std::size_t index) {
+        const CenteredStencil stencil(settings, traced[index]);
+        for (ScalarField& field : fields) {
+            const auto [minimum, maximum] = stencil.range(*field.source);
+            const float corrected = field.forward[index] +
+                                    0.5F * ((*field.source)[index] - field.backward[index]);
+            field.forward[index] = std::clamp(corrected, minimum, maximum);
+            if (field.nonnegative) field.forward[index] = std::max(0.0F, field.forward[index]);
         }
-    }
+    });
 }
 
 enum class FaceComponent : std::uint8_t { U, V, W };
@@ -377,7 +405,8 @@ void advect_face_component_first_order(const GridFluidState& state,
     if (component == FaceComponent::V) ++sizeY;
     if (component == FaceComponent::W) ++sizeZ;
     destination.assign(static_cast<std::size_t>(sizeX) * sizeY * sizeZ, 0.0F);
-    for (std::uint32_t z = 0U; z < sizeZ; ++z) {
+    for_each_slab(state.settings, sizeZ, [&](std::uint32_t slabBegin, std::uint32_t slabEnd) {
+    for (std::uint32_t z = slabBegin; z < slabEnd; ++z) {
         for (std::uint32_t y = 0U; y < sizeY; ++y) {
             for (std::uint32_t x = 0U; x < sizeX; ++x) {
                 const Float3 position = face_position(state.settings, component, x, y, z);
@@ -397,6 +426,7 @@ void advect_face_component_first_order(const GridFluidState& state,
             }
         }
     }
+    });
 }
 
 [[nodiscard]] std::pair<float, float> face_source_range(
@@ -428,9 +458,9 @@ void advect_face_component_first_order(const GridFluidState& state,
     gx = std::clamp(gx, 0.0F, static_cast<float>(sizeX - 1U));
     gy = std::clamp(gy, 0.0F, static_cast<float>(sizeY - 1U));
     gz = std::clamp(gz, 0.0F, static_cast<float>(sizeZ - 1U));
-    const std::uint32_t x0 = static_cast<std::uint32_t>(std::floor(gx));
-    const std::uint32_t y0 = static_cast<std::uint32_t>(std::floor(gy));
-    const std::uint32_t z0 = static_cast<std::uint32_t>(std::floor(gz));
+    const std::uint32_t x0 = static_cast<std::uint32_t>(gx);
+    const std::uint32_t y0 = static_cast<std::uint32_t>(gy);
+    const std::uint32_t z0 = static_cast<std::uint32_t>(gz);
     const std::uint32_t x1 = std::min(x0 + 1U, sizeX - 1U);
     const std::uint32_t y1 = std::min(y0 + 1U, sizeY - 1U);
     const std::uint32_t z1 = std::min(z0 + 1U, sizeZ - 1U);
@@ -487,7 +517,8 @@ void advect_velocity(GridFluidState& state,
                              std::uint32_t sizeX,
                              std::uint32_t sizeY,
                              std::uint32_t sizeZ) {
-        for (std::uint32_t z = 0U; z < sizeZ; ++z) {
+        for_each_slab(state.settings, sizeZ, [&](std::uint32_t slabBegin, std::uint32_t slabEnd) {
+        for (std::uint32_t z = slabBegin; z < slabEnd; ++z) {
             for (std::uint32_t y = 0U; y < sizeY; ++y) {
                 for (std::uint32_t x = 0U; x < sizeX; ++x) {
                     const std::size_t index = static_cast<std::size_t>(x) +
@@ -509,6 +540,7 @@ void advect_velocity(GridFluidState& state,
                 }
             }
         }
+        });
     };
     correct(FaceComponent::U, source.u, backward.u, forward.u,
             state.settings.dimensions.x + 1U,
@@ -541,16 +573,36 @@ void advect_velocity(GridFluidState& state,
                                       static_cast<std::uint32_t>(z))] == GridFluidCellType::Solid;
 }
 
+// Cell outside the domain across a face marked open.
+[[nodiscard]] bool beyond_open_face(const GridFluidState& state, std::int32_t x, std::int32_t y,
+                                    std::int32_t z) noexcept {
+    const std::uint8_t open = state.settings.openFaces;
+    if (open == kGridFluidOpenNone) return false;
+    const GridFluidDimensions dimensions = state.settings.dimensions;
+    return (x < 0 && (open & kGridFluidOpenNegativeX) != 0U) ||
+           (y < 0 && (open & kGridFluidOpenNegativeY) != 0U) ||
+           (z < 0 && (open & kGridFluidOpenNegativeZ) != 0U) ||
+           (x >= static_cast<std::int32_t>(dimensions.x) && (open & kGridFluidOpenPositiveX) != 0U) ||
+           (y >= static_cast<std::int32_t>(dimensions.y) && (open & kGridFluidOpenPositiveY) != 0U) ||
+           (z >= static_cast<std::int32_t>(dimensions.z) && (open & kGridFluidOpenPositiveZ) != 0U);
+}
+
+// A face is blocked when either side is solid; the domain edge counts as solid unless it is open.
+[[nodiscard]] bool face_side_blocked(const GridFluidState& state, std::int32_t x, std::int32_t y,
+                                     std::int32_t z) noexcept {
+    return cell_is_solid(state, x, y, z) && !beyond_open_face(state, x, y, z);
+}
+
 std::uint64_t enforce_boundaries(GridFluidState& state) noexcept {
     const GridFluidDimensions dimensions = state.settings.dimensions;
     std::uint64_t clamped = 0U;
     for (std::uint32_t z = 0U; z < dimensions.z; ++z) {
         for (std::uint32_t y = 0U; y < dimensions.y; ++y) {
             for (std::uint32_t x = 0U; x <= dimensions.x; ++x) {
-                const bool blocked = x == 0U || x == dimensions.x ||
-                    cell_is_solid(state, static_cast<std::int32_t>(x) - 1,
+                const bool blocked =
+                    face_side_blocked(state, static_cast<std::int32_t>(x) - 1,
                                   static_cast<std::int32_t>(y), static_cast<std::int32_t>(z)) ||
-                    cell_is_solid(state, static_cast<std::int32_t>(x),
+                    face_side_blocked(state, static_cast<std::int32_t>(x),
                                   static_cast<std::int32_t>(y), static_cast<std::int32_t>(z));
                 if (blocked) {
                     float& value = state.velocity.u[u_index(dimensions, x, y, z)];
@@ -563,10 +615,10 @@ std::uint64_t enforce_boundaries(GridFluidState& state) noexcept {
     for (std::uint32_t z = 0U; z < dimensions.z; ++z) {
         for (std::uint32_t y = 0U; y <= dimensions.y; ++y) {
             for (std::uint32_t x = 0U; x < dimensions.x; ++x) {
-                const bool blocked = y == 0U || y == dimensions.y ||
-                    cell_is_solid(state, static_cast<std::int32_t>(x),
+                const bool blocked =
+                    face_side_blocked(state, static_cast<std::int32_t>(x),
                                   static_cast<std::int32_t>(y) - 1, static_cast<std::int32_t>(z)) ||
-                    cell_is_solid(state, static_cast<std::int32_t>(x),
+                    face_side_blocked(state, static_cast<std::int32_t>(x),
                                   static_cast<std::int32_t>(y), static_cast<std::int32_t>(z));
                 if (blocked) {
                     float& value = state.velocity.v[v_index(dimensions, x, y, z)];
@@ -579,10 +631,10 @@ std::uint64_t enforce_boundaries(GridFluidState& state) noexcept {
     for (std::uint32_t z = 0U; z <= dimensions.z; ++z) {
         for (std::uint32_t y = 0U; y < dimensions.y; ++y) {
             for (std::uint32_t x = 0U; x < dimensions.x; ++x) {
-                const bool blocked = z == 0U || z == dimensions.z ||
-                    cell_is_solid(state, static_cast<std::int32_t>(x),
+                const bool blocked =
+                    face_side_blocked(state, static_cast<std::int32_t>(x),
                                   static_cast<std::int32_t>(y), static_cast<std::int32_t>(z) - 1) ||
-                    cell_is_solid(state, static_cast<std::int32_t>(x),
+                    face_side_blocked(state, static_cast<std::int32_t>(x),
                                   static_cast<std::int32_t>(y), static_cast<std::int32_t>(z));
                 if (blocked) {
                     float& value = state.velocity.w[w_index(dimensions, x, y, z)];
@@ -595,9 +647,112 @@ std::uint64_t enforce_boundaries(GridFluidState& state) noexcept {
     return clamped;
 }
 
+[[nodiscard]] float smooth_step(float low, float high, float value) noexcept {
+    const float t = std::clamp((value - low) / (high - low), 0.0F, 1.0F);
+    return t * t * (3.0F - 2.0F * t);
+}
+
+// Mixing-limited burning of fuel gas with the air in the cell, soot formed on the flame and burned
+// off where hot soot meets air, radiative T^4 cooling, and thermal expansion for the projection.
+void apply_physical_fire(GridFluidState& state, float deltaSeconds, GridFluidTelemetry& telemetry) {
+    const GridFluidSettings& settings = state.settings;
+    const GridFluidDimensions dimensions = settings.dimensions;
+    const float ambient = settings.ambientTemperature;
+    const float ignition = settings.ignitionTemperature - ambient;   // kilokelvin above the air
+    const float ceiling = (settings.maximumFlameKelvin - settings.ambientKelvin) * 1.0e-3F;
+    const float ambientScaled = settings.ambientKelvin * 1.0e-3F;
+    const float ambientFourth = ambientScaled * ambientScaled * ambientScaled * ambientScaled;
+    const std::size_t plane = static_cast<std::size_t>(dimensions.x) * dimensions.y;
+    std::vector<std::uint64_t> burning(dimensions.z, 0U);
+    for_each_slab(settings, dimensions.z, [&](std::uint32_t begin, std::uint32_t end) {
+        for (std::uint32_t z = begin; z < end; ++z)
+            for (std::size_t index = plane * z; index < plane * (z + 1U); ++index) {
+                const float pushed = state.expansionSource.empty() ? 0.0F : state.expansionSource[index];
+                state.expansion[index] = 0.0F;
+                if (state.cellTypes[index] == GridFluidCellType::Solid) { state.products[index] = 0.0F; continue; }
+                float rise = std::max(0.0F, state.temperature[index] - ambient);
+                float fuel = std::clamp(state.fuel[index], 0.0F, 1.0F);
+                float products = std::clamp(state.products[index], 0.0F, 1.0F - fuel);
+                const float air = std::clamp(1.0F - fuel - products, 0.0F, 1.0F);
+                float burned = 0.0F;
+                if (settings.combustionEnabled && fuel > 0.0F && air > 0.0F) {
+                    const float lit = smooth_step(ignition - 0.05F, ignition + 0.05F, rise);
+                    burned = std::min(fuel, air / settings.airFuelRatio) *
+                             (1.0F - std::exp(-settings.burnRate * lit * deltaSeconds));
+                }
+                if (burned > 0.0F) {
+                    ++burning[z];
+                    fuel -= burned;
+                    products = std::min(products + (1.0F + settings.airFuelRatio) * burned, 1.0F - fuel);
+                    const float heated = std::min(burned * settings.heatRelease, std::max(ceiling - rise, 0.0F));
+                    rise += heated;
+                    const float kelvin = settings.ambientKelvin + rise * 1.0e3F;
+                    state.expansion[index] = std::min(settings.gasExpansion * heated * 1.0e3F /
+                                                          (deltaSeconds * kelvin), settings.maximumExpansionRate);
+                    state.density[index] += burned * settings.smokeYield;
+                    state.flame[index] += burned * settings.flameYield;
+                }
+                state.expansion[index] += pushed;
+                const float kelvin = settings.ambientKelvin + rise * 1.0e3F;
+                if (settings.sootOxidation > 0.0F)
+                    state.density[index] *= std::exp(-settings.sootOxidation * (0.25F + air) *
+                                                     smooth_step(1000.0F, 1400.0F, kelvin) * deltaSeconds);
+                if (settings.radiativeCooling > 0.0F && rise > 0.0F) {
+                    // Implicit in T so a large step cannot undershoot the ambient temperature.
+                    const float scaled = kelvin * 1.0e-3F;
+                    const float loss = settings.radiativeCooling * (0.15F + std::min(state.density[index], 4.0F)) *
+                                       (scaled * scaled * scaled * scaled - ambientFourth);
+                    rise /= 1.0F + loss * deltaSeconds / rise;
+                }
+                state.temperature[index] = ambient + rise;
+                state.fuel[index] = fuel;
+                state.products[index] = products * std::exp(-settings.productsDissipation * deltaSeconds);
+            }
+    });
+    for (const std::uint64_t cells : burning) telemetry.combustionCells += cells;
+}
+
+// Air entering through an open face is clean and at ambient temperature.
+void apply_open_inflow(GridFluidState& state) noexcept {
+    const std::uint8_t open = state.settings.openFaces;
+    if (open == kGridFluidOpenNone) return;
+    const GridFluidDimensions dimensions = state.settings.dimensions;
+    const auto freshen = [&](std::uint32_t x, std::uint32_t y, std::uint32_t z, float inward) {
+        const std::size_t index = cell_index(dimensions, x, y, z);
+        if (!(inward > 0.0F) || state.cellTypes[index] == GridFluidCellType::Solid) return;
+        state.density[index] = 0.0F;
+        state.temperature[index] = state.settings.ambientTemperature;
+        state.fuel[index] = 0.0F;
+        state.flame[index] = 0.0F;
+        if (!state.products.empty()) state.products[index] = 0.0F;
+    };
+    for (std::uint32_t z = 0U; z < dimensions.z; ++z)
+        for (std::uint32_t y = 0U; y < dimensions.y; ++y) {
+            if ((open & kGridFluidOpenNegativeX) != 0U)
+                freshen(0U, y, z, state.velocity.u[u_index(dimensions, 0U, y, z)]);
+            if ((open & kGridFluidOpenPositiveX) != 0U)
+                freshen(dimensions.x - 1U, y, z, -state.velocity.u[u_index(dimensions, dimensions.x, y, z)]);
+        }
+    for (std::uint32_t z = 0U; z < dimensions.z; ++z)
+        for (std::uint32_t x = 0U; x < dimensions.x; ++x) {
+            if ((open & kGridFluidOpenNegativeY) != 0U)
+                freshen(x, 0U, z, state.velocity.v[v_index(dimensions, x, 0U, z)]);
+            if ((open & kGridFluidOpenPositiveY) != 0U)
+                freshen(x, dimensions.y - 1U, z, -state.velocity.v[v_index(dimensions, x, dimensions.y, z)]);
+        }
+    for (std::uint32_t y = 0U; y < dimensions.y; ++y)
+        for (std::uint32_t x = 0U; x < dimensions.x; ++x) {
+            if ((open & kGridFluidOpenNegativeZ) != 0U)
+                freshen(x, y, 0U, state.velocity.w[w_index(dimensions, x, y, 0U)]);
+            if ((open & kGridFluidOpenPositiveZ) != 0U)
+                freshen(x, y, dimensions.z - 1U, -state.velocity.w[w_index(dimensions, x, y, dimensions.z)]);
+        }
+}
+
 void apply_combustion(GridFluidState& state,
                       float deltaSeconds,
-                      GridFluidTelemetry& telemetry) noexcept {
+                      GridFluidTelemetry& telemetry) {
+    if (state.settings.physicalFire) { apply_physical_fire(state, deltaSeconds, telemetry); return; }
     if (!state.settings.combustionEnabled) return;
     for (std::size_t index = 0U; index < state.density.size(); ++index) {
         if (state.cellTypes[index] == GridFluidCellType::Solid) continue;
@@ -713,7 +868,8 @@ void apply_vorticity_confinement(GridFluidState& state, float deltaSeconds) {
     const std::vector<Float3> centered = centered_velocity_field(state);
     std::vector<Float3> curl(centered.size());
     std::vector<float> magnitude(centered.size(), 0.0F);
-    for (std::uint32_t z = 0U; z < dimensions.z; ++z) {
+    for_each_slab(state.settings, dimensions.z, [&](std::uint32_t slabBegin, std::uint32_t slabEnd) {
+    for (std::uint32_t z = slabBegin; z < slabEnd; ++z) {
         for (std::uint32_t y = 0U; y < dimensions.y; ++y) {
             for (std::uint32_t x = 0U; x < dimensions.x; ++x) {
                 const std::int32_t ix = static_cast<std::int32_t>(x);
@@ -736,6 +892,7 @@ void apply_vorticity_confinement(GridFluidState& state, float deltaSeconds) {
             }
         }
     }
+    });
     std::vector<Float3> forces(centered.size());
     const auto magnitude_at = [&](std::int32_t x, std::int32_t y, std::int32_t z) noexcept {
         x = std::clamp(x, 0, static_cast<std::int32_t>(dimensions.x) - 1);
@@ -746,7 +903,8 @@ void apply_vorticity_confinement(GridFluidState& state, float deltaSeconds) {
                                     static_cast<std::uint32_t>(y),
                                     static_cast<std::uint32_t>(z))];
     };
-    for (std::uint32_t z = 0U; z < dimensions.z; ++z) {
+    for_each_slab(state.settings, dimensions.z, [&](std::uint32_t slabBegin, std::uint32_t slabEnd) {
+    for (std::uint32_t z = slabBegin; z < slabEnd; ++z) {
         for (std::uint32_t y = 0U; y < dimensions.y; ++y) {
             for (std::uint32_t x = 0U; x < dimensions.x; ++x) {
                 const std::int32_t ix = static_cast<std::int32_t>(x);
@@ -764,6 +922,7 @@ void apply_vorticity_confinement(GridFluidState& state, float deltaSeconds) {
             }
         }
     }
+    });
     for (std::uint32_t z = 0U; z < dimensions.z; ++z) {
         for (std::uint32_t y = 0U; y < dimensions.y; ++y) {
             for (std::uint32_t x = 1U; x < dimensions.x; ++x) {
@@ -815,8 +974,9 @@ float compute_divergence(GridFluidState& state) noexcept {
                     state.velocity.v[v_index(dimensions, x, y, z)] +
                     state.velocity.w[w_index(dimensions, x, y, z + 1U)] -
                     state.velocity.w[w_index(dimensions, x, y, z)]) * reciprocalCell;
-                state.divergence[index] = value;
-                maximum = std::max(maximum, std::abs(value));
+                const float excess = state.expansion.empty() ? value : value - state.expansion[index];
+                state.divergence[index] = excess;
+                maximum = std::max(maximum, std::abs(excess));
             }
         }
     }
@@ -836,7 +996,11 @@ float compute_divergence(GridFluidState& state) noexcept {
         if (!cell_is_solid(state,
                            static_cast<std::int32_t>(x) + offset[0],
                            static_cast<std::int32_t>(y) + offset[1],
-                           static_cast<std::int32_t>(z) + offset[2])) {
+                           static_cast<std::int32_t>(z) + offset[2]) ||
+            beyond_open_face(state,
+                             static_cast<std::int32_t>(x) + offset[0],
+                             static_cast<std::int32_t>(y) + offset[1],
+                             static_cast<std::int32_t>(z) + offset[2])) {
             diagonal += 1.0F;
         }
     }
@@ -885,8 +1049,12 @@ void apply_pressure_matrix(const GridFluidState& state,
     return result;
 }
 
+std::pair<std::uint32_t, float> solve_pressure_multigrid(GridFluidState& state, float deltaSeconds);
+
 std::pair<std::uint32_t, float> solve_pressure(GridFluidState& state,
                                                float deltaSeconds) {
+    if (state.settings.pressureSolver == GridFluidPressureSolver::MultigridPcg)
+        return solve_pressure_multigrid(state, deltaSeconds);
     const std::size_t count = state.pressure.size();
     std::vector<float> rightHandSide(count, 0.0F);
     std::vector<float> residual(count, 0.0F);
@@ -960,6 +1128,201 @@ std::pair<std::uint32_t, float> solve_pressure(GridFluidState& state,
     return {iterations, relativeResidual};
 }
 
+// Multigrid-preconditioned conjugate gradient. Coarse operators are the Galerkin product for
+// piecewise-constant aggregates of 2x2x2 cells, halved to undo that basis' overestimate of the
+// coarse stiffness, so thin walls and open faces survive coarsening without special cases. The
+// V-cycle mirrors its red-black sweeps, which keeps the preconditioner symmetric for CG.
+struct PressureLevel {
+    std::uint32_t x{}, y{}, z{};
+    std::vector<float> diagonal;                // 0 marks an inactive (solid) cell
+    std::vector<float> linkX, linkY, linkZ;     // coupling to the +x, +y, +z neighbour
+    std::vector<float> solution, rhs;
+
+    [[nodiscard]] std::size_t index(std::uint32_t ix, std::uint32_t iy, std::uint32_t iz) const noexcept {
+        return ix + static_cast<std::size_t>(x) * (iy + static_cast<std::size_t>(y) * iz);
+    }
+    void allocate(std::uint32_t nx, std::uint32_t ny, std::uint32_t nz) {
+        x = nx; y = ny; z = nz;
+        const std::size_t count = static_cast<std::size_t>(nx) * ny * nz;
+        for (auto* values : {&diagonal, &linkX, &linkY, &linkZ, &solution, &rhs}) values->assign(count, 0.0F);
+    }
+    // Sum of link * neighbour value.
+    [[nodiscard]] float neighbours(const std::vector<float>& v, std::uint32_t ix, std::uint32_t iy,
+                                   std::uint32_t iz, std::size_t i) const noexcept {
+        const std::size_t row = x, plane = static_cast<std::size_t>(x) * y;
+        float sum = 0.0F;
+        if (ix > 0U) sum += linkX[i - 1U] * v[i - 1U];
+        if (ix + 1U < x) sum += linkX[i] * v[i + 1U];
+        if (iy > 0U) sum += linkY[i - row] * v[i - row];
+        if (iy + 1U < y) sum += linkY[i] * v[i + row];
+        if (iz > 0U) sum += linkZ[i - plane] * v[i - plane];
+        if (iz + 1U < z) sum += linkZ[i] * v[i + plane];
+        return sum;
+    }
+};
+
+void smooth_colour(const GridFluidSettings& settings, PressureLevel& level, std::uint32_t colour) {
+    for_each_slab(settings, level.z, [&](std::uint32_t begin, std::uint32_t end) {
+        for (std::uint32_t z = begin; z < end; ++z)
+            for (std::uint32_t y = 0U; y < level.y; ++y)
+                for (std::uint32_t x = (y + z + colour) & 1U; x < level.x; x += 2U) {
+                    const std::size_t i = level.index(x, y, z);
+                    if (level.diagonal[i] > 0.0F)
+                        level.solution[i] = (level.rhs[i] + level.neighbours(level.solution, x, y, z, i)) / level.diagonal[i];
+                }
+    });
+}
+
+[[nodiscard]] std::vector<PressureLevel> build_pressure_levels(const GridFluidState& state) {
+    const GridFluidDimensions dimensions = state.settings.dimensions;
+    std::vector<PressureLevel> levels(1U);
+    levels.front().allocate(dimensions.x, dimensions.y, dimensions.z);
+    {
+        PressureLevel& fine = levels.front();
+        for_each_slab(state.settings, dimensions.z, [&](std::uint32_t begin, std::uint32_t end) {
+            for (std::uint32_t z = begin; z < end; ++z)
+                for (std::uint32_t y = 0U; y < dimensions.y; ++y)
+                    for (std::uint32_t x = 0U; x < dimensions.x; ++x) {
+                        const std::size_t i = fine.index(x, y, z);
+                        if (state.cellTypes[i] == GridFluidCellType::Solid) continue;
+                        fine.diagonal[i] = pressure_diagonal(state, x, y, z);
+                        const auto fluid = [&](std::uint32_t nx, std::uint32_t ny, std::uint32_t nz) {
+                            return nx < dimensions.x && ny < dimensions.y && nz < dimensions.z &&
+                                   state.cellTypes[fine.index(nx, ny, nz)] != GridFluidCellType::Solid ? 1.0F : 0.0F;
+                        };
+                        fine.linkX[i] = fluid(x + 1U, y, z);
+                        fine.linkY[i] = fluid(x, y + 1U, z);
+                        fine.linkZ[i] = fluid(x, y, z + 1U);
+                    }
+        });
+    }
+    while (std::max({levels.back().x, levels.back().y, levels.back().z}) > 4U) {
+        PressureLevel coarse;
+        const PressureLevel& fine = levels.back();
+        coarse.allocate((fine.x + 1U) / 2U, (fine.y + 1U) / 2U, (fine.z + 1U) / 2U);
+        for (std::uint32_t z = 0U; z < fine.z; ++z)
+            for (std::uint32_t y = 0U; y < fine.y; ++y)
+                for (std::uint32_t x = 0U; x < fine.x; ++x) {
+                    const std::size_t i = fine.index(x, y, z);
+                    if (!(fine.diagonal[i] > 0.0F)) continue;
+                    const std::size_t c = coarse.index(x / 2U, y / 2U, z / 2U);
+                    // A link inside the aggregate leaves the diagonal twice; one between
+                    // aggregates becomes a coarse link.
+                    float diagonal = fine.diagonal[i];
+                    if ((x & 1U) != 0U) coarse.linkX[c] += 0.5F * fine.linkX[i]; else diagonal -= 2.0F * fine.linkX[i];
+                    if ((y & 1U) != 0U) coarse.linkY[c] += 0.5F * fine.linkY[i]; else diagonal -= 2.0F * fine.linkY[i];
+                    if ((z & 1U) != 0U) coarse.linkZ[c] += 0.5F * fine.linkZ[i]; else diagonal -= 2.0F * fine.linkZ[i];
+                    coarse.diagonal[c] += 0.5F * diagonal;
+                }
+        // Round-off can leave a closed aggregate with a tiny or negative diagonal: solve it as zero.
+        for (float& diagonal : coarse.diagonal) if (diagonal < 1.0e-7F) diagonal = 0.0F;
+        levels.push_back(std::move(coarse));
+    }
+    return levels;
+}
+
+// One V-cycle for levels[depth]: solution = M^-1 rhs.
+void pressure_v_cycle(const GridFluidSettings& settings, std::vector<PressureLevel>& levels, std::size_t depth) {
+    PressureLevel& level = levels[depth];
+    std::fill(level.solution.begin(), level.solution.end(), 0.0F);
+    const bool coarsest = depth + 1U == levels.size();
+    const std::uint32_t sweeps = coarsest ? 12U : 2U;
+    for (std::uint32_t i = 0U; i < sweeps; ++i) { smooth_colour(settings, level, 0U); smooth_colour(settings, level, 1U); }
+    if (!coarsest) {
+        PressureLevel& coarse = levels[depth + 1U];
+        std::fill(coarse.rhs.begin(), coarse.rhs.end(), 0.0F);
+        // Slabs over coarse planes, so no two workers add into the same coarse cell.
+        for_each_slab(settings, coarse.z, [&](std::uint32_t begin, std::uint32_t end) {
+            for (std::uint32_t z = begin * 2U; z < std::min(end * 2U, level.z); ++z)
+                for (std::uint32_t y = 0U; y < level.y; ++y)
+                    for (std::uint32_t x = 0U; x < level.x; ++x) {
+                        const std::size_t i = level.index(x, y, z);
+                        if (!(level.diagonal[i] > 0.0F)) continue;
+                        coarse.rhs[coarse.index(x / 2U, y / 2U, z / 2U)] += level.rhs[i] -
+                            level.diagonal[i] * level.solution[i] + level.neighbours(level.solution, x, y, z, i);
+                    }
+        });
+        pressure_v_cycle(settings, levels, depth + 1U);
+        for_each_slab(settings, level.z, [&](std::uint32_t begin, std::uint32_t end) {
+            for (std::uint32_t z = begin; z < end; ++z)
+                for (std::uint32_t y = 0U; y < level.y; ++y)
+                    for (std::uint32_t x = 0U; x < level.x; ++x) {
+                        const std::size_t i = level.index(x, y, z);
+                        if (level.diagonal[i] > 0.0F)
+                            level.solution[i] += coarse.solution[coarse.index(x / 2U, y / 2U, z / 2U)];
+                    }
+        });
+    }
+    for (std::uint32_t i = 0U; i < sweeps; ++i) { smooth_colour(settings, level, 1U); smooth_colour(settings, level, 0U); }
+}
+
+std::pair<std::uint32_t, float> solve_pressure_multigrid(GridFluidState& state, float deltaSeconds) {
+    const GridFluidSettings& settings = state.settings;
+    std::vector<PressureLevel> levels = build_pressure_levels(state);
+    PressureLevel& fine = levels.front();
+    const std::size_t count = state.pressure.size();
+    const std::size_t plane = static_cast<std::size_t>(fine.x) * fine.y;
+    const float scale = settings.cellSize * settings.cellSize / std::max(deltaSeconds, 1.0e-6F);
+    std::vector<float> residual(count, 0.0F), direction(count, 0.0F), applied(count, 0.0F);
+    const auto each_plane = [&](const auto& body) {
+        for_each_slab(settings, fine.z, [&](std::uint32_t begin, std::uint32_t end) {
+            for (std::uint32_t z = begin; z < end; ++z) body(z, plane * z, plane * (z + 1U));
+        });
+    };
+    const auto dot = [&](const std::vector<float>& a, const std::vector<float>& b) {
+        std::vector<double> planes(fine.z, 0.0);
+        each_plane([&](std::uint32_t z, std::size_t first, std::size_t last) {
+            double sum = 0.0;
+            for (std::size_t i = first; i < last; ++i) sum += static_cast<double>(a[i]) * b[i];
+            planes[z] = sum;
+        });
+        return std::accumulate(planes.begin(), planes.end(), 0.0);
+    };
+    const auto apply = [&](const std::vector<float>& input, std::vector<float>& output) {
+        each_plane([&](std::uint32_t z, std::size_t first, std::size_t) {
+            std::size_t i = first;
+            for (std::uint32_t y = 0U; y < fine.y; ++y)
+                for (std::uint32_t x = 0U; x < fine.x; ++x, ++i)
+                    output[i] = fine.diagonal[i] > 0.0F
+                        ? fine.diagonal[i] * input[i] - fine.neighbours(input, x, y, z, i) : 0.0F;
+        });
+    };
+    double rhsNormSquared = 0.0;
+    for (std::size_t i = 0U; i < count; ++i) {
+        if (!(fine.diagonal[i] > 0.0F)) { state.pressure[i] = 0.0F; continue; }
+        residual[i] = -state.divergence[i] * scale;
+        rhsNormSquared += static_cast<double>(residual[i]) * residual[i];
+        if (!settings.warmStartPressure) state.pressure[i] = 0.0F;
+    }
+    rhsNormSquared = std::max(rhsNormSquared, 1.0e-30);
+    apply(state.pressure, applied);
+    for (std::size_t i = 0U; i < count; ++i) residual[i] -= applied[i];
+    const auto relative = [&] { return static_cast<float>(std::sqrt(dot(residual, residual) / rhsNormSquared)); };
+    float relativeResidual = relative();
+    std::uint32_t iterations = 0U;
+    double rz = 0.0;
+    while (iterations < settings.pressureMaximumIterations && relativeResidual > settings.pressureRelativeTolerance) {
+        fine.rhs = residual;
+        pressure_v_cycle(settings, levels, 0U);
+        const double nextRz = dot(residual, fine.solution);
+        if (!(nextRz > 1.0e-30)) break;
+        const float beta = iterations == 0U ? 0.0F : static_cast<float>(nextRz / rz);
+        rz = nextRz;
+        for (std::size_t i = 0U; i < count; ++i) direction[i] = fine.solution[i] + beta * direction[i];
+        apply(direction, applied);
+        const double curvature = dot(direction, applied);
+        if (!(curvature > 1.0e-30)) break;
+        const float alpha = static_cast<float>(rz / curvature);
+        for (std::size_t i = 0U; i < count; ++i) {
+            state.pressure[i] += alpha * direction[i];
+            residual[i] -= alpha * applied[i];
+        }
+        relativeResidual = relative();
+        ++iterations;
+    }
+    return {iterations, relativeResidual};
+}
+
 void project_velocity(GridFluidState& state, float deltaSeconds) noexcept {
     const GridFluidDimensions dimensions = state.settings.dimensions;
     const float scale = deltaSeconds / state.settings.cellSize;
@@ -1008,25 +1371,46 @@ void project_velocity(GridFluidState& state, float deltaSeconds) noexcept {
             }
         }
     }
+    // Open domain faces: the pressure beyond them is zero.
+    const std::uint8_t open = state.settings.openFaces;
+    if (open == kGridFluidOpenNone) return;
+    const auto pressure_at = [&](std::uint32_t x, std::uint32_t y, std::uint32_t z) noexcept {
+        return state.pressure[cell_index(dimensions, x, y, z)];
+    };
+    for (std::uint32_t z = 0U; z < dimensions.z; ++z)
+        for (std::uint32_t y = 0U; y < dimensions.y; ++y) {
+            if ((open & kGridFluidOpenNegativeX) != 0U)
+                state.velocity.u[u_index(dimensions, 0U, y, z)] -= scale * pressure_at(0U, y, z);
+            if ((open & kGridFluidOpenPositiveX) != 0U)
+                state.velocity.u[u_index(dimensions, dimensions.x, y, z)] += scale * pressure_at(dimensions.x - 1U, y, z);
+        }
+    for (std::uint32_t z = 0U; z < dimensions.z; ++z)
+        for (std::uint32_t x = 0U; x < dimensions.x; ++x) {
+            if ((open & kGridFluidOpenNegativeY) != 0U)
+                state.velocity.v[v_index(dimensions, x, 0U, z)] -= scale * pressure_at(x, 0U, z);
+            if ((open & kGridFluidOpenPositiveY) != 0U)
+                state.velocity.v[v_index(dimensions, x, dimensions.y, z)] += scale * pressure_at(x, dimensions.y - 1U, z);
+        }
+    for (std::uint32_t y = 0U; y < dimensions.y; ++y)
+        for (std::uint32_t x = 0U; x < dimensions.x; ++x) {
+            if ((open & kGridFluidOpenNegativeZ) != 0U)
+                state.velocity.w[w_index(dimensions, x, y, 0U)] -= scale * pressure_at(x, y, 0U);
+            if ((open & kGridFluidOpenPositiveZ) != 0U)
+                state.velocity.w[w_index(dimensions, x, y, dimensions.z)] += scale * pressure_at(x, y, dimensions.z - 1U);
+        }
 }
 
-[[nodiscard]] float maximum_speed(const GridFluidState& state) noexcept {
-    float maximum = 0.0F;
+[[nodiscard]] float maximum_speed(const GridFluidState& state) {
     const GridFluidDimensions dimensions = state.settings.dimensions;
-    for (std::uint32_t z = 0U; z < dimensions.z; ++z) {
-        for (std::uint32_t y = 0U; y < dimensions.y; ++y) {
-            for (std::uint32_t x = 0U; x < dimensions.x; ++x) {
-                const Float3 position{
-                    (static_cast<float>(x) + 0.5F) * state.settings.cellSize,
-                    (static_cast<float>(y) + 0.5F) * state.settings.cellSize,
-                    (static_cast<float>(z) + 0.5F) * state.settings.cellSize,
-                };
-                maximum = std::max(maximum,
-                    length(sample_velocity(state.settings, state.velocity, position)));
-            }
-        }
-    }
-    return maximum;
+    std::vector<float> planes(dimensions.z, 0.0F);
+    for_each_slab(state.settings, dimensions.z, [&](std::uint32_t begin, std::uint32_t end) {
+        for (std::uint32_t z = begin; z < end; ++z)
+            for (std::uint32_t y = 0U; y < dimensions.y; ++y)
+                for (std::uint32_t x = 0U; x < dimensions.x; ++x)
+                    planes[z] = std::max(planes[z], length(sample_velocity(
+                        state.settings, state.velocity, cell_center(state.settings, x, y, z))));
+    });
+    return *std::max_element(planes.begin(), planes.end());
 }
 
 void repair_nonfinite(GridFluidState& state, GridFluidTelemetry& telemetry) noexcept {
@@ -1047,6 +1431,8 @@ void repair_nonfinite(GridFluidState& state, GridFluidTelemetry& telemetry) noex
     repair(state.flame, 0.0F);
     repair(state.pressure, 0.0F);
     repair(state.divergence, 0.0F);
+    repair(state.products, 0.0F);
+    repair(state.expansion, 0.0F);
 }
 
 [[nodiscard]] bool point_inside_solid(const GridFluidState& state,
@@ -1144,7 +1530,17 @@ bool GridFluidSettings::validate(std::string* error) const {
         !finite(smokeYield) || smokeYield < 0.0F ||
         !finite(flameYield) || flameYield < 0.0F ||
         pressureMaximumIterations == 0U ||
-        !(pressureRelativeTolerance > 0.0F) || !finite(pressureRelativeTolerance)) {
+        !(pressureRelativeTolerance > 0.0F) || !finite(pressureRelativeTolerance) ||
+        openFaces > 0x3FU || !(ambientKelvin > 0.0F) || !finite(ambientKelvin) ||
+        !(maximumFlameKelvin > ambientKelvin) || !finite(maximumFlameKelvin) ||
+        !(airFuelRatio > 0.0F) || !finite(airFuelRatio) ||
+        !finite(gasExpansion) || gasExpansion < 0.0F || gasExpansion > 1.0F ||
+        // Expanding gas needs somewhere to go: a sealed box has no solution.
+        (physicalFire && gasExpansion > 0.0F && openFaces == kGridFluidOpenNone) ||
+        !finite(maximumExpansionRate) || maximumExpansionRate < 0.0F ||
+        !finite(radiativeCooling) || radiativeCooling < 0.0F ||
+        !finite(sootOxidation) || sootOxidation < 0.0F ||
+        !finite(productsDissipation) || productsDissipation < 0.0F) {
         set_error(error, "grid-fluid settings contain invalid or unbounded values");
         return false;
     }
@@ -1173,7 +1569,9 @@ bool GridFluidState::validate(std::string* error) const {
     const std::size_t count = static_cast<std::size_t>(settings.dimensions.cell_count());
     if (density.size() != count || temperature.size() != count || fuel.size() != count ||
         flame.size() != count || pressure.size() != count || divergence.size() != count ||
-        cellTypes.size() != count) {
+        cellTypes.size() != count || products.size() != (settings.physicalFire ? count : 0U) ||
+        expansion.size() != products.size() ||
+        (!expansionSource.empty() && (!settings.physicalFire || expansionSource.size() != count))) {
         set_error(error, "grid-fluid cell-centered field sizes do not match dimensions");
         return false;
     }
@@ -1199,19 +1597,29 @@ GridFluidState make_grid_fluid_state(const GridFluidSettings& settings,
     state.pressure.assign(count, 0.0F);
     state.divergence.assign(count, 0.0F);
     state.cellTypes.assign(count, GridFluidCellType::Fluid);
+    if (settings.physicalFire) {
+        state.products.assign(count, 0.0F);
+        state.expansion.assign(count, 0.0F);
+    }
     return state;
 }
 
-SimulationStepPlan plan_grid_fluid_step(float frameDeltaSeconds,
-                                        const GridFluidState& state) {
+namespace {
+[[nodiscard]] SimulationStepPlan plan_step(float frameDeltaSeconds, const GridFluidState& state, float speed) {
     SimulationStepPolicy policy;
     policy.frameDeltaSeconds = frameDeltaSeconds;
-    policy.maximumSpeed = maximum_speed(state);
+    policy.maximumSpeed = speed;
     policy.characteristicLength = state.settings.cellSize;
     policy.maximumDisplacementFraction = state.settings.maximumCfl;
     policy.maximumSubstepSeconds = state.settings.maximumSubstepSeconds;
     policy.maximumSubsteps = state.settings.maximumSubsteps;
     return plan_simulation_step(policy);
+}
+} // namespace
+
+SimulationStepPlan plan_grid_fluid_step(float frameDeltaSeconds,
+                                        const GridFluidState& state) {
+    return plan_step(frameDeltaSeconds, state, maximum_speed(state));
 }
 
 GridFluidTelemetry step_grid_fluid(GridFluidState& state,
@@ -1220,32 +1628,27 @@ GridFluidTelemetry step_grid_fluid(GridFluidState& state,
     if (!state.validate() || !(frameDeltaSeconds > 0.0F) || !finite(frameDeltaSeconds)) {
         return telemetry;
     }
-    const SimulationStepPlan plan = plan_grid_fluid_step(frameDeltaSeconds, state);
+    const float speed = maximum_speed(state);
+    const SimulationStepPlan plan = plan_step(frameDeltaSeconds, state, speed);
     if (!plan.enabled) return telemetry;
     telemetry.substeps = plan.substeps;
     telemetry.substepBudgetClamped = plan.clamped;
-    telemetry.maximumSpeedBefore = maximum_speed(state);
+    telemetry.maximumSpeedBefore = speed;
     for (std::uint32_t substep = 0U; substep < plan.substeps; ++substep) {
         state.previousVelocity = state.velocity;
         advect_velocity(state, plan.substepSeconds, telemetry);
 
-        std::vector<float> nextDensity;
-        std::vector<float> nextTemperature;
-        std::vector<float> nextFuel;
-        std::vector<float> nextFlame;
-        advect_centered(state, state.density, nextDensity, plan.substepSeconds,
-                        state.settings.scalarAdvection, true);
-        advect_centered(state, state.temperature, nextTemperature, plan.substepSeconds,
-                        state.settings.scalarAdvection, false);
-        advect_centered(state, state.fuel, nextFuel, plan.substepSeconds,
-                        state.settings.scalarAdvection, true);
-        advect_centered(state, state.flame, nextFlame, plan.substepSeconds,
-                        state.settings.scalarAdvection, true);
-        telemetry.scalarCellsAdvected += state.density.size() * 4U;
-        state.density = std::move(nextDensity);
-        state.temperature = std::move(nextTemperature);
-        state.fuel = std::move(nextFuel);
-        state.flame = std::move(nextFlame);
+        std::vector<ScalarField> fields{{&state.density, {}, {}, true}, {&state.temperature, {}, {}, false},
+                                        {&state.fuel, {}, {}, true}, {&state.flame, {}, {}, true}};
+        if (state.settings.physicalFire) fields.push_back({&state.products, {}, {}, true});
+        advect_scalars(state, fields, plan.substepSeconds);
+        telemetry.scalarCellsAdvected += state.density.size() * fields.size();
+        state.density = std::move(fields[0].forward);
+        state.temperature = std::move(fields[1].forward);
+        state.fuel = std::move(fields[2].forward);
+        state.flame = std::move(fields[3].forward);
+        if (state.settings.physicalFire) state.products = std::move(fields[4].forward);
+        apply_open_inflow(state);
 
         apply_combustion(state, plan.substepSeconds, telemetry);
         dissipate_scalars(state, plan.substepSeconds);
@@ -1282,12 +1685,34 @@ void clear_grid_fluid(GridFluidState& state) noexcept {
     std::fill(state.flame.begin(), state.flame.end(), 0.0F);
     std::fill(state.pressure.begin(), state.pressure.end(), 0.0F);
     std::fill(state.divergence.begin(), state.divergence.end(), 0.0F);
+    std::fill(state.products.begin(), state.products.end(), 0.0F);
+    std::fill(state.expansion.begin(), state.expansion.end(), 0.0F);
     state.frameIndex = 0U;
 }
 
 void clear_grid_fluid_obstacles(GridFluidState& state) noexcept {
     std::fill(state.cellTypes.begin(), state.cellTypes.end(), GridFluidCellType::Fluid);
     (void)enforce_boundaries(state);
+}
+
+std::uint64_t set_grid_fluid_solid_mask(GridFluidState& state, const std::vector<std::uint8_t>& mask) {
+    if (mask.size() != state.cellTypes.size()) return 0U;
+    std::uint64_t changed = 0U;
+    for (std::size_t index = 0U; index < mask.size(); ++index) {
+        const GridFluidCellType type = mask[index] != 0U ? GridFluidCellType::Solid : GridFluidCellType::Fluid;
+        if (state.cellTypes[index] == type) continue;
+        state.cellTypes[index] = type;
+        state.density[index] = 0.0F;
+        state.temperature[index] = state.settings.ambientTemperature;
+        state.fuel[index] = 0.0F;
+        state.flame[index] = 0.0F;
+        state.pressure[index] = 0.0F;
+        if (!state.products.empty()) state.products[index] = 0.0F;
+        if (!state.expansion.empty()) state.expansion[index] = 0.0F;
+        ++changed;
+    }
+    if (changed != 0U) (void)enforce_boundaries(state);
+    return changed;
 }
 
 bool set_grid_fluid_solid_box(GridFluidState& state,

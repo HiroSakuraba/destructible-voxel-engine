@@ -1,9 +1,8 @@
 #pragma once
 
 // ============================================================================
-// Destructible Voxel Engine (DVE) — RealTimeParticle (2026) Volume View
-// Lightweight read-only snapshot of an active RTP sparse smoke/fire volume
-// consumed by both CPU and Vulkan player renderers (zero heavy includes).
+// Read-only snapshot of an active RealTimeParticle smoke/fire volume, consumed by the CPU and
+// Vulkan player renderers.
 // ============================================================================
 
 #include <array>
@@ -13,33 +12,51 @@
 
 namespace dve::rtp {
 
+// The flame's light, clustered into a few points. Intensity is linear RGB radiant intensity in
+// scene units (irradiance = intensity / metres^2), the unit of SceneLight::intensity.
+struct RtpFlameLight {
+    std::array<float, 3> position{};
+    std::array<float, 3> intensity{};
+    float radius{0.1F};   // metres; softens the falloff inside the flame
+};
+inline constexpr std::size_t kMaximumFlameLights = 4U;
+
 struct RtpVolumeView {
-    std::uint32_t gridX{32U};
-    std::uint32_t gridY{32U};
-    std::uint32_t gridZ{32U};
+    std::uint32_t gridX{0U};
+    std::uint32_t gridY{0U};
+    std::uint32_t gridZ{0U};
 
     // World-space bounding box in metres
     std::array<float, 3> worldMin{-1.4F, -0.3F, -1.4F};
     std::array<float, 3> worldMax{ 1.4F,  2.5F,  1.4F};
 
-    // Dense 3D preview grid (size = gridX * gridY * gridZ), layout: (z * gridY + y) * gridX + x
-    std::vector<float> density{};
+    // Cell-centred fields, layout (z * gridY + y) * gridX + x.
+    std::vector<float> density{};    // soot and smoke
+    std::vector<float> flame{};      // burning soot, gone within a fraction of a second
     std::vector<float> tempK{};
+    std::vector<float> sunLight{};   // share of sunlight reaching the cell through the smoke
+    std::vector<float> skyLight{};   // same for light from straight above
+
+    std::vector<RtpFlameLight> lights{};   // at most kMaximumFlameLights
 
     std::uint32_t activeBricks{0U};
     std::uint64_t simFrame{0U};
+    std::uint64_t revision{0U};      // changes whenever the fields above do
     float         ambientTempK{294.0F};
     float         maxTempK{294.0F};
     float         maxSmoke{0.0F};
-    float         blackbodyIntensity{1.0F};
-    float         smokeAlbedo{0.78F};
+    float         smokeExtinction{6.0F};   // 1/m per unit of density
+    float         flameExtinction{2.0F};   // 1/m per unit of flame
+    float         emissionScale{0.0F};     // blackbody radiance -> scene radiance
+    std::array<float, 3> flameGlow{};      // radiance of the flame field itself, for effects that glow cold
+    std::array<float, 3> smokeAlbedo{0.78F, 0.78F, 0.78F};
     bool          combustionEnabled{false};
     std::string   presetName{};
 
     [[nodiscard]] bool valid() const noexcept {
         const std::size_t expected = static_cast<std::size_t>(gridX) * gridY * gridZ;
-        return gridX > 0U && gridY > 0U && gridZ > 0U &&
-               density.size() == expected && tempK.size() == expected;
+        return expected > 0U && density.size() == expected && flame.size() == expected &&
+               tempK.size() == expected && sunLight.size() == expected && skyLight.size() == expected;
     }
 };
 

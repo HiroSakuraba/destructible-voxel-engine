@@ -1,28 +1,42 @@
-# DVE + RealTimeParticle (2026) Port — Intel Arc B570 12 GB XPU
+# RealTimeParticle fire and smoke in DVE
 
-This drop-in bundle integrates **RealTimeParticle (2026)** (Tracks 1–8 + 27 Xe2-HPG SIMD16 Slang kernels) directly into `HiroSakuraba/destructible-voxel-engine` (`E:\Gemini\dve`) targeting your **Intel Arc B570 12 GB XPU** (Vulkan 1.4, `VK_KHR_ray_query`, Xe2 SIMD16).
+`dve_player --rtp-preset assets/rtp_presets/110_Campfire.rtpp` plays an effect in any scene, on the
+CPU and Vulkan renderers.
 
-## What Was Wired Into DVE
-- **`include/dve/render/lighting_options.hpp` & `src/render/lighting_options.cpp`**: Added `DeviceCapabilities::vulkanIntelArcB570Xpu()` enabling ray-traced direct/specular/RTAO, dynamic GI, reference path trace, full-frame denoiser, validated destruction graph, `4` bounces, and `16` reflection probes.
-- **`include/dve/rtp_plugin.hpp` & `src/rtp_plugin.cpp` (`dve::rtp::RtpPlugin`)**:
-  - Resolves **UX-1** lighting profiles against `vulkanIntelArcB570Xpu()` (with automatic fallback to `vulkanGtx1080Current()`).
-  - Loads binary RTP presets (`assets/rtp_presets/100..103`) and maps dimensions, advection, buoyancy, and vorticity directly into DVE's `dve::GridFluidSettings`.
-  - Injects glowing sparse volumetric bricks into DVE's real **LI-1** `dve::render::LightRegistry` (`LightKind::EmissiveVoxelFace`) and builds `RegionalPdf` + `AliasTable`.
-  - Builds DVE's real **WF-1** `HdrCubemap` + `WaveletEnvSampler` (`EnvGuideMode::HaarPositiveGuide`) coupled to peak combustion temperature.
-  - Reacts to `dve::RegionDirtyDispatchStats` to trigger Track 8 Voronoi fracture shards + fire-charred ARM PBR maps with `0` NaNs.
-- **`include/dve/rtp/` (12 headers)**: Complete zero-dependency C++23 RTP engine modules (Tracks 1–8 + DVE bridge).
-- **`shaders/rtp_shaders.slang` & `cmake/DveSlangShaders.cmake`**: Compiles all **27 Xe2 `[WaveSize(16)]` Slang kernels** to SPIR-V 1.6 automatically when `slangc` (bundled with Vulkan SDK 1.3.296+) is present.
-- **`CMakeLists.txt` & `tests/test_rtp_plugin.cpp`**: Adds `DVE_ENABLE_RTP_PLUGIN` (ON by default) and CTest target `dve_rtp_plugin_tests`.
+| Option | Meaning |
+| --- | --- |
+| `--rtp-at X,Y,Z` | Foot of the effect, world metres. Default: the ground under the camera's target |
+| `--rtp-size f` | Half its width in metres. Default: the effect's own size |
+| `--rtp-quality low\|medium\|high` | Smoke grid 24, 40 or 56 cells wide |
+| `--rtp-once` | Do not loop a one-shot |
+| `--rtp-impacts` | Voxel damage inside the volume sets off a burst there |
 
-## Apply to `E:\Gemini\dve` (Windows 10/11 & Linux)
-1. Extract `DVE-RTP-B570-Port.zip` directly over the root of `E:\Gemini\dve` (replacing `CMakeLists.txt`, `include/dve/render/lighting_options.hpp`, and `src/render/lighting_options.cpp`).
-2. Refresh `SOURCE_MANIFEST.sha256` before committing:
-   ```bash
-   ./scripts/update_source_manifest.sh
-   ```
-3. Build and run the verified CTest target:
-   ```bash
-   cmake --preset windows-release   # or linux-release
-   cmake --build --preset windows-release --target dve_rtp_plugin_tests
-   ctest --preset windows-release -R dve_rtp_plugin_tests --output-on-failure
-   ```
+## How it works
+
+1. **Simulation** (`src/rtp_plugin.cpp`): one `dve::GridFluidState` with `physicalFire`, open faces
+   and the multigrid pressure solver. Fuel gas burns only where it meets air, soot radiates and
+   burns off, and hot gas expands. `RtpEffectTimeline` decides when fuel, smoke and pressure are
+   released. Each effect kind has its own shape: column, fireball, ring, tendrils, splash, impact.
+2. **Solids**: `RtpPlugin::setSolids` samples a world-space test over the grid. The player passes its
+   `SceneVoxelGrid`, which updates when a voxel object changes, so destruction opens real gaps.
+   `setColliders` adds spheres, boxes and capsules.
+3. **Light**: every cell stores how much sun and sky reaches it through the smoke. The flame is
+   grouped into at most four point lights that light the scene and the smoke.
+4. **Rendering**: `composite_rtp_volume_hdr` (CPU) and `player_rtp_volume_ps.hlsl` (Vulkan) evaluate
+   the same integral from the same constants, before exposure and tonemapping, up to scene depth.
+   What absorbs also emits, so a thick flame tends to its blackbody colour and never beyond it.
+
+With a window, the fluid steps on a worker thread and the player shows the newest finished step.
+Headless runs wait for each step, so their frames are reproducible.
+
+## Limits
+
+- The fluid runs on the CPU. The Slang kernels in `shaders/rtp_shaders.slang` are compiled when
+  `slangc` is present but nothing in DVE dispatches them.
+- On Vulkan the flame's light has no shadows. The CPU renderer traces them.
+- Only voxel objects block smoke; polygon objects do not.
+- The two GPU-preset effects "Venom" and "Alien Blood" are drawn as stylised glowing fluids; their
+  particle layers are not simulated.
+
+Sources and licences: `third_party/procedural-fire-NOTICE.md`, `third_party/pixelfx-NOTICE.md`,
+`third_party/openember-NOTICE.md`.

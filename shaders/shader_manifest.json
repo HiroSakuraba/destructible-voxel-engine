@@ -3680,6 +3680,12 @@
           "register": "s5"
         },
         {
+          "name": "gRtpVolumeSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s6"
+        },
+        {
           "name": "gSceneColor",
           "kind": "sampled_texture",
           "access": "read",
@@ -3708,6 +3714,45 @@
           "kind": "sampled_texture",
           "access": "read",
           "register": "t5"
+        },
+        {
+          "name": "gRtpVolume",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t6"
+        }
+      ]
+    },
+    {
+      "name": "player_rtp_volume_ps",
+      "source": "player_rtp_volume_ps.hlsl",
+      "stage": "pixel",
+      "entry": "main",
+      "profile": "ps_6_0",
+      "bindings": [
+        {
+          "name": "RtpVolumeConstants",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b0"
+        },
+        {
+          "name": "gDepthSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s0"
+        },
+        {
+          "name": "gSceneDepth",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t0"
+        },
+        {
+          "name": "gCells",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t2"
         }
       ]
     },

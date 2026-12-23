@@ -462,7 +462,8 @@ public:
         camera.nearPlane *= toUnits;
         camera.farPlane *= toUnits;
 
-        const RenderEnvironment environment = apply_cpu_render_quality(view.environment, options_.quality);
+        RenderEnvironment environment = apply_cpu_render_quality(view.environment, options_.quality);
+        if (view.rtpVolume != nullptr) append_flame_lights(*view.rtpVolume, environment.lights);
         if (!environment.validate(error))
           return false;
         clear_background(environment, camera);
@@ -571,6 +572,8 @@ public:
         }
         apply_underwater_volume_hdr(view,environment,target_);
         draw_underwater_motes_hdr(view,environment,target_);
+        if (view.rtpVolume != nullptr)
+            (void)composite_rtp_volume_hdr(*view.rtpVolume, camera, environment, target_, voxelSize, options_.threadCount);
         ++frameIndex_;
         if (sceneLighting) (void)render::apply_cpu_bloom(target_, environment);
         stats_.renderMilliseconds = milliseconds_since(start);
@@ -582,7 +585,6 @@ public:
         draw_ocean_surface(view.ocean,view.oceanTime,view.waterVolume,view.camera,target_,frame_.pixels);
         draw_water_spray(view.waterSpray,view.camera,target_,frame_.pixels);
         draw_racing_effects(view.racingEffects,view.camera,target_,frame_.pixels);
-        if (view.rtpVolume != nullptr) composite_rtp_volume_rgba8(*view.rtpVolume, view.camera, frame_);
         if(view.prototypeHud)draw_prototype_hud(frame_.pixels,frame_.width,frame_.height,*view.prototypeHud);
         stats_.resolveMilliseconds = milliseconds_since(resolveStart);
         rendered_ = true;

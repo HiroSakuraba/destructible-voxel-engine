@@ -130,6 +130,7 @@ add_library(dve_core
     src/fragment.cpp
     src/work_debt.cpp
     src/job_system.cpp
+    src/render/blackbody.cpp
     src/derived_jobs.cpp
     src/gpu_brick_mirror.cpp
     src/packed_brickmap.cpp
@@ -304,7 +305,10 @@ if(DVE_ENABLE_GRID_FLUIDS)
     target_compile_definitions(dve_core PUBLIC DVE_ENABLE_GRID_FLUIDS=1)
 endif()
 if(DVE_ENABLE_RTP_PLUGIN)
-    target_sources(dve_core PRIVATE src/rtp_plugin.cpp)
+    if(NOT DVE_ENABLE_GRID_FLUIDS)
+        message(FATAL_ERROR "DVE_ENABLE_RTP_PLUGIN requires DVE_ENABLE_GRID_FLUIDS")
+    endif()
+    target_sources(dve_core PRIVATE src/rtp_plugin.cpp src/rtp_effect_timeline.cpp)
     target_compile_definitions(dve_core PUBLIC DVE_ENABLE_RTP_PLUGIN=1)
     include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/DveSlangShaders.cmake")
     dve_add_slang_shader_suite(dve_rtp_slang_shaders "${CMAKE_CURRENT_SOURCE_DIR}/shaders/rtp_shaders.slang")
@@ -2005,7 +2009,7 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
             set(_dve_player_spv)
             foreach(_shader IN ITEMS live_ibl_material_vs live_ibl_material_ps live_environment_skybox_vs
                                      live_environment_skybox_ps live_csm_caster_vs live_csm_caster_ps
-                                     player_present_vs player_present_ps player_ssao_ps player_traced_ao_ps player_traced_gi_ps player_rc_cascade_ps player_rc_gather_ps player_gi_temporal_ps player_gi_upsample_ps player_split_rc_surface_cs player_split_rc_trace_cs player_split_rc_upsample_cs player_split_rc_clear_cs player_split_rc_prepare_cs player_split_rc_weighted_merge_cs split_rc_probe_assign_cs split_rc_intervals_cs split_rc_compact_offsets_cs split_rc_build_queries_cs split_rc_accumulate_cs split_rc_resolve_cs split_rc_spatial_merge_cs split_rc_scatter_cs split_rc_diffuse_gather_cs)
+                                     player_present_vs player_present_ps player_rtp_volume_ps player_ssao_ps player_traced_ao_ps player_traced_gi_ps player_rc_cascade_ps player_rc_gather_ps player_gi_temporal_ps player_gi_upsample_ps player_split_rc_surface_cs player_split_rc_trace_cs player_split_rc_upsample_cs player_split_rc_clear_cs player_split_rc_prepare_cs player_split_rc_weighted_merge_cs split_rc_probe_assign_cs split_rc_intervals_cs split_rc_compact_offsets_cs split_rc_build_queries_cs split_rc_accumulate_cs split_rc_resolve_cs split_rc_spatial_merge_cs split_rc_scatter_cs split_rc_diffuse_gather_cs)
                 if(_shader MATCHES "_vs$")
                     set(_profile vs_6_0)
                 elseif(_shader MATCHES "_cs$")
@@ -4370,18 +4374,18 @@ if(DVE_ENABLE_RTP_PLUGIN AND BUILD_TESTING)
              COMMAND dve_rtp_plugin_tests
              WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 
-    add_executable(dve_rtp_composite_tests
-        tests/test_rtp_composite.cpp
-        src/player/rtp_volume_pass.cpp
-        src/player/frame_image.cpp
-        src/rgba8_png.cpp
-    )
-    target_include_directories(dve_rtp_composite_tests PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/include
-        ${CMAKE_CURRENT_SOURCE_DIR}/src/player
-    )
-    target_link_libraries(dve_rtp_composite_tests PRIVATE dve_core)
-    add_test(NAME dve_rtp_composite_tests
-             COMMAND dve_rtp_composite_tests
-             WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+    add_executable(dve_blackbody_tests tests/test_blackbody.cpp)
+    target_link_libraries(dve_blackbody_tests PRIVATE dve_core)
+    add_test(NAME dve_blackbody_tests COMMAND dve_blackbody_tests)
+
+    if(TARGET dve_render_bridge)
+        add_executable(dve_rtp_composite_tests
+            tests/test_rtp_composite.cpp
+            src/player/rtp_volume_pass.cpp)
+        target_include_directories(dve_rtp_composite_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/player)
+        target_link_libraries(dve_rtp_composite_tests PRIVATE dve::core dve::render_bridge)
+        add_test(NAME dve_rtp_composite_tests
+                 COMMAND dve_rtp_composite_tests
+                 WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+    endif()
 endif()

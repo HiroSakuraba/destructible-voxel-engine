@@ -14,9 +14,12 @@ DVE_LIVE_IMAGE(4,0) Texture2D<float4> gAerialTransmittance : register(t4);
 DVE_LIVE_IMAGE(4,0) SamplerState gAerialTransmittanceSampler : register(s4);
 DVE_LIVE_IMAGE(5,0) Texture2D<float4> gAerialInscatter : register(t5);
 DVE_LIVE_IMAGE(5,0) SamplerState gAerialInscatterSampler : register(s5);
+DVE_LIVE_IMAGE(6,0) Texture2D<float4> gRtpVolume : register(t6);
+DVE_LIVE_IMAGE(6,0) SamplerState gRtpVolumeSampler : register(s6);
 DVE_LIVE_BIND(1,0) cbuffer PlayerPresentConstants : register(b0) {
     float4 gTintExposure;   // rgb global tint, w linear exposure multiplier
-    uint4 gPresentOptions;  // x tonemap operator, y background: 0 none, 1 flat sky, 2 sky gradient, 3 physical sky
+    uint4 gPresentOptions;  // x tonemap operator, y background: 0 none, 1 flat sky, 2 sky gradient, 3 physical sky,
+                            // z 1: composite the RealTimeParticle volume
     float4 gSkyColor;       // RenderEnvironment::skyColor (linear radiance)
     float4x4 gInverseViewProjection;
     float4 gCameraPosition;
@@ -90,6 +93,10 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0 {
         radiance = Background(uv);
     else if (gAerial.x > 0.5F && depth < 1.0F)
         radiance = ApplyAerialPerspective(radiance, uv, depth);
+    if (gPresentOptions.z != 0u) {
+        const float4 volume = gRtpVolume.SampleLevel(gRtpVolumeSampler, uv, 0.0F);   // light, transmittance
+        radiance = radiance * volume.a + volume.rgb;
+    }
     const float3 color = max(radiance, 0.0F.xxx) * gTintExposure.rgb * gTintExposure.w;
     float3 mapped;
     if (gPresentOptions.x == kPresentTonemapACES) mapped = TonemapACES(color);

@@ -70,21 +70,6 @@ function(dve_add_slang_shader_suite TARGET_NAME SLANG_SOURCE)
         list(APPEND _spv_outputs "${_spv}")
     endforeach()
 
-    set(_composite_slang "${CMAKE_CURRENT_SOURCE_DIR}/shaders/rtp_volume_composite.slang")
-    if(EXISTS "${_composite_slang}")
-        set(_composite_spv "${_out_dir}/csRtpVolumeComposite.spv")
-        add_custom_command(
-            OUTPUT "${_composite_spv}"
-            COMMAND "${DVE_SLANGC_EXECUTABLE}"
-                "${_composite_slang}"
-                -target spirv -profile sm_6_6
-                -entry csRtpVolumeComposite -o "${_composite_spv}"
-            DEPENDS "${_composite_slang}"
-            COMMENT "Slang (Intel Arc Xe2 SPIR-V 1.6) csRtpVolumeComposite"
-        )
-        list(APPEND _spv_outputs "${_composite_spv}")
-    endif()
-
     add_custom_target(${TARGET_NAME} ALL DEPENDS ${_spv_outputs})
     list(LENGTH _spv_outputs _spv_count)
     message(STATUS "${TARGET_NAME}: enabled ${_spv_count} Xe2 SIMD16 Slang kernels via ${DVE_SLANGC_EXECUTABLE}")

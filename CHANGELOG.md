@@ -1,3 +1,16 @@
+# Unreleased — RealTimeParticle fire and smoke in dve_player
+
+- `--rtp-preset` plays a fire or smoke effect in the scene on both renderers. The Vulkan renderer
+  marches the volume on the GPU (`player_rtp_volume_ps.hlsl`) and shows it in the window; both
+  renderers work in linear HDR before tonemapping and stop at scene depth.
+- The effects run on DVE's own grid fluid solver. Scene voxels are solid to the smoke, so it flows
+  through a hole blown in a wall. The flame lights the scene; on Vulkan that light casts no shadows.
+- Grid fluid solver, all off by default (existing results are bit-identical): a
+  multigrid-preconditioned pressure solve, open domain faces, stepping in parallel z slabs with the
+  same result for any slab count, and a physical fire mode.
+- New options: `--rtp-at`, `--rtp-size`, `--rtp-quality`, `--rtp-once`, `--rtp-impacts`.
+- See docs/DVE_RTP_B570_PORT.md.
+
 # Unreleased — Windows CI: MSVC 14.52 and vcpkg zlib
 
 - The hosted Windows runner moved from MSVC Build Tools 14.51 to 14.52. With Jolt's `/fp:fast`,

@@ -30,6 +30,8 @@
 #include "dve/water_ocean.hpp"
 #include "dve/underwater_optics.hpp"
 
+namespace dve::rtp { struct RtpVolumeView; }
+
 namespace dve::player {
 
 struct PlayerRenderView {
@@ -61,6 +63,8 @@ struct PlayerRenderView {
     // (world metres). CPU renderer only.
     std::span<const SurfaceMark> surfaceMarks{};
     std::span<const MaterialDecal> decals{};
+    // Optional active RealTimeParticle volumetric plume (world metres).
+    const dve::rtp::RtpVolumeView* rtpVolume{};
 };
 
 struct GpuPassTimings {

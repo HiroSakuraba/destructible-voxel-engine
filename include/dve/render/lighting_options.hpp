@@ -118,6 +118,7 @@ struct DeviceCapabilities {
     std::uint32_t maxReflectionProbes = 4;
 
     static DeviceCapabilities vulkanGtx1080Current();
+    static DeviceCapabilities vulkanIntelArcB570Xpu();
     static DeviceCapabilities cpuReferenceCurrent();
     static DeviceCapabilities vrPcStereoCurrent();
 };

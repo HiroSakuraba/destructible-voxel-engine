@@ -79,7 +79,15 @@ struct alignas(16) GpuLiveSunConstants {
 };
 static_assert(sizeof(GpuLiveSunConstants) == 464U);
 inline constexpr std::size_t kLiveSunConstantsOffset = 96U;
-inline constexpr std::size_t kLiveFrameConstantBytes = kLiveSunConstantsOffset + sizeof(GpuLiveSunConstants);
+// Up to four unshadowed point lights after the sun block. All zero = none.
+struct alignas(16) GpuLivePointLights {
+    std::array<float, 4> count{};                              // x
+    std::array<std::array<float, 4>, 4> positionRadius{};      // xyz metres, w source radius
+    std::array<std::array<float, 4>, 4> intensity{};           // rgb radiant intensity
+};
+static_assert(sizeof(GpuLivePointLights) == 144U);
+inline constexpr std::size_t kLivePointLightsOffset = kLiveSunConstantsOffset + sizeof(GpuLiveSunConstants);
+inline constexpr std::size_t kLiveFrameConstantBytes = kLivePointLightsOffset + sizeof(GpuLivePointLights);
 
 struct CascadedShadowPlan;
 // Fills the sun block from a shadow plan (cascade geometry, splits, atlas tiles). `radianceScale`

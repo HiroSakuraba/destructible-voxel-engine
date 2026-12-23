@@ -1,4 +1,5 @@
 #include "dve/player/vulkan_player_renderer.hpp"
+#include "rtp_volume_pass.hpp"
 #include "dve/player/split_rc_probe_layout.hpp"
 #include "dve/player/indirect_lighting_ownership.hpp"
 
@@ -262,6 +263,12 @@ public:
         if (skySampler_) (void)device_->destroy_sampler(skySampler_, &ignored);
         if (rcDummyView_) (void)device_->destroy_texture_view(rcDummyView_, &ignored);
         if (rcDummy_) (void)device_->destroy_texture(rcDummy_, &ignored);
+        for (RtpFrame& frame : rtpFrames_) {
+            if (frame.cells) (void)device_->destroy_buffer(frame.cells, &ignored);
+            if (frame.constants) (void)device_->destroy_buffer(frame.constants, &ignored);
+        }
+        if (rtpPipeline_) (void)device_->destroy_graphics_pipeline(rtpPipeline_, &ignored);
+        if (rtpLayout_) (void)device_->destroy_bind_group_layout(rtpLayout_, &ignored);
         if (gridPalette_) (void)device_->destroy_buffer(gridPalette_, &ignored);
         if (tracedAoPipeline_) (void)device_->destroy_graphics_pipeline(tracedAoPipeline_, &ignored);
         if (aoPipeline_) (void)device_->destroy_graphics_pipeline(aoPipeline_, &ignored);
@@ -367,7 +374,8 @@ public:
                            {2U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment},
                            {3U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment},
                            {4U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment},
-                           {5U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment}};
+                           {5U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment},
+                           {6U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment}};
         presentLayout_ = device_->create_bind_group_layout(layout, error);
         if (!presentLayout_) return false;
         aoConstants_ = device_->create_buffer({512U, rhi::BufferUsage::Constant, rhi::MemoryDomain::Upload,
@@ -506,6 +514,13 @@ public:
         if (!depth_) return false;
         depthView_ = device_->create_texture_view({depth_, 0U, 1U, 0U, 1U, "player depth view"}, error);
         if (!depthView_) return false;
+        rhi::TextureDesc volume = color;
+        volume.initialState = ResourceState::ShaderRead;   // resting state: sampled by the present pass
+        volume.debugName = "player RTP volume";
+        rtpTexture_ = device_->create_texture(volume, error);
+        if (!rtpTexture_) return false;
+        rtpView_ = device_->create_texture_view({rtpTexture_, 0U, 1U, 0U, 1U, "player RTP volume view"}, error);
+        if (!rtpView_) return false;
         rhi::TextureDesc ldr;
         ldr.format = rhi::TextureFormat::RGBA8Unorm;
         ldr.width = width; ldr.height = height;
@@ -520,7 +535,8 @@ public:
         group.entries = {{0U, {}, hdrView_, 0U, 0U, presentSampler_}, {1U, presentConstants_, {}, 0U, 256U, {}},
                          {2U, {}, depthView_, 0U, 0U, depthSampler_}, {3U, {}, skyRadianceView_, 0U, 0U, skySampler_},
                          {4U, {}, aerialTransmittanceView_, 0U, 0U, aerialSampler_},
-                         {5U, {}, aerialInscatterView_, 0U, 0U, aerialSampler_}};
+                         {5U, {}, aerialInscatterView_, 0U, 0U, aerialSampler_},
+                         {6U, {}, rtpView_, 0U, 0U, presentSampler_}};
         presentGroup_ = device_->create_bind_group(group, error);
         if (!presentGroup_) return false;
         rhi::TextureDesc ao;
@@ -698,6 +714,18 @@ public:
             environment.shadowStrength, camera.forward);
         std::memcpy(constants.data() + render::kLiveSunConstantsOffset, &sun, sizeof(sun));
 
+        if (view.rtpVolume != nullptr) {
+            render::GpuLivePointLights lamps;
+            const std::size_t lampCount = std::min(view.rtpVolume->lights.size(), lamps.intensity.size());
+            lamps.count[0] = static_cast<float>(lampCount);
+            for (std::size_t i = 0; i < lampCount; ++i) {
+                const rtp::RtpFlameLight& lamp = view.rtpVolume->lights[i];
+                lamps.positionRadius[i] = {lamp.position[0], lamp.position[1], lamp.position[2], lamp.radius};
+                lamps.intensity[i] = {lamp.intensity[0], lamp.intensity[1], lamp.intensity[2], 0.0F};
+            }
+            std::memcpy(constants.data() + render::kLivePointLightsOffset, &lamps, sizeof(lamps));
+        }
+
         // Screen-space ambient occlusion: depth pre-pass -> AO image the main pass samples.
         const bool aoOn = options_.ambientOcclusion && environment.ambientOcclusionSamples > 0U &&
                           environment.ambientOcclusionMaxDistanceMeters > 0.0F &&
@@ -755,10 +783,103 @@ public:
             stats_.gpu.mainSceneMs = liveStats.gpuMainPassMilliseconds;
             recompute_gpu_total();
         }
+        rtpActive_ = false;
+        if (view.rtpVolume != nullptr && view.rtpVolume->valid() &&
+            !record_rtp_volume(*view.rtpVolume, environment, camera, error))
+            return stage_failed("RTP volume", error);
         stats_.polygons.submittedInstances = draws_.size();
         stats_.polygons.submittedTriangles = liveStats.materialTriangles;
         stats_.renderMilliseconds = milliseconds_since(start);
         rendered_ = true;
+        return true;
+    }
+
+    // Marches the smoke/fire volume into rtpTexture_, stopping at the scene depth.
+    bool record_rtp_volume(const rtp::RtpVolumeView& volume, const RenderEnvironment& environment,
+                           const CameraFrame& camera, std::string* error) {
+        if (shader_blobs::player_rtp_volume_ps().empty()) return true;
+        if (!rtpPipeline_) {
+            rhi::BindGroupLayoutDesc layout;
+            layout.debugName = "player RTP volume layout";
+            layout.bindings = {{0U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment},
+                               {1U, rhi::BindingType::UniformBuffer, rhi::ShaderStage::Fragment},
+                               {2U, rhi::BindingType::StorageBufferReadOnly, rhi::ShaderStage::Fragment}};
+            rtpLayout_ = device_->create_bind_group_layout(layout, error);
+            if (!rtpLayout_) return false;
+            rhi::GraphicsPipelineDesc desc;
+            desc.debugName = "player RTP volume";
+            desc.vertexBytecode = copy_bytes(shader_blobs::player_present_vs());
+            desc.fragmentBytecode = copy_bytes(shader_blobs::player_rtp_volume_ps());
+            desc.bindGroupLayouts = {rtpLayout_};
+            desc.colorFormat = rhi::TextureFormat::RGBA16Float;
+            desc.depthFormat = std::nullopt;
+            desc.cullMode = rhi::CullMode::Disabled;
+            desc.depthTest = false;
+            desc.depthWrite = false;
+            rtpPipeline_ = device_->create_graphics_pipeline(desc, error);
+            if (!rtpPipeline_) return false;
+        }
+        rtpFrame_ = (rtpFrame_ + 1U) % kRtpFrames;
+        RtpFrame& frame = rtpFrames_[rtpFrame_];
+        const std::size_t bytes = volume.density.size() * 2U * sizeof(std::uint32_t);
+        if (!frame.constants) {
+            frame.constants = device_->create_buffer({sizeof(RtpVolumeConstants), rhi::BufferUsage::Constant, rhi::MemoryDomain::Upload,
+                                                      "player RTP volume constants", ResourceState::ShaderRead}, error);
+            if (!frame.constants) return false;
+        }
+        if (frame.cellBytes < bytes) {
+            device_->wait_idle();
+            std::string ignored;
+            if (frame.group) { (void)device_->destroy_bind_group(frame.group, &ignored); frame.group = {}; }
+            if (frame.cells) (void)device_->destroy_buffer(frame.cells, &ignored);
+            frame.cellBytes = 0U;
+            frame.cells = device_->create_buffer({bytes, rhi::BufferUsage::Storage, rhi::MemoryDomain::Upload,
+                                                  "player RTP volume cells", ResourceState::ShaderRead}, error);
+            if (!frame.cells) return false;
+            frame.cellBytes = bytes;
+            frame.revision = 0U;
+        }
+        if (!frame.group) {
+            rhi::BindGroupDesc group;
+            group.layout = rtpLayout_;
+            group.debugName = "player RTP volume group";
+            group.entries = {{0U, {}, depthView_, 0U, 0U, depthSampler_},
+                             {1U, frame.constants, {}, 0U, sizeof(RtpVolumeConstants), {}},
+                             {2U, frame.cells, {}, 0U, frame.cellBytes, {}}};
+            frame.group = device_->create_bind_group(group, error);
+            if (!frame.group) return false;
+        }
+        if (frame.revision != volume.revision || volume.revision == 0U) {
+            pack_rtp_volume_cells(volume, rtpWords_);
+            if (!device_->write_buffer(frame.cells, 0U, std::as_bytes(std::span(rtpWords_)), error)) return false;
+            frame.revision = volume.revision;
+        }
+        RtpVolumeConstants constants = make_rtp_volume_constants(volume, environment);
+        constants.inverseViewProjection = invert(camera.viewProjection);
+        constants.cameraPosition[0] = camera.position.x;
+        constants.cameraPosition[1] = camera.position.y;
+        constants.cameraPosition[2] = camera.position.z;
+        if (!device_->write_buffer(frame.constants, 0U, std::as_bytes(std::span(&constants, 1U)), error)) return false;
+
+        const rhi::CommandListHandle commands = device_->begin_commands(rhi::QueueKind::Graphics, "player RTP volume", error);
+        if (!commands) return false;
+        rhi::RenderPassDesc pass;
+        pass.debugName = "player RTP volume";
+        pass.colors.push_back({rtpTexture_, true, 0.0F, 0.0F, 0.0F, 1.0F});
+        if (!device_->transition_texture(commands, depth_, ResourceState::DepthWrite, ResourceState::ShaderRead, error) ||
+            !device_->transition_texture(commands, rtpTexture_, ResourceState::ShaderRead, ResourceState::RenderTarget, error) ||
+            !device_->begin_render_pass(commands, pass, error) ||
+            !device_->bind_graphics_pipeline(commands, rtpPipeline_, error) ||
+            !device_->bind_graphics_bind_group(commands, 0U, frame.group, error) ||
+            !device_->set_viewport(commands, {0.0F, 0.0F, static_cast<float>(width_), static_cast<float>(height_), 0.0F, 1.0F}, error) ||
+            !device_->set_scissor(commands, {0, 0, width_, height_}, error) ||
+            !device_->bind_index_buffer(commands, triangleIndices_, 0U, rhi::IndexFormat::Uint32, error) ||
+            !device_->draw_indexed(commands, 3U, 1U, 0U, 0, 0U, error) ||
+            !device_->end_render_pass(commands, error) ||
+            !device_->transition_texture(commands, rtpTexture_, ResourceState::RenderTarget, ResourceState::ShaderRead, error) ||
+            !device_->transition_texture(commands, depth_, ResourceState::ShaderRead, ResourceState::DepthWrite, error)) return false;
+        if (!device_->submit(commands, error)) return false;
+        rtpActive_ = true;
         return true;
     }
 
@@ -1917,7 +2038,7 @@ private:
             std::array<float, 4> aerial;
             std::array<float, 4> aerialSun;
         } constants{{1.0F, 1.0F, 1.0F, exposure_},
-                    {tonemapOperator_, presentSky_.background != 0U ? presentSky_.background : (options_.skyGradient ? 2U : 1U), 0U, 0U},
+                    {tonemapOperator_, presentSky_.background != 0U ? presentSky_.background : (options_.skyGradient ? 2U : 1U), rtpActive_ ? 1U : 0U, 0U},
                     {skyColor_.x, skyColor_.y, skyColor_.z, 0.0F},
                     presentSky_.inverseViewProjection, presentSky_.cameraPosition, presentSky_.sunDirection,
                     presentSky_.sunDisc, presentSky_.aerial, presentSky_.aerialSun};
@@ -2042,7 +2163,13 @@ private:
             if (rcTextures_[i]) (void)device_->destroy_texture(rcTextures_[i], &ignored);
             rcViews_[i] = {}; rcTextures_[i] = {};
         }
+        for (RtpFrame& frame : rtpFrames_)
+            if (frame.group) { (void)device_->destroy_bind_group(frame.group, &ignored); frame.group = {}; }
         if (presentGroup_) (void)device_->destroy_bind_group(presentGroup_, &ignored);
+        if (rtpView_) (void)device_->destroy_texture_view(rtpView_, &ignored);
+        if (rtpTexture_) (void)device_->destroy_texture(rtpTexture_, &ignored);
+        rtpView_ = {}; rtpTexture_ = {};
+        rtpActive_ = false;
         if (hdrView_) (void)device_->destroy_texture_view(hdrView_, &ignored);
         if (hdr_) (void)device_->destroy_texture(hdr_, &ignored);
         if (splitSurfaceGroup_) (void)device_->destroy_bind_group(splitSurfaceGroup_, &ignored);
@@ -2188,6 +2315,23 @@ private:
     Rgba8Image frame_;
     bool rendered_{};
     bool captured_{};
+    // RealTimeParticle volume: light and transmittance at render size, composited by the present
+    // pass. Cell buffers rotate so a frame still in flight keeps the cells it was recorded with.
+    static constexpr std::size_t kRtpFrames = 3U;
+    struct RtpFrame {
+        rhi::BufferHandle cells{}, constants{};
+        std::size_t cellBytes{};
+        rhi::BindGroupHandle group{};
+        std::uint64_t revision{};
+    };
+    std::array<RtpFrame, kRtpFrames> rtpFrames_{};
+    std::size_t rtpFrame_{};
+    rhi::BindGroupLayoutHandle rtpLayout_{};
+    rhi::GraphicsPipelineHandle rtpPipeline_{};
+    rhi::TextureHandle rtpTexture_{};
+    rhi::TextureViewHandle rtpView_{};
+    std::vector<std::uint32_t> rtpWords_;
+    bool rtpActive_{};
     PlayerRenderStats stats_{};
 };
 

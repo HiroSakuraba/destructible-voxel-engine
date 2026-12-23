@@ -1,0 +1,46 @@
+{
+  "format": "RTPP2026-JSON",
+  "name": "110_Campfire",
+  "category": "Fire",
+  "description": "Steady flickering campfire flame with glowing wood-ember core and rising gray wood smoke.",
+  "simulation": {
+    "num_voxels": [
+      128,
+      128,
+      192
+    ],
+    "voxel_size": 0.045,
+    "timestep": 0.0166667,
+    "ambient_temperature": 294.0,
+    "buoyancy": 16.5,
+    "vorticity": 18.0,
+    "turbulence_advection": 1.35,
+    "combustion_ignition_temperature": 580.0,
+    "combustion_temperature_gain": 1350.0,
+    "temperature_cooling": 2.4,
+    "smoke_dissipation": 0.55,
+    "flames_dissipation": 1.15,
+    "fuel_dissipation": 0.9,
+    "multigrid_iterations": 2
+  },
+  "emitter": {
+    "smoke_rate": 0.72,
+    "temperature_rate": 1.15,
+    "fuel_rate": 1.2
+  },
+  "volume": {
+    "blackbody_intensity": 1.35,
+    "emissive_contribution": 1.25,
+    "smoke_density_scale": 1.45,
+    "fire_color": [
+      1.0,
+      0.42,
+      0.08
+    ],
+    "smoke_color": [
+      0.42,
+      0.44,
+      0.48
+    ]
+  }
+}

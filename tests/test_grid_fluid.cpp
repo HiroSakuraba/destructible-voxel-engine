@@ -10,6 +10,8 @@
 
 namespace {
 
+using namespace dve;
+
 void require(bool condition, const char* message) {
     if (!condition) {
         std::cerr << "FAIL: " << message << '\n';
@@ -23,10 +25,95 @@ bool finite_vector(const std::vector<float>& values) {
     });
 }
 
+// The multigrid solver must agree with the original one, not merely converge, in far fewer
+// iterations; slabs and open faces must not change what is solved.
+GridFluidState run_fire(GridFluidPressureSolver solver, std::uint32_t slabs, std::uint64_t& iterations) {
+    GridFluidSettings s;
+    s.dimensions = {24U, 32U, 20U};
+    s.cellSize = 0.05F;
+    s.physicalFire = true;
+    s.openFaces = kGridFluidOpenAllButFloor;
+    s.ignitionTemperature = 0.26F;
+    s.burnRate = 24.0F;
+    s.heatRelease = 7.7F;
+    s.gasExpansion = 0.7F;
+    s.radiativeCooling = 0.3F;
+    s.sootOxidation = 5.0F;
+    s.smokeYield = 5.0F;
+    s.temperatureBuoyancy = 26.8F;
+    s.pressureSolver = solver;
+    s.pressureMaximumIterations = 600U;
+    s.pressureRelativeTolerance = 1.0e-6F;
+    s.workerSlabs = slabs;
+    std::string error;
+    GridFluidState state = make_grid_fluid_state(s, &error);
+    require(error.empty() && state.validate(), "fire state validates");
+    // A shelf with a gap on one side.
+    std::vector<std::uint8_t> mask(state.density.size(), 0U);
+    for (std::uint32_t z = 0U; z < 20U; ++z)
+        for (std::uint32_t x = 0U; x < 14U; ++x) mask[x + 24U * (16U + 32U * z)] = 1U;
+    require(set_grid_fluid_solid_mask(state, mask) == 14U * 20U, "mask reports changed cells");
+    require(set_grid_fluid_solid_mask(state, mask) == 0U, "an unchanged mask changes nothing");
+    for (int frame = 0; frame < 25; ++frame) {
+        for (std::uint32_t z = 7U; z < 13U; ++z)
+            for (std::uint32_t x = 6U; x < 12U; ++x) {
+                const std::size_t i = x + 24U * (32U * z);
+                state.fuel[i] = 0.4F;
+                state.products[i] = 0.6F;
+                state.temperature[i] = std::max(state.temperature[i], 0.8F);
+            }
+        const GridFluidTelemetry t = step_grid_fluid(state, 1.0F / 60.0F);
+        iterations += t.pressureIterations;
+        require(t.nonFiniteCorrections == 0U, "fire stays finite");
+        require(t.maximumDivergenceAfterProjection < 0.02F, "projection meets the expansion target");
+    }
+    return state;
+}
+
+void test_physical_fire() {
+    std::uint64_t jacobi = 0U, multigrid = 0U, parallel = 0U;
+    const GridFluidState reference = run_fire(GridFluidPressureSolver::JacobiPcg, 1U, jacobi);
+    const GridFluidState fast = run_fire(GridFluidPressureSolver::MultigridPcg, 1U, multigrid);
+    const GridFluidState slabs = run_fire(GridFluidPressureSolver::MultigridPcg, 7U, parallel);
+    require(multigrid * 5U < jacobi, "multigrid needs under a fifth of the iterations");
+    float difference = 0.0F, hottest = 0.0F, coldest = 1.0F;
+    for (std::size_t i = 0U; i < fast.temperature.size(); ++i) {
+        difference = std::max(difference, std::abs(fast.temperature[i] - reference.temperature[i]));
+        hottest = std::max(hottest, fast.temperature[i]);
+        coldest = std::min(coldest, fast.temperature[i]);
+    }
+    require(difference < 0.02F, "both pressure solvers give the same fire");
+    require(hottest > 0.9F && hottest <= 1.8071F, "flame temperature is physical");
+    require(coldest >= 0.0F, "nothing falls below the air temperature");
+    require(slabs.temperature == fast.temperature && slabs.density == fast.density &&
+            slabs.velocity.v == fast.velocity.v && parallel == multigrid, "slab count does not change a bit");
+    for (std::uint32_t z = 0U; z < 20U; ++z)
+        for (std::uint32_t x = 0U; x < 14U; ++x)
+            require(fast.density[x + 24U * (16U + 32U * z)] == 0.0F, "no smoke inside a solid");
+    // Conservation: what the fire expands by is what leaves through the open faces.
+    double leaving = 0.0, expanding = 0.0;
+    const auto& v = fast.velocity;
+    for (std::uint32_t z = 0U; z < 20U; ++z) {
+        for (std::uint32_t y = 0U; y < 32U; ++y) leaving += v.u[24U + 25U * (y + 32U * z)] - v.u[25U * (y + 32U * z)];
+        for (std::uint32_t x = 0U; x < 24U; ++x) leaving += v.v[x + 24U * (32U + 33U * z)] - v.v[x + 24U * (33U * z)];
+    }
+    for (std::uint32_t y = 0U; y < 32U; ++y)
+        for (std::uint32_t x = 0U; x < 24U; ++x) leaving += v.w[x + 24U * (y + 32U * 20U)] - v.w[x + 24U * y];
+    for (const float rate : fast.expansion) expanding += rate * fast.settings.cellSize;
+    require(expanding > 1.0 && std::abs(leaving - expanding) < 0.01 * expanding, "expansion leaves through the open faces");
+
+    GridFluidSettings sealed = fast.settings;
+    sealed.openFaces = kGridFluidOpenNone;
+    require(!sealed.validate(), "expanding gas in a sealed box is rejected");
+    sealed.gasExpansion = 0.0F;
+    require(sealed.validate(), "a sealed box without expansion is fine");
+}
+
 } // namespace
 
 int main() {
     using namespace dve;
+    test_physical_fire();
 
     GridFluidSettings settings;
     settings.dimensions = {18U, 24U, 16U};

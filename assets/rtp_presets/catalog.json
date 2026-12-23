@@ -1,0 +1,95 @@
+{
+  "schema_version": 1,
+  "presets": [
+    {
+      "id": "100_GPUP_Planet_Explosion",
+      "file": "100_GPUP_Planet_Explosion.rtpp",
+      "title": "Planet Explosion",
+      "short_label": "Explosion",
+      "category": "Explosions",
+      "tags": [
+        "explosion",
+        "fireball",
+        "blast",
+        "dve"
+      ],
+      "description": "High-energy radial fireball with luminous orange-gold plasma core and dark carbonaceous blast shell.",
+      "thumb": "thumbs/100_GPUP_Planet_Explosion.png"
+    },
+    {
+      "id": "101_GPUP_Spiderweb_Venom",
+      "file": "101_GPUP_Spiderweb_Venom.rtpp",
+      "title": "Spiderweb Venom",
+      "short_label": "Venom",
+      "category": "Stylized",
+      "tags": [
+        "venom",
+        "stylized",
+        "bioluminescent",
+        "particles"
+      ],
+      "description": "Bioluminescent emerald-violet particle tendrils with swirling cold mist filaments.",
+      "thumb": "thumbs/101_GPUP_Spiderweb_Venom.png"
+    },
+    {
+      "id": "102_GPUP_Snow_Shockwave",
+      "file": "102_GPUP_Snow_Shockwave.rtpp",
+      "title": "Snow Shockwave",
+      "short_label": "Shockwave",
+      "category": "Weather",
+      "tags": [
+        "snow",
+        "shockwave",
+        "ice",
+        "ring"
+      ],
+      "description": "Expanding sub-zero frost shockwave ring with crisp crystalline powder plumes.",
+      "thumb": "thumbs/102_GPUP_Snow_Shockwave.png"
+    },
+    {
+      "id": "103_GPUP_Alien_Blood",
+      "file": "103_GPUP_Alien_Blood.rtpp",
+      "title": "Alien Blood",
+      "short_label": "Plasma",
+      "category": "Stylized",
+      "tags": [
+        "plasma",
+        "crimson",
+        "fluid",
+        "impact"
+      ],
+      "description": "Viscous crimson-magenta high-energy splash with incandescent inner droplets.",
+      "thumb": "thumbs/103_GPUP_Alien_Blood.png"
+    },
+    {
+      "id": "110_Campfire",
+      "file": "110_Campfire.rtpp",
+      "title": "Campfire",
+      "short_label": "Campfire",
+      "category": "Fire",
+      "tags": [
+        "fire",
+        "campfire",
+        "embers",
+        "smoke"
+      ],
+      "description": "Steady flickering hydrocarbon flame (1,450-2,100 K) with soft rising wood smoke.",
+      "thumb": "thumbs/110_Campfire.png"
+    },
+    {
+      "id": "120_Billowy_Smoke",
+      "file": "120_Billowy_Smoke.rtpp",
+      "title": "Billowy Smoke",
+      "short_label": "Smoke",
+      "category": "Smoke",
+      "tags": [
+        "smoke",
+        "plume",
+        "cumulus",
+        "cool"
+      ],
+      "description": "Cool dense volumetric cumulus smoke plume with rich ambient shadowing.",
+      "thumb": "thumbs/120_Billowy_Smoke.png"
+    }
+  ]
+}

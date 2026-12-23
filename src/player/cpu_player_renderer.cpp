@@ -1,4 +1,5 @@
 #include "dve/player/player_renderer.hpp"
+#include "rtp_volume_pass.hpp"
 #include "dve/render/scene_lighting.hpp"
 
 #include "dve/polygon_asset.hpp"
@@ -461,7 +462,8 @@ public:
         camera.nearPlane *= toUnits;
         camera.farPlane *= toUnits;
 
-        const RenderEnvironment environment = apply_cpu_render_quality(view.environment, options_.quality);
+        RenderEnvironment environment = apply_cpu_render_quality(view.environment, options_.quality);
+        if (view.rtpVolume != nullptr) append_flame_lights(*view.rtpVolume, environment.lights);
         if (!environment.validate(error))
           return false;
         clear_background(environment, camera);
@@ -570,6 +572,8 @@ public:
         }
         apply_underwater_volume_hdr(view,environment,target_);
         draw_underwater_motes_hdr(view,environment,target_);
+        if (view.rtpVolume != nullptr)
+            (void)composite_rtp_volume_hdr(*view.rtpVolume, camera, environment, target_, voxelSize, options_.threadCount);
         ++frameIndex_;
         if (sceneLighting) (void)render::apply_cpu_bloom(target_, environment);
         stats_.renderMilliseconds = milliseconds_since(start);

@@ -59,6 +59,10 @@ DVE_LIVE_BIND(0,0) cbuffer LiveEnvironmentFrameConstants : register(b8) {
     float4 gCascadeForward[4];
     float4 gCascadeDepth[4];            // x minimum, y maximum absolute light depth
     float4 gCascadeAtlasScaleOffset[4]; // xy tile scale, zw tile offset in atlas UV
+    // Unshadowed point lights (GpuLivePointLights); a zero count adds nothing.
+    float4 gPointLightCount;            // x
+    float4 gPointLightPosition[4];      // xyz metres, w source radius
+    float4 gPointLightIntensity[4];     // rgb radiant intensity
 };
 
 // Percentage-closer sample of one cascade tile, clamped to the tile interior (the atlas has no
@@ -281,5 +285,19 @@ float4 main(float4 position : SV_Position, float3 worldPosition : TEXCOORD0,
         }
     }
 
-    return float4((ibl + sun + emissive) * exp2(clamp(gEnvironmentParameters.z,-32.0F,32.0F)) * finiteMappingUse, alpha);
+    float3 local = 0.0F.xxx;
+    [loop] for (uint i = 0u; i < min((uint)gPointLightCount.x, 4u); ++i) {
+        const float3 offset = gPointLightPosition[i].xyz - worldPosition;
+        const float squared = dot(offset, offset);
+        const float3 geometricNormal = normalize(normal);
+        const float3 facing = dot(geometricNormal, V) < 0.0F ? -geometricNormal : geometricNormal;
+        const float3 N = dot(shadingNormal, facing) < 0.0F ? -shadingNormal : shadingNormal;
+        const float radius = gPointLightPosition[i].w;
+        if (dot(facing, offset) > 0.0F)
+            local += ShadeDirectLight(N, V, offset / sqrt(max(squared, 1.0e-8F)),
+                                      gPointLightIntensity[i].rgb / (squared + radius * radius),
+                                      baseColor, metallic, roughness, material.specular);
+    }
+
+    return float4((ibl + sun + local + emissive) * exp2(clamp(gEnvironmentParameters.z,-32.0F,32.0F)) * finiteMappingUse, alpha);
 }

@@ -1,0 +1,46 @@
+{
+  "format": "RTPP2026-JSON",
+  "name": "120_Billowy_Smoke",
+  "category": "Smoke",
+  "description": "Cool dense volumetric cumulus smoke plume with rich self-shadowing and swirling vortex rings.",
+  "simulation": {
+    "num_voxels": [
+      128,
+      128,
+      192
+    ],
+    "voxel_size": 0.06,
+    "timestep": 0.0166667,
+    "ambient_temperature": 294.0,
+    "buoyancy": 9.5,
+    "vorticity": 24.0,
+    "turbulence_advection": 1.65,
+    "combustion_ignition_temperature": 1200.0,
+    "combustion_temperature_gain": 0.0,
+    "temperature_cooling": 3.5,
+    "smoke_dissipation": 0.22,
+    "flames_dissipation": 2.0,
+    "fuel_dissipation": 2.0,
+    "multigrid_iterations": 2
+  },
+  "emitter": {
+    "smoke_rate": 1.45,
+    "temperature_rate": 0.05,
+    "fuel_rate": 0.0
+  },
+  "volume": {
+    "blackbody_intensity": 0.0,
+    "emissive_contribution": 0.0,
+    "smoke_density_scale": 2.1,
+    "fire_color": [
+      0.85,
+      0.88,
+      0.92
+    ],
+    "smoke_color": [
+      0.68,
+      0.72,
+      0.78
+    ]
+  }
+}

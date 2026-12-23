@@ -222,6 +222,23 @@ DeviceCapabilities DeviceCapabilities::vulkanGtx1080Current() {
     return caps;
 }
 
+DeviceCapabilities DeviceCapabilities::vulkanIntelArcB570Xpu() {
+    DeviceCapabilities caps;
+    caps.backend = TargetBackend::Vulkan;
+    caps.supportsRayTracedDirect = true;
+    caps.supportsDynamicGI = true;
+    caps.supportsReferencePathTrace = true;
+    caps.supportsRayTracedSpecular = true;
+    caps.supportsRTAO = true;
+    caps.supportsFullFrameDenoiser = true;
+    caps.hasValidatedDestructionGraph = true;
+    caps.isStereoVr = false;
+    caps.hasValidatedStereoTemporalHistory = false;
+    caps.maxBounces = 4;
+    caps.maxReflectionProbes = 16;
+    return caps;
+}
+
 DeviceCapabilities DeviceCapabilities::cpuReferenceCurrent() {
     DeviceCapabilities caps;
     caps.backend = TargetBackend::CpuReference;

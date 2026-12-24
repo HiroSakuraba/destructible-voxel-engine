@@ -1,5 +1,6 @@
 #include "dve/render/image_denoiser.hpp"
 #include "dve/player/vulkan_player_renderer.hpp"
+#include "fog_pass.hpp"
 #include "foliage_pass.hpp"
 #include "rtp_volume_pass.hpp"
 #include "dve/player/split_rc_probe_layout.hpp"
@@ -242,6 +243,7 @@ public:
         voxelMeshes_.clear();
         polygonMeshes_.clear();
         foliage_.reset();
+        fog_.reset();
         destroy_targets();
         for (auto p : {aaPipeline_, aaCopyOffscreen_, aaCopySwapchain_}) if (p) (void)device_->destroy_graphics_pipeline(p, &ignored);
         for (auto b : aaConstants_) if (b) (void)device_->destroy_buffer(b, &ignored);
@@ -390,7 +392,8 @@ public:
                            {3U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment},
                            {4U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment},
                            {5U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment},
-                           {6U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment}};
+                           {6U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment},
+                           {7U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment}};
         presentLayout_ = device_->create_bind_group_layout(layout, error);
         if (!presentLayout_) return false;
         aoConstants_ = device_->create_buffer({512U, rhi::BufferUsage::Constant, rhi::MemoryDomain::Upload,
@@ -538,6 +541,8 @@ public:
         if (!rtpTexture_) return false;
         rtpView_ = device_->create_texture_view({rtpTexture_, 0U, 1U, 0U, 1U, "player RTP volume view"}, error);
         if (!rtpView_) return false;
+        if (!fog_) fog_ = std::make_unique<FogPass>(*device_);
+        if (!fog_->resize(width, height, error)) return false;
         rhi::TextureDesc ldr;
         ldr.format = rhi::TextureFormat::RGBA8Unorm;
         ldr.width = width; ldr.height = height;
@@ -553,7 +558,8 @@ public:
                          {2U, {}, depthView_, 0U, 0U, depthSampler_}, {3U, {}, skyRadianceView_, 0U, 0U, skySampler_},
                          {4U, {}, aerialTransmittanceView_, 0U, 0U, aerialSampler_},
                          {5U, {}, aerialInscatterView_, 0U, 0U, aerialSampler_},
-                         {6U, {}, rtpView_, 0U, 0U, presentSampler_}};
+                         {6U, {}, rtpView_, 0U, 0U, presentSampler_},
+                         {7U, {}, fog_->view(), 0U, 0U, presentSampler_}};
         presentGroup_ = device_->create_bind_group(group, error);
         if (!presentGroup_) return false;
         rhi::TextureDesc ao;
@@ -644,6 +650,12 @@ public:
             const float jx = (halton(step, 2U) - 0.5F) * 2.0F / static_cast<float>(width_), jy = (halton(step, 3U) - 0.5F) * 2.0F / static_cast<float>(height_);
             aaJitter_ = {0.5F * jx * static_cast<float>(width_), 0.5F * jy * static_cast<float>(height_)};
             for (std::size_t c = 0; c < 4U; ++c) { camera.viewProjection[c * 4U] += jx * camera.viewProjection[c * 4U + 3U]; camera.viewProjection[c * 4U + 1U] += jy * camera.viewProjection[c * 4U + 3U]; }
+        }
+        if (const Float3 loss = environment.waterExtinction; loss.x > 0.0F || loss.y > 0.0F || loss.z > 0.0F) {
+            presentSky_.inverseViewProjection = invert(camera.viewProjection);
+            presentSky_.cameraPosition = {camera.position.x, camera.position.y, camera.position.z, 1.0F};
+            presentSky_.waterLoss = {loss.x, loss.y, loss.z, 1.0F};
+            presentSky_.waterGlow = {environment.waterGlow.x, environment.waterGlow.y, environment.waterGlow.z, 0.0F};
         }
         if (environment.skyMode == SkyMode::Physical) {
             presentSky_.background = 3U;
@@ -794,7 +806,8 @@ public:
         const bool giCascades=uses_screen_cascades(owner) || uses_split_cascades(owner);
         // Switching GI owners must never reuse the previous split RC texture.
         if(!giCascades)splitStaticFrameValid_=false;
-        if ((aoTraced || giTraced) && !update_scene_grid(view, view.camera.position, error))
+        const bool fogOn = fog_wanted(view) && !shader_blobs::player_fog_ps().empty();
+        if ((aoTraced || giTraced || (fogOn && fog_needs_scene_grid(view))) && !update_scene_grid(view, view.camera.position, error))
             return stage_failed("scene voxel grid", error);
         if ((aoOn || giTraced) &&
             !record_screen_passes(environment, camera, constants, plan, aoOn, aoTraced, giTraced, giCascades, error))
@@ -862,6 +875,26 @@ public:
             if (!device_->read_texture(depth_, 0U, 0U, std::as_writable_bytes(std::span(guideDepth_)), static_cast<std::size_t>(width_) * sizeof(float), error) ||
                 !device_->write_texture(hdr_, 0U, 0U, std::as_bytes(std::span(guidePictures_[0])), static_cast<std::size_t>(width_) * 8U, error)) return stage_failed("denoiser guides", error);
             guideEye_ = camera.position;
+        }
+        fogActive_ = false;
+        if (fogOn) {
+            FogFrame fog;
+            fog.inverseViewProjection = invert(camera.viewProjection);
+            fog.cameraPosition = camera.position; fog.cameraForward = camera.forward;
+            fog.seed = options_.temporalAntiAliasing ? static_cast<std::uint32_t>(frameIndex_) : 0U;   // grain that stands still unless frames are averaged
+            fog.sun = shadowsOn ? &sun : nullptr;
+            fog.depth = depth_; fog.depthView = depthView_; fog.depthSampler = depthSampler_;
+            fog.atlas = &atlas_; fog.triangleIndices = triangleIndices_;
+            fog.gridCells = gridBuffer_; fog.gridCellBytes = gridCapacity_;
+            fog.gridPalette = gridPalette_; fog.gridPaletteBytes = 256U * sizeof(render::SceneGridMaterial);
+            if (fog_needs_scene_grid(view) && !grid_.empty()) {
+                const auto dims = grid_.dimensions(); const Float3 origin = grid_.origin();
+                fog.gridPresent = true;
+                fog.gridOrigin = {origin.x, origin.y, origin.z, grid_.cell_meters()};
+                fog.gridSize = {static_cast<float>(dims[0]), static_cast<float>(dims[1]), static_cast<float>(dims[2]), static_cast<float>(coarseOffsetWords_)};
+            }
+            if (!fog_->record(view, fog, error)) return stage_failed("fog", error);
+            fogActive_ = true;
         }
         rtpActive_ = false;
         if (view.rtpVolume != nullptr && view.rtpVolume->valid() &&
@@ -2181,11 +2214,13 @@ private:
             std::array<float, 4> sunDisc;
             std::array<float, 4> aerial;
             std::array<float, 4> aerialSun;
+            std::array<float, 4> waterLoss;
+            std::array<float, 4> waterGlow;
         } constants{{1.0F, 1.0F, 1.0F, exposure_},
-                    {tonemapOperator_, presentSky_.background != 0U ? presentSky_.background : (options_.skyGradient ? 2U : 1U), rtpActive_ ? 1U : 0U, 0U},
+                    {tonemapOperator_, presentSky_.background != 0U ? presentSky_.background : (options_.skyGradient ? 2U : 1U), rtpActive_ ? 1U : 0U, fogActive_ ? 1U : 0U},
                     {skyColor_.x, skyColor_.y, skyColor_.z, 0.0F},
                     presentSky_.inverseViewProjection, presentSky_.cameraPosition, presentSky_.sunDirection,
-                    presentSky_.sunDisc, presentSky_.aerial, presentSky_.aerialSun};
+                    presentSky_.sunDisc, presentSky_.aerial, presentSky_.aerialSun, presentSky_.waterLoss, presentSky_.waterGlow};
         if (!device_->write_buffer(presentConstants_, 0U, std::as_bytes(std::span(&constants, 1U)), error)) return false;
         const rhi::CommandListHandle commands = device_->begin_commands(rhi::QueueKind::Graphics, "player present", error);
         if (!commands) return false;
@@ -2458,6 +2493,8 @@ private:
         if (rtpView_) (void)device_->destroy_texture_view(rtpView_, &ignored);
         if (rtpTexture_) (void)device_->destroy_texture(rtpTexture_, &ignored);
         rtpView_ = {}; rtpTexture_ = {};
+        if (fog_) fog_->release_targets();
+        fogActive_ = false;
         rtpActive_ = false;
         if (hdrView_) (void)device_->destroy_texture_view(hdrView_, &ignored);
         if (hdr_) (void)device_->destroy_texture(hdr_, &ignored);
@@ -2480,6 +2517,8 @@ private:
     std::uint32_t width_{};
     std::uint32_t height_{};
     std::unique_ptr<FoliagePass> foliage_;
+    std::unique_ptr<FogPass> fog_;
+    bool fogActive_{};
     bool foliageDrawn_{};
     rhi::BindGroupLayoutHandle aaLayout_{};
     std::array<rhi::BufferHandle, 2> aaConstants_{};
@@ -2610,6 +2649,8 @@ private:
         std::array<float, 4> sunDisc{};
         std::array<float, 4> aerial{};      // x 1: on, y table range m, z distance scale, w sun-azimuth cos
         std::array<float, 4> aerialSun{};   // rgb sun top-of-atmosphere light x pi, w sun-azimuth sin
+        std::array<float, 4> waterLoss{};   // rgb per metre, w 1: on
+        std::array<float, 4> waterGlow{};
     } presentSky_;
     static constexpr std::uint32_t kAerialSlices = 9U, kAerialHeights = 16U, kAerialDistances = 24U;
     rhi::TextureHandle aerialTransmittance_{}, aerialInscatter_{};

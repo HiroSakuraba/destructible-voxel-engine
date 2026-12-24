@@ -13,9 +13,12 @@
 // Ambient occlusion is screen-space (shaders/player_ssao_ps.hlsl): the CPU renderer's ray
 // definition marched through the depth buffer, so it only sees what is on screen.
 //
-// What the CPU renderer does that this one does not yet: traced GI/AO, caustics, fog volumes,
-// water, surface marks/decals, prototype HUD overlays. Those objects/passes are skipped, not
-// approximated; PlayerRenderStats::skippedObjects counts objects this backend cannot draw.
+// Fog (fog_pass.hpp): distance fog, sun-lit volumetric fog and local fog volumes, matched to the CPU renderer.
+//
+// What the CPU renderer does that this one does not yet: scene lights (RenderEnvironment::lights), bloom, path
+// tracing, caustics, soft and contact shadows; the ocean, water volumes, spray, underwater lamps; surface marks,
+// decals, racing effects, the prototype HUD; sheen, iridescence, subsurface and foliage shading, traced displacement
+// and anti-tiling of materials; polygon levels of detail. Those are skipped, not approximated; PlayerRenderStats::skippedObjects counts objects this backend cannot draw.
 #include <cstdint>
 #include <memory>
 #include <string>

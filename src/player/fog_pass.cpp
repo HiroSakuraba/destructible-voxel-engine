@@ -1,0 +1,319 @@
+#include "fog_pass.hpp"
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <cstring>
+#include <limits>
+#include <numeric>
+#include <span>
+
+#include "dve/render/atmosphere.hpp"
+#include "player_shader_blobs.hpp"
+
+namespace dve::player {
+namespace {
+constexpr std::size_t kVolumeWords = 8U, kLightWords = 2U;
+bool finite(Float3 v) noexcept { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
+FogFloat4 four(Float3 v, float w = 0.0F) noexcept { return {v.x, v.y, v.z, w}; }
+float component(Float3 v, int axis) noexcept { return axis == 0 ? v.x : axis == 1 ? v.y : v.z; }
+
+// Rows that take a world point into the space of a transform and its scale.
+std::array<FogFloat4, 3> into_rows(const RigidTransform& t, Float3 scale) noexcept {
+    const Float3 x = inverse_transform_vector(t, {1, 0, 0}), y = inverse_transform_vector(t, {0, 1, 0}), z = inverse_transform_vector(t, {0, 0, 1}),
+                 o = inverse_transform_point(t, {0, 0, 0});
+    std::array<FogFloat4, 3> rows{};
+    for (int i = 0; i < 3; ++i) {
+        const float s = component(scale, i);
+        rows[static_cast<std::size_t>(i)] = {component(x, i) / s, component(y, i) / s, component(z, i) / s, component(o, i) / s};
+    }
+    return rows;
+}
+
+struct Box { Float3 low{}, high{}; };
+Box join(const Box& a, const Box& b) noexcept {
+    return {{std::min(a.low.x, b.low.x), std::min(a.low.y, b.low.y), std::min(a.low.z, b.low.z)},
+            {std::max(a.high.x, b.high.x), std::max(a.high.y, b.high.y), std::max(a.high.z, b.high.z)}};
+}
+
+struct TreeBuilder {
+    const std::vector<GaborVolumePrimitive>& primitives;
+    std::vector<Box> boxes;
+    std::vector<std::uint32_t> order;
+    std::vector<FogFloat4>& nodes;
+    std::uint32_t build(std::uint32_t first, std::uint32_t count) {
+        const auto index = static_cast<std::uint32_t>(nodes.size() / 2U);
+        nodes.resize(nodes.size() + 2U);
+        Box box = boxes[order[first]];
+        for (std::uint32_t i = first + 1U; i < first + count; ++i) box = join(box, boxes[order[i]]);
+        std::uint32_t a = first, b = count;
+        if (count > 4U) {
+            const Float3 e = subtract(box.high, box.low);
+            const int axis = e.x > e.y ? (e.x > e.z ? 0 : 2) : (e.y > e.z ? 1 : 2);
+            const std::uint32_t half = count / 2U;
+            const auto at = [&](std::uint32_t v) { return order.begin() + static_cast<std::ptrdiff_t>(v); };
+            std::nth_element(at(first), at(first + half), at(first + count), [&](std::uint32_t l, std::uint32_t r) {
+                const float x = component(primitives[l].center, axis), y = component(primitives[r].center, axis);
+                return x != y ? x < y : l < r;
+            });
+            a = build(first, half);
+            b = build(first + half, count - half) | 0x80000000U;
+        }
+        nodes[index * 2U] = four(box.low, std::bit_cast<float>(a));
+        nodes[index * 2U + 1U] = four(box.high, std::bit_cast<float>(b));
+        return index;
+    }
+};
+} // namespace
+
+bool FogVolumePacker::pack(std::span<const render::CpuFogVolume> volumes, const render::CpuFogSettings& settings, std::string* error) {
+    const auto fail = [&](const char* text) { if (error) *error = text; return false; };
+    if (volumes.size() > 32U) return fail("fog supports at most 32 simultaneous volumes");
+    if (settings.lights.size() > 32U) return fail("fog supports at most 32 lights");
+    ++call_;
+    last_.swap(words_);
+    words_.clear();
+    std::vector<const render::CpuFogVolume*> shown;
+    for (const render::CpuFogVolume& v : volumes) {
+        if (!v.visible) continue;
+        if (v.asset == nullptr || !v.asset->validate() || !finite(v.scale) || v.scale.x <= 0.0F || v.scale.y <= 0.0F || v.scale.z <= 0.0F ||
+            !finite(v.transform.position) || !std::isfinite(v.sampleStepMeters) || v.sampleStepMeters < 0.0F) return fail("Invalid fog volume");
+        if (!v.asset->primitives.empty()) shown.push_back(&v);
+    }
+    volumes_ = static_cast<std::uint32_t>(shown.size());
+    words_.resize(shown.size() * kVolumeWords + settings.lights.size() * kLightWords);
+    for (std::size_t i = 0; i < settings.lights.size(); ++i) {
+        const render::CpuFogLight& light = settings.lights[i];
+        if (!finite(light.position) || !finite(light.color) || !(light.intensity >= 0.0F) || !(light.rangeMeters > 0.0F)) return fail("Invalid fog light");
+        words_[shown.size() * kVolumeWords + i * kLightWords] = four(light.position, light.rangeMeters);
+        words_[shown.size() * kVolumeWords + i * kLightWords + 1U] = four(multiply(light.color, light.intensity));
+    }
+    std::map<const GaborVolumeAsset*, std::array<std::uint32_t, 2>> placed;
+    for (std::size_t i = 0; i < shown.size(); ++i) {
+        const render::CpuFogVolume& v = *shown[i];
+        const GaborVolumeAsset& asset = *v.asset;
+        auto [spot, fresh] = placed.try_emplace(&asset);
+        if (fresh) {
+            const std::uint64_t key = asset.contentHash;
+            auto found = trees_.find(key);
+            if (key == 0U || found == trees_.end()) {   // an asset without a stamp may have changed
+                Tree tree;
+                TreeBuilder builder{asset.primitives, {}, {}, tree.nodes};
+                builder.boxes.reserve(asset.primitives.size());
+                for (const GaborVolumePrimitive& p : asset.primitives) {
+                    const Float3 a = rotate(p.rotation, {p.scale.x * p.extent, 0, 0}), b = rotate(p.rotation, {0, p.scale.y * p.extent, 0}), c = rotate(p.rotation, {0, 0, p.scale.z * p.extent});
+                    const Float3 half{std::abs(a.x) + std::abs(b.x) + std::abs(c.x) + 1.0e-5F, std::abs(a.y) + std::abs(b.y) + std::abs(c.y) + 1.0e-5F, std::abs(a.z) + std::abs(b.z) + std::abs(c.z) + 1.0e-5F};
+                    builder.boxes.push_back({subtract(p.center, half), add(p.center, half)});
+                }
+                builder.order.resize(asset.primitives.size());
+                std::iota(builder.order.begin(), builder.order.end(), 0U);
+                (void)builder.build(0U, static_cast<std::uint32_t>(builder.order.size()));
+                for (const std::uint32_t id : builder.order) {
+                    const GaborVolumePrimitive& p = asset.primitives[id];
+                    const Float3 scale{std::max(1.0e-6F, p.scale.x), std::max(1.0e-6F, p.scale.y), std::max(1.0e-6F, p.scale.z)};
+                    RigidTransform place;
+                    place.position = p.center; place.rotation = p.rotation;
+                    for (const FogFloat4& row : into_rows(place, scale)) tree.primitives.push_back(row);
+                    tree.primitives.push_back({std::max(0.0F, p.opacity) * gabor_lod_weight(p, 256.0F, asset.material.lodBias), p.frequency, p.extent * p.extent, 0.0F});
+                }
+                found = trees_.insert_or_assign(key, std::move(tree)).first;
+            }
+            found->second.used = call_;
+            spot->second[0] = static_cast<std::uint32_t>(words_.size());
+            words_.insert(words_.end(), found->second.nodes.begin(), found->second.nodes.end());
+            spot->second[1] = static_cast<std::uint32_t>(words_.size());
+            words_.insert(words_.end(), found->second.primitives.begin(), found->second.primitives.end());
+        }
+        float step = settings.adaptiveSampling ? v.sampleStepMeters : 0.0F;
+        if (settings.adaptiveSampling && step == 0.0F) {
+            step = std::numeric_limits<float>::max();
+            for (const GaborVolumePrimitive& p : asset.primitives) step = std::min(step, 0.5F * std::min({p.scale.x, p.scale.y, p.scale.z}) / std::max(1.0F, p.frequency));
+            step *= std::min({v.scale.x, v.scale.y, v.scale.z});
+        }
+        const GaborVolumeMaterial& m = asset.material;
+        FogFloat4* at = words_.data() + i * kVolumeWords;
+        const auto rows = into_rows(v.transform, v.scale);
+        std::copy(rows.begin(), rows.end(), at);
+        at[3] = four(asset.boundsMinimum, m.maximumRayDistance);
+        at[4] = four(asset.boundsMaximum, step);
+        at[5] = four(m.albedoTint, m.anisotropy);
+        at[6] = four(multiply(m.emissionColor, m.emissionIntensity), m.densityMultiplier);
+        at[7] = {std::bit_cast<float>(spot->second[0]), std::bit_cast<float>(spot->second[1]), 0.0F, 0.0F};
+    }
+    std::erase_if(trees_, [&](const auto& t) { return t.second.used + 120U < call_; });
+    if (words_.empty()) words_.push_back({});
+    // As bits: whole numbers are stored in the floats, and some of those are not equal to themselves
+    if (words_.size() != last_.size() || std::memcmp(words_.data(), last_.data(), words_.size() * sizeof(FogFloat4)) != 0) ++revision_;
+    return true;
+}
+
+bool fog_wanted(const PlayerRenderView& view) noexcept {
+    return view.environment.volumetricFogDensityPerMeter > 0.0F || view.environment.fogDensityPerMeter > 0.0F || !view.fogVolumes.empty();
+}
+bool fog_needs_scene_grid(const PlayerRenderView& view) noexcept {
+    return view.environment.volumetricFogDensityPerMeter > 0.0F || (!view.fogVolumes.empty() && view.fogSettings.enabled && view.fogSettings.scattering);
+}
+
+FogPass::~FogPass() {
+    std::string ignored;
+    release_targets();
+    for (Slot& s : slots_) {
+        if (s.group) (void)device_->destroy_bind_group(s.group, &ignored);
+        if (s.constants) (void)device_->destroy_buffer(s.constants, &ignored);
+        if (s.data) (void)device_->destroy_buffer(s.data, &ignored);
+    }
+    if (pipeline_) (void)device_->destroy_graphics_pipeline(pipeline_, &ignored);
+    if (layout_) (void)device_->destroy_bind_group_layout(layout_, &ignored);
+}
+
+void FogPass::release_targets() {
+    std::string ignored;
+    for (Slot& s : slots_) if (s.group) { (void)device_->destroy_bind_group(s.group, &ignored); s.group = {}; }   // they hold the old depth
+    if (view_) (void)device_->destroy_texture_view(view_, &ignored);
+    if (texture_) (void)device_->destroy_texture(texture_, &ignored);
+    view_ = {}; texture_ = {};
+}
+
+bool FogPass::resize(std::uint32_t width, std::uint32_t height, std::string* error) {
+    release_targets();
+    rhi::TextureDesc desc;
+    desc.format = rhi::TextureFormat::RGBA16Float;
+    desc.width = width; desc.height = height;
+    desc.usage = rhi::TextureUsage::RenderTarget | rhi::TextureUsage::Sampled;
+    desc.initialState = rhi::ResourceState::ShaderRead;
+    desc.debugName = "player fog";
+    texture_ = device_->create_texture(desc, error);
+    if (!texture_) return false;
+    view_ = device_->create_texture_view({texture_, 0U, 1U, 0U, 1U, "player fog view"}, error);
+    width_ = width; height_ = height;
+    return static_cast<bool>(view_);
+}
+
+bool FogPass::record(const PlayerRenderView& view, const FogFrame& frame, std::string* error) {
+    const RenderEnvironment& e = view.environment;
+    if (!pipeline_) {
+        rhi::BindGroupLayoutDesc layout;
+        layout.debugName = "player fog layout";
+        constexpr auto fragment = rhi::ShaderStage::Fragment;
+        layout.bindings = {{0U, rhi::BindingType::SampledTexture, fragment}, {1U, rhi::BindingType::UniformBuffer, fragment},
+                           {2U, rhi::BindingType::StorageBufferReadOnly, fragment}, {3U, rhi::BindingType::StorageBufferReadOnly, fragment},
+                           {4U, rhi::BindingType::StorageBufferReadOnly, fragment}, {5U, rhi::BindingType::SampledTexture, fragment},
+                           {6U, rhi::BindingType::SampledTexture, fragment}};
+        if (!layout_) layout_ = device_->create_bind_group_layout(layout, error);
+        if (!layout_) return false;
+        const auto bytes = [](std::span<const std::byte> from) { return std::vector<std::byte>(from.begin(), from.end()); };
+        rhi::GraphicsPipelineDesc desc;
+        desc.debugName = "player fog";
+        desc.vertexBytecode = bytes(shader_blobs::player_present_vs());
+        desc.fragmentBytecode = bytes(shader_blobs::player_fog_ps());
+        desc.bindGroupLayouts = {layout_};
+        desc.colorFormat = rhi::TextureFormat::RGBA16Float;
+        desc.depthFormat = std::nullopt;
+        desc.cullMode = rhi::CullMode::Disabled;
+        desc.depthTest = false;
+        desc.depthWrite = false;
+        pipeline_ = device_->create_graphics_pipeline(desc, error);
+        if (!pipeline_) return false;
+    }
+    const bool volumes = !view.fogVolumes.empty() && view.fogSettings.enabled;
+    if (!packer_.pack(volumes ? view.fogVolumes : std::span<const render::CpuFogVolume>{}, view.fogSettings, error)) return false;
+
+    slot_ = (slot_ + 1U) % kFrames;
+    Slot& slot = slots_[slot_];
+    std::string ignored;
+    if (!slot.constants) {
+        slot.constants = device_->create_buffer({sizeof(FogConstants), rhi::BufferUsage::Constant, rhi::MemoryDomain::Upload, "player fog constants", rhi::ResourceState::ShaderRead}, error);
+        if (!slot.constants) return false;
+    }
+    const std::size_t bytes = packer_.words().size() * sizeof(FogFloat4);
+    const bool larger = slot.dataBytes < bytes;
+    if (slot.group && (larger || !(slot.gridCells == frame.gridCells) || slot.gridCellBytes != frame.gridCellBytes || !(slot.atlas == frame.atlas->depthAtlasView))) {
+        device_->wait_idle();
+        (void)device_->destroy_bind_group(slot.group, &ignored);
+        slot.group = {};
+    }
+    if (larger) {
+        if (slot.data) { device_->wait_idle(); (void)device_->destroy_buffer(slot.data, &ignored); slot.data = {}; slot.dataBytes = 0U; }
+        const std::size_t capacity = std::max<std::size_t>(bytes + bytes / 2U, 1024U);
+        slot.data = device_->create_buffer({capacity, rhi::BufferUsage::Storage, rhi::MemoryDomain::Upload, "player fog volumes", rhi::ResourceState::ShaderRead}, error);
+        if (!slot.data) return false;
+        slot.dataBytes = capacity; slot.revision = 0U;
+    }
+    if (!slot.group) {
+        rhi::BindGroupDesc group;
+        group.layout = layout_;
+        group.debugName = "player fog group";
+        group.entries = {{0U, {}, frame.depthView, 0U, 0U, frame.depthSampler}, {1U, slot.constants, {}, 0U, sizeof(FogConstants), {}},
+                         {2U, frame.gridCells, {}, 0U, frame.gridCellBytes, {}}, {3U, frame.gridPalette, {}, 0U, frame.gridPaletteBytes, {}},
+                         {4U, slot.data, {}, 0U, slot.dataBytes, {}},
+                         {5U, {}, frame.atlas->depthAtlasView, 0U, 0U, frame.atlas->comparisonSampler},
+                         {6U, {}, frame.atlas->dynamicDepthAtlasView, 0U, 0U, frame.atlas->comparisonSampler}};
+        slot.group = device_->create_bind_group(group, error);
+        if (!slot.group) return false;
+        slot.gridCells = frame.gridCells; slot.gridCellBytes = frame.gridCellBytes; slot.atlas = frame.atlas->depthAtlasView;
+    }
+    if (slot.revision != packer_.revision()) {
+        if (!device_->write_buffer(slot.data, 0U, std::as_bytes(std::span(packer_.words())), error)) return false;
+        slot.revision = packer_.revision();
+    }
+
+    FogConstants c;
+    c.inverseViewProjection = frame.inverseViewProjection;
+    c.cameraPosition = four(frame.cameraPosition, std::bit_cast<float>(frame.seed));
+    c.cameraForwardFar = four(frame.cameraForward, view.camera.farPlane);
+    const bool shadows = e.shadowMode != ShadowMode::Off && frame.sun != nullptr;
+    c.viewport = {static_cast<float>(width_), static_cast<float>(height_), frame.gridPresent ? 1.0F : 0.0F, shadows ? 1.0F : 0.0F};
+    c.sunDirection = four(normalize(e.sunDirection), e.shadowMaxDistanceMeters);
+    const float strength = std::clamp(e.shadowStrength, 0.0F, 1.0F);
+    c.volumetricSun[3] = strength;
+    if (e.volumetricFogDensityPerMeter > 0.0F) {
+        Float3 ambient{};
+        if (e.globalIlluminationMode != GlobalIlluminationMode::Off)
+            ambient = multiply(add(render::sky_irradiance(e, {0, 1, 0}), render::sky_irradiance(e, {0, -1, 0})), 0.5F * e.globalIlluminationIntensity);
+        c.volumetricSun = four(render::sun_irradiance(e), strength);
+        c.volumetricAmbient = four(ambient, static_cast<float>(e.volumetricFogSamples));
+        c.volumetricAlbedo = four(e.volumetricFogAlbedo, e.volumetricFogAnisotropy);
+        c.volumetric = {e.volumetricFogDensityPerMeter, e.volumetricFogHeightFalloffPerMeter, e.volumetricFogBaseHeightMeters, e.volumetricFogMaxDistanceMeters};
+    }
+    // Fog volumes that are switched off take the distance fog with them, as on the CPU
+    if (view.fogVolumes.empty() || volumes) c.distance = {e.fogDensityPerMeter, e.fogStartMeters, e.fogHeightFalloffPerMeter, e.fogBaseHeightMeters};
+    c.distanceColor = four(e.fogColor);
+    const render::CpuFogSettings& s = view.fogSettings;
+    c.local = {static_cast<float>(packer_.volumes()), static_cast<float>(s.maximumSteps), s.stepMeters, s.minimumTransmittance};
+    c.localOptions = {static_cast<float>((s.scattering ? 1U : 0U) | (s.volumeShadows ? 2U : 0U) | (s.jitter ? 4U : 0U)), static_cast<float>(s.shadowSteps),
+                      s.shadowDistanceMeters, static_cast<float>(s.lights.size())};
+    c.localSky = four(e.skyColor);
+    c.localSun = four(multiply(e.sunColor, e.sunIntensity));
+    c.gridOrigin = frame.gridOrigin; c.gridSize = frame.gridSize;
+    if (shadows) {
+        const render::GpuLiveSunConstants& sun = *frame.sun;
+        c.shadowForwardCount = sun.cameraForwardCascadeCount; c.cascadeSplitFar = sun.cascadeSplitFar; c.shadowAtlasTexelBias = sun.shadowAtlasTexelBias;
+        c.cascadeCenterRadius = sun.cascadeCenterRadius; c.cascadeRight = sun.cascadeRight; c.cascadeUp = sun.cascadeUp;
+        c.cascadeForward = sun.cascadeForward; c.cascadeDepth = sun.cascadeDepth; c.cascadeAtlasScaleOffset = sun.cascadeAtlasScaleOffset;
+    }
+    if (!device_->write_buffer(slot.constants, 0U, std::as_bytes(std::span(&c, 1U)), error)) return false;
+
+    using rhi::ResourceState;
+    const rhi::CommandListHandle commands = device_->begin_commands(rhi::QueueKind::Graphics, "player fog", error);
+    if (!commands) return false;
+    const auto reading = [&](bool begin) {
+        const ResourceState from = begin ? ResourceState::DepthWrite : ResourceState::ShaderRead, to = begin ? ResourceState::ShaderRead : ResourceState::DepthWrite;
+        for (const rhi::TextureHandle texture : {frame.depth, frame.atlas->depthAtlas, frame.atlas->dynamicDepthAtlas})
+            if (!device_->transition_texture(commands, texture, from, to, error)) return false;
+        return true;
+    };
+    rhi::RenderPassDesc pass;
+    pass.debugName = "player fog";
+    pass.colors.push_back({texture_, true, 0.0F, 0.0F, 0.0F, 1.0F});
+    return reading(true) && device_->transition_texture(commands, texture_, ResourceState::ShaderRead, ResourceState::RenderTarget, error) &&
+           device_->begin_render_pass(commands, pass, error) && device_->bind_graphics_pipeline(commands, pipeline_, error) &&
+           device_->bind_graphics_bind_group(commands, 0U, slot.group, error) &&
+           device_->set_viewport(commands, {0.0F, 0.0F, static_cast<float>(width_), static_cast<float>(height_), 0.0F, 1.0F}, error) &&
+           device_->set_scissor(commands, {0, 0, width_, height_}, error) &&
+           device_->bind_index_buffer(commands, frame.triangleIndices, 0U, rhi::IndexFormat::Uint32, error) &&
+           device_->draw_indexed(commands, 3U, 1U, 0U, 0, 0U, error) && device_->end_render_pass(commands, error) &&
+           device_->transition_texture(commands, texture_, ResourceState::RenderTarget, ResourceState::ShaderRead, error) && reading(false) &&
+           static_cast<bool>(device_->submit(commands, error));
+}
+
+} // namespace dve::player

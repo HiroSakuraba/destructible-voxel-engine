@@ -107,12 +107,23 @@ are voxels too, finer than those of the rock.
 | `popcorn` | knobs over rock and posts |
 | `salt` | white knobbly cones and strings |
 | `gypsum` | white bodies that end in bushes of flat crystals |
+| `clouds` | a roof of large smooth bulbs grown under water, small ones between them |
+| `fringe` | walls of ribs side by side that end in bunches of bulbs |
+| `grapes` | a shallow pool over cracked silt, banks covered in glossy round grapes, candles, rafts |
+| `bottlebrush` | a stalactite that hung into a lake: fat fingers on all that was below the old water line |
+| `crust` | the white knobbly bed of a dried pool, with cave pearls |
+| `silt` | a low wide cave that was flooded: silt over everything, a roof full of hollows |
+| `bedrock` | bare walls of rock in layers over a dirt floor |
 | `chamber` | a room with all of the usual ones |
 
 - Amounts: `straws`, `icicles`, `stalactites`, `draperies`, `stalagmites`, `columns`, `flowstone`, `popcorn`, `shelves`, `blades`. Any kind takes all of them.
+- Grown under water: `clouds`, `fringe` (rows), `ridges` (banks in a pool or on the floor), `grapes`, `grape_size`, `coat` (0 to 1) and `coat_level` (the old
+  water line, metres above the floor), `crust` (0 to 1), `pearls`, `rafts` (thin plates that float; they need a pool).
+- Floor and rock: `silt` (0 to 1, how much of the floor it covers), `silt_color`, `cracks` (how much of it is cracked), `scallops` (small hollows in the
+  rock), `pits` (large ones in the roof), `layers` (0 to 1, the rock in beds).
 - Place: `width`, `tall`, `deep`, `hill` (rise of the floor), `rough`, `size`; `wall=1` puts a piece in a room that is open towards +z.
 - Shape: `stretch` (how long things hang and stand), `thick`, `tiers`, `flutes`, `knobs`.
-- Water: `pools` (how many; the chamber has 2, others none), `pool_size`, `pool_depth`, `water_color` (what a metre of water leaves of white light), `murk`,
+- Water: `pools` (how many; the chamber has 2, `grapes` and `bottlebrush` 1, others none), `pool_size`, `pool_depth`, `water_color` (what a metre of water leaves of white light), `murk`,
   `ripples`. The Vulkan player shows the ground bent through the water and mirrors what is in the picture. Pools need a floor: straws and other
   hanging kinds take them with `wall=1`. The ocean and other water of the engine are not involved.
 - Look: `wet`, `stain`, `white`, `glow` (light that enters and comes out beside), `calcite_color`, `calcite_color2`, `rust_color`, `rock_color`, `rock_color2`.

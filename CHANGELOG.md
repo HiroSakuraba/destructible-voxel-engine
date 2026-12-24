@@ -7,7 +7,8 @@
 - Veins, open pockets and see-through crystals in rock faces (`cliff:pegmatite`, or `pocket`, `lining`, `scattered` on any face).
 - Hand-sized rocks with crystals growing in them (`specimen:`, 6 kinds) and native metals (`metal:`, 10 kinds).
 - Ore veins in rock faces: `ore=NAME` on any `cliff:NAME`, and three ores of native metal.
-- Cave formations (`cave:`, 11 kinds), from straws and stalactites to a whole chamber with clear pools, and `light sky=cave`.
+- Cave formations (`cave:`, 18 kinds), from straws and stalactites to roof clouds, cave grapes, dried pool and silt floors and a whole chamber
+  with clear pools, and `light sky=cave`.
 - Ores (`ore:`, 19 kinds): galena, pyrite, magnetite, molybdenite, stibnite, mica and others, as rock, crystals and metal in one piece.
 - Solids can be metal, as polygons and as voxels. `light sky=studio` lights one piece with soft lamps.
 - Bark (`trunk:`, `stump:`, `log:`, `twig:`): 28 kinds with splits, plates, peeling sheets, knots and thorns. Trees wear it too.

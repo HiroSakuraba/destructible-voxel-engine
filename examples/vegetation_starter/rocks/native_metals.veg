@@ -1,0 +1,16 @@
+DVE_VEGETATION 1
+field size=8 spacing=0.25 seed=1 quality=game
+wind speed=0
+light sky=studio azimuth=205 height=42 exposure=0.5
+ground soil=sand hills=0 bumps=0 tile=1 shade=0.3
+place metal:gold x=-0.56 z=-0.2 size=0.2
+place metal:copper x=-0.28 z=-0.2 size=0.2
+place metal:gold_crystals x=0 z=-0.2 size=0.2
+place metal:silver x=0.28 z=-0.2 size=0.2
+place metal:osmium_spikes x=0.56 z=-0.2 size=0.2
+place metal:platinum x=-0.5 z=0.14 size=0.2
+place metal:gold_leaf x=-0.23 z=0.14 size=0.2
+place metal:osmium x=0.04 z=0.14 size=0.2
+place metal:meteorite x=0.31 z=0.14 size=0.2
+place metal:osmium_beads x=0.57 z=0.14 size=0.2
+view v x=0 z=1.0 eye=0.58 to_x=0 to_z=-0.03 to_eye=0.07 fov=42

@@ -1,9 +1,17 @@
+#include "dve/render/image_denoiser.hpp"
+#include "dve/render/scene_lighting.hpp"
 #include "dve/player/vulkan_player_renderer.hpp"
+#include "effects_scene.hpp"
+#include "effects_pass.hpp"
+#include "finish_pass.hpp"
+#include "fog_pass.hpp"
 #include "foliage_pass.hpp"
 #include "rtp_volume_pass.hpp"
 #include "dve/player/split_rc_probe_layout.hpp"
 #include "dve/player/indirect_lighting_ownership.hpp"
 
+#include <limits>
+#include <bit>
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -78,6 +86,11 @@ Matrix multiply(const Matrix& a, const Matrix& b) noexcept {
     return result;
 }
 
+float half_to_float(std::uint16_t h) noexcept {
+    const std::uint32_t sign = (h & 0x8000U) << 16U, exponent = (h >> 10U) & 31U, mantissa = h & 1023U;
+    if (exponent == 0U) { const float f = std::ldexp(static_cast<float>(mantissa), -24); return sign != 0U ? -f : f; }
+    return std::bit_cast<float>(sign | ((exponent == 31U ? 255U : exponent + 112U) << 23U) | (mantissa << 13U));
+}
 // General 4x4 inverse (column-major). A singular matrix returns identity; callers only invert
 // view-projection matrices built from a valid camera.
 Matrix invert(const Matrix& m) noexcept {
@@ -110,6 +123,7 @@ struct CameraFrame {
     Matrix viewProjection{};
     Float3 position{};
     Float3 forward{0.0F, 0.0F, -1.0F};
+    float nearPlane{}, farPlane{};
 };
 
 // Right-handed view looking down -Z; Vulkan clip space: depth 0 (near) .. 1 (far) and NDC +Y
@@ -128,6 +142,7 @@ CameraFrame camera_frame(const render::PolygonCamera& camera, float aspect) noex
         -vdot(right, camera.position), -vdot(up, camera.position), vdot(forward, camera.position), 1.0F};
     const float nearPlane = std::max(camera.nearPlane, 1.0e-4F);
     const float farPlane = std::max(camera.farPlane, nearPlane * 1.001F);
+    frame.nearPlane = nearPlane; frame.farPlane = farPlane;
     const float f = 1.0F / std::tan(std::clamp(camera.verticalFieldOfViewRadians, 1.0e-3F, 3.1F) * 0.5F);
     Matrix projection{};
     projection[0] = f / std::max(aspect, 1.0e-6F);
@@ -170,9 +185,9 @@ struct SkySampler {
     }
 };
 
-EnvironmentLightingAsset sky_environment_asset(const SkySampler& sky) {
+EnvironmentLightingAsset sky_environment_asset(const SkySampler& sky, bool studio) {
     const bool physical = sky.physical;
-    const std::uint32_t kResolution = physical ? 32U : 16U;
+    const std::uint32_t kResolution = studio ? 64U : physical ? 32U : 16U;
     EnvironmentLightingAsset asset;
     asset.name = "Player sky";
     asset.sourceRadiance.resolution = kResolution;
@@ -189,7 +204,7 @@ EnvironmentLightingAsset sky_environment_asset(const SkySampler& sky) {
             }
     IblBakeSettings settings;
     settings.irradianceResolution = 8U;
-    settings.specularResolution = 16U;
+    settings.specularResolution = studio ? 64U : 16U; // lamps have edges
     settings.specularMipLevels = 5U;
     settings.sampleCount = 64U;
     settings.brdfResolution = 32U;
@@ -234,6 +249,7 @@ public:
         voxelMeshes_.clear();
         polygonMeshes_.clear();
         foliage_.reset();
+        fog_.reset(); effects_.reset(); finish_.reset();
         destroy_targets();
         for (auto p : {aaPipeline_, aaCopyOffscreen_, aaCopySwapchain_}) if (p) (void)device_->destroy_graphics_pipeline(p, &ignored);
         for (auto b : aaConstants_) if (b) (void)device_->destroy_buffer(b, &ignored);
@@ -281,8 +297,12 @@ public:
         if (aoPipeline_) (void)device_->destroy_graphics_pipeline(aoPipeline_, &ignored);
         if (aoLayout_) (void)device_->destroy_bind_group_layout(aoLayout_, &ignored);
         if (gridBuffer_) (void)device_->destroy_buffer(gridBuffer_, &ignored);
+        if (effectsFrame_) (void)device_->destroy_buffer(effectsFrame_, &ignored);
+        if (effectsBulk_) (void)device_->destroy_buffer(effectsBulk_, &ignored);
         if (aoConstants_) (void)device_->destroy_buffer(aoConstants_, &ignored);
         if (presentConstants_) (void)device_->destroy_buffer(presentConstants_, &ignored);
+        if (composeConstants_) (void)device_->destroy_buffer(composeConstants_, &ignored);
+        if (composePipeline_) (void)device_->destroy_graphics_pipeline(composePipeline_, &ignored);
         if (triangleIndices_) (void)device_->destroy_buffer(triangleIndices_, &ignored);
         if (live_.valid()) (void)render::destroy_live_environment_renderer(*device_, live_, &ignored);
         for (auto& capture : localReflectionGpu_)
@@ -299,7 +319,7 @@ public:
             set_error(error, "this build has no compiled Vulkan player shaders (DXC with SPIR-V output was not found at configure time)");
             return false;
         }
-        device_ = std::make_unique<rhi::VulkanDevice>();
+        device_ = options_.pipelineCacheFile.empty() ? std::make_unique<rhi::VulkanDevice>() : std::make_unique<rhi::VulkanDevice>(options_.pipelineCacheFile);
         if (device_->status() != rhi::DeviceStatus::Ready) {
             set_error(error, "Vulkan device unavailable: " + std::string(device_->device_loss_reason()));
             return false;
@@ -326,6 +346,9 @@ public:
         presentConstants_ = device_->create_buffer({256U, rhi::BufferUsage::Constant, rhi::MemoryDomain::Upload,
                                                     "player present constants", ResourceState::ShaderRead}, error);
         if (!presentConstants_) return false;
+        composeConstants_ = device_->create_buffer({256U, rhi::BufferUsage::Constant, rhi::MemoryDomain::Upload,
+                                                    "player compose constants", ResourceState::ShaderRead}, error);
+        if (!composeConstants_) return false;
         rhi::SamplerDesc sampler;
         sampler.addressU = sampler.addressV = sampler.addressW = rhi::AddressMode::ClampToEdge;
         sampler.mipmapFilter = rhi::MipmapFilterMode::Nearest;
@@ -382,7 +405,8 @@ public:
                            {3U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment},
                            {4U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment},
                            {5U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment},
-                           {6U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment}};
+                           {6U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment},
+                           {7U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment}};
         presentLayout_ = device_->create_bind_group_layout(layout, error);
         if (!presentLayout_) return false;
         aoConstants_ = device_->create_buffer({512U, rhi::BufferUsage::Constant, rhi::MemoryDomain::Upload,
@@ -482,6 +506,8 @@ public:
         };
         presentPipelineOffscreen_ = present_pipeline(rhi::TextureFormat::RGBA8Unorm, "player present (offscreen)");
         if (!presentPipelineOffscreen_) return false;
+        composePipeline_ = present_pipeline(rhi::TextureFormat::RGBA16Float, "player compose");
+        if (!composePipeline_) return false;
         if (swapchain_) {
             presentPipelineSwapchain_ = present_pipeline(swapchainFormat_, "player present (swapchain)");
             if (!presentPipelineSwapchain_) return false;
@@ -505,6 +531,7 @@ public:
         color.format = rhi::TextureFormat::RGBA16Float;
         color.width = width; color.height = height;
         color.usage = rhi::TextureUsage::RenderTarget | rhi::TextureUsage::Sampled;
+        if (options_.denoiser != nullptr) color.usage = color.usage | rhi::TextureUsage::CopySource | rhi::TextureUsage::CopyDestination;
         color.initialState = ResourceState::RenderTarget;
         color.debugName = "player HDR scene colour";
         hdr_ = device_->create_texture(color, error);
@@ -515,6 +542,7 @@ public:
         depth.format = rhi::TextureFormat::D32Float;
         depth.width = width; depth.height = height;
         depth.usage = rhi::TextureUsage::DepthStencil | rhi::TextureUsage::Sampled;
+        if (options_.denoiser != nullptr) depth.usage = depth.usage | rhi::TextureUsage::CopySource;
         depth.initialState = ResourceState::DepthWrite;
         depth.debugName = "player depth";
         depth_ = device_->create_texture(depth, error);
@@ -528,6 +556,8 @@ public:
         if (!rtpTexture_) return false;
         rtpView_ = device_->create_texture_view({rtpTexture_, 0U, 1U, 0U, 1U, "player RTP volume view"}, error);
         if (!rtpView_) return false;
+        if (!fog_) fog_ = std::make_unique<FogPass>(*device_);
+        if (!fog_->resize(width, height, error)) return false;
         rhi::TextureDesc ldr;
         ldr.format = rhi::TextureFormat::RGBA8Unorm;
         ldr.width = width; ldr.height = height;
@@ -536,16 +566,11 @@ public:
         ldr.debugName = "player capture";
         capture_ = device_->create_texture(ldr, error);
         if (!capture_) return false;
-        rhi::BindGroupDesc group;
-        group.layout = presentLayout_;
-        group.debugName = "player present group";
-        group.entries = {{0U, {}, hdrView_, 0U, 0U, presentSampler_}, {1U, presentConstants_, {}, 0U, 256U, {}},
-                         {2U, {}, depthView_, 0U, 0U, depthSampler_}, {3U, {}, skyRadianceView_, 0U, 0U, skySampler_},
-                         {4U, {}, aerialTransmittanceView_, 0U, 0U, aerialSampler_},
-                         {5U, {}, aerialInscatterView_, 0U, 0U, aerialSampler_},
-                         {6U, {}, rtpView_, 0U, 0U, presentSampler_}};
-        presentGroup_ = device_->create_bind_group(group, error);
-        if (!presentGroup_) return false;
+        presentGroup_ = present_group(hdrView_, presentConstants_, rtpView_, error);
+        composeGroup_ = present_group(hdrView_, composeConstants_, rtpView_, error);
+        if (!presentGroup_ || !composeGroup_) return false;
+        if (!finish_) finish_ = std::make_unique<FinishPass>(*device_);
+        finish_->resize(width, height);
         rhi::TextureDesc ao;
         ao.format = rhi::TextureFormat::RGBA8Unorm;
         ao.width = width; ao.height = height;
@@ -632,7 +657,14 @@ public:
             const auto halton = [](std::uint32_t i, std::uint32_t base) { float f = 1.0F, r = 0.0F; for (; i > 0U; i /= base) { f /= static_cast<float>(base); r += f * static_cast<float>(i % base); } return r; };
             const std::uint32_t step = view.averageFrames ? aaAveraged_ : static_cast<std::uint32_t>(frameIndex_ % 16U) + 1U;
             const float jx = (halton(step, 2U) - 0.5F) * 2.0F / static_cast<float>(width_), jy = (halton(step, 3U) - 0.5F) * 2.0F / static_cast<float>(height_);
+            aaJitter_ = {0.5F * jx * static_cast<float>(width_), 0.5F * jy * static_cast<float>(height_)};
             for (std::size_t c = 0; c < 4U; ++c) { camera.viewProjection[c * 4U] += jx * camera.viewProjection[c * 4U + 3U]; camera.viewProjection[c * 4U + 1U] += jy * camera.viewProjection[c * 4U + 3U]; }
+        }
+        if (const Float3 loss = environment.waterExtinction; loss.x > 0.0F || loss.y > 0.0F || loss.z > 0.0F) {
+            presentSky_.inverseViewProjection = invert(camera.viewProjection);
+            presentSky_.cameraPosition = {camera.position.x, camera.position.y, camera.position.z, 1.0F};
+            presentSky_.waterLoss = {loss.x, loss.y, loss.z, 1.0F};
+            presentSky_.waterGlow = {environment.waterGlow.x, environment.waterGlow.y, environment.waterGlow.z, 0.0F};
         }
         if (environment.skyMode == SkyMode::Physical) {
             presentSky_.background = 3U;
@@ -653,7 +685,7 @@ public:
         }
 
         // Geometry: voxel objects -> cached greedy meshes, polygons -> cached uploads.
-        draws_.clear();
+        draws_.clear(); sceneInstances_.clear();
         if (crystals_) crystals_->begin_frame();
         // An explicitly named voxel object can supply the experimental tracer's
         // coarse geometry while a separate polygon object supplies visible detail.
@@ -677,20 +709,25 @@ public:
                 draw.objectToWorld = rigid_matrix(object.transform);
                 draw.castsShadow = true;
                 draws_.push_back(draw);
+                sceneInstances_.push_back({&mesh->asset, draw.objectToWorld, &object, cell, object.id, true});
             } else if (object.kind == GameGeometryKind::Polygon && object.polygon != nullptr) {
                 if (add_crystal_object(object, {}, {})) { ++stats_.polygonInstances; continue; }
                 auto* mesh = polygon_mesh(*object.polygon, error);
                 if (mesh == nullptr) return false;
                 ++stats_.polygonInstances;
-                render::LivePolygonDraw draw{mesh->mirror.get(), object.polygon, 1U};
+                const CookedPolygonAsset* asset = mesh->bound ? mesh->bound.get() : object.polygon;
+                render::LivePolygonDraw draw{mesh->mirror.get(), asset, 1U};
                 draw.objectToWorld = rigid_matrix(object.transform);
                 draw.castsShadow = true;
                 draws_.push_back(draw);
+                sceneInstances_.push_back({asset, draw.objectToWorld, nullptr, {}, object.id, true});
             } else if (object.kind == GameGeometryKind::Voxel || object.kind == GameGeometryKind::Polygon) {
                 ++stats_.skippedObjects;
             }
         }
         prune_caches();
+        plan_traced_light(view);
+        if (!update_surface_records(view, environment, camera, error)) return stage_failed("surface records", error);
 
         // Sun shadows follow the camera; atlas size is fixed by the settings.
         render::CascadedShadowPlan plan;
@@ -739,7 +776,7 @@ public:
             environment.shadowStrength, camera.forward);
         std::memcpy(constants.data() + render::kLiveSunConstantsOffset, &sun, sizeof(sun));
 
-        if (view.rtpVolume != nullptr) {
+        if (view.rtpVolume != nullptr && !traced_.lamps) {   // the tracing pass has them among the scene's lights
             render::GpuLivePointLights lamps;
             const std::size_t lampCount = std::min(view.rtpVolume->lights.size(), lamps.intensity.size());
             lamps.count[0] = static_cast<float>(lampCount);
@@ -783,7 +820,8 @@ public:
         const bool giCascades=uses_screen_cascades(owner) || uses_split_cascades(owner);
         // Switching GI owners must never reuse the previous split RC texture.
         if(!giCascades)splitStaticFrameValid_=false;
-        if ((aoTraced || giTraced) && !update_scene_grid(view, view.camera.position, error))
+        const bool fogOn = fog_wanted(view) && !shader_blobs::player_fog_ps().empty();
+        if ((aoTraced || giTraced || (fogOn && fog_needs_scene_grid(view))) && !update_scene_grid(view, view.camera.position, error))
             return stage_failed("scene voxel grid", error);
         if ((aoOn || giTraced) &&
             !record_screen_passes(environment, camera, constants, plan, aoOn, aoTraced, giTraced, giCascades, error))
@@ -794,6 +832,10 @@ public:
             return stage_failed("local probe upload",error);
         frame.ambientOcclusion = aoOn ? aoView_ : rhi::TextureViewHandle{};
         frame.indirectLight = giTraced ? giView_ : rhi::TextureViewHandle{};
+        if (surfaceRecords_) {
+            frame.surfaceData = effectsFrame_; frame.surfaceDataBytes = effectsFrameBytes_;
+            frame.surfaceBulk = effectsBulk_; frame.surfaceBulkBytes = effectsBulkBytes_;
+        }
         frame.localProbeWords = localProbeWords_;
         frame.localProbeRevision = localProbeGeneration_;
         for(std::size_t p=0;p<2;++p)
@@ -817,6 +859,11 @@ public:
                 return std::all_of(d.asset->materials.begin(), d.asset->materials.end(), [](const VoxelMaterialDefinition& m) { return m.blendMode == MaterialBlendMode::Opaque && !(m.transmission > 0.0F); });
             });
         }
+        if (traced_.on) {
+            frame.glassReplacedLater = traced_.cameraBounces > 0U;
+            if (!record_effect_pictures(frame, constants, plan, error)) return stage_failed("pictures for traced light", error);
+            frame.colorTarget = effects_->picture(3U);
+        }
         const bool gpuTs = gpu_timestamps_enabled();
         frame.measureGpuTimestamps = gpuTs;
         render::LiveEnvironmentFrameStats liveStats;
@@ -828,13 +875,59 @@ public:
             stats_.gpu.mainSceneMs = liveStats.gpuMainPassMilliseconds;
             recompute_gpu_total();
         }
+        if (traced_.on) {
+            if (!record_effects(camera, sun, error)) return stage_failed("traced light", error);
+            frame.colorTarget = hdr_;
+        }
         // Before the smoke, which may drift in front of the crystals
         if (crystals_ && crystals_->anything_to_draw() && !draw_crystals(view, camera, constants, error))
             return stage_failed("clear crystals", error);
+        if (options_.denoiser != nullptr && options_.temporalAntiAliasing) {
+            // The scene once more as plain colours and once more as directions
+            const auto drawn = constants;
+            if (!read_half(hdr_, guidePictures_[0], error)) return stage_failed("reading the frame", error);
+            for (std::size_t k = 1U; k < 3U; ++k) {
+                const float kind = -static_cast<float>(k);
+                std::memcpy(constants.data() + 17U * sizeof(float), &kind, sizeof(kind));
+                frame.frameConstants = constants; frame.drawShadowCasters = false; frame.measureGpuTimestamps = false;
+                render::LiveEnvironmentFrameStats unused; rhi::FenceHandle done;
+                device_->wait_idle();
+                if (!render::record_live_environment_frame(*device_, lighting_, plan, atlas_, live_, frame, unused, &done, error)) return stage_failed("denoiser guides", error);
+                if (crystals_ && crystals_->anything_to_draw() && !draw_crystals(view, camera, constants, error, true)) return stage_failed("denoiser guides of crystals", error);
+                if (!read_half(hdr_, guidePictures_[k], error)) return stage_failed("reading the denoiser guides", error);
+            }
+            device_->wait_idle();
+            constants = drawn;
+            guideDepth_.resize(static_cast<std::size_t>(width_) * height_);
+            if (!device_->read_texture(depth_, 0U, 0U, std::as_writable_bytes(std::span(guideDepth_)), static_cast<std::size_t>(width_) * sizeof(float), error) ||
+                !device_->write_texture(hdr_, 0U, 0U, std::as_bytes(std::span(guidePictures_[0])), static_cast<std::size_t>(width_) * 8U, error)) return stage_failed("denoiser guides", error);
+            guideEye_ = camera.position;
+        }
+        fogActive_ = false;
+        if (fogOn) {
+            FogFrame fog;
+            fog.inverseViewProjection = invert(camera.viewProjection);
+            fog.cameraPosition = camera.position; fog.cameraForward = camera.forward;
+            fog.seed = options_.temporalAntiAliasing ? static_cast<std::uint32_t>(frameIndex_) : 0U;   // grain that stands still unless frames are averaged
+            fog.sun = shadowsOn ? &sun : nullptr;
+            fog.depth = depth_; fog.depthView = depthView_; fog.depthSampler = depthSampler_;
+            fog.atlas = &atlas_; fog.triangleIndices = triangleIndices_;
+            fog.gridCells = gridBuffer_; fog.gridCellBytes = gridCapacity_;
+            fog.gridPalette = gridPalette_; fog.gridPaletteBytes = 256U * sizeof(render::SceneGridMaterial);
+            if (fog_needs_scene_grid(view) && !grid_.empty()) {
+                const auto dims = grid_.dimensions(); const Float3 origin = grid_.origin();
+                fog.gridPresent = true;
+                fog.gridOrigin = {origin.x, origin.y, origin.z, grid_.cell_meters()};
+                fog.gridSize = {static_cast<float>(dims[0]), static_cast<float>(dims[1]), static_cast<float>(dims[2]), static_cast<float>(coarseOffsetWords_)};
+            }
+            if (!fog_->record(view, fog, error)) return stage_failed("fog", error);
+            fogActive_ = true;
+        }
         rtpActive_ = false;
         if (view.rtpVolume != nullptr && view.rtpVolume->valid() &&
             !record_rtp_volume(*view.rtpVolume, environment, camera, error))
             return stage_failed("RTP volume", error);
+        if (!record_finish(view, camera, error)) return stage_failed("water and bloom", error);
         if (foliageDrawn_) {
             const FoliageStats& plants = foliage_->stats();
             stats_.vegetationCopies = plants.copies; stats_.vegetationTriangles = plants.triangles; stats_.vegetationShadowTriangles = plants.shadowTriangles;
@@ -844,6 +937,148 @@ public:
         stats_.polygons.submittedTriangles = liveStats.materialTriangles;
         stats_.renderMilliseconds = milliseconds_since(start);
         rendered_ = true;
+        return true;
+    }
+
+    // Grows a storage buffer when it must; the caller has made sure that nothing in flight reads it.
+    bool effects_buffer(rhi::BufferHandle& buffer, std::size_t& capacity, std::span<const EffectsRow> rows, const char* name, std::string* error) {
+        const std::size_t bytes = std::max<std::size_t>(rows.size_bytes(), 256U);
+        if (!buffer || bytes > capacity) {
+            std::string ignored;
+            if (buffer) (void)device_->destroy_buffer(buffer, &ignored);
+            rhi::BufferDesc desc;
+            desc.bytes = bytes + bytes / 2U;
+            desc.usage = rhi::BufferUsage::Storage | rhi::BufferUsage::CopyDestination;
+            desc.memory = rhi::MemoryDomain::DeviceLocal;
+            desc.initialState = rhi::ResourceState::ShaderRead;
+            desc.debugName = name;
+            buffer = device_->create_buffer(desc, error);
+            if (!buffer) { capacity = 0U; return false; }
+            capacity = desc.bytes;
+        }
+        return device_->write_buffer(buffer, 0U, std::as_bytes(rows), error);
+    }
+
+    // Which light this frame needs rays for. Scenes without any are drawn as they always were.
+    void plan_traced_light(const PlayerRenderView& view) {
+        traced_ = {};
+        traced_.glows = !view.environment.lights.empty() || (view.environment.pathTraceBounces > 0U && options_.quality != CpuRenderQuality::Fast) || (view.rtpVolume != nullptr && !view.rtpVolume->lights.empty());   // as the CPU: bloom belongs to scenes with lamps
+        if (sceneInstances_.empty() || shader_blobs::player_effects_ps().empty()) return;
+        RenderEnvironment& e = traced_.environment;
+        e = apply_cpu_render_quality(view.environment, options_.quality);
+        const bool reference = options_.quality == CpuRenderQuality::Reference;
+        const bool sun = e.sunIntensity > 0.0F, shadows = sun && e.shadowMode != ShadowMode::Off && e.shadowStrength > 0.0F;
+        bool under = false, clear = false, followed = false;
+        for (const EffectsInstance& in : sceneInstances_) {
+            for (const PolygonSubmesh& s : in.asset->submeshes) {
+                const VoxelMaterialDefinition& m = in.asset->materials[s.materialIndex];
+                under = under || (m.shadingModel == MaterialShadingModel::Subsurface && m.subsurfaceScatterDistanceMeters > 0.0F);
+                clear = clear || material_is_refractive(m);
+                followed = followed || render::material_uses_camera_transport(m);
+            }
+        }
+        traced_.glows = traced_.glows || followed;
+        traced_.bounces = e.globalIlluminationMode != GlobalIlluminationMode::Off && e.globalIlluminationIntensity > 0.0F ? e.pathTraceBounces : 0U;
+        const std::size_t flames = view.rtpVolume != nullptr ? view.rtpVolume->lights.size() : 0U;
+        const bool soft = reference && shadows && e.shadowMode != ShadowMode::Hard;
+        traced_.caustics = reference && clear && shadows && options_.causticResolution > 0U;
+        traced_.lamps = !e.lights.empty() || e.pathTraceBounces > 0U || flames > render::GpuLivePointLights{}.intensity.size();
+        traced_.on = traced_.lamps || soft || traced_.caustics || (reference && followed) || (under && sun && e.subsurfaceMaxDistanceMeters > 0.0F);
+        if (!traced_.on) return;
+        traced_.lamps = traced_.lamps || flames > 0U;
+        if (flames > 0U) append_flame_lights(*view.rtpVolume, e.lights);
+        traced_.cameraBounces = followed ? (e.pathTraceBounces > 0U ? std::max(e.pathTraceBounces, 4U) : 12U) : 0U;
+    }
+
+    // What the tracing pass needs to know of every pixel: its surface's look, its direction, which surface it is
+    bool record_effect_pictures(render::LiveEnvironmentFrameDesc& frame, std::array<std::byte, render::kLiveFrameConstantBytes>& constants,
+                                const render::CascadedShadowPlan& plan, std::string* error) {
+        if (!effects_) effects_ = std::make_unique<EffectsPass>(*device_);
+        if (!effects_->resize(width_, height_, error)) return false;
+        const auto kind = [&](float value) { std::memcpy(constants.data() + 17U * sizeof(float), &value, sizeof(value)); };
+        float sky{};
+        std::memcpy(&sky, constants.data() + 17U * sizeof(float), sizeof(sky));
+        const float plants = foliageDrawn_ && frame.drawShadowCasters ? 1.0F : 0.0F;
+        std::memcpy(constants.data() + render::kLivePointLightsOffset + sizeof(float), &sky, sizeof(sky));
+        std::memcpy(constants.data() + render::kLivePointLightsOffset + 2U * sizeof(float), &plants, sizeof(plants));
+        const bool casters = frame.drawShadowCasters;
+        for (std::size_t k = 0; k < 3U; ++k) {
+            kind(-static_cast<float>(k + 1U));
+            frame.frameConstants = constants;
+            frame.colorTarget = effects_->picture(k);
+            frame.drawShadowCasters = k == 2U && plants > 0.0F;   // shadow maps with nothing but the plants
+            if (frame.drawShadowCasters) for (auto& d : draws_) d.castsShadow = false;
+            render::LiveEnvironmentFrameStats unused;
+            rhi::FenceHandle done;
+            const bool drawn = render::record_live_environment_frame(*device_, lighting_, plan, atlas_, live_, frame, unused, &done, error);
+            for (auto& d : draws_) d.castsShadow = true;
+            if (!drawn) return false;
+            device_->wait_idle();
+        }
+        frame.drawShadowCasters = casters;
+        kind(traced_.bounces > 0U ? -5.0F : -4.0F);
+        frame.frameConstants = constants;
+        return true;
+    }
+
+    bool record_effects(const CameraFrame& camera, const render::GpuLiveSunConstants&, std::string* error) {
+        const RenderEnvironment& e = traced_.environment;
+        const std::uint32_t seed = options_.temporalAntiAliasing ? static_cast<std::uint32_t>(frameIndex_) : 0U;
+        const bool sun = e.sunIntensity > 0.0F, shadows = sun && e.shadowMode != ShadowMode::Off && e.shadowStrength > 0.0F;
+        const bool soft = e.shadowMode == ShadowMode::Soft || e.shadowMode == ShadowMode::Hybrid;
+        const Float3 toSun = unit(e.sunDirection, {0.0F, 1.0F, 0.0F}), light = sky_.sun_light();
+        EffectsFrame f;
+        EffectsConstants& c = f.constants;
+        c.inverseViewProjection = invert(camera.viewProjection);
+        c.eye = {camera.position.x, camera.position.y, camera.position.z, std::bit_cast<float>(seed)};
+        c.forward = {camera.forward.x, camera.forward.y, camera.forward.z, camera.nearPlane};
+        c.viewport = {static_cast<float>(width_), static_cast<float>(height_), traced_.bounces > 0U ? 1.0F : 0.0F, static_cast<float>(traced_.cameraBounces)};
+        c.sun = {toSun.x, toSun.y, toSun.z, sun ? 1.0F : 0.0F};
+        c.sunLight = {light.x, light.y, light.z, shadows ? e.shadowStrength : 0.0F};
+        const float samples = static_cast<float>(std::clamp(e.shadowSamples, 1U, 16U));
+        c.shadow = {!shadows ? 0.0F : soft ? 2.0F : 1.0F, std::tan(e.shadowSoftnessRadians), soft ? samples : 1.0F,
+                    e.shadowMode == ShadowMode::Contact ? e.contactShadowDistanceMeters : e.shadowMaxDistanceMeters};
+        const std::uint32_t paths = std::clamp(e.pathTraceSamples, 1U, 256U), lamps = std::clamp(e.localLightSamples, 1U, 64U);
+        c.budget = {static_cast<float>(lamps), static_cast<float>(paths), static_cast<float>(std::max(traced_.bounces, 1U)), e.pathTraceRoulette ? 1.0F : 0.0F};
+        c.indirect = {traced_.bounces > 0U ? e.globalIlluminationIntensity : 0.0F, e.globalIlluminationMaxDistanceMeters, e.shadowBiasMeters, e.shadowMaxDistanceMeters};
+        const bool cube = e.skyMode == SkyMode::Physical || e.studioLamps;
+        c.sky = {e.skyColor.x, e.skyColor.y, e.skyColor.z, cube ? 1.0F : 0.0F};
+        c.ground = {e.groundColor.x, e.groundColor.y, e.groundColor.z, camera.farPlane};
+        c.under = {e.subsurfaceMaxDistanceMeters, 16.0F, traced_.caustics ? 1.0F : 0.0F, shadows && e.shadowMode == ShadowMode::Hybrid ? e.contactShadowDistanceMeters : 0.0F};
+        f.target = hdr_; f.depth = depth_; f.depthView = depthView_; f.sampler = depthSampler_;
+        f.skyCube = lighting_.specularPrefilterView; f.skySampler = lighting_.sampler;
+        f.sceneFrame = effectsFrame_; f.sceneFrameBytes = effectsFrameBytes_; f.sceneBulk = effectsBulk_; f.sceneBulkBytes = effectsBulkBytes_;
+        f.triangleIndices = triangleIndices_;
+        const double lampRays = traced_.lamps ? static_cast<double>(lamps) : 0.0;
+        const double followed = traced_.cameraBounces > 0U ? static_cast<double>(paths) * std::min(traced_.cameraBounces, 6U) * (3.0 + lampRays) : 0.0;
+        const double rays = lampRays + (shadows ? c.shadow[2] + 1.0 : 0.0) + (traced_.bounces > 0U ? static_cast<double>(paths) * traced_.bounces * (2.0 + lampRays) : 0.0) + followed;
+        f.tiles = static_cast<std::uint32_t>(std::ceil(std::sqrt(rays * width_ * height_ / 2.0e7)));
+        return effects_->record(f, error);
+    }
+
+    // Packs what the material tables lack and gives every draw its records. Without any such surface nothing is bound
+    // and the frame is drawn as it always was.
+    bool update_surface_records(const PlayerRenderView& view, const RenderEnvironment& environment, const CameraFrame& camera, std::string* error) {
+        surfaceRecords_ = !view.decals.empty() || !view.surfaceMarks.empty();
+        surfaceRecords_ = surfaceRecords_ || traced_.on;
+        for (const EffectsInstance& in : sceneInstances_) {
+            if (surfaceRecords_) break;
+            for (const PolygonSubmesh& s : in.asset->submeshes) surfaceRecords_ = surfaceRecords_ || material_needs_surface_record(in.asset->materials[s.materialIndex]);
+        }
+        surfaceRecords_ = surfaceRecords_ && !sceneInstances_.empty();
+        if (!surfaceRecords_) return true;
+        EffectsSceneOptions options;
+        options.cameraPosition = camera.position;
+        options.footprintPerMeter = 2.0F * std::tan(std::clamp(view.camera.verticalFieldOfViewRadians, 1.0e-3F, 3.1F) * 0.5F) / static_cast<float>(height_);
+        options.rays = traced_.on; options.caustics = traced_.caustics; options.causticResolution = options_.causticResolution;
+        if (!effectsScene_.build(view, traced_.on ? traced_.environment : environment, sceneInstances_, options, error)) return false;
+        for (std::size_t i = 0; i < draws_.size(); ++i) draws_[i].firstSurfaceRecord = effectsScene_.first_surface(i);
+        device_->wait_idle();
+        if (!effects_buffer(effectsFrame_, effectsFrameBytes_, effectsScene_.frame(), "player surface records", error)) return false;
+        if (effectsBulkRevision_ != effectsScene_.bulk_revision()) {
+            if (!effects_buffer(effectsBulk_, effectsBulkBytes_, effectsScene_.bulk(), "player surface pictures", error)) return false;
+            effectsBulkRevision_ = effectsScene_.bulk_revision();
+        }
         return true;
     }
 
@@ -1717,6 +1952,7 @@ private:
         std::uint64_t contentHash{};
         std::unique_ptr<render::MeshRhiMirror> mirror;
         std::uint64_t lastFrame{};
+        std::unique_ptr<CookedPolygonAsset> bound;   // a copy whose materials' own pictures are bound as textures
     };
 
     static bool stage_failed(const char* stage, std::string* error) {
@@ -1954,7 +2190,7 @@ private:
         const bool physical = sky_.physical;
         std::vector<float> key{environment.skyColor.x, environment.skyColor.y, environment.skyColor.z,
                                environment.groundColor.x, environment.groundColor.y, environment.groundColor.z,
-                               physical ? 1.0F : 0.0F};
+                               physical ? 1.0F : 0.0F, environment.studioLamps && !physical ? 1.0F : 0.0F};
         if (physical) {
             // The physical sky depends on the sun, the atmosphere and the observer: sample it.
             static constexpr std::array<Float3, 7> kProbes{{{0.0F, 1.0F, 0.0F}, {1.0F, 0.3F, 0.0F}, {-1.0F, 0.1F, 0.4F},
@@ -1970,10 +2206,12 @@ private:
         }
         if (lighting_.valid() && key == skyKey_) return poll_she_fit(error);
         device_->wait_idle();
-        const EnvironmentLightingAsset asset = sky_environment_asset(sky_);
+        const bool studio = environment.studioLamps && !physical, sameSize = studio == bakedStudio_;
+        const EnvironmentLightingAsset asset = sky_environment_asset(sky_, studio);
+        bakedStudio_ = studio;
         // A new sky (the sun moved, ...) rewrites the baked cubes in place: the live renderer's
         // pipelines and bind groups keep pointing at the same textures.
-        if (lighting_.valid() && live_.valid()) {
+        if (lighting_.valid() && live_.valid() && sameSize) {
             std::string refreshError;
             if (!render::refresh_environment_lighting(*device_, asset, lighting_, &refreshError)) {
                 set_error(error, refreshError);
@@ -2052,9 +2290,14 @@ private:
         auto& mesh = polygonMeshes_[&asset];
         mesh.lastFrame = frameIndex_;
         if (mesh.mirror && mesh.contentHash == asset.contentHash) return &mesh;
-        if (mesh.contentHash != 0U) forget_asset(mesh.contentHash);
+        if (mesh.contentHash != 0U) forget_asset(mesh.bound ? mesh.bound->contentHash : mesh.contentHash);
         if (!mesh.mirror) mesh.mirror = std::make_unique<render::MeshRhiMirror>(*device_);
-        if (!mesh.mirror->upload(asset, error)) return nullptr;
+        mesh.bound.reset();
+        if (std::any_of(asset.materials.begin(), asset.materials.end(), [](const VoxelMaterialDefinition& m) { return m.baseColorMap || m.ormMap || m.emissiveMap || m.normalMap; })) {
+            auto copy = std::make_unique<CookedPolygonAsset>(asset);
+            if (render::bind_voxel_texture_maps(*copy)) { copy->contentHash = polygon_asset_content_hash(*copy); mesh.bound = std::move(copy); }
+        }
+        if (!mesh.mirror->upload(mesh.bound ? *mesh.bound : asset, error)) return nullptr;
         mesh.contentHash = asset.contentHash;
         return &mesh;
     }
@@ -2077,18 +2320,20 @@ private:
             return false;
         }
         for (const CrystalPass::Mesh* mesh : {&split->opaque, &split->caster}) {
-            if (mesh->asset.vertices.empty()) continue;
+            if (mesh->asset.vertices.empty() || (mesh == &split->caster && !object.crystals->shadow)) continue;
             render::LivePolygonDraw draw{mesh->mirror.get(), &mesh->asset, 1U};
             draw.objectToWorld = matrix;
             draw.castsShadow = true;
             draw.shadowOnly = mesh == &split->caster;
             draws_.push_back(draw);
+            sceneInstances_.push_back({&mesh->asset, matrix, nullptr, {}, object.id, !draw.shadowOnly});
         }
         return true;
     }
 
-    bool draw_crystals(const PlayerRenderView& view, const CameraFrame& camera, std::span<const std::byte> constants, std::string* error) {
+    bool draw_crystals(const PlayerRenderView& view, const CameraFrame& camera, std::span<const std::byte> constants, std::string* error, bool guide = false) {
         CrystalPass::Frame frame;
+        frame.guide = guide;
         frame.color = hdr_;
         frame.depth = depth_;
         frame.colorView = hdrView_;
@@ -2128,29 +2373,78 @@ private:
         for (auto it = polygonMeshes_.begin(); it != polygonMeshes_.end();) {
             if (it->second.lastFrame == frameIndex_) { ++it; continue; }
             if (!idle) { device_->wait_idle(); idle = true; }
-            forget_asset(it->second.contentHash);
+            forget_asset(it->second.bound ? it->second.bound->contentHash : it->second.contentHash);
             it = polygonMeshes_.erase(it);
         }
+    }
+
+    // The pictures the present shader reads: light, and what is laid over it.
+    rhi::BindGroupHandle present_group(rhi::TextureViewHandle light, rhi::BufferHandle constants, rhi::TextureViewHandle over, std::string* error) {
+        rhi::BindGroupDesc group;
+        group.layout = presentLayout_;
+        group.debugName = "player present group";
+        group.entries = {{0U, {}, light, 0U, 0U, presentSampler_}, {1U, constants, {}, 0U, 256U, {}},
+                         {2U, {}, depthView_, 0U, 0U, depthSampler_}, {3U, {}, skyRadianceView_, 0U, 0U, skySampler_},
+                         {4U, {}, aerialTransmittanceView_, 0U, 0U, aerialSampler_},
+                         {5U, {}, aerialInscatterView_, 0U, 0U, aerialSampler_},
+                         {6U, {}, over, 0U, 0U, presentSampler_},
+                         {7U, {}, fog_->view(), 0U, 0U, presentSampler_}};
+        return device_->create_bind_group(group, error);
+    }
+
+    struct alignas(16) PresentConstants {
+        std::array<float, 4> tintExposure;
+        std::array<std::uint32_t, 4> options;
+        std::array<float, 4> skyColor;
+        Matrix inverseViewProjection;
+        std::array<float, 4> cameraPosition;
+        std::array<float, 4> sunDirection;
+        std::array<float, 4> sunDisc;
+        std::array<float, 4> aerial;
+        std::array<float, 4> aerialSun;
+        std::array<float, 4> waterLoss;
+        std::array<float, 4> waterGlow;
+    };
+    [[nodiscard]] PresentConstants present_constants() const {
+        return {{1.0F, 1.0F, 1.0F, exposure_},
+                {tonemapOperator_, presentSky_.background != 0U ? presentSky_.background : (options_.skyGradient ? 2U : 1U), rtpActive_ ? 1U : 0U, fogActive_ ? 1U : 0U},
+                {skyColor_.x, skyColor_.y, skyColor_.z, 0.0F},
+                presentSky_.inverseViewProjection, presentSky_.cameraPosition, presentSky_.sunDirection,
+                presentSky_.sunDisc, presentSky_.aerial, presentSky_.aerialSun, presentSky_.waterLoss, presentSky_.waterGlow};
+    }
+
+    // Water, bloom and spray: sky, scene and fog are first put together as light, then handed through finish_pass.hpp.
+    bool record_finish(const PlayerRenderView& view, const CameraFrame& camera, std::string* error) {
+        finished_ = false;
+        const RenderEnvironment* light = traced_.glows ? &view.environment : nullptr;
+        if (!finish_->wanted(view, light)) return true;
+        if (!finish_->prepare(error)) return false;
+        for (std::size_t i = 0; i < 2U; ++i)
+            if (!finishedGroups_[i] && !(finishedGroups_[i] = present_group(finish_->view(i), presentConstants_, finish_->overlay(), error))) return false;
+        PresentConstants constants = present_constants();
+        constants.options[0] = 255U;
+        const bool body = view.ocean != nullptr && view.waterVolume != nullptr && valid_water_volume_settings(*view.waterVolume);
+        if (body) constants.options[2] = 0U;   // the particle volume belongs in front of the water
+        if (!device_->write_buffer(composeConstants_, 0U, std::as_bytes(std::span(&constants, 1U)), error)) return false;
+        FinishFrame frame;
+        frame.inverseViewProjection = invert(camera.viewProjection);
+        frame.eye = camera.position; frame.forward = camera.forward;
+        frame.light = light; frame.volume = rtpActive_;
+        frame.hdr = hdr_; frame.depth = depth_; frame.depthView = depthView_; frame.volumeView = rtpView_;
+        frame.colorSampler = presentSampler_; frame.depthSampler = depthSampler_; frame.triangleIndices = triangleIndices_;
+        frame.compose = composePipeline_; frame.composeGroup = composeGroup_;
+        finished_ = finish_->record(view, frame, error);
+        return finished_;
     }
 
     // HDR scene -> exposure/tonemap/sRGB into `target` (state `targetState`, left there).
     bool tonemap_into(rhi::TextureHandle target, ResourceState targetState, rhi::GraphicsPipelineHandle pipeline,
                       std::uint32_t width, std::uint32_t height, bool readBack, std::string* error, bool resolved = false) {
-        struct alignas(16) PresentConstants {
-            std::array<float, 4> tintExposure;
-            std::array<std::uint32_t, 4> options;
-            std::array<float, 4> skyColor;
-            Matrix inverseViewProjection;
-            std::array<float, 4> cameraPosition;
-            std::array<float, 4> sunDirection;
-            std::array<float, 4> sunDisc;
-            std::array<float, 4> aerial;
-            std::array<float, 4> aerialSun;
-        } constants{{1.0F, 1.0F, 1.0F, exposure_},
-                    {tonemapOperator_, presentSky_.background != 0U ? presentSky_.background : (options_.skyGradient ? 2U : 1U), rtpActive_ ? 1U : 0U, 0U},
-                    {skyColor_.x, skyColor_.y, skyColor_.z, 0.0F},
-                    presentSky_.inverseViewProjection, presentSky_.cameraPosition, presentSky_.sunDirection,
-                    presentSky_.sunDisc, presentSky_.aerial, presentSky_.aerialSun};
+        PresentConstants constants = present_constants();
+        if (finished_) {   // sky, air, fog and volume are in the picture already
+            constants.options[1] = 0U; constants.options[2] = finish_->has_overlay() ? 2U : 0U; constants.options[3] = 0U;
+            constants.aerial[0] = 0.0F; constants.waterLoss[3] = 0.0F;
+        }
         if (!device_->write_buffer(presentConstants_, 0U, std::as_bytes(std::span(&constants, 1U)), error)) return false;
         const rhi::CommandListHandle commands = device_->begin_commands(rhi::QueueKind::Graphics, "player present", error);
         if (!commands) return false;
@@ -2166,7 +2460,7 @@ private:
         pass.colors.push_back({target, true, 0.0F, 0.0F, 0.0F, 1.0F});
         if (!device_->begin_render_pass(commands, pass, error) ||
             !device_->bind_graphics_pipeline(commands, pipeline, error) ||
-            !device_->bind_graphics_bind_group(commands, 0U, resolved ? aaCopyGroups_[aaLatest_] : presentGroup_, error) ||
+            !device_->bind_graphics_bind_group(commands, 0U, resolved ? aaCopyGroups_[aaLatest_] : finished_ ? finishedGroups_[finish_->result()] : presentGroup_, error) ||
             !device_->set_viewport(commands, {0.0F, 0.0F, static_cast<float>(width), static_cast<float>(height), 0.0F, 1.0F}, error) ||
             !device_->set_scissor(commands, {0, 0, width, height}, error) ||
             !device_->bind_index_buffer(commands, triangleIndices_, 0U, rhi::IndexFormat::Uint32, error) ||
@@ -2223,6 +2517,7 @@ private:
         if (!aaLayout_ && !create_aa_pipelines(error)) return false;
         rhi::TextureDesc d; d.width = width_; d.height = height_; d.usage = rhi::TextureUsage::RenderTarget | rhi::TextureUsage::Sampled;
         d.initialState = ResourceState::RenderTarget; d.debugName = "player frame before smoothing";
+        if (options_.denoiser != nullptr) d.usage = d.usage | rhi::TextureUsage::CopySource | rhi::TextureUsage::CopyDestination;
         if (!(aaFrame_ = device_->create_texture(d, error)) || !(aaFrameView_ = device_->create_texture_view({aaFrame_, 0U, 1U, 0U, 1U, "player frame view"}, error))) return false;
         d.format = rhi::TextureFormat::RGBA16Float; d.initialState = ResourceState::ShaderRead; d.debugName = "player smoothed frame";
         for (std::size_t i = 0; i < 2U; ++i)
@@ -2251,9 +2546,71 @@ private:
         aaFrameView_ = {}; aaFrame_ = {};
     }
 
+    bool read_half(rhi::TextureHandle texture, std::vector<std::uint16_t>& to, std::string* error) {
+        to.resize(static_cast<std::size_t>(width_) * height_ * 4U);
+        return device_->read_texture(texture, 0U, 0U, std::as_writable_bytes(std::span(to)), static_cast<std::size_t>(width_) * 8U, error);
+    }
+
+    // The finished frame (sky and display curve included, back in linear light) goes through the network, which keeps
+    // what earlier frames showed itself.
+    bool resolve_with_denoiser(std::string* error) {
+        const std::size_t n = static_cast<std::size_t>(width_) * height_;
+        std::vector<std::uint8_t> shown(n * 4U);
+        if (!device_->read_texture(aaFrame_, 0U, 0U, std::as_writable_bytes(std::span(shown)), static_cast<std::size_t>(width_) * 4U, error)) return false;
+        const auto linear = [](float c) { return c <= 0.04045F ? c / 12.92F : std::pow((c + 0.055F) / 1.055F, 2.4F); };
+        const auto display = [](float c) { c = std::clamp(c, 0.0F, 1.0F); return c <= 0.0031308F ? 12.92F * c : 1.055F * std::pow(c, 1.0F / 2.4F) - 0.055F; };
+        std::array<float, 256> light{};
+        for (std::size_t i = 0; i < light.size(); ++i) light[i] = linear(static_cast<float>(i) / 255.0F);
+        std::vector<Float3> color(n), albedo(n), shine(n), normal(n), motion(n), out(n);
+        std::vector<float> rough(n), depth(n);
+        const Matrix back = invert(aaSteady_), &now = aaSteady_, &before = aaHasHistory_ ? aaPrevious_ : aaSteady_;
+        const float w = static_cast<float>(width_), h = static_cast<float>(height_);
+        const auto place = [](const Matrix& m, const std::array<float, 4>& p) { std::array<float, 4> q{}; for (std::size_t r = 0; r < 4U; ++r) q[r] = m[r] * p[0] + m[r + 4U] * p[1] + m[r + 8U] * p[2] + m[r + 12U] * p[3]; return q; };
+        const auto half = [&](std::size_t picture, std::size_t i) { return half_to_float(guidePictures_[picture][i]); };
+        for (std::size_t i = 0; i < n; ++i) {
+            color[i] = {light[shown[i * 4U]], light[shown[i * 4U + 1U]], light[shown[i * 4U + 2U]]};
+            const float x = static_cast<float>(i % width_) + 0.5F, y = static_cast<float>(i / width_) + 0.5F;
+            const bool sky = guideDepth_[i] >= 1.0F;
+            auto p = place(back, {2.0F * x / w - 1.0F, 2.0F * y / h - 1.0F, sky ? 1.0F : guideDepth_[i], 1.0F});
+            for (std::size_t k = 0; k < 4U; ++k) p[k] /= k < 3U ? p[3] : 1.0F;
+            p[3] = 1.0F;
+            const auto here = place(now, p), old = place(before, p);
+            if (old[3] > 1.0e-4F) motion[i] = {(0.5F * old[0] / old[3] + 0.5F) * w - x, (0.5F * old[1] / old[3] + 0.5F) * h - y, sky ? 0.0F : old[3] - here[3]};
+            depth[i] = sky ? std::numeric_limits<float>::infinity() : here[3];
+            rough[i] = 1.0F;
+            if (sky) { albedo[i] = {1.0F, 1.0F, 1.0F}; continue; }
+            const Float3 base{half(1U, i * 4U), half(1U, i * 4U + 1U), half(1U, i * 4U + 2U)};
+            Float3 d{half(2U, i * 4U), half(2U, i * 4U + 1U), half(2U, i * 4U + 2U)};
+            const float metal = std::clamp(half(2U, i * 4U + 3U), 0.0F, 1.0F), length = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+            if (length > 1.0e-4F) d = {d.x / length, d.y / length, d.z / length};
+            rough[i] = std::clamp(half(1U, i * 4U + 3U), 0.0F, 1.0F); normal[i] = d;
+            // Karis' fit of the reflected share
+            const Float3 view = unit({guideEye_.x - p[0], guideEye_.y - p[1], guideEye_.z - p[2]}, d);
+            const float facing = std::clamp(view.x * d.x + view.y * d.y + view.z * d.z, 0.0F, 1.0F);
+            const float r0 = 1.0F - rough[i], r1 = 0.0425F - 0.0275F * rough[i], r2 = 1.04F - 0.572F * rough[i], r3 = 0.022F * rough[i] - 0.04F;
+            const float a = std::min(r0 * r0, std::exp2(-9.28F * facing)) * r0 + r1, scale = -1.04F * a + r2, bias = 1.04F * a + r3;
+            const auto reflected = [&](float c) { return std::clamp((0.04F + (c - 0.04F) * metal) * scale + bias, 0.0F, 1.0F); };
+            shine[i] = {reflected(base.x), reflected(base.y), reflected(base.z)};
+            albedo[i] = {base.x * (1.0F - metal), base.y * (1.0F - metal), base.z * (1.0F - metal)};
+        }
+        render::DenoiseFrame f;
+        f.width = f.outputWidth = width_; f.height = f.outputHeight = height_;
+        f.color = color; f.diffuseAlbedo = albedo; f.specularAlbedo = shine; f.normal = normal; f.roughness = rough; f.depth = depth; f.motion = motion;
+        f.jitterX = aaJitter_[0]; f.jitterY = aaJitter_[1]; f.restart = !aaHasHistory_;
+        if (!options_.denoiser->denoise(f, out, 1.0F, error)) return false;
+        std::vector<std::uint16_t> texels(n * 4U);
+        for (std::size_t i = 0; i < n; ++i) {
+            texels[i * 4U] = float_to_half(display(out[i].x)); texels[i * 4U + 1U] = float_to_half(display(out[i].y)); texels[i * 4U + 2U] = float_to_half(display(out[i].z)); texels[i * 4U + 3U] = 0x3C00U;
+        }
+        if (!device_->write_texture(aaHistory_[aaLatest_], 0U, 0U, std::as_bytes(std::span(texels)), static_cast<std::size_t>(width_) * 8U, error)) return false;
+        aaPrevious_ = aaSteady_; aaHasHistory_ = true; aaResolved_ = frameIndex_;
+        return true;
+    }
+
     // The finished frame is mixed into the picture that the frames before it have left.
     bool resolve_over_time(std::string* error) {
         if (!tonemap_into(aaFrame_, ResourceState::RenderTarget, presentPipelineOffscreen_, width_, height_, false, error)) return false;
+        if (options_.denoiser != nullptr) return resolve_with_denoiser(error) || stage_failed("denoising", error);
         AaConstants c{};
         c.inverseViewProjection = invert(aaSteady_); c.previousViewProjection = aaPrevious_;
         c.size = {static_cast<float>(width_), static_cast<float>(height_), 1.0F / static_cast<float>(width_), 1.0F / static_cast<float>(height_)};
@@ -2356,10 +2713,15 @@ private:
         }
         for (RtpFrame& frame : rtpFrames_)
             if (frame.group) { (void)device_->destroy_bind_group(frame.group, &ignored); frame.group = {}; }
-        if (presentGroup_) (void)device_->destroy_bind_group(presentGroup_, &ignored);
+        for (auto* g : {&presentGroup_, &composeGroup_, &finishedGroups_[0], &finishedGroups_[1]}) { if (*g) (void)device_->destroy_bind_group(*g, &ignored); *g = {}; }
+        if (finish_) finish_->release_targets();
+        finished_ = false;
         if (rtpView_) (void)device_->destroy_texture_view(rtpView_, &ignored);
         if (rtpTexture_) (void)device_->destroy_texture(rtpTexture_, &ignored);
         rtpView_ = {}; rtpTexture_ = {};
+        if (fog_) fog_->release_targets();
+        if (effects_) effects_->release_targets();
+        fogActive_ = false;
         rtpActive_ = false;
         if (hdrView_) (void)device_->destroy_texture_view(hdrView_, &ignored);
         if (hdr_) (void)device_->destroy_texture(hdr_, &ignored);
@@ -2369,7 +2731,7 @@ private:
         if (depthView_) (void)device_->destroy_texture_view(depthView_, &ignored);
         if (depth_) (void)device_->destroy_texture(depth_, &ignored);
         if (capture_) (void)device_->destroy_texture(capture_, &ignored);
-        presentGroup_ = {}; hdrView_ = {}; hdr_ = {}; depthView_ = {}; depth_ = {}; capture_ = {};
+        hdrView_ = {}; hdr_ = {}; depthView_ = {}; depth_ = {}; capture_ = {};
     }
 
     struct AaConstants { Matrix inverseViewProjection{}, previousViewProjection{}; std::array<float, 4> size{}, mode{}; };
@@ -2382,6 +2744,20 @@ private:
     std::uint32_t width_{};
     std::uint32_t height_{};
     std::unique_ptr<FoliagePass> foliage_;
+    std::unique_ptr<FogPass> fog_;
+    std::unique_ptr<EffectsPass> effects_;
+    std::unique_ptr<FinishPass> finish_;
+    bool finished_{};
+    rhi::BindGroupHandle composeGroup_{};
+    std::array<rhi::BindGroupHandle, 2> finishedGroups_{};
+    rhi::GraphicsPipelineHandle composePipeline_{};
+    rhi::BufferHandle composeConstants_{};
+    struct TracedLight {
+        RenderEnvironment environment;   // the quality's limits applied, flames among its lights
+        std::uint32_t bounces{}, cameraBounces{};
+        bool on{}, lamps{}, caustics{}, glows{};
+    } traced_;
+    bool fogActive_{};
     bool foliageDrawn_{};
     rhi::BindGroupLayoutHandle aaLayout_{};
     std::array<rhi::BufferHandle, 2> aaConstants_{};
@@ -2395,6 +2771,10 @@ private:
     std::size_t aaLatest_{};
     std::uint32_t aaAveraged_{};
     std::uint64_t aaResolved_{};
+    std::array<float, 2> aaJitter_{};
+    std::array<std::vector<std::uint16_t>, 3> guidePictures_; // light, colour + roughness, direction + metal
+    std::vector<float> guideDepth_;
+    Float3 guideEye_{};
     bool aaHasHistory_{};
     rhi::TextureHandle hdr_{};
     rhi::TextureViewHandle hdrView_{};
@@ -2508,18 +2888,28 @@ private:
         std::array<float, 4> sunDisc{};
         std::array<float, 4> aerial{};      // x 1: on, y table range m, z distance scale, w sun-azimuth cos
         std::array<float, 4> aerialSun{};   // rgb sun top-of-atmosphere light x pi, w sun-azimuth sin
+        std::array<float, 4> waterLoss{};   // rgb per metre, w 1: on
+        std::array<float, 4> waterGlow{};
     } presentSky_;
     static constexpr std::uint32_t kAerialSlices = 9U, kAerialHeights = 16U, kAerialDistances = 24U;
     rhi::TextureHandle aerialTransmittance_{}, aerialInscatter_{};
     rhi::TextureViewHandle aerialTransmittanceView_{}, aerialInscatterView_{};
     rhi::SamplerHandle aerialSampler_{};
     std::vector<float> aerialKey_;
+    // Surface records and, for traced light, the whole scene (src/player/effects_scene.hpp)
+    EffectsScene effectsScene_;
+    std::vector<EffectsInstance> sceneInstances_;
+    rhi::BufferHandle effectsFrame_, effectsBulk_;
+    std::size_t effectsFrameBytes_{}, effectsBulkBytes_{};
+    std::uint64_t effectsBulkRevision_{};
+    bool surfaceRecords_{};
     std::unordered_map<GameObjectId, VoxelMesh> voxelMeshes_;
     std::unordered_map<const CookedPolygonAsset*, PolygonMesh> polygonMeshes_;
     std::vector<render::LivePolygonDraw> draws_;
     std::uint64_t frameIndex_{};
     float exposure_{1.0F};
     Float3 skyColor_{};
+    bool bakedStudio_{};
     std::uint32_t tonemapOperator_{};
     Rgba8Image frame_;
     bool rendered_{};

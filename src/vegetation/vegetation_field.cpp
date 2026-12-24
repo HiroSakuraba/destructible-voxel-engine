@@ -151,11 +151,14 @@ void take_basis(const float (&b)[9], PlantInstance& to) {
 
 bool take_light(Taker& take, VegetationLight& light, std::string& problem) {
     float azimuth = light.azimuthDegrees.value_or(-1.0F), height = light.heightDegrees;
-    if (!take.number("azimuth", azimuth, -1.0F, 360.0F) || !take.number("height", height, -10.0F, 90.0F) || !take.number("exposure", light.exposure, 0.05F, 16.0F) || !take.number("sun", light.sun, 0.0F, 20.0F)) return false;
+    if (!take.number("azimuth", azimuth, -1.0F, 360.0F) || !take.number("height", height, -10.0F, 90.0F) || !take.number("exposure", light.exposure, 0.05F, 16.0F) || !take.number("sun", light.sun, 0.0F, 20.0F) || !take.number("haze", light.haze, 0.0F, 4.0F) ||
+        !take.number("fog", light.fog, 0.0F, 4.0F) || !take.number("fog_falloff", light.fogFalloff, 0.0F, 10.0F) || !take.number("fog_base", light.fogBase, -1000.0F, 1000.0F) || !take.number("fog_forward", light.fogForward, -0.9F, 0.9F) || !take.number("mist", light.mist, 0.0F, 4.0F)) return false;
+    { std::map<std::string, std::string> own; if (const std::string c = take.text("haze_color", ""); !c.empty()) own["haze_color"] = c; if (!take_color(own, "haze_color", light.hazeColor, &problem)) return false;
+      own.clear(); if (const std::string c = take.text("mist_color", ""); !c.empty()) own["mist_color"] = c; if (!take_color(own, "mist_color", light.mistColor, &problem)) return false; }
     if (azimuth >= 0.0F) { light.azimuthDegrees = azimuth; light.heightDegrees = height; }
-    const std::string sky = take.text("sky", light.physicalSky ? "physical" : "scene");
-    if (sky != "physical" && sky != "scene") { problem = "sky is physical or scene"; return false; }
-    light.physicalSky = sky == "physical";
+    const std::string sky = take.text("sky", light.physicalSky ? "physical" : light.studio ? "studio" : light.cave ? "cave" : "scene");
+    if (sky != "physical" && sky != "scene" && sky != "studio" && sky != "cave") { problem = "sky is physical, scene, studio or cave"; return false; }
+    light.physicalSky = sky == "physical"; light.studio = sky == "studio"; light.cave = sky == "cave";
     return true;
 }
 
@@ -294,6 +297,11 @@ std::unique_ptr<VegetationField> load_vegetation(std::string_view text, std::opt
             bool ok = grow_plant(spec, *plant, &why);
             std::shared_ptr<CookedVoxelAsset> cooked;
             const float cube = choices[i]->voxel >= 0.0F ? choices[i]->voxel : voxel;
+            std::shared_ptr<const CookedPolygonAsset> crystalPolygons; std::shared_ptr<const CookedVoxelAsset> crystalVoxels;
+            if (ok && plant->crystals) { // finer voxels than the rock, or crystals would be single cubes
+                if (cube > 0.0F) crystalVoxels = crystals_to_voxels(*plant->crystals, plant->crystals->keep ? cube : std::clamp(0.2F * cube, 0.001F, 0.012F), 0x56480000ULL + i);
+                else crystalPolygons = crystals_to_polygons(*plant->crystals, 0x56480000ULL + i);
+            }
             if (ok && cube > 0.0F) {
                 // Small plants need small voxels
                 auto voxels = voxelize_plant(*plant, std::min(cube, std::max(0.002F, plant->heightMeters / 12.0F)), 0x56470000ULL + i, &why);
@@ -306,7 +314,7 @@ std::unique_ptr<VegetationField> load_vegetation(std::string_view text, std::opt
             const std::scoped_lock lock(mutex);
             if (!ok) { if (growProblem.empty()) growProblem = spec.species + ": " + why; continue; }
             PlantGroup& group = field->groups[i];
-            group.plant = std::move(plant); group.voxels = std::move(cooked); group.castsShadow = choices[i]->shadow;
+            group.plant = std::move(plant); group.voxels = std::move(cooked); group.crystalPolygons = std::move(crystalPolygons); group.crystalVoxels = std::move(crystalVoxels); group.castsShadow = choices[i]->shadow;
             if (choices[i]->drawDistance > 0.0F) group.drawDistance = choices[i]->drawDistance;
         }
     };

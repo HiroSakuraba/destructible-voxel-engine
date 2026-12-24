@@ -1,0 +1,627 @@
+#include "effects_scene.hpp"
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <limits>
+#include <numeric>
+#include <numbers>
+
+#include "dve/material_decal.hpp"
+#include "dve/render/caustic_map.hpp"
+#include "dve/render/optical_scene.hpp"
+#include "dve/render/scene_lighting.hpp"
+#include "dve/surface_marks.hpp"
+#include "dve/transform.hpp"
+#include "dve/voxel_displacement.hpp"
+#include "dve/voxel_object.hpp"
+
+namespace dve::player {
+namespace {
+constexpr std::uint32_t kNone = 0xFFFFFFFFU;
+std::uint32_t bits(float v) noexcept { return std::bit_cast<std::uint32_t>(v); }
+EffectsRow row(float x, float y, float z, float w) noexcept { return {bits(x), bits(y), bits(z), bits(w)}; }
+EffectsRow row(Float3 v, float w) noexcept { return row(v.x, v.y, v.z, w); }
+EffectsRow row(Float3 v, std::uint32_t w) noexcept { return {bits(v.x), bits(v.y), bits(v.z), w}; }
+float axis(Float3 v, int a) noexcept { return a == 0 ? v.x : a == 1 ? v.y : v.z; }
+Float3 least(Float3 a, Float3 b) noexcept { return {std::min(a.x, b.x), std::min(a.y, b.y), std::min(a.z, b.z)}; }
+Float3 most(Float3 a, Float3 b) noexcept { return {std::max(a.x, b.x), std::max(a.y, b.y), std::max(a.z, b.z)}; }
+Float3 crossed(Float3 a, Float3 b) noexcept { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
+float peak(Float3 v) noexcept { return std::max({v.x, v.y, v.z}); }
+std::uint64_t mix(std::uint64_t h, std::uint64_t v) noexcept {
+    h ^= v + 0x9e3779b97f4a7c15ULL + (h << 6U) + (h >> 2U);
+    return h * 0xff51afd7ed558ccdULL ^ (h >> 31U);
+}
+struct Box {
+    Float3 low{1e30F, 1e30F, 1e30F}, high{-1e30F, -1e30F, -1e30F};
+    void add(Float3 p) noexcept { low = least(low, p); high = most(high, p); }
+    void add(const Box& b) noexcept { low = least(low, b.low); high = most(high, b.high); }
+    [[nodiscard]] float area() const noexcept {
+        const float x = std::max(high.x - low.x, 0.0F), y = std::max(high.y - low.y, 0.0F), z = std::max(high.z - low.z, 0.0F);
+        return x * y + y * z + z * x;
+    }
+    [[nodiscard]] Float3 middle() const noexcept { return {0.5F * (low.x + high.x), 0.5F * (low.y + high.y), 0.5F * (low.z + high.z)}; }
+};
+
+// Two rows a node: low corner + a, high corner + b. A branch has b = 0x80000000 | right child and a = left child; a
+// leaf has a = first item and b = how many. Never deeper than the shader's stack.
+struct TreeBuilder {
+    std::span<const Box> boxes;
+    std::vector<std::uint32_t> order;
+    std::vector<EffectsRow>& nodes;
+    std::uint32_t leaf;
+    std::uint32_t build(std::uint32_t first, std::uint32_t count, std::uint32_t depth) {
+        const auto index = static_cast<std::uint32_t>(nodes.size() / 2U);
+        nodes.resize(nodes.size() + 2U);
+        Box box, middles;
+        for (std::uint32_t i = first; i < first + count; ++i) { box.add(boxes[order[i]]); middles.add(boxes[order[i]].middle()); }
+        std::uint32_t a = first, b = count;
+        const Float3 e{middles.high.x - middles.low.x, middles.high.y - middles.low.y, middles.high.z - middles.low.z};
+        const int d = e.x > e.y ? (e.x > e.z ? 0 : 2) : (e.y > e.z ? 1 : 2);
+        if (count > leaf) {
+            std::uint32_t half = 0U;
+            const auto at = [&](std::uint32_t v) { return order.begin() + static_cast<std::ptrdiff_t>(v); };
+            if (depth < 18U && count > 8U && axis(e, d) > 0.0F) {
+                // Sixteen slices; the cheapest cut by surface area
+                constexpr std::size_t kSlices = 16U;
+                std::array<Box, kSlices> slice; std::array<std::uint32_t, kSlices> held{};
+                const float from = axis(middles.low, d), scale = static_cast<float>(kSlices) / axis(e, d);
+                const auto which = [&](std::uint32_t id) { return std::min(kSlices - 1U, static_cast<std::size_t>(std::max(0.0F, (axis(boxes[id].middle(), d) - from) * scale))); };
+                for (std::uint32_t i = first; i < first + count; ++i) { const std::size_t s = which(order[i]); slice[s].add(boxes[order[i]]); ++held[s]; }
+                std::array<float, kSlices> right{};
+                Box sum; std::uint32_t n = 0U;
+                for (std::size_t s = kSlices - 1U; s > 0U; --s) { sum.add(slice[s]); n += held[s]; right[s] = n > 0U ? sum.area() * static_cast<float>(n) : 0.0F; }
+                sum = {}; n = 0U;
+                float best = std::numeric_limits<float>::max(); std::size_t cut = 0U;
+                for (std::size_t s = 1U; s < kSlices; ++s) {
+                    sum.add(slice[s - 1U]); n += held[s - 1U];
+                    if (n == 0U || n == count) continue;
+                    const float cost = sum.area() * static_cast<float>(n) + right[s];
+                    if (cost < best) { best = cost; cut = s; }
+                }
+                if (cut > 0U) half = static_cast<std::uint32_t>(std::partition(at(first), at(first + count), [&](std::uint32_t id) { return which(id) < cut; }) - at(first));
+            }
+            if (half == 0U || half == count) {
+                half = count / 2U;
+                std::nth_element(at(first), at(first + half), at(first + count), [&](std::uint32_t l, std::uint32_t r) {
+                    const float x = axis(boxes[l].middle(), d), y = axis(boxes[r].middle(), d);
+                    return x != y ? x < y : l < r;
+                });
+            }
+            a = build(first, half, depth + 1U);
+            b = build(first + half, count - half, depth + 1U) | 0x80000000U;
+        }
+        nodes[index * 2U] = row(box.low, a);
+        nodes[index * 2U + 1U] = row(box.high, b);
+        return index;
+    }
+};
+std::vector<std::uint32_t> build_tree(std::span<const Box> boxes, std::vector<EffectsRow>& nodes, std::uint32_t leaf) {
+    TreeBuilder b{boxes, {}, nodes, leaf};
+    b.order.resize(boxes.size());
+    std::iota(b.order.begin(), b.order.end(), 0U);
+    if (!boxes.empty()) (void)b.build(0U, static_cast<std::uint32_t>(boxes.size()), 0U);
+    return std::move(b.order);
+}
+
+std::uint32_t packed_normal(Float3 n) noexcept {   // octahedral, two 16-bit halves
+    const float sum = std::abs(n.x) + std::abs(n.y) + std::abs(n.z);
+    float x = sum > 0.0F ? n.x / sum : 0.0F, y = sum > 0.0F ? n.y / sum : 0.0F;
+    if (n.z < 0.0F) { const float ox = x; x = (1.0F - std::abs(y)) * (ox >= 0.0F ? 1.0F : -1.0F); y = (1.0F - std::abs(ox)) * (y >= 0.0F ? 1.0F : -1.0F); }
+    const auto part = [](float v) { return static_cast<std::uint32_t>(std::lround((std::clamp(v, -1.0F, 1.0F) * 0.5F + 0.5F) * 65535.0F)); };
+    return part(x) | (part(y) << 16U);
+}
+std::uint32_t packed_color(Float4 c) noexcept {   // vertex colours above one are cut off
+    const auto part = [](float v) { return static_cast<std::uint32_t>(std::lround(std::clamp(v, 0.0F, 1.0F) * 255.0F)); };
+    return part(c.x) | (part(c.y) << 8U) | (part(c.z) << 16U) | (part(c.w) << 24U);
+}
+Float3 emitted(const VoxelMaterialDefinition& m) noexcept {
+    return m.shadingModel == MaterialShadingModel::Emissive ? add({m.baseColor.x, m.baseColor.y, m.baseColor.z}, m.emissive) : m.emissive;
+}
+bool refracts(std::span<const VoxelMaterialDefinition> materials) noexcept {
+    return std::any_of(materials.begin(), materials.end(), [](const VoxelMaterialDefinition& m) { return material_is_refractive(m); });
+}
+// Materials with no submesh of their own: a voxel material shut inside glass has no exterior faces,
+// so the mesher gave it none. build() appends a surface record for each of these after the submesh
+// records, in this order, and tree() points internal faces at them.
+std::vector<std::uint32_t> enclosed_materials(const CookedPolygonAsset& asset) {
+    std::vector<bool> hasSubmesh(asset.materials.size(), false);
+    for (const PolygonSubmesh& sm : asset.submeshes)
+        if (sm.materialIndex < hasSubmesh.size()) hasSubmesh[sm.materialIndex] = true;
+    std::vector<std::uint32_t> out;
+    for (std::size_t i = 0; i < asset.materials.size(); ++i)
+        if (!hasSubmesh[i]) out.push_back(static_cast<std::uint32_t>(i));
+    return out;
+}
+Float3 place(const std::array<float, 16>& m, Float3 p, float w) noexcept {
+    return {m[0] * p.x + m[4] * p.y + m[8] * p.z + m[12] * w, m[1] * p.x + m[5] * p.y + m[9] * p.z + m[13] * w, m[2] * p.x + m[6] * p.y + m[10] * p.z + m[14] * w};
+}
+} // namespace
+
+bool material_needs_surface_record(const VoxelMaterialDefinition& m) noexcept {
+    return material_has_sheen(m) || material_has_iridescence(m) || m.textureAntiTiling > 0.0F || material_has_displacement(m);
+}
+
+const EffectsScene::Tree& EffectsScene::tree(const EffectsInstance& in, std::uint64_t& key) {
+    const CookedPolygonAsset& asset = *in.asset;
+    // Inside a solid voxel object the ordinary mesh has no faces between glass and what it touches
+    const bool inner = in.object != nullptr && in.object->voxels != nullptr && refracts(asset.materials);
+    key = asset.contentHash != 0U ? asset.contentHash : polygon_asset_content_hash(asset);
+    key = mix(key, inner ? 2U : in.object != nullptr ? 1U : 0U);
+    if (inner) {
+        // The internal faces come from the voxels, not the mesh: an edit inside glass can leave the
+        // exterior mesh (and its hash) unchanged, and another object can share that mesh.
+        key = mix(mix(mix(key, in.objectId), in.object->voxels->revision()), bits(in.cellMeters.x));
+        key = mix(mix(key, bits(in.cellMeters.y)), bits(in.cellMeters.z));
+    }
+    Tree& t = trees_[key];
+    t.used = call_;
+    if (!t.nodes.empty()) return t;
+    struct Face { Float3 v, a, b; std::uint32_t meta, corners; };
+    std::vector<Face> faces;
+    std::vector<Box> boxes;
+    const auto keep = [&](const Face& f) {
+        Box box;
+        box.add(f.v); box.add(add(f.v, f.a)); box.add(add(f.v, f.b));
+        if ((f.meta & 1U) != 0U) box.add(add(add(f.v, f.a), f.b));
+        faces.push_back(f); boxes.push_back(box);
+    };
+    const auto meta = [&](std::size_t submesh) {
+        const VoxelMaterialDefinition& m = asset.materials[asset.submeshes[submesh].materialIndex];
+        return static_cast<std::uint32_t>(submesh << 2U) | (m.blendMode != MaterialBlendMode::Opaque || material_is_refractive(m) ? 2U : 0U);
+    };
+    if (inner) {
+        std::array<std::uint32_t, 256> slot{};
+        slot.fill(kNone);
+        for (std::size_t s = 0; s < asset.submeshes.size(); ++s) slot[asset.submeshes[s].materialIndex & 255U] = meta(s);
+        // Shut inside glass, a material has no submesh; its record follows the submesh records.
+        const std::vector<std::uint32_t> enclosed = enclosed_materials(asset);
+        for (std::size_t i = 0; i < enclosed.size() && enclosed[i] < slot.size(); ++i) {
+            const VoxelMaterialDefinition& m = asset.materials[enclosed[i]];
+            slot[enclosed[i]] = static_cast<std::uint32_t>((asset.submeshes.size() + i) << 2U) |
+                                (m.blendMode != MaterialBlendMode::Opaque || material_is_refractive(m) ? 2U : 0U);
+        }
+        const auto clear = [&](MaterialId id) { return id != kAirMaterial && id < asset.materials.size() && material_is_refractive(asset.materials[id]); };
+        const Float3 c = in.cellMeters;
+        for (const auto& entry : in.object->voxels->bricks()) {
+            const Int3 o{entry.first.x * kBrickDim, entry.first.y * kBrickDim, entry.first.z * kBrickDim};
+            for (int i = 0; i < kBrickDim * kBrickDim * kBrickDim; ++i) {
+                const Int3 v{o.x + i % kBrickDim, o.y + i / kBrickDim % kBrickDim, o.z + i / (kBrickDim * kBrickDim)};
+                const MaterialId id = in.object->voxels->material_at(v);
+                if (id == kAirMaterial) continue;
+                for (int face = 0; face < 6; ++face) {
+                    const int d = face / 2; const bool up = (face & 1) != 0;
+                    const Int3 n{v.x + (d == 0 ? (up ? 1 : -1) : 0), v.y + (d == 1 ? (up ? 1 : -1) : 0), v.z + (d == 2 ? (up ? 1 : -1) : 0)};
+                    const MaterialId beside = in.object->voxels->material_at(n);
+                    // Glass against stone is the stone's face; two kinds of glass that touch are one body here
+                    if (beside != kAirMaterial && !(clear(beside) && !clear(id))) continue;
+                    if (slot[id] == kNone) continue;   // no material definition in the asset: nothing true to draw
+                    Float3 corner{static_cast<float>(v.x) * c.x, static_cast<float>(v.y) * c.y, static_cast<float>(v.z) * c.z};
+                    if (up) corner = add(corner, d == 0 ? Float3{c.x, 0, 0} : d == 1 ? Float3{0, c.y, 0} : Float3{0, 0, c.z});
+                    Float3 a = d == 0 ? Float3{0, c.y, 0} : d == 1 ? Float3{0, 0, c.z} : Float3{c.x, 0, 0};
+                    Float3 b = d == 0 ? Float3{0, 0, c.z} : d == 1 ? Float3{c.x, 0, 0} : Float3{0, c.y, 0};
+                    if (!up) std::swap(a, b);
+                    keep({corner, a, b, slot[id] | 1U, 0U});
+                }
+            }
+        }
+    } else {
+        for (std::size_t s = 0; s < asset.submeshes.size(); ++s) {
+            const PolygonSubmesh& sm = asset.submeshes[s];
+            const std::uint32_t m = meta(s);
+            for (std::size_t k = sm.firstIndex; k + 2U < static_cast<std::size_t>(sm.firstIndex) + sm.indexCount && k + 2U < asset.indices.size(); k += 3U) {
+                const PolygonVertex &p = asset.vertices[asset.indices[k]], &q = asset.vertices[asset.indices[k + 1U]], &r = asset.vertices[asset.indices[k + 2U]];
+                if (in.object != nullptr && k + 5U < asset.indices.size()) {   // the mesher's rectangles: 0 1 2, 0 2 3
+                    const PolygonVertex& w = asset.vertices[asset.indices[k + 5U]];
+                    Float3 a = subtract(q.position, p.position), b = subtract(w.position, p.position);
+                    if (dot(crossed(a, b), p.normal) < 0.0F) std::swap(a, b);
+                    keep({p.position, a, b, m | 1U, 0U});
+                    k += 3U;
+                    continue;
+                }
+                const Float3 a = subtract(q.position, p.position), b = subtract(r.position, p.position), n = crossed(a, b);
+                if (!(dot(n, n) > 0.0F)) continue;
+                const auto corners = static_cast<std::uint32_t>(t.corners.size());
+                for (const PolygonVertex* v : {&p, &q, &r}) t.corners.push_back({packed_normal(v->normal), bits(v->texcoord.x), bits(v->texcoord.y), packed_color(v->color)});
+                keep({p.position, a, b, m, corners});
+            }
+        }
+    }
+    const std::vector<std::uint32_t> order = build_tree(boxes, t.nodes, 4U);
+    if (t.nodes.empty()) t.nodes = {row({1, 1, 1}, 0U), row({-1, -1, -1}, 0U)};
+    t.triangles.reserve(order.size() * 3U);
+    Box all;
+    for (const std::uint32_t id : order) {
+        const Face& f = faces[id];
+        t.triangles.push_back(row(f.v, f.meta)); t.triangles.push_back(row(f.a, f.corners)); t.triangles.push_back(row(f.b, 0U));
+        all.add(boxes[id]);
+    }
+    t.low = all.low; t.high = all.high;
+    return t;
+}
+
+// Keeps a picture in the bulk rows: RGBA8, or one byte a texel for heights, whose halved copies follow. Returns where, in rows after rebasing.
+std::uint32_t EffectsScene::picture(const std::uint8_t* rgba, std::uint32_t width, std::uint32_t height, std::uint64_t content, std::uint32_t largest,
+                                    bool heights, std::uint32_t& packedSize) {
+    packedSize = 0U;
+    if (rgba == nullptr || width == 0U || height == 0U) return kNone;
+    std::uint32_t step = 1U;
+    while (std::max(width, height) / step > largest) step *= 2U;
+    const std::uint32_t w = std::max(width / step, 1U), h = std::max(height / step, 1U);
+    packedSize = w | (h << 16U);
+    const std::uint64_t key = mix(mix(mix(content, heights ? 7U : 5U), width), (static_cast<std::uint64_t>(height) << 32U) | largest);
+    Pictures& p = pictures_[key];
+    p.used = call_;
+    if (p.rows.empty()) {
+        std::vector<std::uint32_t> words(heights ? (static_cast<std::size_t>(w) * h + 3U) / 4U : static_cast<std::size_t>(w) * h);
+        for (std::uint32_t y = 0; y < h; ++y)
+            for (std::uint32_t x = 0; x < w; ++x) {
+                std::array<std::uint32_t, 4> sum{};
+                std::uint32_t n = 0U;
+                for (std::uint32_t j = y * step; j < std::min((y + 1U) * step, height); ++j)
+                    for (std::uint32_t i = x * step; i < std::min((x + 1U) * step, width); ++i, ++n)
+                        for (std::size_t k = 0; k < 4U; ++k) sum[k] += rgba[(static_cast<std::size_t>(j) * width + i) * 4U + k];
+                for (auto& v : sum) v = (v + n / 2U) / std::max(n, 1U);
+                const std::size_t at = static_cast<std::size_t>(y) * w + x;
+                if (heights) words[at / 4U] |= sum[0] << (8U * (at % 4U));
+                else words[at] = sum[0] | (sum[1] << 8U) | (sum[2] << 16U) | (sum[3] << 24U);
+            }
+        words.resize((words.size() + 3U) / 4U * 4U);
+        p.rows.resize(words.size() / 4U);
+        for (std::size_t i = 0; i < words.size(); ++i) p.rows[i / 4U][i % 4U] = words[i];
+        for (std::uint32_t lw = w, lh = h, from = 0U; heights && (lw > 1U || lh > 1U);) {   // each level starts a row
+            const auto texel = [&](std::uint32_t x, std::uint32_t y) {
+                const std::size_t at = static_cast<std::size_t>(std::min(y, lh - 1U)) * lw + std::min(x, lw - 1U);
+                return (p.rows[from + at / 16U][(at / 4U) % 4U] >> (8U * (at % 4U))) & 255U;
+            };
+            const std::uint32_t nw = std::max(lw / 2U, 1U), nh = std::max(lh / 2U, 1U);
+            std::vector<EffectsRow> next((static_cast<std::size_t>(nw) * nh + 15U) / 16U, EffectsRow{});
+            for (std::uint32_t y = 0; y < nh; ++y)
+                for (std::uint32_t x = 0; x < nw; ++x) {
+                    const std::uint32_t sum = texel(2U * x, 2U * y) + texel(2U * x + 1U, 2U * y) + texel(2U * x, 2U * y + 1U) + texel(2U * x + 1U, 2U * y + 1U);
+                    const std::size_t at = static_cast<std::size_t>(y) * nw + x;
+                    next[at / 16U][(at / 4U) % 4U] |= ((sum + 2U) / 4U) << (8U * (at % 4U));
+                }
+            from = static_cast<std::uint32_t>(p.rows.size());
+            p.rows.insert(p.rows.end(), next.begin(), next.end());
+            lw = nw; lh = nh;
+        }
+    }
+    wanted_.push_back(key);
+    return static_cast<std::uint32_t>(wanted_.size() - 1U);   // replaced by its row in build()
+}
+
+bool EffectsScene::build(const PlayerRenderView& view, const RenderEnvironment& environment, std::span<const EffectsInstance> instances,
+                         const EffectsSceneOptions& options, std::string* error) {
+    ++call_;
+    wanted_.clear(); firstSurface_.clear();
+    std::vector<EffectsRow> surfaces(kEffectsRowsPerSurface, EffectsRow{}), objects, decals, marks, lights, instanceRows;   // surface 0: nothing special
+    struct Fix { std::vector<EffectsRow>* rows; std::size_t row, word; };   // where an index into wanted_ becomes a row of bulk_
+    std::vector<Fix> fixes;
+    std::vector<Box> bounds;
+    std::vector<std::uint64_t> treeKeys;
+    std::vector<std::vector<std::uint32_t>> surfaceMaterials;   // per instance, in surface-record order
+    bool seeThrough = false;
+
+    // Surfaces
+    for (const EffectsInstance& in : instances) {
+        firstSurface_.push_back(static_cast<std::uint32_t>(surfaces.size() / kEffectsRowsPerSurface));
+        const CookedPolygonAsset& asset = *in.asset;
+        std::uint32_t objectRow = kNone;
+        const bool carved = in.object != nullptr && in.object->voxels != nullptr && std::any_of(asset.submeshes.begin(), asset.submeshes.end(), [&](const PolygonSubmesh& s) {
+            const VoxelMaterialDefinition& m = asset.materials[s.materialIndex]; return material_has_displacement(m) && m.displacementMode == 0U; });
+        bool gridded = false;
+        if (in.object != nullptr && in.object->voxels != nullptr) {
+            objectRow = static_cast<std::uint32_t>(objects.size());
+            std::uint32_t solidAt = kNone;
+            Int3 low{}, size{};
+            if (carved) {
+                std::uint64_t key = mix(mix(asset.contentHash, 11U), in.object->voxels->revision());
+                Solid& s = solids_[key];
+                s.used = call_;
+                if (s.rows.empty()) {
+                    Int3 lo{INT32_MAX, INT32_MAX, INT32_MAX}, hi{INT32_MIN, INT32_MIN, INT32_MIN};
+                    for (const auto& b : in.object->voxels->bricks()) {
+                        lo = {std::min(lo.x, b.first.x), std::min(lo.y, b.first.y), std::min(lo.z, b.first.z)};
+                        hi = {std::max(hi.x, b.first.x), std::max(hi.y, b.first.y), std::max(hi.z, b.first.z)};
+                    }
+                    const std::int64_t nx = (static_cast<std::int64_t>(hi.x) - lo.x + 1) * kBrickDim, ny = (static_cast<std::int64_t>(hi.y) - lo.y + 1) * kBrickDim, nz = (static_cast<std::int64_t>(hi.z) - lo.z + 1) * kBrickDim;
+                    if (lo.x <= hi.x && nx * ny * nz <= (std::int64_t{1} << 28)) {
+                        s.minimum = {lo.x * kBrickDim, lo.y * kBrickDim, lo.z * kBrickDim};
+                        s.size = {static_cast<int>(nx), static_cast<int>(ny), static_cast<int>(nz)};
+                        s.rows.resize(static_cast<std::size_t>((nx * ny * nz + 63) / 64));
+                        for (const auto& b : in.object->voxels->bricks())
+                            for (int i = 0; i < kBrickDim * kBrickDim * kBrickDim; ++i) {
+                                const Int3 v{b.first.x * kBrickDim + i % kBrickDim, b.first.y * kBrickDim + i / kBrickDim % kBrickDim, b.first.z * kBrickDim + i / (kBrickDim * kBrickDim)};
+                                const MaterialId id = in.object->voxels->material_at(v);
+                                if (id == kAirMaterial) continue;
+                                const bool deep = id < asset.materials.size() && material_has_displacement(asset.materials[id]) && asset.materials[id].displacementMode == 0U;
+                                const std::size_t at = static_cast<std::size_t>(((v.z - s.minimum.z) * ny + (v.y - s.minimum.y)) * nx + (v.x - s.minimum.x));
+                                s.rows[at / 64U][at / 16U % 4U] |= (deep ? 2U : 1U) << (2U * (at % 16U));
+                            }
+                    }
+                }
+                if (!s.rows.empty()) {
+                    wanted_.push_back(key); solidAt = static_cast<std::uint32_t>(wanted_.size() - 1U);
+                    fixes.push_back({&objects, objects.size(), 3U});
+                    low = s.minimum; size = s.size; gridded = true;
+                }
+            }
+            objects.push_back({static_cast<std::uint32_t>(low.x), static_cast<std::uint32_t>(low.y), static_cast<std::uint32_t>(low.z), solidAt});
+            objects.push_back({static_cast<std::uint32_t>(size.x), static_cast<std::uint32_t>(size.y), static_cast<std::uint32_t>(size.z), 0U});
+            objects.push_back(row(in.cellMeters, 0.0F));
+            objects.push_back({static_cast<std::uint32_t>(in.objectId & 0xFFFFFFFFU), static_cast<std::uint32_t>(in.objectId >> 32U), 0U, 0U});
+        }
+        std::vector<std::uint32_t> materialsHere;
+        const auto add_surface = [&](std::uint32_t materialIndex) {
+            materialsHere.push_back(materialIndex);
+            const VoxelMaterialDefinition& m = asset.materials[materialIndex];
+            const PolygonMaterialBinding none;
+            const PolygonMaterialBinding& b = materialIndex < asset.materialBindings.size() ? asset.materialBindings[materialIndex] : none;
+            std::array<EffectsRow, kEffectsRowsPerSurface> r{};
+            const float cell = std::min({in.cellMeters.x, in.cellMeters.y, in.cellMeters.z});
+            const float depth = in.object != nullptr && material_has_displacement(m) ? voxel_displacement_depth(m, cell) : 0.0F;
+            r[0] = row(m.baseColor.x, m.baseColor.y, m.baseColor.z, m.baseColor.w);
+            r[1] = row(m.emissive, m.metallic);
+            r[2] = {bits(m.roughness), bits(m.specular), static_cast<std::uint32_t>(m.shadingModel), static_cast<std::uint32_t>(m.blendMode)};
+            r[3] = row(m.subsurfaceColor, m.shadingModel == MaterialShadingModel::Subsurface ? m.subsurfaceScatterDistanceMeters : 0.0F);
+            r[4] = row(m.shadingModel == MaterialShadingModel::ClearCoat ? m.clearCoat : 0.0F, m.clearCoatRoughness, m.transmission, m.indexOfRefraction);
+            r[5] = row(m.foliageColor, m.foliageTransmittance);
+            r[6] = row(m.foliageWrap, b.alphaCutoff, m.iridescence, m.iridescenceIor);
+            // Without a grid of the voxels around it, relief is drawn as shading only
+            r[7] = {bits(m.iridescenceThicknessNm), bits(m.textureAntiTiling), bits(depth), m.displacementMode != 0U || !gridded ? 1U : 0U};
+            r[8] = row(m.sheenColor, m.sheenRoughness);
+            r[9] = row(m.attenuationColor, m.attenuationDistanceMeters);
+            r[10] = {kNone, kNone, kNone, kNone};
+            const std::size_t at = surfaces.size();
+            const auto image = [&](const PolygonTextureBinding& t, std::size_t word) {
+                if (!options.rays || !t.texture || *t.texture >= asset.textures.size() || asset.textures[*t.texture].imageIndex >= asset.images.size()) return;
+                const PolygonImage& i = asset.images[asset.textures[*t.texture].imageIndex];
+                if (i.rgba8.size() != static_cast<std::size_t>(i.width) * i.height * 4U) return;
+                const std::uint64_t key = mix(mix(asset.contentHash != 0U ? asset.contentHash : polygon_asset_content_hash(asset), asset.textures[*t.texture].imageIndex), 3U);
+                r[10][word] = picture(i.rgba8.data(), i.width, i.height, key, m.blendMode == MaterialBlendMode::Opaque ? 128U : 512U, false, r[11][word]);
+                if (r[10][word] != kNone) fixes.push_back({&surfaces, at + 10U, word});
+            };
+            image(b.baseColor, 0U); image(b.metallicRoughness, 1U); image(b.emissive, 2U);
+            if (depth > 0.0F && m.heightMap) {
+                r[10][3] = picture(m.heightMap->rgba8.data(), m.heightMap->width, m.heightMap->height, m.heightMap->contentHash, 2048U, true, r[11][3]);
+                if (r[10][3] != kNone) fixes.push_back({&surfaces, at + 10U, 3U});
+            }
+            r[12] = {bits(b.mapping.triplanarScale), bits(b.mapping.triplanarBlendSharpness), static_cast<std::uint32_t>(b.mapping.mappingMode), objectRow};
+            r[13] = row(b.mapping.baseTransform.scale.x, b.mapping.baseTransform.scale.y, b.mapping.baseTransform.offset.x, b.mapping.baseTransform.offset.y);
+            const float tile = std::max(m.textureTileMeters, 1.0e-4F);
+            const float texel = m.heightMap ? tile / static_cast<float>(std::max({m.heightMap->width, m.heightMap->height, 1U})) : std::max(m.surfaceDetail.periodMeters, 1.0e-5F) * 0.01F;
+            r[14] = row(b.mapping.baseTransform.rotationRadians, 1.0F / tile, texel, 0.0F);
+            r[15] = {b.baseColor.colorSpace == PolygonTextureColorSpace::Srgb ? 1U : 0U, b.emissive.colorSpace == PolygonTextureColorSpace::Srgb ? 1U : 0U, static_cast<std::uint32_t>(in.objectId & 0xFFFFFFFFU), 0U};
+            seeThrough = seeThrough || m.blendMode != MaterialBlendMode::Opaque || material_is_refractive(m);
+            surfaces.insert(surfaces.end(), r.begin(), r.end());
+        };
+        for (const PolygonSubmesh& s : asset.submeshes) add_surface(s.materialIndex);
+        // Internal faces of a glassy voxel object can belong to a material with no submesh (shut
+        // inside the glass); tree() points them at records appended here, in enclosed_materials order.
+        if (options.rays && in.object != nullptr && in.object->voxels != nullptr && refracts(asset.materials))
+            for (const std::uint32_t materialIndex : enclosed_materials(asset)) add_surface(materialIndex);
+        surfaceMaterials.push_back(std::move(materialsHere));
+        if (options.rays) {
+            std::uint64_t key{};
+            const Tree& t = tree(in, key);
+            treeKeys.push_back(key);
+            Box box;
+            if (!t.triangles.empty())
+                for (int c = 0; c < 8; ++c) box.add(place(in.objectToWorld, {(c & 1) ? t.high.x : t.low.x, (c & 2) ? t.high.y : t.low.y, (c & 4) ? t.high.z : t.low.z}, 1.0F));
+            bounds.push_back(box);
+        }
+    }
+
+    // Decals, lowest priority first; marks
+    std::vector<const MaterialDecal*> sorted;
+    for (const MaterialDecal& d : view.decals) if (d.enabled) sorted.push_back(&d);
+    std::sort(sorted.begin(), sorted.end(), [](const MaterialDecal* a, const MaterialDecal* b) { return a->priority != b->priority ? a->priority < b->priority : a->id < b->id; });
+    for (const MaterialDecal* d : sorted) {
+        const MaterialLayerSample& l = d->layer; const MaterialSurfaceSample& s = l.surface;
+        const std::array<EffectsRow, 10> r{row(d->center, d->edgeFeather), row(d->tangent, d->normalFadeStart), row(d->bitangent, l.mask),
+            row(d->projectionNormal, static_cast<std::uint32_t>(d->channels) | (static_cast<std::uint32_t>(l.baseColorBlend) << 8U) | (static_cast<std::uint32_t>(l.opacityPolicy) << 12U) | (l.enabled ? 1U << 16U : 0U)),
+            row(d->halfExtents, l.authoredWeight), row(s.baseColor.x, s.baseColor.y, s.baseColor.z, s.baseColor.w), row(s.emissive, s.metallic), row(s.normal, s.roughness),
+            row(s.opacity, s.height, l.heightBlendStrength, l.heightBlendBias), row(l.heightBlendTransition, 0, 0, 0)};
+        decals.insert(decals.end(), r.begin(), r.end());
+    }
+    std::uint32_t markCount = 0U;
+    for (const SurfaceMark& m : view.surfaceMarks) {
+        if (!surface_mark_valid(m)) continue;
+        marks.push_back(row(m.centerMeters, m.radiusMeters));
+        marks.push_back(row(m.exposure, m.scorch, m.cracks, m.reachScale));
+        marks.push_back({bits(m.crackReach), m.seed, static_cast<std::uint32_t>(m.objectId & 0xFFFFFFFFU), static_cast<std::uint32_t>(m.objectId >> 32U)});
+        ++markCount;
+    }
+
+    // Bulk rows: laid out again only when something new is wanted
+    std::vector<std::uint64_t> layout;
+    if (options.rays) for (const std::uint64_t k : treeKeys) layout.push_back(mix(k, 1U));
+    for (const std::uint64_t k : wanted_) layout.push_back(k);
+    std::sort(layout.begin(), layout.end());
+    layout.erase(std::unique(layout.begin(), layout.end()), layout.end());
+    if (options.caustics) {
+        std::uint64_t key = 17U;
+        const auto number = [&](float v) { key = mix(key, bits(v)); };
+        for (const EffectsInstance& in : instances) { key = mix(key, in.asset->contentHash); if (in.object != nullptr && in.object->voxels != nullptr) key = mix(key, in.object->voxels->revision()); for (const float v : in.objectToWorld) number(v); }
+        number(environment.sunDirection.x); number(environment.sunDirection.y); number(environment.sunDirection.z); number(environment.shadowSoftnessRadians);
+        key = mix(key, options.causticResolution);
+        if (key != causticKey_) {
+            causticKey_ = key; causticRows_.clear(); causticTriangles_ = 0U;
+            std::vector<render::VoxelReferenceInstance> voxels;
+            std::vector<render::OpticalPolygonInstance> polygons;
+            for (const GameRenderObject& o : view.objects) {
+                if (!o.enabled) continue;
+                if (o.kind == GameGeometryKind::Voxel && o.voxels != nullptr && !o.materials.empty()) {
+                    const float size = o.voxelSizeMeters > 0.0F ? o.voxelSizeMeters : kDefaultMetersPerVoxel;
+                    voxels.push_back({o.id, o.voxels, o.transform, o.materials, true, multiply(o.voxelScale, size)});
+                } else if (o.kind == GameGeometryKind::Polygon && o.polygon != nullptr) polygons.push_back({o.id, o.polygon, o.transform, true});
+            }
+            // Followed on the processor when the scene or the sun moves; looked up on the card
+            const render::OpticalScene optical(voxels, polygons, 1.0F);
+            render::CausticMapSettings settings;
+            settings.resolution = options.causticResolution;
+            settings.margin = 0.05F;
+            const render::CausticMap map = render::build_caustic_map(optical, {normalize(environment.sunDirection), environment.shadowSoftnessRadians}, settings);
+            causticCell_ = map.cell();
+            std::vector<Box> boxes;
+            std::vector<const render::CausticTriangle*> kept;
+            for (const render::CausticTriangle& t : map.triangles()) {
+                if (!(t.area > 0.0F)) continue;
+                Box box;
+                for (const Float3& p : t.points) box.add(p);
+                const float pad = t.filterRadius;
+                box.low = {box.low.x - pad, box.low.y - pad, box.low.z - pad}; box.high = {box.high.x + pad, box.high.y + pad, box.high.z + pad};
+                boxes.push_back(box); kept.push_back(&t);
+            }
+            std::vector<EffectsRow> nodes;
+            const std::vector<std::uint32_t> order = build_tree(boxes, nodes, 4U);
+            causticTriangles_ = static_cast<std::uint32_t>(order.size());
+            causticRows_ = std::move(nodes);
+            const std::size_t nodeRows = causticRows_.size();
+            causticRows_.reserve(nodeRows + order.size() * 4U + 1U);
+            for (const std::uint32_t id : order) {
+                const render::CausticTriangle& t = *kept[id];
+                causticRows_.push_back(row(t.points[0], t.filterRadius));
+                causticRows_.push_back(row(t.points[1], t.area));
+                causticRows_.push_back(row(t.points[2], packed_normal(t.normal)));
+                causticRows_.push_back(row(t.flux, static_cast<std::uint32_t>(t.receiver & 0xFFFFFFFFU)));
+            }
+            if (causticRows_.empty()) causticRows_.push_back({});
+        }
+        layout.push_back(causticKey_);
+    }
+    if (layout != layout_ || bulk_.empty()) {
+        layout_ = layout;
+        ++bulkRevision_;
+        bulk_.assign(1U, {}); placed_.clear();
+        std::size_t total = 1U;
+        for (const std::uint64_t k : layout_) {
+            for (const auto& [key, t] : trees_) if (mix(key, 1U) == k) total += t.nodes.size() + t.triangles.size() + t.corners.size();
+        }
+        bulk_.reserve(total + causticRows_.size());
+        const auto put = [&](const std::vector<EffectsRow>& rows) { const auto at = static_cast<std::uint32_t>(bulk_.size()); bulk_.insert(bulk_.end(), rows.begin(), rows.end()); return at; };
+        for (const auto& [key, t] : trees_) if (std::binary_search(layout_.begin(), layout_.end() - (options.caustics ? 1 : 0), mix(key, 1U))) {
+            placed_[mix(key, 1U)] = put(t.nodes); (void)put(t.triangles); (void)put(t.corners);
+        }
+        for (const auto& [key, p] : pictures_) if (p.used == call_) placed_[key] = put(p.rows);
+        for (const auto& [key, s] : solids_) if (s.used == call_) placed_[key] = put(s.rows);
+        if (options.caustics) placed_[causticKey_] = put(causticRows_);
+        if (bulk_.size() > (std::size_t{1} << 27U)) { if (error) *error = "the scene is too large for the lighting effects (more than 2 GB of rays data)"; return false; }
+    }
+    for (const Fix& f : fixes) (*f.rows)[f.row][f.word] = placed_[wanted_[(*f.rows)[f.row][f.word]]];
+
+    // Lamps, as src/render/scene_lighting.cpp lists them
+    lightCount_ = 0U;
+    std::vector<double> power;
+    std::vector<std::array<float, 181>> profiles;
+    double total = 0.0;
+    struct Lamp { std::uint32_t kind{}; Float3 p{}, u{}, v{}, n{}, light{}; float inner{}, outer{}; bool both{}; std::uint32_t instance{kNone}, face{}, profile{kNone}; };
+    const auto lamp = [&](const Lamp& l) {   // kinds: 0 point, 1 spot, 2 rectangle, 3 disc, 4 triangle
+        const Float3 c = crossed(l.u, l.v);
+        const float size = length(c), area = l.kind == 2U ? size : l.kind == 3U ? size * std::numbers::pi_v<float> : l.kind == 4U ? 0.5F * size : 0.0F;
+        const Float3 n = l.kind >= 2U ? normalize(c) : l.n;
+        const float bright = 0.2126F * l.light.x + 0.7152F * l.light.y + 0.0722F * l.light.z;
+        const double weight = static_cast<double>(bright) * (l.kind >= 2U ? static_cast<double>(area) * std::numbers::pi * (l.both ? 2.0 : 1.0)
+                                                             : l.kind == 1U ? 2.0 * std::numbers::pi * (1.0 - 0.5 * (l.inner + l.outer)) : 4.0 * std::numbers::pi);
+        if (!(weight > 0.0)) return;
+        total += weight;
+        power.push_back(total);
+        const std::array<EffectsRow, 7> r{row(l.p, l.kind | (l.both ? 16U : 0U)), row(l.u, area), row(l.v, 0.0F), row(n, static_cast<float>(weight)), row(l.light, l.instance),
+                                          EffectsRow{bits(l.inner), bits(l.outer), l.profile, l.face}, EffectsRow{}};
+        lights.insert(lights.end(), r.begin(), r.end());
+        ++lightCount_;
+    };
+    std::uint32_t authored = 0U;
+    if (options.rays) {
+        for (const SceneLight& l : environment.lights) {
+            Lamp a;
+            a.kind = l.kind == SceneLightKind::Quad ? 2U : l.kind == SceneLightKind::Disc ? 3U : l.kind == SceneLightKind::Spot ? 1U : 0U;
+            a.p = l.positionMeters; a.u = l.edgeU; a.v = l.edgeV; a.n = normalize(l.direction);
+            a.light = multiply(l.color, l.intensity * render::candle_light_multiplier(l, environment.lightingTimeSeconds));
+            a.inner = std::cos(l.innerConeRadians); a.outer = std::cos(l.outerConeRadians); a.both = l.twoSided;
+            if (l.iesProfile) { a.profile = static_cast<std::uint32_t>(profiles.size()); profiles.push_back(l.iesProfile->samples); }
+            lamp(a);
+        }
+        authored = lightCount_;
+        for (std::size_t i = 0; i < instances.size(); ++i) {
+            const EffectsInstance& in = instances[i];
+            if (!in.visible) continue;
+            const std::vector<std::uint32_t>& recordMaterials = surfaceMaterials[i];
+            std::vector<bool> glows(recordMaterials.size());
+            bool any = false;
+            for (std::size_t s = 0; s < glows.size(); ++s) {
+                const VoxelMaterialDefinition& m = in.asset->materials[recordMaterials[s]];
+                glows[s] = peak(emitted(m)) > 0.0F && m.blendMode == MaterialBlendMode::Opaque;
+                any = any || glows[s];
+            }
+            if (!any) continue;
+            const Tree& t = trees_.at(treeKeys[i]);
+            for (std::size_t f = 0; f + 2U < t.triangles.size(); f += 3U) {
+                const std::uint32_t meta = t.triangles[f][3];
+                if ((meta >> 2U) >= glows.size() || !glows[meta >> 2U]) continue;
+                const auto vec = [&](std::size_t k) { return Float3{std::bit_cast<float>(t.triangles[f + k][0]), std::bit_cast<float>(t.triangles[f + k][1]), std::bit_cast<float>(t.triangles[f + k][2])}; };
+                const std::uint32_t materialIndex = recordMaterials[meta >> 2U];
+                const bool flat = (meta & 1U) != 0U;
+                Lamp a;
+                a.kind = flat ? 2U : 4U;
+                a.u = place(in.objectToWorld, vec(1U), 0.0F); a.v = place(in.objectToWorld, vec(2U), 0.0F);
+                a.p = add(place(in.objectToWorld, vec(0U), 1.0F), flat ? multiply(add(a.u, a.v), 0.5F) : Float3{});
+                a.light = emitted(in.asset->materials[materialIndex]);
+                a.both = !flat;
+                if (!flat && materialIndex < in.asset->materialBindings.size() && (in.asset->materialBindings[materialIndex].emissive.texture || in.asset->materialBindings[materialIndex].baseColor.texture)) {
+                    a.instance = static_cast<std::uint32_t>(i); a.face = static_cast<std::uint32_t>(f / 3U);
+                }
+                lamp(a);
+            }
+        }
+        for (std::size_t i = 0; i < lightCount_; ++i) {   // running share of the light, and each lamp's own share
+            lights[i * 7U + 2U][3] = bits(static_cast<float>(power[i] / total));
+            lights[i * 7U + 3U][3] = bits(static_cast<float>((power[i] - (i > 0U ? power[i - 1U] : 0.0)) / total));
+        }
+    }
+
+    // Instances under one tree
+    std::vector<EffectsRow> top;
+    std::vector<std::uint32_t> order;
+    if (options.rays) order = build_tree(bounds, top, 1U);
+    if (top.empty()) top = {row({1, 1, 1}, 0U), row({-1, -1, -1}, 0U)};
+    std::vector<std::uint32_t> place_of(instances.size());
+    for (std::size_t k = 0; k < order.size(); ++k) place_of[order[k]] = static_cast<std::uint32_t>(k);
+    for (std::size_t i = 0; i < lightCount_; ++i) if (std::uint32_t& at = lights[i * 7U + 4U][3]; at != kNone) at = place_of[at];
+    for (const std::uint32_t id : order) {
+        const auto& m = instances[id].objectToWorld;
+        for (std::size_t r = 0; r < 3U; ++r) instanceRows.push_back(row(m[r], m[r + 4U], m[r + 8U], m[r + 12U]));
+        const Tree& t = trees_.at(treeKeys[id]);
+        const std::uint32_t at = placed_.at(mix(treeKeys[id], 1U));
+        const auto triangles = static_cast<std::uint32_t>(at + t.nodes.size());
+        instanceRows.push_back({at, triangles, static_cast<std::uint32_t>(triangles + t.triangles.size()), firstSurface_[id]});
+        instanceRows.push_back({static_cast<std::uint32_t>(instances[id].objectId & 0xFFFFFFFFU), instances[id].visible ? 1U : 0U, 0U, 0U});
+    }
+
+    std::vector<EffectsRow>& f = frame_;
+    f.assign(6U, {});
+    const auto put = [&](const std::vector<EffectsRow>& rows) { const auto at = static_cast<std::uint32_t>(f.size()); f.insert(f.end(), rows.begin(), rows.end()); return at; };
+    // Named offsets first: put() can grow f, and f[0] must not be taken before that
+    const std::uint32_t surfacesAt = put(surfaces), objectsAt = put(objects), decalsAt = put(decals);
+    f[0] = {surfacesAt, objectsAt, decalsAt, static_cast<std::uint32_t>(sorted.size())};
+    const std::uint32_t marksAt = put(marks), lightsAt = put(lights);
+    f[1] = {marksAt, markCount, lightsAt, lightCount_};
+    const std::uint32_t instancesAt = put(instanceRows), topAt = put(top);
+    f[2] = {instancesAt, static_cast<std::uint32_t>(order.size()), topAt, seeThrough ? 1U : 0U};
+    std::vector<EffectsRow> curves;
+    for (const auto& p : profiles) for (std::size_t i = 0; i < p.size(); i += 4U) curves.push_back(row(p[i], i + 1U < p.size() ? p[i + 1U] : 0.0F, i + 2U < p.size() ? p[i + 2U] : 0.0F, i + 3U < p.size() ? p[i + 3U] : 0.0F));
+    const std::uint32_t caustic = options.caustics && causticTriangles_ > 0U ? placed_.at(causticKey_) : 0U;
+    const std::uint32_t curvesAt = put(curves);
+    f[3] = {caustic, caustic != 0U ? static_cast<std::uint32_t>(caustic + causticRows_.size() - static_cast<std::size_t>(causticTriangles_) * 4U) : 0U, curvesAt, authored};
+    f[4] = row(options.cameraPosition, environment.displacementTraceDistanceMeters);
+    f[5] = row(options.footprintPerMeter, static_cast<float>(total), causticCell_, 0.0F);
+
+    const auto old = [&](const auto& e) { return e.second.used + 120U < call_; };
+    std::erase_if(trees_, old);
+    std::erase_if(pictures_, old);
+    std::erase_if(solids_, old);
+    return true;
+}
+
+} // namespace dve::player

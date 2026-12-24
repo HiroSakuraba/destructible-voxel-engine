@@ -767,6 +767,7 @@ endif()
 
 if(DVE_BUILD_RHI)
     add_library(dve_render_bridge
+        src/render/image_denoiser.cpp
         src/render/brick_palette_rhi.cpp
         src/render/brick_palette_gpu_resolve.cpp
         src/render/brickmap_rhi_mirror.cpp
@@ -836,7 +837,7 @@ if(DVE_BUILD_RHI)
     target_link_libraries(dve_cpu_fog_bench PRIVATE dve::render_bridge)
     target_include_directories(dve_render_bridge PUBLIC ${DVE_PUBLIC_INCLUDE_DIRS})
     target_compile_features(dve_render_bridge PUBLIC cxx_std_23)
-    target_link_libraries(dve_render_bridge PUBLIC dve::core dve::rhi)
+    target_link_libraries(dve_render_bridge PUBLIC dve::core dve::rhi PRIVATE ${CMAKE_DL_LIBS})
     if(MSVC)
         target_compile_options(dve_render_bridge PRIVATE /W4 /permissive-)
     else()
@@ -2007,6 +2008,14 @@ add_library(dve_vegetation
     src/vegetation/leaf_plant.cpp
     src/vegetation/bark.cpp
     src/vegetation/rock.cpp
+    src/vegetation/cliff.cpp
+    src/vegetation/pocket.cpp
+    src/vegetation/specimen.cpp
+    src/vegetation/native_metal.cpp
+    src/vegetation/cave.cpp
+    src/vegetation/lode.cpp
+    src/vegetation/ore.cpp
+    src/vegetation/pocket_crystals.cpp
     src/vegetation/soil.cpp
     src/vegetation/growth.cpp
     src/vegetation/grass.cpp
@@ -2056,7 +2065,7 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
     # build time and embedded in the library, so the player ships no loose .spv files. Without
     # a SPIR-V-capable DXC the backend still links but reports itself unavailable.
     if(TARGET dve_rhi_vulkan)
-        target_sources(dve_player_runtime PRIVATE src/player/vulkan_player_renderer.cpp src/player/crystal_pass.cpp src/player/foliage_pass.cpp)
+        target_sources(dve_player_runtime PRIVATE src/player/vulkan_player_renderer.cpp src/player/crystal_pass.cpp src/player/foliage_pass.cpp src/player/fog_pass.cpp src/player/effects_scene.cpp src/player/effects_pass.cpp src/player/finish_pass.cpp)
         target_link_libraries(dve_player_runtime PUBLIC dve::rhi_vulkan)
         target_compile_definitions(dve_player_runtime PUBLIC DVE_PLAYER_HAVE_VULKAN=1)
         find_program(DVE_DXC_EXECUTABLE NAMES dxc HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin")
@@ -2080,7 +2089,7 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
             set(_dve_player_spv)
             foreach(_shader IN ITEMS live_ibl_material_vs live_ibl_material_ps live_environment_skybox_vs
                                      live_environment_skybox_ps live_csm_caster_vs live_csm_caster_ps
-                                     player_present_vs player_present_ps player_rtp_volume_ps player_crystal_vs player_crystal_ps player_crystal_depth_ps player_crystal_copy_ps player_ssao_ps player_traced_ao_ps player_traced_gi_ps player_rc_cascade_ps player_rc_gather_ps player_gi_temporal_ps player_gi_upsample_ps player_split_rc_surface_cs player_split_rc_trace_cs player_split_rc_upsample_cs player_split_rc_clear_cs player_split_rc_prepare_cs player_split_rc_weighted_merge_cs split_rc_probe_assign_cs split_rc_intervals_cs split_rc_compact_offsets_cs split_rc_build_queries_cs split_rc_accumulate_cs split_rc_resolve_cs split_rc_spatial_merge_cs split_rc_scatter_cs split_rc_diffuse_gather_cs player_foliage_vs player_foliage_shadow_vs player_foliage_depth_ps player_foliage_ps player_temporal_aa_ps)
+                                     player_present_vs player_present_ps player_rtp_volume_ps player_fog_ps player_finish_ps player_effects_ps player_crystal_vs player_crystal_ps player_crystal_guide_ps player_crystal_depth_ps player_crystal_copy_ps player_ssao_ps player_traced_ao_ps player_traced_gi_ps player_rc_cascade_ps player_rc_gather_ps player_gi_temporal_ps player_gi_upsample_ps player_split_rc_surface_cs player_split_rc_trace_cs player_split_rc_upsample_cs player_split_rc_clear_cs player_split_rc_prepare_cs player_split_rc_weighted_merge_cs split_rc_probe_assign_cs split_rc_intervals_cs split_rc_compact_offsets_cs split_rc_build_queries_cs split_rc_accumulate_cs split_rc_resolve_cs split_rc_spatial_merge_cs split_rc_scatter_cs split_rc_diffuse_gather_cs player_foliage_vs player_foliage_shadow_vs player_foliage_depth_ps player_foliage_ps player_temporal_aa_ps)
                 if(_shader MATCHES "_vs$")
                     set(_profile vs_6_0)
                 elseif(_shader MATCHES "_cs$")
@@ -2095,7 +2104,10 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
                 endif()
                 set(_shader_headers ${_dve_player_shader_headers})
                 if(_shader MATCHES "^player_crystal_")
-                    list(APPEND _shader_headers ${_dve_player_crystal_headers})
+                    list(APPEND _shader_headers ${_dve_player_crystal_headers} "${CMAKE_CURRENT_SOURCE_DIR}/shaders/player_crystal_ps.hlsl")
+                endif()
+                if(_shader STREQUAL "player_effects_ps")
+                    list(APPEND _shader_headers "${CMAKE_CURRENT_SOURCE_DIR}/shaders/effects/scene_rays.hlsli" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/effects/scene_bsdf.hlsli")
                 endif()
                 add_custom_command(OUTPUT "${_spv}"
                     COMMAND "${CMAKE_COMMAND}" -E make_directory "${_dve_player_shader_dir}"
@@ -3251,6 +3263,25 @@ if(DVE_BUILD_TESTS)
             add_executable(dve_vulkan_player_renderer_tests tests/test_vulkan_player_renderer.cpp)
             target_link_libraries(dve_vulkan_player_renderer_tests PRIVATE dve::player_runtime)
             add_test(NAME dve_vulkan_player_renderer_tests COMMAND dve_vulkan_player_renderer_tests)
+            add_executable(dve_player_fog_tests tests/test_player_fog.cpp)
+            target_link_libraries(dve_player_fog_tests PRIVATE dve::player_runtime)
+            add_test(NAME dve_player_fog_tests COMMAND dve_player_fog_tests)
+            set_tests_properties(dve_player_fog_tests PROPERTIES FAIL_REGULAR_EXPRESSION "\\[dve vulkan error\\]")
+            add_executable(dve_player_surfaces_tests tests/test_player_surfaces.cpp)
+            target_link_libraries(dve_player_surfaces_tests PRIVATE dve::player_runtime)
+            add_test(NAME dve_player_surfaces_tests COMMAND dve_player_surfaces_tests)
+            set_tests_properties(dve_player_surfaces_tests PROPERTIES FAIL_REGULAR_EXPRESSION "\\[dve vulkan error\\]")
+            add_executable(dve_player_lighting_tests tests/test_player_lighting.cpp)
+            target_link_libraries(dve_player_lighting_tests PRIVATE dve::player_runtime)
+            add_test(NAME dve_player_lighting_tests COMMAND dve_player_lighting_tests)
+            set_tests_properties(dve_player_lighting_tests PROPERTIES FAIL_REGULAR_EXPRESSION "\\[dve vulkan error\\]")
+            add_executable(dve_player_water_tests tests/test_player_water.cpp)
+            target_link_libraries(dve_player_water_tests PRIVATE dve::player_runtime)
+            add_test(NAME dve_player_water_tests COMMAND dve_player_water_tests)
+            set_tests_properties(dve_player_water_tests PROPERTIES FAIL_REGULAR_EXPRESSION "\\[dve vulkan error\\]")
+            add_executable(dve_effects_scene_tests tests/test_effects_scene.cpp)
+            target_link_libraries(dve_effects_scene_tests PRIVATE dve::player_runtime)
+            add_test(NAME dve_effects_scene_tests COMMAND dve_effects_scene_tests)
             add_executable(dve_gpu_local_light_probes_tests tests/test_gpu_local_light_probes.cpp)
             target_link_libraries(dve_gpu_local_light_probes_tests PRIVATE dve::player_runtime)
             add_test(NAME dve_gpu_local_light_probes_tests COMMAND dve_gpu_local_light_probes_tests)
@@ -4063,6 +4094,9 @@ if(DVE_BUILD_TESTS AND DVE_BUILD_RHI)
     add_executable(dve_material_transport_tests tests/test_material_transport.cpp)
     target_link_libraries(dve_material_transport_tests PRIVATE dve::render_bridge)
     add_test(NAME dve_material_transport_tests COMMAND dve_material_transport_tests)
+    add_executable(dve_image_denoiser_tests tests/test_image_denoiser.cpp)
+    target_link_libraries(dve_image_denoiser_tests PRIVATE dve::render_bridge)
+    add_test(NAME dve_image_denoiser_tests COMMAND dve_image_denoiser_tests)
     add_executable(dve_wf1_wavelet_env_tests tests/test_wf1_wavelet_env.cpp)
     target_link_libraries(dve_wf1_wavelet_env_tests PRIVATE dve::core)
     add_test(NAME dve_wf1_wavelet_env_tests COMMAND dve_wf1_wavelet_env_tests)
@@ -4502,7 +4536,7 @@ endif()
 if(DVE_BUILD_TESTS)
     add_executable(dve_vegetation_tests tests/test_vegetation.cpp)
     target_link_libraries(dve_vegetation_tests PRIVATE dve::vegetation)
-    foreach(part forms repeats dials mistakes scenes)
+    foreach(part forms closed repeats dials cliffs columns crystals pockets metals ores ore-dials lodes lode-dials caves cave-dials mistakes scenes)
         add_test(NAME dve_vegetation_${part}_tests COMMAND dve_vegetation_tests ${part})
     endforeach()
     foreach(part RANGE 3)

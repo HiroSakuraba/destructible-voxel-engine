@@ -10,7 +10,8 @@ requested and makes no assumptions about driver cache-hit rates.
 
 - Every VulkanDevice creates a shared in-memory VkPipelineCache when supported.
 - **Disk persistence is opt-in** with `DVE_PSO_CACHE_FILE=/path/to/cache.bin`
-  or `VulkanDevice(std::filesystem::path)`. No file writes by default.
+  or `VulkanDevice(std::filesystem::path)`. The device writes no files by default; `dve_player` with a
+  window names `vulkan-shaders.bin` in the game's save folder.
 - Driver calls are measured with steady_clock immediately around Vulkan
   graphics and compute PSO creation, with per-device attempts, total
   nanoseconds and maximum single-call nanoseconds.

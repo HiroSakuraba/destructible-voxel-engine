@@ -160,7 +160,7 @@ CrystalPass::~CrystalPass() {
     destroy_targets();
     for (auto& [id, entry] : entries_) release(*entry);
     entries_.clear();
-    for (const rhi::GraphicsPipelineHandle p : {depthPipeline_, shadePipeline_, copyPipeline_}) if (p) (void)device_.destroy_graphics_pipeline(p, &ignored);
+    for (const rhi::GraphicsPipelineHandle p : {depthPipeline_, shadePipeline_, copyPipeline_, guidePipeline_}) if (p) (void)device_.destroy_graphics_pipeline(p, &ignored);
     for (const rhi::BindGroupLayoutHandle l : {sceneLayout_, drawLayout_, copyLayout_}) if (l) (void)device_.destroy_bind_group_layout(l, &ignored);
     for (const rhi::BufferHandle b : {frameConstants_, drawConstants_, copyConstants_}) if (b) (void)device_.destroy_buffer(b, &ignored);
 }
@@ -637,6 +637,17 @@ bool CrystalPass::draw(const Frame& f, std::string* error) {
         transient_.push_back(made);
     }
 
+    if (f.guide && !guidePipeline_) {
+        rhi::GraphicsPipelineDesc desc;
+        desc.debugName = "clear crystals for a denoiser";
+        desc.vertexBytecode = code(shader_blobs::player_crystal_vs()); desc.fragmentBytecode = code(shader_blobs::player_crystal_guide_ps());
+        desc.bindGroupLayouts = {sceneLayout_, drawLayout_};
+        desc.vertexBuffer = rhi::VertexBufferLayoutDesc{32U, false};
+        desc.vertexAttributes = {{0U, rhi::VertexFormat::Float4, 0U}, {1U, rhi::VertexFormat::Float4, 16U}};
+        desc.colorFormat = rhi::TextureFormat::RGBA16Float; desc.depthFormat = rhi::TextureFormat::D32Float;
+        desc.cullMode = rhi::CullMode::Disabled; desc.depthTest = true; desc.depthWrite = false;
+        if (!(guidePipeline_ = device_.create_graphics_pipeline(desc, error))) return false;
+    }
     const rhi::CommandListHandle commands = device_.begin_commands(rhi::QueueKind::Graphics, "clear crystals", error);
     if (!commands) return false;
     const auto change = [&](rhi::TextureHandle t, ResourceState from, ResourceState to) { return !t || device_.transition_texture(commands, t, from, to, error); };
@@ -666,7 +677,7 @@ bool CrystalPass::draw(const Frame& f, std::string* error) {
             pass.debugName = shade ? "clear crystals" : "clear crystals depth";
             if (shade) pass.colors.push_back({f.color, false, 0.0F, 0.0F, 0.0F, 1.0F});
             pass.depth = rhi::RenderPassDepthAttachment{f.depth, false, 1.0F};
-            if (!device_.begin_render_pass(commands, pass, error) || !device_.bind_graphics_pipeline(commands, shade ? shadePipeline_ : depthPipeline_, error) || !view()) return false;
+            if (!device_.begin_render_pass(commands, pass, error) || !device_.bind_graphics_pipeline(commands, !shade ? depthPipeline_ : f.guide ? guidePipeline_ : shadePipeline_, error) || !view()) return false;
             for (std::size_t i = from; i < to; ++i) {
                 const Piece& p = *items[i].piece;
                 if (!device_.bind_graphics_bind_group(commands, 0U, p.group, error) || !device_.bind_graphics_bind_group(commands, 1U, groups[i], error) ||

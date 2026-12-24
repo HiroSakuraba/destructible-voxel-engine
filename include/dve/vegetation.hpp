@@ -28,6 +28,7 @@
 #include "dve/polygon_asset.hpp"
 #include "dve/types.hpp"
 
+namespace dve::geo { struct SpecimenScene; }
 namespace dve::vegetation {
 
 // Game: cards for leaves, 512-texel maps, four levels of detail. Film: leaf models near the eye, 2048-texel maps, and
@@ -82,6 +83,7 @@ struct PlantMaterial {
     bool ages{true};          // leaves turn and dry with the season; stalks and galls do not
     // Bark, stone and other solids
     float relief{};           // metres between the lowest and the highest point of the map; the mask's fourth channel is the height. 0: no shadows from the map
+    bool metal{};             // solids: the mask's third channel says how much of each place is bare metal
     float soak{};             // light that enters and comes out beside: marble, jade, wax
     PlantMap baseColor;       // alpha: coverage
     PlantMap normal;
@@ -115,7 +117,13 @@ struct PlantAutumn {
     bool still{};             // lies on the ground: no wind
 };
 // What a solid is made of below its surface, for voxels: minerals of a rock, inner bark and wood of a trunk.
-struct PlantInside { Float3 color{0.35F, 0.22F, 0.12F}; bool stone{}; };
+struct PlantInside { Float3 color{0.35F, 0.22F, 0.12F}; bool stone{}, metal{}; bool air{}; };
+// Clear crystals that grow on a rock face, in its own metres: point p of the scene lies at p * unit. The player draws
+// them with its crystal pass, beside the plant that carries them.
+struct PlantCrystals {
+    std::shared_ptr<const geo::SpecimenScene> scene; float unit{0.1F};
+    std::function<bool(Float3)> keep; // for water: where in its body a voxel of it belongs, in the metres of the plant
+};
 struct PlantAsset {
     std::string species;
     std::vector<PlantMaterial> materials;
@@ -125,6 +133,8 @@ struct PlantAsset {
     std::vector<Float3> tips;            // lowest points of leaves, where drops fall from
     std::function<PlantInside(Float3)> inside;  // empty: plain wood
     bool stone{};                        // its surface is stone, not wood
+    float crevices{};                    // 0..1: voxels in narrow places are painted darker, so that small round things show
+    std::shared_ptr<const PlantCrystals> crystals; // null: none
     Float3 minimum{}, maximum{};
     float heightMeters{};
     [[nodiscard]] std::size_t triangles(std::size_t level) const noexcept {
@@ -146,6 +156,13 @@ void set_plant_pack(const std::filesystem::path& path);
 [[nodiscard]] bool plant_of_voxels(const PlantAsset& plant, const CookedVoxelAsset& voxels, PlantAsset& out, std::string* error = nullptr);
 [[nodiscard]] CookedPolygonAsset plant_to_polygons(const PlantAsset& plant, std::size_t level, std::uint64_t objectId);
 
+[[nodiscard]] std::shared_ptr<const CookedPolygonAsset> crystals_to_polygons(const PlantCrystals& crystals, std::uint64_t objectId);
+// The same clear crystals at another size: geometry and optical placement scaled together, so a copy
+// of a rock and its crystals stay together. A scale of 1 returns the asset itself.
+[[nodiscard]] std::shared_ptr<const CookedPolygonAsset> scaled_crystal_polygons(
+    const std::shared_ptr<const CookedPolygonAsset>& asset, float scale);
+[[nodiscard]] std::shared_ptr<const CookedVoxelAsset> crystals_to_voxels(const PlantCrystals& crystals, float voxelSizeMeters, std::uint64_t objectId);
+
 // ---- Fields ----------------------------------------------------------------------------------------------------
 
 struct PlantInstance {      // 48 bytes, read by the vertex shader
@@ -158,6 +175,9 @@ static_assert(sizeof(PlantInstance) == 48U);
 struct PlantGroup {         // every copy of one plant, sorted into square cells
     std::shared_ptr<const PlantAsset> plant;
     std::shared_ptr<const CookedVoxelAsset> voxels;  // when the field asks for voxels
+    // Clear crystals of the plant, as polygons or, when the field asks for voxels, as voxels. Every copy carries them.
+    std::shared_ptr<const CookedPolygonAsset> crystalPolygons;
+    std::shared_ptr<const CookedVoxelAsset> crystalVoxels;
     std::vector<PlantInstance> instances;
     struct Cell { std::uint32_t first{}, count{}; Float3 minimum{}, maximum{}; };
     std::vector<Cell> cells;
@@ -175,6 +195,12 @@ struct VegetationLight {
     float sun{1.0F};                     // times the scene's sun
     float exposure{1.0F};                // times the scene's exposure
     bool physicalSky{};
+    bool cave{};                         // one warm lamp in the dark: for looking at caves
+    float haze{};                        // the air is water: share of the light lost in a metre, 0 none
+    Float3 hazeColor{0.028F, 0.115F, 0.190F}; // linear; what is left of light that came a long way
+    float fog{}, fogFalloff{0.05F}, fogBase{}, fogForward{0.6F}; // air that shows the sun's rays: density a metre, how fast it thins above its base height, share thrown forward
+    float mist{}; Float3 mistColor{0.55F, 0.62F, 0.70F}; // plain distance fog: density a metre, linear colour
+    bool studio{};                       // soft white light from above, dark below: for looking at one piece
 };
 // A place to look from, for stills that can be repeated.
 struct VegetationViewpoint { std::string name; Float3 position{}, target{}; float verticalFieldOfViewRadians{0.7F}; VegetationLight light; };

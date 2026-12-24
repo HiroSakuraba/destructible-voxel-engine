@@ -122,7 +122,7 @@ bool FoliagePass::upload(const vegetation::VegetationField& field, std::string* 
             const bool maps = !from.baseColor.empty();
             if (!make_map(&from.baseColor, {255U, 255U, 255U, 255U}, m.maps[0], error) || !make_map(&from.normal, {128U, 128U, 255U, 255U}, m.maps[1], error) ||
                 !make_map(&from.mask, {static_cast<std::uint8_t>(from.roughness * 255.0F), 255U, 0U, 128U}, m.maps[2], error) || !make_map(&from.scatter, {255U, 255U, 255U, 255U}, m.maps[3], error)) return false;
-            const MaterialConstants c{{from.leaf ? 1.0F : 0.0F, from.roughness, maps ? 1.0F : 0.0F, from.scatter.empty() ? 0.0F : 1.0F}, {from.wax, from.leaf ? from.translucence : from.soak, from.leaf ? (from.ages ? 1.0F : 0.0F) : from.relief, from.fuzz}};
+            const MaterialConstants c{{from.leaf ? 1.0F : 0.0F, from.roughness, maps ? 1.0F : 0.0F, from.scatter.empty() ? 0.0F : 1.0F}, {from.wax, from.leaf ? from.translucence : from.soak, from.leaf ? (from.ages ? 1.0F : 0.0F) : from.relief, from.metal ? -1.0F : from.fuzz}};
             if (!(m.constants = make_buffer(std::as_bytes(std::span(&c, 1U)), rhi::BufferUsage::Constant, "plant material", error))) return false;
         }
         // The far pictures are one more material and one more level
@@ -314,6 +314,8 @@ void FoliagePass::select(const vegetation::VegetationField& field, const Foliage
     std::stable_sort(cameraDraws_.begin(), cameraDraws_.end(), [](const Draw& a, const Draw& b) { return a.distance < b.distance; });
 
     if (plan == nullptr) return;
+    std::vector<std::uint32_t> finest(plants_.size(), ~0U);  // that the camera sees
+    for (const Draw& d : cameraDraws_) finest[d.plant] = std::min(finest[d.plant], d.level);
     for (const auto& cascade : plan->cascades) {
         if (cascade.index >= shadowDraws_.size()) continue;
         auto& draws = shadowDraws_[cascade.index];
@@ -327,6 +329,8 @@ void FoliagePass::select(const vegetation::VegetationField& field, const Foliage
             const auto looks = static_cast<std::uint32_t>(plant.drips >= 0 ? static_cast<std::size_t>(plant.drips) : plant.levels.size());
             std::uint32_t level = looks - 1U;
             for (std::uint32_t l = 0; l < looks; ++l) if (pixels >= plant.levels[l].smallest) { level = l; break; }
+            // Larger cubes stand out in front of the small ones and would shade them in bands
+            if (group.voxels != nullptr) level = std::min(level, finest[p]);
             for (const auto& cell : group.cells) {
                 const Float3 middle{0.5F * (cell.minimum.x + cell.maximum.x) - center.x, 0.5F * (cell.minimum.y + cell.maximum.y) - center.y, 0.5F * (cell.minimum.z + cell.maximum.z) - center.z};
                 const Float3 half{0.5F * (cell.maximum.x - cell.minimum.x), 0.5F * (cell.maximum.y - cell.minimum.y), 0.5F * (cell.maximum.z - cell.minimum.z)};

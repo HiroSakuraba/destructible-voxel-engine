@@ -99,10 +99,6 @@ float sheet_distance(Float3 p, std::uint32_t salt) noexcept {
 }
 Float3 way(int side, float u, float v) noexcept { const float a = std::tan((u - 0.5F) * 1.5707963F), c = std::tan((v - 0.5F) * 1.5707963F); switch (side) { case 0: return unit3({1, c, -a}); case 1: return unit3({-1, c, a}); case 2: return unit3({a, 1, -c}); case 3: return unit3({a, -1, c}); case 4: return unit3({a, c, 1}); default: return unit3({-a, c, -1}); } }
 constexpr float kInset = 0.012F; // of a face of the map, so that neighbours do not run into each other
-bool take_color(std::map<std::string, std::string>& settings, const char* key, Float3& color, std::string* error) {
-    const auto it = settings.find(key); if (it == settings.end()) return true; const std::string& s = it->second; const std::size_t from = s.starts_with("#") ? 1U : 0U; char* end = nullptr; const auto v = std::strtoul(s.c_str() + from, &end, 16);
-    if (*end != '\0' || s.size() != from + 6U) { set_error(error, std::string(key) + " must look like #8a7c60"); return false; } color = hex(static_cast<std::uint32_t>(v)); settings.erase(it); return true;
-}
 } // namespace
 
 std::vector<std::string> rock_names() { std::vector<std::string> n; for (const Kind& k : K) n.emplace_back(k.name); return n; }

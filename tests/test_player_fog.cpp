@@ -1,0 +1,182 @@
+// The Vulkan player's fog (src/player/fog_pass.cpp, shaders/player_fog_ps.hlsl) against the CPU player's, on the same
+// PlayerRenderView: distance fog, height falloff, sun-lit volumetric fog with shafts, and local fog volumes. Everything
+// solid is black, so that what light there is comes from the fog. Set DVE_PLAYER_FOG_DIR to keep the pictures.
+// No Vulkan device, or no compiled shaders -> honest skip (77).
+#include "dve_test_skip.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iostream>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "dve/gabor_volume.hpp"
+#include "dve/player/player_renderer.hpp"
+#include "dve/player/vulkan_player_renderer.hpp"
+#include "dve/voxel_object.hpp"
+
+namespace {
+using namespace dve;
+using namespace dve::player;
+constexpr std::uint32_t kWidth = 192U, kHeight = 128U;
+
+void require(bool condition, const std::string& message) { if (!condition) throw std::runtime_error(message); }
+
+void save(const std::string& name, const Rgba8Image& image) {
+    const char* folder = std::getenv("DVE_PLAYER_FOG_DIR");
+    if (folder == nullptr) return;
+    std::ofstream out(std::filesystem::path(folder) / (name + ".ppm"), std::ios::binary);
+    out << "P6\n" << image.width << ' ' << image.height << "\n255\n";
+    for (std::size_t i = 0; i < image.pixels.size(); i += 4U) out.write(reinterpret_cast<const char*>(image.pixels.data() + i), 3);
+}
+
+struct Gap { double mean{}, worst{}, cpu{}, gpu{}; };   // of 255: average and 99th percentile of the differences, average brightness
+Gap gap(const Rgba8Image& a, const Rgba8Image& b) {
+    Gap out;
+    std::vector<int> all;
+    for (std::size_t i = 0; i < a.pixels.size(); ++i) {
+        if (i % 4U == 3U) continue;
+        const int d = std::abs(int(a.pixels[i]) - int(b.pixels[i]));
+        all.push_back(d); out.mean += d; out.cpu += a.pixels[i]; out.gpu += b.pixels[i];
+    }
+    const double n = static_cast<double>(all.size());
+    out.mean /= n; out.cpu /= n; out.gpu /= n;
+    std::nth_element(all.begin(), all.begin() + static_cast<std::ptrdiff_t>(all.size() * 99U / 100U), all.end());
+    out.worst = all[all.size() * 99U / 100U];
+    return out;
+}
+
+GaborVolumeAsset cloud(bool waves) {
+    GaborVolumeAsset asset;
+    for (int i = 0; i < 40; ++i) {   // more than one leaf of the tree
+        GaborVolumePrimitive p;
+        const float t = static_cast<float>(i) * 2.399F, r = 0.11F * std::sqrt(static_cast<float>(i));
+        p.center = {r * std::cos(t), 0.35F * std::sin(static_cast<float>(i) * 1.7F), r * std::sin(t)};
+        p.scale = {0.14F, 0.10F, 0.18F};
+        p.rotation = {0.0F, std::sin(0.5F * t), 0.0F, std::cos(0.5F * t)};
+        p.opacity = 0.9F; p.extent = 2.5F;
+        p.frequency = waves && i % 2 == 0 ? 6.0F : 0.0F;
+        asset.primitives.push_back(p);
+    }
+    asset.material.albedoTint = {0.9F, 0.7F, 0.5F};
+    asset.material.anisotropy = 0.4F;
+    asset.recompute_bounds_and_hash();
+    std::string error;
+    require(asset.validate(&error), "test cloud: " + error);
+    return asset;
+}
+
+int run() {
+    if (!vulkan_player_renderer_available()) return dve::testing::skip("Vulkan player renderer: built without SPIR-V shaders");
+    // A floor, a wall, and a roof with a hole in it for the light to fall through
+    VoxelObject floor{1}, tower{2}, roof{3};
+    for (int x = -30; x < 30; ++x) for (int z = -30; z < 30; ++z) for (int y = -2; y < 0; ++y) (void)floor.set_voxel({x, y, z}, 1);
+    for (int x = 0; x < 6; ++x) for (int z = 0; z < 6; ++z) for (int y = 0; y < 18; ++y) (void)tower.set_voxel({x, y, z}, 1);
+    for (int x = -12; x < 12; ++x) for (int z = -12; z < 12; ++z) if (x < -4 || x >= 4 || z < -4 || z >= 4) for (int y = 0; y < 2; ++y) (void)roof.set_voxel({x, y, z}, 1);
+    std::vector<VoxelMaterialDefinition> black(2);
+    for (VoxelMaterialDefinition& m : black) { m.baseColor = {0, 0, 0, 1}; m.specular = 0.0F; }
+    std::vector<GameRenderObject> objects(3);
+    const std::array<VoxelObject*, 3> solids{&floor, &tower, &roof};
+    for (std::size_t i = 0; i < 3U; ++i) {
+        objects[i].id = i + 1U; objects[i].kind = GameGeometryKind::Voxel; objects[i].voxels = solids[i];
+        objects[i].voxelSizeMeters = 0.1F; objects[i].materials = black;
+    }
+    objects[1].transform.position = {1.2F, 0.0F, -1.6F};
+    objects[2].transform.position = {-0.6F, 2.2F, 0.0F};
+
+    PlayerRenderView base;
+    base.objects = objects;
+    base.camera.position = {3.2F, 1.5F, 4.4F};
+    base.camera.target = {0.0F, 0.9F, 0.0F};
+    base.camera.verticalFieldOfViewRadians = 0.95F;
+    base.camera.nearPlane = 0.05F; base.camera.farPlane = 60.0F;
+    base.environment.sunDirection = {0.35F, 0.85F, 0.25F};
+    base.environment.sunIntensity = 1.5F;
+    base.environment.skyColor = base.environment.groundColor = {0, 0, 0};
+    base.environment.ambientOcclusionSamples = 0U;
+    base.environment.globalIlluminationMode = GlobalIlluminationMode::AmbientHemisphere;
+    base.environment.fogDensityPerMeter = 0.0F;
+
+    std::string error;
+    VulkanPlayerRendererOptions options;
+    options.shadowDistanceMeters = 20.0F;
+    const std::unique_ptr<IPlayerRenderer> gpu = make_vulkan_player_renderer(options, &error);
+    if (!gpu) {
+        if (std::getenv("DVE_REQUIRE_VULKAN") != nullptr) throw std::runtime_error("Vulkan required: " + error);
+        return dve::testing::skip("Vulkan player renderer: " + error);
+    }
+    require(gpu->resize(kWidth, kHeight, &error), error);
+
+    const GaborVolumeAsset plain = cloud(false), waves = cloud(true);
+    std::vector<render::CpuFogVolume> clouds(3);
+    clouds[0].asset = &waves; clouds[0].transform.position = {0.0F, 0.9F, 0.6F}; clouds[0].scale = {1.4F, 1.0F, 1.4F};
+    clouds[0].transform.rotation = {0.0F, std::sin(0.35F), 0.0F, std::cos(0.35F)};
+    clouds[1].asset = &plain; clouds[1].transform.position = {0.7F, 1.2F, 0.2F}; clouds[1].scale = {1.0F, 1.6F, 1.0F};
+    clouds[2].asset = &plain; clouds[2].transform.position = {-1.6F, 0.6F, -1.0F};
+    const std::vector<render::CpuFogLight> lamps{{{-1.2F, 1.4F, 0.6F}, {1.0F, 0.5F, 0.2F}, 3.0F, 5.0F}};
+
+    struct Case { const char* name; std::function<void(PlayerRenderView&)> set; double mean, worst; };
+    const std::vector<Case> cases{
+        {"none", [](PlayerRenderView&) {}, 0.05, 1},
+        {"distance", [](PlayerRenderView& v) { v.environment.fogDensityPerMeter = 0.12F; v.environment.fogStartMeters = 2.0F; v.environment.fogColor = {0.5F, 0.6F, 0.7F}; }, 0.15, 2},
+        {"height", [](PlayerRenderView& v) { v.environment.fogDensityPerMeter = 0.5F; v.environment.fogColor = {0.5F, 0.6F, 0.7F}; v.environment.fogHeightFalloffPerMeter = 2.5F; v.environment.fogBaseHeightMeters = 0.2F; }, 0.15, 2},
+        {"air", [](PlayerRenderView& v) { v.environment.volumetricFogDensityPerMeter = 0.10F; v.environment.volumetricFogHeightFalloffPerMeter = 0.4F; v.environment.volumetricFogBaseHeightMeters = 0.5F;
+             v.environment.volumetricFogMaxDistanceMeters = 25.0F; v.environment.shadowMode = ShadowMode::Off; }, 0.15, 2},
+        {"shafts", [](PlayerRenderView& v) { v.environment.volumetricFogDensityPerMeter = 0.12F; v.environment.volumetricFogHeightFalloffPerMeter = 0.0F;
+             v.environment.volumetricFogMaxDistanceMeters = 12.0F; v.environment.volumetricFogSamples = 64U; }, 0.4, 4},
+        {"shafts-sky", [](PlayerRenderView& v) { v.environment.volumetricFogDensityPerMeter = 0.12F; v.environment.volumetricFogHeightFalloffPerMeter = 0.0F;
+             v.environment.volumetricFogMaxDistanceMeters = 12.0F; v.environment.volumetricFogSamples = 64U; v.environment.skyColor = {0.10F, 0.16F, 0.25F}; }, 0.5, 4},
+        {"clouds", [&](PlayerRenderView& v) { v.fogVolumes = clouds; v.fogSettings.stepMeters = 0.02F; v.fogSettings.maximumSteps = 512U; }, 0.2, 2},
+        {"clouds-distance", [&](PlayerRenderView& v) { v.fogVolumes = clouds; v.fogSettings.stepMeters = 0.02F; v.fogSettings.maximumSteps = 512U;
+             v.environment.fogDensityPerMeter = 0.15F; v.environment.fogStartMeters = 1.0F; v.environment.fogColor = {0.3F, 0.4F, 0.6F}; }, 0.2, 2},
+        {"clouds-lit", [&](PlayerRenderView& v) { v.fogVolumes = clouds; v.fogSettings.stepMeters = 0.03F; v.fogSettings.maximumSteps = 256U; v.fogSettings.scattering = true;
+             v.fogSettings.volumeShadows = true; v.fogSettings.lights = lamps; v.environment.sunIntensity = 4.0F; }, 0.6, 8},
+    };
+    bool good = true;
+    for (const Case& c : cases) {
+        PlayerRenderView view = base;
+        c.set(view);
+        CpuPlayerRendererOptions cpuOptions;
+        cpuOptions.quality = CpuRenderQuality::Reference;
+        const std::unique_ptr<IPlayerRenderer> cpu = make_cpu_player_renderer(nullptr, cpuOptions);   // fresh: its fog noise starts with the frame count
+        require(cpu->resize(kWidth, kHeight, &error) && cpu->render(view, &error) && cpu->present(&error), std::string(c.name) + ": CPU frame failed: " + error);
+        require(gpu->render(view, &error) && gpu->present(&error), std::string(c.name) + ": GPU frame failed: " + error);
+        const Rgba8Image reference = *cpu->readback(), frame = *gpu->readback();
+        save(std::string("cpu_") + c.name, reference); save(std::string("gpu_") + c.name, frame);
+        const Gap g = gap(reference, frame);
+        const bool lit = std::string(c.name) == "none" ? g.cpu < 1.0 : g.cpu > 4.0;
+        std::cout << c.name << ": brightness cpu " << g.cpu << " gpu " << g.gpu << ", differs by " << g.mean << " on average, " << g.worst << " at the 99th percentile\n";
+        if (!lit) { std::cout << "FAIL: " << c.name << ": the scene is not lit as the test needs it\n"; good = false; }
+        if (g.mean > c.mean || g.worst > c.worst) { std::cout << "FAIL: " << c.name << ": allowed " << c.mean << " and " << c.worst << "\n"; good = false; }
+    }
+    // Refused like on the CPU
+    std::vector<render::CpuFogVolume> many(33, clouds[1]);
+    PlayerRenderView crowded = base;
+    crowded.fogVolumes = many;
+    require(!gpu->render(crowded, &error), "33 fog volumes were accepted");
+    require(gpu->render(base, &error), "no frame after a refused one: " + error);
+    // Survives a new size
+    PlayerRenderView view = base;
+    cases[4].set(view);
+    require(gpu->resize(96U, 64U, &error) && gpu->render(view, &error) && gpu->present(&error), "fog after resize: " + error);
+    require(good, "fog differs from the CPU renderer");
+    std::cout << "Player fog tests passed\n";
+    return dve::testing::exit_code(false);
+}
+} // namespace
+
+int main() {
+    try {
+        return run();
+    } catch (const std::exception& exception) {
+        std::cerr << "dve_player_fog_tests: " << exception.what() << '\n';
+        return 1;
+    }
+}

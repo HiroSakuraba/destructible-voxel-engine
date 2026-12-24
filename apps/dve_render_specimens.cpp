@@ -1,6 +1,7 @@
 // Draws mineral specimens on the GPU through DVE's own Vulkan layer.
 //   dve_render_specimens <crystal_specimen.spv> <out folder> <height> <samples> [name ...]
 //                        [--set dial=value ...] [--tag text] [--game] [--seed n] [--uv] [--voxels size] [--aspect w/h] [--exr]
+//                        [--noise simple|intel|off] [--oidn folder]
 //   dve_render_specimens <crystal_specimen.spv> <out folder> <height> <samples> --graph file.graph node ...
 //                        [--cell metres] [--refine 0..3] [--view x y z] [--zoom height] [--voxels metres] [--game]
 // Without --game: film preset, <samples> light paths per pixel. With --game: real-time preset,
@@ -8,6 +9,7 @@
 #include "dve/geology/mineral_controls.hpp"
 #include "dve/geology/mineral_specimens.hpp"
 #include "dve/geology/solid_graph.hpp"
+#include "dve/render/image_denoiser.hpp"
 #include "dve/rhi/vulkan_device.hpp"
 
 #include <bit>
@@ -122,6 +124,26 @@ std::vector<std::array<float, 4>> clean(const std::vector<std::array<float, 4>>&
     return out;
 }
 
+// The same with Intel's trained network, guided by the first surface's colour and direction
+std::vector<std::array<float, 4>> clean_with(dve::render::ImageDenoiser& denoiser, const std::vector<std::array<float, 4>>& in, std::uint32_t w, std::uint32_t h, float exposure) {
+    const std::size_t n = static_cast<std::size_t>(w) * h;
+    std::array<std::vector<dve::Float3>, 3> part; // colour, normal, albedo
+    for (std::size_t k = 0; k < 3U; ++k) {
+        part[k].resize(n);
+        for (std::size_t i = 0; i < n; ++i) {
+            const float each = 1.0f / std::max(in[i][3], 1.0f);
+            const auto& v = in[k * n + i];
+            part[k][i] = {v[0] * each, v[1] * each, v[2] * each};
+        }
+    }
+    std::vector<dve::Float3> clear(n);
+    std::string why;
+    if (!denoiser.denoise({w, h, part[0], part[2], part[1]}, clear, exposure, &why)) throw std::runtime_error(why);
+    std::vector<std::array<float, 4>> out(n);
+    for (std::size_t i = 0; i < n; ++i) out[i] = {clear[i].x, clear[i].y, clear[i].z, 1.0f};
+    return out;
+}
+
 // Plain 32-bit float OpenEXR, linear light, for grading in film tools
 void write_exr(const std::filesystem::path& path, const std::vector<std::array<float, 4>>& px, std::uint32_t w, std::uint32_t h, float exposure) {
     std::string head("\x76\x2f\x31\x01\x02\0\0\0", 8);
@@ -161,7 +183,7 @@ void write_ppm(const std::filesystem::path& path, const std::vector<std::array<f
     file.write(reinterpret_cast<const char*>(rgb.data()), static_cast<std::streamsize>(rgb.size()));
 }
 
-struct Shot { std::uint32_t width{0U}, height{0U}, samples{1U}; float voxel{0.0f}; bool exr{false}; };
+struct Shot { std::uint32_t width{0U}, height{0U}, samples{1U}; float voxel{0.0f}; bool exr{false}; dve::render::ImageDenoiser* denoiser{nullptr}; bool raw{false}; };
 
 double draw(Pipeline& g, const SpecimenScene& s, const RenderPreset& preset, const Shot& shot, const std::filesystem::path& out) {
     const std::uint32_t width = shot.width, height = shot.height, samples = shot.samples;
@@ -186,7 +208,7 @@ double draw(Pipeline& g, const SpecimenScene& s, const RenderPreset& preset, con
     const auto frame = upload(&f, sizeof f, MemoryDomain::Upload);
     bind({frame, sizeof f});
     bind(scene(cells));
-    const std::size_t image_bytes = static_cast<std::size_t>(width) * height * 32U;
+    const std::size_t image_bytes = static_cast<std::size_t>(width) * height * 48U;
     const auto image = upload(nullptr, image_bytes, MemoryDomain::DeviceLocal);
     bind({image, image_bytes});
     BindGroupDesc gd{};
@@ -219,12 +241,16 @@ double draw(Pipeline& g, const SpecimenScene& s, const RenderPreset& preset, con
     }
     const double seconds = std::chrono::duration<double>(Clock::now() - start).count();
 
-    std::vector<std::array<float, 4>> px(static_cast<std::size_t>(width) * height * 2U);
+    std::vector<std::array<float, 4>> px(static_cast<std::size_t>(width) * height * 3U);
     const auto back = upload(nullptr, image_bytes, MemoryDomain::Readback);
     const auto c = d.begin_commands(QueueKind::Compute, "Read picture", &g.error);
     g.need(d.transition_buffer(c, image, ResourceState::ShaderRead, ResourceState::CopySource, &g.error) && d.transition_buffer(c, back, ResourceState::ShaderRead, ResourceState::CopyDestination, &g.error) && d.copy_buffer(c, image, 0, back, 0, image_bytes, &g.error), "Read");
     g.need(d.wait(d.submit(c, &g.error), &g.error) && d.read_buffer(back, 0, std::as_writable_bytes(std::span(px)), &g.error), "Read");
-    px = clean(px, static_cast<int>(width), static_cast<int>(height));
+    if (shot.raw) {
+        px.resize(static_cast<std::size_t>(width) * height);
+        for (auto& p : px) p = {p[0] / std::max(p[3], 1.0f), p[1] / std::max(p[3], 1.0f), p[2] / std::max(p[3], 1.0f), 1.0f};
+    } else if (shot.denoiser != nullptr) px = clean_with(*shot.denoiser, px, width, height, s.exposure);
+    else px = clean(px, static_cast<int>(width), static_cast<int>(height));
     write_ppm(out, px, width, height, s.exposure);
     if (shot.exr) write_exr(std::filesystem::path(out).replace_extension(".exr"), px, width, height, s.exposure);
     d.wait_idle();
@@ -533,7 +559,7 @@ void serve(Pipeline& g, const std::filesystem::path& shaders) {
 int main(int argc, char** argv) try {
     const bool serving = argc == 3 && std::string(argv[2]) == "--serve";
     if (argc < 5 && !serving) {
-        std::cerr << "dve_render_specimens <shader.spv> <out folder> <height> <samples> [name ...] [--set dial=value ...] [--tag text] [--game] [--seed n] [--uv] [--voxels size] [--aspect w/h] [--exr]\n";
+        std::cerr << "dve_render_specimens <shader.spv> <out folder> <height> <samples> [name ...] [--set dial=value ...] [--tag text] [--game] [--seed n] [--uv] [--voxels size] [--aspect w/h] [--exr] [--noise simple|intel|off] [--oidn folder]\n";
         std::cerr << "dve_render_specimens <shader.spv> --serve   (used by the graph editor)\n";
         std::cerr << "dials, --set name=value:\n";
         for (const auto& k : control_list()) std::cerr << "  " << k.name << "  " << k.low << ".." << k.high << "  " << k.help << '\n';
@@ -544,7 +570,8 @@ int main(int argc, char** argv) try {
     std::string tag;
     bool uv = false;
     float voxel = 0.0f, aspect = 1.0f;
-    bool exr = false, use_game = false;
+    bool exr = false, use_game = false, raw = false, intel = false;
+    std::filesystem::path oidn;
     std::vector<std::string> names;
     std::string graph_file;
     float cell = 0.0f, zoom = 0.0f;
@@ -557,6 +584,12 @@ int main(int argc, char** argv) try {
         else if (a == "--voxels" && i + 1 < argc) voxel = std::stof(argv[++i]);
         else if (a == "--aspect" && i + 1 < argc) aspect = std::stof(argv[++i]);
         else if (a == "--exr") exr = true;
+        else if (a == "--oidn" && i + 1 < argc) { oidn = argv[++i]; intel = true; }
+        else if (a == "--noise" && i + 1 < argc) {
+            const std::string how = argv[++i];
+            if (how != "simple" && how != "intel" && how != "off") { std::cerr << "--noise takes simple, intel or off\n"; return 2; }
+            raw = how == "off"; intel = how == "intel";
+        }
         else if (a == "--game") use_game = true;
         else if (a == "--set" && i + 1 < argc) {
             const std::string kv = argv[++i];
@@ -573,6 +606,15 @@ int main(int argc, char** argv) try {
     }
     Shot shot{0U, serving ? 16U : static_cast<std::uint32_t>(std::stoul(argv[3])), serving ? 1U : static_cast<std::uint32_t>(std::stoul(argv[4])), voxel, exr};
     shot.width = static_cast<std::uint32_t>(static_cast<float>(shot.height) * aspect + 0.5f);
+    std::unique_ptr<dve::render::ImageDenoiser> denoiser;
+    if (intel && !use_game) {
+        std::string why;
+        denoiser = dve::render::ImageDenoiser::create(oidn, &why);
+        if (!denoiser) { std::cerr << why << '\n'; return 1; }
+        std::cout << "noise filter: Intel Open Image Denoise " << denoiser->version() << '\n';
+    }
+    shot.denoiser = denoiser.get();
+    shot.raw = raw;
     Pipeline g{};
     BindGroupLayoutDesc ld{};
     for (std::uint32_t i = 0; i < 9; ++i) ld.bindings.push_back({i, i == 8 ? BindingType::StorageBufferReadWrite : BindingType::StorageBufferReadOnly, ShaderStage::Compute});

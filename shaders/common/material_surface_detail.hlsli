@@ -1,5 +1,6 @@
 #ifndef DVE_MATERIAL_SURFACE_DETAIL_HLSLI
 #define DVE_MATERIAL_SURFACE_DETAIL_HLSLI
+#include "compiler.hlsli"
 // Original GPU implementation of DVE's CPU metric recipe (no third-party texture/code).
 struct SurfaceDetailRecord {
     uint pattern; uint space; uint seed; float periodMeters;
@@ -8,7 +9,7 @@ struct SurfaceDetailRecord {
     float uvTileMeters; uint reserved0; uint reserved1; uint reserved2;
 };
 float3 SurfaceRotate(float4 q,float3 v) { return v+2*cross(q.xyz,cross(q.xyz,v)+q.w*v); }
-float4 SurfaceNoise(float3 p,uint seed) {
+DVE_NOINLINE float4 SurfaceNoise(float3 p,uint seed) {
     int3 cell=int3(floor(p));float3 f=p-float3(cell);
     float3 u=f*f*f*(f*(f*6-15)+10),du=30*f*f*(f-1)*(f-1);
     float4 result=0;
@@ -66,10 +67,10 @@ float SurfaceCellular(SurfaceDetailRecord d,float3 q){
     float top=.55F+.4F*SurfaceUnit(SurfaceMix(nearest+3U))-.6F*f1*f1;
     return -1+(top+1)*stone;
 }
-float SurfaceSolidValue(SurfaceDetailRecord d,float3 q){
+DVE_NOINLINE float SurfaceSolidValue(SurfaceDetailRecord d,float3 q){
     return d.pattern==6?SurfaceMarble(d,q):d.pattern==7?SurfaceStrata(d,q):SurfaceCellular(d,q);
 }
-float4 SurfaceSolidSample(SurfaceDetailRecord d,float3 q,float width){
+DVE_NOINLINE float4 SurfaceSolidSample(SurfaceDetailRecord d,float3 q,float width){
     float mean=0,band=1;
     if(d.pattern==6){mean=SurfaceMarbleMean(d);band=1+.5F*SurfaceMarbleExponent(d);}
     else if(d.pattern==7){mean=0;band=4;}
@@ -82,11 +83,12 @@ float4 SurfaceSolidSample(SurfaceDetailRecord d,float3 q,float width){
                     SurfaceSolidValue(d,q+float3(0,0,e))-SurfaceSolidValue(d,q-float3(0,0,e)))/(2*e);
     return float4(attenuation*(v-mean),g*attenuation);
 }
-void SurfaceWave(inout float4 result,float argument,float3 derivative,float bound,float weight,float width){
+DVE_NOINLINE void SurfaceWave(inout float4 result,float argument,float3 derivative,float bound,float weight,float width){
     float w=6.2831853F*width*bound,a=weight*exp(-.5F*w*w);
     result+=a*float4(sin(argument),derivative*cos(argument));
 }
-float4 SampleSurfacePattern(SurfaceDetailRecord d,float3 p,float footprint){
+// Shared, not copied into each caller: a copy per use made the shader compiler run for minutes.
+DVE_NOINLINE float4 SampleSurfacePattern(SurfaceDetailRecord d,float3 p,float footprint){
     if(d.pattern==0||d.pattern>8||d.periodMeters<.00001F||d.grainStretch<1||!all(isfinite(p))||!isfinite(footprint))return 0;
     float4 rotation=float4(d.rotationX,d.rotationY,d.rotationZ,d.rotationW);
     float3 q=SurfaceRotate(float4(-rotation.xyz,rotation.w),p)/d.periodMeters;
@@ -116,6 +118,9 @@ float4 SampleSurfacePattern(SurfaceDetailRecord d,float3 p,float footprint){
     }
     return float4(result.x,SurfaceRotate(rotation,result.yzw/d.periodMeters));
 }
+#ifdef DVE_LIVE_SURFACE_EXTRAS
+static float gSurfaceFootprint=-1.0F; // metres; below zero: from the position's own derivatives
+#endif
 // The caller supplies metres and a rigid object's rotation. UV footprints come from the
 // selected UV channel, while object/world footprints never depend on unused UVs.
 void ApplySurfaceDetail(SurfaceDetailRecord d,float3 objectMeters,float3 worldMeters,
@@ -126,6 +131,9 @@ void ApplySurfaceDetail(SurfaceDetailRecord d,float3 objectMeters,float3 worldMe
     float3 p=d.space==1?worldMeters:objectMeters;
     if(uv)p=float3((d.space==3?uv1:uv0)*d.uvTileMeters,0);
     float footprint=max(length(ddx(p)),length(ddy(p)));
+#ifdef DVE_LIVE_SURFACE_EXTRAS
+    if(gSurfaceFootprint>=0.0F&&!uv)footprint=gSurfaceFootprint;
+#endif
     float4 sample=SampleSurfacePattern(d,p,footprint);
     color=saturate(color*(1+d.colorVariation*sample.x));
     roughness=saturate(roughness+d.roughnessVariation*sample.x);

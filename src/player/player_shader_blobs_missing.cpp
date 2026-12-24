@@ -12,8 +12,12 @@ std::span<const std::byte> live_csm_caster_ps() noexcept { return {}; }
 std::span<const std::byte> player_present_vs() noexcept { return {}; }
 std::span<const std::byte> player_present_ps() noexcept { return {}; }
 std::span<const std::byte> player_rtp_volume_ps() noexcept { return {}; }
+std::span<const std::byte> player_fog_ps() noexcept { return {}; }
+std::span<const std::byte> player_finish_ps() noexcept { return {}; }
+std::span<const std::byte> player_effects_ps() noexcept { return {}; }
 std::span<const std::byte> player_crystal_vs() noexcept { return {}; }
 std::span<const std::byte> player_crystal_ps() noexcept { return {}; }
+std::span<const std::byte> player_crystal_guide_ps() noexcept { return {}; }
 std::span<const std::byte> player_crystal_depth_ps() noexcept { return {}; }
 std::span<const std::byte> player_crystal_copy_ps() noexcept { return {}; }
 std::span<const std::byte> player_foliage_vs() noexcept { return {}; }

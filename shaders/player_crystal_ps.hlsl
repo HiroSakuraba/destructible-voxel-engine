@@ -134,9 +134,50 @@ float3 PushInside(uint i, float3 x) {
     return x;
 }
 
+// ---- still water --------------------------------------------------------------------------
+float RippleHeight(float2 w) { return .60F * Noise(float3(w * 1.7F, 3.0F), 71u) + .28F * Noise(float3(w * 5.3F, 9.0F), 72u) + .12F * Noise(float3(w * 14.0F, 5.0F), 73u); }
+// The picture where a ray leaves it, for mirror images of what is above the frame
+float3 PictureEdge(float3 a, float3 d, float len) {
+    float lo = 0, hi = len; int2 p; float far;
+    [loop] for (int i = 0; i < 12; ++i) { const float mid = .5F * (lo + hi); if (OnPicture(ToWorld(a + d * mid), p, far)) lo = mid; else hi = mid; }
+    if (!OnPicture(ToWorld(a + d * lo), p, far)) return 0;
+    float3 sum = 0; [unroll] for (int k = -3; k <= 3; ++k) { const float4 b = gBehind.Load(int3(clamp(p + int2(k * 9, 2), int2(0, 0), int2(gPicture.xy) - 1), 0)); sum += min(b.rgb, 2.0F); }
+    return sum / 7.0F;
+}
+float4 ShadeWater(CrystalPoint p, Material m) {
+    const float3 x = p.x, eye = ToSpecimen(gCameraWorldPosition.xyz), d = normalize(x - eye); const float metres = gCrystal.y;
+    gEyeFar = distance(ToWorld(x), gCameraWorldPosition.xyz); gToSun = ToSpecimenDirection(gSunDirectionIntensity.xyz);
+    const float3 sunHere = gSunColorShadowStrength.rgb * gSunDirectionIntensity.w; gSunLight = sunHere * SunVisibility(ToWorld(x) + gSunDirectionIntensity.xyz * (gShadowAtlasTexelBias.w + .01F), p.clip.xy);
+    float3 up = normalize(p.n); if (gCrystal.x > 0 && up.y < .5F) up = float3(0, 1, 0); if (dot(up, d) > 0) up = -up;
+    // Ripples fade where they are finer than a pixel
+    const float2 w = ToWorld(x).xz; const float e = .012F, calm = m.extra.y * .05F / (1 + 6 * gEyeFar * gCrystal.z / .02F), h = RippleHeight(w);
+    float3 n = normalize(up - calm * float3(RippleHeight(w + float2(e, 0)) - h, 0, RippleHeight(w + float2(0, e)) - h) / (e * 6.0F)); if (dot(n, d) > -.01F) n = up;
+    const float F = ClearDielectricFresnel(saturate(-dot(d, n)), 1, 1.333F); const float3 r = reflect(d, n); float t; float3 mirror;
+    if (!PictureHit(x + up * (.004F / metres), r, 14.0F / metres, 72, t, mirror)) { mirror = Sky(r, .02F); const float3 edge = PictureEdge(x + up * (.004F / metres), r, 14.0F / metres); if (r.y > 0 && any(edge > 0)) mirror = lerp(mirror, edge, .8F * saturate(1 - max(mirror.x, max(mirror.y, mirror.z)) * 2.0F)); }
+    mirror += SunSpot(r, .03F);
+    // Down to the ground, bent, and back up; the sun has come through the water as well
+    float3 v; if (!ClearRefract(d, n, 1 / 1.333F, v)) v = d; float3 bed; float run;
+    if (!PictureHit(x, v, 4.0F / metres, 40, run, bed)) { const float4 b = gBehind.Load(int3(p.clip.xy, 0)); bed = b.rgb; run = b.a > 0 ? max(b.a - gEyeFar, 0) / metres : 2.0F / metres; }
+    const float3 y = x + v * run; const float deep = max(x.y - y.y, 0);
+    const float3 gone = m.zoneA.xyz; const float murk = m.cloud.x; bed *= exp(-(gone + murk) * (run + deep) * metres);
+    const float web = pow(saturate(1 - 2.2F * abs(Noise(float3(ToWorld(y).xz * 9.0F + 1.5F * h, 2.0F), 74u))), 3.0F); bed *= 1 + m.extra.y * saturate(deep * metres * 8) * (1.6F * web - .35F); // light gathers in lines under ripples
+    const float3 body = (SkyDiffuse(up) + gSunLight * (.12F / kPi)) * exp(-gone * .8F) * (1 - exp(-(murk + .25F) * run * metres)) * 1.3F;
+    return float4(max(F * mirror + (1 - F) * (bed + body), 0), 1);
+}
+
+#ifdef DVE_DENOISER_GUIDE
+// player_crystal_guide_ps.hlsl: the first surface's colour and roughness, or its direction (gEnvironmentParameters.y -1 or -2)
+float4 Guide(float3 albedo, float rough, float3 n) { return gEnvironmentParameters.y > -1.5F ? float4(saturate(albedo), rough) : float4(ToWorldDirection(n), 0); }
+#endif
+
 float4 main(CrystalPoint p) : SV_Target0 {
     gMore = int(gPicture.z);
     const uint first = p.crystal; Prim c = prims[first]; uint material = c.material; Material m = materials[material];
+#ifdef DVE_DENOISER_GUIDE
+    if (m.extra.x < 0) return Guide(1, .02F, normalize(p.n));
+#else
+    if (m.extra.x < 0) return ShadeWater(p, m);
+#endif
     const float3 x = p.x, eye = ToSpecimen(gCameraWorldPosition.xyz), d = normalize(x - eye); float3 g = normalize(p.n);
     if (dot(g, d) > -.01F) g = normalize(g - d * (dot(g, d) + .01F)); // the rounded wall of a hollow seen at its rim: skipping it would leave a hole
 
@@ -147,6 +188,9 @@ float4 main(CrystalPoint p) : SV_Target0 {
     float3 n = ReliefNormal(m, first, onFace, sm); if (dot(n, d) >= -.02F) n = sm;
     const float rough = m.surface.x; float ior = m.zoneA.w, stain = StainAmount(m, x);
     if (Dusty(m, lp)) { stain = max(stain, .75F * saturate(.0044F / max(gPixel, 1e-6F))); m.stain.xyz = DustColor(m); } // specks fade when smaller than a pixel
+#ifdef DVE_DENOISER_GUIDE
+    return Guide(lerp(1.0F, m.stain.xyz, saturate(stain)), rough, n);
+#else
     const float nv = saturate(-dot(d, n)), F = ClearDielectricFresnel(nv, 1, ior); const float3 r = reflect(d, n);
     float3 L = F * Sky(r, rough), T = 1 - F;
     if (stain > .02F) { L += m.stain.xyz * Lit(n) * (T * stain); T *= 1 - stain; }
@@ -216,4 +260,5 @@ float4 main(CrystalPoint p) : SV_Target0 {
     }
     L += T * glow * .8F;
     return float4(max(L, 0) + materials[prims[first].material].emit.xyz * (.55F + .45F * nv), 1);
+#endif
 }

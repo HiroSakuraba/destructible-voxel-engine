@@ -46,7 +46,7 @@ struct alignas(16) GpuLiveObjectConstants {
     float alphaCutoff{0.5F};
     float baseAlpha{1.0F};
     float normalScale{1.0F};
-    float reserved{};
+    float surfaceRecord{};       // LivePolygonDraw::firstSurfaceRecord + submesh; 0 = none
 };
 static_assert(sizeof(GpuLiveObjectConstants) == 96U);
 
@@ -131,6 +131,8 @@ struct LiveEnvironmentRendererResources {
     // of the image-based diffuse term). The 1x1 transparent fallback leaves the IBL untouched.
     rhi::TextureHandle giFallback;
     rhi::TextureViewHandle giFallbackView;
+    // Frame-set bindings 6 and 7 until a frame supplies its own: zeros, which every surface reads as "nothing extra".
+    rhi::BufferHandle surfaceFallback;
     rhi::GraphicsPipelineHandle depthPrepassPipeline;
     rhi::GraphicsPipelineHandle skyboxPipeline;
     rhi::GraphicsPipelineHandle materialPipeline;
@@ -171,6 +173,9 @@ struct LivePolygonDraw {
     bool staticShadowCaster{false};
     // Left out of the depth prepass and the picture: something else draws it (clear crystals in dve_player).
     bool shadowOnly{false};
+    // Which record in LiveEnvironmentFrameDesc::surfaceData belongs to submesh 0 (the next submesh has the next one).
+    // 0 = none: the surface has nothing beyond the shared material tables.
+    std::uint32_t firstSurfaceRecord{};
     // Runtime opt-in by submesh index. One atlas belongs to one pose/instance.
     DashrLiveSurfaceInstance* dashr{};
     std::span<const std::uint32_t> dashrSubmeshIndices{};
@@ -233,6 +238,15 @@ struct LiveEnvironmentFrameDesc {
     std::span<const ProbeFloat4> localProbeWords{};
     std::uint64_t localProbeRevision{};
     std::array<rhi::TextureViewHandle,2> localReflectionCubes{};
+    // Records of what the shared material tables lack (sheen, thin films, relief, decals, damage marks), as
+    // shaders/common/surface_tables.hlsli reads them: a per-frame table and the pictures and voxel grids it points
+    // into. Both or neither.
+    rhi::BufferHandle surfaceData{};
+    rhi::BufferHandle surfaceBulk{};
+    std::size_t surfaceDataBytes{};
+    std::size_t surfaceBulkBytes{};
+    // True when another pass replaces what lies behind glass afterwards: clear materials are then drawn like others.
+    bool glassReplacedLater{false};
     bool measureGpuTimestamps{false};
     // Optional; null draws exactly what was drawn without it.
     LiveExtraGeometry* extraGeometry{};

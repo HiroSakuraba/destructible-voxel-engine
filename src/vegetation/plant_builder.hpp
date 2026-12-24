@@ -103,6 +103,10 @@ inline float soft(float a, float b, float v) noexcept { const float t = std::cla
 inline Float3 mix(Float3 a, Float3 b, float t) noexcept { return a * (1.0F - t) + b * t; }
 inline Float3 hex(std::uint32_t c) noexcept { return {srgb_to_linear(static_cast<float>(c >> 16U & 255U) / 255.0F), srgb_to_linear(static_cast<float>(c >> 8U & 255U) / 255.0F), srgb_to_linear(static_cast<float>(c & 255U) / 255.0F)}; }
 
+inline bool take_color(std::map<std::string, std::string>& settings, const char* key, Float3& color, std::string* error) {
+    const auto it = settings.find(key); if (it == settings.end()) return true; const std::string& s = it->second; const std::size_t from = s.starts_with("#") ? 1U : 0U; char* end = nullptr; const auto v = std::strtoul(s.c_str() + from, &end, 16);
+    if (*end != '\0' || s.size() != from + 6U) { set_error(error, std::string(key) + " must look like #8a7c60"); return false; } color = hex(static_cast<std::uint32_t>(v)); settings.erase(it); return true;
+}
 inline int floor_int(float v) noexcept { const int i = static_cast<int>(v); return i - (static_cast<float>(i) > v ? 1 : 0); }
 // In space; for shapes without a seam.
 inline float noise3(Float3 p, std::uint32_t salt) noexcept {
@@ -135,7 +139,7 @@ inline Cells tile_cells(float x, float y, int nx, int ny, std::uint32_t salt, fl
 }
 
 // ---- Maps ----------------------------------------------------------------------------------------------------------
-struct SurfaceTexel { Float3 color{}; float height{}, roughness{0.7F}, occlusion{1.0F}, alpha{1.0F}; }; // height as a share of the map's side
+struct SurfaceTexel { Float3 color{}; float height{}, roughness{0.7F}, occlusion{1.0F}, alpha{1.0F}, metal{1.0F}; }; // height as a share of the map's side
 void add_mips(PlantMap& map, bool srgb);
 // Colour, relief and roughness from one function of (u, v), v downwards. The map repeats.
 [[nodiscard]] PlantMaterial paint_material(std::uint32_t size, float occlusionReach, const std::function<SurfaceTexel(float, float)>& paint, float wide = 1.0F, float tall = 1.0F); // metres, where heights are in metres

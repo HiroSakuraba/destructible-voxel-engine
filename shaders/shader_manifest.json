@@ -2331,6 +2331,18 @@
           "kind": "sampled_texture",
           "access": "read",
           "register": "t46"
+        },
+        {
+          "name": "gEffectsFrame",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t47"
+        },
+        {
+          "name": "gEffectsBulk",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t48"
         }
       ],
       "vulkan_bindings": [
@@ -3686,6 +3698,12 @@
           "register": "s6"
         },
         {
+          "name": "gFogSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s7"
+        },
+        {
           "name": "gSceneColor",
           "kind": "sampled_texture",
           "access": "read",
@@ -3720,6 +3738,12 @@
           "kind": "sampled_texture",
           "access": "read",
           "register": "t6"
+        },
+        {
+          "name": "gFog",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t7"
         }
       ]
     },
@@ -3753,6 +3777,231 @@
           "kind": "storage_buffer",
           "access": "read",
           "register": "t2"
+        }
+      ]
+    },
+    {
+      "name": "player_fog_ps",
+      "source": "player_fog_ps.hlsl",
+      "stage": "pixel",
+      "entry": "main",
+      "profile": "ps_6_0",
+      "bindings": [
+        {
+          "name": "PlayerFogConstants",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b0"
+        },
+        {
+          "name": "gDepthSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s0"
+        },
+        {
+          "name": "gStaticShadowSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s5"
+        },
+        {
+          "name": "gDynamicShadowSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s6"
+        },
+        {
+          "name": "gSceneDepth",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t0"
+        },
+        {
+          "name": "gGridCells",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t2"
+        },
+        {
+          "name": "gGridPalette",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t3"
+        },
+        {
+          "name": "gFogData",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t4"
+        },
+        {
+          "name": "gStaticShadowDepth",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t5"
+        },
+        {
+          "name": "gDynamicShadowDepth",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t6"
+        }
+      ]
+    },
+    {
+      "name": "player_finish_ps",
+      "source": "player_finish_ps.hlsl",
+      "stage": "pixel",
+      "entry": "main",
+      "profile": "ps_6_0",
+      "bindings": [
+        {
+          "name": "PlayerFinishConstants",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b0"
+        },
+        {
+          "name": "gPictureSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s1"
+        },
+        {
+          "name": "gDepthSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s2"
+        },
+        {
+          "name": "gOtherSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s3"
+        },
+        {
+          "name": "gPicture",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t1"
+        },
+        {
+          "name": "gSceneDepth",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t2"
+        },
+        {
+          "name": "gOther",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t3"
+        },
+        {
+          "name": "gRows",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t4"
+        }
+      ]
+    },
+    {
+      "name": "player_effects_ps",
+      "source": "player_effects_ps.hlsl",
+      "stage": "pixel",
+      "entry": "main",
+      "profile": "ps_6_0",
+      "bindings": [
+        {
+          "name": "PlayerEffectsConstants",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b0"
+        },
+        {
+          "name": "gDepthSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s1"
+        },
+        {
+          "name": "gColorRoughSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s2"
+        },
+        {
+          "name": "gNormalMetalSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s3"
+        },
+        {
+          "name": "gFacingSurfaceSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s4"
+        },
+        {
+          "name": "gGivenSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s5"
+        },
+        {
+          "name": "gSkyCubeSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s6"
+        },
+        {
+          "name": "gSceneDepth",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t1"
+        },
+        {
+          "name": "gColorRough",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t2"
+        },
+        {
+          "name": "gNormalMetal",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t3"
+        },
+        {
+          "name": "gFacingSurface",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t4"
+        },
+        {
+          "name": "gGiven",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t5"
+        },
+        {
+          "name": "gSkyCube",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t6"
+        },
+        {
+          "name": "gEffectsFrame",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t7"
+        },
+        {
+          "name": "gEffectsBulk",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t8"
         }
       ]
     },
@@ -3806,6 +4055,87 @@
     {
       "name": "player_crystal_ps",
       "source": "player_crystal_ps.hlsl",
+      "stage": "pixel",
+      "entry": "main",
+      "profile": "ps_6_0",
+      "bindings": [
+        {
+          "name": "CrystalFrameConstants",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b0"
+        },
+        {
+          "name": "CrystalDrawConstants",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b1"
+        },
+        {
+          "name": "gBehindSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s2"
+        },
+        {
+          "name": "gDiffuseSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s3"
+        },
+        {
+          "name": "gSpecularSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s4"
+        },
+        {
+          "name": "gStaticShadowSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s5"
+        },
+        {
+          "name": "gDynamicShadowSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s6"
+        },
+        {
+          "name": "gBehind",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t2"
+        },
+        {
+          "name": "gDiffuseIrradiance",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t3"
+        },
+        {
+          "name": "gSpecularPrefilter",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t4"
+        },
+        {
+          "name": "gStaticShadow",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t5"
+        },
+        {
+          "name": "gDynamicShadow",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t6"
+        }
+      ]
+    },
+    {
+      "name": "player_crystal_guide_ps",
+      "source": "player_crystal_guide_ps.hlsl",
       "stage": "pixel",
       "entry": "main",
       "profile": "ps_6_0",
@@ -5399,6 +5729,18 @@
           "kind": "sampled_texture",
           "access": "read",
           "register": "t46"
+        },
+        {
+          "name": "gEffectsFrame",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t47"
+        },
+        {
+          "name": "gEffectsBulk",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t48"
         },
         {
           "name": "gPlantVertices",

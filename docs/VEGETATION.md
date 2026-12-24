@@ -26,7 +26,7 @@ One thing per line, `key=value` options, `#` starts a comment. The first line is
 | --- | --- |
 | `field` | seed, size, spacing, quality, voxels, detail, leaf_light, wetness, rain, season |
 | `wind` | speed, gust, direction |
-| `light` | sky=physical\|scene, azimuth, height, exposure, sun |
+| `light` | sky=physical\|scene\|studio\|cave, azimuth, height, exposure, sun, haze, haze_color, fog, fog_falloff, fog_base, fog_forward, mist, mist_color |
 | `ground` | soil, hills, hill_size, bumps, tile, clearing, shade, cover, red, green, blue; `ground none` for none |
 | `layer NAME` | density, spacing, footprint, scale=a..b, slope, height, tilt, align, sink, clumps, clump_radius, clump_spacing, patches, patch_size, avoid=layer:metres |
 | `plant SPECIES` | belongs to the layer above: weight, variants, seed, height, distance, shadow, voxels, and the maker's dials |
@@ -51,6 +51,142 @@ A rock is a solid: grains, bands, veins and gas bubbles fill space, and its surf
 - `moss=`, `lichen=` and `fungus=` grow on it, with their own dials.
 
 Clear crystals (quartz points, amethyst, citrine) are made by the crystal maker, not here.
+
+## Rock faces: `cliff:NAME`
+
+flysch, turbidite, shale, slate, chevron, folded, strata, sandstone, limestone, undercut, schist, granite, columns, columns-tilted, columns-lying, columns-fan
+
+A face is built from the blocks that the rock breaks into. Beds (or columns) and two sets of joints cut it up, folds and tilt
+bend it, some blocks have fallen, and what is left hangs together with the ground. The face looks towards +z; turn it with
+`turn=`. Defaults come from the name, and every one can be changed.
+
+- Size in metres: `width`, `tall`.
+- Beds: `dip` (-90..90 degrees), `dip_face` (90: the tilt is seen from the side, 0: it leans towards the viewer), `bed`,
+  `thin_bed` (thickness), `thin_share` (how much of the rock is thin shale), `fold` (height of the waves), `fold_length`,
+  `fold_sharp` (0 round, 1 chevron), `fan` (columns or beds that spread).
+- Joints: `blocks` (size, 1 is normal), `loose` (how unlike the blocks are), `skew` (degrees between joints and wall).
+- Wear: `missing`, `ragged`, `lean`, `recess` (how far soft beds are eaten back), `edge` (rounding), `rough`, `rubble`.
+- Colour: `rust`, `tarnish`, `streaks` with `white` and `algae` in them, `fresh`, `grit`, `rock_color`, `rock_color2`,
+  `thin_color`, `rust_color`.
+- `moss=` and `lichen=` grow on it.
+
+### Veins, pockets and crystals in a face
+
+`cliff:pegmatite` is granite with an open pocket of smoky quartz and feldspar. Any other face takes the same dials:
+
+- `pocket` (metres across, 0 = none), `pocket_x`, `pocket_y`, `lining` (`feldspar`, or as in a geode `quartz` or `calcite`), `rind`.
+- `vein_width`, `vein_dip` (a coarse vein), `quartz_veins`, `quartz_vein_width`.
+- `crystals`, `crystal_size`, `feldspar`, `scattered` (clusters half buried in the outer face), `clay`, `crystal_stain`, `crystal_damage`.
+- `quartz` (`smoky`, `morion`, `clear`, `milky`, `amethyst`, `citrine`, `rose`), `smoke`, `clarity`, `feldspar_color`.
+
+### Ore veins in a face
+
+`ore=NAME` puts a vein of any ore listed under `ore:NAME` below into any `cliff:NAME`: a band of pale stone and ore that swells and pinches,
+threads that leave it, hollows lined with crystals, specks in the rock beside it and rust that runs down from it.
+
+- Vein: `ore_width`, `ore_veins` (side by side), `ore_threads`, `ore_dip`, `ore_x`, `ore_y`, `ore_rich` (ore against pale stone), `ore_hollows`,
+  `ore_relief`, `ore_scattered`, `ore_stain`, `ore_gangue_color`.
+- Every dial of `ore:NAME` with `ore_` in front, such as `ore_size`, `ore_crystals`, `ore_polish`, `ore_rust`, `ore_metal_color`.
+
+Example: `place cliff:columns x=0 z=0 ore=copper_in_basalt ore_dip=35 ore_width=0.3`.
+
+Clear crystals are drawn see-through by the Vulkan player and let the sun through to the rock behind them. In voxel scenes they
+are voxels too, finer than those of the rock.
+
+## Cave formations: `cave:NAME`
+
+| Name | What it is |
+|---|---|
+| `stalactites` | cones that swell out of the roof, single and in bundles, with thin drip tips |
+| `straws` | crowds of thin straight tubes |
+| `draperies` | folded banded sheets side by side; light comes through them |
+| `stalagmites` | tiered posts, smooth domes, rough cones and candles |
+| `column` | posts that have met what hung above them |
+| `flowstone` | smooth wet domes over domes, each with a fringe of fine drips; with `wall=1` they climb the wall under ribbed curtains |
+| `shelfstone` | flat plates on stems at an old water line, straws reaching down to them |
+| `popcorn` | crowded knobs in patches over rock and posts |
+| `salt` | white knobbly cones and strings |
+| `gypsum` | white bodies whose ends branch into bushes of flat crystals |
+| `clouds` | a roof packed with large smooth bulbs that grew under water and run into it, small ones between them |
+| `fringe` | walls of ribs side by side that end in bunches of bulbs |
+| `grapes` | a shallow pool over cracked silt, banks covered in glossy round grapes, candles, rafts |
+| `bottlebrush` | a stalactite that hung into a lake: fat fingers on all that was below the old water line |
+| `crust` | the white knobbly bed of a dried pool, with cave pearls |
+| `silt` | a low wide cave that was flooded: silt over everything, a roof full of hollows |
+| `bedrock` | bare walls of rock in layers over a dirt floor |
+| `sandstone` | a low overhang: a worn floor with long curved joints, fans of fine ones and patches of pale lichen under an ochre wall |
+| `scalloped` | ochre walls covered in small round lumps with dark creases (`scallops=2` gives cups cut by running water instead) |
+| `chamber` | a room with all of the usual ones |
+
+- Amounts: `straws`, `icicles`, `stalactites`, `draperies`, `stalagmites`, `columns`, `flowstone`, `popcorn`, `shelves`, `blades`, and `curtains` (0 to 40, ribbed flowstone down the wall; needs a room, `wall=1`). Any kind takes all of them.
+- Grown under water: `clouds`, `fringe` (rows), `ridges` (banks in a pool or on the floor), `grapes`, `grape_size`, `coat` (0 to 1) and `coat_level` (the old
+  water line, metres above the floor), `crust` (0 to 1), `pearls`, `rafts` (thin plates that float; they need a pool).
+- Floor and rock: `silt` (0 to 1, how much of the floor it covers), `silt_color`, `cracks` (how much of it is cracked), `scallops` (-3 to 3; below 0 round lumps, above it small hollows in the
+  rock), `scallop_size` (their width, 0.03 to 0.3 m), `joints` (0 to 1, long cracks worn round, with lichen between them), `pits` (large ones in the roof), `layers` (0 to 1, the rock in beds).
+- Place: `width`, `tall`, `deep`, `hill` (rise of the floor), `rough`, `size`; `wall=1` puts a piece in a room that is open towards +z.
+- Shape: `stretch` (how long things hang and stand), `thick`, `tiers`, `flutes`, `knobs`.
+- Water: `pools` (how many; the chamber has 2, `grapes` and `bottlebrush` 1, others none), `pool_size`, `pool_depth`, `water_color` (what a metre of water leaves of white light), `murk`,
+  `ripples`. The Vulkan player shows the ground bent through the water and mirrors what is in the picture. Pools need a floor: straws and other
+  hanging kinds take them with `wall=1`. The ocean and other water of the engine are not involved.
+- Look: `wet`, `stain`, `white`, `glow` (light that enters and comes out beside), `calcite_color`, `calcite_color2`, `rust_color`, `rock_color`, `rock_color2`.
+
+Light and air, on a `light` or `view` line of any field:
+
+- `haze` (0 to 4, share of light lost in a metre) and `haze_color`: everything is under water; red goes first and far things sink into the colour.
+- `fog` (density a metre) with `fog_falloff`, `fog_base` (metres) and `fog_forward` (-0.9 to 0.9): air that shows the sun's rays and the shadows in it.
+- `mist` (density a metre) and `mist_color`: plain fog that hides what is far away.
+
+`light sky=cave` is one warm lamp in the dark; `azimuth` and `height` say where it stands. Without `wall=1` the pieces come with a
+patch of roof or floor, or both. Voxel caves keep the air in the room, and hollows between
+lumps come out darker. Fingers and grapes are about 3 cm wide: they need `voxels=0.01`, which takes minutes for a large room. Example: `rocks/cave.veg`.
+
+## Crystals in hand-sized rock: `specimen:NAME`
+
+The rock swells round the foot of each crystal, a crust of small crystals spreads from there, and rust and dirt settle between them.
+
+| Name | What it is |
+|---|---|
+| `seam` | red rock with milky quartz along an open seam and over its lips, violet fluorite between |
+| `geode` | hollows that run into each other, lined with slender quartz |
+| `dogtooth` | orange rock, pale rim, crowded pointed calcite |
+| `needles` | grey rock with bubbles, lined with sprays of white needles |
+| `cluster` | clear points standing on crumbly rock |
+| `scattered` | crystals half buried all over a rusty rock |
+
+Dials: `size`, `open`, `crystals`, `crystal_size`, `scattered`, `collar`, `rind`, `crumbly`, `holes`, `rust`, `dirt`, `quartz`, `clarity`,
+`crystal_stain`, `crystal_damage`, `rock_color`, `rock_color2`, `rust_color`, `crust_color`.
+
+## Metals as they are found: `metal:NAME`
+
+`gold` (branches on white quartz), `gold_crystals` (stepped octahedra), `gold_leaf`, `copper`, `silver`, `osmium` (striped blocks),
+`osmium_spikes`, `osmium_beads`, `platinum` (a worn, pitted nugget) and `meteorite` (a sawn, etched slice of iron).
+
+Dials: `size`, `amount`, `grain`, `polish`, `tarnish`, `rock`, `steps`, `pits`, `flat`, `metal_color`, `tarnish_color`, `rock_color`.
+
+## Ores: `ore:NAME`
+
+Rock, massive ore, metallic crystals, rust and pale grains grown together. One table row in `src/vegetation/ore.cpp` describes each
+kind: the shape of the lump, how much of it is bare ore, and up to five sizes of crystal with their shape, place and depth.
+
+| Name | What it is |
+|---|---|
+| `galena`, `galena_massive`, `lead_zinc` | stepped lead-grey cubes; crowded cubes with ochre; fine-grained ore with quartz |
+| `magnetite`, `magnetite_striped` | black octahedra on pale rock; one striped crystal on white grains |
+| `sphalerite`, `manganese` | black glittering crust; dark rock with lined hollows |
+| `ilmenite`, `molybdenite`, `molybdenite_books` | large six-sided plates; silver flakes in an ochre skin; thick striped books |
+| `chromite`, `disseminated` | crowded dark grains; bright specks scattered through dark rock |
+| `stibnite` | striped blades lying in cream rock |
+| `pyrite`, `arsenopyrite` | brassy twelve-sided crystals with black needles; crowded silver wedges |
+| `mica` | books of clear amber sheets |
+| `gold_in_quartz`, `copper_in_basalt`, `silver_in_calcite` | native metal as it sits in its rock |
+
+Dials: `size`, `ore` (share of bare ore), `crystals`, `crystal_size`, `rust`, `rough`, `holes`, `grain`, `pale`, `polish`, `tarnish`,
+`metal_color`, `metal_color2`, `rock_color`, `rock_color2`, `rust_color`, `pale_color`, and for clear quartz `quartz`, `clarity`,
+`crystal_stain`, `crystal_damage`.
+
+Metals and ores stay metal as voxels: the cubes take the slope that they form together, so that crystal faces still catch the light.
+
+Metals need bright and dark things to reflect. `light sky=studio` puts soft lamps in a dark room, for looking at one piece.
 
 ## Bark: `trunk:NAME`, `stump:NAME`, `log:NAME`, `twig:NAME`
 

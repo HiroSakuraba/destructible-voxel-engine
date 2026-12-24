@@ -70,4 +70,7 @@ fog, then the old distance fog. This runs in `render_hybrid_reference` and the C
   far field.
 - **No light other than the sun and the sky:** no point lights, and no light bounced off surfaces
   into the fog.
-- **CPU only.** The GPU branch covers the atmosphere tables, not this march.
+- **On the GPU** (added 24 Dec 2026). The Vulkan player marches the same integral in `shaders/player_fog_ps.hlsl`, together with
+  distance fog and local fog volumes. The sun's shadow comes from the shadow maps (and the scene voxel grid beyond them), the open sky
+  from the voxel grid, so polygon objects, plants and caves cast shafts but do not darken the sky's light in the fog.
+  `dve_player_fog_tests` holds it to the CPU player's picture.

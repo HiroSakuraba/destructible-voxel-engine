@@ -18,6 +18,7 @@
 #include <iomanip>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <optional>
 #include <sstream>
@@ -35,6 +36,7 @@
 #include "dve/platform/sdl_application_host.hpp"
 #include "dve/player/frame_image.hpp"
 #include "dve/player/player_app.hpp"
+#include "dve/render/image_denoiser.hpp"
 #if defined(DVE_ENABLE_RTP_PLUGIN)
 #include "dve/render/scene_voxel_grid.hpp"
 #include "dve/rtp_plugin.hpp"
@@ -147,6 +149,8 @@ window / rendering
   --wetness 0..1 --rain 0..1   override the file's water on leaves
   --sun AZIMUTH,ELEVATION   override the sun's direction, degrees
   --exposure x              with --vegetation: brightness of the picture (default 1)
+  --denoise simple|intel|off  vulkan: what clears grain and jagged edges: DVE's own mixing of frames,
+                            Intel's network (docs/IMAGE_DENOISER.md; slow, for stills), or nothing
   --aa on|off               vulkan: smooth edges over frames (default: on with --vegetation)
   --still                   with --frames N: average the N frames of one moment into the screenshot
   --shadow-distance m --shadow-resolution n   vulkan: reach and texels of the sun's shadow maps
@@ -157,7 +161,7 @@ window / rendering
   --free-camera             Maya-style Alt+mouse orbit/pan/dolly; RMB look; WASD move
   --no-vsync                vulkan: present without waiting for vertical blank (mailbox
                             when available, else immediate)
-  --quality fast|balanced|reference   CPU lighting cost (default fast: hard shadows,
+  --quality fast|balanced|reference   lighting cost (default fast: hard shadows,
                             ambient GI; reference = scene environment unchanged)
   --headless                no window at all (render + readback only)
   --no-audio                do not open an audio device
@@ -204,6 +208,7 @@ struct Options {
     std::optional<std::pair<float, float>> sun;
     std::optional<float> season, wetness, rain;
     std::optional<bool> antiAliasing;
+    std::string denoise;
     bool still{};
     float shadowDistance{};
     float exposure{1.0F};
@@ -381,6 +386,9 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
         } else if (argument == "--aa") {
             if (!(v = value()) || (*v != "on" && *v != "off")) return bad("--aa must be on or off");
             options.antiAliasing = *v == "on";
+        } else if (argument == "--denoise") {
+            if (!(v = value()) || (*v != "simple" && *v != "intel" && *v != "off")) return bad("--denoise must be simple, intel or off");
+            options.denoise = *v;
         } else if (argument == "--still") {
             options.still = true;
         } else if (argument == "--exposure") {
@@ -466,6 +474,7 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
         }
     }
     if (options.headless && options.windowScreenshot) return bad("--window-screenshot needs a window");
+    if (!options.denoise.empty() && !options.vulkan) return bad("--denoise needs --renderer vulkan");
     return options;
 }
 
@@ -799,10 +808,12 @@ int run(int argc, char** argv) {
     }
 
     // --- Renderer ---------------------------------------------------------------------------
+    std::unique_ptr<render::ImageDenoiser> denoiser;
     std::unique_ptr<IPlayerRenderer> renderer;
 #if defined(DVE_PLAYER_HAVE_VULKAN)
     if (options.vulkan) {
         VulkanPlayerRendererOptions vulkanOptions;
+        vulkanOptions.quality = options.quality;
         vulkanOptions.globalIlluminationRays = options.giRays;
         vulkanOptions.sheGlossyReflections = options.sheGlossyReflections;
         vulkanOptions.globalIllumination = options.giMode == "bounce" ? PlayerGlobalIlluminationMode::VoxelOneBounce
@@ -823,6 +834,13 @@ int run(int argc, char** argv) {
             }
         }
         vulkanOptions.temporalAntiAliasing = options.antiAliasing.value_or(plants != nullptr);
+        if (options.denoise == "off") vulkanOptions.temporalAntiAliasing = false;
+        else if (!options.denoise.empty()) vulkanOptions.temporalAntiAliasing = true;
+        if (options.denoise == "intel") {
+            denoiser = render::ImageDenoiser::create({}, &error);
+            if (!denoiser) { std::cerr << "dve_player: --denoise intel: " << error << '\n'; return kExitRuntimeError; }
+            vulkanOptions.denoiser = denoiser.get();
+        }
         if (plants) {
             const bool film = plants->quality == vegetation::PlantQuality::Film;
             vulkanOptions.shadowCascades = 4U; vulkanOptions.shadowCascadeResolution = film ? 4096U : 1536U; vulkanOptions.shadowDistanceMeters = film ? 160.0F : 120.0F;
@@ -832,6 +850,12 @@ int run(int argc, char** argv) {
         }
         if (options.shadowDistance > 0.0F) vulkanOptions.shadowDistanceMeters = options.shadowDistance;
         if (options.shadowResolution > 0U) vulkanOptions.shadowCascadeResolution = options.shadowResolution;
+        // Windowed play keeps the compiled shaders in the save folder; runs without a window write nothing extra.
+        if (const char* chosen = std::getenv("DVE_PSO_CACHE_FILE"); !options.headless && (chosen == nullptr || *chosen == '\0') && !app->save_directory().empty()) {
+            std::error_code ignored;
+            std::filesystem::create_directories(app->save_directory(), ignored);
+            if (!ignored) vulkanOptions.pipelineCacheFile = app->save_directory() / "vulkan-shaders.bin";
+        }
         vulkanOptions.presentMode = options.vsync ? rhi::PresentMode::Fifo : rhi::PresentMode::Mailbox;
         // Frame hashes, reference images and screenshots read the rendered frame back.
         vulkanOptions.captureFrames = options.hash || !options.expectHashes.empty() || options.referenceImage ||
@@ -860,6 +884,9 @@ int run(int argc, char** argv) {
 
     float interpolationAlpha = 1.0F;
     std::vector<GameRenderObject> objects;
+    // Clear crystals of scaled rock copies, one scaled asset per (group, scale); kept across frames
+    // so the renderers' caches see the same asset each frame.
+    std::map<std::pair<const CookedPolygonAsset*, float>, std::shared_ptr<const CookedPolygonAsset>> scaledCrystals;
     FrameTimes renderTimes;
     FrameTimes frameTimes;
     FrameTimes tickTimes;
@@ -935,6 +962,11 @@ int run(int argc, char** argv) {
             view.environment.sunIntensity *= light.sun;
             view.environment.exposure *= light.exposure * options.exposure;
             if (light.physicalSky) view.environment.skyMode = SkyMode::Physical;
+            if (light.cave) { view.environment.skyMode = SkyMode::Colors; view.environment.skyColor = {0.060F, 0.054F, 0.048F}; view.environment.groundColor = {0.120F, 0.098F, 0.074F}; view.environment.sunColor = {1.0F, 0.90F, 0.76F}; }
+            if (light.haze > 0.0F) { const Float3 c = light.hazeColor; const float most = std::max({c.x, c.y, c.z, 0.001F}); const auto lost = [&](float v) { return light.haze * (1.6F - 1.2F * v / most); }; view.environment.waterExtinction = {lost(c.x), lost(c.y), lost(c.z)}; view.environment.waterGlow = c; }
+            if (light.fog > 0.0F) { view.environment.volumetricFogDensityPerMeter = light.fog; view.environment.volumetricFogHeightFalloffPerMeter = light.fogFalloff; view.environment.volumetricFogBaseHeightMeters = light.fogBase; view.environment.volumetricFogAnisotropy = light.fogForward; }
+            if (light.mist > 0.0F) { view.environment.fogDensityPerMeter = light.mist; view.environment.fogStartMeters = 0.0F; view.environment.fogColor = light.mistColor; }
+            if (light.studio) { view.environment.skyMode = SkyMode::Colors; view.environment.studioLamps = true; view.environment.skyColor = {0.30F, 0.31F, 0.33F}; view.environment.groundColor = {0.15F, 0.148F, 0.145F}; view.environment.sunColor = {1.0F, 0.97F, 0.93F}; }
             view.vegetation = plants.get();
             view.vegetationSeconds = options.still ? 1.7 : deterministic ? static_cast<double>(framesRendered) * static_cast<double>(options.fixedDt) : std::chrono::duration<double>(frameStart - plantStart).count();
             view.averageFrames = options.still;
@@ -943,6 +975,32 @@ int run(int argc, char** argv) {
                 ground.id = 0x7FFFFFF1U; ground.kind = GameGeometryKind::Polygon; ground.polygon = plants->ground.get();
                 ground.transform.position = plants->origin;
                 objects.push_back(ground); view.objects = objects;
+            }
+            // Clear crystals of rock faces, one object for every copy
+            GameObjectId crystalId = 0x7FF00000U;
+            for (const vegetation::PlantGroup& group : plants->groups) {
+                if (!group.crystalPolygons && !group.crystalVoxels) continue;
+                for (const vegetation::PlantInstance& at : group.instances) {
+                    GameRenderObject crystal;
+                    crystal.id = crystalId++;
+                    crystal.transform.position = {at.x, at.y, at.z};
+                    crystal.transform.rotation = {at.qx, at.qy, at.qz, at.qw};
+                    crystal.collision = false;
+                    if (group.crystalVoxels) {
+                        crystal.kind = GameGeometryKind::Voxel; crystal.voxels = &group.crystalVoxels->object;
+                        crystal.materials = group.crystalVoxels->materials; crystal.crystals = group.crystalVoxels->crystals.get();
+                        crystal.voxelSizeMeters = group.crystalVoxels->voxelSizeMeters; crystal.voxelScale = {at.scale, at.scale, at.scale};
+                    } else {
+                        // Polygon objects carry no scale, so a scaled copy gets scaled crystals
+                        // (geometry and optical placement together), as the voxel branch does above.
+                        auto& scaled = scaledCrystals[{group.crystalPolygons.get(), at.scale}];
+                        if (!scaled) scaled = vegetation::scaled_crystal_polygons(group.crystalPolygons, at.scale);
+                        crystal.kind = GameGeometryKind::Polygon; crystal.polygon = scaled.get();
+                        crystal.crystals = scaled->crystals.get();
+                    }
+                    objects.push_back(crystal);
+                }
+                view.objects = objects;
             }
             if (plantView != nullptr && !options.freeCamera) {
                 view.camera.position = plantView->position; view.camera.target = plantView->target;

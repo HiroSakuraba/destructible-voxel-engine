@@ -80,8 +80,7 @@ struct SceneLight {
   bool twoSided{};
   float flickerAmount{0.15F}, flickerFrequencyHz{8};
   std::uint32_t seed{1};
-  // Optional IES photometric profile (CPU lighting only; GPU packing ignores
-  // it). Reshapes a Point/Spot/Candle light's angular distribution.
+  // Optional IES photometric profile (CPU lighting and the Vulkan player). Reshapes a Point/Spot/Candle light's angular distribution.
   std::shared_ptr<const render::IesProfile> iesProfile;
   [[nodiscard]] bool validate(std::string *error = nullptr) const noexcept;
 };
@@ -163,6 +162,13 @@ struct RenderEnvironment {
     // hundred metres of a game scene; aerialPerspectiveScale multiplies the distances it sees
     // (1 = physical). sunDisc scales the drawn solar disc (0 = none).
     SkyMode skyMode{SkyMode::Colors};
+    // Colors mode: soft lamps in a room of skyColor over groundColor, so that metals and crystals have bright and dark
+    // things to reflect. For looking at one object.
+    bool studioLamps{false};
+    // The camera and the scene are under water (Vulkan player): light lost per metre for red, green and blue, and the
+    // radiance that water itself sends to the eye where it is deep. 0 = off.
+    Float3 waterExtinction{};
+    Float3 waterGlow{};
     float atmosphereRayleighScale{1.0F};
     float atmosphereMieScale{1.0F};
     float atmosphereOzoneScale{1.0F};

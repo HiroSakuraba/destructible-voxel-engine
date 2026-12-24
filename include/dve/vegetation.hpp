@@ -83,6 +83,7 @@ struct PlantMaterial {
     bool ages{true};          // leaves turn and dry with the season; stalks and galls do not
     // Bark, stone and other solids
     float relief{};           // metres between the lowest and the highest point of the map; the mask's fourth channel is the height. 0: no shadows from the map
+    bool metal{};             // solids: the mask's third channel says how much of each place is bare metal
     float soak{};             // light that enters and comes out beside: marble, jade, wax
     PlantMap baseColor;       // alpha: coverage
     PlantMap normal;
@@ -116,7 +117,7 @@ struct PlantAutumn {
     bool still{};             // lies on the ground: no wind
 };
 // What a solid is made of below its surface, for voxels: minerals of a rock, inner bark and wood of a trunk.
-struct PlantInside { Float3 color{0.35F, 0.22F, 0.12F}; bool stone{}; };
+struct PlantInside { Float3 color{0.35F, 0.22F, 0.12F}; bool stone{}, metal{}; };
 // Clear crystals that grow on a rock face, in its own metres: point p of the scene lies at p * unit. The player draws
 // them with its crystal pass, beside the plant that carries them.
 struct PlantCrystals { std::shared_ptr<const geo::SpecimenScene> scene; float unit{0.1F}; };
@@ -186,6 +187,7 @@ struct VegetationLight {
     float sun{1.0F};                     // times the scene's sun
     float exposure{1.0F};                // times the scene's exposure
     bool physicalSky{};
+    bool studio{};                       // soft white light from above, dark below: for looking at one piece
 };
 // A place to look from, for stills that can be repeated.
 struct VegetationViewpoint { std::string name; Float3 position{}, target{}; float verticalFieldOfViewRadians{0.7F}; VegetationLight light; };

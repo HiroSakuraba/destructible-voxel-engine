@@ -170,9 +170,9 @@ struct SkySampler {
     }
 };
 
-EnvironmentLightingAsset sky_environment_asset(const SkySampler& sky) {
+EnvironmentLightingAsset sky_environment_asset(const SkySampler& sky, bool studio) {
     const bool physical = sky.physical;
-    const std::uint32_t kResolution = physical ? 32U : 16U;
+    const std::uint32_t kResolution = studio ? 64U : physical ? 32U : 16U;
     EnvironmentLightingAsset asset;
     asset.name = "Player sky";
     asset.sourceRadiance.resolution = kResolution;
@@ -189,7 +189,7 @@ EnvironmentLightingAsset sky_environment_asset(const SkySampler& sky) {
             }
     IblBakeSettings settings;
     settings.irradianceResolution = 8U;
-    settings.specularResolution = 16U;
+    settings.specularResolution = studio ? 64U : 16U; // lamps have edges
     settings.specularMipLevels = 5U;
     settings.sampleCount = 64U;
     settings.brdfResolution = 32U;
@@ -1954,7 +1954,7 @@ private:
         const bool physical = sky_.physical;
         std::vector<float> key{environment.skyColor.x, environment.skyColor.y, environment.skyColor.z,
                                environment.groundColor.x, environment.groundColor.y, environment.groundColor.z,
-                               physical ? 1.0F : 0.0F};
+                               physical ? 1.0F : 0.0F, environment.studioLamps && !physical ? 1.0F : 0.0F};
         if (physical) {
             // The physical sky depends on the sun, the atmosphere and the observer: sample it.
             static constexpr std::array<Float3, 7> kProbes{{{0.0F, 1.0F, 0.0F}, {1.0F, 0.3F, 0.0F}, {-1.0F, 0.1F, 0.4F},
@@ -1970,10 +1970,12 @@ private:
         }
         if (lighting_.valid() && key == skyKey_) return poll_she_fit(error);
         device_->wait_idle();
-        const EnvironmentLightingAsset asset = sky_environment_asset(sky_);
+        const bool studio = environment.studioLamps && !physical, sameSize = studio == bakedStudio_;
+        const EnvironmentLightingAsset asset = sky_environment_asset(sky_, studio);
+        bakedStudio_ = studio;
         // A new sky (the sun moved, ...) rewrites the baked cubes in place: the live renderer's
         // pipelines and bind groups keep pointing at the same textures.
-        if (lighting_.valid() && live_.valid()) {
+        if (lighting_.valid() && live_.valid() && sameSize) {
             std::string refreshError;
             if (!render::refresh_environment_lighting(*device_, asset, lighting_, &refreshError)) {
                 set_error(error, refreshError);
@@ -2077,7 +2079,7 @@ private:
             return false;
         }
         for (const CrystalPass::Mesh* mesh : {&split->opaque, &split->caster}) {
-            if (mesh->asset.vertices.empty()) continue;
+            if (mesh->asset.vertices.empty() || (mesh == &split->caster && !object.crystals->shadow)) continue;
             render::LivePolygonDraw draw{mesh->mirror.get(), &mesh->asset, 1U};
             draw.objectToWorld = matrix;
             draw.castsShadow = true;
@@ -2520,6 +2522,7 @@ private:
     std::uint64_t frameIndex_{};
     float exposure_{1.0F};
     Float3 skyColor_{};
+    bool bakedStudio_{};
     std::uint32_t tonemapOperator_{};
     Rgba8Image frame_;
     bool rendered_{};

@@ -39,7 +39,7 @@ float4 main(FoliageVertex i) : SV_Target0 {
     float roughness = gLeafMaterial.y, occlusion = 1.0F, sky = i.uvSky.z, through = leaf ? i.color.a : 0.0F;
     float3 scatter = base;
     const bool ages = LeafAges(i);
-    float edge = 1.0F, vein = 0.0F, net = 0.0F, height = 0.5F;
+    float metal = !leaf && !picture && gLeafSurface.w < 0.0F ? 1.0F : 0.0F, edge = 1.0F, vein = 0.0F, net = 0.0F, height = 0.5F;
     float3 N = normalize(i.normal), gradU = 0.0F.xxx, gradV = 0.0F.xxx;
     const float3 smoothN = N;
     const float relief = leaf || picture || !maps ? 0.0F : gLeafSurface.z, soak = leaf || picture ? 0.0F : gLeafSurface.y;
@@ -71,7 +71,7 @@ float4 main(FoliageVertex i) : SV_Target0 {
             }
             if (size > 0.0F) N = normalize((T * tilt.x - B * tilt.y) / sqrt(size) + N * max(bump.z, 0.2F));
             mask = gLeafMask.SampleGrad(gLeafMaskSampler, t.uv, t.dx, t.dy);
-            roughness = mask.r; occlusion = mask.g; height = mask.a;
+            roughness = mask.r; occlusion = mask.g; height = mask.a; if (!leaf && gLeafSurface.w < 0.0F) metal = mask.b;
         }
         if (gLeafMaterial.w > 0.5F) {
             const float4 s = gLeafScatter.SampleGrad(gLeafScatterSampler, t.uv, t.dx, t.dy);
@@ -153,10 +153,14 @@ float4 main(FoliageVertex i) : SV_Target0 {
     const float open = saturate(sky * occlusion * lerp(1.0F, near, leaf ? 0.5F : 1.0F));
     // Inside a crown the light has already been coloured by other leaves
     const float3 bounced = lerp(1.0F.xxx, float3(0.9F, 1.08F, 0.62F), leaf ? 0.6F * (1.0F - open) : 0.0F);
-    float3 light = EvaluateLiveImageBasedLighting(N, V, base * bounced, 0.0F, roughness, specular, open, 0.0F.xxxx, i.worldPosition);
+    float3 light = EvaluateLiveImageBasedLighting(N, V, base * bounced, metal, roughness, specular, open, 0.0F.xxxx, i.worldPosition);
     if (through > 0.0F) {
         const float3 behind = gDiffuseIrradiance.SampleLevel(gEnvironmentSampler, RotateEnvironmentDirectionY(-N, gEnvironmentParameters.x), 0.0F).rgb;
         light += behind * scatter * bounced * through * open / kPi;
+    }
+    if (metal > 0.0F) { // where metal faces metal, light goes round in the hollows and takes on the colour each time
+        const float3 around = gDiffuseIrradiance.SampleLevel(gEnvironmentSampler, RotateEnvironmentDirectionY(smoothN, gEnvironmentParameters.x), 0.0F).rgb;
+        light += metal * (1.0F - open) * (0.25F + 0.75F * open) * base * base * around / kPi;
     }
     light *= max(0.0F, gEnvironmentParameters.y);
     float3 sun = 0.0F.xxx;
@@ -166,7 +170,7 @@ float4 main(FoliageVertex i) : SV_Target0 {
         const float3 towards = facing < 0.0F ? -N : N;
         sun = gSunColorShadowStrength.rgb * gSunDirectionIntensity.w * LiveSunVisibility(i.worldPosition, towards);
         const float direct = relief > 0.0F ? ReliefShadow(t, height, gradU, gradV, smoothN, L, relief, noise) : lerp(1.0F, occlusion, 0.5F);
-        if (facing > 0.0F) light += ShadeDirectLight(N, V, L, sun, base, 0.0F, roughness, specular) * direct;
+        if (facing > 0.0F) light += ShadeDirectLight(N, V, L, sun, base, metal, roughness, specular) * direct;
         if (soak > 0.0F) { // the light spreads under the surface, so that its edge is soft and warm
             const float3 inside = pow(max(base, 1.0e-3F.xxx), 0.80F.xxx) * float3(1.0F, 0.93F, 0.86F); const float wrap = saturate((dot(smoothN, L) + 0.55F) / 1.55F);
             light += soak * inside * sun * (0.65F * max(wrap * wrap - saturate(facing) * direct, 0.0F) + 0.30F * pow(1.0F - saturate(dot(N, V)), 2.0F) * wrap) / kPi;

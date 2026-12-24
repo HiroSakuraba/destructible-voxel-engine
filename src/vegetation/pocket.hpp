@@ -12,10 +12,22 @@ struct PocketDials {
     std::string lining{"feldspar"}; // what covers the walls: feldspar with quartz between, quartz or calcite alone, as in a geode
     float scattered{0}, stain{0.4F}, rind{0.035F}; // crystals half buried in the outer face; rust on crystals; pale band round a geode, metres
 };
+struct Crowd { // what stands where, by cubes of space
+    struct Taken { Float3 at; float r; }; std::map<std::array<int, 3>, std::vector<Taken>> cells; float largest{0.01F}; static constexpr float kCell = 0.04F;
+    [[nodiscard]] static int cell(float x) { return floor_int(x / kCell); }
+    void add(Float3 at, float r) { cells[{cell(at.x), cell(at.y), cell(at.z)}].push_back({at, r}); largest = std::max(largest, r); }
+    [[nodiscard]] bool room(Float3 at, float r, float share) const {
+        const float far = share * (r + largest); for (int z = cell(at.z - far); z <= cell(at.z + far); ++z) for (int y = cell(at.y - far); y <= cell(at.y + far); ++y) for (int x = cell(at.x - far); x <= cell(at.x + far); ++x) if (const auto it = cells.find({x, y, z}); it != cells.end()) for (const Taken& t : it->second) if (length3(t.at - at) < share * (t.r + r)) return false;
+        return true;
+    }
+};
+struct Prism { Float3 at, axis; float w{}, l{}; std::uint32_t code{}; int kind{}; }; // a crystal, `at` its middle. 0 quartz, 1 dog-tooth calcite, 2 fluorite cube, 3 white needle, 4 sheet of mica
+// The clear crystals as one scene; `unit`: metres of the scene's own scale, about the length of a large crystal.
+[[nodiscard]] std::shared_ptr<const PlantCrystals> crystal_scene(const std::vector<Prism>& prisms, const PocketDials& look, std::uint32_t salt, float unit);
 class Pocket {
 public:
     struct Block { Float3 at, x, y, z; float w{}, t{}, l{}; std::uint32_t code{}; bool fallen{}; }; // a feldspar crystal
-    struct Prism { Float3 at, axis; float w{}, l{}; std::uint32_t code{}; int kind{}; };    // 0 quartz, 1 dog-tooth calcite; a clear crystal, `at` its middle
+    using Prism = vegetation::Prism;
     using Solid = std::function<bool(Float3)>;
 
     Pocket(const PocketDials& d, float width, float height, std::uint32_t salt, const Solid& solid);

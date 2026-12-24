@@ -502,7 +502,21 @@ std::shared_ptr<const AtmosphereModel> model_for(const RenderEnvironment& enviro
 
 Float3 colour_blend(const RenderEnvironment& environment, Float3 direction) noexcept {
     const float t = std::clamp(0.5F + 0.5F * normalize(direction).y, 0.0F, 1.0F);
-    return add(multiply(environment.groundColor, 1.0F - t), multiply(environment.skyColor, t));
+    const Float3 room = add(multiply(environment.groundColor, 1.0F - t), multiply(environment.skyColor, t));
+    if (!environment.studioLamps) return room;
+    // Lamps with soft edges: a large one overhead, a tall one to the side, a narrow strip behind, a dim card opposite
+    const Float3 d = normalize(direction);
+    const auto lamp = [&](Float3 to, float wide, float high, float bright) {
+        const Float3 w = normalize(to), u = normalize(std::abs(w.y) > 0.95F ? Float3{1.0F, 0.0F, 0.0F} : Float3{w.z, 0.0F, -w.x}), v{w.y * u.z - w.z * u.y, w.z * u.x - w.x * u.z, w.x * u.y - w.y * u.x};
+        const float ahead = d.x * w.x + d.y * w.y + d.z * w.z;
+        if (ahead <= 0.05F) return 0.0F;
+        const float a = std::abs(d.x * u.x + d.y * u.y + d.z * u.z) / ahead, b = std::abs(d.x * v.x + d.y * v.y + d.z * v.z) / ahead;
+        const auto edge = [](float x, float size) { const float s = std::clamp((size * 1.12F - x) / (size * 0.24F), 0.0F, 1.0F); return s * s * (3.0F - 2.0F * s); };
+        return bright * edge(a, wide) * edge(b, high);
+    };
+    const float light = lamp({0.15F, 1.0F, 0.25F}, 0.62F, 0.42F, 3.4F) + lamp({-1.0F, 0.55F, 0.55F}, 0.34F, 0.62F, 3.0F) +
+                        lamp({0.9F, 0.35F, -0.75F}, 0.13F, 0.75F, 3.6F) + lamp({0.8F, 0.25F, 1.0F}, 0.30F, 0.30F, 0.9F) + lamp({-0.15F, 0.12F, 1.0F}, 0.75F, 0.45F, 0.55F);
+    return add(multiply(room, 1.0F), Float3{light, light * 0.99F, light * 0.97F});
 }
 Float3 sun_top(const RenderEnvironment& environment) noexcept { return multiply(environment.sunColor, environment.sunIntensity); }
 Float3 mul(Float3 a, Float3 b) noexcept { return {a.x * b.x, a.y * b.y, a.z * b.z}; }

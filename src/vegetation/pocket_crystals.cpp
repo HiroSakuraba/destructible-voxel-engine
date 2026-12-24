@@ -6,18 +6,19 @@
 
 namespace dve::vegetation {
 namespace {
-constexpr float kUnit = 0.1F; // metres of one unit of the crystals' own scale
 geo::Vec3 v(Float3 p) { return {p.x, p.y, p.z}; }
 VoxelMaterialDefinition material_of(const geo::SpecimenMaterial& s) {
     VoxelMaterialDefinition m; m.name = s.name; m.roughness = 0.25F; m.clearCoat = 1.0F; m.clearCoatRoughness = std::clamp(s.roughness, 0.03F, 1.0F); m.indexOfRefraction = s.ior; m.baseColor = {s.base.x, s.base.y, s.base.z, 1.0F}; m.densityKilogramsPerCubicMeter = 2650.0F; m.structuralStrength = 3.0F; m.fractureResistance = 1.2F; return m;
 }
 std::shared_ptr<const CrystalOptics> optics(const PlantCrystals& c, std::vector<std::uint8_t> clear, std::vector<std::uint32_t> of) {
-    CrystalPlacement p; p.scene = c.scene; p.x = {c.unit, 0, 0}; p.y = {0, c.unit, 0}; p.z = {0, 0, c.unit}; return std::make_shared<const CrystalOptics>(CrystalOptics{{p}, std::move(clear), std::move(of)});
+    CrystalPlacement p; p.scene = c.scene; p.x = {c.unit, 0, 0}; p.y = {0, c.unit, 0}; p.z = {0, 0, c.unit}; return std::make_shared<const CrystalOptics>(CrystalOptics{{p}, std::move(clear), std::move(of), false});
 }
 } // namespace
 
-std::shared_ptr<const PlantCrystals> Pocket::crystals() const {
-    if (prisms_.empty()) return nullptr;
+std::shared_ptr<const PlantCrystals> Pocket::crystals() const { return crystal_scene(prisms_, d_, salt_, 0.1F); }
+
+std::shared_ptr<const PlantCrystals> crystal_scene(const std::vector<Prism>& prisms, const PocketDials& d_, std::uint32_t salt_, float unit) {
+    if (prisms.empty()) return nullptr;
     using geo::specimen_detail::absorb; auto s = std::make_shared<geo::SpecimenScene>(); s->name = "quartz"; geo::specimen_detail::Random r{salt_ + 5U};
     // Smoke deepens towards the tip; the foot is cloudy. Thick crystals look darker by themselves.
     for (int k = 0; k < 3; ++k) {
@@ -28,19 +29,28 @@ std::shared_ptr<const PlantCrystals> Pocket::crystals() const {
         m.lines_across = true; m.line_strength = 0.10F; m.line_freq = 26.0F; m.steps = {0.05F, 1.8F, 5.0F}; m.veils = {2.0F, 0.5F, 0.4F, 0.3F}; m.edge_round = 0.015F; m.birefringence = 0.009F; m.abbe = 69.0F; s->materials.push_back(m);
     }
     { // Rusty quartz: milky, stained from the foot up
-        geo::SpecimenMaterial m = s->materials[1]; m.name = "stained quartz"; m.zones = {0.30F, 0.75F, 0.35F, 0.5F}; m.absorb_a = absorb({0.70F, 0.36F, 0.14F}, 0.45F); m.absorb_b = absorb({0.86F, 0.68F, 0.48F}, 0.6F); m.cloud = {6.0F, 2.6F, 0.6F, 0.3F}; m.roughness = 0.14F; m.stain = {0.42F, 0.18F, 0.07F}; m.stain_amount = 0.45F; m.base = m.base2 = {0.50F, 0.33F, 0.21F}; s->materials.push_back(m);
+        geo::SpecimenMaterial m = s->materials[1]; m.name = "stained quartz"; m.zones = {0.30F, 0.75F, 0.35F, 0.5F}; m.absorb_a = absorb({0.76F, 0.46F, 0.24F}, 0.45F); m.absorb_b = absorb({0.93F, 0.82F, 0.68F}, 0.6F); m.absorb_c = absorb({0.96F, 0.92F, 0.86F}, 0.6F); m.cloud = {8.0F, 2.6F, 0.75F, 0.3F}; m.roughness = 0.14F; m.stain = {0.42F, 0.18F, 0.07F}; m.stain_amount = 0.30F; m.base = m.base2 = {0.50F, 0.33F, 0.21F}; s->materials.push_back(m);
     }
     { // Calcite: cream to honey, cloudy inside, silky faces
         geo::SpecimenMaterial m; m.name = "calcite"; m.kind = geo::OpticKind::Clear; m.ior = 1.60F; m.zone = geo::ZoneMode::AlongAxis; m.zones = {0.15F, 0.65F, 0.4F, 0.2F}; m.absorb_a = absorb({0.82F, 0.60F, 0.30F}, 0.6F); m.absorb_b = absorb({0.95F, 0.86F, 0.62F}, 0.6F); m.absorb_c = absorb({0.97F, 0.93F, 0.80F}, 0.6F); m.base = m.base2 = {0.72F, 0.62F, 0.42F};
-        const float milky = 1.0F - 0.6F * d_.clear; m.cloud = {6.0F * milky, 2.0F, 0.7F, 0.2F}; m.roughness = 0.12F; m.steps = {0.06F, 2.0F, 6.0F}; m.birefringence = -0.172F; m.edge_round = 0.02F; m.abbe = 50.0F; s->materials.push_back(m);
+        const float milky = 1.0F - 0.6F * d_.clear; m.cloud = {13.0F * milky, 2.0F, 0.85F, 0.3F}; m.roughness = 0.12F; m.steps = {0.06F, 2.0F, 6.0F}; m.birefringence = -0.172F; m.edge_round = 0.02F; m.abbe = 50.0F; s->materials.push_back(m);
+    }
+    { // Fluorite: violet, deeper in some zones
+        geo::SpecimenMaterial m; m.name = "fluorite"; m.kind = geo::OpticKind::Clear; m.ior = 1.434F; m.absorb_a = absorb({0.40F, 0.24F, 0.72F}, 0.16F); m.absorb_b = m.absorb_a; m.absorb_c = m.absorb_a; m.cloud = {4.0F, 5.0F, 0.5F, 0.4F}; m.roughness = 0.06F; m.steps = {0.06F, 1.0F, 6.0F}; m.base = m.base2 = {0.16F, 0.08F, 0.34F}; s->materials.push_back(m);
+    }
+    { // White needles
+        geo::SpecimenMaterial m; m.name = "white needles"; m.kind = geo::OpticKind::Clear; m.ior = 1.50F; m.absorb_a = m.absorb_b = m.absorb_c = absorb({0.97F, 0.97F, 0.96F}, 0.5F); m.cloud = {5.0F, 2.0F, 0.7F, 0.0F}; m.roughness = 0.10F; m.base = m.base2 = {0.82F, 0.83F, 0.84F}; s->materials.push_back(m);
+    }
+    { // Mica: thin clear sheets, amber where they lie thick
+        geo::SpecimenMaterial m; m.name = "mica"; m.kind = geo::OpticKind::Clear; m.ior = 1.58F; m.absorb_a = absorb({0.82F, 0.70F, 0.42F}, 0.34F); m.absorb_b = m.absorb_c = absorb({0.90F, 0.88F, 0.70F}, 0.40F); m.cloud = {3.0F, 3.0F, 0.6F, 0.2F}; m.roughness = 0.10F; m.line_strength = 0.14F; m.line_freq = 34.0F; m.steps = {0.05F, 2.0F, 6.0F}; m.base = m.base2 = {0.44F, 0.39F, 0.22F}; s->materials.push_back(m);
     }
     geo::SpecimenControls flaws; flaws.fractures = 0.55F * d_.damage; flaws.divots = 0.45F * d_.damage; flaws.inclusions = 0.20F * d_.damage; flaws.flaw_size = 1.0F;
-    for (const Prism& p : prisms_) {
-        const float w = p.w / kUnit, l = p.l / kUnit; auto form = p.kind == 1 ? geo::crystal_forms::scalenohedron(w, l, r) : geo::crystal_forms::quartz(w, l, 0.04F + 0.05F * r.unit(), r); if (chance(p.code + 5U) < 0.45F * d_.damage) form.push_back({geo::normalize3(geo::Vec3{r.range(-0.6F, 0.6F), 1.0F, r.range(-0.6F, 0.6F)}), l * r.range(0.25F, 0.75F)}); // snapped
-        const auto before = s->crystals.size(); geo::add_crystal(*s, std::move(form), v(p.at * (1.0F / kUnit)), geo::specimen_detail::spin(geo::crystal_frame(v(p.axis)), r.range(0.0F, 6.28F)), w, l, p.kind == 1 ? 4U : chance(p.code + 9U) < d_.stain ? 3U : p.code % 3U, r.range(0.8F, 1.2F));
-        if (s->crystals.size() > before && p.w > 0.012F && d_.damage > 0.0F) geo::control_detail::add_flaws(s->crystals.back(), true, flaws);
+    for (const Prism& p : prisms) {
+        const float w = p.w / unit, l = p.l / unit; auto form = p.kind == 1 ? geo::crystal_forms::scalenohedron(w, l, r) : p.kind == 2 ? geo::crystal_forms::cube(w, 0.04F, r) : p.kind == 3 ? geo::crystal_forms::hex_prism(w, l, 0.6F, r) : p.kind == 4 ? geo::crystal_forms::hex_prism(w, l, 0.0F, r) : geo::crystal_forms::quartz(w, l, 0.04F + 0.05F * r.unit(), r); if (p.kind != 2 && p.kind != 4 && chance(p.code + 5U) < 0.45F * d_.damage) form.push_back({geo::normalize3(geo::Vec3{r.range(-0.6F, 0.6F), 1.0F, r.range(-0.6F, 0.6F)}), l * r.range(0.25F, 0.75F)}); // snapped
+        const auto before = s->crystals.size(); geo::add_crystal(*s, std::move(form), v(p.at * (1.0F / unit)), geo::specimen_detail::spin(geo::crystal_frame(v(p.axis)), r.range(0.0F, 6.28F)), w, l, p.kind > 0 ? 3U + static_cast<std::uint32_t>(p.kind) : chance(p.code + 9U) < d_.stain ? 3U : p.code % 3U, r.range(0.8F, 1.2F));
+        if (s->crystals.size() > before && p.w > 0.12F * unit && d_.damage > 0.0F) geo::control_detail::add_flaws(s->crystals.back(), true, flaws);
     }
-    auto out = std::make_shared<PlantCrystals>(); out->scene = s; out->unit = kUnit; return out;
+    auto out = std::make_shared<PlantCrystals>(); out->scene = s; out->unit = unit; return out;
 }
 
 std::shared_ptr<const CookedPolygonAsset> crystals_to_polygons(const PlantCrystals& c, std::uint64_t id) {

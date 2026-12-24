@@ -26,7 +26,7 @@ One thing per line, `key=value` options, `#` starts a comment. The first line is
 | --- | --- |
 | `field` | seed, size, spacing, quality, voxels, detail, leaf_light, wetness, rain, season |
 | `wind` | speed, gust, direction |
-| `light` | sky=physical\|scene, azimuth, height, exposure, sun |
+| `light` | sky=physical\|scene\|studio, azimuth, height, exposure, sun |
 | `ground` | soil, hills, hill_size, bumps, tile, clearing, shade, cover, red, green, blue; `ground none` for none |
 | `layer NAME` | density, spacing, footprint, scale=a..b, slope, height, tilt, align, sink, clumps, clump_radius, clump_spacing, patches, patch_size, avoid=layer:metres |
 | `plant SPECIES` | belongs to the layer above: weight, variants, seed, height, distance, shadow, voxels, and the maker's dials |
@@ -69,6 +69,65 @@ bend it, some blocks have fallen, and what is left hangs together with the groun
 - Colour: `rust`, `tarnish`, `streaks` with `white` and `algae` in them, `fresh`, `grit`, `rock_color`, `rock_color2`,
   `thin_color`, `rust_color`.
 - `moss=` and `lichen=` grow on it.
+
+### Veins, pockets and crystals in a face
+
+`cliff:pegmatite` is granite with an open pocket of smoky quartz and feldspar. Any other face takes the same dials:
+
+- `pocket` (metres across, 0 = none), `pocket_x`, `pocket_y`, `lining` (`feldspar`, or as in a geode `quartz` or `calcite`), `rind`.
+- `vein_width`, `vein_dip` (a coarse vein), `quartz_veins`, `quartz_vein_width`.
+- `crystals`, `crystal_size`, `feldspar`, `scattered` (clusters half buried in the outer face), `clay`, `crystal_stain`, `crystal_damage`.
+- `quartz` (`smoky`, `morion`, `clear`, `milky`, `amethyst`, `citrine`, `rose`), `smoke`, `clarity`, `feldspar_color`.
+
+Clear crystals are drawn see-through by the Vulkan player and let the sun through to the rock behind them. In voxel scenes they
+are voxels too, finer than those of the rock.
+
+## Crystals in hand-sized rock: `specimen:NAME`
+
+The rock swells round the foot of each crystal, a crust of small crystals spreads from there, and rust and dirt settle between them.
+
+| Name | What it is |
+|---|---|
+| `seam` | red rock with milky quartz along an open seam and over its lips, violet fluorite between |
+| `geode` | hollows that run into each other, lined with slender quartz |
+| `dogtooth` | orange rock, pale rim, crowded pointed calcite |
+| `needles` | grey rock with bubbles, lined with sprays of white needles |
+| `cluster` | clear points standing on crumbly rock |
+| `scattered` | crystals half buried all over a rusty rock |
+
+Dials: `size`, `open`, `crystals`, `crystal_size`, `scattered`, `collar`, `rind`, `crumbly`, `holes`, `rust`, `dirt`, `quartz`, `clarity`,
+`crystal_stain`, `crystal_damage`, `rock_color`, `rock_color2`, `rust_color`, `crust_color`.
+
+## Metals as they are found: `metal:NAME`
+
+`gold` (branches on white quartz), `gold_crystals` (stepped octahedra), `gold_leaf`, `copper`, `silver`, `osmium` (striped blocks),
+`osmium_spikes`, `osmium_beads`, `platinum` (a worn, pitted nugget) and `meteorite` (a sawn, etched slice of iron).
+
+Dials: `size`, `amount`, `grain`, `polish`, `tarnish`, `rock`, `steps`, `pits`, `flat`, `metal_color`, `tarnish_color`, `rock_color`.
+
+## Ores: `ore:NAME`
+
+Rock, massive ore, metallic crystals, rust and pale grains grown together. One table row in `src/vegetation/ore.cpp` describes each
+kind: the shape of the lump, how much of it is bare ore, and up to five sizes of crystal with their shape, place and depth.
+
+| Name | What it is |
+|---|---|
+| `galena`, `galena_massive`, `lead_zinc` | stepped lead-grey cubes; crowded cubes with ochre; fine-grained ore with quartz |
+| `magnetite`, `magnetite_striped` | black octahedra on pale rock; one striped crystal on white grains |
+| `sphalerite`, `manganese` | black glittering crust; dark rock with lined hollows |
+| `ilmenite`, `molybdenite`, `molybdenite_books` | large six-sided plates; silver flakes in an ochre skin; thick striped books |
+| `chromite`, `disseminated` | crowded dark grains; bright specks scattered through dark rock |
+| `stibnite` | striped blades lying in cream rock |
+| `pyrite`, `arsenopyrite` | brassy twelve-sided crystals with black needles; crowded silver wedges |
+| `mica` | books of clear amber sheets |
+
+Dials: `size`, `ore` (share of bare ore), `crystals`, `crystal_size`, `rust`, `rough`, `holes`, `grain`, `pale`, `polish`, `tarnish`,
+`metal_color`, `metal_color2`, `rock_color`, `rock_color2`, `rust_color`, `pale_color`, and for clear quartz `quartz`, `clarity`,
+`crystal_stain`, `crystal_damage`.
+
+Metals and ores stay metal as voxels: the cubes take the slope that they form together, so that crystal faces still catch the light.
+
+Metals need bright and dark things to reflect. `light sky=studio` puts soft lamps in a dark room, for looking at one piece.
 
 ## Bark: `trunk:NAME`, `stump:NAME`, `log:NAME`, `twig:NAME`
 

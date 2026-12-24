@@ -163,6 +163,9 @@ struct RenderEnvironment {
     // hundred metres of a game scene; aerialPerspectiveScale multiplies the distances it sees
     // (1 = physical). sunDisc scales the drawn solar disc (0 = none).
     SkyMode skyMode{SkyMode::Colors};
+    // Colors mode: soft lamps in a room of skyColor over groundColor, so that metals and crystals have bright and dark
+    // things to reflect. For looking at one object.
+    bool studioLamps{false};
     float atmosphereRayleighScale{1.0F};
     float atmosphereMieScale{1.0F};
     float atmosphereOzoneScale{1.0F};

@@ -29,6 +29,7 @@ struct CrystalOptics {
     std::vector<std::uint32_t> vertexCrystal; // polygons: per vertex the crystal id, or kNone
 
     [[nodiscard]] bool is_clear(std::size_t material) const noexcept { return material < clear.size() && clear[material] != 0U; }
+    bool shadow{true};                       // false: sunlight passes, so that rock seen through its crystals is lit
 };
 
 } // namespace dve

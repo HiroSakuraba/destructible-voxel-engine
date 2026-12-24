@@ -139,7 +139,7 @@ inline Cells tile_cells(float x, float y, int nx, int ny, std::uint32_t salt, fl
 }
 
 // ---- Maps ----------------------------------------------------------------------------------------------------------
-struct SurfaceTexel { Float3 color{}; float height{}, roughness{0.7F}, occlusion{1.0F}, alpha{1.0F}; }; // height as a share of the map's side
+struct SurfaceTexel { Float3 color{}; float height{}, roughness{0.7F}, occlusion{1.0F}, alpha{1.0F}, metal{1.0F}; }; // height as a share of the map's side
 void add_mips(PlantMap& map, bool srgb);
 // Colour, relief and roughness from one function of (u, v), v downwards. The map repeats.
 [[nodiscard]] PlantMaterial paint_material(std::uint32_t size, float occlusionReach, const std::function<SurfaceTexel(float, float)>& paint, float wide = 1.0F, float tall = 1.0F); // metres, where heights are in metres

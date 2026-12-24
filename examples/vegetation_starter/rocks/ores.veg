@@ -1,0 +1,16 @@
+DVE_VEGETATION 1
+field size=8 spacing=0.25 seed=1 quality=game
+wind speed=0
+light sky=studio azimuth=205 height=42 exposure=0.5
+ground soil=sand hills=0 bumps=0 tile=1 shade=0.3
+place ore:galena x=-0.60 z=-0.26 size=0.2
+place ore:pyrite x=-0.30 z=-0.26 size=0.2
+place ore:magnetite x=0.00 z=-0.26 size=0.2
+place ore:molybdenite x=0.30 z=-0.26 size=0.2
+place ore:stibnite x=0.60 z=-0.26 size=0.2
+place ore:mica x=-0.60 z=0.1 size=0.2
+place ore:arsenopyrite x=-0.30 z=0.1 size=0.2
+place ore:molybdenite_books x=0.00 z=0.1 size=0.2
+place ore:ilmenite x=0.30 z=0.1 size=0.2
+place ore:galena_massive x=0.60 z=0.1 size=0.2
+view v x=0 z=1.05 eye=0.60 to_x=0 to_z=-0.06 to_eye=0.07 fov=44

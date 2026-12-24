@@ -2009,6 +2009,9 @@ add_library(dve_vegetation
     src/vegetation/rock.cpp
     src/vegetation/cliff.cpp
     src/vegetation/pocket.cpp
+    src/vegetation/specimen.cpp
+    src/vegetation/native_metal.cpp
+    src/vegetation/ore.cpp
     src/vegetation/pocket_crystals.cpp
     src/vegetation/soil.cpp
     src/vegetation/growth.cpp
@@ -4489,7 +4492,7 @@ if(DVE_ENABLE_RTP_PLUGIN AND BUILD_TESTING)
     add_test(NAME dve_blackbody_tests COMMAND dve_blackbody_tests)
     add_executable(dve_vegetation_tests tests/test_vegetation.cpp)
     target_link_libraries(dve_vegetation_tests PRIVATE dve::vegetation)
-    foreach(part forms closed repeats dials cliffs columns mistakes scenes)
+    foreach(part forms closed repeats dials cliffs columns crystals pockets metals ores ore-dials mistakes scenes)
         add_test(NAME dve_vegetation_${part}_tests COMMAND dve_vegetation_tests ${part})
     endforeach()
     foreach(part RANGE 3)

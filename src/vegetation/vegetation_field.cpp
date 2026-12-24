@@ -153,9 +153,9 @@ bool take_light(Taker& take, VegetationLight& light, std::string& problem) {
     float azimuth = light.azimuthDegrees.value_or(-1.0F), height = light.heightDegrees;
     if (!take.number("azimuth", azimuth, -1.0F, 360.0F) || !take.number("height", height, -10.0F, 90.0F) || !take.number("exposure", light.exposure, 0.05F, 16.0F) || !take.number("sun", light.sun, 0.0F, 20.0F)) return false;
     if (azimuth >= 0.0F) { light.azimuthDegrees = azimuth; light.heightDegrees = height; }
-    const std::string sky = take.text("sky", light.physicalSky ? "physical" : "scene");
-    if (sky != "physical" && sky != "scene") { problem = "sky is physical or scene"; return false; }
-    light.physicalSky = sky == "physical";
+    const std::string sky = take.text("sky", light.physicalSky ? "physical" : light.studio ? "studio" : "scene");
+    if (sky != "physical" && sky != "scene" && sky != "studio") { problem = "sky is physical, scene or studio"; return false; }
+    light.physicalSky = sky == "physical"; light.studio = sky == "studio";
     return true;
 }
 
@@ -296,7 +296,7 @@ std::unique_ptr<VegetationField> load_vegetation(std::string_view text, std::opt
             const float cube = choices[i]->voxel >= 0.0F ? choices[i]->voxel : voxel;
             std::shared_ptr<const CookedPolygonAsset> crystalPolygons; std::shared_ptr<const CookedVoxelAsset> crystalVoxels;
             if (ok && plant->crystals) { // finer voxels than the rock, or crystals would be single cubes
-                if (cube > 0.0F) crystalVoxels = crystals_to_voxels(*plant->crystals, std::clamp(0.2F * cube, 0.003F, 0.012F), 0x56480000ULL + i);
+                if (cube > 0.0F) crystalVoxels = crystals_to_voxels(*plant->crystals, std::clamp(0.2F * cube, 0.001F, 0.012F), 0x56480000ULL + i);
                 else crystalPolygons = crystals_to_polygons(*plant->crystals, 0x56480000ULL + i);
             }
             if (ok && cube > 0.0F) {

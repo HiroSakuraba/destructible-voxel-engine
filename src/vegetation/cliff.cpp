@@ -1,6 +1,7 @@
 // Rock faces built from the blocks that they break into. Everything is laid out in the rock's own frame (a along the
 // beds, s up through them, c out of the wall) and then folded, fanned and tilted into place.
 #include "cliff.hpp"
+#include "cutting.hpp"
 
 namespace dve::vegetation {
 namespace {
@@ -39,28 +40,6 @@ Facet facet(float u, float v, int n, std::uint32_t salt) {
     for (int j = cy - 1; j <= cy + 1; ++j) for (int i = cx - 1; i <= cx + 1; ++i) { const float dx = x - static_cast<float>(i) - 0.5F - 0.8F * (tile_hash(i, j, n, n, salt) - 0.5F), dy = y - static_cast<float>(j) - 0.5F - 0.8F * (tile_hash(i, j, n, n, salt + 1U) - 0.5F), d = std::abs(dx) * 0.8F + dy * dy + 0.5F * std::abs(dy); if (d < far) { far = d; f.code = tile_hash(i, j, n, n, salt + 2U); f.rise = (dx * (tile_hash(i, j, n, n, salt + 3U) - 0.5F) + dy * (tile_hash(i, j, n, n, salt + 4U) - 0.5F) + 0.35F * (f.code - 0.5F)); } }
     f.rise *= 0.16F * 1.0F; return f;
 }
-// ---- Cutting triangles where a field changes sign -------------------------------------------------------------------
-struct Corner { Float3 p, n, c; float u{}, v{}, l{}; };
-Corner middle_of(const Corner& a, const Corner& b, float t) { const auto m = [t](float x, float y) { return x + (y - x) * t; }; return {a.p + (b.p - a.p) * t, a.n + (b.n - a.n) * t, a.c + (b.c - a.c) * t, m(a.u, b.u), m(a.v, b.v), m(a.l, b.l)}; }
-using Three = std::array<Corner, 3>;
-// Hands over the parts where the field is below 0 (true) and above. Large triangles are halved until they are as small as `fine`; `metres`: the field is a distance.
-template <class Field, class Give> void split_by(const Three& t, const Field& field, float fine, bool metres, const Give& give, int depth = 0) {
-    const std::array<float, 3> d{field(t[0].p), field(t[1].p), field(t[2].p)}; std::array<float, 3> e{}; int widest = 0; for (int i = 0; i < 3; ++i) { e[static_cast<std::size_t>(i)] = length3(t[static_cast<std::size_t>((i + 1) % 3)].p - t[static_cast<std::size_t>(i)].p); if (e[static_cast<std::size_t>(i)] > e[static_cast<std::size_t>(widest)]) widest = i; }
-    const float longest = e[static_cast<std::size_t>(widest)]; const bool below = d[0] < 0.0F && d[1] < 0.0F && d[2] < 0.0F, above = d[0] >= 0.0F && d[1] >= 0.0F && d[2] >= 0.0F;
-    if (metres && (below || above) && std::min({std::abs(d[0]), std::abs(d[1]), std::abs(d[2])}) > 1.1F * longest) { give(t, below); return; }
-    if (longest > fine && depth < 18) { const auto i = static_cast<std::size_t>(widest), j = (i + 1U) % 3U, k = (i + 2U) % 3U; const Corner m = middle_of(t[i], t[j], 0.5F); split_by(Three{t[i], m, t[k]}, field, fine, metres, give, depth + 1); split_by(Three{m, t[j], t[k]}, field, fine, metres, give, depth + 1); return; }
-    if (below || above) { give(t, below); return; }
-    std::array<std::vector<Corner>, 2> side; for (std::size_t i = 0; i < 3U; ++i) {
-        const Corner &a = t[i], &b = t[(i + 1U) % 3U]; const bool in = d[i] < 0.0F; side[in ? 0U : 1U].push_back(a); if (in == (d[(i + 1U) % 3U] < 0.0F)) continue;
-        float low = 0.0F, high = 1.0F; for (int k = 0; k < 7; ++k) { const float m = 0.5F * (low + high); ((field(a.p + (b.p - a.p) * m) < 0.0F) == in ? low : high) = m; } const Corner m = middle_of(a, b, 0.5F * (low + high)); side[0].push_back(m); side[1].push_back(m);
-    }
-    for (std::size_t s = 0; s < 2U; ++s) for (std::size_t i = 2; i < side[s].size(); ++i) give(Three{side[s][0], side[s][i - 1U], side[s][i]}, s == 0U);
-}
-// Collects triangles for one material; corners at one place with one normal are kept once
-struct Gather {
-    Builder::Part& to; std::map<std::array<float, 6>, std::uint32_t> known;
-    void add(const Three& t, float paint) { for (const Corner& c : t) { const Float3 n = unit3(c.n); const auto [it, fresh] = known.try_emplace({c.p.x, c.p.y, c.p.z, n.x, n.y, n.z}, static_cast<std::uint32_t>(to.vertices.size())); if (fresh) to.vertices.push_back({c.p.x, c.p.y, c.p.z, pack_normal(n), c.u, c.v, pack_color(c.c * paint, 0.0F), byte_of(std::clamp(c.l, 0.0F, 1.0F))}); to.indices.push_back(it->second); } }
-};
 Float3 pale(Float3 c, float t) { const float g = 0.3F * c.x + 0.6F * c.y + 0.1F * c.z; return mix(c, {g, g, g}, t); }
 } // namespace
 

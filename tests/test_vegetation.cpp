@@ -1,6 +1,7 @@
 // Every maker grows, the same seed gives the same plant, both forms (polygons, voxels) hold together, dials do
 // something, and mistakes are explained.
 #include "dve/vegetation.hpp"
+#include "dve/geology/mineral_specimens.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -33,7 +34,13 @@ PlantAsset grow(const std::string& species, std::map<std::string, std::string> s
 bool same(const PlantAsset& a, const PlantAsset& b) {
     if (a.levels.size() != b.levels.size() || a.materials.size() != b.materials.size()) return false;
     for (std::size_t l = 0; l < a.levels.size(); ++l) { const auto &x = a.levels[l].vertices, &y = b.levels[l].vertices; if (x.size() != y.size() || std::memcmp(x.data(), y.data(), x.size() * sizeof(PlantVertex)) != 0) return false; }
-    for (std::size_t m = 0; m < a.materials.size(); ++m) if (a.materials[m].baseColor.texels != b.materials[m].baseColor.texels || a.materials[m].normal.texels != b.materials[m].normal.texels) return false;
+    for (std::size_t m = 0; m < a.materials.size(); ++m) if (a.materials[m].baseColor.texels != b.materials[m].baseColor.texels || a.materials[m].normal.texels != b.materials[m].normal.texels || a.materials[m].mask.texels != b.materials[m].mask.texels) return false;
+    if ((a.crystals == nullptr) != (b.crystals == nullptr)) return false;
+    if (a.crystals) {
+        const auto &x = a.crystals->scene->crystals, &y = b.crystals->scene->crystals; const auto &m = a.crystals->scene->materials, &n = b.crystals->scene->materials; if (x.size() != y.size() || m.size() != n.size()) return false;
+        for (std::size_t i = 0; i < x.size(); ++i) if (x[i].center.x != y[i].center.x || x[i].center.y != y[i].center.y || x[i].half_width != y[i].half_width || x[i].half_length != y[i].half_length || x[i].material != y[i].material || x[i].flaws.size() != y[i].flaws.size()) return false;
+        for (std::size_t i = 0; i < m.size(); ++i) if (m[i].absorb_a.x != n[i].absorb_a.x || m[i].absorb_b.y != n[i].absorb_b.y || m[i].cloud != n[i].cloud) return false;
+    }
     return true;
 }
 void refuses(const std::string& species, std::map<std::string, std::string> settings, const std::string& says) {
@@ -49,7 +56,7 @@ void both_forms(const std::string& species, float voxel, std::map<std::string, s
 // One of `parts` shares of every made kind, so that the work can be split over several tests
 void every_kind(std::size_t part, std::size_t parts) {
     std::size_t n = 0U; for (const auto& s : plant_species()) {
-        bool made = false; for (const char* f : {"trunk:", "stone:", "cliff:", "fungus:", "moss:", "lichen:", "grass:"}) made = made || s.name.starts_with(f);
+        bool made = false; for (const char* f : {"trunk:", "stone:", "cliff:", "specimen:", "metal:", "ore:", "fungus:", "moss:", "lichen:", "grass:"}) made = made || s.name.starts_with(f);
         if (!made || n++ % parts != part) continue;
         if (s.name.starts_with("cliff:")) { sound(grow(s.name, {{"map", "128"}, {"width", "3"}, {"tall", "2"}}), s.name); continue; }
         sound(grow(s.name, s.name.starts_with("grass:") ? std::map<std::string, std::string>{} : std::map<std::string, std::string>{{"map", "128"}}), s.name);
@@ -87,7 +94,7 @@ void solids() {
     }
 }
 void repeats() {
-    for (const char* s : {"trunk:pine", "stone:gneiss", "moss:cushion", "grass:foxtail", "fungus:fly-agaric", "cliff:columns"}) {
+    for (const char* s : {"trunk:pine", "stone:gneiss", "moss:cushion", "grass:foxtail", "fungus:fly-agaric", "cliff:columns", "specimen:seam", "metal:copper", "ore:galena"}) {
         const std::map<std::string, std::string> set = std::string(s).starts_with("grass:") ? std::map<std::string, std::string>{} : std::map<std::string, std::string>{{"map", "128"}};
         const PlantAsset a = grow(s, set, 5U), b = grow(s, set, 5U), c = grow(s, set, 6U); check(same(a, b), std::string(s) + ": one seed gave two plants"); check(!same(a, c), std::string(s) + ": two seeds gave one plant");
     }
@@ -111,9 +118,43 @@ void cliffs(bool columns) { // small faces, so that every dial can be tried
     if (columns) return;
     auto folds = plain; folds["fold"] = "0.6"; const PlantAsset f = grow("cliff:chevron", folds); for (const auto& [d, v] : {std::pair{"fold_length", "0.8"}, {"fold_sharp", "0"}}) { auto set = folds; set[d] = v; check(!same(f, grow("cliff:chevron", set)), std::string("cliff:chevron: ") + d + " changes nothing"); }
 }
+// Crystals in hand-sized rocks and in rock faces: every dial does something, and both forms come out
+void changes(const std::string& species, const std::map<std::string, std::string>& plain, std::initializer_list<std::pair<const char*, const char*>> dials) {
+    const PlantAsset a = grow(species, plain); sound(a, species); for (const auto& [d, v] : dials) { auto set = plain; set[d] = v; const PlantAsset b = grow(species, set); check(sound(b, species + " with " + d + "=" + v) && !same(a, b), species + ": " + d + " changes nothing"); }
+}
+void crystals() {
+    const std::map<std::string, std::string> plain{{"map", "128"}}; const PlantAsset geode = grow("specimen:geode", plain); check(geode.crystals && geode.crystals->scene->crystals.size() > 200U, "a geode has few crystals");
+    if (geode.crystals) {
+        const auto mesh = crystals_to_polygons(*geode.crystals, 1U); check(mesh && !mesh->indices.empty() && mesh->crystals && !mesh->crystals->shadow, "crystals as polygons");
+        const auto cubes = crystals_to_voxels(*geode.crystals, 0.003F, 2U); check(cubes && cubes->object.occupied_voxel_count() > 1000U && cubes->crystals, "crystals as voxels");
+    }
+    both_forms("specimen:dogtooth", 0.006F, plain); check(grow("specimen:geode", {{"map", "128"}, {"crystals", "0"}}).crystals == nullptr, "crystals=0 still grew some");
+    changes("specimen:seam", plain, {{"size", "0.2"}, {"open", "0.5"}, {"crystal_size", "0.7"}, {"scattered", "0"}, {"rust", "1"}, {"dirt", "0"}, {"crumbly", "0"}, {"holes", "1"}, {"collar", "0"}, {"rind", "2"}, {"crystal_stain", "0"}, {"clarity", "1"}, {"crystal_damage", "0"}, {"quartz", "amethyst"}, {"rock_color", "#3366aa"}, {"rust_color", "#33aa66"}, {"crust_color", "#33aa66"}});
+}
+void pockets() {
+    const std::map<std::string, std::string> plain{{"map", "128"}, {"width", "2"}, {"tall", "1.6"}, {"pocket", "0.6"}}; const PlantAsset a = grow("cliff:pegmatite", plain); check(sound(a, "cliff:pegmatite") && a.crystals && a.crystals->scene->crystals.size() > 60U && a.materials.size() == 6U, "a pocket has few crystals");
+    check(grow("cliff:granite", {{"map", "128"}, {"width", "2"}, {"tall", "1.6"}}).crystals == nullptr, "plain granite has crystals");
+    changes("cliff:pegmatite", plain, {{"pocket", "0.4"}, {"vein_width", "0.4"}, {"vein_dip", "60"}, {"quartz_veins", "0"}, {"crystals", "0.3"}, {"crystal_size", "0.6"}, {"feldspar", "0.3"}, {"smoke", "0"}, {"clay", "0"}, {"feldspar_color", "#66aa88"}, {"lining", "quartz"}, {"scattered", "2"}});
+}
+void metals() {
+    const std::map<std::string, std::string> plain{{"map", "128"}}; both_forms("metal:platinum", 0.002F, plain); both_forms("metal:osmium", 0.003F, plain); both_forms("metal:meteorite", 0.002F, plain); bool bare = false; for (const auto& m : grow("metal:gold", plain).materials) bare = bare || m.metal; check(bare, "gold is not a metal");
+    changes("metal:copper", plain, {{"size", "0.3"}, {"amount", "0.5"}, {"grain", "2"}, {"polish", "0"}, {"tarnish", "1"}, {"rock", "0"}, {"flat", "1"}, {"metal_color", "#33aa66"}, {"tarnish_color", "#33aa66"}, {"rock_color", "#3366aa"}}); changes("metal:gold_crystals", plain, {{"steps", "0"}}); changes("metal:platinum", plain, {{"pits", "0"}});
+}
+void ores() {
+    const std::map<std::string, std::string> plain{{"map", "128"}}; both_forms("ore:galena", 0.004F, plain); both_forms("ore:mica", 0.004F, plain);
+    const PlantAsset pyrite = grow("ore:pyrite", plain); std::string why; const auto cubes = voxelize_plant(pyrite, 0.003F, 3U, &why); check(cubes.has_value(), "ore as voxels: " + why); if (!cubes) return;
+    bool bare = false; for (const auto& m : cubes->materials) bare = bare || m.metallic > 0.5F; check(bare, "voxels of pyrite are not metal"); PlantAsset built; check(plant_of_voxels(pyrite, *cubes, built, &why) && built.materials.back().metal, "drawn voxels of pyrite are not metal");
+    check(grow("ore:mica", plain).crystals != nullptr, "mica has no clear sheets");
+}
+void ore_dials() {
+    const std::map<std::string, std::string> plain{{"map", "128"}};
+    changes("ore:galena", plain, {{"size", "0.3"}, {"ore", "0.9"}, {"crystals", "0.4"}, {"crystal_size", "0.6"}, {"polish", "0"}, {"tarnish", "1"}, {"rust", "0.8"}, {"rough", "0"}, {"holes", "0.8"}, {"grain", "2.5"}, {"pale", "0"}, {"metal_color", "#aa8833"}, {"rock_color", "#3366aa"}, {"rust_color", "#33aa66"}, {"pale_color", "#aa3333"}, {"clarity", "1"}}); changes("ore:pyrite", plain, {{"metal_color2", "#33aa66"}});
+}
 void mistakes() {
+    refuses("ore:cheese", {}, "no ore is called"); refuses("ore:pyrite", {{"rust", "7"}}, "rust must be"); refuses("ore:pyrite", {{"russt", "1"}}, "russt");
     refuses("trunk:nothing", {}, "no bark is called"); refuses("stone:cheese", {}, "no stone is called"); refuses("stone:granite", {{"finish", "wet"}}, "finish must be"); refuses("stone:granite", {{"vein", "jam"}}, "no vein is called");
     refuses("cliff:cheese", {}, "no cliff is called"); refuses("cliff:shale", {{"dip", "120"}}, "dip must be"); refuses("cliff:shale", {{"dipp", "1"}}, "dipp");
+    refuses("specimen:cheese", {}, "no specimen is called"); refuses("specimen:geode", {{"lining", "cheese"}}, "lining is"); refuses("specimen:geode", {{"open", "9"}}, "open must be"); refuses("metal:cheese", {}, "no metal is called"); refuses("metal:gold", {{"polish", "7"}}, "polish must be"); refuses("metal:gold", {{"polsh", "1"}}, "polsh");
     refuses("stone:granite", {{"wear", "7"}}, "wear must be"); refuses("trunk:oak", {{"bark_color", "green"}}, "must look like"); refuses("trunk:oak", {{"bark_dept", "1"}}, "bark_dept");
 }
 void scenes() {
@@ -127,7 +168,7 @@ void scenes() {
 int main(int argc, char** argv) {
     const std::string what = argc > 1 ? argv[1] : "forms";
     if (what == "kinds") every_kind(argc > 2 ? static_cast<std::size_t>(std::atoi(argv[2])) : 0U, argc > 3 ? static_cast<std::size_t>(std::atoi(argv[3])) : 1U);
-    else if (what == "forms") { forms(); solids(); } else if (what == "closed") closed_and_still(); else if (what == "repeats") repeats(); else if (what == "dials") dials(); else if (what == "cliffs" || what == "columns") cliffs(what == "columns"); else if (what == "mistakes") mistakes(); else if (what == "scenes") scenes(); else { std::cerr << "unknown part " << what << '\n'; return 2; }
+    else if (what == "forms") { forms(); solids(); } else if (what == "closed") closed_and_still(); else if (what == "repeats") repeats(); else if (what == "dials") dials(); else if (what == "crystals") crystals(); else if (what == "pockets") pockets(); else if (what == "metals") metals(); else if (what == "ores") ores(); else if (what == "ore-dials") ore_dials(); else if (what == "cliffs" || what == "columns") cliffs(what == "columns"); else if (what == "mistakes") mistakes(); else if (what == "scenes") scenes(); else { std::cerr << "unknown part " << what << '\n'; return 2; }
     if (failures == 0) std::cout << "vegetation tests passed: " << what << '\n';
     return failures == 0 ? 0 : 1;
 }

@@ -1,0 +1,12 @@
+DVE_VEGETATION 1
+field size=8 spacing=0.25 seed=1 quality=game
+wind speed=0
+light sky=physical azimuth=205 height=42 exposure=0.5
+ground soil=gravel hills=0 bumps=0 tile=1 shade=0.3
+place specimen:seam x=-0.42 z=0.12
+place specimen:geode x=0 z=0.12
+place specimen:dogtooth x=0.42 z=0.12
+place specimen:needles x=-0.42 z=-0.32
+place specimen:cluster x=0 z=-0.36
+place specimen:scattered x=0.42 z=-0.32
+view v x=0 z=1.15 eye=0.62 to_x=0 to_z=-0.05 to_eye=0.09 fov=38

@@ -935,6 +935,7 @@ int run(int argc, char** argv) {
             view.environment.sunIntensity *= light.sun;
             view.environment.exposure *= light.exposure * options.exposure;
             if (light.physicalSky) view.environment.skyMode = SkyMode::Physical;
+            if (light.studio) { view.environment.skyMode = SkyMode::Colors; view.environment.studioLamps = true; view.environment.skyColor = {0.30F, 0.31F, 0.33F}; view.environment.groundColor = {0.15F, 0.148F, 0.145F}; view.environment.sunColor = {1.0F, 0.97F, 0.93F}; }
             view.vegetation = plants.get();
             view.vegetationSeconds = options.still ? 1.7 : deterministic ? static_cast<double>(framesRendered) * static_cast<double>(options.fixedDt) : std::chrono::duration<double>(frameStart - plantStart).count();
             view.averageFrames = options.still;

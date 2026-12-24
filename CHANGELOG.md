@@ -4,6 +4,10 @@
   Vulkan, with levels of detail, wind, seasons, rain and shadows. `dve_grow_plant` exports any of them as `.dmesh` or `.dvox`.
 - Rocks (`stone:`): 60 kinds as solids of minerals, bands, veins and bubbles; river-worn, chipped, cracked, crumbly or polished.
 - Rock faces (`cliff:`): 16 kinds, from tilted sandstone and shale, chevron folds and slate to basalt columns, granite and undercuts.
+- Veins, open pockets and see-through crystals in rock faces (`cliff:pegmatite`, or `pocket`, `lining`, `scattered` on any face).
+- Hand-sized rocks with crystals growing in them (`specimen:`, 6 kinds) and native metals (`metal:`, 10 kinds).
+- Ores (`ore:`, 16 kinds): galena, pyrite, magnetite, molybdenite, stibnite, mica and others, as rock, crystals and metal in one piece.
+- Solids can be metal, as polygons and as voxels. `light sky=studio` lights one piece with soft lamps.
 - Bark (`trunk:`, `stump:`, `log:`, `twig:`): 28 kinds with splits, plates, peeling sheets, knots and thorns. Trees wear it too.
 - Grasses (31), fungi (48), mosses (6), lichens (12), leaves with galls, and an autumn mixer.
 - Ground: pebbles, gravel, sand, dirt and mud.

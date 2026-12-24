@@ -88,6 +88,9 @@ public:
     bool destroy_compute_pipeline(ComputePipelineHandle, std::string* = nullptr) override;
     [[nodiscard]] GraphicsPipelineHandle create_graphics_pipeline(const GraphicsPipelineDesc&,
                                                                    std::string* = nullptr) override;
+    [[nodiscard]] GraphicsPipelineHandle create_graphics_pipeline_async(const GraphicsPipelineDesc&,
+                                                                         std::string* = nullptr) override;
+    [[nodiscard]] PipelineBuildState graphics_pipeline_state(GraphicsPipelineHandle, std::string* = nullptr) override;
     bool destroy_graphics_pipeline(GraphicsPipelineHandle, std::string* = nullptr) override;
 
     [[nodiscard]] CommandListHandle begin_commands(QueueKind, std::string_view, std::string* = nullptr) override;
@@ -135,6 +138,7 @@ public:
 
 private:
     struct Impl;
+    [[nodiscard]] GraphicsPipelineHandle create_graphics_pipeline_impl(const GraphicsPipelineDesc&, bool async, std::string*);
     std::unique_ptr<Impl> impl_;
 };
 

@@ -124,6 +124,7 @@ struct CookedPolygonAsset {
     std::vector<PolygonSubmesh> submeshes;
     PolygonBounds bounds{};
     std::uint64_t contentHash{};
+    std::shared_ptr<const CrystalOptics> crystals; // see-through crystals of a solid graph; not stored in .dmesh
 };
 
 struct PolygonLodLevel {

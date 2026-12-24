@@ -3757,6 +3757,155 @@
       ]
     },
     {
+      "name": "player_crystal_copy_ps",
+      "source": "player_crystal_copy_ps.hlsl",
+      "stage": "pixel",
+      "entry": "main",
+      "profile": "ps_6_0",
+      "bindings": [
+        {
+          "name": "CrystalCopyConstants",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b2"
+        },
+        {
+          "name": "gPictureSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s0"
+        },
+        {
+          "name": "gDepthSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s1"
+        },
+        {
+          "name": "gPicture",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t0"
+        },
+        {
+          "name": "gDepth",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t1"
+        }
+      ]
+    },
+    {
+      "name": "player_crystal_depth_ps",
+      "source": "player_crystal_depth_ps.hlsl",
+      "stage": "pixel",
+      "entry": "main",
+      "profile": "ps_6_0",
+      "bindings": []
+    },
+    {
+      "name": "player_crystal_ps",
+      "source": "player_crystal_ps.hlsl",
+      "stage": "pixel",
+      "entry": "main",
+      "profile": "ps_6_0",
+      "bindings": [
+        {
+          "name": "CrystalFrameConstants",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b0"
+        },
+        {
+          "name": "CrystalDrawConstants",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b1"
+        },
+        {
+          "name": "gBehindSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s2"
+        },
+        {
+          "name": "gDiffuseSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s3"
+        },
+        {
+          "name": "gSpecularSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s4"
+        },
+        {
+          "name": "gStaticShadowSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s5"
+        },
+        {
+          "name": "gDynamicShadowSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s6"
+        },
+        {
+          "name": "gBehind",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t2"
+        },
+        {
+          "name": "gDiffuseIrradiance",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t3"
+        },
+        {
+          "name": "gSpecularPrefilter",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t4"
+        },
+        {
+          "name": "gStaticShadow",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t5"
+        },
+        {
+          "name": "gDynamicShadow",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t6"
+        }
+      ]
+    },
+    {
+      "name": "player_crystal_vs",
+      "source": "player_crystal_vs.hlsl",
+      "stage": "vertex",
+      "entry": "main",
+      "profile": "vs_6_0",
+      "bindings": [
+        {
+          "name": "CrystalFrameConstants",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b0"
+        },
+        {
+          "name": "CrystalDrawConstants",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b1"
+        }
+      ]
+    },
+    {
       "name": "player_ssao_ps",
       "source": "player_ssao_ps.hlsl",
       "stage": "pixel",

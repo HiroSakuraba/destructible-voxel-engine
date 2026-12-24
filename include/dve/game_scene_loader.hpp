@@ -17,6 +17,8 @@
 //       geometry "polygon" => the file is a .dmesh, decoded with read_dmesh and spawned with
 //         GameWorld::spawn_cooked_polygon_asset (or spawn_visual_polygon_asset when
 //         generateCollision=false);
+//       a .graph file (either geometry) => made here with cook_solid_graph() using the "graph"
+//         block; this takes time, so cook large solids beforehand with dve_cook_solid_graph;
 //       components => added to the object in order with their ids (GameWorld::add_component;
 //         a dve.membership component also sets tags, groups and layer);
 //       attachment => always a GameWorld attachment (socket and inherit flags preserved).

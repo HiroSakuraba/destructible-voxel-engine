@@ -27,6 +27,7 @@
 #include "dve/packed_brickmap.hpp"
 #include "dve/rigid_body_adapter.hpp"
 #include "dve/runtime_brickmap_world.hpp"
+#include "dve/solid_graph_asset.hpp"
 
 namespace dve {
 
@@ -210,6 +211,12 @@ struct RuntimeSceneHotReloadResult {
 // Unknown fields inside the block are rejected like everywhere else in the manifest.
 // Polygon objects are only understood by load_scene_into_game_world(); the path-based
 // RuntimeSceneWorld rejects them.
+//
+// An object's file may also be a solid node graph (.graph, see dve/solid_graph_asset.hpp). It is
+// made while the scene loads, as voxels or, with "geometry": "polygon", as polygons. Several
+// objects may name the same graph. Every field of its optional block is optional:
+//     "graph": {"node": "wall", "cellMeters": 0.02, "scale": 1, "colorDetail": 0, "dials": {"age": 0.8}}
+// Only load_scene_into_game_world() understands graphs.
 inline constexpr std::uint32_t kDvoxSceneExtensionVersion = 1U;
 
 enum class RuntimeSceneGeometry : std::uint8_t { Voxel, Polygon };
@@ -237,15 +244,17 @@ struct RuntimeSceneObjectMetadata {
     RuntimeSceneGeometry geometry{RuntimeSceneGeometry::Voxel};
     std::vector<Component> components;
     std::optional<RuntimeSceneAttachment> attachment;
+    SolidGraphUse graph; // only for .graph files
 };
 
 // Serializes the "extensions" value for one object (the text after `"extensions":`), in the
 // canonical form parse_dvoxscene_manifest() reads back. Returns an empty string when the
-// object needs no block (voxel geometry, no components, no attachment).
+// object needs no block (voxel geometry, no components, no attachment, no graph settings).
 [[nodiscard]] std::string dvoxscene_object_extensions_json(
     RuntimeSceneGeometry geometry,
     std::span<const Component> components,
-    const std::optional<RuntimeSceneAttachment>& attachment);
+    const std::optional<RuntimeSceneAttachment>& attachment,
+    const SolidGraphUse& graph = {});
 
 struct RuntimeSceneObjectStats {
     std::uint64_t voxels{};

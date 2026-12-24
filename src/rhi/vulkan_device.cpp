@@ -12,6 +12,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
+#include <future>
 #include <cstring>
 #include <limits>
 #include <string>
@@ -558,6 +559,11 @@ struct VulkanDevice::Impl {
         vk::Pipeline pipeline{};
         vk::PipelineLayout layout{};
     };
+    struct GraphicsBuildResult {
+        vk::Result result{};
+        vk::Pipeline pipeline{};
+        std::uint64_t nanoseconds{};
+    };
     struct GraphicsPipelineSlot {
         std::uint32_t generation{1};
         bool alive{};
@@ -565,6 +571,9 @@ struct VulkanDevice::Impl {
         vk::Pipeline pipeline{};
         vk::PipelineLayout layout{};
         vk::RenderPass compatibleRenderPass{};
+        // While the driver still compiles on another thread (create_graphics_pipeline_async)
+        std::future<GraphicsBuildResult> building;
+        vk::ShaderModule buildingVertex{}, buildingFragment{};
     };
     struct TimestampPoolSlot {
         std::uint32_t generation{1};
@@ -732,6 +741,24 @@ struct VulkanDevice::Impl {
         if (result == vk::ErrorDeviceLost) status = DeviceStatus::Lost;
         set_error(error, reason);
         return false;
+    }
+
+    [[nodiscard]] GraphicsBuildResult build_graphics_pipeline(const GraphicsPipelineDesc& desc, vk::ShaderModule vertex,
+        vk::ShaderModule fragment, vk::PipelineLayout layout, vk::RenderPass compatible) const;
+    void count_graphics_build(std::uint64_t nanoseconds) noexcept {
+        ++cacheStats.graphicsAttempts;
+        cacheStats.graphicsTotalNanoseconds += nanoseconds;
+        cacheStats.graphicsMaxNanoseconds = std::max(cacheStats.graphicsMaxNanoseconds, nanoseconds);
+    }
+    // Takes over what the other thread made, waiting for it if need be
+    bool finish_build(GraphicsPipelineSlot& slot, std::string* error) {
+        const GraphicsBuildResult built = slot.building.get();
+        if (slot.buildingFragment) fn.destroyShaderModule(device, slot.buildingFragment, nullptr);
+        if (slot.buildingVertex) fn.destroyShaderModule(device, slot.buildingVertex, nullptr);
+        slot.buildingFragment = {}; slot.buildingVertex = {};
+        slot.pipeline = built.pipeline;
+        count_graphics_build(built.nanoseconds);
+        return check(built.result, "vkCreateGraphicsPipelines", error);
     }
 
     void initialize() {
@@ -1184,6 +1211,8 @@ struct VulkanDevice::Impl {
     }
 
     void shutdown() noexcept {
+        // Pipelines still being compiled belong in the saved cache too
+        for (auto& slot : graphicsPipelines) if (slot.alive && slot.building.valid()) (void)finish_build(slot, nullptr);
         if (device && fn.deviceWaitIdle) (void)fn.deviceWaitIdle(device);
         (void)flush_pipeline_cache();
         if (device) {
@@ -1224,6 +1253,7 @@ struct VulkanDevice::Impl {
             if (fn.destroyPipeline && fn.destroyPipelineLayout && fn.destroyRenderPass) {
                 for (auto& slot : graphicsPipelines) {
                     if (!slot.alive) continue;
+                    if (slot.building.valid()) (void)finish_build(slot, nullptr);
                     if (slot.pipeline) fn.destroyPipeline(device, slot.pipeline, nullptr);
                     if (slot.layout) fn.destroyPipelineLayout(device, slot.layout, nullptr);
                     if (slot.compatibleRenderPass) fn.destroyRenderPass(device, slot.compatibleRenderPass, nullptr);
@@ -2778,8 +2808,131 @@ bool VulkanDevice::destroy_compute_pipeline(ComputePipelineHandle handle, std::s
     return true;
 }
 
+// The slow part: only reads its arguments, so it may run on any thread. Vulkan synchronises the pipeline cache itself.
+VulkanDevice::Impl::GraphicsBuildResult VulkanDevice::Impl::build_graphics_pipeline(
+    const GraphicsPipelineDesc& desc, vk::ShaderModule vertex, vk::ShaderModule fragment,
+    vk::PipelineLayout layout, vk::RenderPass compatible) const {
+    const bool hasFragment = static_cast<bool>(fragment);
+    const auto colorFormats = resolved_color_formats(desc);
+    std::array<vk::PipelineShaderStageCreateInfo, 2> stageStorage{};
+    stageStorage[0] = {vk::StructureTypePipelineShaderStageCreateInfo, nullptr, 0U,
+                       vk::ShaderStageVertexBit, vertex, desc.vertexEntryPoint.c_str(), nullptr};
+    std::uint32_t stageCount = 1U;
+    if (hasFragment) {
+        stageStorage[stageCount++] = {
+            vk::StructureTypePipelineShaderStageCreateInfo, nullptr, 0U,
+            vk::ShaderStageFragmentBit, fragment, desc.fragmentEntryPoint.c_str(), nullptr};
+    }
+    vk::VertexInputBindingDescription vertexBinding{};
+    std::vector<vk::VertexInputAttributeDescription> vertexAttributes;
+    if (desc.vertexBuffer) {
+        vertexBinding = {0U, desc.vertexBuffer->stride,
+            desc.vertexBuffer->perInstance
+                ? vk::VertexInputRateInstance : vk::VertexInputRateVertex};
+        vertexAttributes.reserve(desc.vertexAttributes.size());
+        for (const VertexAttributeDesc& attribute : desc.vertexAttributes)
+            vertexAttributes.push_back({attribute.location, 0U,
+                vulkan_vertex_format(attribute.format), attribute.offset});
+    }
+    const vk::PipelineVertexInputStateCreateInfo vertexInput{
+        vk::StructureTypePipelineVertexInputStateCreateInfo, nullptr, 0U,
+        desc.vertexBuffer ? 1U : 0U, desc.vertexBuffer ? &vertexBinding : nullptr,
+        static_cast<std::uint32_t>(vertexAttributes.size()), vertexAttributes.data()};
+    const vk::PipelineInputAssemblyStateCreateInfo assembly{
+        vk::StructureTypePipelineInputAssemblyStateCreateInfo, nullptr, 0U,
+        vk::PrimitiveTopologyTriangleList, 0U};
+    const vk::PipelineViewportStateCreateInfo viewportState{
+        vk::StructureTypePipelineViewportStateCreateInfo, nullptr, 0U,
+        1U, nullptr, 1U, nullptr};
+    const vk::PipelineRasterizationStateCreateInfo raster{
+        vk::StructureTypePipelineRasterizationStateCreateInfo, nullptr, 0U,
+        0U, 0U, vk::PolygonModeFill, vulkan_cull_mode(desc.cullMode),
+        vulkan_front_face(desc.frontFace), 0U, 0.0F, 0.0F, 0.0F, 1.0F};
+    const vk::PipelineMultisampleStateCreateInfo multisample{
+        vk::StructureTypePipelineMultisampleStateCreateInfo, nullptr, 0U,
+        vk::SampleCount1Bit, 0U, 0.0F, nullptr, 0U, 0U};
+    const vk::PipelineDepthStencilStateCreateInfo depth{
+        vk::StructureTypePipelineDepthStencilStateCreateInfo, nullptr, 0U,
+        desc.depthTest ? 1U : 0U, desc.depthWrite ? 1U : 0U,
+        vulkan_compare(desc.depthCompare), 0U, 0U, {}, {}, 0.0F, 1.0F};
+    vk::PipelineColorBlendAttachmentState blend{};
+    blend.colorWriteMask = vk::ColorComponentRBit | vk::ColorComponentGBit |
+                           vk::ColorComponentBBit | vk::ColorComponentABit;
+    if (desc.blend == BlendMode::Opaque) {
+        blend.blendEnable = 0U;
+        blend.srcColorBlendFactor = vk::BlendFactorOne;
+        blend.dstColorBlendFactor = vk::BlendFactorZero;
+        blend.srcAlphaBlendFactor = vk::BlendFactorOne;
+        blend.dstAlphaBlendFactor = vk::BlendFactorZero;
+    } else if (desc.blend == BlendMode::Alpha) {
+        blend.blendEnable = 1U;
+        blend.srcColorBlendFactor = vk::BlendFactorSrcAlpha;
+        blend.dstColorBlendFactor = vk::BlendFactorOneMinusSrcAlpha;
+        blend.srcAlphaBlendFactor = vk::BlendFactorOne;
+        blend.dstAlphaBlendFactor = vk::BlendFactorOneMinusSrcAlpha;
+    } else if (desc.blend == BlendMode::Additive) {
+        blend.blendEnable = 1U;
+        blend.srcColorBlendFactor = vk::BlendFactorOne;
+        blend.dstColorBlendFactor = vk::BlendFactorOne;
+        blend.srcAlphaBlendFactor = vk::BlendFactorOne;
+        blend.dstAlphaBlendFactor = vk::BlendFactorOne;
+    } else {
+        blend.blendEnable = 1U;
+        blend.srcColorBlendFactor = vk::BlendFactorDstColor;
+        blend.dstColorBlendFactor = vk::BlendFactorZero;
+        blend.srcAlphaBlendFactor = vk::BlendFactorOne;
+        blend.dstAlphaBlendFactor = vk::BlendFactorZero;
+    }
+    blend.colorBlendOp = vk::BlendOpAdd;
+    blend.alphaBlendOp = vk::BlendOpAdd;
+    std::vector<vk::PipelineColorBlendAttachmentState> blendAttachments(
+        colorFormats.size(), blend);
+    const vk::PipelineColorBlendStateCreateInfo blendState{
+        vk::StructureTypePipelineColorBlendStateCreateInfo, nullptr, 0U,
+        0U, 0, static_cast<std::uint32_t>(blendAttachments.size()),
+        blendAttachments.empty() ? nullptr : blendAttachments.data(),
+        {0.0F, 0.0F, 0.0F, 0.0F}};
+    const std::array<vk::DynamicState, 2> dynamicStates{
+        vk::DynamicStateViewport, vk::DynamicStateScissor};
+    const vk::PipelineDynamicStateCreateInfo dynamic{
+        vk::StructureTypePipelineDynamicStateCreateInfo, nullptr, 0U,
+        static_cast<std::uint32_t>(dynamicStates.size()), dynamicStates.data()};
+    const vk::GraphicsPipelineCreateInfo info{
+        vk::StructureTypeGraphicsPipelineCreateInfo, nullptr, 0U,
+        stageCount, stageStorage.data(),
+        &vertexInput, &assembly, nullptr, &viewportState, &raster,
+        &multisample, desc.depthFormat ? &depth : nullptr,
+        &blendState, &dynamic, layout, compatible, 0U, 0U, -1};
+    GraphicsBuildResult out;
+    const auto start = std::chrono::steady_clock::now();
+    out.result = fn.createGraphicsPipelines(device, pipelineCache, 1U, &info, nullptr, &out.pipeline);
+    out.nanoseconds = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now() - start).count());
+    return out;
+}
+
 GraphicsPipelineHandle VulkanDevice::create_graphics_pipeline(const GraphicsPipelineDesc& desc,
                                                                std::string* error) {
+    return create_graphics_pipeline_impl(desc, false, error);
+}
+
+GraphicsPipelineHandle VulkanDevice::create_graphics_pipeline_async(const GraphicsPipelineDesc& desc,
+                                                                    std::string* error) {
+    return create_graphics_pipeline_impl(desc, true, error);
+}
+
+PipelineBuildState VulkanDevice::graphics_pipeline_state(GraphicsPipelineHandle handle, std::string* error) {
+    auto* slot = impl_->graphics_pipeline(handle, error);
+    if (!slot) return PipelineBuildState::Failed;
+    if (slot->building.valid()) {
+        if (slot->building.wait_for(std::chrono::seconds{0}) != std::future_status::ready) return PipelineBuildState::Building;
+        if (!impl_->finish_build(*slot, error)) return PipelineBuildState::Failed;
+    }
+    return slot->pipeline ? PipelineBuildState::Ready : PipelineBuildState::Failed;
+}
+
+GraphicsPipelineHandle VulkanDevice::create_graphics_pipeline_impl(const GraphicsPipelineDesc& desc, bool async,
+                                                                    std::string* error) {
     if (!impl_->ready(error)) return {};
     if (!validate_vertex_input_layout(desc, error)) return {};
     const bool hasFragment = !desc.fragmentBytecode.empty() || !desc.fragmentEntryPoint.empty();
@@ -2833,106 +2986,22 @@ GraphicsPipelineHandle VulkanDevice::create_graphics_pipeline(const GraphicsPipe
                                                         &layout),
                           "vkCreatePipelineLayout", error);
     }
+    if (ok && async) {
+        const auto index = allocate_slot(impl_->graphicsPipelines);
+        auto& slot = impl_->graphicsPipelines[index];
+        slot.alive = true; slot.desc = desc; slot.pipeline = {};
+        slot.layout = layout; slot.compatibleRenderPass = compatible;
+        slot.buildingVertex = vertex; slot.buildingFragment = fragment;
+        slot.building = std::async(std::launch::async, [impl = impl_.get(), desc, vertex, fragment, layout, compatible] {
+            return impl->build_graphics_pipeline(desc, vertex, fragment, layout, compatible);
+        });
+        return {index, slot.generation};
+    }
     if (ok) {
-        std::array<vk::PipelineShaderStageCreateInfo, 2> stageStorage{};
-        stageStorage[0] = {vk::StructureTypePipelineShaderStageCreateInfo, nullptr, 0U,
-                           vk::ShaderStageVertexBit, vertex, desc.vertexEntryPoint.c_str(), nullptr};
-        std::uint32_t stageCount = 1U;
-        if (hasFragment) {
-            stageStorage[stageCount++] = {
-                vk::StructureTypePipelineShaderStageCreateInfo, nullptr, 0U,
-                vk::ShaderStageFragmentBit, fragment, desc.fragmentEntryPoint.c_str(), nullptr};
-        }
-        vk::VertexInputBindingDescription vertexBinding{};
-        std::vector<vk::VertexInputAttributeDescription> vertexAttributes;
-        if (desc.vertexBuffer) {
-            vertexBinding = {0U, desc.vertexBuffer->stride,
-                desc.vertexBuffer->perInstance
-                    ? vk::VertexInputRateInstance : vk::VertexInputRateVertex};
-            vertexAttributes.reserve(desc.vertexAttributes.size());
-            for (const VertexAttributeDesc& attribute : desc.vertexAttributes)
-                vertexAttributes.push_back({attribute.location, 0U,
-                    vulkan_vertex_format(attribute.format), attribute.offset});
-        }
-        const vk::PipelineVertexInputStateCreateInfo vertexInput{
-            vk::StructureTypePipelineVertexInputStateCreateInfo, nullptr, 0U,
-            desc.vertexBuffer ? 1U : 0U, desc.vertexBuffer ? &vertexBinding : nullptr,
-            static_cast<std::uint32_t>(vertexAttributes.size()), vertexAttributes.data()};
-        const vk::PipelineInputAssemblyStateCreateInfo assembly{
-            vk::StructureTypePipelineInputAssemblyStateCreateInfo, nullptr, 0U,
-            vk::PrimitiveTopologyTriangleList, 0U};
-        const vk::PipelineViewportStateCreateInfo viewportState{
-            vk::StructureTypePipelineViewportStateCreateInfo, nullptr, 0U,
-            1U, nullptr, 1U, nullptr};
-        const vk::PipelineRasterizationStateCreateInfo raster{
-            vk::StructureTypePipelineRasterizationStateCreateInfo, nullptr, 0U,
-            0U, 0U, vk::PolygonModeFill, vulkan_cull_mode(desc.cullMode),
-            vulkan_front_face(desc.frontFace), 0U, 0.0F, 0.0F, 0.0F, 1.0F};
-        const vk::PipelineMultisampleStateCreateInfo multisample{
-            vk::StructureTypePipelineMultisampleStateCreateInfo, nullptr, 0U,
-            vk::SampleCount1Bit, 0U, 0.0F, nullptr, 0U, 0U};
-        const vk::PipelineDepthStencilStateCreateInfo depth{
-            vk::StructureTypePipelineDepthStencilStateCreateInfo, nullptr, 0U,
-            desc.depthTest ? 1U : 0U, desc.depthWrite ? 1U : 0U,
-            vulkan_compare(desc.depthCompare), 0U, 0U, {}, {}, 0.0F, 1.0F};
-        vk::PipelineColorBlendAttachmentState blend{};
-        blend.colorWriteMask = vk::ColorComponentRBit | vk::ColorComponentGBit |
-                               vk::ColorComponentBBit | vk::ColorComponentABit;
-        if (desc.blend == BlendMode::Opaque) {
-            blend.blendEnable = 0U;
-            blend.srcColorBlendFactor = vk::BlendFactorOne;
-            blend.dstColorBlendFactor = vk::BlendFactorZero;
-            blend.srcAlphaBlendFactor = vk::BlendFactorOne;
-            blend.dstAlphaBlendFactor = vk::BlendFactorZero;
-        } else if (desc.blend == BlendMode::Alpha) {
-            blend.blendEnable = 1U;
-            blend.srcColorBlendFactor = vk::BlendFactorSrcAlpha;
-            blend.dstColorBlendFactor = vk::BlendFactorOneMinusSrcAlpha;
-            blend.srcAlphaBlendFactor = vk::BlendFactorOne;
-            blend.dstAlphaBlendFactor = vk::BlendFactorOneMinusSrcAlpha;
-        } else if (desc.blend == BlendMode::Additive) {
-            blend.blendEnable = 1U;
-            blend.srcColorBlendFactor = vk::BlendFactorOne;
-            blend.dstColorBlendFactor = vk::BlendFactorOne;
-            blend.srcAlphaBlendFactor = vk::BlendFactorOne;
-            blend.dstAlphaBlendFactor = vk::BlendFactorOne;
-        } else {
-            blend.blendEnable = 1U;
-            blend.srcColorBlendFactor = vk::BlendFactorDstColor;
-            blend.dstColorBlendFactor = vk::BlendFactorZero;
-            blend.srcAlphaBlendFactor = vk::BlendFactorOne;
-            blend.dstAlphaBlendFactor = vk::BlendFactorZero;
-        }
-        blend.colorBlendOp = vk::BlendOpAdd;
-        blend.alphaBlendOp = vk::BlendOpAdd;
-        std::vector<vk::PipelineColorBlendAttachmentState> blendAttachments(
-            colorFormats.size(), blend);
-        const vk::PipelineColorBlendStateCreateInfo blendState{
-            vk::StructureTypePipelineColorBlendStateCreateInfo, nullptr, 0U,
-            0U, 0, static_cast<std::uint32_t>(blendAttachments.size()),
-            blendAttachments.empty() ? nullptr : blendAttachments.data(),
-            {0.0F, 0.0F, 0.0F, 0.0F}};
-        const std::array<vk::DynamicState, 2> dynamicStates{
-            vk::DynamicStateViewport, vk::DynamicStateScissor};
-        const vk::PipelineDynamicStateCreateInfo dynamic{
-            vk::StructureTypePipelineDynamicStateCreateInfo, nullptr, 0U,
-            static_cast<std::uint32_t>(dynamicStates.size()), dynamicStates.data()};
-        const vk::GraphicsPipelineCreateInfo info{
-            vk::StructureTypeGraphicsPipelineCreateInfo, nullptr, 0U,
-            stageCount, stageStorage.data(),
-            &vertexInput, &assembly, nullptr, &viewportState, &raster,
-            &multisample, desc.depthFormat ? &depth : nullptr,
-            &blendState, &dynamic, layout, compatible, 0U, 0U, -1};
-        const auto start=std::chrono::steady_clock::now();
-        const auto native=impl_->fn.createGraphicsPipelines(impl_->device,
-                                  impl_->pipelineCache,1U,&info,nullptr,&pipeline);
-        const auto elapsed=static_cast<std::uint64_t>(std::chrono::duration_cast<
-            std::chrono::nanoseconds>(std::chrono::steady_clock::now()-start).count());
-        ++impl_->cacheStats.graphicsAttempts;
-        impl_->cacheStats.graphicsTotalNanoseconds+=elapsed;
-        impl_->cacheStats.graphicsMaxNanoseconds=std::max(
-            impl_->cacheStats.graphicsMaxNanoseconds,elapsed);
-        ok = impl_->check(native,"vkCreateGraphicsPipelines",error);
+        const auto built = impl_->build_graphics_pipeline(desc, vertex, fragment, layout, compatible);
+        pipeline = built.pipeline;
+        impl_->count_graphics_build(built.nanoseconds);
+        ok = impl_->check(built.result,"vkCreateGraphicsPipelines",error);
     }
     if (fragment) impl_->fn.destroyShaderModule(impl_->device, fragment, nullptr);
     impl_->fn.destroyShaderModule(impl_->device, vertex, nullptr);
@@ -2952,7 +3021,8 @@ GraphicsPipelineHandle VulkanDevice::create_graphics_pipeline(const GraphicsPipe
 bool VulkanDevice::destroy_graphics_pipeline(GraphicsPipelineHandle handle,
                                               std::string* error) {
     auto* slot = impl_->graphics_pipeline(handle, error); if (!slot) return false;
-    impl_->fn.destroyPipeline(impl_->device, slot->pipeline, nullptr);
+    if (slot->building.valid()) (void)impl_->finish_build(*slot, nullptr);
+    if (slot->pipeline) impl_->fn.destroyPipeline(impl_->device, slot->pipeline, nullptr);
     impl_->fn.destroyPipelineLayout(impl_->device, slot->layout, nullptr);
     impl_->fn.destroyRenderPass(impl_->device, slot->compatibleRenderPass, nullptr);
     slot->desc = {}; slot->pipeline = {}; slot->layout = {};
@@ -3141,6 +3211,7 @@ bool VulkanDevice::bind_graphics_pipeline(CommandListHandle commands,
     auto* list = impl_->command(commands, error);
     const auto* pipeline = impl_->graphics_pipeline(handle, error);
     if (!list || !pipeline) return false;
+    if (!pipeline->pipeline) { set_error(error, "Vulkan graphics pipeline is still being built"); return false; }
     if (!list->renderPassOpen ||
         resolved_color_formats(pipeline->desc) != list->activeColorFormats ||
         pipeline->desc.depthFormat != list->activeDepthFormat) {

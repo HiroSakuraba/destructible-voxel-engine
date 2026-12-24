@@ -16,6 +16,10 @@ namespace dve::player::shader_blobs {
 [[nodiscard]] std::span<const std::byte> player_present_vs() noexcept;
 [[nodiscard]] std::span<const std::byte> player_present_ps() noexcept;
 [[nodiscard]] std::span<const std::byte> player_rtp_volume_ps() noexcept;
+[[nodiscard]] std::span<const std::byte> player_crystal_vs() noexcept;
+[[nodiscard]] std::span<const std::byte> player_crystal_ps() noexcept;
+[[nodiscard]] std::span<const std::byte> player_crystal_depth_ps() noexcept;
+[[nodiscard]] std::span<const std::byte> player_crystal_copy_ps() noexcept;
 [[nodiscard]] std::span<const std::byte> player_ssao_ps() noexcept;
 [[nodiscard]] std::span<const std::byte> player_traced_ao_ps() noexcept;
 [[nodiscard]] std::span<const std::byte> player_traced_gi_ps() noexcept;

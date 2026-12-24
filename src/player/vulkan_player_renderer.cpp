@@ -32,6 +32,7 @@
 #include "dve/render/voxel_surface_mesher.hpp"
 #include "dve/rhi/vulkan_device.hpp"
 #include "dve/transform.hpp"
+#include "crystal_pass.hpp"
 #include "player_shader_blobs.hpp"
 
 namespace dve::player {
@@ -228,6 +229,7 @@ public:
         if (!device_) return;
         device_->wait_idle();
         std::string ignored;
+        crystals_.reset();
         voxelMeshes_.clear();
         polygonMeshes_.clear();
         destroy_targets();
@@ -637,6 +639,7 @@ public:
 
         // Geometry: voxel objects -> cached greedy meshes, polygons -> cached uploads.
         draws_.clear();
+        if (crystals_) crystals_->begin_frame();
         // An explicitly named voxel object can supply the experimental tracer's
         // coarse geometry while a separate polygon object supplies visible detail.
         // Keep it in view.objects so update_scene_grid still sees it.
@@ -650,6 +653,7 @@ public:
                 const float voxelSize = object.voxelSizeMeters > 0.0F ? object.voxelSizeMeters : kDefaultMetersPerVoxel;
                 const Float3 cell{object.voxelScale.x * voxelSize, object.voxelScale.y * voxelSize,
                                   object.voxelScale.z * voxelSize};
+                if (add_crystal_object(object, cell, object.materials)) { ++stats_.voxelInstances; continue; }
                 auto* mesh = voxel_mesh(object, cell, error);
                 if (mesh == nullptr) return false;
                 ++stats_.voxelInstances;
@@ -659,6 +663,7 @@ public:
                 draw.castsShadow = true;
                 draws_.push_back(draw);
             } else if (object.kind == GameGeometryKind::Polygon && object.polygon != nullptr) {
+                if (add_crystal_object(object, {}, {})) { ++stats_.polygonInstances; continue; }
                 auto* mesh = polygon_mesh(*object.polygon, error);
                 if (mesh == nullptr) return false;
                 ++stats_.polygonInstances;
@@ -783,6 +788,9 @@ public:
             stats_.gpu.mainSceneMs = liveStats.gpuMainPassMilliseconds;
             recompute_gpu_total();
         }
+        // Before the smoke, which may drift in front of the crystals
+        if (crystals_ && crystals_->anything_to_draw() && !draw_crystals(view, camera, constants, error))
+            return stage_failed("clear crystals", error);
         rtpActive_ = false;
         if (view.rtpVolume != nullptr && view.rtpVolume->valid() &&
             !record_rtp_volume(*view.rtpVolume, environment, camera, error))
@@ -1281,6 +1289,11 @@ public:
             render::SceneGridObject entry;
             entry.id = object.id;
             entry.voxels = object.voxels;
+            // Light passes the clear crystals, so only the rest of the object is in its way
+            if (const auto* split = object.crystals != nullptr && crystals_ ? crystals_->find(object.id) : nullptr) {
+                if (split->opaque.asset.vertices.empty()) continue;
+                entry.voxels = split->opaqueVoxels.get();
+            }
             entry.transform = object.transform;
             entry.cellMeters = {object.voxelScale.x * voxelSize, object.voxelScale.y * voxelSize,
                                 object.voxelScale.z * voxelSize};
@@ -1999,6 +2012,54 @@ private:
         return &mesh;
     }
 
+    // Objects with see-through crystals: the solid part is drawn as usual, the clear part here only casts a shadow and
+    // is added by draw_crystals(). False: draw the object the ordinary way.
+    bool add_crystal_object(const GameRenderObject& object, Float3 cell, std::span<const VoxelMaterialDefinition> materials) {
+        if (object.crystals == nullptr || crystalsFailed_) return false;
+        if (!crystals_) { crystals_ = std::make_unique<CrystalPass>(*device_); crystals_->begin_frame(); }
+        const auto matrix = rigid_matrix(object.transform);
+        std::string why;
+        // Pictures that are kept or compared must not depend on how fast the driver is
+        const bool wait = options_.captureFrames || options_.surface.kind == platform::NativeSurfaceKind::Unavailable;
+        const rhi::PipelineBuildState state = crystals_->prepare(wait, &why);
+        if (state == rhi::PipelineBuildState::Building) return false;
+        CrystalPass::Split* split = state == rhi::PipelineBuildState::Failed ? nullptr : crystals_->split(object, cell, matrix, materials, &why);
+        if (split == nullptr) {
+            std::fprintf(stderr, "dve_player: clear crystals are drawn opaque: %s\n", why.c_str());
+            crystalsFailed_ = true;
+            return false;
+        }
+        for (const CrystalPass::Mesh* mesh : {&split->opaque, &split->caster}) {
+            if (mesh->asset.vertices.empty()) continue;
+            render::LivePolygonDraw draw{mesh->mirror.get(), &mesh->asset, 1U};
+            draw.objectToWorld = matrix;
+            draw.castsShadow = true;
+            draw.shadowOnly = mesh == &split->caster;
+            draws_.push_back(draw);
+        }
+        return true;
+    }
+
+    bool draw_crystals(const PlayerRenderView& view, const CameraFrame& camera, std::span<const std::byte> constants, std::string* error) {
+        CrystalPass::Frame frame;
+        frame.color = hdr_;
+        frame.depth = depth_;
+        frame.colorView = hdrView_;
+        frame.depthView = depthView_;
+        frame.width = width_;
+        frame.height = height_;
+        frame.liveConstants = constants;
+        frame.viewProjection = camera.viewProjection;
+        frame.inverseViewProjection = invert(camera.viewProjection);
+        frame.camera = camera.position;
+        frame.verticalFieldOfViewRadians = view.camera.verticalFieldOfViewRadians;
+        frame.lighting = &lighting_;
+        frame.shadows = &atlas_;
+        frame.sampler = depthSampler_;
+        frame.triangle = triangleIndices_;
+        return crystals_->draw(frame, error);
+    }
+
     // Material descriptor tables are keyed by asset content hash: drop entries for assets that
     // no longer exist (re-meshed voxels, despawned objects) so they do not accumulate.
     void forget_asset(std::uint64_t contentHash) {
@@ -2010,6 +2071,7 @@ private:
 
     void prune_caches() {
         bool idle = false;
+        if (crystals_) for (const std::uint64_t hash : crystals_->prune()) forget_asset(hash);
         for (auto it = voxelMeshes_.begin(); it != voxelMeshes_.end();) {
             if (it->second.lastFrame == frameIndex_) { ++it; continue; }
             if (!idle) { device_->wait_idle(); idle = true; }
@@ -2136,6 +2198,7 @@ private:
 
     void destroy_targets() {
         if (!device_) return;
+        if (crystals_) crystals_->destroy_targets();
         std::string ignored;
         if (aoGroup_) (void)device_->destroy_bind_group(aoGroup_, &ignored);
         if (aoView_) (void)device_->destroy_texture_view(aoView_, &ignored);
@@ -2257,6 +2320,8 @@ private:
     rhi::TextureHandle giTexture_{};
     rhi::TextureViewHandle giView_{};
     rhi::BufferHandle gridBuffer_{};
+    std::unique_ptr<CrystalPass> crystals_; // made when the first see-through crystal appears
+    bool crystalsFailed_{};
     std::size_t gridCapacity_{};
     bool gridUploaded_{};
     render::SceneVoxelGrid grid_;

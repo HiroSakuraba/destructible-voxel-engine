@@ -1,0 +1,219 @@
+// Clear crystals of solid graphs in dve_player, drawn after everything else.
+//
+// The view ray is bent into the crystal and followed through its own flat faces: cracks, bubbles, needles and specks,
+// absorption by colour zones, clouds, veils and inner reflections, then out again and on through its neighbours. What
+// lies behind comes from the finished picture where the ray crosses something visible, else from the sky.
+// Materials, flaws and formulas are those of crystal_game.hlsl; only the lights are DVE's sun, sky and shadows.
+#include "crystal/common/mineral_trace.hlsli"
+#include "crystal/player_crystal_shared.hlsli"
+#include "common/cascaded_shadow_map.hlsli"
+
+DVE_LIVE_IMAGE(2,1) Texture2D<float4> gBehind : register(t2);
+DVE_LIVE_IMAGE(2,1) SamplerState gBehindSampler : register(s2);
+DVE_LIVE_IMAGE(3,1) TextureCube<float4> gDiffuseIrradiance : register(t3);
+DVE_LIVE_IMAGE(3,1) SamplerState gDiffuseSampler : register(s3);
+DVE_LIVE_IMAGE(4,1) TextureCube<float4> gSpecularPrefilter : register(t4);
+DVE_LIVE_IMAGE(4,1) SamplerState gSpecularSampler : register(s4);
+DVE_LIVE_IMAGE(5,1) Texture2D<float> gStaticShadow : register(t5);
+DVE_LIVE_IMAGE(5,1) SamplerComparisonState gStaticShadowSampler : register(s5);
+DVE_LIVE_IMAGE(6,1) Texture2D<float> gDynamicShadow : register(t6);
+DVE_LIVE_IMAGE(6,1) SamplerComparisonState gDynamicShadowSampler : register(s6);
+
+// ---- light ----------------------------------------------------------------------------------
+static float3 gSunLight = 0;      // sunlight on a surface facing it, 0 in shadow
+static float3 gToSun = 0;         // in the specimen
+static float gEyeFar = 0;         // metres from the camera to the face being shaded
+
+float3 Turned(float3 d) { float s = sin(gEnvironmentParameters.x), c = cos(gEnvironmentParameters.x); return float3(c * d.x + s * d.z, d.y, -s * d.x + c * d.z); }
+// Radiance of a white surface under the sky
+float3 SkyDiffuse(float3 n) { return gDiffuseIrradiance.SampleLevel(gDiffuseSampler, Turned(ToWorldDirection(n)), 0).rgb * (max(gEnvironmentParameters.y, 0) / kPi); }
+float3 Sky(float3 d, float rough) { return gSpecularPrefilter.SampleLevel(gSpecularSampler, Turned(ToWorldDirection(d)), saturate(rough) * gEnvironmentParameters.w).rgb * max(gEnvironmentParameters.y, 0); }
+// The sun as a soft spot, wider on rough faces
+float3 SunSpot(float3 d, float rough) { float s = .0009F + rough * rough * .35F; return gSunLight * min(exp(-(1 - dot(d, gToSun)) / s) / (2 * kPi * s), 60.0F); }
+
+float ShadowNoise(float2 p) { return frac(52.9829189F * frac(dot(p, float2(0.06711056F, 0.00583715F)))); }
+float ShadowTile(Texture2D<float> atlas, SamplerComparisonState comparison, float2 uv, float depth, float4 scaleOffset, float angle) {
+    const float2 texel = gShadowAtlasTexelBias.xy, lo = scaleOffset.zw + .5F * texel, hi = scaleOffset.zw + scaleOffset.xy - .5F * texel;
+    float sum = 0;
+    [unroll] for (uint i = 0u; i < 8u; ++i) {
+        const float r = sqrt((float(i) + .5F) / 8.0F) * 2.0F, a = float(i) * 2.39996323F + angle;
+        sum += atlas.SampleCmpLevelZero(comparison, clamp(uv + float2(cos(a), sin(a)) * r * texel, lo, hi), depth);
+    }
+    return sum / 8.0F;
+}
+float SunVisibility(float3 world, float2 pixel) {
+    const uint cascades = min((uint)gCameraForwardCascadeCount.w, 4u);
+    if (cascades == 0u) return 1;
+    const float view = max(dot(world - gCameraWorldPosition.xyz, gCameraForwardCascadeCount.xyz), 0);
+    if (view > gCascadeSplitFar[cascades - 1u]) return 1;
+    const uint c = min(SelectShadowCascade(view, gCascadeSplitFar), cascades - 1u);
+    const float radius = max(gCascadeCenterRadius[c].w, 1e-5F);
+    const float3 r = world - gCascadeCenterRadius[c].xyz;
+    const float2 uv = float2(dot(r, gCascadeRight[c].xyz), -dot(r, gCascadeUp[c].xyz)) / radius * .5F + .5F;
+    if (any(uv < 0) || any(uv > 1)) return 1;
+    const float depth = (dot(world, gCascadeForward[c].xyz) - gCascadeDepth[c].x - gShadowAtlasTexelBias.z) / max(gCascadeDepth[c].y - gCascadeDepth[c].x, 1e-5F);
+    if (depth > 1) return 1;
+    const float2 at = uv * gCascadeAtlasScaleOffset[c].xy + gCascadeAtlasScaleOffset[c].zw; const float angle = ShadowNoise(pixel) * 6.2831853F;
+    const float lit = min(ShadowTile(gStaticShadow, gStaticShadowSampler, at, depth, gCascadeAtlasScaleOffset[c], angle),
+                          ShadowTile(gDynamicShadow, gDynamicShadowSampler, at, depth, gCascadeAtlasScaleOffset[c], angle));
+    return lerp(1.0F, lit, saturate(gSunColorShadowStrength.w));
+}
+
+bool IsClear(Hit h) { return h.prim != kNoPrim && int(materials[h.material].base.w + .5F) == 1; }
+// Sunlight that reaches x: its own specimen by rays, everything else by the shadow maps. The shadow maps also hold the
+// clear crystals, so they are read beyond the specimen.
+float3 SunAt(float3 x, float2 pixel) {
+    if (gSunDirectionIntensity.w <= 0) return 0;
+    float3 light = gSunColorShadowStrength.rgb * gSunDirectionIntensity.w, inv = 1 / gToSun, a = (nodes[0].lo - x) * inv, b = (nodes[0].hi - x) * inv, m = max(a, b);
+    float leave = max(min(m.x, min(m.y, m.z)), 0), from = 2e-3F;
+    [loop] for (int i = 0; i < 4 && gCrystal.x <= 0; ++i) {
+        Hit h; if (!SceneTrace(x + gToSun * from, gToSun, leave, -1, h)) break;
+        if (!IsClear(h)) return light * .04F;
+        light *= .80F * exp(-materials[h.material].zoneA.xyz * prims[h.prim].tone * prims[h.prim].halfW * .5F);
+        float3 en; from += h.t + 1e-4F; from += ExitCrystal(h.prim, x + gToSun * from, gToSun, en) + 1e-4F;
+    }
+    float3 out_ = ToWorld(x + gToSun * (leave + .02F));
+    return light * SunVisibility(out_ + gSunDirectionIntensity.xyz * (gShadowAtlasTexelBias.w + 2.5F * gCrystal.x * gCrystal.y), pixel);
+}
+float3 Lit(float3 n) { return SkyDiffuse(n) + gSunLight * (saturate(dot(n, gToSun)) / kPi); }
+
+// ---- the picture behind ---------------------------------------------------------------------------
+bool OnPicture(float3 world, out int2 pixel, out float far) {
+    float4 c = mul(gViewProjection, float4(world, 1)); far = distance(world, gCameraWorldPosition.xyz); float2 s = c.xy / max(c.w, 1e-6F) * .5F + .5F; pixel = int2(s * gPicture.xy);
+    return c.w > 0 && all(s > 0) && all(s < 1);
+}
+// Where the straight line from a to a + d * len (specimen) crosses something the camera sees. Steps grow with distance.
+bool PictureHit(float3 a, float3 d, float len, int steps, out float t, out float3 color) {
+    t = len; color = 0; float3 x0 = ToWorld(a), v = ToWorld(a + d * len) - x0; float whole = length(v), before = 0; int2 p; float far; if (whole < 1e-6F) return false;
+    float grow = pow(whole / min(whole, .02F * gCrystal.y) + 1.0F, 1.0F / float(steps)), first = whole / (pow(grow, float(steps)) - 1.0F + 1e-6F), size = 1;
+    bool even = grow < 1.02F;
+    [loop] for (int i = 1; i <= steps; ++i) {
+        size *= grow; float at = even ? whole * float(i) / float(steps) : min(first * (size - 1), whole);
+        if (!OnPicture(x0 + v * (at / whole), p, far)) return false;
+        float seen = gBehind.Load(int3(p, 0)).a, slack = (at - before) * 1.2F + .01F * gCrystal.y + gCrystal.x * gCrystal.y;
+        if (seen > 0 && seen <= far + 1e-4F && seen > far - slack && seen > gEyeFar - .02F * gCrystal.y) {
+            float lo = before, hi = at;
+            [unroll] for (int k = 0; k < 4; ++k) { float mid = .5F * (lo + hi); int2 q; if (!OnPicture(x0 + v * (mid / whole), q, far)) break; float s = gBehind.Load(int3(q, 0)).a; if (s > 0 && s <= far + 1e-4F && s > far - slack) { hi = mid; p = q; } else lo = mid; }
+            t = len * hi / whole; color = gBehind.Load(int3(p, 0)).rgb; return true;
+        }
+        before = at;
+    }
+    return false;
+}
+// Something solid met by a ray through the specimen's own geometry. False when the camera looks right through that place: it has been broken away.
+bool SolidSeen(Hit h, float3 x, float3 d, out float3 color) {
+    int2 p; float far, slack = .02F * gCrystal.y + 2.5F * gCrystal.x * gCrystal.y;
+    if (OnPicture(ToWorld(x), p, far)) { float4 b = gBehind.Load(int3(p, 0)); if (b.a > 0 && abs(b.a - far) < slack) { color = b.rgb; return true; } if (gCrystal.x > 0 && (b.a == 0 || b.a > far + 2 * slack)) { color = 0; return false; } }
+    Material m = materials[h.material]; float3 n = dot(h.smoothN, d) < 0 ? h.smoothN : h.n, base = h.painted <= -2 ? UnpackColor(h.painted) : lerp(m.base.xyz, m.base2.xyz, h.painted >= 0 ? h.painted : .5F) * (h.prim == kNoPrim ? 1.0F : prims[h.prim].tone);
+    color = m.base.w > 1.5F ? base * Sky(reflect(d, n), max(m.surface.x, .2F)) * .8F : base * Lit(n) * .75F; return true;
+}
+// Light from outside the specimen arriving against direction d
+float3 Beyond(float3 x, float3 d, float rough) { float t; float3 c; if (PictureHit(x, d, 60.0F / gCrystal.y, 14, t, c)) return c; return Sky(d, rough) + SunSpot(d, rough); }
+// ---- clear minerals ---------------------------------------------------------------------
+float3 PathAbsorption(Material m, uint i, float3 o, float3 v, float len) {
+    Prim c = prims[i]; float along = dot(v, c.axis); float3 two = m.pleo.w > 0 ? 1 - (1 - along * along) * .5F * (1 - m.pleo.xyz) : 1.0F;
+    if (int(m.zoneB.w + .5F) == 0) return m.zoneA.xyz * c.tone * two;
+    float3 s = 0; [loop] for (int k = 0; k < 4 + gMore; ++k) s += Absorption(m, c, o + v * (len * (float(k) + .5F) / 4.0F)); return s * .25F * two;
+}
+float PathScattering(Material m, uint i, float3 o, float3 v, float len) { if (m.cloud.x <= 0) return 0; len = min(len, 1.5F / m.cloud.x); return .5F * (Scattering(m, prims[i], o + v * (len * .18F)) + Scattering(m, prims[i], o + v * (len * .78F))); }
+bool Within(uint i, float3 x) { Prim p = prims[i]; float3 r = x - p.center; for (uint k = 0; k < p.planeCount; ++k) { float4 q = planes[p.planeStart + k]; if (dot(q.xyz, r) > q.w - 2e-4F) return false; } return p.planeCount > 0 && !Chipped(p, r); }
+// Light that reaches y from direction b inside the crystal, after up to two inner reflections
+float3 InnerLight(Material m, uint cur, float ior, float3 y, float3 b, float3 a, float3 rest, float cloudy) {
+    float3 L = 0, T = 1; const float3 gone = a + cloudy * .55F;
+    [loop] for (int i = 0; i < 2 + gMore; ++i) {
+        float3 bn, w; y += b * 3e-5F; const float len = ExitCrystal(cur, y, b, bn); const float3 left = exp(-gone * len);
+        L += T * (1 - left) * rest * (cloudy * .55F) / max(gone, 1e-4F); T *= left; const bool leaves = ClearRefract(b, -bn, ior, w); const float R = leaves ? ClearDielectricFresnel(-dot(b, -bn), ior, 1) : 1.0F;
+        if (leaves) L += T * (1 - R) * (Sky(w, .12F) + SunSpot(w, .12F)); T *= R; y += b * len; b = reflect(b, bn);
+    }
+    return lerp(L + T * rest, rest, .3F);
+}
+// Voxels stand a little beside the crystal's true faces
+float3 PushInside(uint i, float3 x) {
+    Prim p = prims[i]; if (p.planeCount == 0) { float3 r = x - p.center; float l = length(r); return l < p.halfW * .999F ? x : p.center + r * (p.halfW * .999F / l); }
+    [unroll] for (int pass = 0; pass < 2; ++pass) for (uint k = 0; k < p.planeCount; ++k) { float4 q = planes[p.planeStart + k]; float e = q.w - dot(q.xyz, x - p.center); if (e < 1e-4F) x += q.xyz * (e - 1.5e-4F); }
+    return x;
+}
+
+float4 main(CrystalPoint p) : SV_Target0 {
+    gMore = int(gPicture.z);
+    const uint first = p.crystal; Prim c = prims[first]; uint material = c.material; Material m = materials[material];
+    const float3 x = p.x, eye = ToSpecimen(gCameraWorldPosition.xyz), d = normalize(x - eye); float3 g = normalize(p.n);
+    if (dot(g, d) > -.01F) g = normalize(g - d * (dot(g, d) + .01F)); // the rounded wall of a hollow seen at its rim: skipping it would leave a hole
+
+    gEyeFar = distance(ToWorld(x), gCameraWorldPosition.xyz); gPixel = distance(x, eye) * gCrystal.z; gToSun = ToSpecimenDirection(gSunDirectionIntensity.xyz); gSunLight = SunAt(x + g * 1e-3F, p.clip.xy);
+    const bool voxels_ = gCrystal.x > 0; const float3 lp = ToLocal(c, x) + Unit(c.id) * 9.0F; float3 sm = g, onFace = x;
+    if (voxels_) { if (abs(FaceDistances(c, x).x) < 1.3F * gCrystal.x) sm = FaceNormal(first, x); if (dot(sm, d) >= -.02F) sm = g; onFace = PushInside(first, x); }
+    if (m.edge.w > 0) sm = RoundEdges(first, onFace, sm, m.edge.w);
+    float3 n = ReliefNormal(m, first, onFace, sm); if (dot(n, d) >= -.02F) n = sm;
+    const float rough = m.surface.x; float ior = m.zoneA.w, stain = StainAmount(m, x);
+    if (Dusty(m, lp)) { stain = max(stain, .75F * saturate(.0044F / max(gPixel, 1e-6F))); m.stain.xyz = DustColor(m); } // specks fade when smaller than a pixel
+    const float nv = saturate(-dot(d, n)), F = ClearDielectricFresnel(nv, 1, ior); const float3 r = reflect(d, n);
+    float3 L = F * Sky(r, rough), T = 1 - F;
+    if (stain > .02F) { L += m.stain.xyz * Lit(n) * (T * stain); T *= 1 - stain; }
+    float3 o = onFace - g * 2e-5F, v; if (!ClearRefract(d, n, 1 / ior, v)) return float4(L, 1);
+    if (dot(v, g) >= 0) v = -g;
+
+    float3 en0, from0 = o; float run0 = ExitCrystal(first, o, v, en0); uint medium = first;
+    if (asuint(c.pad) > 0 && Within(asuint(c.pad) - 1, o + v * run0)) { medium = asuint(c.pad) - 1; from0 = o + v * run0; run0 = ExitCrystal(medium, from0, v, en0); c.halfW = prims[medium].halfW; }
+    const float3 body = PathAbsorption(m, medium, from0, v, run0); float cloudy = PathScattering(m, medium, from0, v, run0);
+    // Light spread out inside: thin where the crystal is clear, thick in dense clouds, which act like a surface
+    const float3 lit = .5F * (SkyDiffuse(n) + SkyDiffuse(-n)) + gSunLight * (.30F + .12F * dot(n, gToSun)) / kPi, thin = lit * exp(-body * (c.halfW * .45F)); float3 glow = thin;
+    if (cloudy > 0) { const float turned = cloudy * .5F * (1 - max(0.0F, m.optic.w)); const float3 s = sqrt(body / (body + turned + 1e-4F)), deep = (1 - s) * (1 - .139F * s) / (1 + 1.17F * s); glow = lerp(thin, deep * Lit(n), 1 - exp(-cloudy * c.halfW * .35F)); }
+
+    uint cur = first; const float blur = sqrt(rough * rough + m.surface.y * m.surface.y * 1.2F); const int bounces = int(gCrystal.w); int others = 0; m.veils.x = min(m.veils.x, 4.0F); bool alone = true, fresh = true;
+    [loop] for (int k = 0; k < bounces; ++k) {
+        float3 en, solid; const float len = ExitCrystal(cur, o, v, en); float at = len, t; bool ends = PictureHit(o, v, len, 8, t, solid); if (ends) at = t;
+        float3 rayO = o + v * 1e-4F, rayD = v; float rayL = ends ? 0 : len; int skip = int(material); bool go = false, moved = false;
+        // Two rays with one set of code: inside this crystal up to its far face, then outside from there
+        [loop] for (int side = 0; side < 2 + gMore; ++side) {
+            Hit h; const bool met = rayL > 0 && SceneTrace(rayO, rayD, rayL, skip, h);
+            if (side == 0) {
+                if (met && !IsClear(h) && SolidSeen(h, rayO + v * h.t, v, solid)) { ends = true; at = h.t; } // another mineral reaching into this crystal
+                const float3 a = alone && k == 0 ? body : PathAbsorption(m, cur, o, v, at), gone = a + cloudy * .55F, back = glow * (cloudy * .55F) / max(gone, 1e-4F);
+                float done = 0; bool stopped = false;
+                if (k == 0) { float3 vn; if (m.veils.x > 0 && VeilHit(m, prims[cur], o, v, at, t, vn)) { // a fracture sends part of the light back
+                    if (dot(vn, v) > 0) vn = -vn; const float vv = saturate(-dot(v, vn)), R = saturate(m.veils.y * (.08F + 1.3F * ClearDielectricFresnel(vv, ior, 1))); const float3 tint = m.needles.w > 0 ? lerp(1.0F, Rainbow(2.0F * vv + 1.2F * Noise((o + v * t) * 6, 3u)) * 1.3F, m.needles.w * .5F) : 1.0F;
+                    L += T * R * tint * exp(-gone * (t + c.halfW * .5F)) * lerp(glow, Sky(reflect(v, vn), .35F), .5F); T *= 1 - R; } }
+                [loop] for (int j = 0; j < 7 && k < 3 && prims[cur].flawCount > prims[cur].chipCount; ++j) { // cracks and things trapped inside, one after the other
+                    float3 fn; Flaw w; const float3 from = o + v * (done + 5e-5F); if (!FlawHit(prims[cur], from, v, at - done, t, fn, w)) break;
+                    const float3 pass_ = exp(-gone * t); L += T * (1 - pass_) * back; T *= pass_; done += t + 5e-5F; float3 y = o + v * done; if (dot(fn, v) > 0) fn = -fn; const float cn = saturate(-dot(fn, v)); const float3 b = reflect(v, fn);
+                    if (w.kind == kNeedle || w.kind == kSpeck) { L += T * (GuestColor(m, w) * lit * (.75F + .75F * cn) + (w.kind == kNeedle ? .15F * Sky(b, .3F) : 0)); stopped = true; break; }
+                    const bool crack = w.kind == kCrack; const float R = crack ? .06F + .94F * ClearDielectricFresnel(cn, ior, 1) : ClearDielectricFresnel(cn, ior, 1); const float3 tint = crack ? lerp(1.0F, Rainbow(1.7F * cn + 1.5F * Noise((y - prims[cur].center) / w.r * 1.6F, w.seed)) * 1.35F, .45F) : 1.0F;
+                    L += T * R * tint * InnerLight(m, cur, ior, y, b, a, glow, cloudy); T *= 1 - R;
+                    if (!crack) { ThroughBubble(ior, w.r, fn, y, v); o = y + v * 5e-5F; moved = true; break; }
+                }
+                if (stopped) { T = 0; break; } if (moved) break;
+                const float3 left = exp(-gone * (at - done)); L += T * (1 - left) * back; T *= left;
+                if (k < 2 && m.needles.x > 0) T *= NeedleShade(m, prims[cur], o, v, at);
+                if (ends) { L += T * solid; T = 0; break; }
+                const float3 e = o + v * len; const uint host_ = asuint(prims[cur].pad); // this crystal grows out of a larger one of the same mineral: no border between them
+                if (host_ > 0 && Within(host_ - 1, e)) { cur = host_ - 1; o = e; moved = true; break; }
+                go = ClearRefract(v, -en, ior, rayD); rayO = e + rayD * 2e-4F; rayL = go ? 1e3F : 0; skip = -1; o = e; continue;
+            }
+            const float R = go ? ClearDielectricFresnel(dot(v, en), ior, 1) : 1.0F;
+            if (go) {
+                const float3 y = rayO + rayD * h.t;
+                if (met && IsClear(h) && others < 4 && (R < .5F || k + 1 >= bounces)) { // on through a neighbour
+                    const Material m2 = materials[h.material]; float3 into; const float R2 = ClearDielectricFresnel(saturate(-dot(rayD, h.n)), 1, m2.zoneA.w);
+                    L += T * R * glow * .6F + T * (1 - R) * R2 * Sky(reflect(rayD, h.n), .1F); T *= (1 - R) * (1 - R2);
+                    if (!ClearRefract(rayD, h.n, 1 / m2.zoneA.w, into)) into = rayD;
+                    cur = h.prim; material = h.material; m = m2; ior = m.zoneA.w; o = y - h.n * 2e-5F; v = into; alone = false; ++others; fresh = false; moved = true; break;
+                }
+                float3 s; if (!(met && !IsClear(h) && SolidSeen(h, y, rayD, s))) {
+                    s = Beyond(rayO, rayD, blur);
+                    if (met && IsClear(h)) { const Material m2 = materials[h.material]; s = lerp(s, SkyDiffuse(h.n), .5F) * exp(-m2.zoneA.xyz * prims[h.prim].tone * prims[h.prim].halfW * .8F); }
+                    else if (m.optic.y > 0) { // red, green and blue leave in slightly different directions
+                        float3 wr = rayD, wb = rayD; ClearRefract(v, -en, DispersedIor(ior, m.optic.y, 610.0F), wr); ClearRefract(v, -en, DispersedIor(ior, m.optic.y, 460.0F), wb);
+                        s.x = max(0, s.x + clamp((Sky(wr, blur) + SunSpot(wr, blur)).x - (Sky(rayD, blur) + SunSpot(rayD, blur)).x, -s.x, 3)); s.z = max(0, s.z + clamp((Sky(wb, blur) + SunSpot(wb, blur)).z - (Sky(rayD, blur) + SunSpot(rayD, blur)).z, -s.z, 3));
+                    }
+                }
+                L += T * (1 - R) * s;
+            }
+            T *= R; v = reflect(v, -en); o -= en * 2e-5F;
+        }
+        if (max(T.x, max(T.y, T.z)) < .02F) break;
+        if (!fresh) { cloudy = PathScattering(m, cur, o, v, c.halfW); fresh = true; }
+    }
+    L += T * glow * .8F;
+    return float4(max(L, 0) + materials[prims[first].material].emit.xyz * (.55F + .45F * nv), 1);
+}

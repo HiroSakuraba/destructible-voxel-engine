@@ -219,6 +219,9 @@ struct GameWorldObjectState {
     double densityQuantumKilogramsPerCubicMeter{1.0};
     // Polygon objects: capture leaves this empty (saves re-read `source`); restore needs it.
     std::shared_ptr<const CookedPolygonAsset> polygon;
+    // Voxel objects from solid graphs: what is needed to see into clear crystals. Files do not store it (loading
+    // takes it from `source`); without it such crystals are drawn opaque.
+    std::shared_ptr<const CrystalOptics> crystals;
     // Physics body (static or dynamic) as the backend reports it.
     bool hasBody{};
     RigidBodyState body{};
@@ -315,6 +318,7 @@ struct GameRenderObject {
     // Cooked material table for assets spawned from .dvox (spawn_asset & friends). Empty for
     // create_object()/spawn_box objects; renderers should fall back to a default palette.
     std::span<const VoxelMaterialDefinition> materials;
+    const CrystalOptics* crystals{};                  // set when some materials are see-through crystals
     RigidTransform transform{};                       // current world transform (object origin)
     float voxelSizeMeters{};
     Float3 voxelScale{1,1,1};

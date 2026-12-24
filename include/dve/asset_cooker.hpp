@@ -15,6 +15,7 @@
 #include <string_view>
 #include <vector>
 
+#include "dve/crystal_optics.hpp"
 #include "dve/types.hpp"
 #include "dve/voxel_object.hpp"
 
@@ -438,6 +439,7 @@ struct CookedVoxelAsset {
     VoxelObject object;
     AssetCookerStats stats;
     std::vector<ImportDiagnostic> diagnostics;
+    std::shared_ptr<const CrystalOptics> crystals; // see-through crystals of a solid graph; not stored in .dvox
 
     explicit CookedVoxelAsset(std::uint64_t objectId = 1) : object(objectId) {}
 };

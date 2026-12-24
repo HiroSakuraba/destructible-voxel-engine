@@ -784,7 +784,7 @@ bool record_live_environment_frame(rhi::IDevice& device,
             !device.bind_graphics_pipeline(commands, renderer.depthPrepassPipeline, error) ||
             !device.bind_graphics_bind_group(commands, 0U, renderer.frameGroup, error)) return fail();
         for (const auto& item : prepared) {
-            if (item.dashr || item.draw->asset->materials[item.submesh->materialIndex].transmission > 0) continue;
+            if (item.dashr || item.draw->shadowOnly || item.draw->asset->materials[item.submesh->materialIndex].transmission > 0) continue;
             if (!device.bind_graphics_bind_group(commands, 1U, item.objectGroup, error) ||
                 !bind_mesh(device, commands, *item.draw, error) ||
                 !device.draw_indexed(commands, item.submesh->indexCount, item.draw->instanceCount,
@@ -988,7 +988,7 @@ bool record_live_environment_frame(rhi::IDevice& device,
         auto activePipeline=renderer.materialPipeline;
         const bool cameraInMedium=hasGlass&&renderer.opticalScene&&renderer.opticalScene->data().settings.mediumCount>0;
         for (const auto& item : prepared) {
-            if (item.dashr) continue;
+            if (item.dashr || item.draw->shadowOnly) continue;
             // A camera inside a dielectric must attenuate every primary hit, including opaque
             // receivers, so all draws then use the optical transport pipeline.
             const bool glass=item.draw->asset->materials[item.submesh->materialIndex].transmission>0||cameraInMedium;

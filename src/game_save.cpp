@@ -15,6 +15,7 @@
 #include "dve/camera_runtime.hpp"
 #include "dve/dvox.hpp"
 #include "dve/polygon_asset.hpp"
+#include "dve/solid_graph_asset.hpp"
 #include "dve/version.hpp"
 
 namespace dve {
@@ -413,18 +414,35 @@ public:
             return nullptr;
         }
         std::string readError;
-        auto bytes = reader_(source.path, limits_.maximumSourceAssetBytes, &readError);
+        std::optional<SolidGraphSource> graph;
+        if (is_solid_graph_source(source.path)) {
+            graph = parse_solid_graph_source(source.path, &readError);
+            if (!graph) {
+                fail(error, "cannot read source asset '" + source.path + "': " + readError);
+                return nullptr;
+            }
+        }
+        auto bytes = reader_(graph ? graph->path : source.path, limits_.maximumSourceAssetBytes, &readError);
         if (!bytes) {
             fail(error, "cannot read source asset '" + source.path + "': " + readError);
             return nullptr;
         }
         DecodedSource decoded;
-        decoded.hash = game_save_content_hash(*bytes);
+        decoded.hash = graph ? solid_graph_content_hash(*bytes) : game_save_content_hash(*bytes);
         if (decoded.hash != source.contentHash) {
             fail(error, "source asset '" + source.path + "' does not match the save (the game content changed)");
             return nullptr;
         }
-        if (is_polygon_path(source.path)) {
+        if (graph) {
+            SolidGraphCookResult cooked = cook_solid_graph(
+                {reinterpret_cast<const char*>(bytes->data()), bytes->size()}, graph->use, graph->output, graph->objectId);
+            if (!cooked) {
+                fail(error, "source asset '" + source.path + "': " + cooked.error);
+                return nullptr;
+            }
+            decoded.voxel = std::move(cooked.voxels);
+            if (cooked.polygons) decoded.polygon = std::make_shared<const CookedPolygonAsset>(std::move(*cooked.polygons));
+        } else if (is_polygon_path(source.path)) {
             PolygonAssetReadResult result = read_dmesh(*bytes);
             if (!result) {
                 fail(error, "source asset '" + source.path + "': " + result.error);
@@ -1648,6 +1666,7 @@ std::optional<GameSaveData> GameSaveCodec::from_document(const SaveGameDocument&
         if (materialsFromSource[index]) {
             if (!decoded->voxel) return fail(error, label + ": source asset is not a voxel asset"), std::nullopt;
             object.materials = decoded->voxel->materials;
+            object.crystals = decoded->voxel->crystals;
         }
     }
 

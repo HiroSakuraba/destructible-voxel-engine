@@ -480,6 +480,8 @@ struct DeviceStatistics {
     std::uint64_t readbackBytes{};
 };
 
+enum class PipelineBuildState : std::uint8_t { Building, Ready, Failed };
+
 class IDevice {
 public:
     virtual ~IDevice() = default;
@@ -558,6 +560,13 @@ public:
                                           std::string* error = nullptr) = 0;
     [[nodiscard]] virtual GraphicsPipelineHandle create_graphics_pipeline(
         const GraphicsPipelineDesc& desc, std::string* error = nullptr);
+    // The same, but the driver may compile on another thread: do not bind the pipeline before its state is Ready.
+    // Destroying it (or the device) first waits for the compiler. Devices without this compile at once.
+    [[nodiscard]] virtual GraphicsPipelineHandle create_graphics_pipeline_async(
+        const GraphicsPipelineDesc& desc, std::string* error = nullptr) { return create_graphics_pipeline(desc, error); }
+    [[nodiscard]] virtual PipelineBuildState graphics_pipeline_state(GraphicsPipelineHandle handle, std::string* error = nullptr) {
+        (void)error; return handle ? PipelineBuildState::Ready : PipelineBuildState::Failed;
+    }
     virtual bool destroy_graphics_pipeline(GraphicsPipelineHandle handle,
                                            std::string* error = nullptr);
 

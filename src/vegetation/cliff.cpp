@@ -13,16 +13,16 @@ struct Style {
 };
 constexpr Style K[] = {
     //                 dip face   bed   soft  share joint j2    loose skew  ragged recess miss  fold len  sharp arc   edge  rough  rust tarn strk white alg  fresh rub grit
-    {"flysch",   false, 58, 72, .34F, .020F, .42F, .55F, .60F, .70F, 34, .40F, .16F, .42F, .06F, 5.0F, 0, 0, .012F, .012F, .85F, .15F, .15F, .30F, .1F, .20F,  60, 0, 0x8E8573, 0x77716A, 0x4B4E54, 0xC67A24},
+    {"flysch",   false, 58, 72, .34F, .020F, .42F, .55F, .60F, .70F, 34, .40F, .16F, .42F, .06F, 5.0F, 0, 0, .012F, .012F, .80F, .15F, .15F, .30F, .1F, .20F,  60, 0, 0x8E8573, 0x77716A, 0x4B4E54, 0xC67A24},
     {"turbidite", false, 86, 80, .26F, .018F, .50F, .42F, .50F, .65F, 24, .28F, .10F, .35F, .05F, 4.0F, 0, 0, .012F, .012F, .55F, .30F, .15F, .70F, .3F, .15F,  30, 0, 0x7F8078, 0x6A7270, 0x47565A, 0xB4701F},
     {"shale",    false,  6, 70, .10F, .024F, .72F, .34F, .30F, .75F, 10, .30F, .05F, .45F, .03F, 3.0F, 0, 0, .006F, .010F, .32F, .20F, .20F, .20F, .3F, .25F,  90, 0, 0x7A7F84, 0x8B857A, 0x596069, 0xB0683A},
     {"slate",    false, 66, 28, .16F, .035F, .30F, .60F, .75F, .55F, 22, .55F, .02F, .55F, .05F, 5.0F, 0, 0, .004F, .006F, .34F, .55F, .15F, .20F, .1F, .35F,  50, 0, 0x5A616C, 0x77746F, 0x454A52, 0xB07A3A},
-    {"chevron",  false,  4, 90, .15F, .025F, .30F, .34F, .40F, .45F,  0, .35F, .05F, .35F, .75F, 1.6F, .92F, 0, .007F, .009F, .60F, .20F, .10F, .20F, .1F, .25F, 40, 0, 0x858A90, 0x747A82, 0x565C66, 0xC06A20},
+    {"chevron",  false,  4, 90, .19F, .020F, .46F, .62F, .55F, .85F, 16, .45F, .10F, .45F, 1.05F, 2.3F, .90F, 0, .008F, .012F, .42F, .20F, .10F, .20F, .1F, .25F, 40, 0, 0x858A90, 0x747A82, 0x565C66, 0xC06A20},
     {"folded",   false,  8, 85, .22F, .028F, .28F, .60F, .50F, .50F,  0, .35F, .08F, .32F, .40F, 2.6F, .25F, 0, .014F, .010F, .45F, .15F, .35F, .55F, .2F, .15F, 30, 0, 0x9A9A98, 0x83868A, 0x55565A, 0xA65A22},
     {"strata",   false,  3, 90, .36F, .045F, .34F, .70F, .55F, .90F, 24, .22F, .14F, .30F, .06F, 3.0F, 0, 0, .020F, .022F, .40F, .05F, .15F, .20F, .1F, .20F, 80, 1, 0x7D8690, 0xB08A58, 0x4A4744, 0xB9602A},
     {"sandstone", false, 4, 88, .50F, .050F, .14F, .95F, .80F, .90F, 27, .40F, .12F, .28F, .04F, 6.0F, 0, 0, .035F, .014F, .45F, .00F, .45F, .20F, .1F, .10F, 40, 0, 0xC39A6A, 0xB07A4C, 0x8A6A50, 0xB0562A},
     {"limestone", false, 5, 82, .40F, .040F, .14F, .70F, .60F, .95F, 31, .35F, .12F, .32F, .05F, 5.0F, 0, 0, .020F, .012F, .22F, .00F, .60F, .45F, .3F, .15F, 40, 0, 0xB5AF9F, 0xA39C8E, 0x7E786C, 0xA9743C},
-    {"undercut", false,  8, 80, .40F, .060F, .30F, .70F, .60F, .95F, 14, .60F, .30F, .45F, .16F, 2.2F, .1F, 0, .040F, .026F, .30F, .15F, .70F, .85F, .5F, .20F, 30, 0, 0x6E6F74, 0x7B6A66, 0x5F4644, 0xB57A28},
+    {"undercut", false,  8, 80, .40F, .060F, .30F, .70F, .60F, .95F, 14, .60F, .30F, .45F, .16F, 2.2F, .1F, 0, .040F, .026F, .30F, .15F, .85F, .95F, .5F, .20F, 30, 0, 0x6E6F74, 0x7B6A66, 0x5F4644, 0xB57A28},
     {"schist",   false, 12, 75, .80F, .080F, .06F, 1.5F, 1.1F, .85F, 18, .90F, .05F, .42F, .22F, 2.8F, .1F, 0, .045F, .020F, .28F, .10F, .20F, .30F, .0F, .10F, 14, 0, 0x84888A, 0x9A978C, 0x626466, 0x9A6A3C},
     {"granite",  false,  6, 80, .85F, .200F, .00F, 1.05F, .90F, .95F, 34, .45F, .00F, .30F, .00F, 3.0F, 0, 0, .065F, .010F, .16F, .00F, .60F, .15F, .3F, .05F, 24, 0, 0xB5ABA2, 0xA59A92, 0x8A8078, 0xA8764C},
     {"columns",   true,  0, 90, .90F, .10F, 0, .42F, .42F, .55F, 0, .45F, 0, .45F, 0, 3, 0, 0,    .014F, .012F, .22F, 0, .25F, .30F, .1F, .10F, 60, 0, 0x55585C, 0x62625F, 0x4A4A4A, 0xA3673A},
@@ -62,7 +62,7 @@ Float3 Cliff::place(Float3 q) const noexcept {
 Float3 Cliff::back(Float3 p) const noexcept {
     p.y -= 0.45F * d_.height; Float3 q{dot3(p, A_), dot3(p, N_), dot3(p, C_)};
     if (d_.arc > 0.0F) { const float r = d_.height / d_.arc, y = q.y + r; q = {r * std::atan2(q.x, y), std::sqrt(q.x * q.x + y * y) - r, q.z}; }
-    q.y -= bend(q.x); return q - wander(q);
+    q.y -= bend(q.x); Float3 w = q - wander(q); for (int i = 0; i < (d_.polished ? 3 : 1); ++i) w = q - wander(w); return w;
 }
 
 // ---- Beds, joints, columns -----------------------------------------------------------------------------------------
@@ -194,9 +194,9 @@ Float3 Cliff::paint(Float3 p, Float3 n, Cell c, char kind, bool soft_, float ton
     Float3 color = soft_ ? mix(d.softer, mix(d.softer, d.hard2, 0.5F), tone) : d.grit > 0.5F ? mix(tone < 0.45F ? d.hard : tone < 0.75F ? d.hard2 : mix(d.hard, d.rusty, 0.5F), d.hard, 0.25F * mid) : mix(d.hard, d.hard2, std::clamp(0.6F * tone + 0.8F * (mid - 0.3F), 0.0F, 1.0F));
     color = color * (soft_ ? 0.42F + 0.95F * own * own + 0.3F * (fine - 0.25F) : 0.78F + 0.26F * own + 0.36F * (fine - 0.25F)); if (soft_ && face > 0.6F) color = Float3{color.x * 0.88F, color.y * 0.98F, color.z * 1.16F}; const bool fresh = own * 0.99F < d.fresh * 0.6F && kind != 'b';
     // Weather takes old faces: iron comes out of the joints, bedding planes tarnish
-    const float weather = fresh ? 0.12F : 1.0F, iron = std::clamp(d.rust * 1.25F - 0.98F + 1.35F * big + 0.55F * (face - 0.5F) + 0.5F * (mid - 0.5F) + (kind == 'j' ? 0.12F : -0.10F) + 0.35F * d.rust * soft(0.07F, 0.0F, edge) - (soft_ ? 0.42F : 0.0F), 0.0F, 1.0F) * weather;
+    const float weather = fresh ? 0.12F : 1.0F, iron = std::clamp(d.rust * 1.25F - 0.98F + 1.35F * big + 1.15F * (face - 0.5F) + 0.75F * (mid - 0.5F) + (kind == 'j' ? 0.12F : -0.10F) + 0.35F * d.rust * soft(0.07F, 0.0F, edge) - (soft_ ? 0.42F : 0.0F), 0.0F, 1.0F) * weather;
     const Float3 rust = mix(mix(pale(d.rusty, 0.22F), hex(0x7A3A1C), soft(0.35F, 0.75F, clouds3(p * 2.2F + Float3{5, 1, 2}, salt_ + 57U))), hex(0xC79A55), 0.45F * soft(0.52F, 0.8F, clouds3(p * 4.5F, salt_ + 59U)));
-    color = mix(color, rust * (0.72F + 0.5F * fine), soft(0.22F, 0.75F, iron) * 0.82F);
+    color = mix(color, rust * (0.72F + 0.5F * fine), soft(0.34F, 0.56F, iron) * 0.84F);
     if (d.tarnish > 0.0F) { const float t = clouds3(p * 1.7F + Float3{0, 0, 9}, salt_ + 61U), v = clouds3(p * 5.0F, salt_ + 63U); const Float3 sheen = t < 0.42F ? hex(0x7C86A0) : t < 0.55F ? hex(0x8A7688) : t < 0.66F ? hex(0xA98A6C) : hex(0x8FA09A); color = mix(color, sheen * (0.6F + 0.7F * v), d.tarnish * weather * (kind == 'b' ? 0.75F : 0.30F) * soft(0.28F, 0.5F, v)); }
     // Water runs down steep faces and leaves what it carried
     if (d.streaks + d.algae > 0.0F && n.y < 0.75F) {

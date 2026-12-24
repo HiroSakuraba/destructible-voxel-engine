@@ -534,7 +534,11 @@ bool grow_plant(const PlantSpec& asked, PlantAsset& out, std::string* error) {
     for (std::size_t l = 0; l < out.levels.size(); ++l) { out.levels[l].minimumPixels = l + 1U == out.levels.size() ? 0.0F : pixels; pixels *= 0.42F; }
     out.tips = find_tips(out);
     for (auto& level : out.levels) add_wind(level, out.minimum.y, height, kind == "leaf" || spec.species.starts_with("weeds:") == false, out.autumn.still);
-    (void)make_picture(out, film ? 512U : 256U, out.picture);
+    bool solid = false; for (const char* f : {"stone:", "trunk:", "stump:", "log:"}) solid = solid || spec.species.starts_with(f);
+    if (solid) { // a rock seen from above is no flat picture: its last few hundred triangles stay to the end
+        float wide = 0.0F; for (const PlantVertex& v : out.levels.back().vertices) wide = std::max(wide, v.x * v.x + v.z * v.z);
+        out.picture.halfWidth = std::sqrt(wide); out.picture.bottom = out.minimum.y; out.picture.top = out.maximum.y;
+    } else (void)make_picture(out, film ? 512U : 256U, out.picture);
     return true;
 }
 

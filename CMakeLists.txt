@@ -2006,6 +2006,8 @@ add_library(dve_vegetation
     src/vegetation/leaf_blade.cpp
     src/vegetation/leaf_plant.cpp
     src/vegetation/bark.cpp
+    src/vegetation/rock.cpp
+    src/vegetation/soil.cpp
     src/vegetation/growth.cpp
     src/vegetation/grass.cpp
     src/vegetation/fungus.cpp
@@ -4482,6 +4484,14 @@ if(DVE_ENABLE_RTP_PLUGIN AND BUILD_TESTING)
     add_executable(dve_blackbody_tests tests/test_blackbody.cpp)
     target_link_libraries(dve_blackbody_tests PRIVATE dve_core)
     add_test(NAME dve_blackbody_tests COMMAND dve_blackbody_tests)
+    add_executable(dve_vegetation_tests tests/test_vegetation.cpp)
+    target_link_libraries(dve_vegetation_tests PRIVATE dve::vegetation)
+    foreach(part forms repeats dials mistakes scenes)
+        add_test(NAME dve_vegetation_${part}_tests COMMAND dve_vegetation_tests ${part})
+    endforeach()
+    foreach(part RANGE 3)
+        add_test(NAME dve_vegetation_kinds_${part}_tests COMMAND dve_vegetation_tests kinds ${part} 4)
+    endforeach()
 
     if(TARGET dve_render_bridge)
         add_executable(dve_rtp_composite_tests

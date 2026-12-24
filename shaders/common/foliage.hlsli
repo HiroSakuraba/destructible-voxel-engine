@@ -188,7 +188,7 @@ DVE_LIVE_IMAGE(23,3) Texture2D<float4> gLeafScatter : register(t73);
 DVE_LIVE_IMAGE(23,3) SamplerState gLeafScatterSampler : register(s23);
 DVE_LIVE_BIND(24,3) cbuffer FoliageMaterial : register(b14) {
     float4 gLeafMaterial;   // x 1: a leaf, y roughness, z 1: has maps, w 1: the colour of the light through leaves is a map
-    float4 gLeafSurface;    // x wax, y translucence, z 1: ages with the season, w tiny hairs
+    float4 gLeafSurface;    // x wax, y translucence (solids: light that soaks in), z 1: ages with the season (solids: metres of relief), w tiny hairs
 };
 
 struct FoliageUv { float2 uv; float2 dx; float2 dy; };
@@ -206,6 +206,18 @@ FoliageUv FoliagePictureUv(FoliageVertex i, float noise) {
 // Place on the leaf, 0..1, v upwards; strong veins of the fresh leaf.
 float2 LeafPlace(FoliageVertex i) { const float2 q = frac(i.uvSky.xy * max(gPlantLeaf.x, 1.0F)); return float2(q.x, 1.0F - q.y); }
 float LeafVein(float height, float light) { return saturate((0.80F - light) * 2.2F); }
+// Shadows that ridges and grains of a solid throw on each other. toUv: how the place on the map changes per metre along x, y, z.
+float ReliefShadow(FoliageUv t, float here, float3 gradU, float3 gradV, float3 N, float3 L, float relief, float noise) {
+    const float up = dot(N, L); if (up <= 0.02F || relief <= 0.0F) return 1.0F;
+    const float3 side = L - N * up; const float2 run = float2(dot(gradU, side), dot(gradV, side));
+    const float far = min(relief * 0.5F / up, 0.045F); float shut = 0.0F;
+    [loop] for (int k = 0; k < 8; ++k) {
+        const float s = (k + 0.35F + 0.65F * noise) / 8.0F, way = far * s * s;
+        const float over = (gLeafMask.SampleGrad(gLeafMaskSampler, t.uv + run * way, t.dx, t.dy).a - here) * relief - way * up - 0.006F * relief;
+        shut = max(shut, over / (0.12F * way + 0.004F * relief + 1.0e-5F));
+    }
+    return 1.0F - 0.92F * saturate(shut);
+}
 bool LeafAges(FoliageVertex i) { return gLeafMaterial.x > 0.5F && gLeafSurface.z > 0.5F && i.season.x > 0.0F; }
 #endif
 #endif

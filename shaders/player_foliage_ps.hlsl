@@ -39,8 +39,10 @@ float4 main(FoliageVertex i) : SV_Target0 {
     float roughness = gLeafMaterial.y, occlusion = 1.0F, sky = i.uvSky.z, through = leaf ? i.color.a : 0.0F;
     float3 scatter = base;
     const bool ages = LeafAges(i);
-    float edge = 1.0F, vein = 0.0F, net = 0.0F;
-    float3 N = normalize(i.normal);
+    float edge = 1.0F, vein = 0.0F, net = 0.0F, height = 0.5F;
+    float3 N = normalize(i.normal), gradU = 0.0F.xxx, gradV = 0.0F.xxx;
+    const float3 smoothN = N;
+    const float relief = leaf || picture || !maps ? 0.0F : gLeafSurface.z, soak = leaf || picture ? 0.0F : gLeafSurface.y;
     const float3 V = normalize(gCameraWorldPosition.xyz - i.worldPosition);
     if (maps) {
         base *= gLeafColor.SampleGrad(gLeafColorSampler, t.uv, t.dx, t.dy).rgb;
@@ -57,6 +59,7 @@ float4 main(FoliageVertex i) : SV_Target0 {
             const float3 a = cross(py, N), b = cross(N, px);
             const float3 T = a * t.dx.x + b * t.dy.x, B = a * t.dx.y + b * t.dy.y;
             const float size = max(dot(T, T), dot(B, B));
+            const float area = dot(px, a); if (abs(area) > 1.0e-16F) { gradU = T / area; gradV = B / area; }
             // v grows downwards in the maps, the green of the normal map upwards
             float2 tilt = bump.xy;
             if (ages && i.season.w > 0.0F) {
@@ -68,7 +71,7 @@ float4 main(FoliageVertex i) : SV_Target0 {
             }
             if (size > 0.0F) N = normalize((T * tilt.x - B * tilt.y) / sqrt(size) + N * max(bump.z, 0.2F));
             mask = gLeafMask.SampleGrad(gLeafMaskSampler, t.uv, t.dx, t.dy);
-            roughness = mask.r; occlusion = mask.g;
+            roughness = mask.r; occlusion = mask.g; height = mask.a;
         }
         if (gLeafMaterial.w > 0.5F) {
             const float4 s = gLeafScatter.SampleGrad(gLeafScatterSampler, t.uv, t.dx, t.dy);
@@ -104,8 +107,11 @@ float4 main(FoliageVertex i) : SV_Target0 {
         if (!picture) { base = lerp(base, dot(base, float3(0.3F, 0.6F, 0.1F)).xxx, 0.18F) * 1.18F; wax *= 0.35F; }
     }
     // Wax closes the pores of the skin: a smooth sheen that follows the large bulges of the leaf
-    roughness = clamp(lerp(roughness, 0.30F, 0.85F * wax * wax + 0.1F * wax), 0.25F, 1.0F);
-    const float specular = 0.45F + 0.25F * wax;
+    roughness = clamp(lerp(roughness, 0.30F, 0.85F * wax * wax + 0.1F * wax), leaf ? 0.25F : 0.05F, 1.0F);
+    // Bumps smaller than a pixel spread the highlight instead of sparkling
+    const float3 nx = ddx(N), ny = ddy(N);
+    roughness = min(1.0F, sqrt(roughness * roughness + min(0.30F * (dot(nx, nx) + dot(ny, ny)), 0.20F)));
+    const float specular = 0.45F + (leaf ? 0.25F * wax : 0.40F * saturate(gLeafSurface.x));
 
     const float3 L = normalize(gSunDirectionIntensity.xyz);
     float water = 0.0F;
@@ -159,7 +165,12 @@ float4 main(FoliageVertex i) : SV_Target0 {
         const float facing = dot(N, L);
         const float3 towards = facing < 0.0F ? -N : N;
         sun = gSunColorShadowStrength.rgb * gSunDirectionIntensity.w * LiveSunVisibility(i.worldPosition, towards);
-        if (facing > 0.0F) light += ShadeDirectLight(N, V, L, sun, base, 0.0F, roughness, specular) * lerp(1.0F, occlusion, 0.5F);
+        const float direct = relief > 0.0F ? ReliefShadow(t, height, gradU, gradV, smoothN, L, relief, noise) : lerp(1.0F, occlusion, 0.5F);
+        if (facing > 0.0F) light += ShadeDirectLight(N, V, L, sun, base, 0.0F, roughness, specular) * direct;
+        if (soak > 0.0F) { // the light spreads under the surface, so that its edge is soft and warm
+            const float3 inside = pow(max(base, 1.0e-3F.xxx), 0.80F.xxx) * float3(1.0F, 0.93F, 0.86F); const float wrap = saturate((dot(smoothN, L) + 0.55F) / 1.55F);
+            light += soak * inside * sun * (0.65F * max(wrap * wrap - saturate(facing) * direct, 0.0F) + 0.30F * pow(1.0F - saturate(dot(N, V)), 2.0F) * wrap) / kPi;
+        }
         if (through > 0.0F) {
             // Brightest when looking towards the sun through the leaf
             const float glow = 0.75F + 1.1F * pow(saturate(dot(-V, L)), 5.0F);

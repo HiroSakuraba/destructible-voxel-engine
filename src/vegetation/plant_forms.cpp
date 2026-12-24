@@ -92,7 +92,9 @@ void bleed(PlantMap& color, PlantMap& other, PlantMap& third, std::uint32_t view
 bool make_picture(const PlantAsset& plant, std::uint32_t size, PlantPicture& out) {
     constexpr std::uint32_t kViews = 8U;
     out = {};
-    const PlantLevel& level = plant.levels.front();
+    // Seen from far away: the finest level that is not wasted on that
+    std::size_t use = 0U; while (use + 2U < plant.levels.size() && plant.levels[use].indices.size() > 750000U) ++use;
+    const PlantLevel& level = plant.levels[use];
     float radius = 0.0F;
     for (const auto i : level.indices) { const PlantVertex& v = level.vertices[i]; radius = std::max(radius, v.x * v.x + v.z * v.z); }
     radius = std::sqrt(radius);

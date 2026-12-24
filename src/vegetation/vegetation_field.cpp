@@ -1,4 +1,5 @@
 // .veg files: ground, layers of plants, and where each one stands.
+#include "plant_builder.hpp"
 #include "plant_common.hpp"
 
 #include <atomic>
@@ -82,22 +83,26 @@ std::vector<std::uint8_t> bytes_of(const tg_pbr_map& map) { return {map.texels, 
 std::shared_ptr<const CookedPolygonAsset> make_ground(const VegetationField& field, const std::string& soil, float cover, std::uint32_t texels, float tile, Float3 tint, std::uint64_t seed, std::string* error) {
     auto asset = std::make_shared<CookedPolygonAsset>();
     asset->objectId = 0x56454700000001ULL;
-    tg_ground ground = TG_INIT(tg_ground);
-    (void)tg_ground_preset("meadow", &ground);
-    ground.density *= cover; ground.metres = tile; ground.seed = static_cast<double>(seed % 100000U);
-    if (soil.size() >= sizeof(ground.soil)) { set_error(error, "unknown soil"); return nullptr; }
-    std::fill(std::begin(ground.soil), std::end(ground.soil), '\0');
-    std::copy(soil.begin(), soil.end(), std::begin(ground.soil));
-    tg_pbr_options options = TG_INIT(tg_pbr_options); options.encoding = TG_PBR_RGBA8;
-    tg_pbr_material* made = nullptr;
-    if (tg_pbr_soil(&ground, texels, &options, &made) != TG_OK) { set_error(error, std::string("soil: ") + tg_pbr_last_error()); return nullptr; }
-    const std::unique_ptr<tg_pbr_material, void (*)(tg_pbr_material*)> maps(made, &tg_pbr_destroy);
-    auto rough = bytes_of(maps->mask);  // roughness, occlusion, metal -> glTF order: -, roughness, metal
-    for (std::size_t i = 0; i < rough.size(); i += 4U) { const auto r = rough[i], ao = rough[i + 1U]; rough[i] = ao; rough[i + 1U] = r; rough[i + 3U] = 255U; }
-    auto normal = bytes_of(maps->normal), color = bytes_of(maps->base_colour);
+    std::vector<std::uint8_t> rough, normal, color; std::uint32_t n = 0U, normalSide = 0U, roughSide = 0U;
+    if (auto own = make_soil(soil, texels, tile, static_cast<std::uint32_t>(seed % 100000U))) { // the widest level of each map
+        const auto widest = [](const PlantMap& map) { return std::vector<std::uint8_t>(map.texels.begin(), map.texels.begin() + static_cast<std::ptrdiff_t>(static_cast<std::size_t>(map.width) * map.height * 4U)); };
+        color = widest(own->baseColor); normal = widest(own->normal); rough = widest(own->mask); n = normalSide = roughSide = own->baseColor.width;
+    } else {
+        tg_ground ground = TG_INIT(tg_ground);
+        (void)tg_ground_preset("meadow", &ground);
+        ground.density *= cover; ground.metres = tile; ground.seed = static_cast<double>(seed % 100000U);
+        if (soil.size() >= sizeof(ground.soil)) { set_error(error, "unknown soil"); return nullptr; }
+        std::fill(std::begin(ground.soil), std::end(ground.soil), '\0');
+        std::copy(soil.begin(), soil.end(), std::begin(ground.soil));
+        tg_pbr_options options = TG_INIT(tg_pbr_options); options.encoding = TG_PBR_RGBA8;
+        tg_pbr_material* made = nullptr;
+        if (tg_pbr_soil(&ground, texels, &options, &made) != TG_OK) { set_error(error, std::string("soil: ") + tg_pbr_last_error()); return nullptr; }
+        const std::unique_ptr<tg_pbr_material, void (*)(tg_pbr_material*)> maps(made, &tg_pbr_destroy);
+        rough = bytes_of(maps->mask); normal = bytes_of(maps->normal); color = bytes_of(maps->base_colour); n = maps->base_colour.width; normalSide = maps->normal.width; roughSide = maps->mask.width;
+    }
+    for (std::size_t i = 0; i < rough.size(); i += 4U) { const auto r = rough[i], ao = rough[i + 1U]; rough[i] = ao; rough[i + 1U] = r; rough[i + 2U] = 0U; rough[i + 3U] = 255U; } // roughness, occlusion -> glTF order: occlusion, roughness, metal
     for (std::size_t i = 3U; i < color.size(); i += 4U) color[i] = 255U;
-    const std::uint32_t n = maps->base_colour.width;
-    asset->images = {{"soil colour", "image/png", n, n, std::move(color)}, {"soil normal", "image/png", maps->normal.width, maps->normal.height, std::move(normal)}, {"soil roughness", "image/png", maps->mask.width, maps->mask.height, std::move(rough)}};
+    asset->images = {{"soil colour", "image/png", n, n, std::move(color)}, {"soil normal", "image/png", normalSide, normalSide, std::move(normal)}, {"soil roughness", "image/png", roughSide, roughSide, std::move(rough)}};
     asset->textures = {{"soil colour", 0U, std::nullopt}, {"soil normal", 1U, std::nullopt}, {"soil roughness", 2U, std::nullopt}};
     VoxelMaterialDefinition material; material.name = "soil"; material.roughness = 1.0F - 0.55F * field.wetness; material.specular = 0.35F;
     PolygonMaterialBinding binding; binding.baseColor.texture = 0U; binding.normal.texture = 1U; binding.metallicRoughness.texture = 2U;

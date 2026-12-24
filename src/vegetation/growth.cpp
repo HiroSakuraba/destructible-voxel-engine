@@ -4,6 +4,7 @@
 #include <thread>
 
 #include "bark.hpp"
+#include "rock.hpp"
 
 namespace dve::vegetation {
 
@@ -26,12 +27,13 @@ PlantMaterial paint_material(std::uint32_t size, float occlusionReach, const std
     const std::size_t n = size; std::vector<SurfaceTexel> texels(n * n);
     const auto rows = [&](const std::function<void(std::size_t)>& row) {
         std::atomic<std::size_t> next{0}; const auto work = [&] { for (std::size_t y = next++; y < n; y = next++) row(y); };
-        std::vector<std::jthread> workers; for (int i = 0; i < 3; ++i) workers.emplace_back(work);
+        std::vector<std::jthread> workers; for (int i = 0; i < 5; ++i) workers.emplace_back(work);
         work();
     };
     const float side = static_cast<float>(size);
     rows([&](std::size_t y) { for (std::size_t x = 0; x < n; ++x) texels[y * n + x] = paint((static_cast<float>(x) + 0.5F) / side, (static_cast<float>(y) + 0.5F) / side); });
     PlantMaterial m; m.leaf = true; m.ages = false; m.wax = 0.0F;
+    float lowest = 0.0F, highest = 1.0F; if (wide != 1.0F || tall != 1.0F) { lowest = 1.0e9F; highest = -1.0e9F; for (const SurfaceTexel& t : texels) { lowest = std::min(lowest, t.height); highest = std::max(highest, t.height); } m.relief = highest - lowest; }
     for (PlantMap* map : {&m.baseColor, &m.normal, &m.mask}) { map->width = map->height = size; map->texels.resize(n * n * 4U); map->format = map == &m.baseColor ? PlantMapFormat::Rgba8Srgb : PlantMapFormat::Rgba8; }
     const auto reach = std::max<std::size_t>(1U, static_cast<std::size_t>(occlusionReach * side));
     rows([&](std::size_t y) {
@@ -50,7 +52,7 @@ PlantMaterial paint_material(std::uint32_t size, float occlusionReach, const std
                 for (std::size_t k = 0; k < 4U; ++k) map.texels[i + k] = static_cast<std::uint8_t>(byte_of(srgb && k < 3U ? linear_to_srgb(std::clamp(c[k], 0.0F, 1.0F)) : c[k]));
             };
             put(m.baseColor, t.color, t.alpha, true); put(m.normal, normal * 0.5F + Float3{0.5F, 0.5F, 0.5F}, 1.0F, false);
-            put(m.mask, {t.roughness, t.occlusion / (1.0F + 0.35F * shut), 1.0F}, 0.5F, false);
+            put(m.mask, {t.roughness, t.occlusion / (1.0F + 0.35F * shut), 1.0F}, m.relief > 0.0F ? (t.height - lowest) / m.relief : 0.5F, false);
         }
     });
     add_mips(m.baseColor, true); add_mips(m.normal, false); add_mips(m.mask, false);
@@ -162,7 +164,7 @@ std::vector<SpeciesInfo> growths() {
     for (const auto& n : moss_names()) list.push_back({"moss:" + n, "moss"});
     for (const auto& n : lichen_names()) list.push_back({"lichen:" + n, "lichen"});
     for (const char* f : {"trunk:", "stump:", "log:", "twig:"}) for (const auto& b : bark_names()) list.push_back({f + b, "wood"});
-    for (const auto& s : kStones) list.push_back({std::string("stone:") + s.name, "stone"});
+    for (const auto& s : rock_names()) list.push_back({"stone:" + s, "stone"});
     return list;
 }
 
@@ -177,28 +179,8 @@ bool grow_growth(const PlantSpec& spec, std::map<std::string, std::string>& sett
     const std::array<float, 4> fine{film ? 1.0F : 0.24F, film ? 0.40F : 0.13F, film ? 0.16F : 0.07F, 0.05F};
 
     if (form == "stone") {
-        const auto kind = std::find_if(kStones.begin(), kStones.end(), [&](const StoneKind& k) { return name == k.name; });
-        if (kind == kStones.end()) { set_error(error, "no stone is called '" + name + "'; there are " + names_of(kStones)); return false; }
-        const float R = radius > 0.0F ? radius : 0.35F; const StoneKind k = *kind; Rolls roll{salt};
-        struct Plane { Float3 n; float h; }; std::vector<Plane> planes;
-        for (int i = 0; i < 15; ++i) planes.push_back({unit3({roll(-1, 1), roll(-0.8F, 1), roll(-1, 1)}), roll(0.62F, 0.96F)});
-        const Float3 scale{R * (length > 0.0F ? length / R * 0.5F : roll(1.0F, 1.35F)), R * k.flat * roll(0.85F, 1.15F), R * roll(0.8F, 1.05F)};
-        const auto shape = [=](Float3 d) {
-            float r = 1.0F; for (const Plane& p : planes) { const float c = dot3(d, p.n); if (c > 0.05F) { const float cut = p.h / c; r = cut < r ? std::lerp(r, cut, k.sharp * 0.9F) : r; } }
-            r *= 1.0F + lumps * (0.24F * (clouds3(d * 1.6F, salt + 3U) - 0.5F) + 0.07F * (clouds3(d * 6.0F, salt + 6U) - 0.5F));
-            if (k.layers > 0.0F) { const float y = d.y * r * 9.0F + 1.6F * noise3(d * 2.0F, salt + 8U), f = y - std::floor(y); r *= 1.0F + 0.05F * k.layers * (soft(0.0F, 0.75F, f) - soft(0.8F, 1.0F, f)); }
-            const Float3 p{d.x * r * scale.x, d.y * r * scale.y, d.z * r * scale.z};
-            const float detail = 0.010F * R * (clouds3(p * (14.0F / R), salt + 11U) - 0.5F) + 0.0025F * R * (noise3(p * (90.0F / R), salt + 13U) - 0.5F);
-            return p + d * detail + Float3{0.0F, scale.y * (1.0F - 2.0F * sunk), 0.0F};
-        };
-        out.materials.push_back(make_stone(k, size, salt)); hostParts = 1U; const float tiles = std::max(1.0F, std::round(R / 0.22F));
-        build = [=](Builder& b, int level) {
-            const int n = std::max(3, static_cast<int>(110.0F * fine[static_cast<std::size_t>(level)]));
-            for (int side = 0; side < 6; ++side) {
-                const auto way = [side](float u, float v) { const float a = std::tan((u - 0.5F) * 1.5707963F), c = std::tan((v - 0.5F) * 1.5707963F); switch (side) { case 0: return unit3({1, c, -a}); case 1: return unit3({-1, c, a}); case 2: return unit3({a, 1, -c}); case 3: return unit3({a, -1, c}); case 4: return unit3({a, c, 1}); default: return unit3({-a, c, -1}); } };
-                b.sheet(kSide, n, n, 0U, [&](float u, float v) { return shape(way(u, v)); }, [&](float u, float v) { const Float3 p = shape(way(u, v)); const float s = (0.66F + 0.68F * clouds3(p * (1.3F / R), salt + 61U)) * (0.6F + 0.4F * soft(0.0F, 0.5F * R, p.y)); return pack_color({s, s, s}, 0.0F); }, [&](float u, float v) { return std::array<float, 2>{(u + 0.37F * static_cast<float>(side)) * tiles, v * tiles}; }, true, 0.003F);
-            }
-        };
+        auto rock = std::make_shared<Rock>(); if (!rock->grow(name, settings, radius > 0.0F ? radius : 0.35F, length, lumps, sunk, film, spec.seed, error)) return false;
+        out.materials.push_back(rock->material(std::max(size, film ? size : 1024U))); hostParts = 1U; build = [=](Builder& b, int level) { rock->build(b, kSide, level, film); };
     } else if (form == "stump" || form == "log" || form == "twig" || form == "trunk") {
         const bool standing = form == "trunk", stump = form == "stump" || standing, twig = form == "twig"; Rolls roll{salt};
         const float R = radius > 0.0F ? radius : standing ? 0.20F : stump ? 0.24F : twig ? 0.013F : 0.15F, L = length > 0.0F ? length : standing ? 1.9F : stump ? 0.42F : twig ? 0.42F : 1.6F;

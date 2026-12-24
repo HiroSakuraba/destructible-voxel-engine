@@ -5,6 +5,7 @@
 #include <functional>
 #include <map>
 #include <numbers>
+#include <optional>
 #include <thread>
 #include <vector>
 
@@ -101,9 +102,10 @@ inline float soft(float a, float b, float v) noexcept { const float t = std::cla
 inline Float3 mix(Float3 a, Float3 b, float t) noexcept { return a * (1.0F - t) + b * t; }
 inline Float3 hex(std::uint32_t c) noexcept { return {srgb_to_linear(static_cast<float>(c >> 16U & 255U) / 255.0F), srgb_to_linear(static_cast<float>(c >> 8U & 255U) / 255.0F), srgb_to_linear(static_cast<float>(c & 255U) / 255.0F)}; }
 
+inline int floor_int(float v) noexcept { const int i = static_cast<int>(v); return i - (static_cast<float>(i) > v ? 1 : 0); }
 // In space; for shapes without a seam.
 inline float noise3(Float3 p, std::uint32_t salt) noexcept {
-    const float fx = std::floor(p.x), fy = std::floor(p.y), fz = std::floor(p.z); const int x = static_cast<int>(fx), y = static_cast<int>(fy), z = static_cast<int>(fz);
+    const int x = floor_int(p.x), y = floor_int(p.y), z = floor_int(p.z); const float fx = static_cast<float>(x), fy = static_cast<float>(y), fz = static_cast<float>(z);
     const auto at = [&](int a, int b, int c) { return chance(static_cast<std::uint32_t>(x + a) * 73856093U ^ static_cast<std::uint32_t>(y + b) * 19349663U ^ static_cast<std::uint32_t>(z + c) * 83492791U ^ salt * 2654435761U); };
     float u = p.x - fx, v = p.y - fy, w = p.z - fz; u = u * u * (3.0F - 2.0F * u); v = v * v * (3.0F - 2.0F * v); w = w * w * (3.0F - 2.0F * w);
     return std::lerp(std::lerp(std::lerp(at(0, 0, 0), at(1, 0, 0), u), std::lerp(at(0, 1, 0), at(1, 1, 0), u), v), std::lerp(std::lerp(at(0, 0, 1), at(1, 0, 1), u), std::lerp(at(0, 1, 1), at(1, 1, 1), u), v), w);
@@ -113,7 +115,7 @@ inline float clouds3(Float3 p, std::uint32_t salt) noexcept { return 0.55F * noi
 // On a map that repeats: `x`, `y` run from 0 to `nx`, `ny` across it.
 inline float tile_hash(int x, int y, int nx, int ny, std::uint32_t salt) noexcept { x = (x % nx + nx) % nx; y = (y % ny + ny) % ny; return chance(static_cast<std::uint32_t>(x) * 73856093U ^ static_cast<std::uint32_t>(y) * 19349663U ^ salt * 83492791U); }
 inline float tile_noise(float x, float y, int nx, int ny, std::uint32_t salt) noexcept {
-    const float fx = std::floor(x), fy = std::floor(y); const int ix = static_cast<int>(fx), iy = static_cast<int>(fy);
+    const int ix = floor_int(x), iy = floor_int(y); const float fx = static_cast<float>(ix), fy = static_cast<float>(iy);
     float u = x - fx, v = y - fy; u = u * u * (3.0F - 2.0F * u); v = v * v * (3.0F - 2.0F * v);
     return std::lerp(std::lerp(tile_hash(ix, iy, nx, ny, salt), tile_hash(ix + 1, iy, nx, ny, salt), u), std::lerp(tile_hash(ix, iy + 1, nx, ny, salt), tile_hash(ix + 1, iy + 1, nx, ny, salt), u), v);
 }
@@ -123,7 +125,7 @@ inline float tile_clouds(float u, float v, int nx, int ny, std::uint32_t salt) n
 }
 struct Cells { float first{9.0F}, second{9.0F}, code{}; }; // distances to the two nearest middles, a number of the cell
 inline Cells tile_cells(float x, float y, int nx, int ny, std::uint32_t salt, float loose = 0.8F) noexcept {
-    const int cx = static_cast<int>(std::floor(x)), cy = static_cast<int>(std::floor(y)); Cells c;
+    const int cx = floor_int(x), cy = floor_int(y); Cells c;
     for (int j = cy - 1; j <= cy + 1; ++j) for (int i = cx - 1; i <= cx + 1; ++i) {
         const float dx = x - static_cast<float>(i) - 0.5F - loose * (tile_hash(i, j, nx, ny, salt) - 0.5F), dy = y - static_cast<float>(j) - 0.5F - loose * (tile_hash(i, j, nx, ny, salt + 7U) - 0.5F), d = std::sqrt(dx * dx + dy * dy);
         if (d < c.first) { c.second = c.first; c.first = d; c.code = tile_hash(i, j, nx, ny, salt + 13U); } else c.second = std::min(c.second, d);
@@ -136,6 +138,9 @@ struct SurfaceTexel { Float3 color{}; float height{}, roughness{0.7F}, occlusion
 void add_mips(PlantMap& map, bool srgb);
 // Colour, relief and roughness from one function of (u, v), v downwards. The map repeats.
 [[nodiscard]] PlantMaterial paint_material(std::uint32_t size, float occlusionReach, const std::function<SurfaceTexel(float, float)>& paint, float wide = 1.0F, float tall = 1.0F); // metres, where heights are in metres
+
+// Ground: pebbles, gravel, sand, dirt, mud. Nothing for any other name.
+[[nodiscard]] std::optional<PlantMaterial> make_soil(const std::string& kind, std::uint32_t texels, float tile, std::uint32_t salt);
 
 // ---- What things grow on -------------------------------------------------------------------------------------------
 struct Seat { Float3 at{}, normal{0, 1, 0}; };

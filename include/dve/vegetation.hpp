@@ -79,6 +79,9 @@ struct PlantMaterial {
     float translucence{1.0F}; // of the light that shines through, how much is kept
     float fuzz{};             // tiny hairs that catch the light at the rim
     bool ages{true};          // leaves turn and dry with the season; stalks and galls do not
+    // Bark, stone and other solids
+    float relief{};           // metres between the lowest and the highest point of the map; the mask's fourth channel is the height. 0: no shadows from the map
+    float soak{};             // light that enters and comes out beside: marble, jade, wax
     PlantMap baseColor;       // alpha: coverage
     PlantMap normal;
     PlantMap mask;            // roughness, occlusion, distance from the outline (1: a quarter of the leaf), height

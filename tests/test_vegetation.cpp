@@ -1,0 +1,93 @@
+// Every maker grows, the same seed gives the same plant, both forms (polygons, voxels) hold together, dials do
+// something, and mistakes are explained.
+#include "dve/vegetation.hpp"
+
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
+#include <iostream>
+#include <string>
+
+using namespace dve;
+using namespace dve::vegetation;
+
+namespace {
+int failures = 0;
+void check(bool ok, const std::string& what) { if (!ok) { ++failures; std::cerr << "FAILED: " << what << '\n'; } }
+
+bool sound(const PlantAsset& p, const std::string& name) {
+    bool ok = !p.levels.empty() && p.heightMeters > 0.0F;
+    for (const auto& level : p.levels) {
+        for (const auto i : level.indices) if (i >= level.vertices.size()) { check(false, name + ": an index points past the vertices"); return false; }
+        for (const auto& v : level.vertices) if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z) || !std::isfinite(v.u) || !std::isfinite(v.v)) { check(false, name + ": a point is not a number"); return false; }
+        for (const auto& d : level.draws) if (d.material >= p.materials.size() || d.firstIndex + d.indexCount > level.indices.size()) { check(false, name + ": a draw is out of range"); return false; }
+    }
+    if (ok) ok = !p.levels.front().indices.empty();
+    check(ok, name + ": nothing grew"); return ok;
+}
+PlantAsset grow(const std::string& species, std::map<std::string, std::string> settings = {}, std::uint32_t seed = 1U) {
+    PlantSpec spec; spec.species = species; spec.seed = seed; spec.settings = std::move(settings); PlantAsset out; std::string error;
+    check(grow_plant(spec, out, &error), species + ": " + error); return out;
+}
+bool same(const PlantAsset& a, const PlantAsset& b) {
+    if (a.levels.size() != b.levels.size() || a.materials.size() != b.materials.size()) return false;
+    for (std::size_t l = 0; l < a.levels.size(); ++l) { const auto &x = a.levels[l].vertices, &y = b.levels[l].vertices; if (x.size() != y.size() || std::memcmp(x.data(), y.data(), x.size() * sizeof(PlantVertex)) != 0) return false; }
+    for (std::size_t m = 0; m < a.materials.size(); ++m) if (a.materials[m].baseColor.texels != b.materials[m].baseColor.texels || a.materials[m].normal.texels != b.materials[m].normal.texels) return false;
+    return true;
+}
+void refuses(const std::string& species, std::map<std::string, std::string> settings, const std::string& says) {
+    PlantSpec spec; spec.species = species; spec.settings = std::move(settings); PlantAsset out; std::string error;
+    check(!grow_plant(spec, out, &error), species + " accepted a mistake"); check(error.find(says) != std::string::npos, species + " explained a mistake with: " + error);
+}
+void both_forms(const std::string& species, float voxel, std::map<std::string, std::string> settings = {}) {
+    const PlantAsset p = grow(species, std::move(settings)); if (!sound(p, species)) return; std::string error;
+    const auto voxels = voxelize_plant(p, voxel, 7U, &error); check(voxels.has_value(), species + " as voxels: " + error);
+    if (voxels) { PlantAsset built; check(plant_of_voxels(p, *voxels, built, &error), species + " drawn as voxels: " + error); sound(built, species + " (voxels)"); }
+    const CookedPolygonAsset mesh = plant_to_polygons(p, 1U, 9U); check(!mesh.indices.empty() && mesh.indices.size() % 3U == 0U, species + " as polygons");
+}
+// One of `parts` shares of every made kind, so that the work can be split over several tests
+void every_kind(std::size_t part, std::size_t parts) {
+    std::size_t n = 0U; for (const auto& s : plant_species()) {
+        bool made = false; for (const char* f : {"trunk:", "stone:", "fungus:", "moss:", "lichen:", "grass:"}) made = made || s.name.starts_with(f);
+        if (!made || n++ % parts != part) continue;
+        sound(grow(s.name, s.name.starts_with("grass:") ? std::map<std::string, std::string>{} : std::map<std::string, std::string>{{"map", "128"}}), s.name);
+    }
+    check(n > 150U, "the list of made kinds is short");
+}
+void forms() {
+    both_forms("stone:granite", 0.02F, {{"map", "128"}}); both_forms("stone:sandstone", 0.02F, {{"map", "128"}, {"finish", "crumbly"}});
+    both_forms("trunk:river-birch", 0.02F, {{"map", "128"}}); both_forms("stump:oak", 0.02F, {{"map", "128"}, {"fungus", "turkey-tail"}, {"moss", "cushion"}});
+    both_forms("grass:fountain", 0.01F); both_forms("fungus:fly-agaric", 0.004F, {{"map", "128"}}); both_forms("lichen:shield", 0.004F, {{"map", "128"}}); both_forms("leaf:oak", 0.004F);
+}
+void repeats() {
+    for (const char* s : {"trunk:pine", "stone:gneiss", "moss:cushion", "grass:foxtail", "fungus:fly-agaric"}) {
+        const std::map<std::string, std::string> set = std::string(s).starts_with("grass:") ? std::map<std::string, std::string>{} : std::map<std::string, std::string>{{"map", "128"}};
+        const PlantAsset a = grow(s, set, 5U), b = grow(s, set, 5U), c = grow(s, set, 6U); check(same(a, b), std::string(s) + ": one seed gave two plants"); check(!same(a, c), std::string(s) + ": two seeds gave one plant");
+    }
+}
+void dials() {
+    const std::map<std::string, std::string> plain{{"map", "128"}};
+    const auto changes = [&](const std::string& species, const char* dial, const char* value) { auto set = plain; const PlantAsset a = grow(species, set); set[dial] = value; const PlantAsset b = grow(species, set); check(sound(b, species + " with " + dial + "=" + value) && !same(a, b), species + ": " + dial + " changes nothing"); };
+    for (const auto& [d, v] : {std::pair{"bark_depth", "2"}, {"bark_spacing", "2"}, {"bark_shed", "2"}, {"bark_loose", "3"}, {"bark_curl", "3"}, {"bark_age", "0.2"}, {"bark_weather", "1"}, {"bark_algae", "1"}, {"bark_twist", "1"}, {"knots", "6"}, {"thorns", "12"}, {"bark_color", "#336699"}, {"bark_inner", "#aa2200"}}) changes("trunk:river-birch", d, v);
+    for (const auto& [d, v] : {std::pair{"wear", "1"}, {"chips", "1"}, {"cracks", "1"}, {"crumble", "1"}, {"polish", "1"}, {"veins", "1"}, {"vein", "gold"}, {"mineral_size", "3"}, {"band_strength", "4"}, {"band_fold", "4"}, {"stain", "4"}, {"holes", "0.6"}, {"crumbs", "40"}, {"flat", "1.4"}, {"rock_color", "#3366aa"}}) changes("stone:gneiss", d, v);
+    for (const char* f : {"river", "chipped", "cracked", "crumbly", "fresh", "polished"}) changes("stone:shale", "finish", f);
+}
+void mistakes() {
+    refuses("trunk:nothing", {}, "no bark is called"); refuses("stone:cheese", {}, "no stone is called"); refuses("stone:granite", {{"finish", "wet"}}, "finish must be"); refuses("stone:granite", {{"vein", "jam"}}, "no vein is called");
+    refuses("stone:granite", {{"wear", "7"}}, "wear must be"); refuses("trunk:oak", {{"bark_color", "green"}}, "must look like"); refuses("trunk:oak", {{"bark_dept", "1"}}, "bark_dept");
+}
+void scenes() {
+    const std::string text = "DVE_VEGETATION 1\nfield size=6 spacing=0.5 seed=3 quality=game\nplace stone:river x=0 z=0 map=128\nplace grass:foxtail x=1 z=0\nview v x=0 z=3 eye=1 to_x=0 to_z=0 to_eye=0.2 fov=40\n"; std::string error;
+    const auto a = load_vegetation(text, std::nullopt, &error), b = load_vegetation(text, std::nullopt, &error); check(a && b, "scene: " + error); if (!a || !b) return;
+    check(a->instance_count() == b->instance_count() && a->instance_count() >= 2U && a->viewpoints.size() == 1U, "the same scene came out differently");
+    for (const char* bad : {"DVE_VEGETATION 1\nfield size=6\nplace stone:river x=0 z=0 sparkle=1\n", "DVE_VEGETATION 1\nfield size=-6\n", "nothing\n", "DVE_VEGETATION 1\nplace nothing:here x=0 z=0\n"}) { error.clear(); check(load_vegetation(bad, std::nullopt, &error) == nullptr && !error.empty(), std::string("accepted: ") + bad); }
+}
+} // namespace
+
+int main(int argc, char** argv) {
+    const std::string what = argc > 1 ? argv[1] : "forms";
+    if (what == "kinds") every_kind(argc > 2 ? static_cast<std::size_t>(std::atoi(argv[2])) : 0U, argc > 3 ? static_cast<std::size_t>(std::atoi(argv[3])) : 1U);
+    else if (what == "forms") forms(); else if (what == "repeats") repeats(); else if (what == "dials") dials(); else if (what == "mistakes") mistakes(); else if (what == "scenes") scenes(); else { std::cerr << "unknown part " << what << '\n'; return 2; }
+    if (failures == 0) std::cout << "vegetation tests passed: " << what << '\n';
+    return failures == 0 ? 0 : 1;
+}

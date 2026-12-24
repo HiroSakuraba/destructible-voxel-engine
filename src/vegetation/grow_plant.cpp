@@ -449,6 +449,7 @@ bool grow_plant(const PlantSpec& asked, PlantAsset& out, std::string* error) {
     PlantSpec spec = asked;
     std::map<std::string, float> leafDials;
     for (const char* dial : kLeafDials) if (const auto it = spec.settings.find(dial); it != spec.settings.end()) {
+        if (spec.species.starts_with("stone:") && std::string_view(dial) == "wear") continue; // of a rock: how far it is worn round
         char* end = nullptr; const float v = std::strtof(it->second.c_str(), &end);
         if (end == it->second.c_str() || *end != '\0' || !(v >= 0.0F && v <= 4.0F)) { set_error(error, spec.species + ": " + dial + " must be a number from 0 to 4"); return false; }
         leafDials[dial] = v; spec.settings.erase(it);

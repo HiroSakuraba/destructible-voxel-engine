@@ -74,8 +74,8 @@ void repeats() {
     }
 }
 void dials() {
-    const std::map<std::string, std::string> plain{{"map", "128"}};
-    const auto changes = [&](const std::string& species, const char* dial, const char* value) { auto set = plain; const PlantAsset a = grow(species, set); set[dial] = value; const PlantAsset b = grow(species, set); check(sound(b, species + " with " + dial + "=" + value) && !same(a, b), species + ": " + dial + " changes nothing"); };
+    const std::map<std::string, std::string> plain{{"map", "128"}}; std::map<std::string, PlantAsset> grown;
+    const auto changes = [&](const std::string& species, const char* dial, const char* value) { auto set = plain; if (!grown.contains(species)) grown[species] = grow(species, set); const PlantAsset& a = grown[species]; set[dial] = value; const PlantAsset b = grow(species, set); check(sound(b, species + " with " + dial + "=" + value) && !same(a, b), species + ": " + dial + " changes nothing"); };
     for (const auto& [d, v] : {std::pair{"bark_depth", "2"}, {"bark_spacing", "2"}, {"bark_shed", "2"}, {"bark_loose", "3"}, {"bark_curl", "3"}, {"bark_age", "0.2"}, {"bark_weather", "1"}, {"bark_algae", "1"}, {"bark_twist", "1"}, {"knots", "6"}, {"thorns", "12"}, {"bark_color", "#336699"}, {"bark_inner", "#aa2200"}}) changes("trunk:river-birch", d, v);
     for (const auto& [d, v] : {std::pair{"wear", "1"}, {"chips", "1"}, {"cracks", "1"}, {"crumble", "1"}, {"polish", "1"}, {"veins", "1"}, {"vein", "gold"}, {"mineral_size", "3"}, {"band_strength", "4"}, {"band_fold", "4"}, {"stain", "4"}, {"holes", "0.6"}, {"crumbs", "40"}, {"flat", "1.4"}, {"rock_color", "#3366aa"}}) changes("stone:gneiss", d, v);
     for (const char* f : {"river", "chipped", "cracked", "crumbly", "fresh", "polished"}) changes("stone:shale", "finish", f);

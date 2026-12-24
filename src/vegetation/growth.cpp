@@ -173,6 +173,7 @@ bool grow_growth(const PlantSpec& spec, std::map<std::string, std::string>& sett
     const std::uint32_t salt = spec.seed * 131U + 17U;
     std::function<void(Builder&, int)> build; std::size_t hostParts = 0U;
     float map = film ? 2048.0F : 512.0F, length = -1.0F, radius = -1.0F, rot = 0.35F, lumps = 1.0F, sunk = 0.25F;
+    const bool ownMap = settings.contains("map");
     if (!take_number(settings, "map", map, 128, 4096, error) || !take_number(settings, "length", length, 0.02F, 30, error) || !take_number(settings, "radius", radius, 0.002F, 5, error) || !take_number(settings, "rot", rot, 0, 1, error) || !take_number(settings, "lumps", lumps, 0, 3, error) || !take_number(settings, "sunk", sunk, 0, 0.9F, error)) return false;
     const auto size = std::bit_floor(static_cast<std::uint32_t>(map));
     // Finer levels first: how many points around and along
@@ -180,7 +181,7 @@ bool grow_growth(const PlantSpec& spec, std::map<std::string, std::string>& sett
 
     if (form == "stone") {
         auto rock = std::make_shared<Rock>(); if (!rock->grow(name, settings, radius > 0.0F ? radius : 0.35F, length, lumps, sunk, film, spec.seed, error)) return false;
-        out.materials.push_back(rock->material(std::max(size, film ? size : 1024U))); hostParts = 1U; out.stone = true; out.inside = [rock](Float3 p) { return PlantInside{rock->inside(p), true}; }; build = [=](Builder& b, int level) { rock->build(b, kSide, level, film); };
+        out.materials.push_back(rock->material(film || ownMap ? size : std::max(size, 1024U))); hostParts = 1U; out.stone = true; out.inside = [rock](Float3 p) { return PlantInside{rock->inside(p), true}; }; build = [=](Builder& b, int level) { rock->build(b, kSide, level, film); };
     } else if (form == "stump" || form == "log" || form == "twig" || form == "trunk") {
         const bool standing = form == "trunk", stump = form == "stump" || standing, twig = form == "twig"; Rolls roll{salt};
         const float R = radius > 0.0F ? radius : standing ? 0.20F : stump ? 0.24F : twig ? 0.013F : 0.15F, L = length > 0.0F ? length : standing ? 1.9F : stump ? 0.42F : twig ? 0.42F : 1.6F;

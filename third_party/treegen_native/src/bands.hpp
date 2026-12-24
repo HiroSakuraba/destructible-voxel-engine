@@ -1,5 +1,6 @@
 // Spreads the rows of a picture over all cores.
 #pragma once
+#include <cstdint>
 #include <algorithm>
 #include <atomic>
 #include <future>

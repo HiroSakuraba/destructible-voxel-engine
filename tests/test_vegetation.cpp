@@ -2,6 +2,7 @@
 // something, and mistakes are explained.
 #include "dve/vegetation.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -61,6 +62,22 @@ void forms() {
     both_forms("trunk:river-birch", 0.02F, {{"map", "128"}}); both_forms("stump:oak", 0.02F, {{"map", "128"}, {"fungus", "turkey-tail"}, {"moss", "cushion"}});
     both_forms("grass:fountain-grass", 0.01F); both_forms("fungus:fly-agaric", 0.004F, {{"map", "128"}}); both_forms("lichen:shield", 0.004F, {{"map", "128"}}); both_forms("leaf:white-oak", 0.004F);
 }
+// Every face of the cubes is drawn, also in rows of more than 64, and wind leaves stones alone
+void closed_and_still() {
+    PlantAsset box; box.species = "stone:box"; box.autumn.still = true; box.materials.resize(1U); box.minimum = {-0.055F, 0.0F, -0.055F}; box.maximum = {0.055F, 1.0F, 0.055F}; box.heightMeters = 1.0F; PlantLevel level;
+    const std::uint32_t white = 0xB4U | 0xB4U << 8U | 0xB4U << 16U;
+    for (std::uint32_t k = 0; k < 8U; ++k) level.vertices.push_back({(k & 1U) != 0U ? 0.055F : -0.055F, (k & 2U) != 0U ? 1.0F : 0.0F, (k & 4U) != 0U ? 0.055F : -0.055F, 0U, 0.0F, 0.0F, white, 255U});
+    level.indices = {0, 2, 3, 0, 3, 1, 4, 5, 7, 4, 7, 6, 0, 4, 6, 0, 6, 2, 1, 3, 7, 1, 7, 5, 0, 1, 5, 0, 5, 4, 2, 6, 7, 2, 7, 3}; level.draws.push_back({0U, 36U, 0U}); box.levels.push_back(level);
+    std::string error; const auto voxels = voxelize_plant(box, 0.01F, 7U, &error); PlantAsset built; if (!voxels || !plant_of_voxels(box, *voxels, built, &error)) { check(false, "a box of voxels: " + error); return; }
+    const PlantLevel& cubes = built.levels.front(); float side = 0.0F, longest = 0.0F;
+    for (std::size_t i = 0; i + 2U < cubes.indices.size(); i += 3U) {
+        const PlantVertex &a = cubes.vertices[cubes.indices[i]], &b = cubes.vertices[cubes.indices[i + 1U]], &c = cubes.vertices[cubes.indices[i + 2U]]; const float n = (b.y - a.y) * (c.z - a.z) - (b.z - a.z) * (c.y - a.y);
+        side += 0.5F * std::abs(n); longest = std::max(longest, std::abs(c.y - a.y));
+    }
+    const float whole = 2.0F * (built.maximum.y - built.minimum.y) * (built.maximum.z - built.minimum.z); // the two sides that face along x
+    check(longest > 0.65F, "no long row of cubes to try"); check(std::abs(side - whole) < 0.01F * whole, "a box of voxels has holes");
+    for (const auto& v : cubes.vertices) if ((v.shade >> 16U & 255U) != 0U) { check(false, "a voxel stone sways in the wind"); break; }
+}
 // Below the skin of a voxel rock there is rock, and in a voxel log wood; nothing is hollow
 void solids() {
     for (const auto& [species, first] : {std::pair{"stone:serpentinite", "stone "}, {"log:oak", "wood "}}) {
@@ -110,7 +127,7 @@ void scenes() {
 int main(int argc, char** argv) {
     const std::string what = argc > 1 ? argv[1] : "forms";
     if (what == "kinds") every_kind(argc > 2 ? static_cast<std::size_t>(std::atoi(argv[2])) : 0U, argc > 3 ? static_cast<std::size_t>(std::atoi(argv[3])) : 1U);
-    else if (what == "forms") { forms(); solids(); } else if (what == "repeats") repeats(); else if (what == "dials") dials(); else if (what == "cliffs" || what == "columns") cliffs(what == "columns"); else if (what == "mistakes") mistakes(); else if (what == "scenes") scenes(); else { std::cerr << "unknown part " << what << '\n'; return 2; }
+    else if (what == "forms") { forms(); solids(); } else if (what == "closed") closed_and_still(); else if (what == "repeats") repeats(); else if (what == "dials") dials(); else if (what == "cliffs" || what == "columns") cliffs(what == "columns"); else if (what == "mistakes") mistakes(); else if (what == "scenes") scenes(); else { std::cerr << "unknown part " << what << '\n'; return 2; }
     if (failures == 0) std::cout << "vegetation tests passed: " << what << '\n';
     return failures == 0 ? 0 : 1;
 }

@@ -9,6 +9,8 @@
 - Ore veins in rock faces: `ore=NAME` on any `cliff:NAME`, and three ores of native metal.
 - Cave formations (`cave:`, 20 kinds), from straws and stalactites to roof clouds, cave grapes, jointed sandstone, scalloped walls, dried pool
   and silt floors and a whole chamber with clear pools, and `light sky=cave`. `light haze=` puts a scene under water.
+- Caves reworked against photographs: walls with ribbed `curtains`, domed flowstone, finely dripping stalagmites and columns, packed roof
+  clouds, crowded popcorn and salt, branching gypsum, cracked and pitted rock, dark and white mineral stains.
 - The Vulkan player draws all of the engine's fog: distance fog with height falloff, volumetric fog with light shafts, and local fog
   volumes, matched against the CPU player by `dve_player_fog_tests`. Scenes that set fog now show it on both. `light fog=` and `mist=` in a field.
 - Voxel plants, rocks and caves no longer get dark bands from shadows cast by a coarser level than the one on screen.

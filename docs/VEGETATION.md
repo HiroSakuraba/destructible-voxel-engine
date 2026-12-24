@@ -102,12 +102,12 @@ are voxels too, finer than those of the rock.
 | `draperies` | folded banded sheets side by side; light comes through them |
 | `stalagmites` | tiered posts, smooth domes, rough cones and candles |
 | `column` | posts that have met what hung above them |
-| `flowstone` | broad wet bodies with rows of drip ends |
+| `flowstone` | smooth wet domes over domes, each with a fringe of fine drips; with `wall=1` they climb the wall under ribbed curtains |
 | `shelfstone` | flat plates on stems at an old water line, straws reaching down to them |
-| `popcorn` | knobs over rock and posts |
+| `popcorn` | crowded knobs in patches over rock and posts |
 | `salt` | white knobbly cones and strings |
-| `gypsum` | white bodies that end in bushes of flat crystals |
-| `clouds` | a roof of large smooth bulbs grown under water, small ones between them |
+| `gypsum` | white bodies whose ends branch into bushes of flat crystals |
+| `clouds` | a roof packed with large smooth bulbs that grew under water and run into it, small ones between them |
 | `fringe` | walls of ribs side by side that end in bunches of bulbs |
 | `grapes` | a shallow pool over cracked silt, banks covered in glossy round grapes, candles, rafts |
 | `bottlebrush` | a stalactite that hung into a lake: fat fingers on all that was below the old water line |
@@ -118,7 +118,7 @@ are voxels too, finer than those of the rock.
 | `scalloped` | ochre walls covered in small round lumps with dark creases (`scallops=2` gives cups cut by running water instead) |
 | `chamber` | a room with all of the usual ones |
 
-- Amounts: `straws`, `icicles`, `stalactites`, `draperies`, `stalagmites`, `columns`, `flowstone`, `popcorn`, `shelves`, `blades`. Any kind takes all of them.
+- Amounts: `straws`, `icicles`, `stalactites`, `draperies`, `stalagmites`, `columns`, `flowstone`, `popcorn`, `shelves`, `blades`, and `curtains` (0 to 40, ribbed flowstone down the wall; needs a room, `wall=1`). Any kind takes all of them.
 - Grown under water: `clouds`, `fringe` (rows), `ridges` (banks in a pool or on the floor), `grapes`, `grape_size`, `coat` (0 to 1) and `coat_level` (the old
   water line, metres above the floor), `crust` (0 to 1), `pearls`, `rafts` (thin plates that float; they need a pool).
 - Floor and rock: `silt` (0 to 1, how much of the floor it covers), `silt_color`, `cracks` (how much of it is cracked), `scallops` (-3 to 3; below 0 round lumps, above it small hollows in the

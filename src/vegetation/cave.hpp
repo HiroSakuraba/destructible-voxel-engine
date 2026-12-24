@@ -23,13 +23,14 @@ public:
         float straws{}, icicles{}, stalactites{}, draperies{}, stalagmites{}, columns{}, flowstone{}, popcorn{}, shelves{}, blades{};
         float pools{}, poolSize{1}, poolDepth{0.35F}, murk{0.1F}, ripples{0.2F}; Float3 water{};
         float wall{0}, length{1}, thick{1}, tiers{1}, flutes{1}, knobs{0.3F}, rough{1}, wet{0.6F}, stain{0.4F}, white{0.3F}, glow{0.6F};
-        float clouds{}, fringe{}, ridges{}, grapes{}, grapeSize{1}, coat{}, coatLevel{1}, crust{}, pearls{}, rafts{}, cracks{}, scallops{1}, layers{}, pits{}, mud{}, joints{}, scallopSize{0.133F}; Float3 silt{};
+        float clouds{}, fringe{}, ridges{}, grapes{}, grapeSize{1}, coat{}, coatLevel{1}, crust{}, pearls{}, rafts{}, cracks{}, scallops{1}, layers{}, pits{}, mud{}, joints{}, scallopSize{0.133F}, curtains{}; Float3 silt{};
         Float3 calcite{}, calcite2{}, rust{}, rock{}, rock2{};
     };
 private:
     // h hanging, s straw, t tiered post, d smooth dome, c rough cone, k candle, C column, b body of flowstone, p shelf on a stem, g gypsum, m round cloud
     struct Piece { char form{}; Float3 at; float l{}, r{}; std::uint32_t code{}; float flat{1}, turn{}; int flutes{}; std::vector<float> steps; };
     struct Sheet { Float3 at; float turn{}, wide{}, drop{}; std::uint32_t code{}; float folds{}; };
+    struct Apron { float turn{}, span{}, top{}, drop{}, out{}, ribs{}; std::uint32_t code{}; bool bulbs{}; }; // ribbed flowstone on a wall, ending in teeth or in bunches of bulbs
     struct Blade { Float3 at, way, side; float l{}, w{}; std::uint32_t code{}; };
     struct Mound { float x{}, z{}, r{}, h{}; }; // where the roof swells towards what hangs from it
     struct Knob { Float3 at; float r{}; std::uint32_t code{}; char kind{}; Float3 way{0, 1, 0}; float l{}; }; // kind: 0 popcorn, g grape, f finger, c crust, e cave pearl, r raft of calcite
@@ -37,7 +38,7 @@ private:
     std::vector<Ridge> ridges_; Crowd balls_; // the larger knobs, to look up what is solid
     struct Pool { float x{}, z{}, rx{}, rz{}; std::uint32_t code{}; };
     std::vector<Pool> pools_;
-    Dials d_; char room_{}; bool film_{}; std::uint32_t salt_{}; std::vector<Piece> pieces_; std::vector<Sheet> sheets_; std::vector<Blade> blades_; std::vector<Knob> knobs_; std::vector<Mound> mounds_; std::shared_ptr<const OpenLight> light_;
+    Dials d_; char room_{}; bool film_{}; std::uint32_t salt_{}; std::vector<Piece> pieces_; std::vector<Sheet> sheets_; std::vector<Apron> aprons_; std::vector<Blade> blades_; std::vector<Knob> knobs_; std::vector<Mound> mounds_; std::shared_ptr<const OpenLight> light_;
     [[nodiscard]] float round(float x, float z) const noexcept;                // 0 in the middle, 1 where floor and ceiling meet
     [[nodiscard]] float ceiling(float x, float z) const noexcept;
     [[nodiscard]] float shore(const Pool& p, float x, float z) const noexcept; // below 1 in the water
@@ -63,6 +64,7 @@ private:
     [[nodiscard]] Float3 bare(Float3 p) const noexcept;                        // colour of floor and roof
     [[nodiscard]] Float3 ground_color(Float3 p) const noexcept;
     [[nodiscard]] Float3 fold(const Sheet& s, float u, float v) const noexcept;
+    [[nodiscard]] Float3 apron(const Apron& q, float u, float v, float* groove = nullptr) const noexcept; // u along the wall, v from its top to its end
     void place();
 };
 [[nodiscard]] std::vector<std::string> cave_names();

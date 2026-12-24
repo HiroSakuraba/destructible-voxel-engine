@@ -4,6 +4,7 @@
 #include <thread>
 
 #include "bark.hpp"
+#include "cliff.hpp"
 #include "rock.hpp"
 
 namespace dve::vegetation {
@@ -157,7 +158,7 @@ template <class List> std::string names_of(const List& list) { std::string s; fo
 std::vector<std::string> split_names(const std::string& s) { std::vector<std::string> out; std::size_t at = 0; while (at <= s.size()) { const auto end = std::min(s.find(',', at), s.size()); if (end > at) out.push_back(s.substr(at, end - at)); at = end + 1U; } return out; }
 } // namespace
 
-bool is_growth(const std::string& s) noexcept { return one_of(s, {"fungus:", "moss:", "lichen:", "trunk:", "stump:", "log:", "twig:", "stone:"}); }
+bool is_growth(const std::string& s) noexcept { return one_of(s, {"fungus:", "moss:", "lichen:", "trunk:", "stump:", "log:", "twig:", "stone:", "cliff:"}); }
 std::vector<SpeciesInfo> growths() {
     std::vector<SpeciesInfo> list;
     for (const auto& n : fungus_names()) list.push_back({"fungus:" + n, "fungus"});
@@ -165,6 +166,7 @@ std::vector<SpeciesInfo> growths() {
     for (const auto& n : lichen_names()) list.push_back({"lichen:" + n, "lichen"});
     for (const char* f : {"trunk:", "stump:", "log:", "twig:"}) for (const auto& b : bark_names()) list.push_back({f + b, "wood"});
     for (const auto& s : rock_names()) list.push_back({"stone:" + s, "stone"});
+    for (const auto& s : cliff_names()) list.push_back({"cliff:" + s, "cliff"});
     return list;
 }
 
@@ -267,6 +269,12 @@ bool grow_growth(const PlantSpec& spec, std::map<std::string, std::string>& sett
                 return Float3{p.x, high * (1.0F - v * v) * (0.7F + 0.6F * clouds3(p * (2.2F / R), salt + 7U)) - 0.25F * high * soft(0.9F, 1.0F, v), p.z};
             }, [](float, float) { return pack_color({1, 1, 1}, 0.0F); }, [&](float u, float v) { return std::array<float, 2>{0.5F + 0.45F * v * std::cos(-kTurn * u), 0.5F + 0.45F * v * std::sin(-kTurn * u)}; });
         };
+    }
+
+    if (form == "cliff") {
+        auto cliff = std::make_shared<Cliff>(); if (!cliff->grow(name, settings, film, spec.seed, error)) return false;
+        for (auto& m : cliff->materials(film || ownMap ? size : std::max(size, 1024U))) out.materials.push_back(std::move(m));
+        hostParts = out.materials.size(); out.stone = true; out.inside = [cliff](Float3 p) { return PlantInside{cliff->inside(p), true}; }; build = [cliff](Builder& b, int level) { cliff->build(b, level); };
     }
 
     HostSurface host;

@@ -48,14 +48,16 @@ void both_forms(const std::string& species, float voxel, std::map<std::string, s
 // One of `parts` shares of every made kind, so that the work can be split over several tests
 void every_kind(std::size_t part, std::size_t parts) {
     std::size_t n = 0U; for (const auto& s : plant_species()) {
-        bool made = false; for (const char* f : {"trunk:", "stone:", "fungus:", "moss:", "lichen:", "grass:"}) made = made || s.name.starts_with(f);
+        bool made = false; for (const char* f : {"trunk:", "stone:", "cliff:", "fungus:", "moss:", "lichen:", "grass:"}) made = made || s.name.starts_with(f);
         if (!made || n++ % parts != part) continue;
+        if (s.name.starts_with("cliff:")) { sound(grow(s.name, {{"map", "128"}, {"width", "3"}, {"tall", "2"}}), s.name); continue; }
         sound(grow(s.name, s.name.starts_with("grass:") ? std::map<std::string, std::string>{} : std::map<std::string, std::string>{{"map", "128"}}), s.name);
     }
     check(n > 150U, "the list of made kinds is short");
 }
 void forms() {
     both_forms("stone:granite", 0.02F, {{"map", "128"}}); both_forms("stone:sandstone", 0.02F, {{"map", "128"}, {"finish", "crumbly"}});
+    both_forms("cliff:flysch", 0.06F, {{"map", "128"}, {"width", "2.5"}, {"tall", "2"}}); both_forms("cliff:columns-fan", 0.06F, {{"map", "128"}, {"width", "2.5"}, {"tall", "2"}});
     both_forms("trunk:river-birch", 0.02F, {{"map", "128"}}); both_forms("stump:oak", 0.02F, {{"map", "128"}, {"fungus", "turkey-tail"}, {"moss", "cushion"}});
     both_forms("grass:fountain-grass", 0.01F); both_forms("fungus:fly-agaric", 0.004F, {{"map", "128"}}); both_forms("lichen:shield", 0.004F, {{"map", "128"}}); both_forms("leaf:white-oak", 0.004F);
 }
@@ -68,7 +70,7 @@ void solids() {
     }
 }
 void repeats() {
-    for (const char* s : {"trunk:pine", "stone:gneiss", "moss:cushion", "grass:foxtail", "fungus:fly-agaric"}) {
+    for (const char* s : {"trunk:pine", "stone:gneiss", "moss:cushion", "grass:foxtail", "fungus:fly-agaric", "cliff:columns"}) {
         const std::map<std::string, std::string> set = std::string(s).starts_with("grass:") ? std::map<std::string, std::string>{} : std::map<std::string, std::string>{{"map", "128"}};
         const PlantAsset a = grow(s, set, 5U), b = grow(s, set, 5U), c = grow(s, set, 6U); check(same(a, b), std::string(s) + ": one seed gave two plants"); check(!same(a, c), std::string(s) + ": two seeds gave one plant");
     }
@@ -80,8 +82,21 @@ void dials() {
     for (const auto& [d, v] : {std::pair{"wear", "1"}, {"chips", "1"}, {"cracks", "1"}, {"crumble", "1"}, {"polish", "1"}, {"veins", "1"}, {"vein", "gold"}, {"mineral_size", "3"}, {"band_strength", "4"}, {"band_fold", "4"}, {"stain", "4"}, {"holes", "0.6"}, {"crumbs", "40"}, {"flat", "1.4"}, {"rock_color", "#3366aa"}}) changes("stone:gneiss", d, v);
     for (const char* f : {"river", "chipped", "cracked", "crumbly", "fresh", "polished"}) changes("stone:shale", "finish", f);
 }
+void cliffs(bool columns) { // small faces, so that every dial can be tried
+    const std::map<std::string, std::string> plain{{"map", "128"}, {"width", "2"}, {"tall", "1.6"}};
+    {
+        const char* name = columns ? "columns" : "flysch";
+        const std::string species = std::string("cliff:") + name; const PlantAsset a = grow(species, plain);
+        const auto changes = [&](const char* dial, const char* value) { auto set = plain; const bool water = std::string(dial) == "white" || std::string(dial) == "algae"; if (water) set["streaks"] = "1"; const PlantAsset dry = water ? grow(species, set) : PlantAsset{}; set[dial] = value; const PlantAsset b = grow(species, set); check(sound(b, species + " with " + dial + "=" + value) && !same(water ? dry : a, b), species + ": " + dial + " changes nothing"); };
+        for (const auto& [d, v] : {std::pair{"width", "3"}, {"tall", "2.5"}, {"dip", "20"}, {"bed", "0.2"}, {"blocks", "1.5"}, {"loose", "0.1"}, {"ragged", "1"}, {"missing", "1"}, {"lean", "0.5"}, {"fold", "0.6"}, {"fan", "0.5"}, {"edge", "0.05"}, {"rough", "0.04"}, {"rust", "0"}, {"tarnish", "1"}, {"streaks", "1"}, {"white", "1"}, {"algae", "1"}, {"fresh", "1"}, {"rubble", "400"}, {"rock_color", "#3366aa"}, {"rock_color2", "#3366aa"}, {"rust_color", "#33aa66"}}) changes(d, v);
+        if (!columns) for (const auto& [d, v] : {std::pair{"dip_face", "20"}, {"thin_bed", "0.05"}, {"thin_share", "0.8"}, {"skew", "0"}, {"recess", "0.5"}, {"grit", "1"}, {"thin_color", "#224488"}}) changes(d, v);
+    }
+    if (columns) return;
+    auto folds = plain; folds["fold"] = "0.6"; const PlantAsset f = grow("cliff:chevron", folds); for (const auto& [d, v] : {std::pair{"fold_length", "0.8"}, {"fold_sharp", "0"}}) { auto set = folds; set[d] = v; check(!same(f, grow("cliff:chevron", set)), std::string("cliff:chevron: ") + d + " changes nothing"); }
+}
 void mistakes() {
     refuses("trunk:nothing", {}, "no bark is called"); refuses("stone:cheese", {}, "no stone is called"); refuses("stone:granite", {{"finish", "wet"}}, "finish must be"); refuses("stone:granite", {{"vein", "jam"}}, "no vein is called");
+    refuses("cliff:cheese", {}, "no cliff is called"); refuses("cliff:shale", {{"dip", "120"}}, "dip must be"); refuses("cliff:shale", {{"dipp", "1"}}, "dipp");
     refuses("stone:granite", {{"wear", "7"}}, "wear must be"); refuses("trunk:oak", {{"bark_color", "green"}}, "must look like"); refuses("trunk:oak", {{"bark_dept", "1"}}, "bark_dept");
 }
 void scenes() {
@@ -95,7 +110,7 @@ void scenes() {
 int main(int argc, char** argv) {
     const std::string what = argc > 1 ? argv[1] : "forms";
     if (what == "kinds") every_kind(argc > 2 ? static_cast<std::size_t>(std::atoi(argv[2])) : 0U, argc > 3 ? static_cast<std::size_t>(std::atoi(argv[3])) : 1U);
-    else if (what == "forms") { forms(); solids(); } else if (what == "repeats") repeats(); else if (what == "dials") dials(); else if (what == "mistakes") mistakes(); else if (what == "scenes") scenes(); else { std::cerr << "unknown part " << what << '\n'; return 2; }
+    else if (what == "forms") { forms(); solids(); } else if (what == "repeats") repeats(); else if (what == "dials") dials(); else if (what == "cliffs" || what == "columns") cliffs(what == "columns"); else if (what == "mistakes") mistakes(); else if (what == "scenes") scenes(); else { std::cerr << "unknown part " << what << '\n'; return 2; }
     if (failures == 0) std::cout << "vegetation tests passed: " << what << '\n';
     return failures == 0 ? 0 : 1;
 }

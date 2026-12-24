@@ -3,6 +3,7 @@
 - `dve_player --vegetation FILE.veg` grows and draws fields of trees, grasses, leaves, fungi, moss, lichen, bark and rocks on
   Vulkan, with levels of detail, wind, seasons, rain and shadows. `dve_grow_plant` exports any of them as `.dmesh` or `.dvox`.
 - Rocks (`stone:`): 60 kinds as solids of minerals, bands, veins and bubbles; river-worn, chipped, cracked, crumbly or polished.
+- Rock faces (`cliff:`): 16 kinds, from tilted sandstone and shale, chevron folds and slate to basalt columns, granite and undercuts.
 - Bark (`trunk:`, `stump:`, `log:`, `twig:`): 28 kinds with splits, plates, peeling sheets, knots and thorns. Trees wear it too.
 - Grasses (31), fungi (48), mosses (6), lichens (12), leaves with galls, and an autumn mixer.
 - Ground: pebbles, gravel, sand, dirt and mud.

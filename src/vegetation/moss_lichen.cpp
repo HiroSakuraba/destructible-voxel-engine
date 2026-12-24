@@ -8,12 +8,6 @@ namespace dve::vegetation {
 namespace {
 std::uint32_t code_of(const std::string& s) { std::uint32_t h = 2166136261U; for (const char c : s) h = (h ^ static_cast<std::uint8_t>(c)) * 16777619U; return h & 0xFFFFFU; }
 template <class List> std::string known(const List& list) { std::string s; for (const auto& k : list) s += std::string(s.empty() ? "" : ", ") + k.name; return s; }
-bool take_color(std::map<std::string, std::string>& settings, const char* key, Float3& color, std::string* error) {
-    const auto it = settings.find(key); if (it == settings.end()) return true;
-    const std::string& s = it->second; char* end = nullptr; const auto v = std::strtoul(s.c_str() + (s.starts_with("#") ? 1 : 0), &end, 16);
-    if (*end != '\0' || s.size() != (s.starts_with("#") ? 7U : 6U)) { set_error(error, std::string(key) + " must look like #a0b040"); return false; }
-    color = hex(static_cast<std::uint32_t>(v)); settings.erase(it); return true;
-}
 
 // ---- Moss ----------------------------------------------------------------------------------------------------------
 struct MossKind { const char* name; char form; float height, shoots; int leaflets; float leaflet, width; std::uint32_t deep, tip, old; float bulge, up; }; // shoots per square centimetre; f feather, s star, n needles
@@ -92,7 +86,7 @@ std::vector<std::string> lichen_names() { std::vector<std::string> n; for (const
 bool plan_moss(const std::string& name, const GrowthContext& context, std::map<std::string, std::string>& settings, PlantAsset& out, GrowthLevel& level, std::string* error) {
     const auto found = std::find_if(std::begin(kMoss), std::end(kMoss), [&](const MossKind& k) { return name == k.name; });
     if (found == std::end(kMoss)) { set_error(error, "no moss is called '" + name + "'; there are " + known(kMoss)); return false; }
-    MossKind k = *found; Cover cover; cover.amount = context.form == "moss" ? 1.6F : 0.45F; cover.patch = 0.16F; cover.up = k.up; cover.salt = context.seed * 91U + code_of(name);
+    MossKind k = *found; Cover cover; cover.amount = context.form == "moss" ? 1.6F : 0.45F; cover.patch = 0.16F; cover.up = k.up; cover.salt = context.seed * 91U + code_of(name); if (context.form == "cliff") { cover.amount = 0.26F; cover.patch = 0.35F; cover.up = 2.4F; } // on ledges, where water stays
     Float3 deep = hex(k.deep), tip = hex(k.tip), old = hex(k.old); float height = 1.0F, density = 1.0F, most = context.film ? 34000.0F : 2600.0F, fruiting = 0.0F;
     if (!take_number(settings, "moss_cover", cover.amount, 0, 2, error) || !take_number(settings, "moss_patch", cover.patch, 0.005F, 5, error) || !take_number(settings, "moss_up", cover.up, -3, 6, error) || !take_number(settings, "moss_height", height, 0.05F, 8, error) ||
         !take_number(settings, "moss_density", density, 0, 6, error) || !take_number(settings, "moss_shoots", most, 0, 200000, error) || !take_number(settings, "moss_fruits", fruiting, 0, 1, error) || !take_color(settings, "moss_color", tip, error) || !take_color(settings, "moss_deep", deep, error)) return false;
@@ -106,7 +100,7 @@ bool plan_moss(const std::string& name, const GrowthContext& context, std::map<s
     }
     // Fewer shoots than there would be: each a little larger, the mat shows between them
     const float sparse = std::clamp(std::sqrt(std::min(k.shoots * density * 1.0e4F * host->area() * 0.4F, 1.0e7F) / std::max(static_cast<float>(seats->size()), 1.0F)), 1.0F, 2.4F);
-    const std::size_t hostParts = context.form == "stump" || context.form == "log" || context.form == "twig" || context.form == "trunk" ? 2U : 1U;
+    const std::size_t hostParts = context.form == "stump" || context.form == "log" || context.form == "twig" || context.form == "trunk" ? 2U : context.form == "cliff" ? 3U : 1U;
     level = [=](Builder& b, int l) {
         const auto lift = [&](const Seat& s, float c) { return k.height * (0.30F + 0.5F * k.bulge * (clouds3(s.at * (1.0F / (k.height * 4.0F)), cover.salt + 9U) - 0.25F)) * soft(0.0F, 0.10F, c); };
         for (std::size_t part = 0; part < hostParts; ++part) {

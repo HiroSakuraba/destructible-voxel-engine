@@ -52,6 +52,24 @@ A rock is a solid: grains, bands, veins and gas bubbles fill space, and its surf
 
 Clear crystals (quartz points, amethyst, citrine) are made by the crystal maker, not here.
 
+## Rock faces: `cliff:NAME`
+
+flysch, turbidite, shale, slate, chevron, folded, strata, sandstone, limestone, undercut, schist, granite, columns, columns-tilted, columns-lying, columns-fan
+
+A face is built from the blocks that the rock breaks into. Beds (or columns) and two sets of joints cut it up, folds and tilt
+bend it, some blocks have fallen, and what is left hangs together with the ground. The face looks towards +z; turn it with
+`turn=`. Defaults come from the name, and every one can be changed.
+
+- Size in metres: `width`, `tall`.
+- Beds: `dip` (-90..90 degrees), `dip_face` (90: the tilt is seen from the side, 0: it leans towards the viewer), `bed`,
+  `thin_bed` (thickness), `thin_share` (how much of the rock is thin shale), `fold` (height of the waves), `fold_length`,
+  `fold_sharp` (0 round, 1 chevron), `fan` (columns or beds that spread).
+- Joints: `blocks` (size, 1 is normal), `loose` (how unlike the blocks are), `skew` (degrees between joints and wall).
+- Wear: `missing`, `ragged`, `lean`, `recess` (how far soft beds are eaten back), `edge` (rounding), `rough`, `rubble`.
+- Colour: `rust`, `tarnish`, `streaks` with `white` and `algae` in them, `fresh`, `grit`, `rock_color`, `rock_color2`,
+  `thin_color`, `rust_color`.
+- `moss=` and `lichen=` grow on it.
+
 ## Bark: `trunk:NAME`, `stump:NAME`, `log:NAME`, `twig:NAME`
 
 oak, willow, ash, fir, cork-oak, honey-locust, red-maple, silver-maple, sugar-maple, norway-maple, box-elder, striped-maple, dogwood, black-gum, pine, spruce, sycamore, aleppo-pine, shagbark, cedar, river-birch, paperbark-maple, birch, cherry, aspen, beech, rotten, driftwood

@@ -1,0 +1,17 @@
+DVE_VEGETATION 1
+# Three rock faces around a gravel flat
+field size=26 spacing=0.5 seed=4 quality=game
+wind speed=2
+light sky=physical azimuth=222 height=44 exposure=0.5
+ground soil=gravel hills=0.1 bumps=0.05 tile=3 shade=0.6
+place cliff:flysch x=-5.5 z=-2 turn=14 width=10 tall=6
+place cliff:columns-fan x=5.5 z=-2.6 turn=-12 width=10 tall=6
+place cliff:undercut x=-11 z=6 turn=70 width=8 tall=4
+place grass:fountain-grass x=-1.0 z=1.2
+place grass:foxtail x=0.4 z=0.6
+place grass:foxtail x=2.6 z=1.6 turn=120
+place grass:fountain-grass x=4.6 z=1.4 turn=60
+place stone:river x=1.6 z=2.4 radius=0.22
+view front x=1.5 z=10 eye=1.9 to_x=0 to_z=0 to_eye=2.4 fov=56
+view flysch x=-2.5 z=4.6 eye=1.7 to_x=-5 to_z=0 to_eye=2.1 fov=50
+view columns x=3.4 z=4.4 eye=1.7 to_x=5.5 to_z=0 to_eye=2.4 fov=50

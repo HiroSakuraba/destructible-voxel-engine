@@ -2007,6 +2007,7 @@ add_library(dve_vegetation
     src/vegetation/leaf_plant.cpp
     src/vegetation/bark.cpp
     src/vegetation/rock.cpp
+    src/vegetation/cliff.cpp
     src/vegetation/soil.cpp
     src/vegetation/growth.cpp
     src/vegetation/grass.cpp
@@ -4486,7 +4487,7 @@ if(DVE_ENABLE_RTP_PLUGIN AND BUILD_TESTING)
     add_test(NAME dve_blackbody_tests COMMAND dve_blackbody_tests)
     add_executable(dve_vegetation_tests tests/test_vegetation.cpp)
     target_link_libraries(dve_vegetation_tests PRIVATE dve::vegetation)
-    foreach(part forms repeats dials mistakes scenes)
+    foreach(part forms repeats dials cliffs columns mistakes scenes)
         add_test(NAME dve_vegetation_${part}_tests COMMAND dve_vegetation_tests ${part})
     endforeach()
     foreach(part RANGE 3)

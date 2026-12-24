@@ -135,7 +135,7 @@ void test_recorder_and_mixer_taps() {
 }
 
 std::string quote(const std::filesystem::path& path) {
-    return "'" + path.string() + "'";
+    return "\"" + path.string() + "\"";  // cmd.exe does not treat single quotes as quotes
 }
 
 void test_ffmpeg_import(const std::filesystem::path& temp) {

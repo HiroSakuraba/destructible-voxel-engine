@@ -57,10 +57,14 @@ std::optional<DecodedAudioAsset> import_audio_with_ffmpeg_cli(const std::filesys
     TemporaryFile output(temporary);
 
     const std::uint32_t rate = std::clamp(options.targetSampleRate, 8000U, 384000U);
-    const std::string command = shell_quote(DVE_FFMPEG_EXECUTABLE_PATH) +
+    std::string command = shell_quote(DVE_FFMPEG_EXECUTABLE_PATH) +
         " -nostdin -hide_banner -loglevel error -y -i " + shell_quote(path.string()) +
         " -map 0:a:0 -vn -ac 2 -ar " + std::to_string(rate) +
         " -c:a pcm_f32le " + shell_quote(output.path().string());
+#ifdef _WIN32
+    // cmd.exe drops the first and last quote of a command that starts with one.
+    command = "\"" + command + "\"";
+#endif
     const int result = std::system(command.c_str());
     if (result != 0) {
         if (error) *error = "FFmpeg could not decode the first audio stream";

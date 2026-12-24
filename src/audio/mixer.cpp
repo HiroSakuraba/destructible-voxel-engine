@@ -69,7 +69,7 @@ private:
     alignas(64) std::atomic<std::size_t> dequeue_{};
 };
 
-enum class CommandType : std::uint8_t { Play, PlayStream, Stop, Emitter, Gain, Bus, Snapshot, UserGains, Listener, AllOff };
+enum class CommandType : std::uint8_t { Play, PlayStream, Stop, Emitter, Gain, Bus, Snapshot, UserGains, Listener, AllOff, Procedural, ProceduralParameter, ProceduralTrigger };
 struct Command {
     CommandType type{};
     AudioSourceHandle handle{};
@@ -81,6 +81,7 @@ struct Command {
     AudioBusSnapshot snapshot{};
     AudioListenerState listener{};
     float value{};
+    std::uint32_t index{};
 };
 static_assert(std::is_trivially_copyable_v<Command>);
 
@@ -133,6 +134,32 @@ struct SampleVoice {
     std::uint64_t startFrame{};
     std::uint64_t deviceGeneration{};
     std::uint64_t age{};
+};
+
+// Free/Done slots belong to control threads, Live ones to the render thread. A Claimed slot is
+// handed over by the command that carries its index.
+enum class ProceduralSlotState : std::uint32_t { Free, Claimed, Live, Done };
+struct ProceduralSlot {
+    std::atomic<ProceduralSlotState> state{ProceduralSlotState::Free};
+    std::unique_ptr<ProceduralVoice> voice;
+    AudioSourceHandle handle{};
+    AudioBusId bus{AudioBusId::Effects};
+    AudioEmitterState emitter{};
+    float gain{1.0F};
+    float pitch{1.0F};
+    float fadeGain{1.0F};
+    float fadeStep{};
+    bool stopping{};
+    bool spatialized{true};
+    bool started{};
+    std::uint64_t startFrame{};
+    // Resampler and gain ramps.
+    std::array<float, 4> history{};
+    double phase{};
+    float left{};
+    float right{};
+    float send{};
+    float filter{};
 };
 
 struct OnePole {
@@ -208,6 +235,10 @@ struct AudioMixer::Impl {
     std::size_t streamPreloadFrames{16384U};
     std::array<SampleVoice, kMaxLogicalSampleVoices> voices{};
     std::array<StreamVoice, kMaxStreamVoices> streamVoices{};
+    std::array<ProceduralSlot, kMaxProceduralVoices> proceduralSlots{};
+    std::array<float, kRenderQuantum * 4U + 8U> proceduralScratch{};
+    std::atomic<std::uint32_t> activeProceduralVoices{};
+    std::atomic<std::uint64_t> rejectedProceduralVoices{};
     BoundedQueue<Command, kCommandCapacity> commands;
     std::atomic<std::uint32_t> nextHandle{1U};
     std::atomic<std::uint64_t> droppedCommands{};
@@ -276,6 +307,81 @@ struct AudioMixer::Impl {
     StreamVoice* find_stream_voice(AudioSourceHandle handle) noexcept {
         for (auto& voice : streamVoices) if (voice.active && voice.handle == handle) return &voice;
         return nullptr;
+    }
+
+    ProceduralSlot* find_procedural(AudioSourceHandle handle) noexcept {
+        for (auto& slot : proceduralSlots)
+            if (slot.state.load(std::memory_order_acquire) == ProceduralSlotState::Live && slot.handle == handle) return &slot;
+        return nullptr;
+    }
+
+    static void retire(ProceduralSlot& slot) noexcept { slot.state.store(ProceduralSlotState::Done, std::memory_order_release); }
+
+    void render_procedural(std::size_t frames, const IAudioSpatializer* activeSpatializer) noexcept {
+        std::uint32_t live{};
+        for (auto& slot : proceduralSlots) {
+            if (slot.state.load(std::memory_order_acquire) != ProceduralSlotState::Live) continue;
+            ++live;
+            if (frame + frames <= slot.startFrame) continue;
+            const std::size_t begin = slot.startFrame > frame ? static_cast<std::size_t>(slot.startFrame - frame) : 0U;
+            const std::size_t count = frames - begin;
+            const SpatializationResult spatial = slot.spatialized && activeSpatializer
+                ? activeSpatializer->spatialize(listener, slot.emitter) : SpatializationResult{1.0F, 1.0F};
+            const float level = slot.gain * spatial.distanceGain;
+            const float targetLeft = level * spatial.leftGain;
+            const float targetRight = level * spatial.rightGain;
+            const float targetSend = clampf(spatial.reverbSend + renderBuses[audio_bus_index(slot.bus)].reverbSend, 0.0F, 1.0F);
+            if (!slot.started) { slot.left = targetLeft; slot.right = targetRight; slot.send = targetSend; slot.started = true; }
+            // A continuous sound nobody can hear costs nothing. One-shots still have to run out.
+            if (slot.voice->sustained() && slot.left == 0.0F && slot.right == 0.0F && targetLeft == 0.0F && targetRight == 0.0F) {
+                if (slot.stopping) retire(slot);
+                continue;
+            }
+            // The generator runs at the mixer rate; Doppler and pitch read it faster or slower.
+            const double ratio = std::clamp(static_cast<double>(slot.pitch * spatial.dopplerRatio), 0.25, 4.0);
+            const std::size_t needed = static_cast<std::size_t>(slot.phase + ratio * static_cast<double>(count));
+            slot.voice->render(proceduralScratch.data(), needed);
+            const float tone = spatial.lowPassHertz >= 19999.0F ? 1.0F
+                : 1.0F - std::exp(-2.0F * kPi * clampf(spatial.lowPassHertz / static_cast<float>(sampleRate), 0.0001F, 0.45F));
+            const float ramp = 1.0F / static_cast<float>(count);
+            const float stepLeft = (targetLeft - slot.left) * ramp;
+            const float stepRight = (targetRight - slot.right) * ramp;
+            const float stepSend = (targetSend - slot.send) * ramp;
+            auto& bus = busScratch[audio_bus_index(slot.bus)];
+            auto& reverbBus = busScratch[audio_bus_index(AudioBusId::Reverb)];
+            std::size_t cursor{};
+            bool ended{};
+            for (std::size_t f = begin; f < frames; ++f) {
+                slot.phase += ratio;
+                while (slot.phase >= 1.0 && cursor < needed) {
+                    slot.phase -= 1.0;
+                    slot.history = {slot.history[1], slot.history[2], slot.history[3], proceduralScratch[cursor++]};
+                }
+                const auto& h = slot.history;
+                const float t = static_cast<float>(slot.phase);
+                const float a = 0.5F * (h[3] - h[0]) + 1.5F * (h[1] - h[2]);
+                const float b = h[0] - 2.5F * h[1] + 2.0F * h[2] - 0.5F * h[3];
+                const float c = 0.5F * (h[2] - h[0]);
+                float sample = ((a * t + b) * t + c) * t + h[1];
+                slot.filter += tone * (sample - slot.filter);
+                sample = slot.filter;
+                if (slot.stopping) {
+                    slot.fadeGain -= slot.fadeStep;
+                    if (slot.fadeGain <= 0.0F) { ended = true; break; }
+                    sample *= slot.fadeGain;
+                }
+                slot.left += stepLeft; slot.right += stepRight; slot.send += stepSend;
+                const float left = sample * slot.left;
+                const float right = sample * slot.right;
+                bus[f * 2U] += left;
+                bus[f * 2U + 1U] += right;
+                reverbBus[f * 2U] += left * slot.send;
+                reverbBus[f * 2U + 1U] += right * slot.send;
+            }
+            slot.left = targetLeft; slot.right = targetRight; slot.send = targetSend;
+            if (ended || slot.voice->finished()) retire(slot);
+        }
+        activeProceduralVoices.store(live, std::memory_order_relaxed);
     }
 
     const SampleAsset* asset(SampleId id) const noexcept {
@@ -371,15 +477,35 @@ struct AudioMixer::Impl {
                             streamVoice->stopping = true;
                             streamVoice->fadeStep = 1.0F / std::max(1.0F, command.value * static_cast<float>(sampleRate));
                         }
+                    } else if (ProceduralSlot* slot = find_procedural(command.handle)) {
+                        if (command.value <= 0.0F) retire(*slot);
+                        else {
+                            slot->stopping = true;
+                            slot->fadeStep = 1.0F / std::max(1.0F, command.value * static_cast<float>(sampleRate));
+                        }
                     }
                     break;
                 }
                 case CommandType::Emitter:
                     if (SampleVoice* voice = find_voice(command.handle)) voice->emitter = command.emitter;
+                    else if (ProceduralSlot* slot = find_procedural(command.handle)) slot->emitter = command.emitter;
                     break;
                 case CommandType::Gain:
                     if (SampleVoice* voice = find_voice(command.handle)) voice->gain = clampf(command.value, 0.0F, 8.0F);
                     else if (StreamVoice* streamVoice = find_stream_voice(command.handle)) streamVoice->gain = clampf(command.value, 0.0F, 8.0F);
+                    else if (ProceduralSlot* slot = find_procedural(command.handle)) slot->gain = clampf(command.value, 0.0F, 8.0F);
+                    break;
+                case CommandType::Procedural: {
+                    ProceduralSlot& slot = proceduralSlots[command.index];
+                    if (slot.startFrame == 0U) slot.startFrame = frame;
+                    slot.state.store(ProceduralSlotState::Live, std::memory_order_release);
+                    break;
+                }
+                case CommandType::ProceduralParameter:
+                    if (ProceduralSlot* slot = find_procedural(command.handle)) slot->voice->set_parameter(command.index, command.value);
+                    break;
+                case CommandType::ProceduralTrigger:
+                    if (ProceduralSlot* slot = find_procedural(command.handle)) slot->voice->trigger(command.value);
                     break;
                 case CommandType::Bus:
                     renderBuses[audio_bus_index(command.bus)] = command.busParameters;
@@ -401,6 +527,8 @@ struct AudioMixer::Impl {
                 case CommandType::AllOff:
                     for (auto& voice : voices) voice.active = false;
                     for (auto& voice : streamVoices) voice.active = false;
+                    for (auto& slot : proceduralSlots)
+                        if (slot.state.load(std::memory_order_acquire) == ProceduralSlotState::Live) retire(slot);
                     for (auto& asset : streams) if (asset && asset->stream) asset->stream->set_running(false);
                     synth.all_notes_off(true);
                     break;
@@ -575,6 +703,8 @@ struct AudioMixer::Impl {
                 }
             }
         }
+
+        render_procedural(frames, activeSpatializer.get());
 
         std::uint32_t streamsActive{};
         std::uint64_t streamUnderruns{};
@@ -865,6 +995,75 @@ AudioSourceHandle AudioMixer::play_stream(const PlayStreamDesc& desc) noexcept {
     return impl_->post(command) ? handle : AudioSourceHandle{};
 }
 
+AudioSourceHandle AudioMixer::play_procedural(const PlayProceduralDesc& desc) noexcept {
+    std::size_t available{};
+    for (const auto& slot : impl_->proceduralSlots) {
+        const auto state = slot.state.load(std::memory_order_acquire);
+        if (state == ProceduralSlotState::Free || state == ProceduralSlotState::Done) ++available;
+    }
+    ProceduralSlot* claimed = nullptr;
+    if (available > (desc.priority >= AudioPriority::Important ? 0U : kReservedProceduralVoices)) {
+        for (auto& slot : impl_->proceduralSlots) {
+            auto state = slot.state.load(std::memory_order_acquire);
+            if ((state == ProceduralSlotState::Free || state == ProceduralSlotState::Done) &&
+                slot.state.compare_exchange_strong(state, ProceduralSlotState::Claimed, std::memory_order_acq_rel)) {
+                claimed = &slot;
+                break;
+            }
+        }
+    }
+    if (claimed == nullptr) {
+        impl_->rejectedProceduralVoices.fetch_add(1U, std::memory_order_relaxed);
+        return {};
+    }
+    AudioSourceHandle handle{impl_->nextHandle.fetch_add(1U, std::memory_order_relaxed)};
+    if (handle.value == 0U) handle.value = impl_->nextHandle.fetch_add(1U, std::memory_order_relaxed);
+    ProceduralSlot& slot = *claimed;
+    try {
+        slot.voice = std::make_unique<ProceduralVoice>(desc.patch, impl_->sampleRate,
+                                                       desc.variation != 0U ? desc.variation : handle.value);
+    } catch (...) {
+        slot.voice.reset();
+        slot.state.store(ProceduralSlotState::Free, std::memory_order_release);
+        return {};
+    }
+    slot.voice->trigger(desc.velocity);
+    slot.handle = handle;
+    slot.bus = desc.bus == AudioBusId::Master ? AudioBusId::Effects : desc.bus; // Master is mix-only
+    slot.emitter = desc.emitter;
+    slot.gain = clampf(desc.gain, 0.0F, 8.0F);
+    slot.pitch = clampf(desc.pitch, 0.25F, 4.0F);
+    slot.spatialized = desc.spatialized;
+    slot.startFrame = desc.sampleFrame;
+    slot.fadeGain = 1.0F;
+    slot.fadeStep = 0.0F;
+    slot.stopping = slot.started = false;
+    slot.history = {};
+    slot.phase = 0.0;
+    slot.filter = 0.0F;
+    Command command{};
+    command.type = CommandType::Procedural;
+    command.handle = handle;
+    command.index = static_cast<std::uint32_t>(claimed - impl_->proceduralSlots.data());
+    if (impl_->post(command)) return handle;
+    slot.state.store(ProceduralSlotState::Done, std::memory_order_release);
+    return {};
+}
+bool AudioMixer::set_procedural_parameter(AudioSourceHandle source, std::size_t parameter, float value) noexcept {
+    if (!source || parameter >= kMaxProceduralParameters) return false;
+    Command command{};
+    command.type = CommandType::ProceduralParameter;
+    command.handle = source;
+    command.index = static_cast<std::uint32_t>(parameter);
+    command.value = value;
+    return impl_->post(command);
+}
+bool AudioMixer::trigger_procedural(AudioSourceHandle source, float velocity) noexcept {
+    if (!source) return false;
+    Command command{}; command.type = CommandType::ProceduralTrigger; command.handle = source; command.value = velocity;
+    return impl_->post(command);
+}
+
 bool AudioMixer::stop(AudioSourceHandle source, float fadeSeconds) noexcept {
     Command command{}; command.type = CommandType::Stop; command.handle = source; command.value = std::max(0.0F, fadeSeconds);
     return impl_->post(command);
@@ -963,6 +1162,8 @@ AudioMixerMeters AudioMixer::meters() const noexcept {
     result.virtualSampleVoices = impl_->virtualVoices.load(std::memory_order_relaxed);
     result.streamVoices = impl_->activeStreamVoices.load(std::memory_order_relaxed);
     result.streamUnderrunFrames = impl_->streamUnderrunFrames.load(std::memory_order_relaxed);
+    result.proceduralVoices = impl_->activeProceduralVoices.load(std::memory_order_relaxed);
+    result.rejectedProceduralVoices = impl_->rejectedProceduralVoices.load(std::memory_order_relaxed);
     result.synthVoices = impl_->synth.meters().activeVoices;
     result.renderedFrames = impl_->meterFrames.load(std::memory_order_relaxed);
     result.droppedCommands = impl_->droppedCommands.load(std::memory_order_relaxed);

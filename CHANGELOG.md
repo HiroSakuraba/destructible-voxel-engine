@@ -1,3 +1,18 @@
+# Unreleased — Live procedural sound effects
+
+- 96 synthesized presets (engines, machines, impacts, friction, footsteps, water, wind, fire,
+  explosions, creatures, signals) on 11 models with 27-46 named parameters each. `.dveproc` text
+  patches, morphing, randomizing, and baking to WAV or `.dvesample`.
+- `AudioMixer::play_procedural()` plays them live through the existing buses, spatializer and
+  handles, with per-parameter tuning while they play. Sample and stream playback is unchanged.
+- `DestructionAudioRuntime::bind_procedural_material()` synthesizes a material's destruction from the
+  measured impulse, volume and mass. Materials without such a binding keep their events.
+- `VehicleAudio`: engine with gear changes, tyres and collisions. Racing games in `dve_player` use it
+  instead of the sine-wave loops.
+- New tools: `dve_sound_lab` (live sliders) and `dve_sound` (list, render, measure).
+- Fixed: importing MP3, MP4 and other FFmpeg-decoded audio always failed on Windows.
+- See docs/procedural-audio-2026-12-23.md.
+
 # Unreleased — RealTimeParticle fire and smoke in dve_player
 
 - `--rtp-preset` plays a fire or smoke effect in the scene on both renderers. The Vulkan renderer

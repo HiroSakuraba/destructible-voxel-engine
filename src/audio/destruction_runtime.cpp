@@ -59,6 +59,51 @@ void DestructionAudioRuntime::set_default_binding(MaterialDestructionAudioBindin
     defaultBinding_ = std::move(binding);
 }
 
+bool DestructionAudioRuntime::bind_procedural_material(ProceduralDestructionBinding binding, std::string* error) {
+    if (binding.patch.model != ProceduralModel::Impact) {
+        if (error) *error = "procedural destruction needs an impact patch";
+        return false;
+    }
+    binding.patch.sanitize();
+    proceduralBindings_.insert_or_assign(binding.material, std::move(binding));
+    return true;
+}
+bool DestructionAudioRuntime::unbind_procedural_material(std::uint16_t material) noexcept {
+    return proceduralBindings_.erase(material) != 0U;
+}
+
+ProceduralPatch procedural_destruction_patch(const ProceduralPatch& material, const DestructionAudioEvent& event) noexcept {
+    ProceduralPatch patch = material;
+    const auto unit = [](float value) { return std::clamp(value, 0.0F, 1.0F); };
+    const auto scale = [&](std::string_view key, float factor) { (void)patch.set(key, patch.get(key) * factor); };
+    const float volume = std::max(0.0F, event.removedVolume);
+    const float mass = std::max(0.0F, event.fragmentMass);
+    const float impulse = std::max(0.0F, event.peakImpulse);
+    // How big the event is, 0 = a chip, 1 = a whole wall. Each cue saturates on its own, so any
+    // one of them is enough to make a large sound.
+    const float severity = unit(std::max({std::cbrt(volume) / 2.2F, std::sqrt(mass) / 22.0F, std::sqrt(impulse) / 11.0F,
+                                          static_cast<float>(event.classification) * 0.22F}));
+    (void)patch.set("strength", 0.22F + 0.78F * severity);
+    // Bigger pieces ring lower; tiny ones higher.
+    const float size = std::exp2(2.6F * (severity - 0.5F));
+    scale("size", size);
+    scale("shard_hz", std::pow(size, -0.45F));
+    scale("crack_hz", std::pow(size, -0.3F));
+    scale("thump_hz", std::pow(size, -0.35F));
+    scale("thump", 0.15F + 1.5F * severity * severity);
+    // A pure contact breaks nothing off, so it gets no pieces, cracking or dust.
+    const bool broke = volume > 0.0F || event.fractureArea > 0.0F || mass > 0.0F;
+    const float crowd = unit(static_cast<float>(event.stimulusCount) / 48.0F);
+    scale("shards", broke ? 0.12F + 1.5F * std::max(severity, crowd) : 0.0F);
+    scale("shard_time", 0.45F + 1.3F * severity + std::min(1.5F, std::max(0.0F, event.durationSeconds)));
+    scale("falls", broke ? severity * 1.4F : 0.0F);
+    scale("crack", broke ? 0.35F + 1.1F * severity : 0.0F);
+    scale("crack_time", 0.4F + 1.4F * severity);
+    scale("dust", broke ? 0.2F + 1.6F * severity : 0.15F);
+    scale("dust_time", 0.4F + 1.4F * severity);
+    return patch;
+}
+
 void DestructionAudioRuntime::submit_voxel_edits(std::span<const VoxelAudioEdit> edits,
                                                   double timeSeconds) noexcept {
     for (const auto& edit : edits) {
@@ -127,6 +172,22 @@ std::size_t DestructionAudioRuntime::update(double nowSeconds, bool flushAll) no
     std::size_t dispatched{};
     for (std::size_t i = 0; i < result.count; ++i) {
         const auto& event = result.events[i];
+        AudioEmitterState emitter;
+        emitter.position = event.centroid;
+        emitter.velocity = event.averageVelocity;
+        emitter.radiusMeters = std::clamp(std::cbrt(std::max(0.0F, event.removedVolume)), 0.05F, 8.0F);
+        emitter.reverbSend = std::clamp(destruction_layer_recipe(event).environmentalTail, 0.0F, 1.0F);
+        if (const auto procedural = proceduralBindings_.find(event.dominantMaterial); procedural != proceduralBindings_.end()) {
+            PlayProceduralDesc sound;
+            sound.patch = procedural_destruction_patch(procedural->second.patch, event);
+            sound.gain = procedural->second.gain;
+            sound.emitter = emitter;
+            sound.priority = event.classification >= DestructionClass::Break ? AudioPriority::Important
+                : event.classification == DestructionClass::Crack ? AudioPriority::Normal : AudioPriority::Low;
+            if (mixer_->play_procedural(sound)) { ++metrics_.proceduralSounds; ++dispatched; }
+            else ++metrics_.rejectedProceduralSounds;
+            continue;
+        }
         const auto* material = binding(event.dominantMaterial);
         if (!material) { ++metrics_.missingMappings; continue; }
         const std::string_view name = event_for(*material, event.classification);
@@ -145,11 +206,6 @@ std::size_t DestructionAudioRuntime::update(double nowSeconds, bool flushAll) no
         auto execution = events_->execute(name, parameters, mixer_->sample_rate(), mixer_->current_frame(), &found);
         if (!found) { ++metrics_.missingEvents; continue; }
         if (execution.truncated) ++metrics_.truncatedExecutions;
-        AudioEmitterState emitter;
-        emitter.position = event.centroid;
-        emitter.velocity = event.averageVelocity;
-        emitter.radiusMeters = std::clamp(std::cbrt(std::max(0.0F, event.removedVolume)), 0.05F, 8.0F);
-        emitter.reverbSend = std::clamp(destruction_layer_recipe(event).environmentalTail, 0.0F, 1.0F);
         dispatch_audio_event(execution, *mixer_, emitter);
         dispatched += execution.count;
     }

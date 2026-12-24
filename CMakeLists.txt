@@ -435,7 +435,14 @@ if(DVE_BUILD_AUDIO_SYNTH)
         src/audio/physics_contact_sink_adapter.cpp
         src/audio/reflection_runtime.cpp
         src/audio/acoustic_runtime.cpp
-        src/audio/steam_audio.cpp)
+        src/audio/steam_audio.cpp
+        src/audio/vehicle_audio.cpp
+        src/audio/procedural/propulsion.cpp
+        src/audio/procedural/solids.cpp
+        src/audio/procedural/environment.cpp
+        src/audio/procedural/voices.cpp
+        src/audio/procedural/presets.cpp
+        src/audio/procedural/procedural_sound.cpp)
     add_library(dve::audio_synth ALIAS dve_audio_synth)
     target_include_directories(dve_audio_synth PUBLIC ${DVE_PUBLIC_INCLUDE_DIRS})
     target_compile_features(dve_audio_synth PUBLIC cxx_std_23)
@@ -476,6 +483,8 @@ if(DVE_BUILD_AUDIO_SYNTH)
 
     add_executable(dve_cook_audio apps/dve_cook_audio.cpp)
     target_link_libraries(dve_cook_audio PRIVATE dve::audio_synth)
+    add_executable(dve_sound apps/dve_sound.cpp)
+    target_link_libraries(dve_sound PRIVATE dve::audio_synth)
     add_executable(dve_cook_chiptune apps/dve_cook_chiptune.cpp)
     target_link_libraries(dve_cook_chiptune PRIVATE dve::audio_synth)
     add_executable(dve_chiptune_tests tests/test_chiptune.cpp)
@@ -684,6 +693,8 @@ if(DVE_BUILD_PLATFORM AND DVE_ENABLE_SDL3_HOST)
             else()
                 target_compile_options(dve_audio_sdl3 PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
             endif()
+            add_executable(dve_sound_lab apps/dve_sound_lab.cpp)
+            target_link_libraries(dve_sound_lab PRIVATE dve::audio_sdl3)
         endif()
     else()
         message(STATUS "SDL3 3.2+ was not found; dve_desktop_editor is disabled (contract shim remains available to tests)")
@@ -2761,6 +2772,9 @@ if(DVE_BUILD_TESTS)
         add_executable(dve_audio_mixer_start_tests tests/test_audio_mixer_scheduled_starts.cpp)
         target_link_libraries(dve_audio_mixer_start_tests PRIVATE dve::audio_synth)
         add_test(NAME dve_audio_mixer_start_tests COMMAND dve_audio_mixer_start_tests)
+        add_executable(dve_procedural_sound_tests tests/test_procedural_sound.cpp)
+        target_link_libraries(dve_procedural_sound_tests PRIVATE dve::audio_synth)
+        add_test(NAME dve_procedural_sound_tests COMMAND dve_procedural_sound_tests)
         add_executable(dve_audio_production_tests tests/test_audio_production.cpp)
         target_link_libraries(dve_audio_production_tests PRIVATE dve::audio_synth)
         add_test(NAME dve_audio_production_tests COMMAND dve_audio_production_tests)

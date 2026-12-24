@@ -133,6 +133,7 @@ struct PlantAsset {
     std::vector<Float3> tips;            // lowest points of leaves, where drops fall from
     std::function<PlantInside(Float3)> inside;  // empty: plain wood
     bool stone{};                        // its surface is stone, not wood
+    float crevices{};                    // 0..1: voxels in narrow places are painted darker, so that small round things show
     std::shared_ptr<const PlantCrystals> crystals; // null: none
     Float3 minimum{}, maximum{};
     float heightMeters{};
@@ -191,6 +192,10 @@ struct VegetationLight {
     float exposure{1.0F};                // times the scene's exposure
     bool physicalSky{};
     bool cave{};                         // one warm lamp in the dark: for looking at caves
+    float haze{};                        // the air is water: share of the light lost in a metre, 0 none
+    Float3 hazeColor{0.028F, 0.115F, 0.190F}; // linear; what is left of light that came a long way
+    float fog{}, fogFalloff{0.05F}, fogBase{}, fogForward{0.6F}; // air that shows the sun's rays: density a metre, how fast it thins above its base height, share thrown forward
+    float mist{}; Float3 mistColor{0.55F, 0.62F, 0.70F}; // plain distance fog: density a metre, linear colour
     bool studio{};                       // soft white light from above, dark below: for looking at one piece
 };
 // A place to look from, for stills that can be repeated.

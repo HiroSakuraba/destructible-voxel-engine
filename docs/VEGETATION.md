@@ -26,7 +26,7 @@ One thing per line, `key=value` options, `#` starts a comment. The first line is
 | --- | --- |
 | `field` | seed, size, spacing, quality, voxels, detail, leaf_light, wetness, rain, season |
 | `wind` | speed, gust, direction |
-| `light` | sky=physical\|scene\|studio\|cave, azimuth, height, exposure, sun |
+| `light` | sky=physical\|scene\|studio\|cave, azimuth, height, exposure, sun, haze, haze_color, fog, fog_falloff, fog_base, fog_forward, mist, mist_color |
 | `ground` | soil, hills, hill_size, bumps, tile, clearing, shade, cover, red, green, blue; `ground none` for none |
 | `layer NAME` | density, spacing, footprint, scale=a..b, slope, height, tilt, align, sink, clumps, clump_radius, clump_spacing, patches, patch_size, avoid=layer:metres |
 | `plant SPECIES` | belongs to the layer above: weight, variants, seed, height, distance, shadow, voxels, and the maker's dials |
@@ -114,13 +114,15 @@ are voxels too, finer than those of the rock.
 | `crust` | the white knobbly bed of a dried pool, with cave pearls |
 | `silt` | a low wide cave that was flooded: silt over everything, a roof full of hollows |
 | `bedrock` | bare walls of rock in layers over a dirt floor |
+| `sandstone` | a low overhang: a worn floor with long curved joints, fans of fine ones and patches of pale lichen under an ochre wall |
+| `scalloped` | ochre walls covered in small round lumps with dark creases (`scallops=2` gives cups cut by running water instead) |
 | `chamber` | a room with all of the usual ones |
 
 - Amounts: `straws`, `icicles`, `stalactites`, `draperies`, `stalagmites`, `columns`, `flowstone`, `popcorn`, `shelves`, `blades`. Any kind takes all of them.
 - Grown under water: `clouds`, `fringe` (rows), `ridges` (banks in a pool or on the floor), `grapes`, `grape_size`, `coat` (0 to 1) and `coat_level` (the old
   water line, metres above the floor), `crust` (0 to 1), `pearls`, `rafts` (thin plates that float; they need a pool).
-- Floor and rock: `silt` (0 to 1, how much of the floor it covers), `silt_color`, `cracks` (how much of it is cracked), `scallops` (small hollows in the
-  rock), `pits` (large ones in the roof), `layers` (0 to 1, the rock in beds).
+- Floor and rock: `silt` (0 to 1, how much of the floor it covers), `silt_color`, `cracks` (how much of it is cracked), `scallops` (-3 to 3; below 0 round lumps, above it small hollows in the
+  rock), `scallop_size` (their width, 0.03 to 0.3 m), `joints` (0 to 1, long cracks worn round, with lichen between them), `pits` (large ones in the roof), `layers` (0 to 1, the rock in beds).
 - Place: `width`, `tall`, `deep`, `hill` (rise of the floor), `rough`, `size`; `wall=1` puts a piece in a room that is open towards +z.
 - Shape: `stretch` (how long things hang and stand), `thick`, `tiers`, `flutes`, `knobs`.
 - Water: `pools` (how many; the chamber has 2, `grapes` and `bottlebrush` 1, others none), `pool_size`, `pool_depth`, `water_color` (what a metre of water leaves of white light), `murk`,
@@ -128,8 +130,15 @@ are voxels too, finer than those of the rock.
   hanging kinds take them with `wall=1`. The ocean and other water of the engine are not involved.
 - Look: `wet`, `stain`, `white`, `glow` (light that enters and comes out beside), `calcite_color`, `calcite_color2`, `rust_color`, `rock_color`, `rock_color2`.
 
+Light and air, on a `light` or `view` line of any field:
+
+- `haze` (0 to 4, share of light lost in a metre) and `haze_color`: everything is under water; red goes first and far things sink into the colour.
+- `fog` (density a metre) with `fog_falloff`, `fog_base` (metres) and `fog_forward` (-0.9 to 0.9): air that shows the sun's rays and the shadows in it.
+- `mist` (density a metre) and `mist_color`: plain fog that hides what is far away.
+
 `light sky=cave` is one warm lamp in the dark; `azimuth` and `height` say where it stands. Without `wall=1` the pieces come with a
-patch of roof or floor, or both. Voxel caves keep the air in the room. Example: `rocks/cave.veg`.
+patch of roof or floor, or both. Voxel caves keep the air in the room, and hollows between
+lumps come out darker. Fingers and grapes are about 3 cm wide: they need `voxels=0.01`, which takes minutes for a large room. Example: `rocks/cave.veg`.
 
 ## Crystals in hand-sized rock: `specimen:NAME`
 

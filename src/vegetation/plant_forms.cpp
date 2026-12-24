@@ -187,7 +187,7 @@ std::optional<CookedVoxelAsset> voxelize_plant(const PlantAsset& plant, float vo
                 if (cell.wood && leaf) continue;
                 if (!leaf && !cell.wood) cell = {{}, 0.0F, 0.0F, 0.0F, true};
                 cell.tries += 1.0F;
-                if (s.alpha >= 0.5F) { cell.color = cell.color + s.color; cell.count += 1.0F; cell.metal += plant.materials[draw.material].metal ? 1.0F : 0.0F; }
+                if (s.alpha >= 0.5F) { cell.color = cell.color + s.color * (plant.crevices > 0.0F ? 1.0F - plant.crevices * (1.0F - std::min(1.0F, 1.5F * (static_cast<float>(a.shade & 255U) * wa + static_cast<float>(b.shade & 255U) * wb + static_cast<float>(c.shade & 255U) * wc) / 255.0F)) : 1.0F); cell.count += 1.0F; cell.metal += plant.materials[draw.material].metal ? 1.0F : 0.0F; }
             }
         }
     }

@@ -952,6 +952,9 @@ int run(int argc, char** argv) {
             view.environment.exposure *= light.exposure * options.exposure;
             if (light.physicalSky) view.environment.skyMode = SkyMode::Physical;
             if (light.cave) { view.environment.skyMode = SkyMode::Colors; view.environment.skyColor = {0.060F, 0.054F, 0.048F}; view.environment.groundColor = {0.120F, 0.098F, 0.074F}; view.environment.sunColor = {1.0F, 0.90F, 0.76F}; }
+            if (light.haze > 0.0F) { const Float3 c = light.hazeColor; const float most = std::max({c.x, c.y, c.z, 0.001F}); const auto lost = [&](float v) { return light.haze * (1.6F - 1.2F * v / most); }; view.environment.waterExtinction = {lost(c.x), lost(c.y), lost(c.z)}; view.environment.waterGlow = c; }
+            if (light.fog > 0.0F) { view.environment.volumetricFogDensityPerMeter = light.fog; view.environment.volumetricFogHeightFalloffPerMeter = light.fogFalloff; view.environment.volumetricFogBaseHeightMeters = light.fogBase; view.environment.volumetricFogAnisotropy = light.fogForward; }
+            if (light.mist > 0.0F) { view.environment.fogDensityPerMeter = light.mist; view.environment.fogStartMeters = 0.0F; view.environment.fogColor = light.mistColor; }
             if (light.studio) { view.environment.skyMode = SkyMode::Colors; view.environment.studioLamps = true; view.environment.skyColor = {0.30F, 0.31F, 0.33F}; view.environment.groundColor = {0.15F, 0.148F, 0.145F}; view.environment.sunColor = {1.0F, 0.97F, 0.93F}; }
             view.vegetation = plants.get();
             view.vegetationSeconds = options.still ? 1.7 : deterministic ? static_cast<double>(framesRendered) * static_cast<double>(options.fixedDt) : std::chrono::duration<double>(frameStart - plantStart).count();

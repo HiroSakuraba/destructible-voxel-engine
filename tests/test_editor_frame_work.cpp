@@ -27,10 +27,10 @@ constexpr double kUpdateBudgetMicroseconds = 1200.0;
 #if __has_feature(address_sanitizer) || __has_feature(undefined_behavior_sanitizer)
 constexpr double kUpdateBudgetMicroseconds = 1200.0;
 #else
-constexpr double kUpdateBudgetMicroseconds = 400.0;
+constexpr double kUpdateBudgetMicroseconds = 700.0;
 #endif
 #else
-constexpr double kUpdateBudgetMicroseconds = 400.0;
+constexpr double kUpdateBudgetMicroseconds = 700.0;
 #endif
 
 void require(bool condition, const std::string& message) {
@@ -108,7 +108,10 @@ void test_update_cost_with_many_objects() {
     // Was ~1,450 us (Release); generous bound so slow builds still pass. The -O1 ASan/UBSan
     // preset lands right around 400 us on hosted runners (medians of 403-412 us failed the
     // nightly job), so instrumented builds get 3x headroom; the old per-object refresh costs
-    // several milliseconds there and still fails.
+    // several milliseconds there and still fails. Release medians run 250-470 us depending on
+    // the hosted runner (467 us failed windows-msvc on PR #286, which does not touch the
+    // editor), so the Release bound is 700 us: still under half the old cost, so a return to
+    // per-object refresh fails, without flaking on runner variance.
     require(samples[samples.size() / 2] < kUpdateBudgetMicroseconds, "update() still scales with the object count");
 }
 

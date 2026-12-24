@@ -5,8 +5,10 @@
 // "Open in DVE" needs dve_player and dve_cook_solid_graph next to this program or in the --dve folder.
 #include "dve/geology/solid_maps.hpp"
 
+#include <algorithm>
 #include <charconv>
 #include <chrono>
+#include <cstring>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>

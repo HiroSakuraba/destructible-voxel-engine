@@ -2005,6 +2005,7 @@ add_library(dve_vegetation
     src/vegetation/grow_plant.cpp
     src/vegetation/leaf_blade.cpp
     src/vegetation/leaf_plant.cpp
+    src/vegetation/bark.cpp
     src/vegetation/growth.cpp
     src/vegetation/grass.cpp
     src/vegetation/fungus.cpp

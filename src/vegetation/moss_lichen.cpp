@@ -106,7 +106,7 @@ bool plan_moss(const std::string& name, const GrowthContext& context, std::map<s
     }
     // Fewer shoots than there would be: each a little larger, the mat shows between them
     const float sparse = std::clamp(std::sqrt(std::min(k.shoots * density * 1.0e4F * host->area() * 0.4F, 1.0e7F) / std::max(static_cast<float>(seats->size()), 1.0F)), 1.0F, 2.4F);
-    const std::size_t hostParts = context.form == "stump" || context.form == "log" || context.form == "twig" ? 2U : 1U;
+    const std::size_t hostParts = context.form == "stump" || context.form == "log" || context.form == "twig" || context.form == "trunk" ? 2U : 1U;
     level = [=](Builder& b, int l) {
         const auto lift = [&](const Seat& s, float c) { return k.height * (0.30F + 0.5F * k.bulge * (clouds3(s.at * (1.0F / (k.height * 4.0F)), cover.salt + 9U) - 0.25F)) * soft(0.0F, 0.10F, c); };
         for (std::size_t part = 0; part < hostParts; ++part) {

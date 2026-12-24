@@ -1,6 +1,8 @@
 // What a grown plant is turned into: far-away pictures, voxels and an ordinary polygon asset.
 #include "plant_common.hpp"
 
+#include <atomic>
+#include <thread>
 #include <array>
 #include <functional>
 #include <numbers>
@@ -102,8 +104,7 @@ bool make_picture(const PlantAsset& plant, std::uint32_t size, PlantPicture& out
         map->width = size * kViews; map->height = size; map->texels.assign(static_cast<std::size_t>(size) * size * kViews * 4U, 0U);
         map->format = map == &out.normal ? PlantMapFormat::Rgba8 : PlantMapFormat::Rgba8Srgb;
     }
-    std::vector<Sample> samples(static_cast<std::size_t>(fine) * fine);
-    for (std::uint32_t view = 0; view < kViews; ++view) {
+    const auto picture = [&](std::uint32_t view, std::vector<Sample>& samples) {
         std::fill(samples.begin(), samples.end(), Sample{});
         const float angle = 2.0F * std::numbers::pi_v<float> * static_cast<float>(view) / static_cast<float>(kViews);
         const Float3 toEye{std::sin(angle), 0.0F, std::cos(angle)}, right{std::cos(angle), 0.0F, -std::sin(angle)};
@@ -149,6 +150,10 @@ bool make_picture(const PlantAsset& plant, std::uint32_t size, PlantPicture& out
             put(out.scatter, sum.scatter * f, sum.light * f, true);
         }
         bleed(out.color, out.normal, out.scatter, view, kViews);
+    };
+    {
+        std::atomic<std::uint32_t> next{0}; const auto work = [&] { std::vector<Sample> samples(static_cast<std::size_t>(fine) * fine); for (std::uint32_t v = next++; v < kViews; v = next++) picture(v, samples); };
+        std::vector<std::jthread> workers; for (int i = 0; i < 3; ++i) workers.emplace_back(work); work();
     }
     out.normal.levels = add_levels(out.normal, &out.color, false);
     out.scatter.levels = add_levels(out.scatter, &out.color, true);

@@ -1,9 +1,11 @@
 #pragma once
 // Tools that made plants are put together with.
 #include <array>
+#include <atomic>
 #include <functional>
 #include <map>
 #include <numbers>
+#include <thread>
 #include <vector>
 
 #include "plant_common.hpp"
@@ -40,7 +42,8 @@ struct Builder {
     template <class Place, class Color, class Uv>
     void sheet(std::uint32_t part, int nu, int nv, std::uint32_t phase, const Place& place, const Color& color, const Uv& uv, bool open = false, float e = 0.004F) {
         Part& p = parts[part]; const auto first = static_cast<std::uint32_t>(p.vertices.size());
-        for (int j = 0; j <= nv; ++j) for (int i = 0; i <= nu; ++i) {
+        const std::size_t across = static_cast<std::size_t>(nu) + 1U; p.vertices.resize(first + across * (static_cast<std::size_t>(nv) + 1U));
+        const auto row = [&](int j) { for (int i = 0; i <= nu; ++i) {
             const float u = static_cast<float>(i) / static_cast<float>(nu), v = static_cast<float>(j) / static_cast<float>(nv), high = open ? v + e : std::min(v + e, 1.0F), low = open ? v - e : std::max(v - e, 0.0F);
             const Float3 at = place(u, v);
             Float3 n = cross3(place(u + e, v) - place(u - e, v), place(u, high) - place(u, low));
@@ -50,8 +53,11 @@ struct Builder {
                 n = sum;
             }
             const std::array<float, 2> q = uv(u, v);
-            p.vertices.push_back({at.x, at.y, at.z, pack_normal(unit3(n)), q[0], q[1], color(u, v), 255U | phase << 24U});
-        }
+            p.vertices[first + static_cast<std::size_t>(j) * across + static_cast<std::size_t>(i)] = {at.x, at.y, at.z, pack_normal(unit3(n)), q[0], q[1], color(u, v), 255U | phase << 24U};
+        } };
+        if (across * static_cast<std::size_t>(nv) > 20000U) { // large ones on several threads
+            std::atomic<int> next{0}; const auto work = [&] { for (int j = next++; j <= nv; j = next++) row(j); }; std::vector<std::jthread> workers; for (int i = 0; i < 5; ++i) workers.emplace_back(work); work();
+        } else for (int j = 0; j <= nv; ++j) row(j);
         for (int j = 0; j < nv; ++j) for (int i = 0; i < nu; ++i) {
             const std::uint32_t a = first + static_cast<std::uint32_t>(j * (nu + 1) + i), b = a + 1U, c = a + static_cast<std::uint32_t>(nu) + 1U, d = c + 1U;
             p.indices.insert(p.indices.end(), {a, b, d, a, d, c});
@@ -129,7 +135,7 @@ inline Cells tile_cells(float x, float y, int nx, int ny, std::uint32_t salt, fl
 struct SurfaceTexel { Float3 color{}; float height{}, roughness{0.7F}, occlusion{1.0F}, alpha{1.0F}; }; // height as a share of the map's side
 void add_mips(PlantMap& map, bool srgb);
 // Colour, relief and roughness from one function of (u, v), v downwards. The map repeats.
-[[nodiscard]] PlantMaterial paint_material(std::uint32_t size, float occlusionReach, const std::function<SurfaceTexel(float, float)>& paint);
+[[nodiscard]] PlantMaterial paint_material(std::uint32_t size, float occlusionReach, const std::function<SurfaceTexel(float, float)>& paint, float wide = 1.0F, float tall = 1.0F); // metres, where heights are in metres
 
 // ---- What things grow on -------------------------------------------------------------------------------------------
 struct Seat { Float3 at{}, normal{0, 1, 0}; };

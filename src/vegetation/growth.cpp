@@ -3,7 +3,7 @@
 #include <memory>
 #include <thread>
 
-#include "plant_builder.hpp"
+#include "bark.hpp"
 
 namespace dve::vegetation {
 
@@ -22,7 +22,7 @@ void add_mips(PlantMap& map, bool srgb) {
     }
 }
 
-PlantMaterial paint_material(std::uint32_t size, float occlusionReach, const std::function<SurfaceTexel(float, float)>& paint) {
+PlantMaterial paint_material(std::uint32_t size, float occlusionReach, const std::function<SurfaceTexel(float, float)>& paint, float wide, float tall) {
     const std::size_t n = size; std::vector<SurfaceTexel> texels(n * n);
     const auto rows = [&](const std::function<void(std::size_t)>& row) {
         std::atomic<std::size_t> next{0}; const auto work = [&] { for (std::size_t y = next++; y < n; y = next++) row(y); };
@@ -38,11 +38,11 @@ PlantMaterial paint_material(std::uint32_t size, float occlusionReach, const std
         for (std::size_t x = 0; x < n; ++x) {
             const auto h = [&](std::size_t a, std::size_t b) { return texels[(b % n) * n + a % n].height; };
             const SurfaceTexel& t = texels[y * n + x]; const std::size_t i = (y * n + x) * 4U;
-            const Float3 normal = unit3({-(h(x + 1U, y) - h(x + n - 1U, y)) * 0.5F * side, (h(x, y + 1U) - h(x, y + n - 1U)) * 0.5F * side, 1.0F});
+            const Float3 normal = unit3({-(h(x + 1U, y) - h(x + n - 1U, y)) * 0.5F * side / wide, (h(x, y + 1U) - h(x, y + n - 1U)) * 0.5F * side / tall, 1.0F});
             // Light reaches a hollow only past what stands around it
             float shut = 0.0F;
             for (std::size_t k = 1U; k <= 2U; ++k) for (const auto& [dx, dy] : {std::pair{0U, 1U}, {1U, 0U}, {1U, 1U}}) {
-                const std::size_t a = dx * reach * k, b = dy * reach * k; const float away = static_cast<float>(reach * k) / side;
+                const std::size_t a = dx * reach * k, b = std::max<std::size_t>(dy * reach * k > 0U ? 1U : 0U, static_cast<std::size_t>(static_cast<float>(dy * reach * k) * wide / tall)); const float away = static_cast<float>(reach * k) / side * wide;
                 for (const float o : {h(x + a, y + b), h(x + n - a % n, y + n - b % n)}) shut += std::clamp((o - t.height) / away, 0.0F, 1.5F);
             }
             const auto put = [&](PlantMap& map, Float3 v, float w, bool srgb) {
@@ -109,55 +109,11 @@ bool HostSurface::meet(Float3 from, Float3 way, float reach, Seat& out) const {
 }
 
 namespace {
-enum : std::uint32_t { kSide, kCut };
+enum : std::uint32_t { kSide, kCut, kLoose, kThorn };
+constexpr bool hasMap(int) { return true; }
 
 // ---- Bark ----------------------------------------------------------------------------------------------------------
-struct BarkKind { const char* name; int across, along; float depth, wax; std::uint32_t ridge, furrow, tint, wood, core; char form; };
-constexpr std::array<BarkKind, 7> kBarks{{
-    {"oak", 9, 3, 0.042F, 0, 0x6E6153, 0x231C16, 0x7D7768, 0xA98B62, 0x5C4128, 'f'},
-    {"birch", 5, 14, 0.006F, 0.15F, 0xD8D3C6, 0x37302A, 0xB9A58E, 0xC4A878, 0x7A5836, 'b'},
-    {"beech", 5, 5, 0.006F, 0, 0x8A8678, 0x55524A, 0x9C988A, 0xBE9F74, 0x77573A, 's'},
-    {"pine", 5, 4, 0.034F, 0, 0x8E5A3C, 0x2E1B13, 0xA5704E, 0xC49A60, 0x6E4524, 'p'},
-    {"maple", 7, 3, 0.026F, 0, 0x706960, 0x2B2723, 0x86806F, 0xBD9E73, 0x6A4C31, 'f'},
-    {"rotten", 7, 3, 0.036F, 0, 0x4A3B2E, 0x17110D, 0x5C4632, 0x6B4A2E, 0x24180F, 'f'},
-    {"driftwood", 16, 2, 0.012F, 0, 0x8D877C, 0x4B463F, 0xA7A196, 0xA09784, 0x6B6355, 'w'}}};
-// Height of the bark, 0 in the furrows to 1, over a square that repeats
-float bark_height(const BarkKind& k, float u, float v, std::uint32_t salt) {
-    if (k.form == 'b' || k.form == 's') return 0.35F + 0.45F * tile_clouds(u, v, k.across, k.along, salt) + 0.20F * tile_noise(u * 260.0F, v * 38.0F, 260, 38, salt + 2U);
-    const float bend = 0.10F * (tile_noise(u * 4.0F, v * 5.0F, 4, 5, salt + 3U) - 0.5F) + 0.03F * (tile_noise(u * 16.0F, v * 20.0F, 16, 20, salt + 4U) - 0.5F), lift = 0.08F * (tile_noise(u * 6.0F, v * 6.0F, 6, 6, salt + 5U) - 0.5F);
-    if (k.form == 'f') {
-        // Long ridges that part and join: furrows run where stretched noise crosses its middle
-        const float x = u + 0.35F * bend; const int wide = k.across * 2;
-        const auto furrow = [&](int nx, int ny, float open, std::uint32_t s) { return soft(0.0F, open, std::abs(tile_noise(x * static_cast<float>(nx), v * static_cast<float>(ny), nx, ny, s) + 0.45F * tile_noise(x * static_cast<float>(nx * 2), v * static_cast<float>(ny * 3), nx * 2, ny * 3, s + 1U) - 0.725F)); };
-        const float deep = furrow(wide, k.along, 0.20F, salt + 9U), small = furrow(wide * 2, k.along * 2, 0.16F, salt + 12U);
-        const Cells across = tile_cells(x * static_cast<float>(wide), v * static_cast<float>(wide), wide, wide, salt + 15U, 0.95F); const float crack = across.code < 0.55F ? soft(0.02F, 0.12F, across.second - across.first) : 1.0F;
-        const float grain = tile_noise(u * 90.0F, v * 14.0F, 90, 14, salt + 25U), body = tile_clouds(u, v, 20, 9, salt + 20U);
-        return deep * (0.50F + 0.22F * small + 0.10F * crack + 0.22F * body) + 0.07F * grain;
-    }
-    const Cells c = tile_cells((u + bend) * static_cast<float>(k.across), (v + lift) * static_cast<float>(k.along), k.across, k.along, salt + 9U, 0.95F);
-    const float plate = soft(0.02F, k.form == 'p' ? 0.22F : 0.42F, c.second - c.first);
-    if (k.form == 'w') return 0.35F + 0.65F * tile_clouds(u, v, 24, 2, salt) * (0.6F + 0.4F * plate);
-    const float fine = tile_clouds(u, v, 28, 9, salt + 20U), flakes = k.form == 'p' ? tile_noise(u * 40.0F, v * 30.0F, 40, 30, salt + 25U) : tile_noise(u * 60.0F, v * 12.0F, 60, 12, salt + 25U);
-    return plate * (0.70F + 0.18F * c.code + 0.30F * (fine - 0.5F)) + 0.08F * flakes;
-}
-PlantMaterial make_bark(const BarkKind& k, std::uint32_t size, std::uint32_t salt) {
-    const Float3 ridge = hex(k.ridge), furrow = hex(k.furrow), tint = hex(k.tint);
-    PlantMaterial m = paint_material(size, 0.012F, [&, salt](float u, float v) {
-        SurfaceTexel t; const float h = bark_height(k, u, v, salt), grain = k.form == 'b' ? tile_clouds(u, v, 120, 120, salt + 31U) : tile_noise(u * 180.0F, v * 120.0F, 180, 120, salt + 31U), large = tile_clouds(u, v, 4, 4, salt + 33U);
-        t.color = mix(furrow, mix(ridge, tint, large), soft(0.12F, 0.62F, h)) * (0.78F + 0.44F * grain); t.height = k.depth * h + 0.0012F * grain; t.roughness = 0.86F;
-        if (k.form == 'b') {
-            // Dark lenticels lie across, and the skin splits black here and there
-            const float y = v * 26.0F; const int row = static_cast<int>(std::floor(y)); const float start = tile_hash(row, 3, 26, 9, salt + 41U), len = 0.04F + 0.22F * tile_hash(row, 5, 26, 9, salt + 42U), x = u - start - std::floor(u - start);
-            const float line = x < len ? soft(0.30F, 0.12F, std::abs(y - std::floor(y) - 0.5F) + 0.18F * (tile_noise(u * 60.0F, v * 60.0F, 60, 60, salt + 43U) - 0.5F)) * soft(0.0F, 0.02F, std::min(x, len - x)) : 0.0F;
-            const float black = soft(0.66F, 0.74F, tile_clouds(u, v, 3, 5, salt + 45U));
-            t.color = mix(t.color, furrow, std::max(0.8F * line, 0.9F * black)); t.height += 0.004F * line + 0.008F * black * tile_noise(u * 40.0F, v * 40.0F, 40, 40, salt + 46U); t.roughness = 0.62F + 0.25F * black;
-        }
-        return t;
-    });
-    m.wax = k.wax; m.leaf = false; return m;
-}
-PlantMaterial make_cut(const BarkKind& k, std::uint32_t size, float rot, std::uint32_t salt) {
-    const Float3 wood = hex(k.wood), core = hex(k.core);
+PlantMaterial make_cut(Float3 wood, Float3 core, std::uint32_t size, float rot, std::uint32_t salt) {
     PlantMaterial m = paint_material(size, 0.006F, [&, salt, rot](float u, float v) {
         SurfaceTexel t; const float x = (u - 0.5F) * 2.0F, y = (v - 0.5F) * 2.0F, warp = 0.07F * (tile_clouds(u, v, 5, 5, salt) - 0.5F), r = std::sqrt(x * x + y * y) + warp, a = std::atan2(y, x) / kTurn + 0.5F;
         const float ring = r * 34.0F + 2.0F * tile_noise(r * 9.0F, 0.5F, 64, 1, salt + 3U), f = ring - std::floor(ring), late = soft(0.45F, 0.95F, f) * soft(1.0F, 0.96F, f);
@@ -199,13 +155,13 @@ template <class List> std::string names_of(const List& list) { std::string s; fo
 std::vector<std::string> split_names(const std::string& s) { std::vector<std::string> out; std::size_t at = 0; while (at <= s.size()) { const auto end = std::min(s.find(',', at), s.size()); if (end > at) out.push_back(s.substr(at, end - at)); at = end + 1U; } return out; }
 } // namespace
 
-bool is_growth(const std::string& s) noexcept { return one_of(s, {"fungus:", "moss:", "lichen:", "stump:", "log:", "twig:", "stone:"}); }
+bool is_growth(const std::string& s) noexcept { return one_of(s, {"fungus:", "moss:", "lichen:", "trunk:", "stump:", "log:", "twig:", "stone:"}); }
 std::vector<SpeciesInfo> growths() {
     std::vector<SpeciesInfo> list;
     for (const auto& n : fungus_names()) list.push_back({"fungus:" + n, "fungus"});
     for (const auto& n : moss_names()) list.push_back({"moss:" + n, "moss"});
     for (const auto& n : lichen_names()) list.push_back({"lichen:" + n, "lichen"});
-    for (const char* f : {"stump:", "log:", "twig:"}) for (const auto& b : kBarks) list.push_back({std::string(f) + b.name, "dead wood"});
+    for (const char* f : {"trunk:", "stump:", "log:", "twig:"}) for (const auto& b : bark_names()) list.push_back({f + b, "wood"});
     for (const auto& s : kStones) list.push_back({std::string("stone:") + s.name, "stone"});
     return list;
 }
@@ -243,46 +199,80 @@ bool grow_growth(const PlantSpec& spec, std::map<std::string, std::string>& sett
                 b.sheet(kSide, n, n, 0U, [&](float u, float v) { return shape(way(u, v)); }, [&](float u, float v) { const Float3 p = shape(way(u, v)); const float s = (0.66F + 0.68F * clouds3(p * (1.3F / R), salt + 61U)) * (0.6F + 0.4F * soft(0.0F, 0.5F * R, p.y)); return pack_color({s, s, s}, 0.0F); }, [&](float u, float v) { return std::array<float, 2>{(u + 0.37F * static_cast<float>(side)) * tiles, v * tiles}; }, true, 0.003F);
             }
         };
-    } else if (form == "stump" || form == "log" || form == "twig") {
-        const auto kind = std::find_if(kBarks.begin(), kBarks.end(), [&](const BarkKind& k) { return name == k.name; });
-        if (kind == kBarks.end()) { set_error(error, "no bark is called '" + name + "'; there are " + names_of(kBarks)); return false; }
-        const BarkKind k = *kind; const bool stump = form == "stump", twig = form == "twig"; Rolls roll{salt};
-        const float R = radius > 0.0F ? radius : stump ? 0.24F : twig ? 0.013F : 0.15F, L = length > 0.0F ? length : stump ? 0.42F : twig ? 0.42F : 1.6F;
-        const float tile = twig ? 0.055F : k.form == 'b' ? kTurn * R : std::max(0.22F, R * 1.5F), around = std::max(1.0F, std::round(kTurn * R / tile)), along = L / tile; const float phase = roll() * kTurn, bow = roll(-1, 1), slant = stump ? roll(0.04F, 0.16F) : 0.04F; const int roots = 4 + static_cast<int>(roll() * 2.99F);
-        const auto trunk = [=](float u, float s) { // s 0..1 along
-            const float a = kTurn * u, y = s * L; float r = R;
-            const Float3 d{std::cos(a), 0.0F, std::sin(a)};
-            if (stump) { const float low = std::exp(-y / (0.45F * R)); r *= 1.0F + low * (0.18F + 0.75F * std::pow(0.5F + 0.5F * std::cos(static_cast<float>(roots) * a + phase + 1.2F * std::sin(a + phase)), 2.2F)); }
+    } else if (form == "stump" || form == "log" || form == "twig" || form == "trunk") {
+        const bool standing = form == "trunk", stump = form == "stump" || standing, twig = form == "twig"; Rolls roll{salt};
+        const float R = radius > 0.0F ? radius : standing ? 0.20F : stump ? 0.24F : twig ? 0.013F : 0.15F, L = length > 0.0F ? length : standing ? 1.9F : stump ? 0.42F : twig ? 0.42F : 1.6F;
+        // The bark is grown over all of it; what is much longer than wide repeats, a whole number of times
+        const float wide = kTurn * R, along = std::max(1.0F, std::round(L / (3.2F * wide))); auto bark = std::make_shared<Bark>();
+        if (!bark->grow(name, settings, wide, L / along, film, twig, twig ? size / 2U : size, spec.seed, error)) return false;
+        const float phase = roll() * kTurn, bow = roll(-1, 1), slant = stump ? roll(0.04F, 0.16F) : 0.04F; const int roots = 4 + static_cast<int>(roll() * 2.99F);
+        // The wood itself, then what stands on it
+        const auto trunk = [=](float u, float s, float more) { // s 0..1 along
+            const float a = kTurn * u, y = s * L; float r = R; const Float3 d{std::cos(a), 0.0F, std::sin(a)};
+            if (stump) { const float low = std::exp(-y / (0.45F * R)); r *= 1.0F - (standing ? 0.12F * s : 0.0F) + low * (0.18F + 0.75F * std::pow(0.5F + 0.5F * std::cos(static_cast<float>(roots) * a + phase + 1.2F * std::sin(a + phase)), 2.2F)); }
             else r *= 1.0F - (twig ? 0.35F : 0.10F) * s;
-            r *= 1.0F + lumps * 0.28F * (clouds3(Float3{d.x * 1.3F, y / R * 0.45F, d.z * 1.3F}, salt + 3U) - 0.5F);
-            const float h = bark_height(k, u * around - std::floor(u * around), s * along - std::floor(s * along), salt);
-            r += (h - 0.6F) * k.depth * tile * 0.9F;
-            if (stump) return Float3{d.x * r, y + slant * d.x * r * soft(0.5F, 1.0F, s) - 0.02F, d.z * r};
-            const float t = s - 0.5F; const float bend = (twig ? 0.10F : 0.03F) * L * bow * (std::sin(5.0F * t) + 0.4F * std::sin(13.0F * t + phase));
+            r *= 1.0F + lumps * 0.24F * (clouds3(Float3{d.x * 1.3F, y / R * 0.45F, d.z * 1.3F}, salt + 3U) - 0.5F); r += bark->swell(u, s * along) + more;
+            const float t = s - 0.5F, bend = (twig ? 0.10F : 0.03F) * L * bow * (std::sin(5.0F * t) + 0.4F * std::sin(13.0F * t + phase));
+            if (stump) return Float3{d.x * r + (standing ? bend : 0.0F), y + slant * d.x * r * soft(0.5F, 1.0F, s) - 0.02F, d.z * r};
             return Float3{t * L, R * (1.0F - 2.0F * sunk * (twig ? 0.0F : 0.5F)) + (twig ? 0.4F : 0.3F) * bend + d.x * r, bend + d.z * r};
         };
-        out.materials.push_back(make_bark(k, size, salt)); out.materials.push_back(make_cut(k, std::max(128U, twig ? size / 4U : size), rot, salt + 77U)); hostParts = 2U;
+        out.materials.push_back(bark->material()); out.materials.push_back(make_cut(bark->wood, bark->core, std::clamp(size / 2U, 128U, 1024U), rot, salt + 77U));
+        PlantMaterial loose = out.materials.front(); loose.leaf = true; loose.ages = false; loose.roughness = 0.8F; out.materials.push_back(std::move(loose)); PlantMaterial thorn; thorn.leaf = true; thorn.ages = false; thorn.roughness = 0.45F; thorn.wax = 0.35F; out.materials.push_back(std::move(thorn)); hostParts = 2U;
+        const float turnsOut = stump ? -1.0F : 1.0F; // which way round is outwards
         build = [=](Builder& b, int level) {
-            const float f = fine[static_cast<std::size_t>(level)]; const int nu = std::max(8, static_cast<int>((twig ? 60.0F : 300.0F) * f)), nv = std::max(3, static_cast<int>((twig ? 160.0F : 260.0F) * f));
+            const float f = fine[static_cast<std::size_t>(level)]; const int nu = std::max(8, static_cast<int>((twig ? 72.0F : film ? 520.0F : 340.0F) * f)), nv = std::max(3, static_cast<int>((twig ? 160.0F : film ? 520.0F : 340.0F) * std::clamp(L / wide, 0.35F, 1.6F) * f));
             const auto white = [](float, float) { return pack_color({1, 1, 1}, 0.0F); };
-            // Large soft stains hide that the bark repeats; damp and dark towards the ground
-            const auto stained = [&](float u, float v) { const Float3 p = trunk(stump ? 1.0F - u : u, v); const float s = (0.62F + 0.72F * clouds3(p * (0.9F / R), salt + 61U)) * (0.55F + 0.45F * soft(-0.1F * R, 0.8F * R, p.y)), warm = 0.12F * (clouds3(p * (1.7F / R), salt + 63U) - 0.5F); return pack_color({s * (1.0F + warm), s, s * (1.0F - warm)}, 0.0F); };
-            b.sheet(kSide, nu, nv, 0U, [&](float u, float v) { return trunk(stump ? 1.0F - u : u, v); }, stained, [&](float u, float v) { return std::array<float, 2>{(stump ? 1.0F - u : u) * around, v * along}; }, true, 0.0025F);
+            const auto stained = [&](float u, float v) { const Float3 p = trunk(stump ? 1.0F - u : u, v, 0.0F); const float s = (0.80F + 0.36F * clouds3(p * (0.9F / R), salt + 61U)) * (0.60F + 0.40F * soft(-0.1F * R, 0.8F * R, p.y)), warm = 0.08F * (clouds3(p * (1.7F / R), salt + 63U) - 0.5F); return pack_color({s * (1.0F + warm), s, s * (1.0F - warm)}, 0.0F); };
+            const auto uv = [&](float u, float v) { return std::array<float, 2>{stump ? 1.0F - u : u, v * along}; };
+            // Points follow the relief; the light comes from the map, which has all of it
+            Builder smooth{1U}; const auto first = b.parts[kSide].vertices.size(); (void)first;
+            b.sheet(kSide, nu, nv, 0U, [&](float u, float v) { const float q = stump ? 1.0F - u : u; return trunk(q, v, bark->height(q, v * along)); }, stained, uv, true, 0.0025F);
+            smooth.sheet(0U, nu, nv, 0U, [&](float u, float v) { return trunk(stump ? 1.0F - u : u, v, 0.0F); }, white, uv, true, 0.0025F);
+            if (hasMap(level)) for (std::size_t i = 0; i < smooth.parts[0].vertices.size(); ++i) b.parts[kSide].vertices[i].normal = smooth.parts[0].vertices[i].normal;
             const int rings = std::max(2, static_cast<int>(26.0F * f));
             for (int end = stump ? 1 : 0; end < 2; ++end) {
-                Float3 middle{}; for (int i = 0; i < 24; ++i) middle = middle + trunk(static_cast<float>(i) / 24.0F, static_cast<float>(end)) * (1.0F / 24.0F);
+                Float3 middle{}; for (int i = 0; i < 24; ++i) middle = middle + trunk(static_cast<float>(i) / 24.0F, static_cast<float>(end), 0.0F) * (1.0F / 24.0F);
                 const Float3 out0 = stump ? Float3{0, 1, 0} : Float3{end == 1 ? 1.0F : -1.0F, 0, 0};
                 b.sheet(kCut, nu, rings, 0U, [&](float u, float v) {
-                    const float q = (end == 1) != stump ? 1.0F - u : u; const Float3 rim = trunk(q, static_cast<float>(end)); const Float3 p = middle + (rim - middle) * v;
+                    const float q = (end == 1) != stump ? 1.0F - u : u; const Float3 rim = trunk(q, static_cast<float>(end), bark->height(q, static_cast<float>(end) * along)); const Float3 p = middle + (rim - middle) * v;
                     const float worn = rot * R * (0.30F * soft(0.62F, 0.15F, v + 0.5F * (clouds3(p * (3.0F / R), salt + 21U) - 0.5F)) * (0.6F + 0.8F * clouds3(p * (9.0F / R), salt + 23U)) + 0.05F * (clouds3(p * (14.0F / R), salt + 25U) - 0.5F) * soft(1.0F, 0.9F, v));
                     return p - out0 * worn;
                 }, white, [&](float u, float v) { const float q = (end == 1) != stump ? 1.0F - u : u; return std::array<float, 2>{0.5F + 0.485F * v * std::cos(kTurn * q), 0.5F + 0.485F * v * std::sin(kTurn * q)}; });
+            }
+            if (level == 3) return;
+            // Loose pieces: each holds along one edge, rises and rolls. Both faces and the edge between them are made.
+            const std::size_t step = level == 0 ? 1U : level == 1 ? 1U : 3U; const int pu = level == 0 ? (film ? 18 : 6) : level == 1 ? 6 : 3, pv = level == 0 ? (film ? 12 : 4) : level == 1 ? 4 : 1;
+            for (int copy = 0; copy < static_cast<int>(along); ++copy) for (std::size_t i = 0; i < bark->peels.size(); i += step) {
+                const BarkPeel& p = bark->peels[i]; const float u0 = p.x / wide, v0 = (p.y + static_cast<float>(copy) * bark->tall) / L; Rolls r{p.code}; if (v0 < 0.02F || v0 > 0.98F) continue;
+                const Float3 at = trunk(u0, v0, 0.0F), across = unit3(trunk(u0 + 0.004F, v0, 0.0F) - trunk(u0 - 0.004F, v0, 0.0F)), up = unit3(trunk(u0, std::min(v0 + 0.004F, 1.0F), 0.0F) - trunk(u0, std::max(v0 - 0.004F, 0.0F), 0.0F)), normal = unit3(cross3(across, up)) * turnsOut;
+                const float sa = std::sin(p.turn), ca = std::cos(p.turn); const Float3 way = unit3(across * sa + up * ca), side = unit3(up * sa - across * ca); const float wavy = r() * kTurn, held = 0.10F + 0.10F * r(), base = bark->height(u0, v0 * along) + 0.6F * p.thick;
+                // Round the trunk while it holds, then along an arc that tightens
+                const auto sheet = [&](float q, float z, float face) { // q 0..1 from the held edge, z -1..1 across
+                    const float l = p.length * (1.0F + 0.35F * (noise3({z * 2.3F, 0.0F, 0.0F}, p.code) - 0.5F)) * q, turn = p.curl * kTurn * (1.0F + p.cone * z), start = held * p.length; float along0 = std::min(l, start), high = 0.0F; const float rest = std::max(l - start, 0.0F), whole = p.length - start, bent = p.lift; Float3 n{0, 0, 0}; float a = 0.0F;
+                    constexpr int kArc = 10; const float ds = rest / kArc; for (int k = 0; k < kArc; ++k) { const float t = (static_cast<float>(k) + 0.5F) * ds / whole; a = bent * soft(0.0F, 0.25F, t) + turn * t * t; along0 += std::cos(a) * ds; high += std::sin(a) * ds; }
+                    n = normal * std::cos(a) - way * std::sin(a); const float half = 0.5F * p.width * z * (1.0F - 0.25F * q * q) * (1.0F + 0.30F * (noise3({q * 3.0F, z > 0.0F ? 4.0F : 9.0F, 0.0F}, p.code) - 0.5F)); const float du = (along0 * sa - half * ca) / wide, dv = (along0 * ca + half * sa) / L;
+                    const Float3 ground = trunk(u0 + du, std::clamp(v0 + dv, 0.0F, 1.0F), base); return ground + normal * (high + 0.05F * p.width * std::sin(z * 3.0F + wavy) * q) + n * (face * 0.5F * p.thick * soft(1.0F, 0.90F, std::max(q, std::abs(z))));
+                };
+                (void)side; (void)at; const float tone = r(0.82F, 1.15F); const Float3 back = bark->inside * tone;
+                const auto uvAt = [&](float q, float z) { const float half = 0.5F * p.width * z, l = p.length * q; return std::array<float, 2>{u0 + (l * sa - half * ca) / wide, (v0 + (l * ca + half * sa) / L) * along}; };
+                // Outer face carries the bark, inner face its own colour; wound so that each looks outwards
+                const float flip = turnsOut; b.sheet(kLoose, pv, pu, p.code & 255U, [&](float u, float v) { return sheet(v, flip * (2.0F * u - 1.0F), 1.0F); }, [&](float, float) { return pack_color(Float3{tone, tone, tone} * 1.05F, 0.10F); }, [&](float u, float v) { return uvAt(v, flip * (2.0F * u - 1.0F)); });
+                b.sheet(kThorn, pv, pu, p.code & 255U, [&](float u, float v) { return sheet(v, flip * (1.0F - 2.0F * u), -1.0F); }, [&](float u, float v) { const float s = 0.70F + 0.5F * noise3({u * 9.0F, v * 14.0F, 2.0F}, p.code); return pack_color(back * s, 0.15F); });
+            }
+            for (int copy = 0; copy < static_cast<int>(along); ++copy) for (const BarkThorn& t : bark->thorns) { // forked, forks bear forks
+                const float u0 = t.x / wide, v0 = (t.y + static_cast<float>(copy) * bark->tall) / L; Rolls r{t.code}; const Float3 across = unit3(trunk(u0 + 0.004F, v0, 0.0F) - trunk(u0 - 0.004F, v0, 0.0F)), up{0, 1, 0}, normal = unit3(cross3(across, up)) * turnsOut, at = trunk(u0, v0, bark->height(u0, v0 * along) - 0.004F);
+                const std::function<void(Float3, Float3, float, float, int)> spike = [&](Float3 from, Float3 way, float far, float w, int left) {
+                    const Float3 bow0 = across * (r(-0.10F, 0.10F) * far) + up * (r(-0.05F, 0.12F) * far); const auto path = [&](float q) { return from + way * (far * q) + bow0 * (q * q); };
+                    b.sheet(kThorn, level == 0 ? 8 : 4, level == 0 ? 8 : 3, 0U, [&](float u, float v) { const Float3 w1 = unit3(path(std::min(v + 0.05F, 1.0F)) - path(std::max(v - 0.05F, 0.0F))), x = unit3(cross3(w1, std::abs(w1.y) < 0.9F ? Float3{0, 1, 0} : Float3{1, 0, 0})), y = cross3(w1, x); const float a = kTurn * u, q = w * std::pow(1.0F - v, 0.7F); return path(v) + (x * std::cos(a) + y * std::sin(a)) * q; }, [&](float, float v) { return pack_color(mix({0.13F, 0.075F, 0.05F}, {0.30F, 0.12F, 0.055F}, v), 0.05F); });
+                    if (left > 0) { const int forks = 2 + static_cast<int>(r() * 1.6F); for (int k = 0; k < forks; ++k) { const float q = r(0.12F, 0.55F), a = r() * kTurn; spike(path(q), unit3(way * 0.55F + across * std::cos(a) + up * std::sin(a)), far * r(0.35F, 0.6F), w * 0.62F, left - 1); } }
+                };
+                const int stems = 2 + static_cast<int>(r() * 3.0F); for (int k = 0; k < stems; ++k) spike(at, unit3(normal + across * r(-0.9F, 0.9F) + up * r(-0.5F, 0.8F)), t.size * r(0.6F, 1.2F), t.size * 0.030F, level < 2 ? 1 : 0);
             }
         };
     } else if (form == "moss" || form == "lichen") {
         // By itself: on a low cushion of earth that nobody sees for moss, on a slab for lichen
         const float R = radius > 0.0F ? radius : 0.14F; Rolls roll{salt}; const float high = (form == "moss" ? 0.22F : 0.05F) * R * lumps;
-        out.materials.push_back(form == "moss" ? make_cut(kBarks[5], 256U, 1.0F, salt) : make_stone(kStones[1], size, salt)); hostParts = 1U;
+        out.materials.push_back(form == "moss" ? make_cut(hex(0x6B4A2E), hex(0x24180F), 256U, 1.0F, salt) : make_stone(kStones[1], size, salt)); hostParts = 1U;
         build = [=](Builder& b, int level) {
             const float f = fine[static_cast<std::size_t>(level)];
             b.sheet(kSide, std::max(8, static_cast<int>(96.0F * f)), std::max(3, static_cast<int>(40.0F * f)), 0U, [&](float u, float v) {
@@ -293,7 +283,7 @@ bool grow_growth(const PlantSpec& spec, std::map<std::string, std::string>& sett
     }
 
     HostSurface host;
-    if (build) { Builder finest{hostParts}; build(finest, 0); host = HostSurface(finest, hostParts); }
+    if (build && (form == "moss" || form == "lichen" || settings.contains("fungus") || settings.contains("moss") || settings.contains("lichen"))) { Builder finest{std::max(hostParts, out.materials.size())}; build(finest, 0); host = HostSurface(finest, hostParts); }
     const GrowthContext context{build ? &host : nullptr, film, spec.seed, form};
     std::vector<GrowthLevel> levels;
     const auto add = [&](const auto& plan, const std::string& names) {

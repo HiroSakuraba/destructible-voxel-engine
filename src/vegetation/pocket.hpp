@@ -56,5 +56,6 @@ private:
     PocketDials d_; std::uint32_t salt_{}; float width_{}; Float3 Q_{}, A_{}, B_{}, C_{}, R_{}; float height_{};
     std::vector<Block> blocks_; std::vector<Prism> prisms_;
 };
+[[nodiscard]] PlantMaterial quartz_vein_material(std::uint32_t size, std::uint32_t salt); // milky, broken into glassy steps; half as bright as it should look
 [[nodiscard]] bool take_pocket(std::map<std::string, std::string>& settings, PocketDials& d, std::string* error);
 } // namespace dve::vegetation

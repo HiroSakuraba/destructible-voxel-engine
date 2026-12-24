@@ -1,7 +1,7 @@
 // Rock faces built from the blocks that they break into. Everything is laid out in the rock's own frame (a along the
 // beds, s up through them, c out of the wall) and then folded, fanned and tilted into place.
 #include "cliff.hpp"
-#include "cutting.hpp"
+#include "open_light.hpp"
 
 namespace dve::vegetation {
 namespace {
@@ -153,6 +153,7 @@ bool Cliff::grow(const std::string& name, std::map<std::string, std::string>& se
         !take_number(settings, "ragged", d.ragged, 0, 3, error) || !take_number(settings, "recess", d.recess, 0, 1, error) || !take_number(settings, "missing", d.missing, 0, 1, error) || !take_number(settings, "lean", d.lean, -0.4F, 1, error) || !take_number(settings, "fold", d.fold, 0, 5, error) || !take_number(settings, "fold_length", d.foldLength, 0.3F, 30, error) || !take_number(settings, "fold_sharp", d.foldSharp, 0, 1, error) || !take_number(settings, "fan", d.arc, 0, 1.2F, error) ||
         !take_number(settings, "edge", d.edge, 0, 0.5F, error) || !take_number(settings, "rough", d.rough, 0, 0.2F, error) || !take_number(settings, "rust", d.rust, 0, 1, error) || !take_number(settings, "tarnish", d.tarnish, 0, 1, error) || !take_number(settings, "streaks", d.streaks, 0, 1, error) || !take_number(settings, "white", d.white, 0, 1, error) || !take_number(settings, "algae", d.algae, 0, 1, error) || !take_number(settings, "fresh", d.fresh, 0, 1, error) || !take_number(settings, "rubble", d.rubble, 0, 2000, error) || !take_number(settings, "grit", d.grit, 0, 1, error) ||
         !take_color(settings, "rock_color", d.hard, error) || !take_color(settings, "rock_color2", d.hard2, error) || !take_color(settings, "thin_color", d.softer, error) || !take_color(settings, "rust_color", d.rusty, error)) return false;
+    if (settings.contains("ore")) { auto lode = std::make_unique<Lode>(); if (!lode->take(settings, film, seed, d.width, d.height, error)) return false; lode_ = std::move(lode); }
     PocketDials veins; veins.veins = 0.0F; veins.width = 0.0F; d.grainy = name == "granite" || name == "pegmatite"; if (name == "pegmatite") { veins = PocketDials{}; veins.size = 0.95F; veins.scattered = 0.35F; }
     if (!take_pocket(settings, veins, error)) return false;
     d.joint *= blocks; d.joint2 *= blocks;
@@ -193,7 +194,40 @@ bool Cliff::grow(const std::string& name, std::map<std::string, std::string>& se
     if (veins.size > 0.0F || veins.width > 0.0F || veins.veins >= 1.0F || veins.scattered > 0.0F) {
         const Pocket::Solid rock = [this](Float3 p) { return solid(p); }; auto open = std::make_unique<Pocket>(veins, d.width, d.height, salt_, rock); pocket_ = std::move(open); pocket_->fill(rock);
     }
+    if (lode_) ores();
     return true;
+}
+
+// ---- Ore ---
+void Cliff::raise(Builder& b, const Three& t, std::uint32_t vein, float fine) const {
+    // Halved until small, by the length of each edge alone, so that neighbours still meet
+    std::array<float, 3> e{}; std::size_t w = 0; for (std::size_t i = 0; i < 3U; ++i) { e[i] = length3(t[(i + 1U) % 3U].p - t[i].p); if (e[i] > e[w]) w = i; }
+    if (e[w] > fine) { const std::size_t j = (w + 1U) % 3U, k = (w + 2U) % 3U; const Corner m = middle_of(t[w], t[j], 0.5F); raise(b, Three{t[w], m, t[k]}, vein, fine); raise(b, Three{m, t[j], t[k]}, vein, fine); return; }
+    const Float3 mid = (t[0].p + t[1].p + t[2].p) * (1.0F / 3.0F); const bool ore = lode_->ore(mid) < 0.0F; const Ore& kind = lode_->pieces(); auto& to = b.parts[vein + (ore ? 1U : 0U)];
+    for (const Corner& c : t) {
+        const Float3 n = unit3(c.n), x = unit3(cross3(n, std::abs(n.y) < 0.9F ? Float3{0, 1, 0} : Float3{1, 0, 0})), y = cross3(n, x); const auto up = [&](Float3 p) { return lode_->lift(p, lode_->vein(p)); }; const float h = up(c.p), s = 0.008F; const Float3 slope = x * ((up(c.p + x * s) - h) / s) + y * ((up(c.p + y * s) - h) / s), p = c.p + n * h, m = unit3(n - slope * 0.85F);
+        const float room = lode_->hollow(c.p), light = c.l * (1.0F - 0.50F * room) * std::clamp(1.0F + 6.0F * h, 0.55F, 1.0F), k = clouds3(c.p * 3.0F, salt_ + 97U), scale = ore ? kTile / kind.tile() : 1.0F, iron = 0.7F * kind.dials().rust * soft(0.50F, 0.66F, clouds3(c.p * 6.0F, salt_ + 98U));
+        const Float3 color = ore ? mix(kind.shine(kind.dials().metal, light, k) * (0.72F + 0.5F * k), kind.dials().rusty, 0.8F * iron) : mix(lode_->dials().gangue * (2.3F * (0.62F + 0.6F * k)), kind.dials().rusty * 1.7F, iron); to.indices.push_back(static_cast<std::uint32_t>(to.vertices.size())); to.vertices.push_back({p.x, p.y, p.z, pack_normal(m), c.u * scale, c.v * scale, pack_color(color, 0.0F), byte_of(std::clamp(light, 0.0F, 1.0F))});
+    }
+}
+// Crystals stand on the very surface that is drawn: the blocks at the vein are made once to find it
+void Cliff::ores() {
+    lode_->place([this](Float3 p) { return solid(p); }); std::vector<std::size_t> hit; for (std::size_t i = 0; i < blocks_.size(); ++i) if (lode_->vein(place(blocks_[i].middle)) < Lode::kNear + 0.6F * std::max({d_.joint, d_.joint2, d_.bed})) hit.push_back(i);
+    struct Found { std::vector<Ore::Spot> vein, rock; }; std::vector<Found> found(hit.size()); const std::uint32_t part = vein_part(); const float step = (film_ ? 0.06F : 0.095F) * std::sqrt(std::max(d_.width * d_.height, 14.0F) / 28.0F);
+    geo::build_detail::for_slices(static_cast<int>(hit.size()), 6U, [&](int which) {
+        const Block& k = blocks_[hit[static_cast<std::size_t>(which)]]; Found& f = found[static_cast<std::size_t>(which)]; Builder b{part + 5U}; const bool thin = !d_.columns && beds_[static_cast<std::size_t>(k.cell.l)].soft; mesh(b, k.sides, k.middle, thin, step * (thin ? 1.8F : 1.0F), d_.rough, static_cast<std::uint32_t>(roll(k.cell, 62U) * 4.0e9F), [&](Float3 q) { return place(q); }, [](Float3, Float3, char, float) { return Float3{}; }, true, 4, Skin{-1, -1.0F, 1.0F, false, true});
+        for (std::uint32_t p = 0; p < part + 2U; ++p) { if (p >= 3U && p < part) continue; const auto& from = b.parts[p]; for (std::size_t i = 0; i + 2U < from.indices.size(); i += 3U) {
+            std::array<Float3, 3> c; Float3 n{}; float light = 0.0F; for (std::size_t j = 0; j < 3U; ++j) { const PlantVertex& v = from.vertices[from.indices[i + j]]; c[j] = {v.x, v.y, v.z}; n = n + unpack_normal(v.normal); light += static_cast<float>(v.shade & 255U) / 765.0F; } n = unit3(n);
+            const auto put = [&](const auto& self, Float3 x, Float3 y, Float3 z) -> void {
+                const float a = length3(y - x), e = length3(z - y), g = length3(x - z); if (std::max({a, e, g}) > 0.045F) { if (a >= e && a >= g) { const Float3 m = (x + y) * 0.5F; self(self, x, m, z); self(self, m, y, z); } else if (e >= g) { const Float3 m = (y + z) * 0.5F; self(self, x, y, m); self(self, x, m, z); } else { const Float3 m = (z + x) * 0.5F; self(self, x, y, m); self(self, m, y, z); } return; }
+                Ore::Spot s; s.at = (x + y + z) * (1.0F / 3.0F); s.out = n; s.area = 0.5F * length3(cross3(y - x, z - x)); s.light = light; if (s.at.y < 0.02F) return; if (p >= part) { s.ore = p == part + 1U ? 1.0F : 0.0F; s.hole = lode_->hollow(s.at); f.vein.push_back(s); } else if (const float far = lode_->vein(s.at); far > 0.0F && far < Lode::kNear) { const float w = 1.0F - far / Lode::kNear; s.ore = w * w * soft(0.42F, 0.62F, clouds3(s.at * 5.0F, salt_ + 99U)); if (s.ore > 0.0F) f.rock.push_back(s); }
+            }; put(put, c[0], c[1], c[2]);
+        } }
+    });
+    Found all; for (Found& f : found) { all.vein.insert(all.vein.end(), f.vein.begin(), f.vein.end()); all.rock.insert(all.rock.end(), f.rock.begin(), f.rock.end()); } if (!all.vein.empty()) lode_->pieces().cover(all.vein, all.rock, lode_->dials().scattered);
+}
+std::shared_ptr<const PlantCrystals> Cliff::crystals() const {
+    std::vector<Prism> all; if (pocket_) all = pocket_->prisms(); if (lode_) { const auto& more = lode_->pieces().prisms(); all.insert(all.end(), more.begin(), more.end()); } if (all.empty()) return nullptr; return crystal_scene(all, pocket_ ? pocket_->dials() : lode_->pieces().look(), salt_ + 701U, 0.1F);
 }
 
 // ---- Colour --------------------------------------------------------------------------------------------------------
@@ -212,10 +246,12 @@ Float3 Cliff::paint(Float3 p, Float3 n, Cell c, char kind, bool soft_, float ton
         color = color * (1.0F - 0.55F * wet * soft(0.45F, 0.75F, a)); color = mix(color, hex(0xD9D8D2), 0.75F * d.white * wet * soft(0.58F, 0.80F, b)); color = mix(color, rust, 0.7F * d.rust * wet * soft(0.62F, 0.82F, noise3({p.x * 13.0F + 7.0F, p.y * 0.7F, p.z * 7.0F}, salt_ + 73U)));
         color = mix(color, hex(0x5E6B2A), 0.7F * d.algae * soft(0.45F, 0.8F, wet + 0.35F * mid) * soft(0.4F, 0.7F, noise3({p.x * 6.0F, p.y * 0.9F, p.z * 5.0F}, salt_ + 75U)));
     }
+    if (lode_) if (const float s = lode_->stain(p); s > 0.0F) color = mix(color, mix(lode_->pieces().dials().rusty, rust, 0.4F) * (0.55F + 0.8F * fine), 0.85F * s);
     if (n.y > 0.5F) color = mix(color, soft_ || d.grit > 0.5F ? hex(0x6B5A45) : pale(color, 0.4F) * 1.25F, 0.45F * soft(0.5F, 0.95F, n.y) * mid * 1.6F); // dust and soil lie on ledges
     return color;
 }
-Float3 Cliff::inside(Float3 p) const { if (pocket_) if (const int k = pocket_->rock(p); k != 0) { const float n = noise3(p * 17.0F, salt_ + 77U); return k == 2 ? hex(0xDAD6CF) * (0.75F + 0.3F * n) : n < 0.33F ? hex(0x77736F) : n > 0.80F ? hex(0x2E2A27) : pocket_->dials().feldspar * (0.65F + 0.5F * n); } const Cell c = cell_at(back(p)); const bool thin = !d_.columns && beds_[static_cast<std::size_t>(c.l)].soft; const float tone = d_.columns ? 0.5F : beds_[static_cast<std::size_t>(c.l)].tone; return (thin ? d_.softer : mix(d_.hard, d_.hard2, tone)) * (0.8F + 0.35F * noise3(p * 21.0F, salt_ + 79U)); }
+PlantInside Cliff::inside(Float3 p) const { if (lode_ && lode_->vein(p) < 0.0F) return lode_->inside(p); return {bare(p), true}; }
+Float3 Cliff::bare(Float3 p) const { if (pocket_) if (const int k = pocket_->rock(p); k != 0) { const float n = noise3(p * 17.0F, salt_ + 77U); return k == 2 ? hex(0xDAD6CF) * (0.75F + 0.3F * n) : n < 0.33F ? hex(0x77736F) : n > 0.80F ? hex(0x2E2A27) : pocket_->dials().feldspar * (0.65F + 0.5F * n); } const Cell c = cell_at(back(p)); const bool thin = !d_.columns && beds_[static_cast<std::size_t>(c.l)].soft; const float tone = d_.columns ? 0.5F : beds_[static_cast<std::size_t>(c.l)].tone; return (thin ? d_.softer : mix(d_.hard, d_.hard2, tone)) * (0.8F + 0.35F * noise3(p * 21.0F, salt_ + 79U)); }
 
 // Share of the sky and of the light around that reaches a point
 float Cliff::sky(Float3 whole, Float3 m, int rays) const {
@@ -257,15 +293,16 @@ void Cliff::mesh(Builder& b, const std::vector<Plane>& sides, Float3 middle, boo
             to.vertices.push_back({spot[i].x, spot[i].y, spot[i].z, pack_normal(m), (dot3(at[i], U) / kTile + shiftU) * skin.uv, (dot3(at[i], V) / kTile + shiftV) * skin.uv, pack_color(color, 0.0F), byte_of(light)});
         }
         if (skin.cut) { // open the pocket, then give veins their own stone
-            bool touched = false; for (const Float3& p : spot) touched = touched || pocket_->near(p, 0.6F * step);
+            bool touched = false; for (const Float3& p : spot) touched = touched || (pocket_ && pocket_->near(p, 0.6F * step)) || (lode_ && lode_->vein(p) < 0.6F * step);
             if (touched) {
-                const std::vector<PlantVertex> made(to.vertices.begin() + static_cast<std::ptrdiff_t>(first), to.vertices.end()); to.vertices.resize(first); Gather rock{b.parts[part], {}}, coarse{b.parts[3], {}}, thin{b.parts[4], {}}; const float fine = std::max(0.16F * step, film_ ? 0.010F : 0.018F);
+                const std::vector<PlantVertex> made(to.vertices.begin() + static_cast<std::ptrdiff_t>(first), to.vertices.end()); to.vertices.resize(first); Builder::Part none; Gather rock{b.parts[part], {}}, coarse{pocket_ ? b.parts[3] : none, {}}, thin{pocket_ ? b.parts[4] : none, {}}; const float rubbly = std::max(0.30F * step, film_ ? 0.014F : 0.028F); const float fine = std::max(0.16F * step, film_ ? 0.010F : 0.018F);
                 const auto corner = [&](std::uint32_t i) { const PlantVertex& v = made[i]; return Corner{{v.x, v.y, v.z}, unpack_normal(v.normal), unpack_color(v.color), v.u, v.v, static_cast<float>(v.shade & 255U) / 255.0F}; };
                 const auto stone = [&](Corner c) { const float k = 0.72F + 0.5F * clouds3(c.p * 2.6F, salt_ + 97U); c.c = Float3{k, k, k} * 1.55F; return c; };
-                for (std::size_t i = 0; i < tri.size(); i += 3U) split_by(Three{corner(tri[i]), corner(tri[i + 1U]), corner(tri[i + 2U])}, [&](Float3 p) { return pocket_->hollow(p); }, fine, true, [&](const Three& t, bool in) {
+                const auto plain = [&](const Three& t) { if (!lode_) { rock.add(t, 1.0F); return; } split_by(t, [&](Float3 p) { return lode_->vein(p); }, std::min(fine, rubbly), true, [&](const Three& q, bool in) { if (in) raise(b, q, vein_part(), rubbly); else rock.add(q, 1.0F); }); };
+                for (std::size_t i = 0; i < tri.size(); i += 3U) if (!pocket_) plain(Three{corner(tri[i]), corner(tri[i + 1U]), corner(tri[i + 2U])}); else split_by(Three{corner(tri[i]), corner(tri[i + 1U]), corner(tri[i + 2U])}, [&](Float3 p) { return pocket_->hollow(p); }, fine, true, [&](const Three& t, bool in) {
                     if (!in) split_by(t, [&](Float3 p) { return pocket_->coarse(p); }, fine, true, [&](const Three& k, bool vein) {
                         if (vein) { coarse.add({stone(k[0]), stone(k[1]), stone(k[2])}, 1.0F); return; }
-                        split_by(k, [&](Float3 p) { return pocket_->pale(p); }, fine, true, [&](const Three& q, bool quartz) { if (quartz) thin.add({stone(q[0]), stone(q[1]), stone(q[2])}, 1.0F); else rock.add(q, 1.0F); });
+                        split_by(k, [&](Float3 p) { return pocket_->pale(p); }, fine, true, [&](const Three& q, bool quartz) { if (quartz) thin.add({stone(q[0]), stone(q[1]), stone(q[2])}, 1.0F); else plain(q); });
                     });
                 });
                 continue;
@@ -292,10 +329,10 @@ void Cliff::line(Builder& b, float step, int rays) const {
 
 void Cliff::build(Builder& b, int level) const {
     const auto l = static_cast<std::size_t>(level); const float step = film_ ? std::array<float, 4>{0.035F, 0.08F, 0.2F, 0.6F}[l] : std::array<float, 4>{0.095F, 0.22F, 0.6F, 2.0F}[l], scale = std::sqrt(std::max(d_.width * d_.height, 14.0F) / 28.0F), rough = level > 1 ? 0.3F * d_.rough : d_.rough;
-    const std::size_t kinds = pocket_ ? 6U : 3U; constexpr std::size_t kTeams = 6U; std::vector<Builder> teams(kTeams, Builder{kinds}); const auto work = [&](std::size_t team) {
+    const std::size_t kinds = lode_ ? vein_part() + 5U : pocket_ ? 6U : 3U; constexpr std::size_t kTeams = 6U; std::vector<Builder> teams(kTeams, Builder{kinds}); const auto work = [&](std::size_t team) {
         const std::size_t from = blocks_.size() * team / kTeams, to = blocks_.size() * (team + 1U) / kTeams;
         for (std::size_t i = from; i < to; ++i) { const Block& k = blocks_[i]; const bool thin = !d_.columns && beds_[static_cast<std::size_t>(k.cell.l)].soft; const float tone = d_.columns ? roll(k.cell, 61U) : beds_[static_cast<std::size_t>(k.cell.l)].tone; const auto code = static_cast<std::uint32_t>(roll(k.cell, 62U) * 4.0e9F);
-            mesh(teams[team], k.sides, k.middle, thin, step * scale * (thin ? 1.8F : 1.0F), rough, code, [&](Float3 q) { return place(q); }, [&](Float3 p, Float3 n, char kind, float rim) { return paint(p, n, k.cell, kind, thin, tone, rim); }, true, film_ ? 6 : level == 0 ? 4 : 3, Skin{-1, -1.0F, 1.0F, false, pocket_ != nullptr}); }
+            mesh(teams[team], k.sides, k.middle, thin, step * scale * (thin ? 1.8F : 1.0F), rough, code, [&](Float3 q) { return place(q); }, [&](Float3 p, Float3 n, char kind, float rim) { return paint(p, n, k.cell, kind, thin, tone, rim); }, true, film_ ? 6 : level == 0 ? 4 : 3, Skin{-1, -1.0F, 1.0F, false, pocket_ || lode_}); }
         for (std::size_t i = team; i < bits_.size(); i += kTeams) { const Bit& t = bits_[i]; if (t.size * 10.0F < step * scale) continue; Rolls r{t.code}; std::vector<Plane> sides; const Float3 half = t.soft ? Float3{1.0F, 0.22F, 0.75F} : Float3{r(0.7F, 1.0F), r(0.4F, 0.8F), r(0.5F, 0.9F)};
             for (const Float3 n : {Float3{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}}) { const Float3 m = unit3(n + Float3{r(-0.25F, 0.25F), r(-0.2F, 0.2F), r(-0.25F, 0.25F)}); sides.push_back({m, t.size * std::abs(n.x * half.x + n.y * half.y + n.z * half.z), n.y != 0.0F ? 'b' : 'j'}); } for (int k = 0; k < 3; ++k) { const Float3 m = unit3({r(-1, 1), r(-0.7F, 0.7F), r(-1, 1)}); sides.push_back({m, t.size * r(0.62F, 0.9F), 'j'}); }
             const Cell c{static_cast<int>(i), 77, 5}; const float tone = r(); mesh(teams[team], sides, {}, t.soft, std::max(step * scale * 0.7F, t.size * 0.5F), std::min(rough, 0.12F * t.size), t.code, [&](Float3 q) { return t.at + t.x * q.x + t.y * q.y + t.z * q.z; }, [&](Float3 p, Float3 n, char kind, float rim) { return paint(p, n, c, kind, t.soft, tone, rim); }, false, 1); }
@@ -312,6 +349,7 @@ void Cliff::build(Builder& b, int level) const {
     };
     { std::vector<std::jthread> workers; for (std::size_t i = 1; i < kTeams; ++i) workers.emplace_back(work, i); work(0U); }
     for (const Builder& t : teams) for (std::size_t p = 0; p < kinds; ++p) { auto& to = b.parts[p]; const auto first = static_cast<std::uint32_t>(to.vertices.size()); to.vertices.insert(to.vertices.end(), t.parts[p].vertices.begin(), t.parts[p].vertices.end()); for (const auto i : t.parts[p].indices) to.indices.push_back(first + i); }
+    if (lode_) lode_->pieces().add_crystals(b, level, vein_part());
     if (pocket_ && pocket_->open()) line(b, step * scale, film_ ? 6 : 4);
     // Behind the blocks: dark rock, over the top and down to the ground
     const int nx = std::max(6, static_cast<int>(d_.width / (0.25F * static_cast<float>(1 + level)))), ny = std::max(8, static_cast<int>(d_.height / (0.12F * static_cast<float>(1 + level)))); const float hill = 0.9F + 0.35F * d_.height;
@@ -349,6 +387,7 @@ std::vector<PlantMaterial> Cliff::materials(std::uint32_t size) const {
         m.leaf = false; m.wax = d.polished ? 0.35F : which == 1 ? 0.12F + 0.25F * d.tarnish : 0.0F; out.push_back(std::move(m));
     }
     if (pocket_) for (PlantMaterial& m : pocket_->materials(size)) out.push_back(std::move(m));
+    if (lode_) for (PlantMaterial& m : lode_->pieces().materials(size)) out.push_back(std::move(m));
     return out;
 }
 } // namespace dve::vegetation

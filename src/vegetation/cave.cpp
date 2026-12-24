@@ -1,0 +1,225 @@
+#include "cave.hpp"
+
+#include <algorithm>
+#include <memory>
+#include <string_view>
+
+#include "cutting.hpp"
+#include "pocket.hpp"
+
+namespace dve::vegetation {
+namespace {
+struct Style {
+    const char* name; char room; float width, tall, deep, hill; // r closed room, s roof only, f floor only, b both
+    float straws, icicles, stalactites, draperies, stalagmites, columns, flowstone, popcorn, shelves, blades;
+    float tiers, flutes, knobs, wet, stain, white, glow; std::uint32_t calcite, calcite2, rust, rock, rock2; const char* posts; // which posts stand there
+};
+constexpr Style K[] = {
+    {"stalactites", 's', 3.4F, 2.4F, 2.0F, 0, 70, 240, 34, 3, 0, 0, 0, 0, 0, 0, 1, 1, .35F, .60F, .40F, .35F, .6F, 0xD9BE94, 0xEBDDC2, 0xA8662C, 0xA08460, 0x6E5A48, "t"},
+    {"straws", 's', 3.4F, 2.2F, 2.2F, 0, 620, 60, 3, 0, 0, 0, 0, 500, 0, 0, 1, .5F, .3F, .50F, .55F, .60F, .8F, 0xE8DCC8, 0xF4EFE4, 0xB8703A, 0xB47E50, 0x8E4A30, "t"},
+    {"draperies", 's', 3.4F, 2.3F, 2.0F, 0, 30, 90, 8, 26, 0, 0, 0, 0, 0, 0, 1, 1, .2F, .65F, .55F, .25F, .9F, 0xDCC6A2, 0xEFE4CE, 0xA4602E, 0x9A8468, 0x6A5A4C, "t"},
+    {"stalagmites", 'f', 3.6F, 2.4F, 2.4F, .30F, 0, 0, 0, 0, 24, 0, 3, 0, 0, 0, 1, 1, .35F, .60F, .40F, .40F, .5F, 0xD4BC92, 0xE9DCC0, 0xA0602C, 0x8E6E48, 0x6A4E36, "tdtckd"},
+    {"column", 'b', 3.0F, 3.4F, 2.2F, .22F, 60, 120, 12, 3, 9, 2, 2, 0, 0, 0, 1, 1, .35F, .55F, .45F, .30F, .5F, 0xD2B68A, 0xE8D9BC, 0xA05E2A, 0x92745A, 0x6A5444, "ttdk"},
+    {"flowstone", 'f', 3.6F, 2.4F, 2.2F, .25F, 0, 0, 0, 0, 3, 0, 8, 0, 0, 0, .8F, 1.3F, .15F, .85F, .50F, .20F, .5F, 0xB88246, 0xD6B27C, 0x8E4818, 0x8A6E4E, 0x6A5442, "dt"},
+    {"shelfstone", 'b', 2.6F, 1.35F, 1.9F, .04F, 200, 60, 2, 0, 3, 0, 0, 260, 6, 0, 1, .7F, .5F, .75F, .45F, .50F, .7F, 0xE2B45C, 0xF2E6C8, 0xB8782C, 0x9A7A5A, 0x6E5A48, "kd"},
+    {"popcorn", 'f', 2.4F, 1.6F, 1.7F, .85F, 0, 0, 0, 0, 7, 0, 4, 15000, 0, 0, .7F, .5F, 1.1F, .20F, .40F, .45F, .4F, 0xDCC4A0, 0xEDE2CE, 0xA46A3A, 0x8A7258, 0x665444, "ck"},
+    {"salt", 'b', 3.0F, 2.4F, 2.0F, .35F, 60, 0, 60, 0, 34, 0, 0, 5200, 0, 0, .5F, .1F, 1.4F, .20F, .10F, .85F, .8F, 0xE6E4E0, 0xF6F6F4, 0xC49A74, 0x8E5636, 0x4E4844, "kc"},
+    {"gypsum", 's', 3.4F, 2.4F, 2.2F, 0, 20, 10, 12, 0, 0, 0, 0, 600, 0, 9, .5F, .4F, 1.1F, .20F, .10F, .80F, .8F, 0xE2DEDC, 0xF6F5F4, 0xB09070, 0x8C8078, 0x5E5450, "k"},
+    {"chamber", 'r', 9.5F, 4.2F, 9.0F, .55F, 700, 1000, 100, 30, 46, 4, 11, 1400, 0, 0, 1, 1, .35F, .60F, .45F, .35F, .6F, 0xD6BC92, 0xEADCC0, 0xA05E2A, 0x94785A, 0x64503E, "tdtckt"},
+};
+constexpr std::uint32_t kRock = 0U, kFlow = 1U, kSheet = 2U, kKnob = 3U, kCrystal = 4U; constexpr float kTile = 1.2F, kFlowTile = 0.5F;
+float hash(std::uint32_t a, int b) { return chance(mix_bits(a + static_cast<std::uint32_t>(b + 4096) * 2654435761U)); }
+} // namespace
+std::vector<std::string> cave_names() { std::vector<std::string> out; for (const Style& s : K) out.emplace_back(s.name); return out; }
+
+bool Cave::grow(const std::string& name, std::map<std::string, std::string>& settings, bool film, std::uint32_t seed, std::string* error) {
+    const auto it = std::find_if(std::begin(K), std::end(K), [&](const Style& s) { return name == s.name; });
+    if (it == std::end(K)) { std::string known; for (const Style& s : K) known += std::string(known.empty() ? "" : ", ") + s.name; set_error(error, "no cave formation is called '" + name + "'; there are " + known); return false; }
+    const Style& s = *it; Dials& d = d_; room_ = s.room; film_ = film; salt_ = (seed * 877U + 31U) & 0xFFFFFU; for (const char c : name) salt_ = (salt_ * 31U + static_cast<std::uint32_t>(c)) & 0xFFFFFU;
+    d.width = s.width; d.tall = s.tall; d.deep = s.deep; d.hill = s.hill; d.straws = s.straws; d.icicles = s.icicles; d.stalactites = s.stalactites; d.draperies = s.draperies; d.stalagmites = s.stalagmites; d.columns = s.columns; d.flowstone = s.flowstone; d.popcorn = s.popcorn; d.shelves = s.shelves; d.blades = s.blades;
+    d.tiers = s.tiers; d.flutes = s.flutes; d.knobs = s.knobs; d.wet = s.wet; d.stain = s.stain; d.white = s.white; d.glow = s.glow; d.calcite = hex(s.calcite); d.calcite2 = hex(s.calcite2); d.rust = hex(s.rust); d.rock = hex(s.rock); d.rock2 = hex(s.rock2);
+    if (!take_number(settings, "size", d.size, 0.05F, 10, error) || !take_number(settings, "width", d.width, 0.5F, 40, error) || !take_number(settings, "tall", d.tall, 0.3F, 20, error) || !take_number(settings, "deep", d.deep, 0.5F, 40, error) || !take_number(settings, "hill", d.hill, 0, 10, error) ||
+        !take_number(settings, "straws", d.straws, 0, 6000, error) || !take_number(settings, "icicles", d.icicles, 0, 4000, error) || !take_number(settings, "stalactites", d.stalactites, 0, 800, error) || !take_number(settings, "draperies", d.draperies, 0, 200, error) || !take_number(settings, "stalagmites", d.stalagmites, 0, 800, error) || !take_number(settings, "columns", d.columns, 0, 60, error) || !take_number(settings, "flowstone", d.flowstone, 0, 600, error) || !take_number(settings, "popcorn", d.popcorn, 0, 40000, error) || !take_number(settings, "shelves", d.shelves, 0, 60, error) || !take_number(settings, "blades", d.blades, 0, 80, error) ||
+        !take_number(settings, "wall", d.wall, 0, 1, error) || !take_number(settings, "stretch", d.length, 0.1F, 4, error) || !take_number(settings, "thick", d.thick, 0.2F, 4, error) || !take_number(settings, "tiers", d.tiers, 0, 2, error) || !take_number(settings, "flutes", d.flutes, 0, 2, error) || !take_number(settings, "knobs", d.knobs, 0, 2, error) || !take_number(settings, "rough", d.rough, 0, 2, error) || !take_number(settings, "wet", d.wet, 0, 1, error) || !take_number(settings, "stain", d.stain, 0, 1, error) || !take_number(settings, "white", d.white, 0, 1, error) || !take_number(settings, "glow", d.glow, 0, 1, error) ||
+        !take_color(settings, "calcite_color", d.calcite, error) || !take_color(settings, "calcite_color2", d.calcite2, error) || !take_color(settings, "rust_color", d.rust, error) || !take_color(settings, "rock_color", d.rock, error) || !take_color(settings, "rock_color2", d.rock2, error)) return false;
+
+    if (d.wall >= 0.5F) { room_ = 'r'; if (s.room != 'r') { d.width *= 1.35F; d.deep *= 1.6F; } }
+
+    // ---- What grows where ----
+    Rolls r{salt_ + 5U}; const float a = 0.5F * d.width, b = 0.5F * d.deep; const bool roof = room_ != 'f', floor = room_ != 's'; Crowd up, down;
+    const auto spot = [&](float inner, bool lines) { Float3 p; for (int i = 0; i < 40; ++i) { const float t = r() * kTurn, k = inner * std::sqrt(r()); p = {a * k * std::cos(t), 0, b * k * std::sin(t)}; if (room_ == 'r' && p.z > 0.45F * b) continue; if (!lines) break; // water comes along cracks in the roof
+            const float c = std::abs(clouds3(p * 1.3F, salt_ + 11U) - 0.5F); if (r() < 0.10F + soft(0.09F, 0.01F, c)) break; } return p; };
+    const auto code = [&] { return static_cast<std::uint32_t>(r() * 4.0e9F); };
+    const auto room = [&](Float3 p) { return floor && roof ? ceiling(p.x, p.z) - ground(p.x, p.z) : d.tall; };
+    const auto post = [&](Float3 p, char form, float h, float w) { Piece q; q.form = form; q.at = {p.x, ground(p.x, p.z) - 0.06F - 0.3F * w, p.z}; q.l = h + 0.06F + 0.3F * w; q.r = w; q.code = code(); q.turn = r() * kTurn; q.flutes = std::max(5, static_cast<int>(kTurn * w / (form == 'b' ? 0.085F + 0.04F * w : 0.030F + 0.07F * w) * r(0.8F, 1.2F))); // heights where the tiers begin, from the top
+        const float each = form == 'k' ? 1.1F : form == 'c' ? 1.0F : form == 'b' ? 0.42F : form == 'C' ? 0.85F : 0.85F; for (float y = q.l; y > 0.0F;) { q.steps.push_back(y); y -= w * each * r(0.45F, 1.5F); } q.steps.push_back(-1.0F); pieces_.push_back(std::move(q)); };
+    const auto hang = [&](Float3 p, char form, float l, float w) { Piece q; q.form = form; q.at = {p.x, ceiling(p.x, p.z) + 0.05F + (form == 's' ? 0.3F : 1.3F) * w, p.z}; q.l = l + q.at.y - ceiling(p.x, p.z); q.r = w; q.code = code(); q.turn = r() * kTurn; q.flutes = std::max(4, static_cast<int>(kTurn * w / (0.030F + 0.12F * w) * r(0.8F, 1.2F))); pieces_.push_back(std::move(q)); };
+    const float grand = std::clamp(d.tall / 2.4F, 0.3F, 2.2F);
+    if (roof && floor) for (int i = 0, tries = 0; i < static_cast<int>(d.columns) && tries < 400; ++tries) {
+        Float3 p = spot(0.72F, false); if (i == 0 && room_ == 'b') p = {-0.10F * a, 0, -0.05F * b}; const float h = room(p), w = d.thick * grand * (i == 0 ? 0.24F : r(0.09F, 0.20F)); if (h < 0.5F || !down.room(p, w, 1.1F)) continue; down.add(p, w); up.add(p, w); post(p, 'C', h + 0.12F + 1.1F * w, w); ++i;
+    }
+    if (floor) for (int i = 0, tries = 0; i < static_cast<int>(d.shelves) && tries < 400; ++tries) { const Float3 p = i == 0 ? Float3{0, 0, 0.1F * b} : spot(0.72F, false); const float w = d.thick * r(0.16F, 0.34F) * (i == 0 ? 1.3F : 1.0F); if (!down.room(p, w, 0.72F)) continue; down.add(p, w); post(p, 'p', 0.34F, w); pieces_.back().l = 0.40F - pieces_.back().at.y + 0.02F * r(-0.3F, 0.3F); pieces_.back().steps.clear(); ++i; } // all of them end at the old water line
+    std::vector<Float3> drips;
+    if (roof) {
+        for (int i = 0, tries = 0; i < static_cast<int>(d.stalactites) && tries < 8000; ++tries) { const Float3 p = spot(0.86F, true); const float k = std::pow(r(), 1.8F), w = d.thick * grand * std::lerp(0.026F, 0.115F, k), l = std::min(d.length * grand * std::lerp(0.30F, 1.30F, std::sqrt(k)) * r(0.6F, 1.15F), 0.78F * room(p)); if (!up.room(p, w, 0.75F)) continue; up.add(p, 0.7F * w); mounds_.push_back({p.x, p.z, 2.4F * w, 0.8F * w}); hang(p, 'h', l, w); if (k > 0.25F) drips.push_back(p); ++i;
+            for (int kids = k > 0.12F ? static_cast<int>(r(2.0F, 7.5F)) : 0; kids > 0; --kids) { const float t = r() * kTurn, far = w * r(0.7F, 1.9F), kw = w * r(0.28F, 0.62F); const Float3 at{p.x + far * std::cos(t), 0, p.z + far * std::sin(t)}; hang(at, 'h', l * r(0.25F, 0.80F), kw); up.add(at, 0.6F * kw); } }
+        for (int i = 0, tries = 0; i < static_cast<int>(d.icicles) && tries < 9000; ++tries) { const Float3 p = spot(0.92F, true); const float w = d.thick * (0.009F + 0.026F * std::pow(r(), 1.7F)); if (!up.room(p, w, 0.55F)) continue; up.add(p, w); hang(p, 'h', d.length * w * r(6.0F, 15.0F), w); ++i; }
+        for (int i = 0, tries = 0; i < static_cast<int>(d.straws) && tries < 20000; ++tries) { const Float3 p = spot(0.92F, true); const float w = d.thick * r(0.0030F, 0.0058F), l = d.length * grand * (0.05F + 0.75F * std::pow(r(), 2.6F)); if (!up.room(p, 3.0F * w, 0.7F)) continue; up.add(p, 3.0F * w); hang(p, 's', std::min(l, 0.8F * room(p)), w); ++i; }
+        for (std::size_t i = 0, all = pieces_.size(); i < all; ++i) if (pieces_[i].form == 'p') { const Piece q = pieces_[i]; for (int n = static_cast<int>(r(4.0F, 9.0F)); n > 0; --n) { const float t = r() * kTurn, k = 0.62F * q.r * std::sqrt(r()); const Float3 p{q.at.x + k * std::cos(t), 0, q.at.z + k * std::sin(t)}; const float w = d.thick * r(0.0055F, 0.0095F); hang(p, 's', 1.0F, w); Piece& s2 = pieces_.back(); s2.l = (s2.at.y - (q.at.y + q.l)) * (r() < 0.6F ? 1.0F : r(0.6F, 0.97F)); } }
+        for (int i = 0; i < static_cast<int>(d.draperies);) { // several side by side, each a little shorter than the one before
+            const Float3 p = spot(0.66F, false); const float turn = 0.9F + 3.6F * (clouds3(p * 0.6F, salt_ + 13U) - 0.5F) + r(-0.35F, 0.35F), wide = grand * r(0.35F, 0.80F), drop = std::min(d.length * grand * r(0.45F, 1.05F), 0.72F * room(p)); mounds_.push_back({p.x, p.z, 0.55F * wide, 0.16F * grand});
+            for (int n = static_cast<int>(r(2.0F, 6.5F)); n > 0 && i < static_cast<int>(d.draperies); --n, ++i) { Sheet q; const float off = static_cast<float>(n) * grand * r(0.07F, 0.13F); q.at = p + Float3{-std::sin(turn) * off + r(-0.12F, 0.12F), 0, std::cos(turn) * off}; q.turn = turn + r(-0.16F, 0.16F); q.wide = wide * r(0.65F, 1.15F); q.drop = drop * r(0.55F, 1.05F); q.code = code(); q.folds = q.wide / grand * r(4.5F, 9.0F); sheets_.push_back(q); }
+        }
+        for (int i = 0, tries = 0; i < static_cast<int>(d.blades) && tries < 400; ++tries) { // a white body that ends in a bush of flat crystals
+            const Float3 p = spot(0.72F, false); const float w = grand * r(0.07F, 0.13F), l = std::min(d.length * grand * r(0.35F, 0.95F), 0.7F * room(p)); if (!up.room(p, w, 1.6F)) continue; up.add(p, 1.6F * w); hang(p, 'g', l, w); ++i; const Float3 end{p.x, ceiling(p.x, p.z) - l, p.z};
+            for (int k = 0; k < 120; ++k) { const float t = r() * kTurn, out = std::sqrt(r()), y = std::pow(r(), 1.6F); const Float3 way = unit3({std::cos(t) * out * 1.1F, -0.35F - 0.9F * r(), std::sin(t) * out * 1.1F}); Blade c; c.at = end + Float3{std::cos(t) * w * 0.5F * out, y * 0.62F * l, std::sin(t) * w * 0.5F * out}; c.way = way; c.side = unit3(cross3(way, {r(-1, 1), r(-1, 1), r(-1, 1)})); c.l = l * r(0.12F, 0.42F) * (1.0F - 0.5F * y); c.w = c.l * r(0.10F, 0.17F); c.code = code(); blades_.push_back(c); }
+        }
+    }
+    if (floor) {
+        const std::string_view posts = s.posts; const auto stand = [&](Float3 p, float k) { const char form = posts[static_cast<std::size_t>(r() * static_cast<float>(posts.size())) % posts.size()]; const float w = d.thick * grand * std::lerp(0.045F, 0.17F, k) * (form == 'k' ? 0.42F : form == 'd' ? 0.85F : 1.0F), h = std::min(d.length * w * (form == 'k' ? r(6.0F, 13.0F) : form == 'd' ? r(2.0F, 4.2F) : r(3.2F, 6.8F)), 0.72F * room(p)); if (!down.room(p, w, 0.74F)) return false; down.add(p, w); post(p, form, h, w); return true; };
+        int made = 0; for (const Float3& p : drips) if (made < static_cast<int>(d.stalagmites) && stand(p, r(0.5F, 1.0F))) ++made; // under what drips
+        for (int tries = 0; made < static_cast<int>(d.stalagmites) && tries < 6000; ++tries) if (stand(spot(room_ == 'r' ? 0.84F : 0.80F, false), std::pow(r(), 1.5F))) ++made;
+        Crowd bells; for (int i = 0, tries = 0; i < static_cast<int>(d.flowstone) && tries < 4000; ++tries) { // broad bodies that run into each other, along the wall in a room
+            Float3 p = spot(0.97F, false); if (room_ == 'r') { const float t = kTurn * (0.5F + 0.5F * r()), k = r(0.80F, 0.97F); p = {a * k * std::cos(t), 0, b * k * std::sin(t)}; } const bool main = i == 0 && name == "flowstone"; if (main) p = {-0.05F * a, 0, -0.25F * b}; const float w = d.thick * grand * (main ? 0.85F : room_ == 'r' ? r(0.28F, 0.60F) : name == "flowstone" ? r(0.36F, 0.62F) : r(0.16F, 0.30F)); if (!bells.room(p, w, name == "flowstone" ? 0.27F : 0.45F)) continue; bells.add(p, w); post(p, 'b', std::min(main ? 0.92F * d.tall : w * r(1.0F, 2.6F), 0.9F * room(p)), w); ++i;
+        }
+    }
+    // Light, then popcorn on whatever faces the open
+    const float cell = std::max(0.022F, std::max(d.width, d.deep) / 190.0F); auto made = std::make_shared<OpenLight>(Float3{-a * 1.1F, -0.3F, -b * 1.1F}, Float3{a * 1.1F, d.tall + 0.9F, b * 1.1F}, cell); made->fill([&](Float3 p) { return rock(p); });
+    for (const Piece& p : pieces_) { const int n = std::max(1, static_cast<int>(p.l / (1.5F * cell))); for (int i = 0; i < n; ++i) { const float v = (static_cast<float>(i) + 0.5F) / static_cast<float>(n); const Float3 x = on(p, 0.0F, v), y = on(p, 0.5F, v); made->rod((x + y) * 0.5F, {0, 1, 0}, 0.0F, 0.40F * length3(x - y), 2U); } }
+    for (const Sheet& q : sheets_) for (int i = 0; i <= 24; ++i) for (int j = 0; j <= 16; ++j) made->rod(fold(q, static_cast<float>(i) / 24.0F, static_cast<float>(j) / 16.0F), {0, 1, 0}, 0.0F, 0.35F * cell, 1U);
+    light_ = std::move(made);
+    const float every = std::max(static_cast<float>(pieces_.size()), 1.0F); for (int i = 0, tries = 0; i < static_cast<int>(d.popcorn) && tries < static_cast<int>(d.popcorn) * 14; ++tries) {
+        Float3 p; const bool body = name == "salt" || name == "gypsum" ? r() < 0.62F : r() < 0.22F; if (body && !pieces_.empty()) { const Piece& q = pieces_[static_cast<std::size_t>(r() * every) % pieces_.size()]; if (q.form == 's') continue; p = on(q, r(), r(0.05F, 0.97F)); } else { p = spot(room_ == 'r' ? 0.99F : 0.96F, false); p.y = floor && (!roof || r() < 0.6F) ? ground(p.x, p.z) : ceiling(p.x, p.z); }
+        if (clouds3(p * 2.4F, salt_ + 15U) < 0.58F - 0.16F * std::min(d.knobs, 1.2F)) continue; Knob k; k.at = p; k.r = 0.007F + 0.021F * std::pow(r(), 1.8F); k.code = code(); knobs_.push_back(k); ++i; if (r() < 0.75F) { const int more = static_cast<int>(r(1, 5)); for (int m = 0; m < more && i < static_cast<int>(d.popcorn); ++m, ++i) { Knob c = k; c.at = k.at + unit3({r(-1, 1), r(-1, 1), r(-1, 1)}) * (1.1F * k.r); c.r = k.r * r(0.5F, 0.95F); c.code = code(); knobs_.push_back(c); } }
+    }
+    return true;
+}
+
+// ---- The rock ------------------------------------------------------------------------------------------------------
+float Cave::round(float x, float z) const noexcept { const float u = x / (0.5F * d_.width), w = z / (0.5F * d_.deep), a = std::atan2(w, u), edge = 1.0F + 0.16F * d_.rough * (noise3({std::cos(a) * 1.6F, std::sin(a) * 1.6F, 3.0F}, salt_ + 21U) - 0.5F); return std::sqrt(u * u + w * w) / edge; }
+float Cave::ceiling(float x, float z) const noexcept {
+    const float k = std::min(round(x, z), 1.0F), e = std::pow(1.0F - std::pow(k, 3.0F), 0.36F); const Float3 p{x, 7.0F, z}; const float bumps = d_.rough * (0.42F * (clouds3(p * 0.8F, salt_ + 23U) - 0.5F) + 0.18F * (clouds3(p * 2.6F, salt_ + 25U) - 0.5F) + 0.05F * (clouds3(p * 9.0F, salt_ + 27U) - 0.5F));
+    float low = 0.0F; for (const Mound& m : mounds_) { const float dx = x - m.x, dz = z - m.z, q = (dx * dx + dz * dz) / (m.r * m.r); if (q < 4.0F) { const float t = 1.0F - 0.25F * q; low += m.h * t * t * t; } } low = 0.6F * d_.tall * (1.0F - std::exp(-low / (0.6F * d_.tall)));
+    return (room_ == 'r' ? d_.tall * (0.34F + 0.66F * e) + 2.0F * e * bumps : d_.tall + 0.20F * (1.0F - e) + 0.8F * e * bumps) - e * low;
+}
+float Cave::ground(float x, float z) const noexcept {
+    const float k = std::min(round(x, z), 1.0F), e = std::pow(1.0F - std::pow(k, 3.0F), 0.36F); const Float3 p{x, 1.0F, z}; const float low = clouds3(p * 0.9F, salt_ + 31U), bumps = d_.rough * (0.13F * (clouds3(p * 2.4F, salt_ + 33U) - 0.5F) + 0.030F * (clouds3(p * 9.0F, salt_ + 35U) - 0.5F));
+    if (room_ == 'r') return d_.tall * 0.34F * (1.0F - e) + e * (0.10F + bumps + d_.hill * soft(0.35F, 0.70F, low)); const float dome = std::pow(std::max(0.0F, 1.0F - k * k), 0.75F); return -0.06F + dome * (0.10F + d_.hill * (d_.hill > 1.0F ? 1.0F : 1.6F * low)) + std::min(1.0F, 3.0F * dome) * bumps;
+}
+bool Cave::rock(Float3 p) const noexcept {
+    const float k = round(p.x, p.z); if (room_ == 'r') return p.y < ground(p.x, p.z) || (p.z < 0.62F * 0.5F * d_.deep && (k > 1.0F || p.y > ceiling(p.x, p.z))); if (k > 1.0F) return p.y < 0.0F; if (room_ != 's' && p.y < ground(p.x, p.z)) return true; return room_ != 'f' && p.y > ceiling(p.x, p.z) && p.y < d_.tall + 0.55F;
+}
+
+// ---- The pieces ----------------------------------------------------------------------------------------------------
+float Cave::reach(const Piece& p, float turn, float y) const noexcept {
+    const float L = p.l, s = std::clamp(y / L, 0.0F, 1.0F), a = turn + p.turn; const Float3 q{p.at.x + p.r * std::cos(turn), p.at.y + (p.form == 'h' || p.form == 's' || p.form == 'g' ? -y : y), p.at.z + p.r * std::sin(turn)};
+    if (p.form == 's') return p.r * (1.0F + 0.35F * (noise3({y * 26.0F, 1.0F, 2.0F}, p.code & 0xFFFFU) - 0.5F)) * (s > 0.995F ? 0.35F : 1.0F) + 0.5F * p.r * std::exp(-y / (4.0F * p.r + 0.03F));
+    const float lump = clouds3(q * (0.32F / (p.r + 0.02F) + 3.0F), salt_ + 41U) - 0.5F, fine = clouds3(q * 30.0F, salt_ + 43U) - 0.5F; const auto ribs = [&](float wander) { const float f = 0.5F * static_cast<float>(p.flutes) * (a + wander * (noise3({y * 1.8F, 5.0F, 1.0F}, p.code & 0xFFFFU) - 0.5F)); return std::pow(std::abs(std::sin(f)), 0.55F); };
+    const auto rib_of = [&](float shift) { return static_cast<int>(std::floor(0.5F * static_cast<float>(p.flutes) * (a + shift) / (0.5F * kTurn))); };
+    const auto hanging = [&](float w, float len, float yy) { // from the roof: a flare, ribs that run into each other, a long point
+        const float t = std::clamp(yy / len, 0.0F, 1.0F), body = std::pow(1.0F - t, std::lerp(0.42F, 0.95F, chance(p.code + 21U))) * (0.86F + 0.14F * std::sin(3.1F * t)) * (0.10F + 0.90F * soft(0.0F, 0.13F, 1.0F - t)), up = 0.05F + 1.3F * w - yy, flare = std::min(1.6F, 1.0F * std::exp(up / (0.40F * w + 0.007F))) + 0.40F * std::min(1.5F, std::exp(up / (1.3F * w + 0.01F))); float x = w * (body + flare); const float strong = d_.flutes * soft(0.018F, 0.06F, w) * (1.0F - 0.75F * t); x *= 1.0F + 0.22F * strong * (ribs(1.6F) - 0.75F) * (0.25F + 1.1F * soft(0.35F, 0.65F, clouds3(q * 2.2F, salt_ + 44U))); return x + w * std::pow(1.0F - t, 0.6F) * (0.62F + 1.1F * d_.knobs) * lump + 0.010F * d_.knobs * fine * std::min(1.0F, w / 0.03F);
+    };
+    if (p.form == 'h' || p.form == 'g') return std::max(hanging(p.r * (p.form == 'g' ? 1.0F + 0.5F * s : 1.0F), L, y), 0.0036F * (s > 0.997F ? 0.3F : 1.0F));
+    if (p.form == 'p') return p.r; // see on()
+    // Standing: each tier is a rounded cap with drips along its lip; under it the post falls back
+    const auto tiers = [&](float w, float top, float yy) {
+        const float h = std::max(top - yy, 0.0F), down = h / std::max(top, 0.01F); float base = p.form == 'd' ? 0.92F + 0.14F * down : p.form == 'k' ? 0.80F + 0.28F * down : p.form == 'b' ? 0.42F + 0.64F * std::pow(down, 0.65F) : p.form == 'C' ? 0.72F + 0.38F * down : 0.40F + 0.66F * std::pow(down, 0.8F);
+        const float close = p.form == 'c' || p.form == 't' ? 0.55F * w : p.form == 'b' ? 0.42F * w : 0.75F * w; const float crown = h < close ? std::sqrt(std::max(0.0F, 1.0F - (1.0F - h / close) * (1.0F - h / close))) : 1.0F; float out = 1.0F; const float amount = d_.tiers * (p.form == 'd' ? 0.12F : p.form == 'k' ? 0.75F : p.form == 'c' ? 0.50F : p.form == 'b' ? std::min(0.8F, 0.26F / w) : std::lerp(0.45F, 0.95F, chance(p.code + 23U)) * std::min(1.0F, 0.13F / w));
+        if (amount > 0.0F && p.steps.size() > 1U) {
+            const float turnway = p.form == 'b' ? 2.6F : 1.1F, ys = yy + (p.form == 'b' ? 0.55F : p.form == 'C' ? 0.75F : 1.0F) * w * (clouds3({turnway * std::cos(a), turnway * std::sin(a), yy / (5.0F * w)}, p.code & 0xFFFFU) - 0.5F) + 0.12F * w * (noise3({5.0F * std::cos(a), 5.0F * std::sin(a), yy / w}, (p.code & 0xFFFFU) + 3U) - 0.5F); std::size_t k = 0; while (k + 2U < p.steps.size() && ys < p.steps[k + 1U]) ++k; const float high = p.steps[k], each = std::max(high - std::max(p.steps[k + 1U], -0.2F * w), 0.05F * w), t = std::clamp((high - ys) / each, 0.0F, 1.0F);
+            const float lip = 0.34F + 0.14F * hash(p.code, static_cast<int>(k)), shift = 2.0F * hash(p.code, static_cast<int>(k) + 50), drop = lip + (1.0F - lip) * (0.58F + 0.42F * hash(p.code + 7U, static_cast<int>(k) * 97 + rib_of(shift))), f = 0.5F * static_cast<float>(p.flutes) * (a + shift), rib = std::lerp(0.75F, std::pow(std::abs(std::sin(f + 1.4F * (noise3({2.0F * a, yy / (0.8F * w), 3.0F}, p.code & 0xFFFFU) - 0.5F))), 0.5F), soft(0.05F * w, (p.form == 'b' ? 0.7F : 0.5F) * w, h));
+            if (t < lip) { const float x = 1.0F - t / lip; out = std::lerp(0.80F, 1.10F, std::sqrt(std::max(0.0F, 1.0F - x * x))) + 0.05F * (rib - 0.7F) * soft(0.3F, 1.0F, t / lip) * d_.flutes; }
+            else out = std::lerp(0.80F, 1.10F - 0.10F * (t - lip), soft(drop + 0.15F, drop - 0.08F, t) * std::lerp(1.0F, soft(0.15F, 0.85F, rib), d_.flutes * soft(0.0F, 0.18F, t - lip)));
+            out = std::lerp(1.0F, out, std::min(amount, 1.6F)); if (k == 0U) out = std::lerp(1.0F, out, soft(0.0F, 0.6F * w, h));
+        }
+        if (p.form == 'd') out *= 1.0F + 0.10F * d_.flutes * (ribs(0.4F) - 0.75F) * soft(0.25F, 0.7F, down);
+        return w * (base * crown * out + 0.60F * std::exp(-std::max(0.0F, yy - 0.06F - 0.2F * w) / (0.28F * w + 0.01F)) * (p.form == 'b' ? 0.0F : 1.0F) + (0.34F + 0.7F * d_.knobs) * lump * crown) + 0.010F * d_.knobs * fine * crown;
+    };
+    if (p.form == 'C') { const float waist = L * (0.52F + 0.22F * hash(p.code, 3)); const float upper = hanging(0.62F * p.r, 1.35F * L, L - y), lower = tiers(p.r, waist, y); return std::max({upper, lower, 0.30F * p.r}) + 0.08F * p.r * soft(0.35F * p.r, 0.0F, std::abs(upper - lower)); }
+    return std::max(tiers(p.r, L, y), 0.0F);
+}
+Float3 Cave::on(const Piece& p, float u, float v) const noexcept {
+    const bool falls = p.form == 'h' || p.form == 's' || p.form == 'g'; const float a = (falls ? 1.0F : -1.0F) * kTurn * u;
+    if (p.form == 'p') { // a lumpy stem that widens, then a thin plate with a ragged rim
+        const float plate = p.r * (1.0F + 0.22F * (noise3({2.0F * std::cos(a), 2.0F * std::sin(a), 1.0F}, p.code & 0xFFFFU) - 0.5F) + 0.10F * (noise3({9.0F * std::cos(a), 9.0F * std::sin(a), 2.0F}, p.code & 0xFFFFU) - 0.5F) + 0.05F * (noise3({26.0F * std::cos(a), 26.0F * std::sin(a), 3.0F}, p.code & 0xFFFFU) - 0.5F)), stem = 0.34F * p.r; float r, y;
+        if (v < 0.5F) { const float t = v / 0.5F; y = t * (p.l - 0.055F); r = stem * (0.85F + 0.55F * t * t) * (1.0F + 0.55F * (clouds3({3.0F * std::cos(a), 3.0F * std::sin(a), y * 16.0F}, salt_ + 45U) - 0.5F)); } else if (v < 0.72F) { const float t = (v - 0.5F) / 0.22F; r = std::lerp(stem * 1.4F, plate, t); y = p.l - 0.055F + 0.038F * std::sqrt(t); } else if (v < 0.80F) { const float t = (v - 0.72F) / 0.08F; r = plate * (1.0F + 0.02F * std::sin(3.14F * t)); y = p.l - 0.017F + 0.017F * t; } else { const float t = (v - 0.80F) / 0.20F; r = plate * (1.0F - t); y = p.l - 0.012F * soft(0.0F, 0.35F, t) + 0.006F * (clouds3({r * 9.0F * std::cos(a), r * 9.0F * std::sin(a), 4.0F}, salt_ + 47U) - 0.5F); }
+        return p.at + Float3{r * std::cos(a), y, r * std::sin(a)};
+    }
+    const float y = v * p.l, lean = falls ? 0.05F : 0.03F, w = p.form == 's' ? 0.8F * lean : lean; const Float3 way{(noise3({y * 1.1F, 1.0F, 1.0F}, p.code & 0xFFFFU) - 0.5F) * w * p.l, 0, (noise3({y * 1.1F, 1.0F, 9.0F}, p.code & 0xFFFFU) - 0.5F) * w * p.l}, start{(noise3({0, 1.0F, 1.0F}, p.code & 0xFFFFU) - 0.5F) * w * p.l, 0, (noise3({0, 1.0F, 9.0F}, p.code & 0xFFFFU) - 0.5F) * w * p.l};
+    const float r = v >= 1.0F ? 0.0F : reach(p, a, y); Float3 out = p.at + way - start + Float3{r * std::cos(a), falls ? -y : y, r * std::sin(a)};
+    if (p.form == 'h' || p.form == 'g') { const float bury = 0.05F + 1.3F * p.r, near = soft(bury + 1.4F * p.r + 0.01F, bury, y); if (near > 0.0F) out.y += near * std::clamp(ceiling(out.x, out.z) - (p.at.y - bury), -3.0F * p.r - 0.03F, 3.0F * p.r + 0.03F); } // the root follows the roof
+    return out;
+}
+Float3 Cave::fold(const Sheet& s, float u, float v) const noexcept {
+    const Float3 along{std::cos(s.turn), 0, std::sin(s.turn)}, side{-along.z, 0, along.x}; const auto wave = [&](float x, std::uint32_t k) { return noise3({x, 2.0F, 7.0F}, (s.code & 0xFFFFU) + k) - 0.5F; }; const float x = (u - 0.5F) * s.wide, root = 0.30F * s.wide * wave(u * 2.2F, 1U);
+    const Float3 top = s.at + along * x + side * root; const float w = chance(s.code + 1U) < 0.5F ? u : 1.0F - u, edge = std::pow(soft(0.0F, 1.15F, w) * 1.12F, 0.70F) * std::sqrt(soft(1.0F, 0.72F, w)), teeth = 0.84F + 0.16F * std::sqrt(std::abs(std::sin(0.5F * kTurn * s.folds * 0.6F * u + 1.0F + 3.0F * wave(u * 4.0F, 9U)))) + 0.10F * wave(u * 7.0F, 3U), drop = s.drop * std::max(0.02F, edge * teeth) * soft(0.99F, 0.86F, round(top.x, top.z));
+    const float swing = 0.036F * std::sqrt(s.wide) * (0.25F + 0.75F * std::pow(v, 0.7F)) * std::sin(kTurn * s.folds * u + 2.2F * wave(u * 3.0F, 5U) * 3.0F + 1.7F * v) + 0.010F * v * std::sin(kTurn * s.folds * 3.3F * u) + 0.16F * s.wide * v * (noise3({2.6F * u, 1.8F * v, 4.0F}, (s.code & 0xFFFFU) + 11U) - 0.5F); return {top.x + side.x * swing, ceiling(top.x, top.z) + 0.05F - v * (drop + 0.05F), top.z + side.z * swing};
+}
+
+// ---- Colour --------------------------------------------------------------------------------------------------------
+Float3 Cave::paint(Float3 p, float own, float fresh) const noexcept {
+    const float big = clouds3(p * 1.1F, salt_ + 51U), mid = clouds3(p * 4.5F, salt_ + 53U), run = noise3({p.x * 15.0F, p.y * 0.9F, p.z * 15.0F}, salt_ + 55U), thin = noise3({p.x * 42.0F, p.y * 1.6F, p.z * 42.0F}, salt_ + 57U);
+    Float3 c = mix(d_.calcite, d_.calcite2, std::clamp(0.5F + 1.5F * (mid - 0.5F) + 0.9F * (own - 0.5F), 0.0F, 1.0F)); c = mix(c, d_.rust, std::min(0.85F, d_.stain * 1.7F * soft(0.44F, 0.72F, 0.55F * big + 0.45F * run + 0.30F * (own - 0.5F)))); c = c * (0.80F + 0.24F * run + 0.16F * thin);
+    return mix(c, Float3{0.86F, 0.84F, 0.79F}, std::min(0.92F, d_.white * (1.5F * soft(0.60F, 0.78F, 0.6F * run + 0.4F * clouds3(p * 1.7F, salt_ + 59U)) + 0.9F * fresh)));
+}
+Float3 Cave::bare(Float3 p) const noexcept { const float n = clouds3(p * 1.6F, salt_ + 61U), f = clouds3(p * 7.0F, salt_ + 67U); Float3 c = mix(d_.rock, d_.rock2, soft(0.35F, 0.65F, n + 0.4F * (f - 0.5F))) * (0.70F + 0.6F * f); c = mix(c, d_.rust, 0.75F * d_.stain * soft(0.50F, 0.68F, clouds3(p * 1.2F, salt_ + 69U))); const float skin = soft(0.42F, 0.62F, clouds3(p * 1.4F, salt_ + 71U) + 0.10F); return mix(c, paint(p, 0.4F, 0.0F), 0.85F * skin); }
+bool Cave::grown(Float3 p) const noexcept {
+    for (const Piece& q : pieces_) { const float dx = p.x - q.at.x, dz = p.z - q.at.z, y = q.form == 'h' || q.form == 's' || q.form == 'g' ? q.at.y - p.y : p.y - q.at.y, far = dx * dx + dz * dz; if (y < 0.0F || y > q.l || far > 6.0F * q.r * q.r + 0.0004F) continue; const float turn = std::atan2(dz, dx), r = q.form == 'p' ? 0.5F * q.r : reach(q, turn, y); if (far < r * r) return true; }
+    return false;
+}
+PlantInside Cave::inside(Float3 p) const { p = p * (1.0F / d_.size); if (rock(p)) return {mix(d_.rock, d_.rock2, clouds3(p * 3.0F, salt_ + 61U)) * (0.7F + 0.5F * noise3(p * 30.0F, salt_ + 63U)), true}; if (room_ == 'r' && !grown(p)) return {{}, true, false, true}; const float ring = noise3(Float3{p.x, 0.06F * p.y, p.z} * 90.0F, salt_ + 65U); return {mix(d_.calcite, d_.calcite2, ring) * (0.75F + 0.3F * ring), true}; }
+
+// ---- Geometry ------------------------------------------------------------------------------------------------------
+void Cave::build(Builder& b, int level) const {
+    const float step = (film_ ? 0.008F : 0.018F) * std::array<float, 4>{1, 2.0F, 5.0F, 13.0F}[static_cast<std::size_t>(level)] * (room_ == 'r' ? 1.35F : 1.0F); const std::array<float, 4> shares{1, 0.75F, 0.30F, 0.08F}; const float share = shares[static_cast<std::size_t>(level)]; const OpenLight& light = *light_;
+    const auto shade = [&](Builder& to, std::uint32_t part, std::size_t from, float lift) { auto& all = to.parts[part].vertices; for (std::size_t i = from; i < all.size(); ++i) { PlantVertex& v = all[i]; const float open = light.at({v.x, v.y, v.z}, unpack_normal(v.normal), lift); v.shade = (v.shade & 0xFFFFFF00U) | static_cast<std::uint32_t>(byte_of(std::clamp(open, 0.0F, 1.0F))); } };
+    // Rock: floor and roof, joined where they meet in a room
+    const float a = 0.5F * d_.width, w = 0.5F * d_.deep, cell = 1.6F * step; const auto host = [&](char which, bool top_) {
+        const int nu = std::clamp(static_cast<int>(3.2F * (a + w) / cell), 16, 900), nv = std::clamp(static_cast<int>((which == 'r' ? 0.9F : 0.8F) * std::max(a, w) / cell) * (which == 's' ? 2 : 1), 8, 700); const std::size_t from = b.parts[kRock].vertices.size(), first = b.parts[kRock].indices.size();
+        std::array<float, 65> way{}; { float r0 = 0.0F, y0 = 0.0F; for (int i = 0; i <= 64; ++i) { const float t = static_cast<float>(i) / 64.0F, k = which == 'r' ? std::pow(std::sin(0.25F * kTurn * t), 0.55F) : t, e = std::pow(1.0F - std::pow(std::min(k, 1.0F), 3.0F), 0.36F), y1 = which == 'r' ? d_.tall * (top_ ? 0.66F : 0.34F) * (1.0F - e) : which == 'f' ? (d_.hill > 1.0F ? d_.hill : 0.8F * d_.hill) * (1.0F - std::pow(std::max(0.0F, 1.0F - k * k), 0.75F)) : 0.0F; if (i > 0) way[static_cast<std::size_t>(i)] = way[static_cast<std::size_t>(i - 1)] + std::sqrt((k * a - r0) * (k * a - r0) + (y1 - y0) * (y1 - y0)); r0 = k * a; y0 = y1; } }
+        const auto at = [&](float u, float v) { const float t = kTurn * (which != 'r' ? -u : u); float k, y; bool high; if (which == 'r') { high = top_; const float s = high ? 1.0F - v : v; k = std::pow(std::sin(0.25F * kTurn * s), 0.55F); } else if (which == 's') { high = v < 0.5F; const float s = high ? 2.0F * v : 2.0F * (1.0F - v); k = std::sin(0.25F * kTurn * s); } else { high = false; k = 1.0F - v; }
+            const float edge = 1.0F + 0.16F * d_.rough * (noise3({std::cos(t) * 1.6F, std::sin(t) * 1.6F, 3.0F}, salt_ + 21U) - 0.5F); Float3 p{a * k * edge * std::cos(t), 0, w * k * edge * std::sin(t)}; if (which == 'r') y = (top_ ? v <= 0.0F : v >= 1.0F) ? 0.34F * d_.tall : high ? ceiling(p.x, p.z) : ground(p.x, p.z); else if (which == 's') { y = ceiling(p.x, p.z); if (!high) y = std::max(y, d_.tall + 0.20F + 0.35F * std::sqrt(std::max(0.0F, 1.0F - k * k)) + 0.10F * d_.rough * (clouds3(p * 2.0F, salt_ + 29U) - 0.5F) * (1.0F - k)); } else y = ground(p.x, p.z);
+            p.y = y; if (which == 'r') { const float side = soft(0.80F, 1.0F, k), push = side * d_.rough * (0.55F * (clouds3(p * 0.9F, salt_ + 37U) - 0.5F) + 0.20F * (clouds3(p * 2.7F, salt_ + 39U) - 0.5F)); p.x += push * std::cos(t); p.z += push * std::sin(t); } return p; };
+        const auto color = [&](float u, float v) { return pack_color(bare(at(u, v)) * 2.0F, 0.0F); };
+        b.sheet(kRock, nu, nv, 0U, at, color, [&](float u, float v) { const float s = which == 'r' ? (top_ ? 1.0F - v : v) : which == 's' ? 1.0F - std::abs(1.0F - 2.0F * v) : 1.0F - v, x = std::clamp(s, 0.0F, 1.0F) * 63.999F; const auto i = static_cast<std::size_t>(x); const float far = std::lerp(way[i], way[i + 1U], x - static_cast<float>(i)) / kTile, t = kTurn * (which != 'r' ? -u : u); return std::array<float, 2>{far * std::cos(t), far * std::sin(t) * w / a}; }); shade(b, kRock, from, 1.6F);
+        if (which == 'r') { auto& part = b.parts[kRock]; std::vector<std::uint32_t> kept(part.indices.begin(), part.indices.begin() + static_cast<std::ptrdiff_t>(first)); for (std::size_t i = first; i < part.indices.size(); i += 3U) { float z = -99.0F, top = -99.0F; for (std::size_t j = 0; j < 3U; ++j) { const PlantVertex& q = part.vertices[part.indices[i + j]]; z = std::max(z, q.z); top = std::max(top, q.y); } if (z < 0.62F * w || top < 0.55F * d_.tall * 0.62F) kept.insert(kept.end(), part.indices.begin() + static_cast<std::ptrdiff_t>(i), part.indices.begin() + static_cast<std::ptrdiff_t>(i + 3U)); } part.indices = std::move(kept); } // open towards the viewer
+    };
+    if (room_ == 'r') { host('r', false); host('r', true); } else { if (room_ != 'f') host('s', true); if (room_ != 's') host('f', false); }
+    const auto many = [&](std::size_t count, const auto& give) { std::vector<Builder> made; for (std::size_t i = 0; i < count; ++i) made.emplace_back(b.parts.size()); geo::build_detail::for_slices(static_cast<int>(count), 6U, [&](int i) { give(made[static_cast<std::size_t>(i)], static_cast<std::size_t>(i)); });
+        for (const Builder& m : made) for (std::size_t p = 0; p < b.parts.size(); ++p) { auto& to = b.parts[p]; const auto first = static_cast<std::uint32_t>(to.vertices.size()); to.vertices.insert(to.vertices.end(), m.parts[p].vertices.begin(), m.parts[p].vertices.end()); for (const std::uint32_t i : m.parts[p].indices) to.indices.push_back(first + i); } };
+    many(pieces_.size(), [&](Builder& to, std::size_t i) {
+        const Piece& p = pieces_[i]; const bool small = p.r < 0.03F; if (small && chance(p.code + 3U) > share) return; const float own = chance(p.code + 5U), fine = std::min(step, std::max(0.35F * p.r, 0.0025F * step / 0.018F)) * (p.form == 's' ? 2.0F : 1.0F); const int nu = std::clamp(static_cast<int>(kTurn * p.r * 1.15F / fine), level > 1 ? 4 : 6, p.form == 'b' ? 900 : 420), nv = std::clamp(static_cast<int>(p.l / (p.form == 's' ? 0.05F * step / 0.018F : small ? 1.0F * step : fine)), 4, 900); const float round_ = std::max(1.0F, std::round(kTurn * p.r / kFlowTile)), shift = chance(p.code + 9U);
+        to.sheet(kFlow, nu, nv, 0U, [&](float u, float v) { return on(p, u, v); }, [&](float u, float v) { const Float3 q = on(p, u, v); const bool falls = p.form == 'h' || p.form == 's'; float fresh = p.form == 's' ? 0.7F + 0.3F * v : falls ? soft(0.80F, 1.0F, v) : p.form == 'g' ? 1.0F : soft(0.86F, 1.0F, v) * 0.6F; Float3 c = paint(q, own, fresh); if (falls) { const float root = 0.05F + 1.3F * p.r; c = mix(c, bare(q), soft(root + 2.6F * p.r + 0.01F, root, v * p.l)); } if (p.form == 'p') { const float k = length3(Float3{q.x - p.at.x, 0, q.z - p.at.z}) / p.r; c = mix(mix(d_.rust, d_.calcite, 0.55F), d_.calcite2, soft(0.45F, 0.86F, k + 0.25F * (clouds3(q * 14.0F, salt_ + 73U) - 0.5F))) * (v < 0.7F ? 0.75F : 1.0F); } return pack_color(c * 2.0F, 0.0F); }, [&](float u, float v) { if (p.form == 'p' && v > 0.74F) { const Float3 q = on(p, u, v); return std::array<float, 2>{q.x / kFlowTile, q.z / kFlowTile}; } return std::array<float, 2>{u * round_ + shift, v * p.l / kFlowTile + shift}; }, false, std::max(0.0012F, 0.35F / static_cast<float>(std::max(nu, nv)))); shade(to, kFlow, 0U, 1.4F);
+    });
+    many(sheets_.size(), [&](Builder& to, std::size_t i) {
+        const Sheet& s = sheets_[i]; const int nu = std::clamp(static_cast<int>(1.5F * s.wide / step), 10, 400), nv = std::clamp(static_cast<int>(s.drop / step), 6, 300);
+        to.sheet(kSheet, nu, nv, 0U, [&](float u, float v) { return fold(s, u, v); }, [&](float u, float v) { const Float3 q = fold(s, u, v), end = fold(s, u, 1.0F); const float far = q.y - end.y, band = noise3({far * 42.0F, 1.0F, 3.0F}, s.code & 0xFFFFU) * 0.6F + 0.4F * noise3({far * 130.0F, 1.0F, 5.0F}, s.code & 0xFFFFU); Float3 c = mix(paint(q, chance(s.code), 0.0F), mix(d_.rust, d_.calcite, 0.25F), 0.85F * d_.stain * 1.5F * soft(0.50F, 0.66F, band)); c = mix(c, d_.calcite2, soft(0.02F, 0.0F, far)); return pack_color(c * 1.6F, 0.85F * d_.glow * (0.55F + 0.45F * v)); }, [&](float u, float v) { return std::array<float, 2>{u * s.wide / kFlowTile, v * s.drop / kFlowTile}; }); shade(to, kSheet, 0U, 1.8F);
+    });
+    in_blocks(b, knobs_.size(), [&](Builder& to, std::size_t i) {
+        const Knob& k = knobs_[i]; if (chance(k.code) > share) return; const float grown = level > 1 ? 1.5F : 1.0F; const std::size_t from = to.parts[kKnob].vertices.size(); const Float3 c = paint(k.at, chance(k.code + 1U), 0.35F) * 2.0F; const int nu = film_ ? 12 : 7, nv = film_ ? 7 : 4;
+        to.sheet(kKnob, nu, nv, 0U, [&](float u, float v) { const float t = kTurn * u, y = 0.5F * kTurn * v; const Float3 m{std::sin(y) * std::cos(t), std::cos(y), std::sin(y) * std::sin(t)}; return k.at + m * (grown * k.r * (0.85F + 0.4F * noise3(m * 1.7F, k.code & 0xFFFFU))); }, [&](float, float) { return pack_color(c, 0.0F); }, [&](float u, float v) { return std::array<float, 2>{u * 0.15F + chance(k.code), v * 0.1F}; }, false, 0.02F); shade(to, kKnob, from, 1.6F);
+    });
+    in_blocks(b, blades_.size(), [&](Builder& to, std::size_t i) {
+        const Blade& k = blades_[i]; if (chance(k.code) > share) return; const Float3 z = cross3(k.way, k.side); std::vector<std::array<float, 4>> planes; const auto side = [&](float x, float y, float zz, float d) { const float l = std::sqrt(x * x + y * y + zz * zz); planes.push_back({x / l, y / l, zz / l, d / l}); }; const float t = 0.30F * k.w; side(0, 0, 1, t); side(0, 0, -1, t); side(1, -0.03F, 0, k.w * 0.62F); side(-1, -0.03F, 0, k.w * 0.62F); side(1, 0.62F, 0, 0.62F * k.l); side(-1, 0.55F, 0, 0.55F * k.l); side(0, -1, 0, 0.0F); side(0.8F, 0, 1, 1.35F * t); side(-0.8F, 0, 1, 1.35F * t); side(0.8F, 0, -1, 1.35F * t); side(-0.8F, 0, -1, 1.35F * t);
+        for (const Face& f : faces_of(planes, 3.0F * k.l)) { const auto turn = [&](Float3 q) { return k.side * q.x + k.way * q.y + z * q.z; }; const Float3 n = turn(f.n); auto& part = to.parts[kCrystal]; const auto first = static_cast<std::uint32_t>(part.vertices.size()); Float3 mid{}; for (const Float3& q : f.ring) mid = mid + q; mid = k.at + turn(mid * (1.0F / static_cast<float>(f.ring.size()))); const float open = light.at(mid, n, 1.5F); const Float3 c = mix(d_.calcite2, Float3{0.90F, 0.91F, 0.93F}, 0.6F) * (1.7F + 0.3F * chance(k.code + 5U));
+            for (const Float3& q : f.ring) { const Float3 p = k.at + turn(q); part.vertices.push_back({p.x, p.y, p.z, pack_normal(n), q.x / kFlowTile + chance(k.code), q.y / kFlowTile, pack_color(c, 0.0F), static_cast<std::uint32_t>(byte_of(std::clamp(open, 0.0F, 1.0F)))}); } for (std::uint32_t j = 2; j < f.ring.size(); ++j) { const Float3 x = cross3(f.ring[j - 1U] - f.ring[0], f.ring[j] - f.ring[0]); if (dot3(x, f.n) > 0.0F) part.indices.insert(part.indices.end(), {first, first + j - 1U, first + j}); else part.indices.insert(part.indices.end(), {first, first + j, first + j - 1U}); } }
+    });
+    if (d_.size != 1.0F) for (auto& part : b.parts) for (PlantVertex& v : part.vertices) { v.x *= d_.size; v.y *= d_.size; v.z *= d_.size; }
+}
+
+std::vector<PlantMaterial> Cave::materials(std::uint32_t size) const { // half as bright as they should look; the points double them
+    std::vector<PlantMaterial> out; const std::uint32_t s = salt_ + 301U; const float wet = d_.wet; const auto finish = [&](PlantMaterial m, float wax, float soak) { m.leaf = false; m.wax = wax; m.soak = soak; m.ages = false; out.push_back(std::move(m)); };
+    finish(paint_material(size, 0.008F, [&](float u, float v) { // rock that water has eaten: scallops, pits, mud
+        SurfaceTexel t; const float a = tile_clouds(u, v, 4, 4, s), b_ = tile_clouds(u, v, 14, 14, s + 3U), c = tile_clouds(u, v, 60, 60, s + 6U), dot = tile_noise(u * 300.0F, v * 300.0F, 300, 300, s + 9U); const Cells k = tile_cells(u * 9.0F + 0.8F * (b_ - 0.5F), v * 9.0F + 0.8F * (a - 0.5F), 9, 9, s + 11U, 0.95F), g = tile_cells(u * 46.0F, v * 46.0F, 46, 46, s + 13U, 0.95F); const float bowl = std::min(k.first, 1.0F), pit = g.code < 0.18F ? soft(0.4F, 0.1F, g.first) : 0.0F;
+        const float bright = 0.5F * (0.82F + 0.35F * (a - 0.5F) + 0.4F * (b_ - 0.5F) + 0.35F * (c - 0.5F) + 0.12F * (dot - 0.5F)) * (1.0F - 0.4F * pit); t.color = {bright, bright, bright}; t.height = 0.020F * bowl * bowl + 0.014F * b_ + 0.006F * c + 0.0006F * dot - 0.004F * pit; t.roughness = 0.82F - 0.40F * wet * soft(0.45F, 0.70F, a + 0.3F * (b_ - 0.5F)); return t;
+    }, kTile, kTile), 0.1F, 0.10F);
+    const auto flow = [&](bool lumps, float rims = 1.0F) { return [&, lumps, rims](float u, float v) { // rims a few millimetres apart, where the film of water broke
+        SurfaceTexel t; const std::uint32_t q = s + (lumps ? 60U : 30U); const float a = tile_clouds(u, v, 5, 5, q), b_ = tile_clouds(u, v, 22, 22, q + 3U), c = tile_clouds(u, v, 90, 90, q + 6U); const float y = v * 62.0F + 5.0F * (a - 0.5F) + 3.4F * (b_ - 0.5F), saw = y - std::floor(y), rim = std::pow(1.0F - std::abs(2.0F * saw - 1.0F), 1.6F); const Cells g = tile_cells(u * 34.0F + (b_ - 0.5F), v * 34.0F, 34, 34, q + 9U, 0.95F); const float bead = soft(0.62F, 0.0F, g.first), strong = soft(0.30F, 0.65F, b_ + 0.3F * (a - 0.5F));
+        const float bright = 0.5F * (0.90F + 0.20F * (b_ - 0.5F) + 0.16F * (c - 0.5F) + 0.10F * rim * strong); t.color = {bright, bright * 0.99F, bright * 0.97F}; t.height = (lumps ? 0.004F : 0.0022F) * bead * (0.3F + a) + 0.0026F * rims * rim * strong * (lumps ? 0.2F : 1.0F) + 0.005F * b_ + 0.0008F * c; t.roughness = std::clamp(0.66F - 0.44F * wet * soft(0.30F, 0.62F, a + 0.4F * (b_ - 0.5F)) + 0.12F * (c - 0.5F), 0.10F, 0.9F); return t; }; };
+    finish(paint_material(size, 0.004F, flow(false), kFlowTile, kFlowTile), 0.45F, 0.85F * d_.glow);
+    { PlantMaterial m = paint_material(size, 0.003F, flow(false, 0.15F), kFlowTile, kFlowTile); m.leaf = true; m.wax = 0.45F * wet; m.translucence = 1.0F; m.ages = false; out.push_back(std::move(m)); }
+    finish(paint_material(std::min(size, 1024U), 0.004F, flow(true), kFlowTile, kFlowTile), 0.2F, 0.7F * d_.glow);
+    finish(paint_material(std::min(size, 1024U), 0.002F, [&](float u, float v) { SurfaceTexel t; const float a = tile_clouds(u, v, 9, 9, s + 91U), line = tile_noise(u * 120.0F, v * 5.0F, 120, 5, s + 93U), bright = 0.5F * (0.90F + 0.14F * (a - 0.5F) + 0.10F * (line - 0.5F)); t.color = {bright, bright, bright}; t.height = 0.0014F * line + 0.002F * a; t.roughness = 0.16F + 0.30F * a; return t; }, kFlowTile, kFlowTile), 0.6F, d_.glow);
+    return out;
+}
+} // namespace dve::vegetation

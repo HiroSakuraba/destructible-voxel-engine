@@ -1,0 +1,9 @@
+DVE_VEGETATION 1
+# A cave with what dripping water leaves behind
+field size=24 spacing=0.5 seed=1 quality=game
+wind speed=0
+light sky=cave azimuth=205 height=20 exposure=0.62
+ground soil=gravel hills=0 bumps=0.05 tile=3 shade=0.3
+place cave:chamber x=0 z=0
+view v x=1 z=4.2 eye=1.5 to_x=0 to_z=0 to_eye=2 fov=66
+view roof x=-1 z=2.6 eye=1.4 to_x=0.4 to_z=-1 to_eye=2.9 fov=60

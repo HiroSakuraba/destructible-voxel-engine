@@ -115,6 +115,14 @@ void Pocket::fill(const Solid& solid) {
     for (int i = 0; i < n(7.0F, d_.crystals); ++i) { Prism p; p.w = s * r(0.010F, 0.026F); p.l = p.w * r(1.1F, 2.2F); p.axis = unit3({r(-1, 1), r(-0.1F, 0.25F), r(-1, 1)}); p.at = ground(1.0F); p.at.y = 0.8F * p.w + 0.01F; p.kind = kind; p.code = static_cast<std::uint32_t>(r() * 4.0e9F); prisms_.push_back(p); }
 }
 
+PlantMaterial quartz_vein_material(std::uint32_t size, std::uint32_t salt) {
+    const Float3 rust = hex(0xA8622E); const auto n_of = [](float tile, float metres) { return std::max(2, static_cast<int>(std::lround(tile / metres))); };
+    const float T = Pocket::kVeinTile; const int hand = n_of(T, 0.12F), thumb = n_of(T, 0.025F), crumb = n_of(T, 0.006F), net = n_of(T, 0.035F);
+    PlantMaterial m = paint_material(size, 0.005F, [&](float u, float v) {
+        SurfaceTexel t; const std::uint32_t s = salt + 161U; const float h = tile_clouds(u, v, hand, hand, s), f = tile_clouds(u, v, thumb, thumb, s + 3U), c = tile_clouds(u, v, crumb, crumb, s + 6U); const Cells k = tile_cells(u * static_cast<float>(net) + 0.5F * (f - 0.5F), v * static_cast<float>(net) + 0.5F * (h - 0.5F), net, net, s + 9U, 0.95F); const float crack = soft(0.05F, 0.0F, k.second - k.first);
+        t.color = mix(hex(0xC4C0BA), hex(0xEFECE6), std::clamp(0.5F + 1.6F * (f - 0.5F) + 0.4F * (k.code - 0.5F), 0.0F, 1.0F)) * (0.88F + 0.2F * c); t.color = mix(t.color, rust, crack * 0.6F * soft(0.45F, 0.65F, h)); t.color = t.color * (1.0F - 0.25F * crack); t.roughness = 0.32F + 0.35F * c; t.height = 0.006F * k.code + 0.004F * f + 0.001F * c - 0.003F * crack; t.color = t.color * 0.5F; return t;
+    }, T, T); m.leaf = false; m.wax = 0.25F; return m;
+}
 // ---- Maps in their own colours -------------------------------------------------------------------------------------
 std::vector<PlantMaterial> Pocket::materials(std::uint32_t size) const {
     std::vector<PlantMaterial> out; const Float3 cream = d_.feldspar, pink = mix(d_.feldspar, hex(0xD8A58C), 0.55F), glass = hex(0x8B8782), rust = hex(0xA8622E);
@@ -138,13 +146,7 @@ std::vector<PlantMaterial> Pocket::materials(std::uint32_t size) const {
             t.color = t.color * 0.5F; return t; // the points double it
         }, T, T); m.leaf = false; m.wax = 0.10F; out.push_back(std::move(m));
     }
-    { // Quartz vein: milky, broken into glassy steps, rust in the cracks
-        const float T = kVeinTile; const int hand = n_of(T, 0.12F), thumb = n_of(T, 0.025F), crumb = n_of(T, 0.006F), net = n_of(T, 0.035F);
-        PlantMaterial m = paint_material(size, 0.005F, [&](float u, float v) {
-            SurfaceTexel t; const std::uint32_t s = salt_ + 161U; const float h = tile_clouds(u, v, hand, hand, s), f = tile_clouds(u, v, thumb, thumb, s + 3U), c = tile_clouds(u, v, crumb, crumb, s + 6U); const Cells k = tile_cells(u * static_cast<float>(net) + 0.5F * (f - 0.5F), v * static_cast<float>(net) + 0.5F * (h - 0.5F), net, net, s + 9U, 0.95F); const float crack = soft(0.05F, 0.0F, k.second - k.first);
-            t.color = mix(hex(0xC4C0BA), hex(0xEFECE6), std::clamp(0.5F + 1.6F * (f - 0.5F) + 0.4F * (k.code - 0.5F), 0.0F, 1.0F)) * (0.88F + 0.2F * c); t.color = mix(t.color, rust, crack * 0.6F * soft(0.45F, 0.65F, h)); t.color = t.color * (1.0F - 0.25F * crack); t.roughness = 0.32F + 0.35F * c; t.height = 0.006F * k.code + 0.004F * f + 0.001F * c - 0.003F * crack; t.color = t.color * 0.5F; return t;
-        }, T, T); m.leaf = false; m.wax = 0.25F; out.push_back(std::move(m));
-    }
+    out.push_back(quartz_vein_material(size, salt_));
     { // Skin of feldspar: fine wavy streaks along the crystal, pits, a little rust in them
         const float T = kSkinTile; const int lines = n_of(T, 0.0022F), hand = n_of(T, 0.05F), thumb = n_of(T, 0.012F), pit = n_of(T, 0.0045F), wide = n_of(T, 0.02F);
         PlantMaterial m = paint_material(size, 0.003F, [&](float u, float v) {

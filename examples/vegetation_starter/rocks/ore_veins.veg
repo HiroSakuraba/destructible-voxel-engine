@@ -1,0 +1,10 @@
+DVE_VEGETATION 1
+# Ore veins in rock faces
+field size=24 spacing=0.5 seed=1 quality=game
+wind speed=0
+light sky=physical azimuth=205 height=46 exposure=0.5
+ground soil=gravel hills=0 bumps=0.05 tile=3 shade=0.7
+place cliff:schist x=-5.2 z=0 turn=16 width=5 tall=3.6 ore=gold_in_quartz ore_dip=20
+place cliff:columns x=0 z=-0.6 width=5 tall=4 ore=copper_in_basalt ore_dip=35 ore_width=0.3
+place cliff:granite x=5.2 z=0 turn=-16 width=5 tall=3.6 ore=molybdenite ore_dip=50
+view v x=0 z=8.2 eye=1.7 to_x=0 to_z=0 to_eye=1.7 fov=58

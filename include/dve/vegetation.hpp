@@ -117,7 +117,7 @@ struct PlantAutumn {
     bool still{};             // lies on the ground: no wind
 };
 // What a solid is made of below its surface, for voxels: minerals of a rock, inner bark and wood of a trunk.
-struct PlantInside { Float3 color{0.35F, 0.22F, 0.12F}; bool stone{}, metal{}; };
+struct PlantInside { Float3 color{0.35F, 0.22F, 0.12F}; bool stone{}, metal{}; bool air{}; };
 // Clear crystals that grow on a rock face, in its own metres: point p of the scene lies at p * unit. The player draws
 // them with its crystal pass, beside the plant that carries them.
 struct PlantCrystals { std::shared_ptr<const geo::SpecimenScene> scene; float unit{0.1F}; };
@@ -187,6 +187,7 @@ struct VegetationLight {
     float sun{1.0F};                     // times the scene's sun
     float exposure{1.0F};                // times the scene's exposure
     bool physicalSky{};
+    bool cave{};                         // one warm lamp in the dark: for looking at caves
     bool studio{};                       // soft white light from above, dark below: for looking at one piece
 };
 // A place to look from, for stills that can be repeated.

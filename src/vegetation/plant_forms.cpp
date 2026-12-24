@@ -225,6 +225,7 @@ std::optional<CookedVoxelAsset> voxelize_plant(const PlantAsset& plant, float vo
 {
             const Int3 v{static_cast<std::int32_t>(x) + x0 - 1, y, static_cast<std::int32_t>(z) + z0 - 1}; Core core{v, {}};
             if (plant.inside) core.of = plant.inside({(static_cast<float>(v.x) + 0.5F) * voxel, (static_cast<float>(v.y) + 0.5F) * voxel, (static_cast<float>(v.z) + 0.5F) * voxel});
+            if (core.of.air) continue; // the room of a cave
             ++uses[shade_of(core.of.color, core_kind(core.of))]; cores.push_back(core);
         }
     }

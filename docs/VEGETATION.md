@@ -26,7 +26,7 @@ One thing per line, `key=value` options, `#` starts a comment. The first line is
 | --- | --- |
 | `field` | seed, size, spacing, quality, voxels, detail, leaf_light, wetness, rain, season |
 | `wind` | speed, gust, direction |
-| `light` | sky=physical\|scene\|studio, azimuth, height, exposure, sun |
+| `light` | sky=physical\|scene\|studio\|cave, azimuth, height, exposure, sun |
 | `ground` | soil, hills, hill_size, bumps, tile, clearing, shade, cover, red, green, blue; `ground none` for none |
 | `layer NAME` | density, spacing, footprint, scale=a..b, slope, height, tilt, align, sink, clumps, clump_radius, clump_spacing, patches, patch_size, avoid=layer:metres |
 | `plant SPECIES` | belongs to the layer above: weight, variants, seed, height, distance, shadow, voxels, and the maker's dials |
@@ -79,8 +79,43 @@ bend it, some blocks have fallen, and what is left hangs together with the groun
 - `crystals`, `crystal_size`, `feldspar`, `scattered` (clusters half buried in the outer face), `clay`, `crystal_stain`, `crystal_damage`.
 - `quartz` (`smoky`, `morion`, `clear`, `milky`, `amethyst`, `citrine`, `rose`), `smoke`, `clarity`, `feldspar_color`.
 
+### Ore veins in a face
+
+`ore=NAME` puts a vein of any ore listed under `ore:NAME` below into any `cliff:NAME`: a band of pale stone and ore that swells and pinches,
+threads that leave it, hollows lined with crystals, specks in the rock beside it and rust that runs down from it.
+
+- Vein: `ore_width`, `ore_veins` (side by side), `ore_threads`, `ore_dip`, `ore_x`, `ore_y`, `ore_rich` (ore against pale stone), `ore_hollows`,
+  `ore_relief`, `ore_scattered`, `ore_stain`, `ore_gangue_color`.
+- Every dial of `ore:NAME` with `ore_` in front, such as `ore_size`, `ore_crystals`, `ore_polish`, `ore_rust`, `ore_metal_color`.
+
+Example: `place cliff:columns x=0 z=0 ore=copper_in_basalt ore_dip=35 ore_width=0.3`.
+
 Clear crystals are drawn see-through by the Vulkan player and let the sun through to the rock behind them. In voxel scenes they
 are voxels too, finer than those of the rock.
+
+## Cave formations: `cave:NAME`
+
+| Name | What it is |
+|---|---|
+| `stalactites` | cones that swell out of the roof, single and in bundles, with thin drip tips |
+| `straws` | crowds of thin straight tubes |
+| `draperies` | folded banded sheets side by side; light comes through them |
+| `stalagmites` | tiered posts, smooth domes, rough cones and candles |
+| `column` | posts that have met what hung above them |
+| `flowstone` | broad wet bodies with rows of drip ends |
+| `shelfstone` | flat plates on stems at an old water line, straws reaching down to them |
+| `popcorn` | knobs over rock and posts |
+| `salt` | white knobbly cones and strings |
+| `gypsum` | white bodies that end in bushes of flat crystals |
+| `chamber` | a room with all of the usual ones |
+
+- Amounts: `straws`, `icicles`, `stalactites`, `draperies`, `stalagmites`, `columns`, `flowstone`, `popcorn`, `shelves`, `blades`. Any kind takes all of them.
+- Place: `width`, `tall`, `deep`, `hill` (rise of the floor), `rough`, `size`; `wall=1` puts a piece in a room that is open towards +z.
+- Shape: `stretch` (how long things hang and stand), `thick`, `tiers`, `flutes`, `knobs`.
+- Look: `wet`, `stain`, `white`, `glow` (light that enters and comes out beside), `calcite_color`, `calcite_color2`, `rust_color`, `rock_color`, `rock_color2`.
+
+`light sky=cave` is one warm lamp in the dark; `azimuth` and `height` say where it stands. Without `wall=1` the pieces come with a
+patch of roof or floor, or both. Voxel caves keep the air in the room. Example: `rocks/cave.veg`.
 
 ## Crystals in hand-sized rock: `specimen:NAME`
 
@@ -120,6 +155,7 @@ kind: the shape of the lump, how much of it is bare ore, and up to five sizes of
 | `stibnite` | striped blades lying in cream rock |
 | `pyrite`, `arsenopyrite` | brassy twelve-sided crystals with black needles; crowded silver wedges |
 | `mica` | books of clear amber sheets |
+| `gold_in_quartz`, `copper_in_basalt`, `silver_in_calcite` | native metal as it sits in its rock |
 
 Dials: `size`, `ore` (share of bare ore), `crystals`, `crystal_size`, `rust`, `rough`, `holes`, `grain`, `pale`, `polish`, `tarnish`,
 `metal_color`, `metal_color2`, `rock_color`, `rock_color2`, `rust_color`, `pale_color`, and for clear quartz `quartz`, `clarity`,

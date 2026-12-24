@@ -3,6 +3,7 @@
 #include "plant_common.hpp"
 
 #include <atomic>
+#include <cctype>
 #include <cstdlib>
 #include <map>
 #include <mutex>

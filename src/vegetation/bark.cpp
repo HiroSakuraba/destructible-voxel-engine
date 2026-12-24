@@ -117,7 +117,7 @@ std::vector<std::string> bark_names() { std::vector<std::string> n; for (const K
 
 bool Bark::grow(const std::string& name, std::map<std::string, std::string>& settings, float w, float h, bool film, bool twig, std::uint32_t size, std::uint32_t seed, std::string* error) {
     const Kind* found = find(name); if (found == nullptr) { std::string known; for (const Kind& k : K) known += std::string(known.empty() ? "" : ", ") + k.name; set_error(error, "no bark is called '" + name + "'; there are " + known); return false; }
-    Kind k = *found; wide = w; tall = h; n_ = size; const std::uint32_t salt = seed * 811U + 5U; Rolls roll{salt};
+    Kind k = *found; wide = w; tall = h; n_ = size; std::uint32_t mixed = seed * 811U + 5U; for (const char c : name) mixed = mixed * 31U + static_cast<std::uint32_t>(c); const std::uint32_t salt = mixed & 0xFFFFFU; Rolls roll{salt};
     float depth = 1, spacing = 1, cross = 1, weave = 1, shed = 1, peel = 1, curl = 1, age = twig ? 0.45F : 1.0F, weather = 0.5F, algae = 0.25F, thornScale = 1, knotCount = -1, thornCount = -1, fall = 1, reach = 1;
     outside = hex(k.outer); inside = hex(k.inner); Float3 tint = hex(k.tint), deep = hex(k.deep); wood = hex(k.wood); core = hex(k.core);
     if (!take_number(settings, "bark_depth", depth, 0, 4, error) || !take_number(settings, "bark_spacing", spacing, 0.15F, 6, error) || !take_number(settings, "bark_blocks", cross, 0, 4, error) || !take_number(settings, "bark_weave", weave, 0, 4, error) || !take_number(settings, "bark_shed", shed, 0, 2.5F, error) || !take_number(settings, "bark_loose", peel, 0, 6, error) || !take_number(settings, "bark_curl", curl, 0, 4, error) ||

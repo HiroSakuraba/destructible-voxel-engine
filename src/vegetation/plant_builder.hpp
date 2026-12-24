@@ -2,6 +2,7 @@
 // Tools that made plants are put together with.
 #include <array>
 #include <atomic>
+#include <cstdlib>
 #include <functional>
 #include <map>
 #include <numbers>

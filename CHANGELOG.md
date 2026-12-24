@@ -15,6 +15,8 @@
 - Ground: pebbles, gravel, sand, dirt and mud.
 - Every maker gives polygons or voxels, chosen for a scene or for one plant. Voxel rocks and trunks are solid inside.
 - Solids can be glossy, cast fine shadows on themselves from their relief, and let light soak in.
+- Choice of denoiser: `--denoise simple|intel|off` in the Vulkan player, `--noise` in `dve_render_specimens`. `intel` needs Open
+  Image Denoise 3 and an Intel GPU (docs/IMAGE_DENOISER.md).
 - See docs/VEGETATION.md.
 
 # Unreleased — Solid node graphs, minerals and see-through crystals

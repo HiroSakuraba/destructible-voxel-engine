@@ -63,6 +63,7 @@ public:
         const render::CascadedShadowAtlasResources* shadows{};
         rhi::SamplerHandle sampler;                // nearest, clamped
         rhi::BufferHandle triangle;                // indices 0, 1, 2
+        bool guide{};                              // colours or directions for a denoiser instead of light
     };
     [[nodiscard]] bool draw(const Frame& frame, std::string* error);
 
@@ -97,7 +98,7 @@ private:
     std::vector<std::uint64_t> forgotten_;
 
     rhi::BindGroupLayoutHandle sceneLayout_, drawLayout_, copyLayout_;
-    rhi::GraphicsPipelineHandle depthPipeline_, shadePipeline_, copyPipeline_;
+    rhi::GraphicsPipelineHandle depthPipeline_, shadePipeline_, copyPipeline_, guidePipeline_;
     rhi::BufferHandle frameConstants_, drawConstants_, copyConstants_;
     rhi::TextureHandle behind_;
     rhi::TextureViewHandle behindView_;

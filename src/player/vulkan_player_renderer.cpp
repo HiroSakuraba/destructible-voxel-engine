@@ -1,9 +1,12 @@
+#include "dve/render/image_denoiser.hpp"
 #include "dve/player/vulkan_player_renderer.hpp"
 #include "foliage_pass.hpp"
 #include "rtp_volume_pass.hpp"
 #include "dve/player/split_rc_probe_layout.hpp"
 #include "dve/player/indirect_lighting_ownership.hpp"
 
+#include <limits>
+#include <bit>
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -78,6 +81,11 @@ Matrix multiply(const Matrix& a, const Matrix& b) noexcept {
     return result;
 }
 
+float half_to_float(std::uint16_t h) noexcept {
+    const std::uint32_t sign = (h & 0x8000U) << 16U, exponent = (h >> 10U) & 31U, mantissa = h & 1023U;
+    if (exponent == 0U) { const float f = std::ldexp(static_cast<float>(mantissa), -24); return sign != 0U ? -f : f; }
+    return std::bit_cast<float>(sign | ((exponent == 31U ? 255U : exponent + 112U) << 23U) | (mantissa << 13U));
+}
 // General 4x4 inverse (column-major). A singular matrix returns identity; callers only invert
 // view-projection matrices built from a valid camera.
 Matrix invert(const Matrix& m) noexcept {
@@ -505,6 +513,7 @@ public:
         color.format = rhi::TextureFormat::RGBA16Float;
         color.width = width; color.height = height;
         color.usage = rhi::TextureUsage::RenderTarget | rhi::TextureUsage::Sampled;
+        if (options_.denoiser != nullptr) color.usage = color.usage | rhi::TextureUsage::CopySource | rhi::TextureUsage::CopyDestination;
         color.initialState = ResourceState::RenderTarget;
         color.debugName = "player HDR scene colour";
         hdr_ = device_->create_texture(color, error);
@@ -515,6 +524,7 @@ public:
         depth.format = rhi::TextureFormat::D32Float;
         depth.width = width; depth.height = height;
         depth.usage = rhi::TextureUsage::DepthStencil | rhi::TextureUsage::Sampled;
+        if (options_.denoiser != nullptr) depth.usage = depth.usage | rhi::TextureUsage::CopySource;
         depth.initialState = ResourceState::DepthWrite;
         depth.debugName = "player depth";
         depth_ = device_->create_texture(depth, error);
@@ -632,6 +642,7 @@ public:
             const auto halton = [](std::uint32_t i, std::uint32_t base) { float f = 1.0F, r = 0.0F; for (; i > 0U; i /= base) { f /= static_cast<float>(base); r += f * static_cast<float>(i % base); } return r; };
             const std::uint32_t step = view.averageFrames ? aaAveraged_ : static_cast<std::uint32_t>(frameIndex_ % 16U) + 1U;
             const float jx = (halton(step, 2U) - 0.5F) * 2.0F / static_cast<float>(width_), jy = (halton(step, 3U) - 0.5F) * 2.0F / static_cast<float>(height_);
+            aaJitter_ = {0.5F * jx * static_cast<float>(width_), 0.5F * jy * static_cast<float>(height_)};
             for (std::size_t c = 0; c < 4U; ++c) { camera.viewProjection[c * 4U] += jx * camera.viewProjection[c * 4U + 3U]; camera.viewProjection[c * 4U + 1U] += jy * camera.viewProjection[c * 4U + 3U]; }
         }
         if (environment.skyMode == SkyMode::Physical) {
@@ -831,6 +842,27 @@ public:
         // Before the smoke, which may drift in front of the crystals
         if (crystals_ && crystals_->anything_to_draw() && !draw_crystals(view, camera, constants, error))
             return stage_failed("clear crystals", error);
+        if (options_.denoiser != nullptr && options_.temporalAntiAliasing) {
+            // The scene once more as plain colours and once more as directions
+            const auto drawn = constants;
+            if (!read_half(hdr_, guidePictures_[0], error)) return stage_failed("reading the frame", error);
+            for (std::size_t k = 1U; k < 3U; ++k) {
+                const float kind = -static_cast<float>(k);
+                std::memcpy(constants.data() + 17U * sizeof(float), &kind, sizeof(kind));
+                frame.frameConstants = constants; frame.drawShadowCasters = false; frame.measureGpuTimestamps = false;
+                render::LiveEnvironmentFrameStats unused; rhi::FenceHandle done;
+                device_->wait_idle();
+                if (!render::record_live_environment_frame(*device_, lighting_, plan, atlas_, live_, frame, unused, &done, error)) return stage_failed("denoiser guides", error);
+                if (crystals_ && crystals_->anything_to_draw() && !draw_crystals(view, camera, constants, error, true)) return stage_failed("denoiser guides of crystals", error);
+                if (!read_half(hdr_, guidePictures_[k], error)) return stage_failed("reading the denoiser guides", error);
+            }
+            device_->wait_idle();
+            constants = drawn;
+            guideDepth_.resize(static_cast<std::size_t>(width_) * height_);
+            if (!device_->read_texture(depth_, 0U, 0U, std::as_writable_bytes(std::span(guideDepth_)), static_cast<std::size_t>(width_) * sizeof(float), error) ||
+                !device_->write_texture(hdr_, 0U, 0U, std::as_bytes(std::span(guidePictures_[0])), static_cast<std::size_t>(width_) * 8U, error)) return stage_failed("denoiser guides", error);
+            guideEye_ = camera.position;
+        }
         rtpActive_ = false;
         if (view.rtpVolume != nullptr && view.rtpVolume->valid() &&
             !record_rtp_volume(*view.rtpVolume, environment, camera, error))
@@ -2089,8 +2121,9 @@ private:
         return true;
     }
 
-    bool draw_crystals(const PlayerRenderView& view, const CameraFrame& camera, std::span<const std::byte> constants, std::string* error) {
+    bool draw_crystals(const PlayerRenderView& view, const CameraFrame& camera, std::span<const std::byte> constants, std::string* error, bool guide = false) {
         CrystalPass::Frame frame;
+        frame.guide = guide;
         frame.color = hdr_;
         frame.depth = depth_;
         frame.colorView = hdrView_;
@@ -2225,6 +2258,7 @@ private:
         if (!aaLayout_ && !create_aa_pipelines(error)) return false;
         rhi::TextureDesc d; d.width = width_; d.height = height_; d.usage = rhi::TextureUsage::RenderTarget | rhi::TextureUsage::Sampled;
         d.initialState = ResourceState::RenderTarget; d.debugName = "player frame before smoothing";
+        if (options_.denoiser != nullptr) d.usage = d.usage | rhi::TextureUsage::CopySource | rhi::TextureUsage::CopyDestination;
         if (!(aaFrame_ = device_->create_texture(d, error)) || !(aaFrameView_ = device_->create_texture_view({aaFrame_, 0U, 1U, 0U, 1U, "player frame view"}, error))) return false;
         d.format = rhi::TextureFormat::RGBA16Float; d.initialState = ResourceState::ShaderRead; d.debugName = "player smoothed frame";
         for (std::size_t i = 0; i < 2U; ++i)
@@ -2253,9 +2287,71 @@ private:
         aaFrameView_ = {}; aaFrame_ = {};
     }
 
+    bool read_half(rhi::TextureHandle texture, std::vector<std::uint16_t>& to, std::string* error) {
+        to.resize(static_cast<std::size_t>(width_) * height_ * 4U);
+        return device_->read_texture(texture, 0U, 0U, std::as_writable_bytes(std::span(to)), static_cast<std::size_t>(width_) * 8U, error);
+    }
+
+    // The finished frame (sky and display curve included, back in linear light) goes through the network, which keeps
+    // what earlier frames showed itself.
+    bool resolve_with_denoiser(std::string* error) {
+        const std::size_t n = static_cast<std::size_t>(width_) * height_;
+        std::vector<std::uint8_t> shown(n * 4U);
+        if (!device_->read_texture(aaFrame_, 0U, 0U, std::as_writable_bytes(std::span(shown)), static_cast<std::size_t>(width_) * 4U, error)) return false;
+        const auto linear = [](float c) { return c <= 0.04045F ? c / 12.92F : std::pow((c + 0.055F) / 1.055F, 2.4F); };
+        const auto display = [](float c) { c = std::clamp(c, 0.0F, 1.0F); return c <= 0.0031308F ? 12.92F * c : 1.055F * std::pow(c, 1.0F / 2.4F) - 0.055F; };
+        std::array<float, 256> light{};
+        for (std::size_t i = 0; i < light.size(); ++i) light[i] = linear(static_cast<float>(i) / 255.0F);
+        std::vector<Float3> color(n), albedo(n), shine(n), normal(n), motion(n), out(n);
+        std::vector<float> rough(n), depth(n);
+        const Matrix back = invert(aaSteady_), &now = aaSteady_, &before = aaHasHistory_ ? aaPrevious_ : aaSteady_;
+        const float w = static_cast<float>(width_), h = static_cast<float>(height_);
+        const auto place = [](const Matrix& m, const std::array<float, 4>& p) { std::array<float, 4> q{}; for (std::size_t r = 0; r < 4U; ++r) q[r] = m[r] * p[0] + m[r + 4U] * p[1] + m[r + 8U] * p[2] + m[r + 12U] * p[3]; return q; };
+        const auto half = [&](std::size_t picture, std::size_t i) { return half_to_float(guidePictures_[picture][i]); };
+        for (std::size_t i = 0; i < n; ++i) {
+            color[i] = {light[shown[i * 4U]], light[shown[i * 4U + 1U]], light[shown[i * 4U + 2U]]};
+            const float x = static_cast<float>(i % width_) + 0.5F, y = static_cast<float>(i / width_) + 0.5F;
+            const bool sky = guideDepth_[i] >= 1.0F;
+            auto p = place(back, {2.0F * x / w - 1.0F, 2.0F * y / h - 1.0F, sky ? 1.0F : guideDepth_[i], 1.0F});
+            for (std::size_t k = 0; k < 4U; ++k) p[k] /= k < 3U ? p[3] : 1.0F;
+            p[3] = 1.0F;
+            const auto here = place(now, p), old = place(before, p);
+            if (old[3] > 1.0e-4F) motion[i] = {(0.5F * old[0] / old[3] + 0.5F) * w - x, (0.5F * old[1] / old[3] + 0.5F) * h - y, sky ? 0.0F : old[3] - here[3]};
+            depth[i] = sky ? std::numeric_limits<float>::infinity() : here[3];
+            rough[i] = 1.0F;
+            if (sky) { albedo[i] = {1.0F, 1.0F, 1.0F}; continue; }
+            const Float3 base{half(1U, i * 4U), half(1U, i * 4U + 1U), half(1U, i * 4U + 2U)};
+            Float3 d{half(2U, i * 4U), half(2U, i * 4U + 1U), half(2U, i * 4U + 2U)};
+            const float metal = std::clamp(half(2U, i * 4U + 3U), 0.0F, 1.0F), length = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+            if (length > 1.0e-4F) d = {d.x / length, d.y / length, d.z / length};
+            rough[i] = std::clamp(half(1U, i * 4U + 3U), 0.0F, 1.0F); normal[i] = d;
+            // Karis' fit of the reflected share
+            const Float3 view = unit({guideEye_.x - p[0], guideEye_.y - p[1], guideEye_.z - p[2]}, d);
+            const float facing = std::clamp(view.x * d.x + view.y * d.y + view.z * d.z, 0.0F, 1.0F);
+            const float r0 = 1.0F - rough[i], r1 = 0.0425F - 0.0275F * rough[i], r2 = 1.04F - 0.572F * rough[i], r3 = 0.022F * rough[i] - 0.04F;
+            const float a = std::min(r0 * r0, std::exp2(-9.28F * facing)) * r0 + r1, scale = -1.04F * a + r2, bias = 1.04F * a + r3;
+            const auto reflected = [&](float c) { return std::clamp((0.04F + (c - 0.04F) * metal) * scale + bias, 0.0F, 1.0F); };
+            shine[i] = {reflected(base.x), reflected(base.y), reflected(base.z)};
+            albedo[i] = {base.x * (1.0F - metal), base.y * (1.0F - metal), base.z * (1.0F - metal)};
+        }
+        render::DenoiseFrame f;
+        f.width = f.outputWidth = width_; f.height = f.outputHeight = height_;
+        f.color = color; f.diffuseAlbedo = albedo; f.specularAlbedo = shine; f.normal = normal; f.roughness = rough; f.depth = depth; f.motion = motion;
+        f.jitterX = aaJitter_[0]; f.jitterY = aaJitter_[1]; f.restart = !aaHasHistory_;
+        if (!options_.denoiser->denoise(f, out, 1.0F, error)) return false;
+        std::vector<std::uint16_t> texels(n * 4U);
+        for (std::size_t i = 0; i < n; ++i) {
+            texels[i * 4U] = float_to_half(display(out[i].x)); texels[i * 4U + 1U] = float_to_half(display(out[i].y)); texels[i * 4U + 2U] = float_to_half(display(out[i].z)); texels[i * 4U + 3U] = 0x3C00U;
+        }
+        if (!device_->write_texture(aaHistory_[aaLatest_], 0U, 0U, std::as_bytes(std::span(texels)), static_cast<std::size_t>(width_) * 8U, error)) return false;
+        aaPrevious_ = aaSteady_; aaHasHistory_ = true; aaResolved_ = frameIndex_;
+        return true;
+    }
+
     // The finished frame is mixed into the picture that the frames before it have left.
     bool resolve_over_time(std::string* error) {
         if (!tonemap_into(aaFrame_, ResourceState::RenderTarget, presentPipelineOffscreen_, width_, height_, false, error)) return false;
+        if (options_.denoiser != nullptr) return resolve_with_denoiser(error) || stage_failed("denoising", error);
         AaConstants c{};
         c.inverseViewProjection = invert(aaSteady_); c.previousViewProjection = aaPrevious_;
         c.size = {static_cast<float>(width_), static_cast<float>(height_), 1.0F / static_cast<float>(width_), 1.0F / static_cast<float>(height_)};
@@ -2397,6 +2493,10 @@ private:
     std::size_t aaLatest_{};
     std::uint32_t aaAveraged_{};
     std::uint64_t aaResolved_{};
+    std::array<float, 2> aaJitter_{};
+    std::array<std::vector<std::uint16_t>, 3> guidePictures_; // light, colour + roughness, direction + metal
+    std::vector<float> guideDepth_;
+    Float3 guideEye_{};
     bool aaHasHistory_{};
     rhi::TextureHandle hdr_{};
     rhi::TextureViewHandle hdrView_{};

@@ -767,6 +767,7 @@ endif()
 
 if(DVE_BUILD_RHI)
     add_library(dve_render_bridge
+        src/render/image_denoiser.cpp
         src/render/brick_palette_rhi.cpp
         src/render/brick_palette_gpu_resolve.cpp
         src/render/brickmap_rhi_mirror.cpp
@@ -836,7 +837,7 @@ if(DVE_BUILD_RHI)
     target_link_libraries(dve_cpu_fog_bench PRIVATE dve::render_bridge)
     target_include_directories(dve_render_bridge PUBLIC ${DVE_PUBLIC_INCLUDE_DIRS})
     target_compile_features(dve_render_bridge PUBLIC cxx_std_23)
-    target_link_libraries(dve_render_bridge PUBLIC dve::core dve::rhi)
+    target_link_libraries(dve_render_bridge PUBLIC dve::core dve::rhi PRIVATE ${CMAKE_DL_LIBS})
     if(MSVC)
         target_compile_options(dve_render_bridge PRIVATE /W4 /permissive-)
     else()
@@ -2088,7 +2089,7 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
             set(_dve_player_spv)
             foreach(_shader IN ITEMS live_ibl_material_vs live_ibl_material_ps live_environment_skybox_vs
                                      live_environment_skybox_ps live_csm_caster_vs live_csm_caster_ps
-                                     player_present_vs player_present_ps player_rtp_volume_ps player_crystal_vs player_crystal_ps player_crystal_depth_ps player_crystal_copy_ps player_ssao_ps player_traced_ao_ps player_traced_gi_ps player_rc_cascade_ps player_rc_gather_ps player_gi_temporal_ps player_gi_upsample_ps player_split_rc_surface_cs player_split_rc_trace_cs player_split_rc_upsample_cs player_split_rc_clear_cs player_split_rc_prepare_cs player_split_rc_weighted_merge_cs split_rc_probe_assign_cs split_rc_intervals_cs split_rc_compact_offsets_cs split_rc_build_queries_cs split_rc_accumulate_cs split_rc_resolve_cs split_rc_spatial_merge_cs split_rc_scatter_cs split_rc_diffuse_gather_cs player_foliage_vs player_foliage_shadow_vs player_foliage_depth_ps player_foliage_ps player_temporal_aa_ps)
+                                     player_present_vs player_present_ps player_rtp_volume_ps player_crystal_vs player_crystal_ps player_crystal_guide_ps player_crystal_depth_ps player_crystal_copy_ps player_ssao_ps player_traced_ao_ps player_traced_gi_ps player_rc_cascade_ps player_rc_gather_ps player_gi_temporal_ps player_gi_upsample_ps player_split_rc_surface_cs player_split_rc_trace_cs player_split_rc_upsample_cs player_split_rc_clear_cs player_split_rc_prepare_cs player_split_rc_weighted_merge_cs split_rc_probe_assign_cs split_rc_intervals_cs split_rc_compact_offsets_cs split_rc_build_queries_cs split_rc_accumulate_cs split_rc_resolve_cs split_rc_spatial_merge_cs split_rc_scatter_cs split_rc_diffuse_gather_cs player_foliage_vs player_foliage_shadow_vs player_foliage_depth_ps player_foliage_ps player_temporal_aa_ps)
                 if(_shader MATCHES "_vs$")
                     set(_profile vs_6_0)
                 elseif(_shader MATCHES "_cs$")
@@ -2103,7 +2104,7 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
                 endif()
                 set(_shader_headers ${_dve_player_shader_headers})
                 if(_shader MATCHES "^player_crystal_")
-                    list(APPEND _shader_headers ${_dve_player_crystal_headers})
+                    list(APPEND _shader_headers ${_dve_player_crystal_headers} "${CMAKE_CURRENT_SOURCE_DIR}/shaders/player_crystal_ps.hlsl")
                 endif()
                 add_custom_command(OUTPUT "${_spv}"
                     COMMAND "${CMAKE_COMMAND}" -E make_directory "${_dve_player_shader_dir}"
@@ -4071,6 +4072,9 @@ if(DVE_BUILD_TESTS AND DVE_BUILD_RHI)
     add_executable(dve_material_transport_tests tests/test_material_transport.cpp)
     target_link_libraries(dve_material_transport_tests PRIVATE dve::render_bridge)
     add_test(NAME dve_material_transport_tests COMMAND dve_material_transport_tests)
+    add_executable(dve_image_denoiser_tests tests/test_image_denoiser.cpp)
+    target_link_libraries(dve_image_denoiser_tests PRIVATE dve::render_bridge)
+    add_test(NAME dve_image_denoiser_tests COMMAND dve_image_denoiser_tests)
     add_executable(dve_wf1_wavelet_env_tests tests/test_wf1_wavelet_env.cpp)
     target_link_libraries(dve_wf1_wavelet_env_tests PRIVATE dve::core)
     add_test(NAME dve_wf1_wavelet_env_tests COMMAND dve_wf1_wavelet_env_tests)

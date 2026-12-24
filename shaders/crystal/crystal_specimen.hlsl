@@ -13,11 +13,13 @@
 // ============================================================================
 #include "common/mineral_trace.hlsli"
 
-[[vk::binding(8)]] RWStructuredBuffer<float4> image; // summed colour and count, then summed first normal and squared brightness
+[[vk::binding(8)]] RWStructuredBuffer<float4> image; // summed colour and count, then summed first normal and squared brightness, then summed first colour
 
 static uint rngState;
 static float3 firstNormal; // of the first surface seen, for the noise filter
 static bool firstSet;
+static float3 firstAlbedo; // its colour without light: 1 for clear crystals
+static bool albedoSet;
 static float wave;         // nm
 static bool split;         // the path already carries one wavelength
 static bool odd;           // the ray is the extraordinary one of the pair
@@ -95,6 +97,7 @@ float3 Radiance(Frame f, float3 o, float3 d, float2 screen) {
             float stain = StainAmount(m, x);
             bool film = kind != 3 && Rnd() < stain, dust = !film && Dusty(m, lp);
             if (kind == 1 && !film && !dust) {
+                albedoSet = true;
                 odd = twoRays && (m.optic.x != 0 || m.pleo.w > 0) && Rnd() < .5F;
                 if (colours && !split && m.optic.y > 0) { split = true; T *= CieRgb(wave); }
                 Micro s = SampleMicro(h.prim, n, d, m.surface.x, m.optic.z); float n2 = MediumIor(m, h.prim, d), F = ClearDielectricFresnel(-dot(d, s.n), 1, n2); float3 tr;
@@ -106,6 +109,7 @@ float3 Radiance(Frame f, float3 o, float3 d, float2 screen) {
             float3 color = SolidColor(m, h.material, h.prim, x, lp, h.painted); float rough = m.surface.x, soft = m.extra.x; if (h.prim != kNoPrim && prims[h.prim].flawCount > prims[h.prim].chipCount) { float3 s; color *= 1 - .75F * CrackLine(prims[h.prim], x, g, s); }
             if (film) { color = m.stain.xyz * (.6F + .8F * Unit(Pcg(pid))); kind = 0; } else if (dust) { color = DustColor(m); kind = 0; rough = .3F; }
             if (kind == 3) { bool flat_ = h.prim != kNoPrim && abs(dot(h.smoothN, prims[h.prim].axis)) > .8F; if (flat_) kind = 2; else { color = m.stain.xyz * (.5F + .9F * Unit(Hash3(int3(floor(x * 90)), 3u))); rough = .55F; kind = 0; } }
+            if (!albedoSet) { firstAlbedo = saturate(color); albedoSet = true; }
             float3 facet; bool spark = kind != 1 && !film && !dust && SparkleFacet(m, lp, n, facet); if (spark && dot(facet, d) < -.05F) { n = facet; rough = .12F; }
             first = false; seen = false; o = x + g * 3e-5F;
             if (kind == 2) {
@@ -176,7 +180,7 @@ float3 Radiance(Frame f, float3 o, float3 d, float2 screen) {
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
     Frame f = frames[0]; uint2 px = uint2(id.x, id.y + f.tile.x); if (px.x >= f.image.x || px.y >= f.image.y || id.y >= f.tile.y) return;
-    uint at = px.x + px.y * f.image.x; float3 sum = 0; float4 guide = 0;
+    uint at = px.x + px.y * f.image.x; float3 sum = 0, plain = 0; float4 guide = 0;
     for (uint s = 0; s < f.image.w; ++s) {
         uint number = f.image.z + s; rngState = Pcg(at ^ Pcg(number * 7919u + f.tile.w));
         wave = 400.0F + 300.0F * frac(Unit(Pcg(at ^ 0xC0105u)) + float(number) * .6180339887F); // evenly spread over a pixel's samples
@@ -184,9 +188,10 @@ void main(uint3 id : SV_DispatchThreadID) {
         float2 q = (float2(px) + .5F + t * f.lens.z) / float2(f.image.xy) * 2 - 1;
         float3 d = f.forward.xyz + f.right.xyz * (q.x * f.eye.w * float(f.image.x) / float(f.image.y)) - f.up.xyz * (q.y * f.eye.w), o = f.eye.xyz;
         if (f.lens.x > 0) { float a = 2 * kPi * Rnd(), r = f.lens.x * sqrt(Rnd()); float3 e = f.right.xyz * (r * cos(a)) + f.up.xyz * (r * sin(a)); d = d * f.lens.y - e; o += e; }
-        firstNormal = 0; firstSet = false; float3 c = Radiance(f, o, normalize(d), float2(q.x, .5F - .5F * q.y)); if (any((asuint(c) & 0x7F800000u) == 0x7F800000u)) c = 0; if (any((asuint(firstNormal) & 0x7F800000u) == 0x7F800000u)) firstNormal = 0; // bit test: compilers may drop c != c
-        c *= min(1.0F, f.lens.w / max(1e-4F, max(c.x, max(c.y, c.z)))); sum += c; float l = dot(c, float3(.30F, .55F, .15F)); guide += float4(firstNormal, l * l);
+        firstNormal = 0; firstSet = false; firstAlbedo = 1; albedoSet = false; float3 c = Radiance(f, o, normalize(d), float2(q.x, .5F - .5F * q.y)); if (any((asuint(c) & 0x7F800000u) == 0x7F800000u)) c = 0; if (any((asuint(firstNormal) & 0x7F800000u) == 0x7F800000u)) firstNormal = 0; // bit test: compilers may drop c != c
+        c *= min(1.0F, f.lens.w / max(1e-4F, max(c.x, max(c.y, c.z)))); sum += c; float l = dot(c, float3(.30F, .55F, .15F)); guide += float4(firstNormal, l * l); plain += albedoSet ? firstAlbedo : saturate(c);
     }
     uint far = at + f.image.x * f.image.y; bool fresh = f.image.z == 0;
     image[at] = (fresh ? 0 : image[at]) + float4(sum, float(f.image.w)); image[far] = (fresh ? 0 : image[far]) + guide;
+    uint third = far + f.image.x * f.image.y; image[third] = (fresh ? 0 : image[third]) + float4(plain, 0);
 }

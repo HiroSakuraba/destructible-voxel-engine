@@ -24,6 +24,8 @@
 #include "dve/player/player_renderer.hpp"
 #include "dve/rhi/device.hpp"
 
+namespace dve::render { class ImageDenoiser; }
+
 namespace dve::player {
 
 // What ambient-occlusion rays can hit.
@@ -62,6 +64,9 @@ struct VulkanPlayerRendererOptions {
     // Smooths edges by drawing every frame a fraction of a pixel beside the last one and resolving them over time.
     // Off by default: single frames then stay exactly repeatable.
     bool temporalAntiAliasing{false};
+    // With temporalAntiAliasing: the frames are resolved by this network instead (docs/IMAGE_DENOISER.md). For stills
+    // and tests: every frame is drawn three times and goes through main memory. Must outlive the renderer.
+    render::ImageDenoiser* denoiser{nullptr};
     // Screen-space ambient occlusion, driven by the environment (ambientOcclusionSamples,
     // ambientOcclusionMaxDistanceMeters; off when the samples are 0 or global illumination is
     // Off). Costs a depth pre-pass and one full-screen pass. false disables it regardless.

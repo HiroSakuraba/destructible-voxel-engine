@@ -31,7 +31,9 @@ float4 ShadeDrop(FoliageVertex i) {
 }
 
 float4 main(FoliageVertex i) : SV_Target0 {
-    if (gPlantPicture.w < -0.5F) return ShadeDrop(i);
+    // For a denoiser: the surface's colour and roughness, or its direction and how much of a metal it is
+    const float guide = -gEnvironmentParameters.y;
+    if (gPlantPicture.w < -0.5F) { if (guide > 0.5F) return guide > 1.5F ? float4(normalize(i.normal), 0.0F) : float4(1.0F.xxx, 0.05F); return ShadeDrop(i); }
     const float noise = FoliageNoise(i.position.xy);
     const FoliageUv t = FoliagePictureUv(i, noise);
     const bool leaf = gLeafMaterial.x > 0.5F, maps = gLeafMaterial.z > 0.5F, picture = gPlantPicture.w > 0.5F;
@@ -153,6 +155,7 @@ float4 main(FoliageVertex i) : SV_Target0 {
     const float open = saturate(sky * occlusion * lerp(1.0F, near, leaf ? 0.5F : 1.0F));
     // Inside a crown the light has already been coloured by other leaves
     const float3 bounced = lerp(1.0F.xxx, float3(0.9F, 1.08F, 0.62F), leaf ? 0.6F * (1.0F - open) : 0.0F);
+    if (guide > 0.5F) return guide > 1.5F ? float4(N, metal) : float4(saturate(base), roughness);
     float3 light = EvaluateLiveImageBasedLighting(N, V, base * bounced, metal, roughness, specular, open, 0.0F.xxxx, i.worldPosition);
     if (through > 0.0F) {
         const float3 behind = gDiffuseIrradiance.SampleLevel(gEnvironmentSampler, RotateEnvironmentDirectionY(-N, gEnvironmentParameters.x), 0.0F).rgb;

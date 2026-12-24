@@ -36,6 +36,7 @@
 #include "dve/player/frame_image.hpp"
 #include "dve/player/player_app.hpp"
 #if defined(DVE_ENABLE_RTP_PLUGIN)
+#include "dve/render/image_denoiser.hpp"
 #include "dve/render/scene_voxel_grid.hpp"
 #include "dve/rtp_plugin.hpp"
 #endif
@@ -147,6 +148,8 @@ window / rendering
   --wetness 0..1 --rain 0..1   override the file's water on leaves
   --sun AZIMUTH,ELEVATION   override the sun's direction, degrees
   --exposure x              with --vegetation: brightness of the picture (default 1)
+  --denoise simple|intel|off  vulkan: what clears grain and jagged edges: DVE's own mixing of frames,
+                            Intel's network (docs/IMAGE_DENOISER.md; slow, for stills), or nothing
   --aa on|off               vulkan: smooth edges over frames (default: on with --vegetation)
   --still                   with --frames N: average the N frames of one moment into the screenshot
   --shadow-distance m --shadow-resolution n   vulkan: reach and texels of the sun's shadow maps
@@ -204,6 +207,7 @@ struct Options {
     std::optional<std::pair<float, float>> sun;
     std::optional<float> season, wetness, rain;
     std::optional<bool> antiAliasing;
+    std::string denoise;
     bool still{};
     float shadowDistance{};
     float exposure{1.0F};
@@ -381,6 +385,9 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
         } else if (argument == "--aa") {
             if (!(v = value()) || (*v != "on" && *v != "off")) return bad("--aa must be on or off");
             options.antiAliasing = *v == "on";
+        } else if (argument == "--denoise") {
+            if (!(v = value()) || (*v != "simple" && *v != "intel" && *v != "off")) return bad("--denoise must be simple, intel or off");
+            options.denoise = *v;
         } else if (argument == "--still") {
             options.still = true;
         } else if (argument == "--exposure") {
@@ -466,6 +473,7 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
         }
     }
     if (options.headless && options.windowScreenshot) return bad("--window-screenshot needs a window");
+    if (!options.denoise.empty() && !options.vulkan) return bad("--denoise needs --renderer vulkan");
     return options;
 }
 
@@ -799,6 +807,7 @@ int run(int argc, char** argv) {
     }
 
     // --- Renderer ---------------------------------------------------------------------------
+    std::unique_ptr<render::ImageDenoiser> denoiser;
     std::unique_ptr<IPlayerRenderer> renderer;
 #if defined(DVE_PLAYER_HAVE_VULKAN)
     if (options.vulkan) {
@@ -823,6 +832,13 @@ int run(int argc, char** argv) {
             }
         }
         vulkanOptions.temporalAntiAliasing = options.antiAliasing.value_or(plants != nullptr);
+        if (options.denoise == "off") vulkanOptions.temporalAntiAliasing = false;
+        else if (!options.denoise.empty()) vulkanOptions.temporalAntiAliasing = true;
+        if (options.denoise == "intel") {
+            denoiser = render::ImageDenoiser::create({}, &error);
+            if (!denoiser) { std::cerr << "dve_player: --denoise intel: " << error << '\n'; return kExitRuntimeError; }
+            vulkanOptions.denoiser = denoiser.get();
+        }
         if (plants) {
             const bool film = plants->quality == vegetation::PlantQuality::Film;
             vulkanOptions.shadowCascades = 4U; vulkanOptions.shadowCascadeResolution = film ? 4096U : 1536U; vulkanOptions.shadowDistanceMeters = film ? 160.0F : 120.0F;

@@ -233,6 +233,9 @@ float4 main(float4 position : SV_Position, float3 worldPosition : TEXCOORD0,
     ApplySurfaceDetail(gLiveSurfaceDetails[0],objectPosition,worldPosition,uv,uv1,
         (float3x3)gObjectToWorld,worldTangent,baseColor,roughness,shadingNormal);
     if(material.blendMode==kBlendModeMasked)clip(alpha-mapping.alphaCutoff);
+    // For a denoiser: the surface's colour and roughness, or its direction and how much of a metal it is
+    if (gEnvironmentParameters.y < -1.5F) return float4(shadingNormal, metallic);
+    if (gEnvironmentParameters.y < -0.5F) return float4(saturate(baseColor), roughness);
 #ifdef DVE_SURFACE_DEBUG_EMISSION
     return float4(emissive,alpha);
 #endif

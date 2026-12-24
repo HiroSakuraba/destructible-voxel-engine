@@ -165,10 +165,19 @@ float4 ShadeWater(CrystalPoint p, Material m) {
     return float4(max(F * mirror + (1 - F) * (bed + body), 0), 1);
 }
 
+#ifdef DVE_DENOISER_GUIDE
+// player_crystal_guide_ps.hlsl: the first surface's colour and roughness, or its direction (gEnvironmentParameters.y -1 or -2)
+float4 Guide(float3 albedo, float rough, float3 n) { return gEnvironmentParameters.y > -1.5F ? float4(saturate(albedo), rough) : float4(ToWorldDirection(n), 0); }
+#endif
+
 float4 main(CrystalPoint p) : SV_Target0 {
     gMore = int(gPicture.z);
     const uint first = p.crystal; Prim c = prims[first]; uint material = c.material; Material m = materials[material];
+#ifdef DVE_DENOISER_GUIDE
+    if (m.extra.x < 0) return Guide(1, .02F, normalize(p.n));
+#else
     if (m.extra.x < 0) return ShadeWater(p, m);
+#endif
     const float3 x = p.x, eye = ToSpecimen(gCameraWorldPosition.xyz), d = normalize(x - eye); float3 g = normalize(p.n);
     if (dot(g, d) > -.01F) g = normalize(g - d * (dot(g, d) + .01F)); // the rounded wall of a hollow seen at its rim: skipping it would leave a hole
 
@@ -179,6 +188,9 @@ float4 main(CrystalPoint p) : SV_Target0 {
     float3 n = ReliefNormal(m, first, onFace, sm); if (dot(n, d) >= -.02F) n = sm;
     const float rough = m.surface.x; float ior = m.zoneA.w, stain = StainAmount(m, x);
     if (Dusty(m, lp)) { stain = max(stain, .75F * saturate(.0044F / max(gPixel, 1e-6F))); m.stain.xyz = DustColor(m); } // specks fade when smaller than a pixel
+#ifdef DVE_DENOISER_GUIDE
+    return Guide(lerp(1.0F, m.stain.xyz, saturate(stain)), rough, n);
+#else
     const float nv = saturate(-dot(d, n)), F = ClearDielectricFresnel(nv, 1, ior); const float3 r = reflect(d, n);
     float3 L = F * Sky(r, rough), T = 1 - F;
     if (stain > .02F) { L += m.stain.xyz * Lit(n) * (T * stain); T *= 1 - stain; }
@@ -248,4 +260,5 @@ float4 main(CrystalPoint p) : SV_Target0 {
     }
     L += T * glow * .8F;
     return float4(max(L, 0) + materials[prims[first].material].emit.xyz * (.55F + .45F * nv), 1);
+#endif
 }

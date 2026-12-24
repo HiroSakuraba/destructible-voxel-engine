@@ -2008,6 +2008,8 @@ add_library(dve_vegetation
     src/vegetation/bark.cpp
     src/vegetation/rock.cpp
     src/vegetation/cliff.cpp
+    src/vegetation/pocket.cpp
+    src/vegetation/pocket_crystals.cpp
     src/vegetation/soil.cpp
     src/vegetation/growth.cpp
     src/vegetation/grass.cpp

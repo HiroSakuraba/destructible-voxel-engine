@@ -28,6 +28,7 @@
 #include "dve/polygon_asset.hpp"
 #include "dve/types.hpp"
 
+namespace dve::geo { struct SpecimenScene; }
 namespace dve::vegetation {
 
 // Game: cards for leaves, 512-texel maps, four levels of detail. Film: leaf models near the eye, 2048-texel maps, and
@@ -116,6 +117,9 @@ struct PlantAutumn {
 };
 // What a solid is made of below its surface, for voxels: minerals of a rock, inner bark and wood of a trunk.
 struct PlantInside { Float3 color{0.35F, 0.22F, 0.12F}; bool stone{}; };
+// Clear crystals that grow on a rock face, in its own metres: point p of the scene lies at p * unit. The player draws
+// them with its crystal pass, beside the plant that carries them.
+struct PlantCrystals { std::shared_ptr<const geo::SpecimenScene> scene; float unit{0.1F}; };
 struct PlantAsset {
     std::string species;
     std::vector<PlantMaterial> materials;
@@ -125,6 +129,7 @@ struct PlantAsset {
     std::vector<Float3> tips;            // lowest points of leaves, where drops fall from
     std::function<PlantInside(Float3)> inside;  // empty: plain wood
     bool stone{};                        // its surface is stone, not wood
+    std::shared_ptr<const PlantCrystals> crystals; // null: none
     Float3 minimum{}, maximum{};
     float heightMeters{};
     [[nodiscard]] std::size_t triangles(std::size_t level) const noexcept {
@@ -146,6 +151,9 @@ void set_plant_pack(const std::filesystem::path& path);
 [[nodiscard]] bool plant_of_voxels(const PlantAsset& plant, const CookedVoxelAsset& voxels, PlantAsset& out, std::string* error = nullptr);
 [[nodiscard]] CookedPolygonAsset plant_to_polygons(const PlantAsset& plant, std::size_t level, std::uint64_t objectId);
 
+[[nodiscard]] std::shared_ptr<const CookedPolygonAsset> crystals_to_polygons(const PlantCrystals& crystals, std::uint64_t objectId);
+[[nodiscard]] std::shared_ptr<const CookedVoxelAsset> crystals_to_voxels(const PlantCrystals& crystals, float voxelSizeMeters, std::uint64_t objectId);
+
 // ---- Fields ----------------------------------------------------------------------------------------------------
 
 struct PlantInstance {      // 48 bytes, read by the vertex shader
@@ -158,6 +166,9 @@ static_assert(sizeof(PlantInstance) == 48U);
 struct PlantGroup {         // every copy of one plant, sorted into square cells
     std::shared_ptr<const PlantAsset> plant;
     std::shared_ptr<const CookedVoxelAsset> voxels;  // when the field asks for voxels
+    // Clear crystals of the plant, as polygons or, when the field asks for voxels, as voxels. Every copy carries them.
+    std::shared_ptr<const CookedPolygonAsset> crystalPolygons;
+    std::shared_ptr<const CookedVoxelAsset> crystalVoxels;
     std::vector<PlantInstance> instances;
     struct Cell { std::uint32_t first{}, count{}; Float3 minimum{}, maximum{}; };
     std::vector<Cell> cells;

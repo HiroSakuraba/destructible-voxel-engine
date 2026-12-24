@@ -3,29 +3,32 @@
 #include <unordered_map>
 
 #include "plant_builder.hpp"
+#include "pocket.hpp"
 
 namespace dve::vegetation {
 class Cliff {
 public:
     // Settings that are used are removed.
     [[nodiscard]] bool grow(const std::string& name, std::map<std::string, std::string>& settings, bool film, std::uint32_t seed, std::string* error);
-    [[nodiscard]] std::vector<PlantMaterial> materials(std::uint32_t size) const; // broken faces, bedding planes, thin beds
+    [[nodiscard]] std::vector<PlantMaterial> materials(std::uint32_t size) const; // broken faces, bedding planes, thin beds; with veins also those and the skin of feldspar
     void build(Builder& b, int level) const;
     [[nodiscard]] Float3 inside(Float3 p) const;
+    [[nodiscard]] std::shared_ptr<const PlantCrystals> crystals() const { return pocket_ ? pocket_->crystals() : nullptr; }
     struct Dials {
         float width{7}, height{4}, dip{0}, face{90}, bed{0.35F}, softBed{0.03F}, soft{0.3F}, joint{0.55F}, joint2{0.45F}, loose{0.5F}, skew{0};
         float ragged{0.35F}, recess{0.12F}, missing{0.35F}, lean{0.12F}, fold{0}, foldLength{2}, foldSharp{0}, arc{0};
         float edge{0.012F}, rough{0.012F}, gap{0.004F}, rust{0.4F}, tarnish{0}, streaks{0.3F}, white{0.4F}, algae{0.2F}, fresh{0.2F}, rubble{60}, grit{0};
         Float3 hard{}, hard2{}, softer{}, rusty{}, tint{};
-        bool columns{}, polished{};
+        bool columns{}, polished{}, grainy{};
     };
 private:
     struct Bed { float low{}, high{}; bool soft{}; float tone{}, stick{}; std::uint32_t code{}, mate{}; }; // beds with one mate share the joints that face the wall
     struct Cell { int l{}, i{}, k{}; };
     struct Plane { Float3 n; float h{}; char kind{}; float open{1}; };          // n.p <= h; 'b' along the bedding, 'j' a joint
     struct Block { Cell cell; Float3 middle; std::vector<Plane> sides; };
+    struct Skin { int part{-1}; float edge{-1}, uv{1}; bool shade{}, cut{}; }; // of a mesh: its material, rounding, size of its map; lit by the sky it sees; cut by veins and pockets
     struct Bit { Float3 at; float size{}; Float3 x, y, z; std::uint32_t code{}; bool soft{}; };
-    Dials d_; bool film_{}; std::uint32_t salt_{}; Float3 A_{}, N_{}, C_{}; std::vector<Bed> beds_; std::vector<Block> blocks_; std::unordered_map<std::uint64_t, std::uint32_t> standing_; std::vector<Bit> bits_; float keep_{}, bedsLow_{}, columnBase_{};
+    std::unique_ptr<Pocket> pocket_; Dials d_; bool film_{}; std::uint32_t salt_{}; Float3 A_{}, N_{}, C_{}; std::vector<Bed> beds_; std::vector<Block> blocks_; std::unordered_map<std::uint64_t, std::uint32_t> standing_; std::vector<Bit> bits_; float keep_{}, bedsLow_{}, columnBase_{};
     [[nodiscard]] float bend(float a) const noexcept;
     [[nodiscard]] Float3 place(Float3 q) const noexcept;
     [[nodiscard]] Float3 back(Float3 p) const noexcept;
@@ -47,7 +50,9 @@ private:
     [[nodiscard]] bool solid(Float3 p) const noexcept;
     [[nodiscard]] std::vector<Plane> planes(Cell c) const;
     [[nodiscard]] Float3 paint(Float3 p, Float3 n, Cell c, char kind, bool soft, float tone, float edge) const noexcept;
-    template <class Place, class Tint> void mesh(Builder& b, const std::vector<Plane>& sides, Float3 middle, bool soft, float step, float rough, std::uint32_t code, const Place& place, const Tint& tint, bool cull, int rays) const;
+    template <class Place, class Tint> void mesh(Builder& b, const std::vector<Plane>& sides, Float3 middle, bool soft, float step, float rough, std::uint32_t code, const Place& place, const Tint& tint, bool cull, int rays, Skin skin = {}) const;
+    [[nodiscard]] float sky(Float3 p, Float3 n, int rays) const;
+    void line(Builder& b, float step, int rays) const; // the wall of the pocket
 };
 [[nodiscard]] std::vector<std::string> cliff_names();
 } // namespace dve::vegetation

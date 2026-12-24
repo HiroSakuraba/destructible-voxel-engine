@@ -274,7 +274,7 @@ bool grow_growth(const PlantSpec& spec, std::map<std::string, std::string>& sett
     if (form == "cliff") {
         auto cliff = std::make_shared<Cliff>(); if (!cliff->grow(name, settings, film, spec.seed, error)) return false;
         for (auto& m : cliff->materials(film || ownMap ? size : std::max(size, 1024U))) out.materials.push_back(std::move(m));
-        hostParts = out.materials.size(); out.stone = true; out.inside = [cliff](Float3 p) { return PlantInside{cliff->inside(p), true}; }; build = [cliff](Builder& b, int level) { cliff->build(b, level); };
+        hostParts = 3U; out.crystals = cliff->crystals(); out.stone = true; out.inside = [cliff](Float3 p) { return PlantInside{cliff->inside(p), true}; }; build = [cliff](Builder& b, int level) { cliff->build(b, level); };
     }
 
     HostSurface host;

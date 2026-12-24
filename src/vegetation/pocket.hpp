@@ -1,0 +1,48 @@
+#pragma once
+// Veins and pockets in a rock face: a coarse vein that swells and pinches, thin quartz veins beside it, and where the
+// vein is widest an open pocket whose walls are covered with crystals.
+#include "plant_builder.hpp"
+
+namespace dve::vegetation {
+struct PocketDials {
+    float size{0}, x{0.06F}, y{0.42F}, dip{28}, width{0.17F}, veins{2}, thin{0.012F}; // pocket and widths in metres; place as a share of the face
+    float crystals{1}, crystalSize{1}, blocks{1}, smoke{0.7F}, clear{0.65F}, damage{0.35F}, clay{0.45F};
+    Float3 feldspar{hex(0xE9DACB)}, quartz{};
+    bool tinted{};
+    std::string lining{"feldspar"}; // what covers the walls: feldspar with quartz between, quartz or calcite alone, as in a geode
+    float scattered{0}, stain{0.4F}, rind{0.035F}; // crystals half buried in the outer face; rust on crystals; pale band round a geode, metres
+};
+class Pocket {
+public:
+    struct Block { Float3 at, x, y, z; float w{}, t{}, l{}; std::uint32_t code{}; bool fallen{}; }; // a feldspar crystal
+    struct Prism { Float3 at, axis; float w{}, l{}; std::uint32_t code{}; int kind{}; };    // 0 quartz, 1 dog-tooth calcite; a clear crystal, `at` its middle
+    using Solid = std::function<bool(Float3)>;
+
+    Pocket(const PocketDials& d, float width, float height, std::uint32_t salt, const Solid& solid);
+    // Metres to the wall of the pocket, below 0 in the open; to the edge of a vein, below 0 inside it.
+    [[nodiscard]] float hollow(Float3 p) const noexcept;
+    [[nodiscard]] float coarse(Float3 p) const noexcept;
+    [[nodiscard]] float thin(Float3 p) const noexcept;
+    [[nodiscard]] float rind(Float3 p) const noexcept;          // below 0 in the pale band
+    [[nodiscard]] float pale(Float3 p) const noexcept { return std::min(thin(p), rind(p)); }
+    [[nodiscard]] int rock(Float3 p) const noexcept { return coarse(p) < 0.0F ? 1 : pale(p) < 0.0F ? 2 : 0; }
+    [[nodiscard]] bool near(Float3 p, float r) const noexcept { return coarse(p) < r || pale(p) < r || hollow(p) < r; }
+    [[nodiscard]] bool open() const noexcept { return d_.size > 0.0F; }
+    [[nodiscard]] Float3 wall(float u, float v) const noexcept; // a point on the pocket's wall; u round it, v from the back to the front
+    void fill(const Solid& solid);
+    [[nodiscard]] bool geode() const noexcept { return d_.lining != "feldspar"; }
+    [[nodiscard]] Float3 middle() const noexcept { return Q_; }
+    [[nodiscard]] float floor() const noexcept;                 // height below which clay lies
+    [[nodiscard]] const PocketDials& dials() const noexcept { return d_; }
+    [[nodiscard]] const std::vector<Block>& blocks() const noexcept { return blocks_; }
+    [[nodiscard]] const std::vector<Prism>& prisms() const noexcept { return prisms_; }
+    [[nodiscard]] std::shared_ptr<const PlantCrystals> crystals() const; // the quartz, for the renderer that looks into it
+    [[nodiscard]] std::vector<PlantMaterial> materials(std::uint32_t size) const; // coarse vein, quartz vein, skin of feldspar
+    static constexpr float kVeinTile = 1.6F, kSkinTile = 0.4F;
+private:
+    void scatter(const Solid& solid, Rolls& r);
+    PocketDials d_; std::uint32_t salt_{}; float width_{}; Float3 Q_{}, A_{}, B_{}, C_{}, R_{}; float height_{};
+    std::vector<Block> blocks_; std::vector<Prism> prisms_;
+};
+[[nodiscard]] bool take_pocket(std::map<std::string, std::string>& settings, PocketDials& d, std::string* error);
+} // namespace dve::vegetation

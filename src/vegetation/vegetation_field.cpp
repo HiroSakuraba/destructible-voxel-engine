@@ -294,6 +294,11 @@ std::unique_ptr<VegetationField> load_vegetation(std::string_view text, std::opt
             bool ok = grow_plant(spec, *plant, &why);
             std::shared_ptr<CookedVoxelAsset> cooked;
             const float cube = choices[i]->voxel >= 0.0F ? choices[i]->voxel : voxel;
+            std::shared_ptr<const CookedPolygonAsset> crystalPolygons; std::shared_ptr<const CookedVoxelAsset> crystalVoxels;
+            if (ok && plant->crystals) { // finer voxels than the rock, or crystals would be single cubes
+                if (cube > 0.0F) crystalVoxels = crystals_to_voxels(*plant->crystals, std::clamp(0.2F * cube, 0.003F, 0.012F), 0x56480000ULL + i);
+                else crystalPolygons = crystals_to_polygons(*plant->crystals, 0x56480000ULL + i);
+            }
             if (ok && cube > 0.0F) {
                 // Small plants need small voxels
                 auto voxels = voxelize_plant(*plant, std::min(cube, std::max(0.002F, plant->heightMeters / 12.0F)), 0x56470000ULL + i, &why);
@@ -306,7 +311,7 @@ std::unique_ptr<VegetationField> load_vegetation(std::string_view text, std::opt
             const std::scoped_lock lock(mutex);
             if (!ok) { if (growProblem.empty()) growProblem = spec.species + ": " + why; continue; }
             PlantGroup& group = field->groups[i];
-            group.plant = std::move(plant); group.voxels = std::move(cooked); group.castsShadow = choices[i]->shadow;
+            group.plant = std::move(plant); group.voxels = std::move(cooked); group.crystalPolygons = std::move(crystalPolygons); group.crystalVoxels = std::move(crystalVoxels); group.castsShadow = choices[i]->shadow;
             if (choices[i]->drawDistance > 0.0F) group.drawDistance = choices[i]->drawDistance;
         }
     };

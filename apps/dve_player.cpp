@@ -944,6 +944,28 @@ int run(int argc, char** argv) {
                 ground.transform.position = plants->origin;
                 objects.push_back(ground); view.objects = objects;
             }
+            // Clear crystals of rock faces, one object for every copy
+            GameObjectId crystalId = 0x7FF00000U;
+            for (const vegetation::PlantGroup& group : plants->groups) {
+                if (!group.crystalPolygons && !group.crystalVoxels) continue;
+                for (const vegetation::PlantInstance& at : group.instances) {
+                    GameRenderObject crystal;
+                    crystal.id = crystalId++;
+                    crystal.transform.position = {at.x, at.y, at.z};
+                    crystal.transform.rotation = {at.qx, at.qy, at.qz, at.qw};
+                    crystal.collision = false;
+                    if (group.crystalVoxels) {
+                        crystal.kind = GameGeometryKind::Voxel; crystal.voxels = &group.crystalVoxels->object;
+                        crystal.materials = group.crystalVoxels->materials; crystal.crystals = group.crystalVoxels->crystals.get();
+                        crystal.voxelSizeMeters = group.crystalVoxels->voxelSizeMeters; crystal.voxelScale = {at.scale, at.scale, at.scale};
+                    } else {
+                        crystal.kind = GameGeometryKind::Polygon; crystal.polygon = group.crystalPolygons.get();
+                        crystal.crystals = group.crystalPolygons->crystals.get();
+                    }
+                    objects.push_back(crystal);
+                }
+                view.objects = objects;
+            }
             if (plantView != nullptr && !options.freeCamera) {
                 view.camera.position = plantView->position; view.camera.target = plantView->target;
                 view.camera.verticalFieldOfViewRadians = plantView->verticalFieldOfViewRadians;

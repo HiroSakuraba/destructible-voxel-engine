@@ -1,0 +1,11 @@
+DVE_VEGETATION 1
+# One plant of large waxy leaves. Views: above (sheen), behind (the sun shines through).
+field size=8 spacing=0.5 seed=4 quality=film wetness=0 rain=0
+wind speed=0
+light sky=physical azimuth=200 height=38 exposure=0.55
+ground soil=loam hills=0 bumps=0.02 shade=0.6 cover=0.25
+layer plants density=0.35 spacing=1.1 footprint=0.3 scale=0.9..1.1 tilt=0
+plant aroid:elephant-ear weight=2 variants=2
+plant aroid:monstera
+view above x=0.9 z=1.4 eye=1.55 to_x=0.1 to_z=0 to_eye=0.6 fov=34
+view behind x=0.5 z=1.55 eye=0.35 to_x=-0.5 to_z=0 to_eye=0.72 fov=30 azimuth=350 height=32

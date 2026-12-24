@@ -1,0 +1,8 @@
+DVE_VEGETATION 1
+field size=4 spacing=0.5 seed=1 quality=film
+wind speed=0
+light sky=physical azimuth=200 height=38 exposure=0.55
+ground soil=loam hills=0 bumps=0 shade=0.5
+layer one density=0.07 spacing=2 footprint=0.1 scale=1..1 tilt=0 tints=0
+plant leaf:red-maple variant=0 map=2048
+view front x=0 z=0.4 eye=0.12 to_x=0 to_z=0 to_eye=0.1 fov=30

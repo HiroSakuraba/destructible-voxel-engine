@@ -178,6 +178,23 @@ struct LivePolygonDraw {
     Float3 dashrCameraObjectPosition{};
 };
 
+// Geometry that another pass draws inside this frame (plants). Every function is called between
+// begin_render_pass and end_render_pass, with viewport and scissor set.
+class LiveExtraGeometry {
+public:
+    virtual ~LiveExtraGeometry() = default;
+    // Depth only, as the camera sees it.
+    [[nodiscard]] virtual bool record_depth(rhi::IDevice& device, rhi::CommandListHandle commands,
+                                            rhi::BindGroupHandle frameGroup, std::string* error) = 0;
+    [[nodiscard]] virtual bool record_shadow(rhi::IDevice& device, rhi::CommandListHandle commands,
+                                             rhi::BindGroupHandle frameGroup, rhi::BindGroupHandle cascadeGroup,
+                                             std::uint32_t cascade, std::string* error) = 0;
+    // Colour; its own depth is already in the depth target.
+    [[nodiscard]] virtual bool record_main(rhi::IDevice& device, rhi::CommandListHandle commands,
+                                           rhi::BindGroupHandle frameGroup, rhi::BindGroupHandle lightingGroup,
+                                           std::string* error) = 0;
+};
+
 struct LiveEnvironmentFrameDesc {
     rhi::TextureHandle colorTarget;
     rhi::TextureHandle depthTarget;
@@ -217,6 +234,10 @@ struct LiveEnvironmentFrameDesc {
     std::uint64_t localProbeRevision{};
     std::array<rhi::TextureViewHandle,2> localReflectionCubes{};
     bool measureGpuTimestamps{false};
+    // Optional; null draws exactly what was drawn without it.
+    LiveExtraGeometry* extraGeometry{};
+    // The depth target already holds this frame's opaque depth, extra geometry included.
+    bool depthReady{false};
 };
 
 struct LiveEnvironmentFrameStats {

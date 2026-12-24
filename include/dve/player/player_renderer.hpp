@@ -31,6 +31,7 @@
 #include "dve/underwater_optics.hpp"
 
 namespace dve::rtp { struct RtpVolumeView; }
+namespace dve::vegetation { struct VegetationField; }
 
 namespace dve::player {
 
@@ -65,6 +66,12 @@ struct PlayerRenderView {
     std::span<const MaterialDecal> decals{};
     // Optional active RealTimeParticle volumetric plume (world metres).
     const dve::rtp::RtpVolumeView* rtpVolume{};
+    // Optional grown plants (dve/vegetation.hpp). Vulkan renderer only; must outlive the renderer or be cleared first.
+    const dve::vegetation::VegetationField* vegetation{};
+    double vegetationSeconds{};   // moves wind and water on leaves
+    // Stills: this and the frames before it since it was set show the same moment, and are averaged. Needs
+    // VulkanPlayerRendererOptions::temporalAntiAliasing.
+    bool averageFrames{};
 };
 
 struct GpuPassTimings {
@@ -84,7 +91,7 @@ struct GpuPassTimings {
     double splitRcGatherMs{};
     double splitRcUpsampleMs{};
     double splitRcTotalGpuMs{};
-    double mainSceneMs{};
+    double mainSceneMs{};       // sun shadows included
     double tonemapMs{};
     double totalGpuMs{};
 };
@@ -100,6 +107,11 @@ struct PlayerRenderStats {
     std::uint64_t hitRays{};
     render::PolygonRenderStats polygons;
     render::CpuFogStats fog;
+    std::uint64_t vegetationCopies{};
+    std::uint64_t vegetationTriangles{};
+    std::uint64_t vegetationShadowTriangles{};
+    std::uint64_t vegetationDraws{};
+    double vegetationSelectMilliseconds{};
     std::uint64_t scaledPolygonAssets{};
     std::uint64_t scaledPolygonCopies{};
     GpuPassTimings gpu;

@@ -792,6 +792,8 @@ bool record_live_environment_frame(rhi::IDevice& device,
             stats.materialTriangles += static_cast<std::uint64_t>(item.submesh->indexCount / 3U) *
                                        item.draw->instanceCount;
         }
+        if (frame.extraGeometry != nullptr &&
+            !frame.extraGeometry->record_depth(device, commands, renderer.frameGroup, error)) return fail();
         if (!device.end_render_pass(commands, error) || !end_label()) return fail();
         if (wantTimestamps && !device.write_timestamp(commands, renderer.timestampPool, 1U, error)) return fail();
         const auto prepassSubmitted = device.submit(commands, error);
@@ -889,6 +891,9 @@ bool record_live_environment_frame(rhi::IDevice& device,
                     if (renderStaticCasters) stats.staticShadowDraws += dashrStats.draws;
                     else stats.dynamicShadowDraws += dashrStats.draws;
                 }
+                if (!renderStaticCasters && frame.extraGeometry != nullptr &&
+                    !frame.extraGeometry->record_shadow(device, commands, renderer.frameGroup,
+                        cascadeGroups[region.cascadeIndex], region.cascadeIndex, error)) return false;
                 ++stats.cascadesRendered;
                 if (renderStaticCasters) ++stats.staticCascadesRendered;
                 else ++stats.dynamicCascadesRendered;
@@ -963,10 +968,21 @@ bool record_live_environment_frame(rhi::IDevice& device,
         if (!mainFrameGroup) return fail();
         transientGroups.push_back(mainFrameGroup);
     }
+    if (frame.extraGeometry != nullptr && !frame.depthReady) {
+        rhi::RenderPassDesc depthPass;
+        depthPass.debugName = "Live extra geometry depth";
+        depthPass.depth = rhi::RenderPassDepthAttachment{frame.depthTarget, true, 1.0F};
+        if (!device.begin_render_pass(commands, depthPass, error) ||
+            !device.set_viewport(commands, {0.0F, 0.0F, static_cast<float>(frame.width),
+                                            static_cast<float>(frame.height), 0.0F, 1.0F}, error) ||
+            !device.set_scissor(commands, {0, 0, frame.width, frame.height}, error) ||
+            !frame.extraGeometry->record_depth(device, commands, renderer.frameGroup, error) ||
+            !device.end_render_pass(commands, error)) return fail();
+    }
     rhi::RenderPassDesc pass;
     pass.debugName = "Live environment main pass";
     pass.colors.push_back({frame.colorTarget, true, 0.0F, 0.0F, 0.0F, 1.0F});
-    pass.depth = rhi::RenderPassDepthAttachment{frame.depthTarget, true, 1.0F};
+    pass.depth = rhi::RenderPassDepthAttachment{frame.depthTarget, frame.extraGeometry == nullptr, 1.0F};
     if (!device.begin_render_pass(commands, pass, error) ||
         !device.set_viewport(commands, {0.0F, 0.0F, static_cast<float>(frame.width),
                                         static_cast<float>(frame.height), 0.0F, 1.0F}, error) ||
@@ -1014,6 +1030,8 @@ bool record_live_environment_frame(rhi::IDevice& device,
                                        item.draw->instanceCount;
         }
     }
+    if (frame.extraGeometry != nullptr &&
+        !frame.extraGeometry->record_main(device, commands, mainFrameGroup, lighting.bindGroup, error)) return fail();
     if (!device.end_render_pass(commands, error)) return fail();
     if (!atlas_state(rhi::ResourceState::ShaderRead, rhi::ResourceState::DepthWrite)) return fail();
     if (!end_label()) return fail();

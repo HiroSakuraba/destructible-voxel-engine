@@ -166,6 +166,27 @@
       "notes": "mikktspace.c is altered: QuickSort() and QuickSortEdges() guard a 32-bit rotate that shifted by 32 (undefined behaviour). The change is marked in the file header and described in the notice text."
     },
     {
+      "id": "treegen_native", "name": "treegen-native", "upstream": "https://github.com/HiroSakuraba/treegen-native",
+      "kind": "vendored-subset", "license": "MIT", "copyleft": "none",
+      "match": {"sources": ["third_party/treegen_native/*"]},
+      "texts": [{"repo": "third_party/treegen_native/LICENSE"}],
+      "notes": "Grows the trees and plants of dve::vegetation."
+    },
+    {
+      "id": "terrain3d_scatter", "name": "terrain3d_scatter (core)", "upstream": "https://github.com/HiroSakuraba/terrain3d_scatter",
+      "kind": "vendored-subset", "license": "MIT", "copyleft": "none",
+      "match": {"sources": ["src/vegetation/vegetation_field.cpp"]},
+      "texts": [{"repo": "third_party/terrain3d_scatter/LICENSE"}],
+      "notes": "Header-only placement rules."
+    },
+    {
+      "id": "weedsjs", "name": "WeedsJS (baked plant models)", "upstream": "https://github.com/HiroSakuraba/WeedsJS",
+      "kind": "adaptation", "license": "MIT", "copyleft": "none",
+      "match": {"sources": ["src/vegetation/grow_plant.cpp"]},
+      "texts": [{"repo": "assets/vegetation/WeedsJS-LICENSE.txt"}],
+      "notes": "assets/vegetation/weedsjs.dveplants holds models that tools/vegetation/bake_weedsjs.mjs made with WeedsJS."
+    },
+    {
       "id": "bs_cloth", "name": "BS-Cloth (adapted concepts)", "upstream": "https://github.com/Simulation-Intelligence/BS-Cloth", "kind": "adaptation",
       "license": "Apache-2.0", "copyleft": "none",
       "match": {"sources": ["src/bspline_cloth.cpp"]},

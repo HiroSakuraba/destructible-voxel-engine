@@ -15,6 +15,7 @@
 *.dvox binary
 *.dvepak binary
 *.dvesample binary
+*.dveplants binary
 *.dvepixel binary
 *.dfluoddity binary
 

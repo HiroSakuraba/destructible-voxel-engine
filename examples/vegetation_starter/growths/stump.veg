@@ -1,0 +1,11 @@
+DVE_VEGETATION 1
+field size=4 spacing=0.5 seed=1 quality=film
+wind speed=0
+light sky=physical azimuth=215 height=42 exposure=0.6
+ground soil=litter hills=0 bumps=0 shade=0.4 tile=1.2
+place stump:oak x=0 z=0 radius=.16 fungus=honey fungus_count=60 moss=cushion moss_cover=.3
+place log:birch x=-.7 z=-.3 turn=20 length=.6 radius=.1 seed=3 fungus=chicken-of-the-woods fungus_count=16 lichen=shield lichen_cover=.2
+place stone:granite x=.75 z=-.2 radius=.2 lichen=map,grey-crust,brown-crust moss=cushion moss_cover=.35
+place fungus:fly-agaric x=.3 z=.45
+place fungus:veiled-lady x=-.35 z=.4
+view front x=0 z=2.2 eye=1.0 to_x=0 to_z=0 to_eye=.2 fov=38

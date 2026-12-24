@@ -1982,6 +1982,50 @@ if(DVE_ENABLE_LUA)
     endif()
 endif()
 
+# Vegetation: plants grown by treegen-native and WeedsJS, placed by the core of terrain3d_scatter
+# (third_party/, all MIT). See docs/VEGETATION.md.
+file(GLOB_RECURSE DVE_TREEGEN_SOURCES CONFIGURE_DEPENDS
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/treegen_native/src/*.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/treegen_native/pbr/src/*.cpp)
+add_library(dve_treegen STATIC ${DVE_TREEGEN_SOURCES})
+target_include_directories(dve_treegen
+    PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/third_party/treegen_native/include> $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/third_party/treegen_native/pbr/include>
+    PRIVATE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/third_party/treegen_native/src>)
+target_compile_features(dve_treegen PRIVATE cxx_std_23)
+set_target_properties(dve_treegen PROPERTIES POSITION_INDEPENDENT_CODE ON CXX_VISIBILITY_PRESET hidden)
+# Both are normally shared libraries: "building" them is what makes their headers right for a static one
+target_compile_definitions(dve_treegen PRIVATE TG_BUILD TG_PBR_BUILD)
+if(MSVC)
+    target_compile_options(dve_treegen PRIVATE /permissive- /utf-8 /fp:precise /bigobj /W0)
+else()
+    target_compile_options(dve_treegen PRIVATE -ffp-contract=off -w)
+endif()
+
+add_library(dve_vegetation
+    src/vegetation/grow_plant.cpp
+    src/vegetation/leaf_blade.cpp
+    src/vegetation/leaf_plant.cpp
+    src/vegetation/growth.cpp
+    src/vegetation/grass.cpp
+    src/vegetation/fungus.cpp
+    src/vegetation/moss_lichen.cpp
+    src/vegetation/plant_forms.cpp
+    src/vegetation/vegetation_field.cpp)
+add_library(dve::vegetation ALIAS dve_vegetation)
+target_include_directories(dve_vegetation PUBLIC ${DVE_PUBLIC_INCLUDE_DIRS})
+target_include_directories(dve_vegetation SYSTEM PRIVATE third_party/terrain3d_scatter/core)
+target_compile_features(dve_vegetation PUBLIC cxx_std_23)
+target_compile_definitions(dve_vegetation PRIVATE TG_BUILD TG_PBR_BUILD
+    DVE_VEGETATION_PACK="${CMAKE_CURRENT_SOURCE_DIR}/assets/vegetation/weedsjs.dveplants")
+target_link_libraries(dve_vegetation PUBLIC dve::core PRIVATE dve_treegen Threads::Threads)
+if(MSVC)
+    target_compile_options(dve_vegetation PRIVATE /W4 /permissive- /utf-8)
+else()
+    target_compile_options(dve_vegetation PRIVATE -Wall -Wextra -Wpedantic -Wshadow)
+endif()
+add_executable(dve_grow_plant apps/dve_grow_plant.cpp)
+target_link_libraries(dve_grow_plant PRIVATE dve::vegetation)
+
 # dve_player (packaging/player plan, Phase 2): a game runtime that never links dve_editor.
 # dve_player_runtime is platform-neutral (no SDL): boot from a ContentSource, fixed-step loop,
 # input bindings, Lua when built, and the CPU renderer behind IPlayerRenderer. The dve_player
@@ -1998,7 +2042,7 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
     add_library(dve::player_runtime ALIAS dve_player_runtime)
     target_include_directories(dve_player_runtime PUBLIC ${DVE_PUBLIC_INCLUDE_DIRS})
     target_compile_features(dve_player_runtime PUBLIC cxx_std_23)
-    target_link_libraries(dve_player_runtime PUBLIC dve::core dve::render_bridge dve::platform)
+    target_link_libraries(dve_player_runtime PUBLIC dve::core dve::render_bridge dve::platform dve::vegetation)
     if(MSVC)
         target_compile_options(dve_player_runtime PRIVATE /W4 /permissive-)
     else()
@@ -2009,7 +2053,7 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
     # build time and embedded in the library, so the player ships no loose .spv files. Without
     # a SPIR-V-capable DXC the backend still links but reports itself unavailable.
     if(TARGET dve_rhi_vulkan)
-        target_sources(dve_player_runtime PRIVATE src/player/vulkan_player_renderer.cpp src/player/crystal_pass.cpp)
+        target_sources(dve_player_runtime PRIVATE src/player/vulkan_player_renderer.cpp src/player/crystal_pass.cpp src/player/foliage_pass.cpp)
         target_link_libraries(dve_player_runtime PUBLIC dve::rhi_vulkan)
         target_compile_definitions(dve_player_runtime PUBLIC DVE_PLAYER_HAVE_VULKAN=1)
         find_program(DVE_DXC_EXECUTABLE NAMES dxc HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin")
@@ -2033,7 +2077,7 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
             set(_dve_player_spv)
             foreach(_shader IN ITEMS live_ibl_material_vs live_ibl_material_ps live_environment_skybox_vs
                                      live_environment_skybox_ps live_csm_caster_vs live_csm_caster_ps
-                                     player_present_vs player_present_ps player_rtp_volume_ps player_crystal_vs player_crystal_ps player_crystal_depth_ps player_crystal_copy_ps player_ssao_ps player_traced_ao_ps player_traced_gi_ps player_rc_cascade_ps player_rc_gather_ps player_gi_temporal_ps player_gi_upsample_ps player_split_rc_surface_cs player_split_rc_trace_cs player_split_rc_upsample_cs player_split_rc_clear_cs player_split_rc_prepare_cs player_split_rc_weighted_merge_cs split_rc_probe_assign_cs split_rc_intervals_cs split_rc_compact_offsets_cs split_rc_build_queries_cs split_rc_accumulate_cs split_rc_resolve_cs split_rc_spatial_merge_cs split_rc_scatter_cs split_rc_diffuse_gather_cs)
+                                     player_present_vs player_present_ps player_rtp_volume_ps player_crystal_vs player_crystal_ps player_crystal_depth_ps player_crystal_copy_ps player_ssao_ps player_traced_ao_ps player_traced_gi_ps player_rc_cascade_ps player_rc_gather_ps player_gi_temporal_ps player_gi_upsample_ps player_split_rc_surface_cs player_split_rc_trace_cs player_split_rc_upsample_cs player_split_rc_clear_cs player_split_rc_prepare_cs player_split_rc_weighted_merge_cs split_rc_probe_assign_cs split_rc_intervals_cs split_rc_compact_offsets_cs split_rc_build_queries_cs split_rc_accumulate_cs split_rc_resolve_cs split_rc_spatial_merge_cs split_rc_scatter_cs split_rc_diffuse_gather_cs player_foliage_vs player_foliage_shadow_vs player_foliage_depth_ps player_foliage_ps player_temporal_aa_ps)
                 if(_shader MATCHES "_vs$")
                     set(_profile vs_6_0)
                 elseif(_shader MATCHES "_cs$")

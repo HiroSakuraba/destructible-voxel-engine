@@ -16,6 +16,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <iomanip>
+#include <fstream>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -25,6 +26,7 @@
 #include <vector>
 
 #if defined(DVE_PLAYER_HAVE_AUDIO)
+#include "dve/vegetation.hpp"
 #include "dve/audio/mixer.hpp"
 #include "dve/audio/sdl_synth_audio_device.hpp"
 #include "dve/audio/vehicle_audio.hpp"
@@ -138,6 +140,16 @@ window / rendering
   --rtp-quality low|medium|high   smoke grid 24, 40 or 56 cells wide (default medium)
   --rtp-once                play a one-shot effect once instead of looping it
   --rtp-impacts             voxel damage inside the effect's volume sets off a burst there
+  --vegetation FILE.veg     vulkan: grow a field of plants (docs/VEGETATION.md)
+  --vegetation-quality game|film   override the file's preset
+  --vegetation-view NAME    look from a view of the file
+  --season 0..1             override the file's season: 0 summer, 0.45 full colour, 1 dry
+  --wetness 0..1 --rain 0..1   override the file's water on leaves
+  --sun AZIMUTH,ELEVATION   override the sun's direction, degrees
+  --exposure x              with --vegetation: brightness of the picture (default 1)
+  --aa on|off               vulkan: smooth edges over frames (default: on with --vegetation)
+  --still                   with --frames N: average the N frames of one moment into the screenshot
+  --shadow-distance m --shadow-resolution n   vulkan: reach and texels of the sun's shadow maps
   --ibl split-sum|she       vulkan: glossy reflection model (default split-sum;
                              SHE fits asynchronously, fallback for sharp surfaces)
   --sky colors|physical     override the scene's sky model (physical: atmosphere sky, sun colour and
@@ -187,6 +199,15 @@ struct Options {
     CpuRenderQuality quality{CpuRenderQuality::Fast};
     bool vulkan{};
     bool vsync{true};
+    std::filesystem::path vegetation{};
+    std::string vegetationQuality{}, vegetationView{};
+    std::optional<std::pair<float, float>> sun;
+    std::optional<float> season, wetness, rain;
+    std::optional<bool> antiAliasing;
+    bool still{};
+    float shadowDistance{};
+    float exposure{1.0F};
+    std::uint32_t shadowResolution{};
     std::string aoMode{"screen"};   // vulkan: screen | voxel | off
     std::filesystem::path rtpPreset{};
     std::string rtpQuality{"medium"};       // low | medium | high
@@ -339,6 +360,35 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
             options.giMode = *v;
         } else if (argument == "--free-camera") {
             options.freeCamera = true;
+        } else if (argument == "--vegetation") {
+            if (!(v = value())) return bad("--vegetation needs a .veg path");
+            options.vegetation = *v;
+        } else if (argument == "--vegetation-quality") {
+            if (!(v = value()) || (*v != "game" && *v != "film")) return bad("--vegetation-quality must be game or film");
+            options.vegetationQuality = *v;
+        } else if (argument == "--vegetation-view") {
+            if (!(v = value())) return bad("--vegetation-view needs a name");
+            options.vegetationView = *v;
+        } else if (argument == "--sun") {
+            float azimuth{}, elevation{}; char extra{};
+            if (!(v = value()) || std::sscanf(v->c_str(), "%f,%f%c", &azimuth, &elevation, &extra) != 2 || !(std::abs(azimuth) <= 360.0F) || !(std::abs(elevation) <= 90.0F))
+                return bad("--sun needs AZIMUTH,ELEVATION in degrees");
+            options.sun = std::pair{azimuth, elevation};
+        } else if (argument == "--season" || argument == "--wetness" || argument == "--rain") {
+            float amount{}; char extra{};
+            if (!(v = value()) || std::sscanf(v->c_str(), "%f%c", &amount, &extra) != 1 || !(amount >= 0.0F && amount <= 1.0F)) return bad(argument + " needs a number from 0 to 1");
+            (argument == "--season" ? options.season : argument == "--rain" ? options.rain : options.wetness) = amount;
+        } else if (argument == "--aa") {
+            if (!(v = value()) || (*v != "on" && *v != "off")) return bad("--aa must be on or off");
+            options.antiAliasing = *v == "on";
+        } else if (argument == "--still") {
+            options.still = true;
+        } else if (argument == "--exposure") {
+            if (!(v = value()) || !((options.exposure = std::strtof(v->c_str(), nullptr)) > 0.0F && options.exposure <= 64.0F)) return bad("--exposure must be above 0, at most 64");
+        } else if (argument == "--shadow-distance") {
+            if (!(v = value()) || !((options.shadowDistance = std::strtof(v->c_str(), nullptr)) >= 5.0F && options.shadowDistance <= 2000.0F)) return bad("--shadow-distance must be 5..2000");
+        } else if (argument == "--shadow-resolution") {
+            if (!(v = value()) || (options.shadowResolution = static_cast<std::uint32_t>(std::strtoul(v->c_str(), nullptr, 10))) < 256U || options.shadowResolution > 8192U) return bad("--shadow-resolution must be 256..8192");
         } else if (argument == "--no-vsync") {
             options.vsync = false;
         } else if (argument == "--fullscreen") {
@@ -727,6 +777,27 @@ int run(int argc, char** argv) {
     }
 #endif
 
+    // --- Plants -----------------------------------------------------------------------------
+    std::unique_ptr<vegetation::VegetationField> plants;
+    const vegetation::VegetationViewpoint* plantView = nullptr;
+    if (!options.vegetation.empty()) {
+        const auto start = Clock::now();
+        std::ifstream file(options.vegetation, std::ios::binary);
+        const std::string text(std::istreambuf_iterator<char>(file), {});
+        if (!file) { std::cerr << "dve_player: cannot read " << options.vegetation.string() << '\n'; return kExitContentError; }
+        std::optional<vegetation::PlantQuality> quality;
+        if (!options.vegetationQuality.empty()) quality = options.vegetationQuality == "film" ? vegetation::PlantQuality::Film : vegetation::PlantQuality::Game;
+        if (!(plants = vegetation::load_vegetation(text, quality, &error))) { std::cerr << "dve_player: " << options.vegetation.string() << ": " << error << '\n'; return kExitContentError; }
+        if (options.season) plants->season = *options.season;
+        if (options.wetness) plants->wetness = *options.wetness;
+        if (options.rain) plants->rain = *options.rain;
+        for (const auto& v : plants->viewpoints) if (v.name == options.vegetationView) plantView = &v;
+        if (plantView == nullptr && !options.vegetationView.empty()) { std::cerr << "dve_player: the .veg file has no view '" << options.vegetationView << "'\n"; return kExitUsage; }
+        log("grew " + std::to_string(plants->groups.size()) + " plants, placed " + std::to_string(plants->instance_count()) + " copies in " +
+            format_ms(std::chrono::duration<double, std::milli>(Clock::now() - start).count()) + " ms");
+        if (!options.vulkan) log("plants are drawn with --renderer vulkan only; this renderer shows their ground");
+    }
+
     // --- Renderer ---------------------------------------------------------------------------
     std::unique_ptr<IPlayerRenderer> renderer;
 #if defined(DVE_PLAYER_HAVE_VULKAN)
@@ -751,6 +822,16 @@ int run(int argc, char** argv) {
                 return kExitRuntimeError;
             }
         }
+        vulkanOptions.temporalAntiAliasing = options.antiAliasing.value_or(plants != nullptr);
+        if (plants) {
+            const bool film = plants->quality == vegetation::PlantQuality::Film;
+            vulkanOptions.shadowCascades = 4U; vulkanOptions.shadowCascadeResolution = film ? 4096U : 1536U; vulkanOptions.shadowDistanceMeters = film ? 160.0F : 120.0F;
+            // Small fields are looked at closely: no texels for what is not there
+            const float side = plants->gridSpacing * static_cast<float>(plants->gridSize);
+            if (plants->ground) vulkanOptions.shadowDistanceMeters = std::min(vulkanOptions.shadowDistanceMeters, side * 0.75F + (plantView != nullptr ? std::hypot(plantView->position.x, plantView->position.z) : side));
+        }
+        if (options.shadowDistance > 0.0F) vulkanOptions.shadowDistanceMeters = options.shadowDistance;
+        if (options.shadowResolution > 0U) vulkanOptions.shadowCascadeResolution = options.shadowResolution;
         vulkanOptions.presentMode = options.vsync ? rhi::PresentMode::Fifo : rhi::PresentMode::Mailbox;
         // Frame hashes, reference images and screenshots read the rendered frame back.
         vulkanOptions.captureFrames = options.hash || !options.expectHashes.empty() || options.referenceImage ||
@@ -795,6 +876,8 @@ int run(int argc, char** argv) {
         const float cp = std::cos(cameraPitch);
         return {std::sin(cameraYaw) * cp, std::sin(cameraPitch), -std::cos(cameraYaw) * cp};
     };
+    const auto plantStart = Clock::now();
+    PlayerRenderStats lastStats;
     const auto render_frame = [&](bool captureWindow) -> bool {
         const auto frameStart = Clock::now();
         const float aspect = static_cast<float>(renderWidth) / static_cast<float>(renderHeight);
@@ -838,6 +921,34 @@ int run(int argc, char** argv) {
             view.camera.position = cameraPosition;
             view.camera.target = {cameraPosition.x + sine * cp, cameraPosition.y + std::sin(cameraPitch),
                                   cameraPosition.z - cosine * cp};
+        }
+        if (options.sun) {
+            const float azimuth = options.sun->first * 0.017453293F, elevation = options.sun->second * 0.017453293F;
+            view.environment.sunDirection = {std::sin(azimuth) * std::cos(elevation), std::sin(elevation), -std::cos(azimuth) * std::cos(elevation)};
+        }
+        if (plants) {
+            const vegetation::VegetationLight& light = plantView != nullptr ? plantView->light : plants->light;
+            if (light.azimuthDegrees && !options.sun) {
+                const float azimuth = *light.azimuthDegrees * 0.017453293F, elevation = light.heightDegrees * 0.017453293F;
+                view.environment.sunDirection = {std::sin(azimuth) * std::cos(elevation), std::sin(elevation), -std::cos(azimuth) * std::cos(elevation)};
+            }
+            view.environment.sunIntensity *= light.sun;
+            view.environment.exposure *= light.exposure * options.exposure;
+            if (light.physicalSky) view.environment.skyMode = SkyMode::Physical;
+            view.vegetation = plants.get();
+            view.vegetationSeconds = options.still ? 1.7 : deterministic ? static_cast<double>(framesRendered) * static_cast<double>(options.fixedDt) : std::chrono::duration<double>(frameStart - plantStart).count();
+            view.averageFrames = options.still;
+            if (plants->ground) {
+                GameRenderObject ground;
+                ground.id = 0x7FFFFFF1U; ground.kind = GameGeometryKind::Polygon; ground.polygon = plants->ground.get();
+                ground.transform.position = plants->origin;
+                objects.push_back(ground); view.objects = objects;
+            }
+            if (plantView != nullptr && !options.freeCamera) {
+                view.camera.position = plantView->position; view.camera.target = plantView->target;
+                view.camera.verticalFieldOfViewRadians = plantView->verticalFieldOfViewRadians;
+                view.camera.nearPlane = 0.02F; view.camera.farPlane = 1500.0F;
+            }
         }
         if (!options.skyOverride.empty())
             view.environment.skyMode = options.skyOverride == "physical" ? SkyMode::Physical : SkyMode::Colors;
@@ -888,6 +999,7 @@ int run(int argc, char** argv) {
         if (!renderer->present(&error)) return false;
         const PlayerRenderStats stats = renderer->last_stats();
         renderTimes.add(stats.renderMilliseconds);
+        lastStats = stats;
         if (stats.gpu.valid) gpuFrames.push_back(stats.gpu);
         frameTimes.add(std::chrono::duration<double, std::milli>(Clock::now() - frameStart).count());
         ++framesRendered;
@@ -1088,6 +1200,10 @@ int run(int argc, char** argv) {
               << "render_ms_max=" << format_ms(renderTimes.maximum) << '\n'
               << "frame_ms_avg=" << format_ms(frameTimes.average()) << '\n'
               << "tick_ms_avg=" << format_ms(tickTimes.average()) << '\n';
+    if (plants)
+        std::cout << "vegetation_copies=" << lastStats.vegetationCopies << " of " << plants->instance_count() << '\n'
+                  << "vegetation_triangles=" << lastStats.vegetationTriangles << " shadow=" << lastStats.vegetationShadowTriangles << '\n'
+                  << "vegetation_draws=" << lastStats.vegetationDraws << " select_ms=" << format_ms(lastStats.vegetationSelectMilliseconds) << '\n';
     if (!gpuFrames.empty()) {
         const std::size_t startIndex = gpuFrames.size() >= 2U ? 1U : 0U;
         const auto format_gpu_ms = [](double ms) {

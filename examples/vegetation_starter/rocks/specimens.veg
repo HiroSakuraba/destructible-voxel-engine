@@ -1,0 +1,37 @@
+DVE_VEGETATION 1
+# A box of hand specimens. quality=film for close stills
+field size=4 spacing=0.5 seed=1 quality=game
+wind speed=0
+light sky=physical azimuth=215 height=48 exposure=0.4
+ground soil=sand hills=0 bumps=0 tile=2
+place stone:obsidian x=-0.438 z=-0.330 turn=0 radius=0.06 sunk=0.02
+place stone:flint x=-0.262 z=-0.330 turn=47 radius=0.06 sunk=0.02
+place stone:chert x=-0.087 z=-0.330 turn=94 radius=0.06 sunk=0.02
+place stone:coal x=0.087 z=-0.330 turn=141 radius=0.06 sunk=0.02
+place stone:quartzite x=0.262 z=-0.330 turn=188 radius=0.06 sunk=0.02
+place stone:rose-quartz x=0.438 z=-0.330 turn=235 radius=0.06 sunk=0.02
+place stone:amazonite-granite x=-0.438 z=-0.165 turn=282 radius=0.06 sunk=0.02
+place stone:white-granite x=-0.262 z=-0.165 turn=329 radius=0.06 sunk=0.02
+place stone:red-granite x=-0.087 z=-0.165 turn=16 radius=0.06 sunk=0.02
+place stone:diorite x=0.087 z=-0.165 turn=63 radius=0.06 sunk=0.02
+place stone:gabbro x=0.262 z=-0.165 turn=110 radius=0.06 sunk=0.02
+place stone:peridotite x=0.438 z=-0.165 turn=157 radius=0.06 sunk=0.02
+place stone:conglomerate x=-0.438 z=0.000 turn=204 radius=0.06 sunk=0.02
+place stone:breccia x=-0.262 z=0.000 turn=251 radius=0.06 sunk=0.02
+place stone:bauxite x=-0.087 z=0.000 turn=298 radius=0.06 sunk=0.02
+place stone:tuff x=0.087 z=0.000 turn=345 radius=0.06 sunk=0.02
+place stone:pumice x=0.262 z=0.000 turn=32 radius=0.06 sunk=0.02
+place stone:scoria x=0.438 z=0.000 turn=79 radius=0.06 sunk=0.02
+place stone:gneiss x=-0.438 z=0.165 turn=126 radius=0.06 sunk=0.02
+place stone:pink-gneiss x=-0.262 z=0.165 turn=173 radius=0.06 sunk=0.02
+place stone:schist x=-0.087 z=0.165 turn=220 radius=0.06 sunk=0.02
+place stone:marble x=0.087 z=0.165 turn=267 radius=0.06 sunk=0.02
+place stone:slate x=0.262 z=0.165 turn=314 radius=0.06 sunk=0.02
+place stone:serpentinite x=0.438 z=0.165 turn=1 radius=0.06 sunk=0.02
+place stone:malachite x=-0.438 z=0.330 turn=48 radius=0.06 sunk=0.02
+place stone:azurite x=-0.262 z=0.330 turn=95 radius=0.06 sunk=0.02
+place stone:rhodochrosite x=-0.087 z=0.330 turn=142 radius=0.06 sunk=0.02
+place stone:bornite x=0.087 z=0.330 turn=189 radius=0.06 sunk=0.02
+place stone:agate x=0.262 z=0.330 turn=236 radius=0.06 sunk=0.02
+place stone:jade x=0.438 z=0.330 turn=283 radius=0.06 sunk=0.02
+view v x=0 z=1.05 eye=1.2 to_x=0 to_z=0.02 to_eye=0.03 fov=38

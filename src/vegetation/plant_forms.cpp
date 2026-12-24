@@ -194,45 +194,20 @@ std::optional<CookedVoxelAsset> voxelize_plant(const PlantAsset& plant, float vo
     CookedVoxelAsset asset(objectId);
     asset.voxelSizeMeters = voxel;
     // Colours: the 5-bit-per-channel shades that are used most, others go to the nearest of them
-    const auto shade_of = [](Float3 c, bool wood) { const auto q = [](float v) { return std::min(31U, static_cast<std::uint32_t>(linear_to_srgb(std::clamp(v, 0.0F, 1.0F)) * 31.0F + 0.5F)); }; return q(c.x) | q(c.y) << 5U | q(c.z) << 10U | (wood ? 1U << 15U : 0U); };
+    // kind: 0 leaf, 1 wood, 2 stone
+    const auto shade_of = [](Float3 c, std::uint32_t kind) { const auto q = [](float v) { return std::min(31U, static_cast<std::uint32_t>(linear_to_srgb(std::clamp(v, 0.0F, 1.0F)) * 31.0F + 0.5F)); }; return q(c.x) | q(c.y) << 5U | q(c.z) << 10U | kind << 15U; };
+    const std::uint32_t firm = plant.stone ? 2U : 1U;
     std::unordered_map<std::uint32_t, std::uint32_t> uses;
     for (auto it = cells.begin(); it != cells.end();) {
         if (it->second.count < std::max(1.0F, 0.2F * it->second.tries)) { it = cells.erase(it); continue; }
         it->second.color = it->second.color * (1.0F / it->second.count);
-        ++uses[shade_of(it->second.color, it->second.wood)]; ++it;
+        ++uses[shade_of(it->second.color, it->second.wood ? firm : 0U)]; ++it;
     }
     if (cells.empty()) { set_error(error, "these voxels are too large for this plant"); return std::nullopt; }
-    std::vector<std::pair<std::uint32_t, std::uint32_t>> order(uses.begin(), uses.end());
-    std::sort(order.begin(), order.end(), [](const auto& l, const auto& r) { return l.second != r.second ? l.second > r.second : l.first < r.first; });
-    if (order.size() > 250U) order.resize(250U);
-    VoxelMaterialDefinition air; air.name = "unused"; asset.materials.push_back(air);
-    std::vector<Float3> shades;
-    for (const auto& [code, n] : order) {
-        VoxelMaterialDefinition m;
-        const bool wood = (code & 1U << 15U) != 0U;
-        const Float3 c{srgb_to_linear(static_cast<float>(code & 31U) / 31.0F), srgb_to_linear(static_cast<float>(code >> 5U & 31U) / 31.0F), srgb_to_linear(static_cast<float>(code >> 10U & 31U) / 31.0F)};
-        m.name = (wood ? "wood " : "leaf ") + std::to_string(shades.size());
-        m.baseColor = {c.x, c.y, c.z, 1.0F}; m.roughness = wood ? 0.9F : 0.65F;
-        m.densityKilogramsPerCubicMeter = wood ? 650.0F : 120.0F; m.structuralStrength = wood ? 1.2F : 0.15F; m.fractureResistance = wood ? 1.5F : 0.2F; m.flammability = wood ? 0.6F : 0.8F; m.structural = wood;
-        asset.materials.push_back(std::move(m)); shades.push_back(c);
-    }
-    std::unordered_map<std::uint32_t, MaterialId> chosen;
-    const auto material = [&](Float3 c, bool wood) {
-        const auto [it, fresh] = chosen.try_emplace(shade_of(c, wood), MaterialId{1});
-        if (fresh) {
-            float best = 1.0e30F;
-            for (std::size_t i = 0; i < shades.size(); ++i) {
-                const Float3 d = shades[i] - c; const float far = dot3(d, d) + ((order[i].first >> 15U != 0U) != wood ? 10.0F : 0.0F);
-                if (far < best) { best = far; it->second = static_cast<MaterialId>(i + 1U); }
-            }
-        }
-        return it->second;
-    };
-    for (const auto& [k, cell] : cells) (void)asset.object.set_voxel(place(k), material(cell.color, cell.wood));
     // Trunks are solid: what outside air cannot reach within a slice is wood
     std::map<std::int32_t, std::vector<Int3>> slices;
     for (const auto& [k, cell] : cells) if (cell.wood) slices[place(k).y].push_back(place(k));
-    const MaterialId heart = material({0.35F, 0.22F, 0.12F}, true);
+    struct Core { Int3 at; PlantInside of; }; std::vector<Core> cores;
     for (const auto& [y, ring] : slices) {
         std::int32_t x0 = ring.front().x, x1 = x0, z0 = ring.front().z, z1 = z0;
         for (const Int3& v : ring) { x0 = std::min(x0, v.x); x1 = std::max(x1, v.x); z0 = std::min(z0, v.z); z1 = std::max(z1, v.z); }
@@ -247,8 +222,41 @@ std::optional<CookedVoxelAsset> voxelize_plant(const PlantAsset& plant, float vo
             for (int k = 0; k < 4; ++k) { const auto nx = x + (k == 0) - (k == 1), nz = z + (k == 2) - (k == 3); if (nx >= 0 && nz >= 0 && nx < w && nz < d && at(nx, nz) == 0U) { at(nx, nz) = 2U; open.emplace_back(nx, nz); } }
         }
         for (std::int64_t z = 0; z < d; ++z) for (std::int64_t x = 0; x < w; ++x) if (at(x, z) == 0U)
-            (void)asset.object.set_voxel({static_cast<std::int32_t>(x) + x0 - 1, y, static_cast<std::int32_t>(z) + z0 - 1}, heart);
+{
+            const Int3 v{static_cast<std::int32_t>(x) + x0 - 1, y, static_cast<std::int32_t>(z) + z0 - 1}; Core core{v, {}};
+            if (plant.inside) core.of = plant.inside({(static_cast<float>(v.x) + 0.5F) * voxel, (static_cast<float>(v.y) + 0.5F) * voxel, (static_cast<float>(v.z) + 0.5F) * voxel});
+            ++uses[shade_of(core.of.color, core.of.stone ? 2U : 1U)]; cores.push_back(core);
+        }
     }
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> order(uses.begin(), uses.end());
+    std::sort(order.begin(), order.end(), [](const auto& l, const auto& r) { return l.second != r.second ? l.second > r.second : l.first < r.first; });
+    if (order.size() > 250U) order.resize(250U);
+    VoxelMaterialDefinition air; air.name = "unused"; asset.materials.push_back(air);
+    std::vector<Float3> shades;
+    for (const auto& [code, n] : order) {
+        VoxelMaterialDefinition m;
+        const std::uint32_t what = code >> 15U; const bool wood = what == 1U, stone = what == 2U;
+        const Float3 c{srgb_to_linear(static_cast<float>(code & 31U) / 31.0F), srgb_to_linear(static_cast<float>(code >> 5U & 31U) / 31.0F), srgb_to_linear(static_cast<float>(code >> 10U & 31U) / 31.0F)};
+        m.name = (stone ? "stone " : wood ? "wood " : "leaf ") + std::to_string(shades.size());
+        m.baseColor = {c.x, c.y, c.z, 1.0F}; m.roughness = wood ? 0.9F : 0.65F;
+        m.densityKilogramsPerCubicMeter = wood ? 650.0F : 120.0F; m.structuralStrength = wood ? 1.2F : 0.15F; m.fractureResistance = wood ? 1.5F : 0.2F; m.flammability = wood ? 0.6F : 0.8F; m.structural = wood;
+        if (stone) { m.roughness = 0.8F; m.densityKilogramsPerCubicMeter = 2650.0F; m.structuralStrength = 6.0F; m.fractureResistance = 5.0F; m.flammability = 0.0F; m.structural = true; }
+        asset.materials.push_back(std::move(m)); shades.push_back(c);
+    }
+    std::unordered_map<std::uint32_t, MaterialId> chosen;
+    const auto material = [&](Float3 c, std::uint32_t kind) {
+        const auto [it, fresh] = chosen.try_emplace(shade_of(c, kind), MaterialId{1});
+        if (fresh) {
+            float best = 1.0e30F;
+            for (std::size_t i = 0; i < shades.size(); ++i) {
+                const Float3 d = shades[i] - c; const float far = dot3(d, d) + (order[i].first >> 15U != kind ? 10.0F : 0.0F);
+                if (far < best) { best = far; it->second = static_cast<MaterialId>(i + 1U); }
+            }
+        }
+        return it->second;
+    };
+    for (const auto& [k, cell] : cells) (void)asset.object.set_voxel(place(k), material(cell.color, cell.wood ? firm : 0U));
+    for (const Core& core : cores) (void)asset.object.set_voxel(core.at, material(core.of.color, core.of.stone ? 2U : 1U));
     return asset;
 }
 

@@ -1,3 +1,4 @@
+#include "bark.hpp"
 #include "leaf_blade.hpp"
 #include "plant_builder.hpp"
 
@@ -7,6 +8,7 @@
 #include <fstream>
 #include <mutex>
 #include <memory>
+#include <mutex>
 #include <numeric>
 #include <span>
 #include <unordered_map>
@@ -204,6 +206,25 @@ void add_edges(PlantMap& mask, const PlantTexels& color) {
         for (int y = 0; y < nh; ++y) for (int x = 0; x < nw; ++x) next[static_cast<std::size_t>(y * nw + x)] = fine[static_cast<std::size_t>(std::min(2 * y, lh - 1) * lw + std::min(2 * x, lw - 1))];
         fine = std::move(next); lw = nw; lh = nh;
     }
+}
+
+// Which grown bark a tree wears: the last words of its name decide. Nothing: it keeps the picture it came with.
+std::string bark_of(const std::string& species, const std::string& kind) {
+    if (kind != "tree" && kind != "conifer" && kind != "broadleaf") return {};
+    static constexpr std::pair<const char*, const char*> kFirst[] = {{"Paperbark Maple", "paperbark-maple"}, {"River Birch", "river-birch"}, {"Silver Maple", "silver-maple"}, {"Sugar Maple", "sugar-maple"}, {"Red Maple", "red-maple"}, {"Norway Maple", "norway-maple"}, {"Box Elder", "box-elder"}, {"Boxelder", "box-elder"}, {"Striped Maple", "striped-maple"}, {"Snakebark", "striped-maple"}, {"Cork Oak", "cork-oak"}, {"Shagbark", "shagbark"}, {"Aleppo Pine", "aleppo-pine"}, {"Honey Locust", "honey-locust"}, {"Honeylocust", "honey-locust"}, {"Black Gum", "black-gum"}, {"Tupelo", "black-gum"}, {"London Plane", "sycamore"}, {"Sycamore Maple", "norway-maple"}, {"American Sycamore", "sycamore"}, {"Horse Chestnut", "sugar-maple"}, {"Mountain Ash", "beech"}, {"Persimmon", "dogwood"},
+        {"Oak", "oak"}, {"Pine", "pine"}, {"Birch", "birch"}, {"Maple", "sugar-maple"}, {"Beech", "beech"}, {"Hornbeam", "beech"}, {"Willow", "willow"}, {"Ash", "ash"}, {"Walnut", "ash"}, {"Fir", "fir"}, {"Hemlock", "fir"}, {"Larch", "pine"}, {"Spruce", "spruce"}, {"Cedar", "cedar"}, {"Redcedar", "cedar"}, {"Cypress", "cedar"}, {"Juniper", "cedar"}, {"Yew", "cedar"}, {"Redwood", "cedar"}, {"Sequoia", "cedar"}, {"Cherry", "cherry"}, {"Plum", "cherry"}, {"Aspen", "aspen"}, {"Poplar", "aspen"}, {"Cottonwood", "oak"}, {"Elm", "oak"}, {"Chestnut", "oak"}, {"Locust", "willow"}, {"Hickory", "norway-maple"}, {"Dogwood", "dogwood"}, {"Alder", "box-elder"}, {"Lime", "norway-maple"}, {"Linden", "norway-maple"}, {"Sweetgum", "box-elder"}, {"Hawthorn", "box-elder"}, {"Apple", "sugar-maple"}, {"Pear", "dogwood"}, {"Paperbark", "paperbark-maple"}, {"Stringybark", "willow"}, {"Ironbark", "black-gum"}, {"Plane", "sycamore"}, {"Hackberry", "box-elder"}, {"Zelkova", "sycamore"}};
+    std::string found; std::size_t at = 0U; for (std::size_t i = 0; i < std::size(kFirst); ++i) { const std::string word = kFirst[i].first; if (word.find(' ') != std::string::npos) { if (species.find(word) != std::string::npos) return kFirst[i].second; continue; } const auto p = species.rfind(word); if (p == std::string::npos || (p > 0U && species[p - 1U] != ' ') || (p + word.size() < species.size() && species[p + word.size()] != ' ')) continue; if (found.empty() || p >= at) { found = kFirst[i].second; at = p; } }
+    return found;
+}
+// Metres that one repeat of the map covers across and along the lower trunk
+std::array<float, 2> map_metres(const PlantLevel& level, std::uint32_t material) {
+    float low = 1.0e9F, high = -1.0e9F; for (const PlantVertex& v : level.vertices) { low = std::min(low, v.y); high = std::max(high, v.y); }
+    double across = 0.0, along = 0.0, weight = 0.0; for (const PlantDraw& d : level.draws) if (d.material == material) for (std::uint32_t t = d.firstIndex; t + 2U < d.firstIndex + d.indexCount; t += 3U) {
+        const PlantVertex &a = level.vertices[level.indices[t]], &b = level.vertices[level.indices[t + 1U]], &c = level.vertices[level.indices[t + 2U]]; if (a.y > low + 0.25F * (high - low)) continue;
+        const Float3 p{b.x - a.x, b.y - a.y, b.z - a.z}, q{c.x - a.x, c.y - a.y, c.z - a.z}; const float bu = b.u - a.u, bv = b.v - a.v, cu = c.u - a.u, cv = c.v - a.v, det = bu * cv - bv * cu; if (std::abs(det) < 1.0e-9F) continue;
+        const double w = length3(cross3(p, q)); across += w * length3(p * cv - q * bv) / std::abs(det); along += w * length3(q * bu - p * cu) / std::abs(det); weight += w;
+    }
+    return weight > 0.0 ? std::array<float, 2>{static_cast<float>(across / weight), static_cast<float>(along / weight)} : std::array<float, 2>{};
 }
 
 struct PlantFree { void operator()(tg_plant* p) const noexcept { tg_plant_destroy(p); } };
@@ -483,6 +504,12 @@ bool grow_plant(const PlantSpec& asked, PlantAsset& out, std::string* error) {
         const auto set = [&](const char* name, double value) { return tg_recipe_set_number(recipe.get(), name, value) == TG_OK; };
         (void)set("seed", spec.seed); (void)set("resolution", film ? 2048.0 : 512.0);
         if (spec.heightMeters > 0.0F) (void)set("height", spec.heightMeters);
+        // bark=KIND, bark=own (the one that treegen draws), and every dial of the bark maker
+        std::string wears; std::map<std::string, std::string> barkDials; bool chosen = false;
+        for (auto it = spec.settings.begin(); it != spec.settings.end();) {
+            if (it->first == "bark") { wears = it->second; chosen = true; it = spec.settings.erase(it); }
+            else if (it->first.starts_with("bark_") && it->first != "bark_colour") { barkDials.insert(*it); it = spec.settings.erase(it); } else ++it;
+        }
         for (const auto& [name, value] : spec.settings) {
             char* end = nullptr;
             const double number = std::strtod(value.c_str(), &end);
@@ -495,6 +522,25 @@ bool grow_plant(const PlantSpec& asked, PlantAsset& out, std::string* error) {
         const PlantHandle plant(grown);
         if (!take_plant(plant.get(), out.levels.emplace_back(), &out.materials, error)) return false;
         for (std::uint32_t i = 0; i < tg_species_count(); ++i) if (spec.species == tg_species_name(i)) kind = tg_species_kind(i);
+        if (!chosen) wears = bark_of(spec.species, kind);
+        if (wears == "own") wears.clear();
+        if (wears.empty() && !barkDials.empty()) { set_error(error, spec.species + ": " + barkDials.begin()->first + " needs a bark: add bark=oak, pine, birch ..."); return false; }
+        if (!wears.empty()) for (std::uint32_t m = 0; m < out.materials.size(); ++m) {
+            PlantMaterial& old = out.materials[m]; if (old.leaf || old.baseColor.empty()) continue;
+            const auto metres = map_metres(out.levels.front(), m); if (!(metres[0] > 0.05F && metres[1] > 0.05F)) continue;
+            // Trees of a kind share their bark: grown once, kept while the program runs
+            static std::mutex guard; static std::map<std::string, std::shared_ptr<const PlantMaterial>> kept;
+            const float across = std::max(0.1F, std::round(metres[0] * 5.0F) / 5.0F), along = std::max(0.1F, std::round(metres[1] * 5.0F) / 5.0F);
+            std::string key = wears + (film ? "|film|" : "|game|") + std::to_string(across) + '|' + std::to_string(along); for (const auto& [name, value] : barkDials) key += '|' + name + '=' + value;
+            const std::scoped_lock lock(guard); auto& ready = kept[key];
+            if (!ready) {
+                Bark bark; auto dials = barkDials; dials.try_emplace("bark_depth", "1.4"); // nothing but the map shows the depth here
+                if (!bark.grow(wears, dials, across, along, film, false, film ? 2048U : 1024U, 1U, error)) return false;
+                if (!dials.empty()) { set_error(error, spec.species + ": no setting is called '" + dials.begin()->first + "'"); return false; }
+                ready = std::make_shared<const PlantMaterial>(bark.material());
+            }
+            old = *ready;
+        }
     }
     for (PlantMaterial& m : out.materials) {
         const auto dial = [&](const char* name, float usual) { const auto it = leafDials.find(name); return it == leafDials.end() ? usual : it->second; };

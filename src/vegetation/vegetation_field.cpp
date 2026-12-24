@@ -73,7 +73,7 @@ struct Taker { // takes options out, so that what is left over is a mistake
     }
 };
 
-struct PlantChoice { PlantSpec spec; float weight{1.0F}; float drawDistance{}; bool shadow{true}; std::size_t group{}; };
+struct PlantChoice { PlantSpec spec; float weight{1.0F}; float drawDistance{}; bool shadow{true}; std::size_t group{}; float voxel{-1.0F}; }; // voxel: -1 as the field, 0 polygons
 struct Placed { PlantChoice choice; float x{}, z{}, turn{}, lift{}, lean{}, scale{1.0F}; };
 struct Layer { std::string name; sc::LayerParams params; std::vector<PlantChoice> plants; std::string avoid; };
 
@@ -228,7 +228,7 @@ std::unique_ptr<VegetationField> load_vegetation(std::string_view text, std::opt
             PlantChoice choice; choice.spec.species = line.name;
             float variants = 1.0F, first = 1.0F, shadow = 1.0F;
             ok = take.number("weight", choice.weight, 0.0F, 1000.0F) && take.number("height", choice.spec.heightMeters, 0.01F, 100.0F) && take.number("variants", variants, 1.0F, 16.0F) &&
-                 take.number("seed", first, 0.0F, 999999.0F) && take.number("distance", choice.drawDistance, 0.0F, 10000.0F) && take.number("shadow", shadow, 0.0F, 1.0F);
+                 take.number("seed", first, 0.0F, 999999.0F) && take.number("distance", choice.drawDistance, 0.0F, 10000.0F) && take.number("voxels", choice.voxel, 0.0F, 1.0F) && take.number("shadow", shadow, 0.0F, 1.0F);
             choice.shadow = shadow > 0.5F;
             choice.spec.settings = line.options; line.options.clear(); // the rest are the generator's own settings
             choice.weight /= std::floor(variants);
@@ -237,7 +237,7 @@ std::unique_ptr<VegetationField> load_vegetation(std::string_view text, std::opt
             if (line.name.empty()) return fail("a place needs a species");
             Placed one; one.choice.spec.species = line.name; float first = 1.0F, shadow = 1.0F;
             ok = take.number("x", one.x, -2000.0F, 2000.0F) && take.number("z", one.z, -2000.0F, 2000.0F) && take.number("turn", one.turn, -360.0F, 360.0F) && take.number("lift", one.lift, -10.0F, 100.0F) && take.number("lean", one.lean, -180.0F, 180.0F) &&
-                 take.number("scale", one.scale, 0.01F, 100.0F) && take.number("height", one.choice.spec.heightMeters, 0.01F, 100.0F) && take.number("seed", first, 0.0F, 999999.0F) && take.number("distance", one.choice.drawDistance, 0.0F, 10000.0F) && take.number("shadow", shadow, 0.0F, 1.0F);
+                 take.number("scale", one.scale, 0.01F, 100.0F) && take.number("height", one.choice.spec.heightMeters, 0.01F, 100.0F) && take.number("seed", first, 0.0F, 999999.0F) && take.number("distance", one.choice.drawDistance, 0.0F, 10000.0F) && take.number("voxels", one.choice.voxel, 0.0F, 1.0F) && take.number("shadow", shadow, 0.0F, 1.0F);
             one.choice.shadow = shadow > 0.5F; one.choice.spec.seed = static_cast<std::uint32_t>(first); one.choice.spec.settings = line.options; line.options.clear();
             places.push_back(std::move(one));
         } else if (line.word == "view") {
@@ -292,9 +292,10 @@ std::unique_ptr<VegetationField> load_vegetation(std::string_view text, std::opt
             auto plant = std::make_shared<PlantAsset>(); std::string why;
             bool ok = grow_plant(spec, *plant, &why);
             std::shared_ptr<CookedVoxelAsset> cooked;
-            if (ok && voxel > 0.0F) {
+            const float cube = choices[i]->voxel >= 0.0F ? choices[i]->voxel : voxel;
+            if (ok && cube > 0.0F) {
                 // Small plants need small voxels
-                auto voxels = voxelize_plant(*plant, std::min(voxel, plant->heightMeters / 12.0F), 0x56470000ULL + i, &why);
+                auto voxels = voxelize_plant(*plant, std::min(cube, std::max(0.002F, plant->heightMeters / 12.0F)), 0x56470000ULL + i, &why);
                 if (voxels) {
                     cooked = std::make_shared<CookedVoxelAsset>(std::move(*voxels));
                     auto built = std::make_shared<PlantAsset>();

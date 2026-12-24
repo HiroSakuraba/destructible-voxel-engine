@@ -8,6 +8,7 @@ public:
     // Settings that are used are removed. radius, length in metres
     [[nodiscard]] bool grow(const std::string& name, std::map<std::string, std::string>& settings, float radius, float length, float lumps, float sunk, bool film, std::uint32_t seed, std::string* error);
     [[nodiscard]] PlantMaterial material(std::uint32_t size) const;
+    [[nodiscard]] Float3 inside(Float3 p) const { p.y -= up_; Skin s; s.old = 0.0F; const Look l = look(p, s); return {std::max(l.color.x, 0.0F), std::max(l.color.y, 0.0F), std::max(l.color.z, 0.0F)}; }
     void build(Builder& b, std::uint32_t part, int level, bool film) const;
 private:
     struct Phase { Float3 color; float share{}, rough{}; };

@@ -57,7 +57,15 @@ void every_kind(std::size_t part, std::size_t parts) {
 void forms() {
     both_forms("stone:granite", 0.02F, {{"map", "128"}}); both_forms("stone:sandstone", 0.02F, {{"map", "128"}, {"finish", "crumbly"}});
     both_forms("trunk:river-birch", 0.02F, {{"map", "128"}}); both_forms("stump:oak", 0.02F, {{"map", "128"}, {"fungus", "turkey-tail"}, {"moss", "cushion"}});
-    both_forms("grass:fountain", 0.01F); both_forms("fungus:fly-agaric", 0.004F, {{"map", "128"}}); both_forms("lichen:shield", 0.004F, {{"map", "128"}}); both_forms("leaf:oak", 0.004F);
+    both_forms("grass:fountain-grass", 0.01F); both_forms("fungus:fly-agaric", 0.004F, {{"map", "128"}}); both_forms("lichen:shield", 0.004F, {{"map", "128"}}); both_forms("leaf:white-oak", 0.004F);
+}
+// Below the skin of a voxel rock there is rock, and in a voxel log wood; nothing is hollow
+void solids() {
+    for (const auto& [species, first] : {std::pair{"stone:serpentinite", "stone "}, {"log:oak", "wood "}}) {
+        const PlantAsset p = grow(species, {{"map", "128"}, {"radius", "0.15"}}); std::string error; const auto voxels = voxelize_plant(p, 0.02F, 7U, &error); check(voxels.has_value(), std::string(species) + ": " + error); if (!voxels) continue;
+        const Float3 middle{0.5F * (p.minimum.x + p.maximum.x), 0.5F * (p.minimum.y + p.maximum.y), 0.5F * (p.minimum.z + p.maximum.z)}; const auto id = voxels->object.material_at({static_cast<std::int32_t>(std::floor(middle.x / 0.02F)), static_cast<std::int32_t>(std::floor(middle.y / 0.02F)), static_cast<std::int32_t>(std::floor(middle.z / 0.02F))});
+        check(id != 0U && voxels->materials.at(id).name.starts_with(first), std::string(species) + " is hollow or of the wrong stuff");
+    }
 }
 void repeats() {
     for (const char* s : {"trunk:pine", "stone:gneiss", "moss:cushion", "grass:foxtail", "fungus:fly-agaric"}) {
@@ -77,9 +85,9 @@ void mistakes() {
     refuses("stone:granite", {{"wear", "7"}}, "wear must be"); refuses("trunk:oak", {{"bark_color", "green"}}, "must look like"); refuses("trunk:oak", {{"bark_dept", "1"}}, "bark_dept");
 }
 void scenes() {
-    const std::string text = "DVE_VEGETATION 1\nfield size=6 spacing=0.5 seed=3 quality=game\nplace stone:river x=0 z=0 map=128\nplace grass:foxtail x=1 z=0\nview v x=0 z=3 eye=1 to_x=0 to_z=0 to_eye=0.2 fov=40\n"; std::string error;
+    const std::string text = "DVE_VEGETATION 1\nfield size=6 spacing=0.5 seed=3 quality=game\nplace stone:river x=0 z=0 map=128\nplace grass:foxtail x=1 z=0\nplace grass:foxtail x=2 z=0 voxels=0.01\nview v x=0 z=3 eye=1 to_x=0 to_z=0 to_eye=0.2 fov=40\n"; std::string error;
     const auto a = load_vegetation(text, std::nullopt, &error), b = load_vegetation(text, std::nullopt, &error); check(a && b, "scene: " + error); if (!a || !b) return;
-    check(a->instance_count() == b->instance_count() && a->instance_count() >= 2U && a->viewpoints.size() == 1U, "the same scene came out differently");
+    check(a->instance_count() == b->instance_count() && a->groups.size() == 3U && !a->groups[1].voxels && a->groups[2].voxels && a->instance_count() == 3U && a->viewpoints.size() == 1U, "the same scene came out differently");
     for (const char* bad : {"DVE_VEGETATION 1\nfield size=6\nplace stone:river x=0 z=0 sparkle=1\n", "DVE_VEGETATION 1\nfield size=-6\n", "nothing\n", "DVE_VEGETATION 1\nplace nothing:here x=0 z=0\n"}) { error.clear(); check(load_vegetation(bad, std::nullopt, &error) == nullptr && !error.empty(), std::string("accepted: ") + bad); }
 }
 } // namespace
@@ -87,7 +95,7 @@ void scenes() {
 int main(int argc, char** argv) {
     const std::string what = argc > 1 ? argv[1] : "forms";
     if (what == "kinds") every_kind(argc > 2 ? static_cast<std::size_t>(std::atoi(argv[2])) : 0U, argc > 3 ? static_cast<std::size_t>(std::atoi(argv[3])) : 1U);
-    else if (what == "forms") forms(); else if (what == "repeats") repeats(); else if (what == "dials") dials(); else if (what == "mistakes") mistakes(); else if (what == "scenes") scenes(); else { std::cerr << "unknown part " << what << '\n'; return 2; }
+    else if (what == "forms") { forms(); solids(); } else if (what == "repeats") repeats(); else if (what == "dials") dials(); else if (what == "mistakes") mistakes(); else if (what == "scenes") scenes(); else { std::cerr << "unknown part " << what << '\n'; return 2; }
     if (failures == 0) std::cout << "vegetation tests passed: " << what << '\n';
     return failures == 0 ? 0 : 1;
 }

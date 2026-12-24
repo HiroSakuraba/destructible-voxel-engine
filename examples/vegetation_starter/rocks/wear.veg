@@ -1,0 +1,15 @@
+DVE_VEGETATION 1
+# The same maker, different lives: worn by water, chipped, cracked, crumbling, overgrown, veined
+field size=4 spacing=0.5 seed=1 quality=game
+wind speed=0
+light sky=physical azimuth=215 height=42 exposure=0.45
+ground soil=dirt hills=0 bumps=0 tile=2
+place stone:granite x=-0.33 z=-0.10 radius=0.065 finish=river
+place stone:obsidian x=-0.11 z=-0.10 radius=0.065 finish=chipped
+place stone:shale x=0.11 z=-0.10 radius=0.065 finish=cracked
+place stone:sandstone x=0.33 z=-0.10 radius=0.065 finish=crumbly
+place stone:quartzite x=-0.33 z=0.12 radius=0.065 vein=gold veins=0.6
+place stone:gneiss x=-0.11 z=0.12 radius=0.065 finish=polished
+place stone:granite x=0.11 z=0.12 radius=0.065 lichen=map lichen_cover=0.35 seed=2
+place stone:basalt x=0.33 z=0.12 radius=0.065 moss=cushion moss_cover=0.4
+view v x=0 z=0.85 eye=0.62 to_x=0 to_z=0 to_eye=0.03 fov=42

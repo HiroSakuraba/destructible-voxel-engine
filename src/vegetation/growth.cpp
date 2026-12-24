@@ -180,7 +180,7 @@ bool grow_growth(const PlantSpec& spec, std::map<std::string, std::string>& sett
 
     if (form == "stone") {
         auto rock = std::make_shared<Rock>(); if (!rock->grow(name, settings, radius > 0.0F ? radius : 0.35F, length, lumps, sunk, film, spec.seed, error)) return false;
-        out.materials.push_back(rock->material(std::max(size, film ? size : 1024U))); hostParts = 1U; build = [=](Builder& b, int level) { rock->build(b, kSide, level, film); };
+        out.materials.push_back(rock->material(std::max(size, film ? size : 1024U))); hostParts = 1U; out.stone = true; out.inside = [rock](Float3 p) { return PlantInside{rock->inside(p), true}; }; build = [=](Builder& b, int level) { rock->build(b, kSide, level, film); };
     } else if (form == "stump" || form == "log" || form == "twig" || form == "trunk") {
         const bool standing = form == "trunk", stump = form == "stump" || standing, twig = form == "twig"; Rolls roll{salt};
         const float R = radius > 0.0F ? radius : standing ? 0.20F : stump ? 0.24F : twig ? 0.013F : 0.15F, L = length > 0.0F ? length : standing ? 1.9F : stump ? 0.42F : twig ? 0.42F : 1.6F;
@@ -200,6 +200,10 @@ bool grow_growth(const PlantSpec& spec, std::map<std::string, std::string>& sett
         };
         out.materials.push_back(bark->material()); out.materials.push_back(make_cut(bark->wood, bark->core, std::clamp(size / 2U, 128U, 1024U), rot, salt + 77U));
         PlantMaterial loose = out.materials.front(); loose.leaf = true; loose.ages = false; loose.roughness = 0.8F; out.materials.push_back(std::move(loose)); PlantMaterial thorn; thorn.leaf = true; thorn.ages = false; thorn.roughness = 0.45F; thorn.wax = 0.35F; out.materials.push_back(std::move(thorn)); hostParts = 2U;
+        out.inside = [=](Float3 p) { // inner bark, pale sapwood, dark heart with its rings
+            const float s = std::clamp(stump ? p.y / L : p.x / L + 0.5F, 0.0F, 1.0F); const Float3 middle = (trunk(0.0F, s, 0.0F) + trunk(0.5F, s, 0.0F) + trunk(0.25F, s, 0.0F) + trunk(0.75F, s, 0.0F)) * 0.25F; const float x = stump ? p.x - middle.x : p.y - middle.y, z = p.z - middle.z, u = std::atan2(z, x) / kTurn, r = std::sqrt(x * x + z * z); const Float3 rim = trunk(u, s, 0.0F) - middle; const float whole = std::max(1.0e-4F, stump ? std::sqrt(rim.x * rim.x + rim.z * rim.z) : std::sqrt(rim.y * rim.y + rim.z * rim.z)), q = r / whole;
+            if (q > 0.93F) return PlantInside{bark->inside * 0.85F}; const float ring = 0.86F + 0.18F * std::sin(q * 70.0F + 2.0F * noise3({x / R, s * 3.0F, z / R}, salt + 91U)); return PlantInside{mix(bark->core, bark->wood, soft(0.38F, 0.55F, q)) * ring};
+        };
         const float turnsOut = stump ? -1.0F : 1.0F; // which way round is outwards
         build = [=](Builder& b, int level) {
             const float f = fine[static_cast<std::size_t>(level)]; const int nu = std::max(8, static_cast<int>((twig ? 72.0F : film ? 520.0F : 340.0F) * f)), nv = std::max(3, static_cast<int>((twig ? 160.0F : film ? 520.0F : 340.0F) * std::clamp(L / wide, 0.35F, 1.6F) * f));

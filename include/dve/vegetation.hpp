@@ -16,6 +16,7 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -113,6 +114,8 @@ struct PlantAutumn {
     bool sized{};             // vertices carry the size of their leaf (shade, second byte)
     bool still{};             // lies on the ground: no wind
 };
+// What a solid is made of below its surface, for voxels: minerals of a rock, inner bark and wood of a trunk.
+struct PlantInside { Float3 color{0.35F, 0.22F, 0.12F}; bool stone{}; };
 struct PlantAsset {
     std::string species;
     std::vector<PlantMaterial> materials;
@@ -120,6 +123,8 @@ struct PlantAsset {
     PlantPicture picture;
     PlantAutumn autumn;
     std::vector<Float3> tips;            // lowest points of leaves, where drops fall from
+    std::function<PlantInside(Float3)> inside;  // empty: plain wood
+    bool stone{};                        // its surface is stone, not wood
     Float3 minimum{}, maximum{};
     float heightMeters{};
     [[nodiscard]] std::size_t triangles(std::size_t level) const noexcept {

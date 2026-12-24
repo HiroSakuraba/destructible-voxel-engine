@@ -1,0 +1,39 @@
+# An old wall of squared stone. It shows dials, a group and formulas.
+# Try: the dials on the left, "Open group" on `row1`, and Export > Repeating texture maps on `wall`.
+
+# A row of worn stones: a bar of rock with joints cut into it by a formula
+group StoneRow
+stone  = Input kind=rock
+length = Dial value=0.5 low=0.1 high=3 # metres from joint to joint
+tall   = Dial value=0.25 low=0.05 high=2 # metres
+shift  = Dial value=0 low=0 high=1 # moves the joints sideways, in stones
+wear   = Dial value=0.5 low=0 high=1 # 0 freshly cut, 1 very old
+bar    = Block rock=@stone size=4,$tall,0.4 round=0.02
+# the bar is cut wherever x is close to a joint; old stones have wider, wandering joints
+cut    = Formula in=@bar shape=max(d,0.006+0.014*$wear+0.012*$wear*noise(x*4,y*9,z*4)-abs(mod(x/$length+$shift,1)-0.5)*$length) light=0.86+0.28*fract(sin(floor(x/$length+$shift+0.5)*12.9+$shift*40)*43.7)
+worn   = Roughen in=@cut height=0.004+0.022*$wear size=0.16 seed=3
+out    = Output in=@worn
+end
+
+age    = Dial value=0.55 low=0 high=1
+course = Dial value=0.25 low=0.1 high=0.6
+
+lime   = Rock kind=limestone brightness=0.9 grain=0.4
+sand   = Rock kind=buff_sandstone grain=0.3
+mortar = Rock kind=siltstone brightness=1.25 saturation=0.6 grain=0.2
+
+row1   = StoneRow stone=@lime tall=$course wear=$age length=0.55
+row2   = StoneRow stone=@sand tall=$course wear=$age length=0.42 shift=0.5
+row3   = StoneRow stone=@lime tall=$course wear=$age*0.8 length=0.5 shift=0.23
+row4   = StoneRow stone=@sand tall=$course wear=$age length=0.6 shift=0.71
+up2    = Move in=@row2 by=0,$course+0.012,0
+up3    = Move in=@row3 by=0,2*($course+0.012),0
+up4    = Move in=@row4 by=0,3*($course+0.012),0
+stones = Join in=@row1,@up2,@up3,@up4
+bed    = Block rock=@mortar size=4,4*$course+0.2,0.3 round=0
+set    = Move in=@bed by=0,1.5*($course+0.012),-0.025
+rough  = Roughen in=@set height=0.012 size=0.05
+built  = Join in=@stones,@rough
+# rain darkens the wall towards its foot and dirt gathers in the hollows
+stain  = Formula in=@built light=(0.72+0.28*smooth(-0.1,0.5,y+0.12*noise(x*2,y,0)))*(0.55+0.45*smooth(0.12,0.19,z)) rough=0.08
+wall   = Section in=@stain x=0 bottom=-0.5*$course top=3.4*$course+0.036 width=1.4 depth=0.42

@@ -169,6 +169,8 @@ struct LivePolygonDraw {
     std::array<float, 16> objectToWorld{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
     bool castsShadow{true};
     bool staticShadowCaster{false};
+    // Left out of the depth prepass and the picture: something else draws it (clear crystals in dve_player).
+    bool shadowOnly{false};
     // Runtime opt-in by submesh index. One atlas belongs to one pose/instance.
     DashrLiveSurfaceInstance* dashr{};
     std::span<const std::uint32_t> dashrSubmeshIndices{};

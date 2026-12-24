@@ -587,7 +587,7 @@ void parse_object_extensions(const JsonValue& value, RuntimeSceneObjectMetadata&
                  std::to_string(kDvoxSceneExtensionVersion) + ")",
              {}, metadata.id);
     }
-    static constexpr std::array fields{"version"sv, "geometry"sv, "components"sv, "attachment"sv};
+    static constexpr std::array fields{"version"sv, "geometry"sv, "components"sv, "attachment"sv, "graph"sv};
     reject_unknown_fields(value, fields, "object.extensions");
     metadata.extensionVersion = static_cast<std::uint32_t>(version);
     if (const JsonValue* geometry = value.find("geometry")) {
@@ -595,6 +595,29 @@ void parse_object_extensions(const JsonValue& value, RuntimeSceneObjectMetadata&
         if (kind == "voxel") metadata.geometry = RuntimeSceneGeometry::Voxel;
         else if (kind == "polygon") metadata.geometry = RuntimeSceneGeometry::Polygon;
         else fail(RuntimeSceneErrorCode::InvalidManifest, "object.extensions.geometry must be voxel or polygon", {}, metadata.id);
+    }
+    if (const JsonValue* graph = value.find("graph")) {
+        if (metadata.relativeFile.extension() != ".graph") {
+            fail(RuntimeSceneErrorCode::InvalidManifest, "object.extensions.graph needs a .graph file", metadata.relativeFile, metadata.id);
+        }
+        static constexpr std::array graphFields{"node"sv, "cellMeters"sv, "scale"sv, "colorDetail"sv, "dials"sv};
+        reject_unknown_fields(*graph, graphFields, "object.extensions.graph");
+        SolidGraphUse& use = metadata.graph;
+        if (const JsonValue* v = graph->find("node")) use.node = require_string(*v, "object.extensions.graph.node", 64U);
+        if (const JsonValue* v = graph->find("cellMeters")) use.cellMeters = require_float(*v, "object.extensions.graph.cellMeters");
+        if (const JsonValue* v = graph->find("scale")) use.scale = require_float(*v, "object.extensions.graph.scale");
+        if (const JsonValue* v = graph->find("colorDetail")) {
+            use.colorDetail = static_cast<std::uint32_t>(std::min<std::uint64_t>(parse_u64(*v, "object.extensions.graph.colorDetail"), 1000U));
+        }
+        if (const JsonValue* v = graph->find("dials")) {
+            if (!v->is_object()) fail(RuntimeSceneErrorCode::InvalidManifest, "object.extensions.graph.dials must be an object", {}, metadata.id);
+            for (const auto& [name, number] : v->object()) {
+                use.dials.emplace_back(name, require_float(number, "object.extensions.graph.dials." + name));
+            }
+        }
+        if (const std::string wrong = solid_graph_use_error(use); !wrong.empty()) {
+            fail(RuntimeSceneErrorCode::InvalidManifest, "object.extensions.graph: " + wrong, {}, metadata.id);
+        }
     }
     if (const JsonValue* components = value.find("components")) {
         if (!components->is_array()) {
@@ -785,14 +808,15 @@ std::optional<DvoxSceneManifest> parse_dvoxscene_manifest(
                     fail(RuntimeSceneErrorCode::PathEscape, "object asset path is not a contained relative path",
                          relative, object.metadata().id);
                 }
-                if (relative.extension() != expected_asset_extension(object.metadata())) {
+                const bool solidGraph = relative.extension() == ".graph"; // made while loading, as either geometry
+                if (!solidGraph && relative.extension() != expected_asset_extension(object.metadata())) {
                     fail(RuntimeSceneErrorCode::InvalidManifest,
                          object.metadata().geometry == RuntimeSceneGeometry::Polygon
-                             ? "polygon object asset file must use the .dmesh extension"
-                             : "object asset file must use the .dvox extension",
+                             ? "polygon object asset file must use the .dmesh or .graph extension"
+                             : "object asset file must use the .dvox or .graph extension",
                          relative, object.metadata().id);
                 }
-                if (!assetPaths.insert(relative).second) {
+                if (!solidGraph && !assetPaths.insert(relative).second) {
                     fail(RuntimeSceneErrorCode::DuplicateAssetPath,
                          "multiple manifest objects reference the same canonical DVOX file", relative, object.metadata().id);
                 }
@@ -3945,8 +3969,9 @@ void append_extension_number(std::string& out, T value) {
 std::string dvoxscene_object_extensions_json(
     RuntimeSceneGeometry geometry,
     std::span<const Component> components,
-    const std::optional<RuntimeSceneAttachment>& attachment) {
-    if (geometry == RuntimeSceneGeometry::Voxel && components.empty() && !attachment) return {};
+    const std::optional<RuntimeSceneAttachment>& attachment,
+    const SolidGraphUse& graph) {
+    if (geometry == RuntimeSceneGeometry::Voxel && components.empty() && !attachment && graph == SolidGraphUse{}) return {};
     std::string out = "{\"version\":" + std::to_string(kDvoxSceneExtensionVersion);
     if (geometry == RuntimeSceneGeometry::Polygon) out += ",\"geometry\":\"polygon\"";
     if (!components.empty()) {
@@ -3999,6 +4024,24 @@ std::string dvoxscene_object_extensions_json(
         append_extension_json_string(out, attachment->socket);
         out += std::string(",\"inheritPosition\":") + (attachment->inheritPosition ? "true" : "false") +
                ",\"inheritRotation\":" + (attachment->inheritRotation ? "true" : "false") + "}";
+    }
+    if (graph != SolidGraphUse{}) {
+        out += ",\"graph\":{\"scale\":";
+        append_extension_number(out, graph.scale);
+        if (!graph.node.empty()) { out += ",\"node\":"; append_extension_json_string(out, graph.node); }
+        if (graph.cellMeters != 0.0F) { out += ",\"cellMeters\":"; append_extension_number(out, graph.cellMeters); }
+        if (graph.colorDetail != 0U) out += ",\"colorDetail\":" + std::to_string(graph.colorDetail);
+        if (!graph.dials.empty()) {
+            out += ",\"dials\":{";
+            for (std::size_t i = 0; i < graph.dials.size(); ++i) {
+                if (i != 0U) out += ',';
+                append_extension_json_string(out, graph.dials[i].first);
+                out += ':';
+                append_extension_number(out, graph.dials[i].second);
+            }
+            out += '}';
+        }
+        out += '}';
     }
     out += '}';
     return out;

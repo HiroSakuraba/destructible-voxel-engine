@@ -1,3 +1,16 @@
+# Unreleased — Solid node graphs, minerals and see-through crystals
+
+- `.graph` files describe rocks, worn walls, geology and mineral specimens as small networks of nodes.
+  Scenes, Lua scripts and saves load them directly, as destructible voxels or as polygons.
+- 32 mineral specimens with dials for growth, color, veining, translucence, roughness, glow, symmetry
+  and strength, plus rock types and weathering.
+- The Vulkan player draws clear minerals see-through in both versions, with dials for scratches,
+  fractures, divots and inclusions. Their shader compiles beside the game; crystals are drawn opaque
+  until it is ready. The CPU renderer draws them opaque.
+- RHI: `create_graphics_pipeline_async()` and `graphics_pipeline_state()`.
+- New tools: `dve_solid_graph_editor` (node editor in the browser) and `dve_cook_solid_graph`.
+- See docs/SOLID_GRAPHS.md.
+
 # Unreleased — Live procedural sound effects
 
 - 96 synthesized presets (engines, machines, impacts, friction, footsteps, water, wind, fire,

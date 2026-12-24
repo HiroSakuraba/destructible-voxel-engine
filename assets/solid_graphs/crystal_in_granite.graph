@@ -1,0 +1,5 @@
+# A mineral specimen growing through a slab of granite. Try the growth, hue and brittleness sliders.
+crystals = Mineral specimen=azurite growth=1.6
+granite = Rock kind=granite
+slab = Block rock=@granite size=0.3,0.05,0.2
+specimen = Join in=@slab,@crystals

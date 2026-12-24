@@ -296,6 +296,7 @@ struct GameWorld::Object {
     // Render-only copy of a cooked asset's material table (spawn_asset & friends). Empty for
     // create_object()/spawn_box objects, whose voxel material ids have no table of their own.
     std::vector<VoxelMaterialDefinition> materials;
+    std::shared_ptr<const CrystalOptics> crystals; // voxels; polygons keep it in their asset
     bool hasBody{};
     // Visual-only voxels (spawn_visual_asset): never gets a body, ignored by collision queries.
     bool visualOnly{};
@@ -641,6 +642,7 @@ GameObjectId GameWorld::spawn_cooked_asset(
     object.massTable = build_material_mass_table_from_definitions(
         asset.materials, &object.densityQuantumKilogramsPerCubicMeter);
     object.materials = std::move(asset.materials);
+    object.crystals = std::move(asset.crystals);
 
     if (object.dynamic) {
         Float3 localComMeters{};
@@ -715,6 +717,7 @@ GameObjectId GameWorld::spawn_visual_asset(
     object.massTable = build_material_mass_table_from_definitions(
         asset.materials, &object.densityQuantumKilogramsPerCubicMeter);
     object.materials = std::move(asset.materials);
+    object.crystals = std::move(asset.crystals);
     const GameObjectId id = allocate_id();
     object.id = id;
     synchronize_membership_component(object);
@@ -1412,6 +1415,7 @@ std::vector<GameRenderObject> GameWorld::render_objects(float interpolationAlpha
         item.voxels = object.voxels.get();
         item.polygon = object.polygon.get();
         item.materials = object.materials;
+        item.crystals = object.voxels ? object.crystals.get() : object.polygon ? object.polygon->crystals.get() : nullptr;
         item.transform = resolve_transform(object);
         if (const auto previous = presentationPrevious_.find(id); previous != presentationPrevious_.end())
             item.transform = interpolate_rigid_transform(previous->second, item.transform,
@@ -1827,7 +1831,7 @@ bool GameWorld::commit_prepared_destruction(PendingDestruction& pending) {
         fragment.voxelSizeMeters=parent.voxelSizeMeters; fragment.voxelScale=parent.voxelScale; fragment.voxels=std::move(components[i].voxels);
         fragment.dynamic=true; fragment.structural=false; fragment.debris=true; fragment.debrisSequence=nextDebrisSequence_++;
         fragment.massTable=parent.massTable; fragment.densityQuantumKilogramsPerCubicMeter=parent.densityQuantumKilogramsPerCubicMeter;
-        fragment.materials=parent.materials; fragment.hasBody=true; fragment.bodyHandle=handles[i]; fragment.localCenterOfMassMeters=centers[i];
+        fragment.materials=parent.materials; fragment.crystals=parent.crystals; fragment.hasBody=true; fragment.bodyHandle=handles[i]; fragment.localCenterOfMassMeters=centers[i];
         fragment.source=parent.source; if(fragment.source) fragment.source->derived=true;
         synchronize_membership_component(fragment);
         fragments.push_back(fragment.id); objects_.emplace(fragment.id,std::move(fragment));
@@ -2151,6 +2155,7 @@ std::optional<std::vector<GameObjectId>> GameWorld::fragment_after_damage(GameOb
         fragmentObject.densityQuantumKilogramsPerCubicMeter = object.densityQuantumKilogramsPerCubicMeter;
         fragmentObject.massTable = object.massTable;
         fragmentObject.materials = object.materials;
+        fragmentObject.crystals = object.crystals;
         fragmentObject.hasBody = true;
         fragmentObject.bodyHandle = entry.handle;
         fragmentObject.localCenterOfMassMeters = entry.localCenter;
@@ -2884,6 +2889,7 @@ GameWorldSaveState GameWorld::capture_save_state() const {
             for (const auto& [key, brick] : object.voxels->bricks())
                 item.bricks.push_back(GameWorldBrickState{key, brick.generation(), brick.materials()});
             item.materials = object.materials;
+            item.crystals = object.crystals;
         }
         for (int material = 0; material < 256; ++material)
             item.densityUnits[static_cast<std::size_t>(material)] = object.massTable.density_units(static_cast<MaterialId>(material));
@@ -3064,6 +3070,7 @@ bool GameWorld::restore_save_state(const GameWorldSaveState& state, GameWorldRes
         object.visualOnly = item.visualOnly;
         object.source = item.source;
         object.materials = item.materials;
+        object.crystals = item.crystals;
         for (int material = 0; material < 256; ++material)
             object.massTable.set_density_units(static_cast<MaterialId>(material), item.densityUnits[static_cast<std::size_t>(material)]);
         object.densityQuantumKilogramsPerCubicMeter = item.densityQuantumKilogramsPerCubicMeter;

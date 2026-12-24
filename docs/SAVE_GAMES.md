@@ -204,6 +204,8 @@ damage inherit the source, marked `derived`. When a save loads, every source is 
 through the game's content (the `.dvepak` or project folder) and checked against the recorded
 hash. If the game was patched and an asset changed, the load fails with `source asset '<path>'
 does not match the save (the game content changed)`.
+Solid node graphs ([SOLID_GRAPHS.md](SOLID_GRAPHS.md)) are recorded with their settings, as in
+`scenes/wall.graph?as=voxel&node=wall`, and are made again from the graph file.
 
 **Voxel deltas with a full fallback.** An object that *is* its source asset (not a fragment),
 still has the same `VoxelObject` id, and whose bricks still start with the source's bricks in

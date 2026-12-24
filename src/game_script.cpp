@@ -8,6 +8,7 @@
 #include "dve/camera_sequence.hpp"
 #include "dve/content_source.hpp"
 #include "dve/game_save.hpp"
+#include "dve/solid_graph_asset.hpp"
 #include "dve/surface_marks.hpp"
 #include "dve/weathering.hpp"
 
@@ -605,6 +606,47 @@ int l_pool_available(lua_State* L) {
     return 1;
 }
 
+// "rock.graph?as=polygon&node=wall&dial.age=0.8": made on the spot, see dve/solid_graph_asset.hpp
+GameObjectId spawn_solid_graph(
+    GameWorld& world, const ContentSource* content, std::string_view text, Float3 position, bool dynamic,
+    bool structural, std::string& error) {
+    const auto source = parse_solid_graph_source(text, &error);
+    if (!source) return kInvalidGameObjectId;
+    std::vector<std::byte> bytes;
+    if (content != nullptr) {
+        ContentError readError;
+        auto read = content->read(source->path, &readError, kMaximumSolidGraphTextBytes);
+        if (!read) {
+            error = readError.message.empty() ? "could not read " + source->path : readError.message;
+            return kInvalidGameObjectId;
+        }
+        bytes = std::move(*read);
+    } else {
+        std::ifstream file(source->path, std::ios::binary);
+        const std::string data((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        if (data.empty()) {
+            error = "could not read " + source->path;
+            return kInvalidGameObjectId;
+        }
+        const auto view = std::as_bytes(std::span(data.data(), data.size()));
+        bytes.assign(view.begin(), view.end());
+    }
+    SolidGraphCookResult cooked = cook_solid_graph(
+        {reinterpret_cast<const char*>(bytes.data()), bytes.size()}, source->use, source->output, source->objectId);
+    if (!cooked) {
+        error = cooked.error;
+        return kInvalidGameObjectId;
+    }
+    const std::string name = std::filesystem::path(source->path).stem().string();
+    const RigidTransform transform = make_rigid_transform(position, {});
+    const GameObjectId id = cooked.voxels
+        ? world.spawn_cooked_asset(std::move(*cooked.voxels), name, transform, dynamic, structural, &error)
+        : world.spawn_cooked_polygon_asset(std::move(*cooked.polygons), name, transform, dynamic, structural, &error);
+    if (id != kInvalidGameObjectId)
+        (void)world.set_object_source(id, GameObjectSource{format_solid_graph_source(*source), solid_graph_content_hash(bytes), false});
+    return id;
+}
+
 int l_spawn_asset(lua_State* L) {
     const char* path = luaL_checkstring(L, 1);
     const Float3 position = check_float3(L, 2);
@@ -612,7 +654,9 @@ int l_spawn_asset(lua_State* L) {
     const bool structural = lua_isnoneornil(L, 6) ? true : (lua_toboolean(L, 6) != 0);
     std::string error;
     GameObjectId id = kInvalidGameObjectId;
-    if (const ContentSource* content = impl_from_state(L)->content) {
+    if (is_solid_graph_source(path)) {
+        id = spawn_solid_graph(world_from_state(L), impl_from_state(L)->content, path, position, dynamic, structural, error);
+    } else if (const ContentSource* content = impl_from_state(L)->content) {
         ContentError readError;
         const auto bytes = content->read(path, &readError);
         if (!bytes) {

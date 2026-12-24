@@ -261,6 +261,7 @@ add_library(dve_core
     src/content_source.cpp
     src/game_manifest.cpp
     src/game_scene_loader.cpp
+    src/solid_graph_asset.cpp
     src/game_save.cpp
     src/runtime_replay.cpp
 )
@@ -915,6 +916,15 @@ if(DVE_BUILD_ASSET_COOKER OR DVE_BUILD_BENCHMARK OR DVE_BUILD_EDITOR OR
 
     add_executable(dve_cook_heightmap apps/dve_cook_heightmap.cpp)
     target_link_libraries(dve_cook_heightmap PRIVATE dve::asset_pipeline)
+
+    # Solid node graphs (docs/SOLID_GRAPHS.md): .graph -> .dvox / .dmesh / a project for dve_player
+    add_executable(dve_cook_solid_graph apps/dve_cook_solid_graph.cpp)
+    target_link_libraries(dve_cook_solid_graph PRIVATE dve::core)
+    add_executable(dve_solid_graph_editor apps/dve_solid_graph_editor.cpp) # in the browser, this computer only
+    target_link_libraries(dve_solid_graph_editor PRIVATE dve::core)
+    if(WIN32)
+        target_link_libraries(dve_solid_graph_editor PRIVATE ws2_32)
+    endif()
 
     add_executable(dve_cook_sprite apps/dve_cook_sprite.cpp)
     target_link_libraries(dve_cook_sprite PRIVATE dve::sprite_tools)
@@ -1999,7 +2009,7 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
     # build time and embedded in the library, so the player ships no loose .spv files. Without
     # a SPIR-V-capable DXC the backend still links but reports itself unavailable.
     if(TARGET dve_rhi_vulkan)
-        target_sources(dve_player_runtime PRIVATE src/player/vulkan_player_renderer.cpp)
+        target_sources(dve_player_runtime PRIVATE src/player/vulkan_player_renderer.cpp src/player/crystal_pass.cpp)
         target_link_libraries(dve_player_runtime PUBLIC dve::rhi_vulkan)
         target_compile_definitions(dve_player_runtime PUBLIC DVE_PLAYER_HAVE_VULKAN=1)
         find_program(DVE_DXC_EXECUTABLE NAMES dxc HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin")
@@ -2018,10 +2028,12 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
         if(_dve_player_dxc)
             set(_dve_player_shader_dir "${CMAKE_CURRENT_BINARY_DIR}/player-shaders")
             file(GLOB _dve_player_shader_headers CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common/*.hlsli")
+            file(GLOB _dve_player_crystal_headers CONFIGURE_DEPENDS
+                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/crystal/*.hlsli" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/crystal/common/*.hlsli")
             set(_dve_player_spv)
             foreach(_shader IN ITEMS live_ibl_material_vs live_ibl_material_ps live_environment_skybox_vs
                                      live_environment_skybox_ps live_csm_caster_vs live_csm_caster_ps
-                                     player_present_vs player_present_ps player_rtp_volume_ps player_ssao_ps player_traced_ao_ps player_traced_gi_ps player_rc_cascade_ps player_rc_gather_ps player_gi_temporal_ps player_gi_upsample_ps player_split_rc_surface_cs player_split_rc_trace_cs player_split_rc_upsample_cs player_split_rc_clear_cs player_split_rc_prepare_cs player_split_rc_weighted_merge_cs split_rc_probe_assign_cs split_rc_intervals_cs split_rc_compact_offsets_cs split_rc_build_queries_cs split_rc_accumulate_cs split_rc_resolve_cs split_rc_spatial_merge_cs split_rc_scatter_cs split_rc_diffuse_gather_cs)
+                                     player_present_vs player_present_ps player_rtp_volume_ps player_crystal_vs player_crystal_ps player_crystal_depth_ps player_crystal_copy_ps player_ssao_ps player_traced_ao_ps player_traced_gi_ps player_rc_cascade_ps player_rc_gather_ps player_gi_temporal_ps player_gi_upsample_ps player_split_rc_surface_cs player_split_rc_trace_cs player_split_rc_upsample_cs player_split_rc_clear_cs player_split_rc_prepare_cs player_split_rc_weighted_merge_cs split_rc_probe_assign_cs split_rc_intervals_cs split_rc_compact_offsets_cs split_rc_build_queries_cs split_rc_accumulate_cs split_rc_resolve_cs split_rc_spatial_merge_cs split_rc_scatter_cs split_rc_diffuse_gather_cs)
                 if(_shader MATCHES "_vs$")
                     set(_profile vs_6_0)
                 elseif(_shader MATCHES "_cs$")
@@ -2034,12 +2046,16 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
                 if(_shader STREQUAL "player_split_rc_upsample_cs")
                     list(APPEND _shader_defines -DDVE_SPLIT_RC_DXC=1)
                 endif()
+                set(_shader_headers ${_dve_player_shader_headers})
+                if(_shader MATCHES "^player_crystal_")
+                    list(APPEND _shader_headers ${_dve_player_crystal_headers})
+                endif()
                 add_custom_command(OUTPUT "${_spv}"
                     COMMAND "${CMAKE_COMMAND}" -E make_directory "${_dve_player_shader_dir}"
                     COMMAND "${DVE_DXC_EXECUTABLE}" -spirv -fspv-target-env=vulkan1.2 -fvk-use-dx-layout
                         -T ${_profile} -E main -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders" ${_shader_defines}
                         -Fo "${_spv}" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${_shader}.hlsl"
-                    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${_shader}.hlsl" ${_dve_player_shader_headers}
+                    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${_shader}.hlsl" ${_shader_headers}
                     COMMENT "DXC (SPIR-V) ${_shader}.hlsl for dve_player"
                     VERBATIM)
                 list(APPEND _dve_player_spv "${_spv}")
@@ -2058,6 +2074,31 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
             target_sources(dve_player_runtime PRIVATE "${_dve_player_blobs}")
             target_include_directories(dve_player_runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/player")
             message(STATUS "dve_player: Vulkan renderer enabled (shaders: ${DVE_DXC_EXECUTABLE})")
+
+            # Game and film pictures for the solid graph editor, which looks for them in render/
+            if(WIN32 AND TARGET dve_solid_graph_editor AND TARGET dve_rhi_vulkan)
+                set(_crystal_dir "${CMAKE_CURRENT_SOURCE_DIR}/shaders/crystal")
+                set(_crystal_out "${CMAKE_CURRENT_BINARY_DIR}/render")
+                file(GLOB _crystal_headers CONFIGURE_DEPENDS "${_crystal_dir}/common/*.hlsli")
+                set(_crystal_spv)
+                foreach(_job IN ITEMS "crystal_specimen|cs_6_0|main|" "crystal_bake|cs_6_0|main|" "crystal_game|vs_6_0|VsMesh|.VsMesh"
+                                      "crystal_game|ps_6_0|PsSolid|.PsSolid" "crystal_game|ps_6_0|PsDepth|.PsDepth"
+                                      "crystal_game|ps_6_0|PsClear|.PsClear" "crystal_game|vs_6_0|VsFull|.VsFull"
+                                      "crystal_game|ps_6_0|PsBackdrop|.PsBackdrop" "crystal_game|ps_6_0|PsCopy|.PsCopy")
+                    string(REGEX MATCH "^([^|]*)[|]([^|]*)[|]([^|]*)[|](.*)$" _unused "${_job}")
+                    set(_spv "${_crystal_out}/${CMAKE_MATCH_1}${CMAKE_MATCH_4}.spv")
+                    add_custom_command(OUTPUT "${_spv}"
+                        COMMAND "${CMAKE_COMMAND}" -E make_directory "${_crystal_out}"
+                        COMMAND "${DVE_DXC_EXECUTABLE}" -spirv -T ${CMAKE_MATCH_2} -E ${CMAKE_MATCH_3} -HV 2021 -O3
+                            "${_crystal_dir}/${CMAKE_MATCH_1}.hlsl" -Fo "${_spv}"
+                        DEPENDS "${_crystal_dir}/${CMAKE_MATCH_1}.hlsl" ${_crystal_headers}
+                        VERBATIM)
+                    list(APPEND _crystal_spv "${_spv}")
+                endforeach()
+                add_executable(dve_render_specimens apps/dve_render_specimens.cpp ${_crystal_spv})
+                target_link_libraries(dve_render_specimens PRIVATE dve::rhi_vulkan dve::render_bridge)
+                set_target_properties(dve_render_specimens PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${_crystal_out}")
+            endif()
         else()
             target_sources(dve_player_runtime PRIVATE src/player/player_shader_blobs_missing.cpp)
             message(STATUS "dve_player: Vulkan renderer built without shaders (no DXC with SPIR-V output); --renderer vulkan is unavailable")
@@ -3132,6 +3173,10 @@ if(DVE_BUILD_TESTS)
     target_link_libraries(dve_game_scene_loader_tests PRIVATE dve::core)
     target_compile_definitions(dve_game_scene_loader_tests PRIVATE DVE_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME dve_game_scene_loader_tests COMMAND dve_game_scene_loader_tests)
+    add_executable(dve_solid_graph_asset_tests tests/test_solid_graph_asset.cpp)
+    target_link_libraries(dve_solid_graph_asset_tests PRIVATE dve::core)
+    target_compile_definitions(dve_solid_graph_asset_tests PRIVATE DVE_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME dve_solid_graph_asset_tests COMMAND dve_solid_graph_asset_tests)
     # Phase 2: dve_player runtime + CLI tests on the sample game (tests/data/player_sample).
     if(TARGET dve_player_runtime)
         add_executable(dve_player_sample_generator tests/player/make_player_sample.cpp)

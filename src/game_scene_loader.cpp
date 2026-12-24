@@ -1,11 +1,13 @@
 #include "dve/game_scene_loader.hpp"
 
+#include <algorithm>
 #include <exception>
 #include <utility>
 
 #include "dve/dvox.hpp"
 #include "dve/polygon_asset.hpp"
 #include "dve/game_save.hpp"
+#include "dve/solid_graph_asset.hpp"
 
 namespace dve {
 namespace {
@@ -81,10 +83,34 @@ GameSceneLoadResult load_scene_into_game_world(
                                metadata.id, "invalid object asset path");
         }
         item.assetPath = *assetPath;
-        auto bytes = content.read(item.assetPath, &readError, options.limits.maximumDvoxBytesPerObject);
+        const bool solidGraph = is_solid_graph_source(item.assetPath);
+        auto bytes = content.read(item.assetPath, &readError,
+                                  solidGraph ? std::min<std::uint64_t>(options.limits.maximumDvoxBytesPerObject, kMaximumSolidGraphTextBytes)
+                                             : options.limits.maximumDvoxBytesPerObject);
         if (!bytes) return failContent(readError, false, metadata.id, "could not read DVOX asset for '" + metadata.name + "'");
-        item.contentHash = game_save_content_hash(*bytes);
-        if (metadata.geometry == RuntimeSceneGeometry::Polygon) {
+        item.contentHash = solidGraph ? solid_graph_content_hash(*bytes) : game_save_content_hash(*bytes);
+        if (solidGraph) {
+            const SolidGraphSource source{item.assetPath,
+                                          metadata.geometry == RuntimeSceneGeometry::Polygon ? SolidGraphOutput::Polygons
+                                                                                             : SolidGraphOutput::Voxels,
+                                          metadata.graph, metadata.id};
+            SolidGraphCookResult cooked = cook_solid_graph(
+                {reinterpret_cast<const char*>(bytes->data()), bytes->size()}, source.use, source.output, source.objectId);
+            if (!cooked) {
+                result.error = {RuntimeSceneErrorCode::DvoxReadFailed, "solid graph failed: " + cooked.error, item.assetPath, metadata.id};
+                return result;
+            }
+            if (cooked.voxels) {
+                RuntimeSceneError assetError = validate_dvoxscene_asset(metadata, *cooked.voxels, options.limits, item.assetPath);
+                if (assetError) {
+                    result.error = std::move(assetError);
+                    return result;
+                }
+            }
+            item.asset = std::move(cooked.voxels);
+            item.polygon = std::move(cooked.polygons);
+            item.assetPath = format_solid_graph_source(source); // lets a save make the same thing again
+        } else if (metadata.geometry == RuntimeSceneGeometry::Polygon) {
             PolygonAssetReadResult polygon = read_dmesh(*bytes, options.limits.maximumDvoxBytesPerObject);
             if (!polygon) {
                 result.error = {RuntimeSceneErrorCode::DvoxReadFailed, "DMESH load failed: " + polygon.error,

@@ -5,6 +5,9 @@
 #include "cutting.hpp"
 #include "open_light.hpp"
 
+#include <algorithm>
+#include <tuple>
+
 namespace dve::vegetation {
 struct Ore::Kind {
     const char* name; Float3 ext; float rough, holes, front, rind;  // half widths; front: where the face broke off (0: none); rind: weathered skin left round it

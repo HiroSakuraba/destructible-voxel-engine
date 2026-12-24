@@ -40,7 +40,7 @@ float Pocket::coarse(Float3 p) const noexcept {
     const Float3 v = p - Q_; const float a = dot3(v, A_), c = dot3(v, C_), across = dot3(v, B_) + 0.20F * (clouds3(p * 0.8F, salt_ + 7U) - clouds3(Q_ * 0.8F, salt_ + 7U)) + 0.035F * (noise3(p * 6.0F, salt_ + 9U) - 0.5F);
     const float swell = d_.size > 0.0F ? (0.62F * R_.y + 0.5F * d_.width) * std::exp(-(a * a / (R_.x * R_.x * 1.5F) + c * c / (R_.z * R_.z * 3.0F))) : 0.0F;
     const float half = 0.5F * d_.width * (0.35F + 1.3F * clouds3(p * 1.25F, salt_ + 11U)) * soft(3.6F, 1.6F, std::abs(a) / std::max(1.0F, 4.5F * d_.width + 0.8F)) + swell;
-    return std::max(std::abs(across) - half - (d_.size > 0.0F ? 0.0F : 0.0F), -0.5F);
+    return std::max(std::abs(across) - half, -0.5F);
 }
 float Pocket::rind(Float3 p) const noexcept { return open() && geode() ? hollow(p) - d_.rind * (2.6F * clouds3(p * 4.0F, salt_ + 21U) - 0.35F + 0.5F * (noise3(p * 19.0F, salt_ + 24U) - 0.5F)) : 9.0F; }
 float Pocket::thin(Float3 p) const noexcept {
@@ -120,7 +120,7 @@ std::vector<PlantMaterial> Pocket::materials(std::uint32_t size) const {
     std::vector<PlantMaterial> out; const Float3 cream = d_.feldspar, pink = mix(d_.feldspar, hex(0xD8A58C), 0.55F), glass = hex(0x8B8782), rust = hex(0xA8622E);
     const auto n_of = [](float tile, float metres) { return std::max(2, static_cast<int>(std::lround(tile / metres))); };
     { // Coarse vein: hand-sized feldspar with grey quartz grown between and through it, a few black blades
-        const float T = kVeinTile; const int big = n_of(T, 0.10F), mid = n_of(T, 0.045F), thumb = n_of(T, 0.03F), crumb = n_of(T, 0.008F), script = n_of(T, 0.016F);
+        const float T = kVeinTile; const int big = n_of(T, 0.10F), mid = n_of(T, 0.045F), thumb = n_of(T, 0.03F), crumb = n_of(T, 0.008F);
         PlantMaterial m = paint_material(size, 0.006F, [&](float u, float v) {
             SurfaceTexel t; const std::uint32_t s = salt_ + 101U; const float f = tile_clouds(u, v, thumb, thumb, s), c = tile_clouds(u, v, crumb, crumb, s + 3U), wx = u * static_cast<float>(big) + 0.5F * (f - 0.5F) + 0.10F * (c - 0.5F), wy = v * static_cast<float>(big) + 0.5F * (tile_clouds(u, v, thumb, thumb, s + 6U) - 0.5F) + 0.10F * (c - 0.5F);
             const Cells a = tile_cells(wx, wy, big, big, s + 9U, 0.95F), b = tile_cells(u * static_cast<float>(mid) + 0.6F * (f - 0.5F), v * static_cast<float>(mid) + 0.4F * (c - 0.5F), mid, mid, s + 11U, 0.95F);
@@ -135,7 +135,7 @@ std::vector<PlantMaterial> Pocket::materials(std::uint32_t size) const {
                 }
             }
             t.color = t.color * (1.0F - 0.35F * seam); t.height -= 0.003F * seam; const float iron = soft(0.66F, 0.86F, tile_clouds(u, v, n_of(T, 0.25F), n_of(T, 0.25F), s + 23U) + 0.25F * seam + 0.15F * (c - 0.5F)); t.color = mix(t.color, rust * (0.7F + 0.6F * c), 0.40F * iron * (quartz ? 0.35F : 1.0F));
-            (void)script; t.color = t.color * 0.5F; return t; // the points double it
+            t.color = t.color * 0.5F; return t; // the points double it
         }, T, T); m.leaf = false; m.wax = 0.10F; out.push_back(std::move(m));
     }
     { // Quartz vein: milky, broken into glassy steps, rust in the cracks

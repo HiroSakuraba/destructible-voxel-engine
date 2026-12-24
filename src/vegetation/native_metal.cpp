@@ -5,6 +5,8 @@
 #include "cutting.hpp"
 #include "open_light.hpp"
 
+#include <tuple>
+
 namespace dve::vegetation {
 namespace {
 struct Kind { const char* name; char form; float size, grain, polish, tarnish, rock, flat; Float3 color; std::uint32_t tarnished, stone; }; // colour: light sent back head-on
@@ -109,8 +111,8 @@ float NativeMetal::nugget(Float3 p, bool worn) const noexcept {
     return (d + std::min(1.0F, d_.pits * 3.0F) * deep * (0.75F + 0.5F * noise3(q * 30.0F, salt_ + 39U))) * R_ * 0.8F;
 }
 
-Float3 NativeMetal::metal_color(Float3 p, Float3 n, float open, std::uint32_t code) const {
-    const Float3 q = p * (1.0F / R_); const float hidden = soft(0.75F, 0.15F, open), patch = soft(0.45F, 0.75F, clouds3(q * 5.0F, salt_ + 41U) + 0.2F * n.y * 0.0F), t = std::min(0.95F, d_.tarnish * (0.25F + 1.4F * hidden + 1.1F * patch)); return mix(d_.color, d_.tarnished, t) * (0.90F + 0.14F * chance(code + 3U));
+Float3 NativeMetal::metal_color(Float3 p, float open, std::uint32_t code) const {
+    const Float3 q = p * (1.0F / R_); const float hidden = soft(0.75F, 0.15F, open), patch = soft(0.45F, 0.75F, clouds3(q * 5.0F, salt_ + 41U)), t = std::min(0.95F, d_.tarnish * (0.25F + 1.4F * hidden + 1.1F * patch)); return mix(d_.color, d_.tarnished, t) * (0.90F + 0.14F * chance(code + 3U));
 }
 PlantInside NativeMetal::inside(Float3 p) const { if (form_ == 'b' && stone(p) < 0.0F) return {d_.stone * (0.8F + 0.3F * noise3(p * (20.0F / R_), salt_)), true}; return {d_.color * (0.85F + 0.15F * noise3(p * (20.0F / R_), salt_)), true, true}; }
 
@@ -124,7 +126,7 @@ void NativeMetal::build(Builder& b, int level) const {
         geo::ProceduralShape shape; shape.min = v(low); shape.max = v(high); shape.distance = [&](geo::Vec3 p) { return solid(f(p)); }; shape.look = [](geo::Vec3, geo::Vec3) { return geo::SurfaceLook{}; }; shape.steady = form_ == 'n' && level < 2; const geo::PolygonMesh mesh = geo::build_polygons(shape, form_ == 'n' ? 0.8F * step : 1.3F * step, 6U);
         std::vector<Corner> points(mesh.positions.size()); geo::build_detail::for_slices(static_cast<int>((points.size() + 511U) / 512U), 6U, [&](int block) { for (std::size_t i = static_cast<std::size_t>(block) * 512U; i < std::min(points.size(), (static_cast<std::size_t>(block) + 1U) * 512U); ++i) {
             Corner& c = points[i]; c.p = f(mesh.positions[i]); c.n = f(mesh.normals[i]); c.l = light.at(c.p, c.n); const Float3 q = c.p * (1.0F / R_); const float cloud = clouds3(q * 4.0F, salt_ + 45U), fine = clouds3(q * 15.0F, salt_ + 47U);
-            if (form_ == 'n') { const float deep = soft(0.012F, 0.035F, (nugget(c.p, false) - nugget(c.p, true)) / R_); c.c = mix(metal_color(c.p, c.n, c.l, 5U), d_.tarnished, 0.45F * deep); }
+            if (form_ == 'n') { const float deep = soft(0.012F, 0.035F, (nugget(c.p, false) - nugget(c.p, true)) / R_); c.c = mix(metal_color(c.p, c.l, 5U), d_.tarnished, 0.45F * deep); }
             else c.c = d_.stone * (0.72F + 0.30F * cloud + 0.20F * fine) * 2.0F;
         } });
         std::vector<Gather> out, dirt; for (int i = 0; i < 3; ++i) { out.push_back({b.parts[form_ == 'n' ? kMetal : kRock], {}}); dirt.push_back({b.parts[kRock], {}}); }
@@ -139,13 +141,13 @@ void NativeMetal::build(Builder& b, int level) const {
     const std::array<float, 4> shares{1.0F, 0.85F, 0.36F, 0.12F}, grown{1.0F, 1.04F, 1.35F, 1.9F}; const auto far = static_cast<std::size_t>(std::clamp(level, 0, 3)); const auto put_in = [&](Builder& b, const Solid& s, const std::vector<Float3>& ring, Float3 n, float shade = 1.0F) {
         auto& to = b.parts[s.part]; Float3 mid{0, 0, 0}; for (const Float3& p : ring) mid = mid + p; mid = mid * (1.0F / static_cast<float>(ring.size())); if (mid.y < 0.0F) return; const Float3 u = unit3(cross3(n, std::abs(dot3(n, s.y)) < 0.9F ? s.y : s.x)), w = cross3(n, u); const std::uint32_t h = mix_bits(s.code + static_cast<std::uint32_t>(floor_int(n.x * 50.0F) * 31 + floor_int(n.y * 50.0F) * 57 + floor_int(n.z * 50.0F) * 113)); const float du = chance(h), dv = chance(h + 1U); const float open = light.at(mid, n, 1.0F) * shade; const auto first = static_cast<std::uint32_t>(to.vertices.size());
         const float t = s.part == kStriped ? 1.0F / (R_ * 0.55F) : 1.0F / tile;
-        for (const Float3& p : ring) { const Float3 color = s.part == kRock ? d_.stone * (1.5F + 0.6F * chance(s.code + 7U)) : metal_color(p, n, open, s.code); const Float3 out = p - s.at; const Float3 m = melted > 0.0F && s.part == kMetal ? unit3(n * (1.0F - melted) + unit3(s.x * (dot3(out, s.x) / s.half.x) + s.y * (dot3(out, s.y) / s.half.y) + s.z * (dot3(out, s.z) / s.half.z)) * melted) : n; to.vertices.push_back({p.x, p.y, p.z, pack_normal(m), dot3(p - s.at, u) * t + du, dot3(p - s.at, w) * t + dv, pack_color(color, 0.0F), byte_of(std::clamp(open, 0.0F, 1.0F))}); }
+        for (const Float3& p : ring) { const Float3 color = s.part == kRock ? d_.stone * (1.5F + 0.6F * chance(s.code + 7U)) : metal_color(p, open, s.code); const Float3 out = p - s.at; const Float3 m = melted > 0.0F && s.part == kMetal ? unit3(n * (1.0F - melted) + unit3(s.x * (dot3(out, s.x) / s.half.x) + s.y * (dot3(out, s.y) / s.half.y) + s.z * (dot3(out, s.z) / s.half.z)) * melted) : n; to.vertices.push_back({p.x, p.y, p.z, pack_normal(m), dot3(p - s.at, u) * t + du, dot3(p - s.at, w) * t + dv, pack_color(color, 0.0F), byte_of(std::clamp(open, 0.0F, 1.0F))}); }
         for (std::uint32_t i = 2; i < ring.size(); ++i) { const Float3 c = cross3(ring[i - 1U] - ring[0], ring[i] - ring[0]); if (dot3(c, n) > 0.0F) to.indices.insert(to.indices.end(), {first, first + i - 1U, first + i}); else to.indices.insert(to.indices.end(), {first, first + i, first + i - 1U}); }
     };
     in_blocks(b, solids_.size(), [&](Builder& b, std::size_t index) {
         Solid s = solids_[index]; const auto put = [&](const Solid& of, const std::vector<Float3>& ring, Float3 n, float shade = 1.0F) { put_in(b, of, ring, n, shade); }; const bool large = s.shape == 'd' || s.shape == 's' || std::max({s.half.x, s.half.y, s.half.z}) > 0.12F * R_; if (!large) { if (chance(s.code + 11U) > shares[far]) return; s.half = s.half * grown[far]; } Rolls r{s.code}; const auto world = [&](Float3 q) { return s.at + s.x * q.x + s.y * q.y + s.z * q.z; }; const auto turn = [&](Float3 q) { return s.x * q.x + s.y * q.y + s.z * q.z; };
         if (s.shape == 'd') { // a drop, or the lump under crowded blocks
-            const int n = std::max(8, (film_ ? 96 : 56) >> level), m = n / 2; auto& to = b.parts[s.part]; const auto first = static_cast<std::uint32_t>(to.vertices.size()); for (int j = 0; j <= m; ++j) for (int i = 0; i <= n; ++i) { const float a = kTurn * static_cast<float>(i) / static_cast<float>(n), e = 0.5F * kTurn * static_cast<float>(j) / static_cast<float>(m), dent = 1.0F + 0.05F * (noise3({std::cos(a) * std::sin(e) * 1.5F + 7.0F, std::cos(e) * 1.5F, std::sin(a) * std::sin(e) * 1.5F}, s.code & 0xFFFFU) - 0.5F); const Float3 q{std::cos(a) * std::sin(e), std::cos(e), std::sin(a) * std::sin(e)}, p = world(Float3{q.x * s.half.x, q.y * s.half.y, q.z * s.half.z} * dent), g = unit3(turn({q.x / s.half.x, q.y / s.half.y, q.z / s.half.z})); const float open = light.at(p, g, 2.2F); to.vertices.push_back({p.x, p.y, p.z, pack_normal(g), 3.0F * static_cast<float>(i) / static_cast<float>(n), 1.5F * static_cast<float>(j) / static_cast<float>(m), pack_color(metal_color(p, g, 1.0F, s.code), 0.0F), byte_of(open)}); }
+            const int n = std::max(8, (film_ ? 96 : 56) >> level), m = n / 2; auto& to = b.parts[s.part]; const auto first = static_cast<std::uint32_t>(to.vertices.size()); for (int j = 0; j <= m; ++j) for (int i = 0; i <= n; ++i) { const float a = kTurn * static_cast<float>(i) / static_cast<float>(n), e = 0.5F * kTurn * static_cast<float>(j) / static_cast<float>(m), dent = 1.0F + 0.05F * (noise3({std::cos(a) * std::sin(e) * 1.5F + 7.0F, std::cos(e) * 1.5F, std::sin(a) * std::sin(e) * 1.5F}, s.code & 0xFFFFU) - 0.5F); const Float3 q{std::cos(a) * std::sin(e), std::cos(e), std::sin(a) * std::sin(e)}, p = world(Float3{q.x * s.half.x, q.y * s.half.y, q.z * s.half.z} * dent), g = unit3(turn({q.x / s.half.x, q.y / s.half.y, q.z / s.half.z})); const float open = light.at(p, g, 2.2F); to.vertices.push_back({p.x, p.y, p.z, pack_normal(g), 3.0F * static_cast<float>(i) / static_cast<float>(n), 1.5F * static_cast<float>(j) / static_cast<float>(m), pack_color(metal_color(p, 1.0F, s.code), 0.0F), byte_of(open)}); }
             for (int j = 0; j < m; ++j) for (int i = 0; i < n; ++i) { const auto k = first + static_cast<std::uint32_t>(j * (n + 1) + i), o = static_cast<std::uint32_t>(n + 1); to.indices.insert(to.indices.end(), {k, k + 1U, k + o, k + 1U, k + o + 1U, k + o}); } return;
         }
         if (s.shape == 'h' && level < 3) {

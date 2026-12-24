@@ -15,7 +15,7 @@ private:
     Dials d_; char form_{}; bool film_{}; std::uint32_t salt_{}; float R_{}; std::vector<Solid> solids_;
     [[nodiscard]] float stone(Float3 p) const noexcept;             // below 0 in the rock that the metal grew on
     [[nodiscard]] float nugget(Float3 p, bool worn) const noexcept; // worn: before the pits
-    [[nodiscard]] Float3 metal_color(Float3 p, Float3 n, float open, std::uint32_t code) const;
+    [[nodiscard]] Float3 metal_color(Float3 p, float open, std::uint32_t code) const;
     void branches(); void crystals(); void mass(); void drops();
     void slab(Builder& b, int level) const;
 };

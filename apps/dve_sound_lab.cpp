@@ -80,6 +80,7 @@ public:
     }
     void play() {
         stop(0.03F);
+        sustained_ = ProceduralVoice(patch_).sustained();
         PlayProceduralDesc desc;
         desc.patch = patch_;
         desc.priority = AudioPriority::Hero;
@@ -371,8 +372,8 @@ private:
             case Wave: {
                 const auto path = free_name(".wav");
                 ProceduralBakeOptions options;
-                options.loop = sustained_;
-                if (sustained_) options.seconds = 8.0F;
+                options.loop = ProceduralVoice(patch_).sustained();
+                if (options.loop) options.seconds = 8.0F;
                 status_ = write_wav_file(path, bake_procedural_sound(patch_, options), WavSampleEncoding::Pcm16, &error) ? "saved " + path.string() : error;
                 break;
             }

@@ -93,10 +93,19 @@ bool EffectsPass::record(const EffectsFrame& frame, std::string* error) {
     if (!group_ || !device_->write_buffer(constants_, 0U, std::as_bytes(std::span(&frame.constants, 1U)), error)) return false;
 
     const std::uint32_t tiles = std::clamp(frame.tiles, 1U, 64U);
+    // More tiles than pixels leaves some empty; the transitions and the clear belong to the
+    // first and last tiles that actually draw.
+    const auto empty = [&](std::uint32_t tile) {
+        return width_ * (tile % tiles + 1U) / tiles <= width_ * (tile % tiles) / tiles ||
+               height_ * (tile / tiles + 1U) / tiles <= height_ * (tile / tiles) / tiles;
+    };
+    std::uint32_t firstTile = tiles * tiles, lastTile = 0U;
+    for (std::uint32_t tile = 0; tile < tiles * tiles; ++tile)
+        if (!empty(tile)) { firstTile = std::min(firstTile, tile); lastTile = tile; }
     for (std::uint32_t tile = 0; tile < tiles * tiles; ++tile) {
         const std::uint32_t x0 = width_ * (tile % tiles) / tiles, x1 = width_ * (tile % tiles + 1U) / tiles, y0 = height_ * (tile / tiles) / tiles, y1 = height_ * (tile / tiles + 1U) / tiles;
         if (x1 <= x0 || y1 <= y0) continue;
-        const bool first = tile == 0U, last = tile + 1U == tiles * tiles;
+        const bool first = tile == firstTile, last = tile == lastTile;
         const rhi::CommandListHandle commands = device_->begin_commands(rhi::QueueKind::Graphics, "player effects", error);
         if (!commands) return false;
         const auto pictures = [&](bool begin) {

@@ -121,6 +121,18 @@ Float3 emitted(const VoxelMaterialDefinition& m) noexcept {
 bool refracts(std::span<const VoxelMaterialDefinition> materials) noexcept {
     return std::any_of(materials.begin(), materials.end(), [](const VoxelMaterialDefinition& m) { return material_is_refractive(m); });
 }
+// Materials with no submesh of their own: a voxel material shut inside glass has no exterior faces,
+// so the mesher gave it none. build() appends a surface record for each of these after the submesh
+// records, in this order, and tree() points internal faces at them.
+std::vector<std::uint32_t> enclosed_materials(const CookedPolygonAsset& asset) {
+    std::vector<bool> hasSubmesh(asset.materials.size(), false);
+    for (const PolygonSubmesh& sm : asset.submeshes)
+        if (sm.materialIndex < hasSubmesh.size()) hasSubmesh[sm.materialIndex] = true;
+    std::vector<std::uint32_t> out;
+    for (std::size_t i = 0; i < asset.materials.size(); ++i)
+        if (!hasSubmesh[i]) out.push_back(static_cast<std::uint32_t>(i));
+    return out;
+}
 Float3 place(const std::array<float, 16>& m, Float3 p, float w) noexcept {
     return {m[0] * p.x + m[4] * p.y + m[8] * p.z + m[12] * w, m[1] * p.x + m[5] * p.y + m[9] * p.z + m[13] * w, m[2] * p.x + m[6] * p.y + m[10] * p.z + m[14] * w};
 }
@@ -136,6 +148,12 @@ const EffectsScene::Tree& EffectsScene::tree(const EffectsInstance& in, std::uin
     const bool inner = in.object != nullptr && in.object->voxels != nullptr && refracts(asset.materials);
     key = asset.contentHash != 0U ? asset.contentHash : polygon_asset_content_hash(asset);
     key = mix(key, inner ? 2U : in.object != nullptr ? 1U : 0U);
+    if (inner) {
+        // The internal faces come from the voxels, not the mesh: an edit inside glass can leave the
+        // exterior mesh (and its hash) unchanged, and another object can share that mesh.
+        key = mix(mix(mix(key, in.objectId), in.object->voxels->revision()), bits(in.cellMeters.x));
+        key = mix(mix(key, bits(in.cellMeters.y)), bits(in.cellMeters.z));
+    }
     Tree& t = trees_[key];
     t.used = call_;
     if (!t.nodes.empty()) return t;
@@ -156,6 +174,13 @@ const EffectsScene::Tree& EffectsScene::tree(const EffectsInstance& in, std::uin
         std::array<std::uint32_t, 256> slot{};
         slot.fill(kNone);
         for (std::size_t s = 0; s < asset.submeshes.size(); ++s) slot[asset.submeshes[s].materialIndex & 255U] = meta(s);
+        // Shut inside glass, a material has no submesh; its record follows the submesh records.
+        const std::vector<std::uint32_t> enclosed = enclosed_materials(asset);
+        for (std::size_t i = 0; i < enclosed.size() && enclosed[i] < slot.size(); ++i) {
+            const VoxelMaterialDefinition& m = asset.materials[enclosed[i]];
+            slot[enclosed[i]] = static_cast<std::uint32_t>((asset.submeshes.size() + i) << 2U) |
+                                (m.blendMode != MaterialBlendMode::Opaque || material_is_refractive(m) ? 2U : 0U);
+        }
         const auto clear = [&](MaterialId id) { return id != kAirMaterial && id < asset.materials.size() && material_is_refractive(asset.materials[id]); };
         const Float3 c = in.cellMeters;
         for (const auto& entry : in.object->voxels->bricks()) {
@@ -170,13 +195,13 @@ const EffectsScene::Tree& EffectsScene::tree(const EffectsInstance& in, std::uin
                     const MaterialId beside = in.object->voxels->material_at(n);
                     // Glass against stone is the stone's face; two kinds of glass that touch are one body here
                     if (beside != kAirMaterial && !(clear(beside) && !clear(id))) continue;
-                    if (slot[id] == kNone && asset.submeshes.empty()) continue;
+                    if (slot[id] == kNone) continue;   // no material definition in the asset: nothing true to draw
                     Float3 corner{static_cast<float>(v.x) * c.x, static_cast<float>(v.y) * c.y, static_cast<float>(v.z) * c.z};
                     if (up) corner = add(corner, d == 0 ? Float3{c.x, 0, 0} : d == 1 ? Float3{0, c.y, 0} : Float3{0, 0, c.z});
                     Float3 a = d == 0 ? Float3{0, c.y, 0} : d == 1 ? Float3{0, 0, c.z} : Float3{c.x, 0, 0};
                     Float3 b = d == 0 ? Float3{0, 0, c.z} : d == 1 ? Float3{c.x, 0, 0} : Float3{0, c.y, 0};
                     if (!up) std::swap(a, b);
-                    keep({corner, a, b, (slot[id] == kNone ? meta(0U) : slot[id]) | 1U, 0U});
+                    keep({corner, a, b, slot[id] | 1U, 0U});
                 }
             }
         }
@@ -275,6 +300,7 @@ bool EffectsScene::build(const PlayerRenderView& view, const RenderEnvironment& 
     std::vector<Fix> fixes;
     std::vector<Box> bounds;
     std::vector<std::uint64_t> treeKeys;
+    std::vector<std::vector<std::uint32_t>> surfaceMaterials;   // per instance, in surface-record order
     bool seeThrough = false;
 
     // Surfaces
@@ -326,10 +352,12 @@ bool EffectsScene::build(const PlayerRenderView& view, const RenderEnvironment& 
             objects.push_back(row(in.cellMeters, 0.0F));
             objects.push_back({static_cast<std::uint32_t>(in.objectId & 0xFFFFFFFFU), static_cast<std::uint32_t>(in.objectId >> 32U), 0U, 0U});
         }
-        for (const PolygonSubmesh& s : asset.submeshes) {
-            const VoxelMaterialDefinition& m = asset.materials[s.materialIndex];
+        std::vector<std::uint32_t> materialsHere;
+        const auto add_surface = [&](std::uint32_t materialIndex) {
+            materialsHere.push_back(materialIndex);
+            const VoxelMaterialDefinition& m = asset.materials[materialIndex];
             const PolygonMaterialBinding none;
-            const PolygonMaterialBinding& b = s.materialIndex < asset.materialBindings.size() ? asset.materialBindings[s.materialIndex] : none;
+            const PolygonMaterialBinding& b = materialIndex < asset.materialBindings.size() ? asset.materialBindings[materialIndex] : none;
             std::array<EffectsRow, kEffectsRowsPerSurface> r{};
             const float cell = std::min({in.cellMeters.x, in.cellMeters.y, in.cellMeters.z});
             const float depth = in.object != nullptr && material_has_displacement(m) ? voxel_displacement_depth(m, cell) : 0.0F;
@@ -367,7 +395,13 @@ bool EffectsScene::build(const PlayerRenderView& view, const RenderEnvironment& 
             r[15] = {b.baseColor.colorSpace == PolygonTextureColorSpace::Srgb ? 1U : 0U, b.emissive.colorSpace == PolygonTextureColorSpace::Srgb ? 1U : 0U, static_cast<std::uint32_t>(in.objectId & 0xFFFFFFFFU), 0U};
             seeThrough = seeThrough || m.blendMode != MaterialBlendMode::Opaque || material_is_refractive(m);
             surfaces.insert(surfaces.end(), r.begin(), r.end());
-        }
+        };
+        for (const PolygonSubmesh& s : asset.submeshes) add_surface(s.materialIndex);
+        // Internal faces of a glassy voxel object can belong to a material with no submesh (shut
+        // inside the glass); tree() points them at records appended here, in enclosed_materials order.
+        if (options.rays && in.object != nullptr && in.object->voxels != nullptr && refracts(asset.materials))
+            for (const std::uint32_t materialIndex : enclosed_materials(asset)) add_surface(materialIndex);
+        surfaceMaterials.push_back(std::move(materialsHere));
         if (options.rays) {
             std::uint64_t key{};
             const Tree& t = tree(in, key);
@@ -513,10 +547,11 @@ bool EffectsScene::build(const PlayerRenderView& view, const RenderEnvironment& 
         for (std::size_t i = 0; i < instances.size(); ++i) {
             const EffectsInstance& in = instances[i];
             if (!in.visible) continue;
-            std::vector<bool> glows(in.asset->submeshes.size());
+            const std::vector<std::uint32_t>& recordMaterials = surfaceMaterials[i];
+            std::vector<bool> glows(recordMaterials.size());
             bool any = false;
             for (std::size_t s = 0; s < glows.size(); ++s) {
-                const VoxelMaterialDefinition& m = in.asset->materials[in.asset->submeshes[s].materialIndex];
+                const VoxelMaterialDefinition& m = in.asset->materials[recordMaterials[s]];
                 glows[s] = peak(emitted(m)) > 0.0F && m.blendMode == MaterialBlendMode::Opaque;
                 any = any || glows[s];
             }
@@ -524,17 +559,17 @@ bool EffectsScene::build(const PlayerRenderView& view, const RenderEnvironment& 
             const Tree& t = trees_.at(treeKeys[i]);
             for (std::size_t f = 0; f + 2U < t.triangles.size(); f += 3U) {
                 const std::uint32_t meta = t.triangles[f][3];
-                if (!glows[meta >> 2U]) continue;
+                if ((meta >> 2U) >= glows.size() || !glows[meta >> 2U]) continue;
                 const auto vec = [&](std::size_t k) { return Float3{std::bit_cast<float>(t.triangles[f + k][0]), std::bit_cast<float>(t.triangles[f + k][1]), std::bit_cast<float>(t.triangles[f + k][2])}; };
-                const PolygonSubmesh& s = in.asset->submeshes[meta >> 2U];
+                const std::uint32_t materialIndex = recordMaterials[meta >> 2U];
                 const bool flat = (meta & 1U) != 0U;
                 Lamp a;
                 a.kind = flat ? 2U : 4U;
                 a.u = place(in.objectToWorld, vec(1U), 0.0F); a.v = place(in.objectToWorld, vec(2U), 0.0F);
                 a.p = add(place(in.objectToWorld, vec(0U), 1.0F), flat ? multiply(add(a.u, a.v), 0.5F) : Float3{});
-                a.light = emitted(in.asset->materials[s.materialIndex]);
+                a.light = emitted(in.asset->materials[materialIndex]);
                 a.both = !flat;
-                if (!flat && s.materialIndex < in.asset->materialBindings.size() && (in.asset->materialBindings[s.materialIndex].emissive.texture || in.asset->materialBindings[s.materialIndex].baseColor.texture)) {
+                if (!flat && materialIndex < in.asset->materialBindings.size() && (in.asset->materialBindings[materialIndex].emissive.texture || in.asset->materialBindings[materialIndex].baseColor.texture)) {
                     a.instance = static_cast<std::uint32_t>(i); a.face = static_cast<std::uint32_t>(f / 3U);
                 }
                 lamp(a);
@@ -567,7 +602,9 @@ bool EffectsScene::build(const PlayerRenderView& view, const RenderEnvironment& 
     std::vector<EffectsRow>& f = frame_;
     f.assign(6U, {});
     const auto put = [&](const std::vector<EffectsRow>& rows) { const auto at = static_cast<std::uint32_t>(f.size()); f.insert(f.end(), rows.begin(), rows.end()); return at; };
-    f[0] = {put(surfaces), put(objects), put(decals), static_cast<std::uint32_t>(sorted.size())};
+    // Named offsets first: put() can grow f, and f[0] must not be taken before that
+    const std::uint32_t surfacesAt = put(surfaces), objectsAt = put(objects), decalsAt = put(decals);
+    f[0] = {surfacesAt, objectsAt, decalsAt, static_cast<std::uint32_t>(sorted.size())};
     const std::uint32_t marksAt = put(marks), lightsAt = put(lights);
     f[1] = {marksAt, markCount, lightsAt, lightCount_};
     const std::uint32_t instancesAt = put(instanceRows), topAt = put(top);

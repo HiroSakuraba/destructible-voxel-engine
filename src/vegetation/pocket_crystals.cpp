@@ -66,6 +66,25 @@ std::shared_ptr<const CookedPolygonAsset> crystals_to_polygons(const PlantCrysta
     out->crystals = optics(c, std::vector<std::uint8_t>(c.scene->materials.size(), 1U), std::move(of)); out->contentHash = polygon_asset_content_hash(*out); return out;
 }
 
+std::shared_ptr<const CookedPolygonAsset> scaled_crystal_polygons(
+    const std::shared_ptr<const CookedPolygonAsset>& asset, float scale) {
+    if (!asset || scale == 1.0F) return asset;
+    auto out = std::make_shared<CookedPolygonAsset>(*asset);
+    for (PolygonVertex& v : out->vertices) v.position = v.position * scale;
+    const Float3 low = asset->bounds.minimum * scale, high = asset->bounds.maximum * scale;
+    out->bounds.minimum = {std::min(low.x, high.x), std::min(low.y, high.y), std::min(low.z, high.z)};
+    out->bounds.maximum = {std::max(low.x, high.x), std::max(low.y, high.y), std::max(low.z, high.z)};
+    if (asset->crystals) {
+        auto optics = std::make_shared<CrystalOptics>(*asset->crystals);
+        for (CrystalPlacement& place : optics->placements) {
+            place.x = place.x * scale; place.y = place.y * scale; place.z = place.z * scale; place.at = place.at * scale;
+        }
+        out->crystals = std::move(optics);
+    }
+    out->contentHash = polygon_asset_content_hash(*out);
+    return out;
+}
+
 std::shared_ptr<const CookedVoxelAsset> crystals_to_voxels(const PlantCrystals& c, float voxel, std::uint64_t id) {
     auto out = std::make_shared<CookedVoxelAsset>(id); out->voxelSizeMeters = voxel; VoxelMaterialDefinition air; air.name = "Air"; out->materials.push_back(air); for (const auto& m : c.scene->materials) out->materials.push_back(material_of(m));
     const float k = voxel / c.unit; const auto cell = [&](float x) { return static_cast<std::int32_t>(std::floor(x / k)); };

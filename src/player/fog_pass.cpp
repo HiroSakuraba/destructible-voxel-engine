@@ -163,6 +163,7 @@ FogPass::~FogPass() {
         if (s.constants) (void)device_->destroy_buffer(s.constants, &ignored);
         if (s.data) (void)device_->destroy_buffer(s.data, &ignored);
     }
+    if (noGrid_) (void)device_->destroy_buffer(noGrid_, &ignored);
     if (pipeline_) (void)device_->destroy_graphics_pipeline(pipeline_, &ignored);
     if (layout_) (void)device_->destroy_bind_group_layout(layout_, &ignored);
 }
@@ -219,6 +220,13 @@ bool FogPass::record(const PlayerRenderView& view, const FogFrame& frame, std::s
     const bool volumes = !view.fogVolumes.empty() && view.fogSettings.enabled;
     if (!packer_.pack(volumes ? view.fogVolumes : std::span<const render::CpuFogVolume>{}, view.fogSettings, error)) return false;
 
+    // Distance fog alone never builds the scene grid, but the bind group still needs a buffer
+    if (!frame.gridCells && !noGrid_) {
+        noGrid_ = device_->create_buffer({256U, rhi::BufferUsage::Storage, rhi::MemoryDomain::Upload, "player fog no grid", rhi::ResourceState::ShaderRead}, error);
+        if (!noGrid_) return false;
+    }
+    const rhi::BufferHandle gridCells = frame.gridCells ? frame.gridCells : noGrid_;
+    const std::size_t gridCellBytes = frame.gridCells ? frame.gridCellBytes : 256U;
     slot_ = (slot_ + 1U) % kFrames;
     Slot& slot = slots_[slot_];
     std::string ignored;
@@ -228,7 +236,7 @@ bool FogPass::record(const PlayerRenderView& view, const FogFrame& frame, std::s
     }
     const std::size_t bytes = packer_.words().size() * sizeof(FogFloat4);
     const bool larger = slot.dataBytes < bytes;
-    if (slot.group && (larger || !(slot.gridCells == frame.gridCells) || slot.gridCellBytes != frame.gridCellBytes || !(slot.atlas == frame.atlas->depthAtlasView))) {
+    if (slot.group && (larger || !(slot.gridCells == gridCells) || slot.gridCellBytes != gridCellBytes || !(slot.atlas == frame.atlas->depthAtlasView))) {
         device_->wait_idle();
         (void)device_->destroy_bind_group(slot.group, &ignored);
         slot.group = {};
@@ -245,13 +253,13 @@ bool FogPass::record(const PlayerRenderView& view, const FogFrame& frame, std::s
         group.layout = layout_;
         group.debugName = "player fog group";
         group.entries = {{0U, {}, frame.depthView, 0U, 0U, frame.depthSampler}, {1U, slot.constants, {}, 0U, sizeof(FogConstants), {}},
-                         {2U, frame.gridCells, {}, 0U, frame.gridCellBytes, {}}, {3U, frame.gridPalette, {}, 0U, frame.gridPaletteBytes, {}},
+                         {2U, gridCells, {}, 0U, gridCellBytes, {}}, {3U, frame.gridPalette, {}, 0U, frame.gridPaletteBytes, {}},
                          {4U, slot.data, {}, 0U, slot.dataBytes, {}},
                          {5U, {}, frame.atlas->depthAtlasView, 0U, 0U, frame.atlas->comparisonSampler},
                          {6U, {}, frame.atlas->dynamicDepthAtlasView, 0U, 0U, frame.atlas->comparisonSampler}};
         slot.group = device_->create_bind_group(group, error);
         if (!slot.group) return false;
-        slot.gridCells = frame.gridCells; slot.gridCellBytes = frame.gridCellBytes; slot.atlas = frame.atlas->depthAtlasView;
+        slot.gridCells = gridCells; slot.gridCellBytes = gridCellBytes; slot.atlas = frame.atlas->depthAtlasView;
     }
     if (slot.revision != packer_.revision()) {
         if (!device_->write_buffer(slot.data, 0U, std::as_bytes(std::span(packer_.words())), error)) return false;

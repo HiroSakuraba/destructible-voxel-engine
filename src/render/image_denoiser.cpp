@@ -147,7 +147,9 @@ bool ImageDenoiser::denoise(const DenoiseFrame& in, std::span<Float3> output, fl
     static constexpr std::array<Impl::Image, 7> kImages{{{"color", 3}, {"diffuseAlbedo", 3}, {"specularAlbedo", 3}, {"normal", 3}, {"motion", 3}, {"roughness", 1}, {"depth", 1}}}; auto& f = impl_->moving; if (!impl_->prepare(f, "RTViewportTemporalDenoiseUpscale", kImages, w, h, ow, oh, error)) return false;
     std::size_t at = 0; for (const auto& image : {in.color, in.diffuseAlbedo, in.specularAlbedo, in.normal, in.motion}) { impl_->api.writeBuffer(f.memory, at, image.size_bytes(), image.data()); at += image.size_bytes(); }
     for (const auto& image : {in.roughness, in.depth}) { impl_->api.writeBuffer(f.memory, at, image.size_bytes(), image.data()); at += image.size_bytes(); }
-    impl_->api.setFilterFloat2(f.filter, "jitterOffset", in.jitterX, in.jitterY); if (in.restart) impl_->api.setFilterBool(f.filter, "resetHistory", true);
+    impl_->api.setFilterFloat2(f.filter, "jitterOffset", in.jitterX, in.jitterY);
+    // The filter is kept between frames, so say so every time or a restart would stick
+    impl_->api.setFilterBool(f.filter, "resetHistory", in.restart);
     return impl_->run(f, exposure, output, error);
 }
 

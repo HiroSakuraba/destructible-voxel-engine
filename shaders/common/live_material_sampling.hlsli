@@ -14,6 +14,30 @@ void LiveMaterialProjections(PolygonMaterialMappingRecord m,float3 p,
     y=TransformMaterialUV(y,scale,offset,m.baseRotationRadians);
     z=TransformMaterialUV(z,scale,offset,m.baseRotationRadians);
 }
+// A voxel's pictures may be read somewhere else than where the triangle is (relief), so their footprint can be given
+// apart, and their repeats can be broken up (texture anti-tiling, src/voxel_textures.cpp). Both are off unless set.
+#ifdef DVE_LIVE_SURFACE_EXTRAS
+static bool gMapFootprintGiven=false;
+static float3 gMapDx=0.0F.xxx,gMapDy=0.0F.xxx;
+static float gMapBand=0.0F;
+#endif
+float4 SampleLiveProjection(Texture2D<float4> image,SamplerState samplerState,PolygonMaterialMappingRecord m,float2 uv,float2 dx,float2 dy,int projection) {
+#ifdef DVE_LIVE_SURFACE_EXTRAS
+    if(gMapFootprintGiven){
+        // Turned and scaled with the coordinates themselves
+        const float2 sx=projection==0?gMapDx.zy:projection==1?gMapDx.xz:gMapDx.xy,sy=projection==0?gMapDy.zy:projection==1?gMapDy.xz:gMapDy.xy;
+        const float2 scale=float2(m.baseScaleX,m.baseScaleY);const float k=max(abs(m.triplanarScale),1.0e-6F);
+        dx=TransformMaterialUV(sx*k,scale,0.0F.xx,m.baseRotationRadians);dy=TransformMaterialUV(sy*k,scale,0.0F.xx,m.baseRotationRadians);
+    }
+    if(gMapBand>0.0F){
+        const UntiledTaps t=UntiledAt(uv,gMapBand,projection);
+        float4 sum=0.0F.xxxx;
+        [unroll] for(uint i=0u;i<4u;++i)sum+=t.weight[i]*image.SampleGrad(samplerState,uv+t.shift[i],dx,dy);
+        return sum;
+    }
+#endif
+    return image.SampleGrad(samplerState,uv,dx,dy);
+}
 float4 SampleLiveMaterialMap(Texture2D<float4> image,SamplerState samplerState,
     PolygonMaterialMappingRecord m,float2 uv0,float2 uv1,uint channel,
     float3 worldPosition,float3 objectPosition,float3 worldNormal,float3x3 objectRotation) {
@@ -26,9 +50,9 @@ float4 SampleLiveMaterialMap(Texture2D<float4> image,SamplerState samplerState,
     const float3 N=local?mul(transpose(objectRotation),worldNormal):worldNormal;
     const float3 weights=MaterialTriplanarWeights(N,m.triplanarBlendSharpness);
     float2 x,y,z;LiveMaterialProjections(m,p,x,y,z);
-    return image.SampleGrad(samplerState,x,ddx(x),ddy(x))*weights.x+
-           image.SampleGrad(samplerState,y,ddx(y),ddy(y))*weights.y+
-           image.SampleGrad(samplerState,z,ddx(z),ddy(z))*weights.z;
+    return SampleLiveProjection(image,samplerState,m,x,ddx(x),ddy(x),0)*weights.x+
+           SampleLiveProjection(image,samplerState,m,y,ddx(y),ddy(y),1)*weights.y+
+           SampleLiveProjection(image,samplerState,m,z,ddx(z),ddy(z),2)*weights.z;
 }
 float3 ApplyLiveDerivativeNormal(float3 N,float3 worldPosition,float2 uv,float3 encoded,float strength) {
     N=normalize(N);

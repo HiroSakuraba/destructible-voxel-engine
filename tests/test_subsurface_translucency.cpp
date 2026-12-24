@@ -277,7 +277,9 @@ void test_gpu_shader_follows() {
     const std::string primary = read_text(root / "shaders/shade_primary.hlsl");
     check(subsurface.find("SubsurfaceSlabTransmission(subsurfaceColor.r, x, cosEntry)") != std::string::npos,
           "GPU: the random-walk transmission table, per channel");
-    check(subsurface.find("#include \"subsurface_transmission_table.hlsli\"") != std::string::npos, "GPU: the same table");
+    const std::string slab = read_text(root / "shaders/common/subsurface_slab.hlsli");
+    check(subsurface.find("#include \"subsurface_slab.hlsli\"") != std::string::npos &&
+              slab.find("#include \"subsurface_transmission_table.hlsli\"") != std::string::npos, "GPU: the same table");
     check(subsurface.find("march.exited = material == 0u") != std::string::npos, "GPU: only empty space lets the sun in");
     check(subsurface.find("dot(march.exitPoint - startPoint, march.exitNormal)") != std::string::npos,
           "GPU: thickness to the sunlit face's plane");

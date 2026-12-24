@@ -32,7 +32,9 @@ float4 ShadeDrop(FoliageVertex i) {
 
 float4 main(FoliageVertex i) : SV_Target0 {
     // For a denoiser: the surface's colour and roughness, or its direction and how much of a metal it is
-    const float guide = -gEnvironmentParameters.y;
+    // (-3 for the pass that traces light: this is a plant, which it does not trace; -4 and below: the usual picture)
+    const float guide = gEnvironmentParameters.y < -3.5F ? 0.0F : -gEnvironmentParameters.y;
+    if (guide > 2.5F) return float4(0.0F, 0.0F, -1.0F, 0.0F);
     if (gPlantPicture.w < -0.5F) { if (guide > 0.5F) return guide > 1.5F ? float4(normalize(i.normal), 0.0F) : float4(1.0F.xxx, 0.05F); return ShadeDrop(i); }
     const float noise = FoliageNoise(i.position.xy);
     const FoliageUv t = FoliagePictureUv(i, noise);
@@ -165,7 +167,7 @@ float4 main(FoliageVertex i) : SV_Target0 {
         const float3 around = gDiffuseIrradiance.SampleLevel(gEnvironmentSampler, RotateEnvironmentDirectionY(smoothN, gEnvironmentParameters.x), 0.0F).rgb;
         light += metal * (1.0F - open) * (0.25F + 0.75F * open) * base * base * around / kPi;
     }
-    light *= max(0.0F, gEnvironmentParameters.y);
+    light *= gEnvironmentParameters.y < -3.5F ? gPointLightCount.y : max(0.0F, gEnvironmentParameters.y);
     float3 sun = 0.0F.xxx;
 
     if (gSunDirectionIntensity.w > 0.0F) {

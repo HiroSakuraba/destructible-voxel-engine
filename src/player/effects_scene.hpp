@@ -1,0 +1,92 @@
+#pragma once
+// What the graphics card needs to know about the scene beyond its triangles in the raster passes: a two-level
+// bounding volume tree for exact rays, every surface's material, the lamps, decals, damage marks, height maps and
+// voxel occupancy (traced displacement). Read by shaders/common/effects_scene.hlsli and surface_extras.hlsli.
+//
+// Two buffers of 16-byte rows: `frame` is rebuilt every frame and small; `bulk` holds trees, triangles, images and
+// voxel grids, and changes only when an object's shape or its pictures do. All lengths are metres.
+#include <array>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
+#include "dve/player/player_renderer.hpp"
+#include "dve/polygon_asset.hpp"
+
+namespace dve::player {
+
+using EffectsRow = std::array<std::uint32_t, 4>;
+
+struct EffectsInstance {
+    const CookedPolygonAsset* asset{};       // what the raster passes draw (voxel objects: their surface mesh)
+    std::array<float, 16> objectToWorld{};
+    const GameRenderObject* object{};        // the voxel object behind a surface mesh; null for polygons and crystals
+    Float3 cellMeters{};                     // voxel objects
+    std::uint64_t objectId{};
+    bool visible{true};                      // false: only casts a shadow
+};
+
+struct EffectsSceneOptions {
+    bool rays{};                             // trees, lamps and pictures for traced light
+    bool caustics{};
+    std::uint32_t causticResolution{256};
+    Float3 cameraPosition{};
+    float footprintPerMeter{};               // size of a pixel one metre away
+};
+
+// Pixels whose first surface is glass, water or a mirror are followed by rays from the camera.
+inline constexpr std::uint32_t kEffectsRowsPerSurface = 16U;
+
+class EffectsScene {
+public:
+    [[nodiscard]] bool build(const PlayerRenderView& view, const RenderEnvironment& environment, std::span<const EffectsInstance> instances,
+                             const EffectsSceneOptions& options, std::string* error);
+    [[nodiscard]] const std::vector<EffectsRow>& frame() const noexcept { return frame_; }
+    [[nodiscard]] const std::vector<EffectsRow>& bulk() const noexcept { return bulk_; }
+    [[nodiscard]] std::uint64_t bulk_revision() const noexcept { return bulkRevision_; }
+    // First surface record of instance i; add the submesh index.
+    [[nodiscard]] std::uint32_t first_surface(std::size_t instance) const noexcept { return firstSurface_[instance]; }
+    [[nodiscard]] std::uint32_t light_count() const noexcept { return lightCount_; }
+
+private:
+    struct Tree {
+        std::vector<EffectsRow> nodes, triangles, corners;
+        Float3 low{}, high{};
+        std::uint64_t used{};
+    };
+    struct Pictures {      // of one material binding: row offsets into its own rows, then rebased
+        std::vector<EffectsRow> rows;
+        std::uint64_t used{};
+    };
+    struct Solid {         // two bits per voxel: 0 air, 1 plain, 2 carved by its height map
+        std::vector<EffectsRow> rows;
+        Int3 minimum{}, size{};
+        std::uint64_t used{};
+    };
+    [[nodiscard]] const Tree& tree(const EffectsInstance& instance, std::uint64_t& key);
+    std::uint32_t picture(const std::uint8_t* rgba, std::uint32_t width, std::uint32_t height, std::uint64_t key, std::uint32_t most, bool heights,
+                          std::uint32_t& packedSize);
+
+    std::map<std::uint64_t, Tree> trees_;
+    std::map<std::uint64_t, Pictures> pictures_;
+    std::map<std::uint64_t, Solid> solids_;
+    std::vector<EffectsRow> frame_, bulk_;
+    std::vector<std::uint32_t> firstSurface_;
+    std::vector<std::uint64_t> layout_, wanted_;   // what bulk_ holds, in order
+    std::map<std::uint64_t, std::uint32_t> placed_;
+    std::uint64_t bulkRevision_{1}, call_{};
+    std::uint32_t lightCount_{};
+    std::vector<EffectsRow> causticRows_;
+    std::uint32_t causticTriangles_{};
+    std::uint64_t causticKey_{};
+    float causticCell_{};
+};
+
+// True when a material needs a surface record: its look has parts that the shared material tables do not carry.
+[[nodiscard]] bool material_needs_surface_record(const VoxelMaterialDefinition& material) noexcept;
+
+} // namespace dve::player

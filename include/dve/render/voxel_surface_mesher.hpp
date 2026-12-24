@@ -38,6 +38,10 @@ struct VoxelSurfaceMeshStats {
 
 // Returns false only on invalid input (non-positive cell size). An object with no exposed
 // faces yields an asset with no vertices (asset.vertices.empty()).
+// Binds the pictures that materials carry themselves (baseColorMap, ormMap, emissiveMap, normalMap) as object-space
+// triplanar textures, for materials without bound textures. False: there were none. The caller updates contentHash.
+[[nodiscard]] bool bind_voxel_texture_maps(CookedPolygonAsset& asset);
+
 [[nodiscard]] bool build_voxel_surface_mesh(const VoxelObject& object,
                                             std::span<const VoxelMaterialDefinition> materials,
                                             const VoxelSurfaceMeshOptions& options,

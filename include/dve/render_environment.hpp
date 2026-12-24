@@ -80,8 +80,7 @@ struct SceneLight {
   bool twoSided{};
   float flickerAmount{0.15F}, flickerFrequencyHz{8};
   std::uint32_t seed{1};
-  // Optional IES photometric profile (CPU lighting only; GPU packing ignores
-  // it). Reshapes a Point/Spot/Candle light's angular distribution.
+  // Optional IES photometric profile (CPU lighting and the Vulkan player). Reshapes a Point/Spot/Candle light's angular distribution.
   std::shared_ptr<const render::IesProfile> iesProfile;
   [[nodiscard]] bool validate(std::string *error = nullptr) const noexcept;
 };

@@ -40,6 +40,8 @@ struct PreparedSubmesh {
     const MainMaterialDescriptor* mainDescriptor{};
 };
 
+constexpr std::size_t kSurfaceFallbackBytes = 256U;
+
 GpuLiveObjectConstants make_object_constants(const LivePolygonDraw& draw,
                                              const PolygonSubmesh& submesh) {
     GpuLiveObjectConstants result;
@@ -64,6 +66,8 @@ GpuLiveObjectConstants make_object_constants(const LivePolygonDraw& draw,
     result.alphaCutoff = binding.alphaCutoff;
     result.baseAlpha = material.baseColor.w;
     result.normalScale = binding.normalScale;
+    if (draw.firstSurfaceRecord != 0U)
+        result.surfaceRecord = static_cast<float>(draw.firstSurfaceRecord + static_cast<std::uint32_t>(&submesh - draw.asset->submeshes.data()));
     return result;
 }
 
@@ -258,6 +262,7 @@ bool destroy_live_environment_renderer(rhi::IDevice& device,
     if (r.cascadeLayout) destroy(device.destroy_bind_group_layout(r.cascadeLayout, &local));
     if (r.frameConstants) destroy(device.destroy_buffer(r.frameConstants, &local));
     if (r.localProbeData) destroy(device.destroy_buffer(r.localProbeData, &local));
+    if (r.surfaceFallback) destroy(device.destroy_buffer(r.surfaceFallback, &local));
     if (r.objectConstants) destroy(device.destroy_buffer(r.objectConstants, &local));
     if (r.cascadeConstants) destroy(device.destroy_buffer(r.cascadeConstants, &local));
     if (r.skyboxVertices) destroy(device.destroy_buffer(r.skyboxVertices, &local));
@@ -347,7 +352,9 @@ bool create_live_environment_renderer(rhi::IDevice& device,
                             {2U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment},
                             {3U, rhi::BindingType::StorageBufferReadOnly, rhi::ShaderStage::Fragment},
                             {4U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment},
-                            {5U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment}};
+                            {5U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment},
+                            {6U, rhi::BindingType::StorageBufferReadOnly, rhi::ShaderStage::Fragment},
+                            {7U, rhi::BindingType::StorageBufferReadOnly, rhi::ShaderStage::Fragment}};
     r.frameLayout = device.create_bind_group_layout(frameLayout, &local);
     if (!r.frameLayout) return fail(local);
     rhi::BindGroupLayoutDesc objectLayout;
@@ -394,6 +401,17 @@ bool create_live_environment_renderer(rhi::IDevice& device,
                                                        "Live indirect light fallback view"}, &local);
         if (!r.giFallbackView) return fail(local);
     }
+    {
+        rhi::BufferDesc none;
+        none.bytes = kSurfaceFallbackBytes;
+        none.usage = rhi::BufferUsage::Storage | rhi::BufferUsage::CopyDestination;
+        none.memory = rhi::MemoryDomain::DeviceLocal;
+        none.initialState = rhi::ResourceState::ShaderRead;
+        none.debugName = "Live surface record fallback (zeros)";
+        r.surfaceFallback = device.create_buffer(none, &local);
+        const std::array<std::byte, kSurfaceFallbackBytes> zeros{};
+        if (!r.surfaceFallback || !device.write_buffer(r.surfaceFallback, 0U, zeros, &local)) return fail(local);
+    }
     rhi::BindGroupDesc frameGroup;
     frameGroup.layout = r.frameLayout;
     frameGroup.debugName = "Live environment frame group";
@@ -402,7 +420,9 @@ bool create_live_environment_renderer(rhi::IDevice& device,
                           {2U, {}, r.giFallbackView, 0U, 0U, r.aoSampler},
                           {3U, r.localProbeData, {}, 0U, kLocalProbeGpuCapacity, {}},
                           {4U, {}, lighting.specularPrefilterView, 0U, 0U, lighting.sampler},
-                          {5U, {}, lighting.specularPrefilterView, 0U, 0U, lighting.sampler}};
+                          {5U, {}, lighting.specularPrefilterView, 0U, 0U, lighting.sampler},
+                          {6U, r.surfaceFallback, {}, 0U, kSurfaceFallbackBytes, {}},
+                          {7U, r.surfaceFallback, {}, 0U, kSurfaceFallbackBytes, {}}};
     r.frameGroup = device.create_bind_group(frameGroup, &local);
     if (!r.frameGroup) return fail(local);
 
@@ -545,7 +565,7 @@ bool record_live_environment_frame(rhi::IDevice& device,
         }
         renderer.retiredGroups.clear();
     }
-    const bool hasGlass=frame.drawMaterials&&std::any_of(frame.polygonDraws.begin(),frame.polygonDraws.end(),[](const auto& draw){
+    const bool hasGlass=frame.drawMaterials&&!frame.glassReplacedLater&&std::any_of(frame.polygonDraws.begin(),frame.polygonDraws.end(),[](const auto& draw){
         return draw.asset&&std::any_of(draw.asset->submeshes.begin(),draw.asset->submeshes.end(),[&](const auto& submesh){
             return submesh.materialIndex<draw.asset->materials.size()&&draw.asset->materials[submesh.materialIndex].transmission>0;});});
     if(hasGlass){
@@ -948,7 +968,7 @@ bool record_live_environment_frame(rhi::IDevice& device,
     }
     rhi::BindGroupHandle mainFrameGroup = renderer.frameGroup;
     if (frame.ambientOcclusion || frame.indirectLight ||
-        frame.localReflectionCubes[0] || frame.localReflectionCubes[1]) {
+        frame.localReflectionCubes[0] || frame.localReflectionCubes[1] || frame.surfaceData) {
         rhi::BindGroupDesc aoGroup;
         aoGroup.layout = renderer.frameLayout;
         aoGroup.debugName = "Live environment frame group (ambient occlusion)";
@@ -963,7 +983,11 @@ bool record_live_environment_frame(rhi::IDevice& device,
                             0U, 0U, lighting.sampler},
                            {5U, {}, frame.localReflectionCubes[1] ?
                                     frame.localReflectionCubes[1] : lighting.specularPrefilterView,
-                            0U, 0U, lighting.sampler}};
+                            0U, 0U, lighting.sampler},
+                           {6U, frame.surfaceData ? frame.surfaceData : renderer.surfaceFallback, {}, 0U,
+                            frame.surfaceData ? frame.surfaceDataBytes : kSurfaceFallbackBytes, {}},
+                           {7U, frame.surfaceData ? frame.surfaceBulk : renderer.surfaceFallback, {}, 0U,
+                            frame.surfaceData ? frame.surfaceBulkBytes : kSurfaceFallbackBytes, {}}};
         mainFrameGroup = device.create_bind_group(aoGroup, error);
         if (!mainFrameGroup) return fail();
         transientGroups.push_back(mainFrameGroup);
@@ -1007,7 +1031,7 @@ bool record_live_environment_frame(rhi::IDevice& device,
             if (item.dashr || item.draw->shadowOnly) continue;
             // A camera inside a dielectric must attenuate every primary hit, including opaque
             // receivers, so all draws then use the optical transport pipeline.
-            const bool glass=item.draw->asset->materials[item.submesh->materialIndex].transmission>0||cameraInMedium;
+            const bool glass=!frame.glassReplacedLater&&(item.draw->asset->materials[item.submesh->materialIndex].transmission>0||cameraInMedium);
             const auto pipeline=glass?renderer.clearGlassPipeline:renderer.materialPipeline;
             if(pipeline!=activePipeline){
                 if(!device.bind_graphics_pipeline(commands,pipeline,error)||

@@ -148,7 +148,8 @@ bool FogVolumePacker::pack(std::span<const render::CpuFogVolume> volumes, const 
 }
 
 bool fog_wanted(const PlayerRenderView& view) noexcept {
-    return view.environment.volumetricFogDensityPerMeter > 0.0F || view.environment.fogDensityPerMeter > 0.0F || !view.fogVolumes.empty();
+    const bool distance = view.environment.fogDensityPerMeter > 0.0F && !(view.ocean != nullptr && view.waterVolume != nullptr);   // the water dims what lies in it by itself
+    return view.environment.volumetricFogDensityPerMeter > 0.0F || distance || !view.fogVolumes.empty();
 }
 bool fog_needs_scene_grid(const PlayerRenderView& view) noexcept {
     return view.environment.volumetricFogDensityPerMeter > 0.0F || (!view.fogVolumes.empty() && view.fogSettings.enabled && view.fogSettings.scattering);
@@ -276,7 +277,7 @@ bool FogPass::record(const PlayerRenderView& view, const FogFrame& frame, std::s
         c.volumetric = {e.volumetricFogDensityPerMeter, e.volumetricFogHeightFalloffPerMeter, e.volumetricFogBaseHeightMeters, e.volumetricFogMaxDistanceMeters};
     }
     // Fog volumes that are switched off take the distance fog with them, as on the CPU
-    if (view.fogVolumes.empty() || volumes) c.distance = {e.fogDensityPerMeter, e.fogStartMeters, e.fogHeightFalloffPerMeter, e.fogBaseHeightMeters};
+    if (view.fogVolumes.empty() ? view.ocean == nullptr || view.waterVolume == nullptr : volumes) c.distance = {e.fogDensityPerMeter, e.fogStartMeters, e.fogHeightFalloffPerMeter, e.fogBaseHeightMeters};
     c.distanceColor = four(e.fogColor);
     const render::CpuFogSettings& s = view.fogSettings;
     c.local = {static_cast<float>(packer_.volumes()), static_cast<float>(s.maximumSteps), s.stepMeters, s.minimumTransmittance};

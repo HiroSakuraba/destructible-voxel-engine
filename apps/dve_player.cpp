@@ -160,7 +160,7 @@ window / rendering
   --free-camera             Maya-style Alt+mouse orbit/pan/dolly; RMB look; WASD move
   --no-vsync                vulkan: present without waiting for vertical blank (mailbox
                             when available, else immediate)
-  --quality fast|balanced|reference   CPU lighting cost (default fast: hard shadows,
+  --quality fast|balanced|reference   lighting cost (default fast: hard shadows,
                             ambient GI; reference = scene environment unchanged)
   --headless                no window at all (render + readback only)
   --no-audio                do not open an audio device
@@ -812,6 +812,7 @@ int run(int argc, char** argv) {
 #if defined(DVE_PLAYER_HAVE_VULKAN)
     if (options.vulkan) {
         VulkanPlayerRendererOptions vulkanOptions;
+        vulkanOptions.quality = options.quality;
         vulkanOptions.globalIlluminationRays = options.giRays;
         vulkanOptions.sheGlossyReflections = options.sheGlossyReflections;
         vulkanOptions.globalIllumination = options.giMode == "bounce" ? PlayerGlobalIlluminationMode::VoxelOneBounce
@@ -848,6 +849,12 @@ int run(int argc, char** argv) {
         }
         if (options.shadowDistance > 0.0F) vulkanOptions.shadowDistanceMeters = options.shadowDistance;
         if (options.shadowResolution > 0U) vulkanOptions.shadowCascadeResolution = options.shadowResolution;
+        // Windowed play keeps the compiled shaders in the save folder; runs without a window write nothing extra.
+        if (const char* chosen = std::getenv("DVE_PSO_CACHE_FILE"); !options.headless && (chosen == nullptr || *chosen == '\0') && !app->save_directory().empty()) {
+            std::error_code ignored;
+            std::filesystem::create_directories(app->save_directory(), ignored);
+            if (!ignored) vulkanOptions.pipelineCacheFile = app->save_directory() / "vulkan-shaders.bin";
+        }
         vulkanOptions.presentMode = options.vsync ? rhi::PresentMode::Fifo : rhi::PresentMode::Mailbox;
         // Frame hashes, reference images and screenshots read the rendered frame back.
         vulkanOptions.captureFrames = options.hash || !options.expectHashes.empty() || options.referenceImage ||

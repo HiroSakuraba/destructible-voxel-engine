@@ -13,6 +13,12 @@
   clouds, crowded popcorn and salt, branching gypsum, cracked and pitted rock, dark and white mineral stains.
 - The Vulkan player draws all of the engine's fog: distance fog with height falloff, volumetric fog with light shafts, and local fog
   volumes, matched against the CPU player by `dve_player_fog_tests`. Scenes that set fog now show it on both. `light fog=` and `mist=` in a field.
+- The Vulkan player draws the CPU player's lights: every kind of lamp with flicker, glowing surfaces, soft and contact sun shadows, light
+  through skin and wax, path-traced bounces, glass, mirrors, caustics and bloom. `--quality` now works on Vulkan too.
+- It draws the ocean as well: waves, wakes, surf and foam, the view under water, underwater lamps and spray.
+- And the surface effects: sheen, iridescence, sun on clear coat, two-sided leaves, traced displacement, anti-tiling, decals and damage
+  marks. Polygons with pictures of their own show them. See docs/GPU_LIGHT_AND_WATER.md.
+- Its material shader is a quarter of the size and compiles in the graphics driver in half the time.
 - Voxel plants, rocks and caves no longer get dark bands from shadows cast by a coarser level than the one on screen.
 - Ores (`ore:`, 19 kinds): galena, pyrite, magnetite, molybdenite, stibnite, mica and others, as rock, crystals and metal in one piece.
 - Solids can be metal, as polygons and as voxels. `light sky=studio` lights one piece with soft lamps.

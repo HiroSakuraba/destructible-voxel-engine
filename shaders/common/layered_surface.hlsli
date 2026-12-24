@@ -27,10 +27,14 @@ float4 LayerMip(uint image,uint level,float2 uv,bool linearFilter) {
     const uint table=image+9+level*3;
     // Hardware normalized texel centers, including seam-crossing address modes.
     float2 p=uv*float2(gLayerData[table+1],gLayerData[table+2])-.5F;
-    if(!linearFilter)return LayerTexel(image,table,int2(floor(p+.5F)));
-    int2 xy=int2(floor(p));float2 f=frac(p);
-    return lerp(lerp(LayerTexel(image,table,xy),LayerTexel(image,table,xy+int2(1,0)),f.x),
-                lerp(LayerTexel(image,table,xy+int2(0,1)),LayerTexel(image,table,xy+1),f.x),f.y);
+    // Loops, here and below: drivers copy every call into the shader, and these calls multiply
+    if(!linearFilter)p=floor(p+.5F);
+    int2 xy=int2(floor(p));float2 f=frac(p);float4 sum=0;
+    [loop] for(uint i=0;i<(linearFilter?4U:1U);++i){
+        float2 at=float2(i&1U,i>>1U),w=lerp(1-f,f,at);
+        sum+=w.x*w.y*LayerTexel(image,table,xy+int2(at));
+    }
+    return sum;
 }
 float4 LayerImage(uint image,float2 uv,float4 fallback) {
     if(image==0)return fallback;
@@ -43,9 +47,10 @@ float4 LayerImage(uint image,float2 uv,float4 fallback) {
     float lod=clamp(log2(max(rho,1.0F)),0.0F,float(gLayerData[image]-1));
     uint filter=gLayerData[image+(rho>1?3:4)];
     uint level=uint(floor(lod+(gLayerData[image+3]==9728U?.5F:0.0F)));
-    float4 a=LayerMip(image,level,uv,filter!=9728U);
-    if(gLayerData[image+3]==9728U||level+1>=gLayerData[image])return a;
-    return lerp(a,LayerMip(image,level+1,uv,filter!=9728U),frac(lod));
+    bool one=gLayerData[image+3]==9728U||level+1>=gLayerData[image];
+    float between=one?0:frac(lod);float4 sum=0;
+    [loop] for(uint k=0;k<(one?1U:2U);++k)sum+=(k==0?1-between:between)*LayerMip(image,level+k,uv,filter!=9728U);
+    return sum;
 }
 float2 LayerUv(uint image,PolygonMaterialMappingRecord m,float2 uv,float2 uv1) {
     return LiveMaterialUv(m,uv,uv1,image==0?0:gLayerData[image+6]);
@@ -53,11 +58,16 @@ float2 LayerUv(uint image,PolygonMaterialMappingRecord m,float2 uv,float2 uv1) {
 float4 LayerMap(uint image,PolygonMaterialMappingRecord m,float2 uv,float2 uv1,
     float3 wp,float3 op,float3 N,float3x3 rotation,float4 fallback) {
     if(image==0)return fallback;
-    if(m.mappingMode<2)return LayerImage(image,LayerUv(image,m,uv,uv1),fallback);
-    bool local=m.mappingMode==3;float3 sn=local?mul(transpose(rotation),N):N;
-    float3 weights=MaterialTriplanarWeights(sn,m.triplanarBlendSharpness);
-    float2 x,y,z;LiveMaterialProjections(m,local?op:wp,x,y,z);
-    return LayerImage(image,x,fallback)*weights.x+LayerImage(image,y,fallback)*weights.y+LayerImage(image,z,fallback)*weights.z;
+    float2 at[3];float3 weights=float3(1,0,0);bool flat=m.mappingMode<2;
+    at[0]=at[1]=at[2]=LayerUv(image,m,uv,uv1);
+    if(!flat){
+        bool local=m.mappingMode==3;float3 sn=local?mul(transpose(rotation),N):N;
+        weights=MaterialTriplanarWeights(sn,m.triplanarBlendSharpness);
+        LiveMaterialProjections(m,local?op:wp,at[0],at[1],at[2]);
+    }
+    float4 sum=0;
+    [loop] for(uint k=0;k<(flat?1U:3U);++k)sum+=weights[k]*LayerImage(image,at[k],fallback);
+    return sum;
 }
 float3 LayerNormal(uint image,PolygonMaterialMappingRecord m,float2 uv,float2 uv1,
     float3 wp,float3 op,float3 N,float3x3 rotation) {
@@ -67,9 +77,9 @@ float3 LayerNormal(uint image,PolygonMaterialMappingRecord m,float2 uv,float2 uv
     bool local=m.mappingMode==3;float3 sn=normalize(local?mul(transpose(rotation),N):N);
     float3 weights=MaterialTriplanarWeights(sn,m.triplanarBlendSharpness);
     float2 x,y,z;LiveMaterialProjections(m,local?op:wp,x,y,z);
-    float3 tx=LayerImage(image,x,float4(.5F,.5F,1,1)).xyz*2-1;
-    float3 ty=LayerImage(image,y,float4(.5F,.5F,1,1)).xyz*2-1;
-    float3 tz=LayerImage(image,z,float4(.5F,.5F,1,1)).xyz*2-1;
+    float2 at[3]={x,y,z};float3 t[3];
+    [loop] for(uint k=0;k<3U;++k)t[k]=LayerImage(image,at[k],float4(.5F,.5F,1,1)).xyz*2-1;
+    float3 tx=t[0],ty=t[1],tz=t[2];
     tx.xy*=m.normalScale;ty.xy*=m.normalScale;tz.xy*=m.normalScale;
     float3 wx=float3(abs(tx.z)*sn.x,tx.y+sn.y,tx.x+sn.z);
     float3 wy=float3(ty.x+sn.x,abs(ty.z)*sn.y,ty.y+sn.z);
@@ -96,23 +106,26 @@ void ApplyLayeredSurface(float2 uv,float2 uv1,float3 wp,float3 op,float3 geometr
         uint at=gLayerData[4+i],c=at+89;
         MaterialRecord source=LoadLayerMaterialRecord(at);
         PolygonMaterialMappingRecord m=LoadLayerPolygonMaterialMappingRecord(at+29);
-        uint maskImage=gLayerData[c+8];
-        float mask=saturate(LayerMap(maskImage,root,uv,uv1,wp,op,geometricN,rotation,1.0F.xxxx).r*LayerFloat(c+3)+LayerFloat(c+4));
+        // Mask, height, colour, metal and roughness, emission, opacity
+        const uint slots[6]={8,gLayerData[c+9]!=0?9U:15U,10,11,13,14};
+        float4 maps[6];
+        [loop] for(uint k=0;k<6U;++k){
+            PolygonMaterialMappingRecord by=m;if(slots[k]<10U)by=root;
+            maps[k]=LayerMap(gLayerData[c+slots[k]],by,uv,uv1,wp,op,geometricN,rotation,k==1U?.5F.xxxx:1.0F.xxxx);
+        }
+        float mask=saturate(maps[0].r*LayerFloat(c+3)+LayerFloat(c+4));
         float coverage=mask*saturate(LayerFloat(c));
-        uint hi=gLayerData[c+9]!=0?gLayerData[c+9]:gLayerData[c+15];
-        PolygonMaterialMappingRecord hm=m;if(gLayerData[c+9]!=0)hm=root;
-        float h=LayerMap(hi,hm,uv,uv1,wp,op,geometricN,rotation,.5F.xxxx).r;
+        float h=maps[1].r;
         if(LayerFloat(c+5)>0)coverage=saturate(coverage*2*saturate(.5F+((h-height)*LayerFloat(c+5)+LayerFloat(c+6))/max(1e-5F,LayerFloat(c+7))));
         lastCoverage=coverage;
         // Sampling stays outside varying control flow: gradients remain well-defined at masks.
-        float4 bc=LayerMap(gLayerData[c+10],m,uv,uv1,wp,op,geometricN,rotation,1.0F.xxxx);
-        float4 mr=LayerMap(gLayerData[c+11],m,uv,uv1,wp,op,geometricN,rotation,1.0F.xxxx);
+        float4 bc=maps[2],mr=maps[3];
         float3 rgb=MaterialBaseColorRGB(source)*bc.rgb;
         float r=saturate(source.roughness*mr.g);
         float3 sn=LayerNormal(gLayerData[c+12],m,uv,uv1,wp,op,geometricN,rotation);
         ApplySurfaceDetail(LoadLayerSurfaceDetailRecord(at+73),op,wp,uv,uv1,rotation,tangent,rgb,r,sn);
-        float3 em=MaterialEmissiveRGB(source)*LayerMap(gLayerData[c+13],m,uv,uv1,wp,op,geometricN,rotation,1.0F.xxxx).rgb;
-        float a=saturate(source.baseColorA*bc.a*LayerMap(gLayerData[c+14],m,uv,uv1,wp,op,geometricN,rotation,1.0F.xxxx).r);
+        float3 em=MaterialEmissiveRGB(source)*maps[4].rgb;
+        float a=saturate(source.baseColorA*bc.a*maps[5].r);
         if(coverage<=0)continue;
         uint blend=gLayerData[c+1];
         base=blend==0?lerp(base,rgb,coverage):blend==1?lerp(base,base*rgb,coverage):max(0.0F.xxx,base+rgb*coverage);

@@ -15,11 +15,20 @@
 //
 // Fog (fog_pass.hpp): distance fog, sun-lit volumetric fog and local fog volumes, matched to the CPU renderer.
 //
-// What the CPU renderer does that this one does not yet: scene lights (RenderEnvironment::lights), bloom, path
-// tracing, caustics, soft and contact shadows; the ocean, water volumes, spray, underwater lamps; surface marks,
-// decals, racing effects, the prototype HUD; sheen, iridescence, subsurface and foliage shading, traced displacement
-// and anti-tiling of materials; polygon levels of detail. Those are skipped, not approximated; PlayerRenderStats::skippedObjects counts objects this backend cannot draw.
+// Surfaces (shaders/common/surface_layers.hlsli): sheen, iridescence, clear coat, two-sided leaves, traced
+// displacement, anti-tiling, decals and damage marks, with the CPU renderer's formulas.
+//
+// Light that needs rays (effects_pass.hpp): scene lights with flicker, soft and contact sun shadows, light under
+// skin and wax, path-traced bounces, glass and mirrors, caustics. A scene that has none of these skips the pass.
+//
+// Water and bloom (finish_pass.hpp): the ocean's surface, the light under it, underwater lamps, spray, bloom.
+//
+// What the CPU renderer does that this one does not yet: racing effects, the prototype HUD, polygon levels of
+// detail. Those are skipped, not approximated. PlayerRenderStats::skippedObjects counts objects this backend cannot
+// draw. In a path's later bounces materials keep their colour, roughness and glow maps, but not procedural patterns,
+// normal maps, layers, decals or marks; plants (dve/vegetation.hpp) receive lamps but are not hit by rays.
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <string>
 
@@ -54,6 +63,9 @@ struct VulkanPlayerRendererOptions {
     std::uint32_t drawableWidth{1280};
     std::uint32_t drawableHeight{720};
     rhi::PresentMode presentMode{rhi::PresentMode::Fifo};
+    // Where the graphics driver's compiled shaders are kept between runs (docs/PSO1_VULKAN_PIPELINE_CACHE.md); the big ones
+    // take it the better part of a minute. Empty: DVE_PSO_CACHE_FILE, or not kept.
+    std::filesystem::path pipelineCacheFile{};
     // Keep readback() current while presenting (screenshots, --hash). Costs a copy per frame.
     bool captureFrames{false};
     float exposure{1.0F};
@@ -86,6 +98,13 @@ struct VulkanPlayerRendererOptions {
     // grid per axis; scenes beyond that keep a window around the camera.
     float tracedAoCellMeters{0.0F};
     std::uint32_t tracedAoMaximumDimension{256U};
+    // What of the environment's light is traced, as for the CPU renderer (apply_cpu_render_quality): Fast has scene
+    // lights and shadows from shadow maps; Balanced adds up to 2 bounces; Reference has everything as the scene asks
+    // for it: soft and contact shadows, all bounces, caustics, glass and mirrors followed by rays.
+    CpuRenderQuality quality{CpuRenderQuality::Fast};
+    // Reference: sunlight grid cells per side of the caustic map; 0 = off. It is followed on the CPU, and only when the
+    // scene or the sun moves.
+    std::uint32_t causticResolution{256};
 };
 
 // True when this build has the Vulkan backend and its compiled shaders (DXC at build time).

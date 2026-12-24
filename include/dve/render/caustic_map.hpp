@@ -64,6 +64,7 @@ public:
     [[nodiscard]] const std::vector<CausticTriangle>& triangles() const noexcept { return triangles_; }
     [[nodiscard]] const CausticMapStats& stats() const noexcept { return stats_; }
     [[nodiscard]] bool empty() const noexcept { return triangles_.empty(); }
+    [[nodiscard]] float cell() const noexcept { return cell_; }   // half of it is how far off its plane light still counts
     // Total caustic power (flux summed): what the grid sent through, after Fresnel and absorption.
     [[nodiscard]] Float3 total_power() const noexcept;
 

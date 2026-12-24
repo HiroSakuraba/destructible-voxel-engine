@@ -1,3 +1,4 @@
+#include "common/compiler.hlsli"
 #include "common/material_record.hlsli"
 #include "common/material_mapping.hlsli"
 #include "common/environment_ibl.hlsli"
@@ -6,7 +7,15 @@
 #include "common/local_light_probes.hlsli"
 
 #include "common/live_bindings.hlsli"
+#define DVE_LIVE_SURFACE_EXTRAS
 #include "common/material_surface_detail.hlsli"
+// What the shared material tables do not carry (src/player/effects_scene.cpp). Without it the live renderer binds
+// zeros and every surface has record 0: nothing extra.
+DVE_LIVE_BIND(6,0) StructuredBuffer<uint4> gEffectsFrame : register(t47);
+DVE_LIVE_BIND(7,0) StructuredBuffer<uint4> gEffectsBulk : register(t48);
+#include "common/surface_layers.hlsli"
+#include "common/surface_tables.hlsli"
+#include "common/surface_extras.hlsli"
 #include "common/live_material_sampling.hlsli"
 DVE_LIVE_BIND(14,3) StructuredBuffer<uint> gLayerData : register(t37);
 #include "common/layered_surface.hlsli"
@@ -60,7 +69,7 @@ DVE_LIVE_BIND(0,0) cbuffer LiveEnvironmentFrameConstants : register(b8) {
     float4 gCascadeDepth[4];            // x minimum, y maximum absolute light depth
     float4 gCascadeAtlasScaleOffset[4]; // xy tile scale, zw tile offset in atlas UV
     // Unshadowed point lights (GpuLivePointLights); a zero count adds nothing.
-    float4 gPointLightCount;            // x
+    float4 gPointLightCount;            // x; for the tracing pass: y strength of the sky's light, z 1: write the shade of plants
     float4 gPointLightPosition[4];      // xyz metres, w source radius
     float4 gPointLightIntensity[4];     // rgb radiant intensity
 };
@@ -78,7 +87,7 @@ float LiveShadowTile(Texture2D<float> atlas, SamplerComparisonState comparison, 
     return sum / 9.0F;
 }
 
-float LiveSunVisibility(float3 worldPosition, float3 geometricNormal) {
+DVE_NOINLINE float LiveSunVisibility(float3 worldPosition, float3 geometricNormal) {
     const uint cascadeCount = min((uint)gCameraForwardCascadeCount.w, 4u);
     if (cascadeCount == 0u) return 1.0F;
     const float viewDepth = dot(worldPosition - gCameraWorldPosition.xyz, gCameraForwardCascadeCount.xyz);
@@ -185,6 +194,7 @@ float3 EvaluateLiveImageBasedLighting(float3 normal,float3 viewDirection,
     return global+diffuseAdjustment+specCorrection;
 }
 
+static float3 gReliefNormal = 0.0F.xxx;
 float4 main(float4 position : SV_Position, float3 worldPosition : TEXCOORD0,
             float3 normal : TEXCOORD1, float2 uv : TEXCOORD2,
             float4 color : COLOR0, float3 objectPosition : TEXCOORD3,
@@ -194,6 +204,60 @@ float4 main(float4 position : SV_Position, float3 worldPosition : TEXCOORD0,
     const float2 mappedUv = TransformMaterialUV(
         (mapping.mappingMode==kMaterialMappingUV1||mapping.baseTexcoord==1)?uv1:uv, float2(mapping.baseScaleX, mapping.baseScaleY),
         float2(mapping.baseOffsetX, mapping.baseOffsetY), mapping.baseRotationRadians);
+    // Relief: the ray through this pixel goes on into the voxels, to where their carved faces are (or, as shading only,
+    // to where the pictures should be read). The triangle keeps its place for shadow maps and depth.
+    const uint surface = (uint)gObjectMaterialParameters.w;
+    const float3 faceNormal = normalize(normal), facePosition = objectPosition;
+    float reliefSun = 1.0F, specular = material.specular;
+    float2 surfaceExtras = 0.0F.xx;   // anti-tiling band, relief depth
+    [branch] if (surface != 0u) surfaceExtras = FrameFloat(SurfaceRow(surface) + 7u).yz;
+    [branch] if (surfaceExtras.x > 0.0F || surfaceExtras.y > 0.0F) {
+        gMapFootprintGiven = true; gMapDx = ddx(objectPosition); gMapDy = ddy(objectPosition);
+        gMapBand = surfaceExtras.x;
+        gSurfaceFootprint = max(length(ddx(worldPosition)), length(ddy(worldPosition)));
+    }
+    [branch] if (surfaceExtras.y > 0.0F) {
+        ReliefMaterial relief = LoadRelief(surface, gLiveSurfaceDetails[0]);
+        const uint object = FrameRow(0u).y + FrameRow(SurfaceRow(surface) + 12u).w;
+        const float3x3 turn = (float3x3)gObjectToWorld;
+        const float3 place = float3(gObjectToWorld._m03, gObjectToWorld._m13, gObjectToWorld._m23);
+        const float3 eye = mul(transpose(turn), gCameraWorldPosition.xyz - place), face = mul(transpose(turn), faceNormal);
+        const float reach = distance(eye, objectPosition);
+        const float3 along = (objectPosition - eye) / max(reach, 1.0e-6F);
+        const bool shadingOnly = FrameRow(SurfaceRow(surface) + 7u).w != 0u || reach > FrameFloat(4u).w;
+        if (shadingOnly && relief.image != kNoRow) {   // far away the heights are read as coarsely as the colours
+            gHeightLevel = max(0.0F, log2(max(reach * FrameFloat(5u).x, 1.0e-9F) / relief.texel));
+            relief.texel *= exp2(gHeightLevel);
+        }
+        const float3 size = FrameFloat(object + 2u).xyz, toSun = mul(transpose(turn), normalize(gSunDirectionIntensity.xyz));
+        const int across = MainAxis(face);
+        float3 inside = objectPosition / size;
+        inside[across] = round(inside[across]) - 0.5F * sign(face[across]);
+        float3 bent = face, from = eye, to = along;
+        float start = reach;
+        int3 cell = int3(floor(inside));
+        bool missed = false;
+        [loop] for (uint ray = 0u; ray < 2u; ++ray) {   // what the pixel sees, then whether the relief shades it
+            ReliefHit hit;
+            if (shadingOnly) {
+                hit.found = hit.carved = true; hit.normal = face;
+                hit.position = hit.onFace = ReliefParallax(relief, objectPosition, face, -along);
+            } else hit = TraceRelief(relief, object, from, to, start, cell, face, ray == 0u ? 24u : 4u, ray == 0u ? 24u : 16u);
+            if (ray == 1u) { if (hit.found) reliefSun = 1.0F - saturate(gSunColorShadowStrength.w); break; }
+            if (!hit.found) { missed = true; break; }
+            objectPosition = hit.position;
+            bent = hit.normal;
+            if (hit.carved) bent = ReliefNormal(relief, hit.onFace, hit.normal);
+            if (shadingOnly || !(gSunDirectionIntensity.w > 0.0F && dot(bent, toSun) > 0.0F && gSunColorShadowStrength.w > 0.0F && gCameraForwardCascadeCount.w > 0.5F)) break;
+            from = objectPosition + bent * relief.depth * 0.03F + face * relief.depth * 0.01F;
+            to = toSun; start = 0.0F; cell = int3(floor(from / size));
+        }
+        if (missed) discard;
+        if (!shadingOnly) worldPosition = mul(turn, objectPosition) + place;
+        const int m = MainAxis(bent);
+        normal = mul(turn, AxisVector(m) * (bent[m] < 0.0F ? -1.0F : 1.0F));
+        gReliefNormal = mul(turn, bent);
+    }
     const float finiteMappingUse = all(isfinite(mappedUv)) ? 1.0F : 0.0F;
 
     const bool hasBaseColor = mapping.baseColorTexture != kNoMaterialTexture;
@@ -218,7 +282,7 @@ float4 main(float4 position : SV_Position, float3 worldPosition : TEXCOORD0,
     float metallic = saturate(material.metallic * metallicRoughnessSample.b);
     float roughness = saturate(material.roughness * metallicRoughnessSample.g);
 
-    float3 shadingNormal = normalize(normal);
+    float3 shadingNormal = surfaceExtras.y > 0.0F ? normalize(gReliefNormal) : normalize(normal);
     if(hasNormal)shadingNormal=SampleLiveMaterialNormal(gLiveNormalTexture,gNormalSampler,mapping,uv,uv1,worldPosition,objectPosition,shadingNormal,(float3x3)gObjectToWorld);
 
 
@@ -233,9 +297,34 @@ float4 main(float4 position : SV_Position, float3 worldPosition : TEXCOORD0,
     ApplySurfaceDetail(gLiveSurfaceDetails[0],objectPosition,worldPosition,uv,uv1,
         (float3x3)gObjectToWorld,worldTangent,baseColor,roughness,shadingNormal);
     if(material.blendMode==kBlendModeMasked)clip(alpha-mapping.alphaCutoff);
+    [branch] if (surface != 0u && (FrameRow(0u).w | FrameRow(1u).y) != 0u) {
+        ExtraSurface s;
+        s.baseColor = baseColor; s.opacity = alpha; s.normal = shadingNormal; s.metallic = metallic; s.roughness = roughness; s.specular = specular; s.emissive = emissive;
+        const uint owner = FrameRow(SurfaceRow(surface) + 12u).w;
+        const float3 eye = gCameraWorldPosition.xyz - worldPosition;
+        if (FrameRow(1u).y != 0u && owner != kNoRow) ApplySurfaceMarks(s, FrameRow(FrameRow(0u).y + owner + 3u).xy, objectPosition, length(eye) * FrameFloat(5u).x);
+        if (FrameRow(0u).w != 0u) {
+            // Decals look at the side that faces the camera
+            const bool flip = dot(s.normal, eye) < 0.0F;
+            if (flip) s.normal = -s.normal;
+            ApplyDecals(s, worldPosition);
+            if (flip) s.normal = -s.normal;
+        }
+        baseColor = s.baseColor; alpha = s.opacity; shadingNormal = s.normal; metallic = s.metallic; roughness = s.roughness; specular = s.specular; emissive = s.emissive;
+    }
+    // For the pass that traces light (player_effects_ps): which surface this is, and the way its triangle faces
+    if (gEnvironmentParameters.y < -2.5F && gEnvironmentParameters.y > -3.5F) {
+        float3 n = dot(faceNormal, gCameraWorldPosition.xyz - worldPosition) < 0.0F ? -faceNormal : faceNormal;
+        n /= abs(n.x) + abs(n.y) + abs(n.z);
+        const float2 folded = n.z >= 0.0F ? n.xy : (1.0F - abs(n.yx)) * float2(n.x >= 0.0F ? 1.0F : -1.0F, n.y >= 0.0F ? 1.0F : -1.0F);
+        // Plants are not among the things that rays can hit: their shade comes from shadow maps that hold only them
+        float shade = 1.0F;
+        [branch] if (gPointLightCount.z > 0.5F && gSunDirectionIntensity.w > 0.0F) shade = LiveSunVisibility(worldPosition, dot(faceNormal, gCameraWorldPosition.xyz - worldPosition) < 0.0F ? -faceNormal : faceNormal);
+        return float4(folded, float(surface % 1024u), float(surface / 1024u) + 0.9F * shade);
+    }
     // For a denoiser: the surface's colour and roughness, or its direction and how much of a metal it is
-    if (gEnvironmentParameters.y < -1.5F) return float4(shadingNormal, metallic);
-    if (gEnvironmentParameters.y < -0.5F) return float4(saturate(baseColor), roughness);
+    if (gEnvironmentParameters.y < -1.5F && gEnvironmentParameters.y > -2.5F) return float4(shadingNormal, metallic);
+    if (gEnvironmentParameters.y < -0.5F && gEnvironmentParameters.y > -1.5F) return float4(saturate(baseColor), roughness);
 #ifdef DVE_SURFACE_DEBUG_EMISSION
     return float4(emissive,alpha);
 #endif
@@ -248,6 +337,19 @@ float4 main(float4 position : SV_Position, float3 worldPosition : TEXCOORD0,
 #ifdef DVE_SURFACE_DEBUG_NORMAL
     return float4(shadingNormal*.5F+.5F,roughness);
 #endif
+    // Kinds that ignore light
+    if (material.shadingModel == kShadingModelUnlit) emissive = baseColor;
+    else if (material.shadingModel == kShadingModelEmissive) emissive += baseColor;
+    const bool glows = material.shadingModel == kShadingModelUnlit || material.shadingModel == kShadingModelEmissive;
+    // -4: everything here but the sun, -5: only what the surface sends out itself. The other two things that the
+    // tracing pass wants to know ride in alpha.
+    const float carried = round(15.0F * saturate(specular / max(material.specular, 1.0e-6F))) + 0.9F * reliefSun;
+    const float ambientGain = gEnvironmentParameters.y < -3.5F ? gPointLightCount.y : max(0, gEnvironmentParameters.y);
+    if (gEnvironmentParameters.y < -4.5F) return float4(emissive, carried);
+    if (glows) return gEnvironmentParameters.y < -3.5F ? float4(emissive, carried) : float4(emissive * exp2(clamp(gEnvironmentParameters.z,-32.0F,32.0F)) * finiteMappingUse, alpha);
+    SurfaceLayers layers = NoSurfaceLayers();
+    [branch] if (surface != 0u) layers = LoadSurfaceLayers(surface);
+    if (material.shadingModel == kShadingModelClearCoat) { layers.clearCoat = material.clearCoat; layers.clearCoatRoughness = material.clearCoatRoughness; }
     const float3 V = normalize(gCameraWorldPosition.xyz-worldPosition);
     // Ambient occlusion scales the image-based diffuse light and, through the BRDF's specular
     // occlusion term, the reflections; never the direct sun. The AO image has the size of the
@@ -263,8 +365,17 @@ float4 main(float4 position : SV_Position, float3 worldPosition : TEXCOORD0,
     const float4 indirect = gIndirectLight.SampleLevel(
         gIndirectLightSampler, position.xy / float2(max(giWidth, 1u), max(giHeight, 1u)), 0.0F);
     float3 ibl=EvaluateLiveImageBasedLighting(
-        shadingNormal,V,baseColor,metallic,roughness,material.specular,
+        shadingNormal,V,baseColor,metallic,roughness,specular,
         ambientOcclusion,indirect,worldPosition);
+    [branch] if (layers.iridescence > 0.0F) {
+        // The film colours what the sky reflects
+        const float facing = saturate(dot(shadingNormal, V));
+        const float3 f0 = lerp((0.08F * saturate(specular)).xxx, max(baseColor, 0.0F.xxx), saturate(metallic));
+        const float2 split = gEnvironmentBrdfLut.SampleLevel(gBrdfSampler, float2(facing, saturate(roughness)), 0.0F);
+        const float3 mirrored = gSpecularPrefilter.SampleLevel(gSpecularSampler, RotateEnvironmentDirectionY(reflect(-V, shadingNormal), gEnvironmentParameters.x), saturate(roughness) * gEnvironmentParameters.w).rgb;
+        const float open = saturate(pow(facing + ambientOcclusion, exp2(-16.0F * saturate(roughness) - 1.0F)) - 1.0F + ambientOcclusion);
+        ibl = max(0.0F.xxx, ibl + mirrored * (f0 * split.x + split.y * saturate(50.0F * f0.g)) * open * (FilmTint(layers, facing, layers.baseIor) - 1.0F));
+    }
     if(material.clearCoat>0){
         float fresnel=.04F+.96F*pow(1-saturate(dot(shadingNormal,V)),5);
         float3 coat=EvaluateLiveImageBasedLighting(
@@ -272,19 +383,27 @@ float4 main(float4 position : SV_Position, float3 worldPosition : TEXCOORD0,
             0.5F,1.0F,float4(0.0F,0.0F,0.0F,0.0F),worldPosition);
         ibl=ibl*(1-saturate(material.clearCoat)*fresnel)+coat*saturate(material.clearCoat);
     }
-    ibl*=max(0,gEnvironmentParameters.y);
+    ibl*=ambientGain;
     // Directional shadow maps attenuate direct sunlight only, never the environment integral.
     float3 sun = 0.0F.xxx;
     if (gSunDirectionIntensity.w > 0.0F) {
         const float3 L = normalize(gSunDirectionIntensity.xyz);
-        const float3 geometricNormal = normalize(normal);
+        const float3 geometricNormal = faceNormal;
         // Back-facing geometry (culling is off) shades with the side facing the camera.
         const float3 facing = dot(geometricNormal, V) < 0.0F ? -geometricNormal : geometricNormal;
         const float3 N = dot(shadingNormal, facing) < 0.0F ? -shadingNormal : shadingNormal;
+        const float3 shadowPosition = surfaceExtras.y > 0.0F ? mul(gObjectToWorld, float4(facePosition, 1.0F)).xyz : worldPosition;
+        const float3 radiance = gSunColorShadowStrength.rgb * gSunDirectionIntensity.w;
         if (dot(facing, L) > 0.0F) {
-            const float visibility = LiveSunVisibility(worldPosition, facing);
-            sun = ShadeDirectLight(N, V, L, gSunColorShadowStrength.rgb * gSunDirectionIntensity.w * visibility,
-                                   baseColor, metallic, roughness, material.specular);
+            const float visibility = min(reliefSun, LiveSunVisibility(shadowPosition, facing));
+            const DirectLobes lit = ShadeLayeredDirect(N, V, L, radiance * visibility, baseColor, metallic, roughness, specular, layers);
+            sun = lit.diffuse + lit.specular;
+        }
+        if (material.shadingModel == kShadingModelTwoSidedFoliage) {
+            const float wrap = saturate(material.foliageWrap), behind = saturate((-dot(N, L) + wrap) / (1.0F + wrap));
+            if (behind > 0.0F)
+                sun += MaterialFoliageColorRGB(material) * radiance * (behind * saturate(material.foliageTransmittance) / kPi) *
+                       LiveSunVisibility(shadowPosition, dot(facing, L) < 0.0F ? -facing : facing);
         }
     }
 
@@ -292,15 +411,17 @@ float4 main(float4 position : SV_Position, float3 worldPosition : TEXCOORD0,
     [loop] for (uint i = 0u; i < min((uint)gPointLightCount.x, 4u); ++i) {
         const float3 offset = gPointLightPosition[i].xyz - worldPosition;
         const float squared = dot(offset, offset);
-        const float3 geometricNormal = normalize(normal);
+        const float3 geometricNormal = faceNormal;
         const float3 facing = dot(geometricNormal, V) < 0.0F ? -geometricNormal : geometricNormal;
         const float3 N = dot(shadingNormal, facing) < 0.0F ? -shadingNormal : shadingNormal;
         const float radius = gPointLightPosition[i].w;
-        if (dot(facing, offset) > 0.0F)
-            local += ShadeDirectLight(N, V, offset / sqrt(max(squared, 1.0e-8F)),
-                                      gPointLightIntensity[i].rgb / (squared + radius * radius),
-                                      baseColor, metallic, roughness, material.specular);
+        if (dot(facing, offset) > 0.0F) {
+            const DirectLobes lit = ShadeLayeredDirect(N, V, offset / sqrt(max(squared, 1.0e-8F)), gPointLightIntensity[i].rgb / (squared + radius * radius),
+                                                       baseColor, metallic, roughness, specular, layers);
+            local += lit.diffuse + lit.specular;
+        }
     }
+    if (gEnvironmentParameters.y < -3.5F) return float4(ibl + local + emissive, carried);
 
     return float4((ibl + sun + local + emissive) * exp2(clamp(gEnvironmentParameters.z,-32.0F,32.0F)) * finiteMappingUse, alpha);
 }

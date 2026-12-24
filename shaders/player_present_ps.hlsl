@@ -20,8 +20,9 @@ DVE_LIVE_IMAGE(7,0) Texture2D<float4> gFog : register(t7);
 DVE_LIVE_IMAGE(7,0) SamplerState gFogSampler : register(s7);
 DVE_LIVE_BIND(1,0) cbuffer PlayerPresentConstants : register(b0) {
     float4 gTintExposure;   // rgb global tint, w linear exposure multiplier
-    uint4 gPresentOptions;  // x tonemap operator, y background: 0 none, 1 flat sky, 2 sky gradient, 3 physical sky,
-                            // z 1: composite the RealTimeParticle volume, w 1: composite the fog
+    uint4 gPresentOptions;  // x tonemap operator (255: none, write the light itself), y background: 0 none, 1 flat sky, 2 sky gradient, 3 physical sky,
+                            // z 1: composite the RealTimeParticle volume, 2: lay gRtpVolume over the finished picture instead,
+                            // w 1: composite the fog
     float4 gSkyColor;       // RenderEnvironment::skyColor (linear radiance)
     float4x4 gInverseViewProjection;
     float4 gCameraPosition;
@@ -106,10 +107,11 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0 {
         const float3 kept = exp(-gWaterLoss.rgb * min(length(world.xyz / world.w - gCameraPosition.xyz), 200.0F));
         radiance = (depth >= 1.0F ? 0.0F.xxx : radiance * kept) + gWaterGlow.rgb * (depth >= 1.0F ? 1.0F.xxx : 1.0F - kept);
     }
-    if (gPresentOptions.z != 0u) {
+    if (gPresentOptions.z == 1u) {
         const float4 volume = gRtpVolume.SampleLevel(gRtpVolumeSampler, uv, 0.0F);   // light, transmittance
         radiance = radiance * volume.a + volume.rgb;
     }
+    if (gPresentOptions.x == 255u) return float4(radiance, 1.0F);   // for the passes of player_finish_ps
     const float3 color = max(radiance, 0.0F.xxx) * gTintExposure.rgb * gTintExposure.w;
     float3 mapped;
     if (gPresentOptions.x == kPresentTonemapACES) mapped = TonemapACES(color);
@@ -117,5 +119,10 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0 {
     else if (gPresentOptions.x == kPresentTonemapAgX) mapped = saturate(TonemapAgX(color));
     else if (gPresentOptions.x == kPresentTonemapPBRNeutral) mapped = saturate(TonemapPBRNeutral(color));
     else mapped = saturate(color);
-    return float4(LinearToSrgb(mapped), 1.0F);
+    float3 shown = LinearToSrgb(mapped);
+    if (gPresentOptions.z == 2u) {   // the ocean's surface and spray, in display colours
+        const float4 over = gRtpVolume.SampleLevel(gRtpVolumeSampler, uv, 0.0F);
+        shown = shown * over.a + over.rgb;
+    }
+    return float4(shown, 1.0F);
 }

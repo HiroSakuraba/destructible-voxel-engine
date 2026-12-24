@@ -61,7 +61,7 @@ struct PlayerRenderView {
     std::span<const UnderwaterLamp> underwaterLamps{};
     std::span<const WaterSprayEffect> waterSpray{};
     // Damage marks on voxel objects (object-local metres; GameWorld::surface_marks()) and decals
-    // (world metres). CPU renderer only.
+    // (world metres).
     std::span<const SurfaceMark> surfaceMarks{};
     std::span<const MaterialDecal> decals{};
     // Optional active RealTimeParticle volumetric plume (world metres).

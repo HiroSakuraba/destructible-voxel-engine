@@ -322,7 +322,7 @@ void FoliagePass::select(const vegetation::VegetationField& field, const Foliage
             const Plant& plant = plants_[p]; const auto& group = field.groups[p];
             if (!group.castsShadow) continue;
             // Shadows are softened, so a coarser level does
-            const float pixels = 0.55F * plant.size / std::max(cascade.texelSizeMeters, 1.0e-5F);
+            const float pixels = (field.quality == vegetation::PlantQuality::Film ? 0.55F : 0.30F) * plant.size / std::max(cascade.texelSizeMeters, 1.0e-5F);
             if (pixels < 2.0F) continue;
             const auto looks = static_cast<std::uint32_t>(plant.drips >= 0 ? static_cast<std::size_t>(plant.drips) : plant.levels.size());
             std::uint32_t level = looks - 1U;

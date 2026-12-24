@@ -1,3 +1,15 @@
+# Unreleased — Procedural plants, bark, rocks and ground
+
+- `dve_player --vegetation FILE.veg` grows and draws fields of trees, grasses, leaves, fungi, moss, lichen, bark and rocks on
+  Vulkan, with levels of detail, wind, seasons, rain and shadows. `dve_grow_plant` exports any of them as `.dmesh` or `.dvox`.
+- Rocks (`stone:`): 60 kinds as solids of minerals, bands, veins and bubbles; river-worn, chipped, cracked, crumbly or polished.
+- Bark (`trunk:`, `stump:`, `log:`, `twig:`): 28 kinds with splits, plates, peeling sheets, knots and thorns. Trees wear it too.
+- Grasses (31), fungi (48), mosses (6), lichens (12), leaves with galls, and an autumn mixer.
+- Ground: pebbles, gravel, sand, dirt and mud.
+- Every maker gives polygons or voxels, chosen for a scene or for one plant. Voxel rocks and trunks are solid inside.
+- Solids can be glossy, cast fine shadows on themselves from their relief, and let light soak in.
+- See docs/VEGETATION.md.
+
 # Unreleased — Solid node graphs, minerals and see-through crystals
 
 - `.graph` files describe rocks, worn walls, geology and mineral specimens as small networks of nodes.

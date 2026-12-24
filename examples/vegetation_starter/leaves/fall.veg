@@ -1,0 +1,12 @@
+DVE_VEGETATION 1
+# Fallen leaves. Try --season 0.3, 0.5, 0.7, 1.
+field size=6 spacing=0.5 seed=3 quality=film season=0.55
+wind speed=0
+light sky=physical azimuth=200 height=38 exposure=0.55
+ground soil=litter hills=0 bumps=0.02 shade=0.45 tile=1.5
+layer leaves density=1.6 spacing=0.62 footprint=0.1 scale=1..1 tilt=0 tints=0
+plant litter:sugar-maple
+plant litter:red-maple weight=1.6
+plant litter:norway-maple weight=0.5
+view down x=0 z=0.35 eye=0.75 to_x=0 to_z=0 to_eye=0 fov=40
+view low x=0 z=0.8 eye=0.22 to_x=0 to_z=0 to_eye=0.03 fov=35

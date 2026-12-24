@@ -42,4 +42,9 @@ namespace dve::player::shader_blobs {
 [[nodiscard]] std::span<const std::byte> split_rc_spatial_merge_cs() noexcept;
 [[nodiscard]] std::span<const std::byte> split_rc_scatter_cs() noexcept;
 [[nodiscard]] std::span<const std::byte> split_rc_diffuse_gather_cs() noexcept;
+[[nodiscard]] std::span<const std::byte> player_foliage_vs() noexcept;
+[[nodiscard]] std::span<const std::byte> player_foliage_shadow_vs() noexcept;
+[[nodiscard]] std::span<const std::byte> player_foliage_depth_ps() noexcept;
+[[nodiscard]] std::span<const std::byte> player_foliage_ps() noexcept;
+[[nodiscard]] std::span<const std::byte> player_temporal_aa_ps() noexcept;
 } // namespace dve::player::shader_blobs

@@ -59,6 +59,9 @@ struct VulkanPlayerRendererOptions {
     std::uint32_t shadowCascades{3};
     std::uint32_t shadowCascadeResolution{1024};
     float shadowDistanceMeters{80.0F};
+    // Smooths edges by drawing every frame a fraction of a pixel beside the last one and resolving them over time.
+    // Off by default: single frames then stay exactly repeatable.
+    bool temporalAntiAliasing{false};
     // Screen-space ambient occlusion, driven by the environment (ambientOcclusionSamples,
     // ambientOcclusionMaxDistanceMeters; off when the samples are 0 or global illumination is
     // Off). Costs a depth pre-pass and one full-screen pass. false disables it regardless.

@@ -1,4 +1,5 @@
 #include "dve/player/vulkan_player_renderer.hpp"
+#include "foliage_pass.hpp"
 #include "rtp_volume_pass.hpp"
 #include "dve/player/split_rc_probe_layout.hpp"
 #include "dve/player/indirect_lighting_ownership.hpp"
@@ -232,7 +233,11 @@ public:
         crystals_.reset();
         voxelMeshes_.clear();
         polygonMeshes_.clear();
+        foliage_.reset();
         destroy_targets();
+        for (auto p : {aaPipeline_, aaCopyOffscreen_, aaCopySwapchain_}) if (p) (void)device_->destroy_graphics_pipeline(p, &ignored);
+        for (auto b : aaConstants_) if (b) (void)device_->destroy_buffer(b, &ignored);
+        if (aaLayout_) (void)device_->destroy_bind_group_layout(aaLayout_, &ignored);
         if (presentPipelineSwapchain_) (void)device_->destroy_graphics_pipeline(presentPipelineSwapchain_, &ignored);
         if (presentPipelineOffscreen_) (void)device_->destroy_graphics_pipeline(presentPipelineOffscreen_, &ignored);
         if (presentLayout_) (void)device_->destroy_bind_group_layout(presentLayout_, &ignored);
@@ -591,6 +596,7 @@ public:
             if (!rcViews_[level]) return false;
         }
         if (!rebuild_ao_group(error)) return false;
+        if (options_.temporalAntiAliasing && !create_aa_targets(error)) return false;
         frame_.width = width; frame_.height = height;
         frame_.pixels.assign(static_cast<std::size_t>(width) * height * 4U, 0U);
         rendered_ = false;
@@ -618,7 +624,16 @@ public:
         presentSky_ = {};
 
         const float aspect = static_cast<float>(width_) / static_cast<float>(height_);
-        const CameraFrame camera = camera_frame(view.camera, aspect);
+        CameraFrame camera = camera_frame(view.camera, aspect);
+        // Edges resolved over time: every frame lies a fraction of a pixel beside the last one
+        aaSteady_ = camera.viewProjection;
+        if (options_.temporalAntiAliasing) {
+            aaAveraged_ = view.averageFrames ? aaAveraged_ + 1U : 0U;
+            const auto halton = [](std::uint32_t i, std::uint32_t base) { float f = 1.0F, r = 0.0F; for (; i > 0U; i /= base) { f /= static_cast<float>(base); r += f * static_cast<float>(i % base); } return r; };
+            const std::uint32_t step = view.averageFrames ? aaAveraged_ : static_cast<std::uint32_t>(frameIndex_ % 16U) + 1U;
+            const float jx = (halton(step, 2U) - 0.5F) * 2.0F / static_cast<float>(width_), jy = (halton(step, 3U) - 0.5F) * 2.0F / static_cast<float>(height_);
+            for (std::size_t c = 0; c < 4U; ++c) { camera.viewProjection[c * 4U] += jx * camera.viewProjection[c * 4U + 3U]; camera.viewProjection[c * 4U + 1U] += jy * camera.viewProjection[c * 4U + 3U]; }
+        }
         if (environment.skyMode == SkyMode::Physical) {
             presentSky_.background = 3U;
             presentSky_.inverseViewProjection = invert(camera.viewProjection);
@@ -694,6 +709,11 @@ public:
         shadowSettings.cascadeCount = std::clamp(options_.shadowCascades, 1U, 4U);
         shadowSettings.cascadeResolution = options_.shadowCascadeResolution;
         shadowSettings.maximumDistanceMeters = std::min(options_.shadowDistanceMeters, pose.lens.farPlaneMeters);
+        if (view.vegetation != nullptr && shadowSettings.maximumDistanceMeters < 60.0F) {
+            // Leaves seen closely shade each other from a few millimetres away; the shader adds a texel to this
+            const float fine = std::clamp(shadowSettings.maximumDistanceMeters / 120.0F, 0.02F, 1.0F);
+            shadowSettings.receiverBiasMeters *= fine; shadowSettings.normalBiasMeters *= fine;
+        }
         plan = render::make_cascaded_shadow_plan(pose, environment.sunDirection, shadowSettings);
         if (!atlas_.valid() && !render::create_cascaded_shadow_atlas(*device_, plan, atlas_, error))
             return stage_failed("shadow atlas creation", error);
@@ -729,6 +749,19 @@ public:
                 lamps.intensity[i] = {lamp.intensity[0], lamp.intensity[1], lamp.intensity[2], 0.0F};
             }
             std::memcpy(constants.data() + render::kLivePointLightsOffset, &lamps, sizeof(lamps));
+        }
+
+        // Plants
+        foliageDrawn_ = false;
+        if (view.vegetation != nullptr && !shader_blobs::player_foliage_vs().empty()) {
+            if (!foliage_) foliage_ = std::make_unique<FoliagePass>(*device_);
+            FoliageView plants;
+            plants.position = camera.position; plants.forward = camera.forward; plants.viewProjection = camera.viewProjection;
+            plants.pixelsPerMeter = 0.5F * static_cast<float>(height_) / std::tan(std::clamp(view.camera.verticalFieldOfViewRadians, 1.0e-3F, 3.1F) * 0.5F);
+            plants.seconds = view.vegetationSeconds; plants.frame = static_cast<std::uint32_t>(frameIndex_); plants.resolvedOverTime = options_.temporalAntiAliasing;
+            if (!foliage_->prepare(*view.vegetation, plants, shadowsOn ? &plan : nullptr, live_, lighting_, atlas_, error))
+                return stage_failed("plants", error);
+            foliageDrawn_ = true;
         }
 
         // Screen-space ambient occlusion: depth pre-pass -> AO image the main pass samples.
@@ -777,6 +810,13 @@ public:
         frame.drawMaterials = true;
         frame.drawShadowCasters = shadowsOn;
         frame.refreshStaticShadowCasters = true;
+        if (foliageDrawn_) {
+            frame.extraGeometry = foliage_.get();
+            // The pre-pass has the same depth, unless something in it was drawn without its holes
+            frame.depthReady = (aoOn || giTraced) && std::all_of(draws_.begin(), draws_.end(), [](const render::LivePolygonDraw& d) {
+                return std::all_of(d.asset->materials.begin(), d.asset->materials.end(), [](const VoxelMaterialDefinition& m) { return m.blendMode == MaterialBlendMode::Opaque && !(m.transmission > 0.0F); });
+            });
+        }
         const bool gpuTs = gpu_timestamps_enabled();
         frame.measureGpuTimestamps = gpuTs;
         render::LiveEnvironmentFrameStats liveStats;
@@ -795,6 +835,11 @@ public:
         if (view.rtpVolume != nullptr && view.rtpVolume->valid() &&
             !record_rtp_volume(*view.rtpVolume, environment, camera, error))
             return stage_failed("RTP volume", error);
+        if (foliageDrawn_) {
+            const FoliageStats& plants = foliage_->stats();
+            stats_.vegetationCopies = plants.copies; stats_.vegetationTriangles = plants.triangles; stats_.vegetationShadowTriangles = plants.shadowTriangles;
+            stats_.vegetationDraws = plants.draws; stats_.vegetationSelectMilliseconds = plants.selectMilliseconds;
+        }
         stats_.polygons.submittedInstances = draws_.size();
         stats_.polygons.submittedTriangles = liveStats.materialTriangles;
         stats_.renderMilliseconds = milliseconds_since(start);
@@ -1386,6 +1431,7 @@ public:
         prepass.drawMaterials = false;
         prepass.drawShadowCasters = false;
         prepass.depthPrepassOnly = true;
+        if (foliageDrawn_) prepass.extraGeometry = foliage_.get();
         const bool gpuTs = gpu_timestamps_enabled();
         prepass.measureGpuTimestamps = gpuTs;
         render::LiveEnvironmentFrameStats prepassStats;
@@ -1638,8 +1684,9 @@ public:
         if (!rendered_) { set_error(error, "present() before render()"); return false; }
         const auto start = Clock::now();
         const bool capture = !swapchain_ || options_.captureFrames;
-        if (capture && !tonemap_into(capture_, ResourceState::RenderTarget, presentPipelineOffscreen_,
-                                     width_, height_, true, error)) return false;
+        if (options_.temporalAntiAliasing && aaResolved_ != frameIndex_ && !resolve_over_time(error)) return false;
+        if (capture && !tonemap_into(capture_, ResourceState::RenderTarget, options_.temporalAntiAliasing ? aaCopyOffscreen_ : presentPipelineOffscreen_,
+                                     width_, height_, true, error, options_.temporalAntiAliasing)) return false;
         stats_.resolveMilliseconds = milliseconds_since(start);
         if (swapchain_) {
             const auto presentStart = Clock::now();
@@ -2088,7 +2135,7 @@ private:
 
     // HDR scene -> exposure/tonemap/sRGB into `target` (state `targetState`, left there).
     bool tonemap_into(rhi::TextureHandle target, ResourceState targetState, rhi::GraphicsPipelineHandle pipeline,
-                      std::uint32_t width, std::uint32_t height, bool readBack, std::string* error) {
+                      std::uint32_t width, std::uint32_t height, bool readBack, std::string* error, bool resolved = false) {
         struct alignas(16) PresentConstants {
             std::array<float, 4> tintExposure;
             std::array<std::uint32_t, 4> options;
@@ -2119,7 +2166,7 @@ private:
         pass.colors.push_back({target, true, 0.0F, 0.0F, 0.0F, 1.0F});
         if (!device_->begin_render_pass(commands, pass, error) ||
             !device_->bind_graphics_pipeline(commands, pipeline, error) ||
-            !device_->bind_graphics_bind_group(commands, 0U, presentGroup_, error) ||
+            !device_->bind_graphics_bind_group(commands, 0U, resolved ? aaCopyGroups_[aaLatest_] : presentGroup_, error) ||
             !device_->set_viewport(commands, {0.0F, 0.0F, static_cast<float>(width), static_cast<float>(height), 0.0F, 1.0F}, error) ||
             !device_->set_scissor(commands, {0, 0, width, height}, error) ||
             !device_->bind_index_buffer(commands, triangleIndices_, 0U, rhi::IndexFormat::Uint32, error) ||
@@ -2152,6 +2199,86 @@ private:
         return static_cast<bool>(device_->submit(back, error));
     }
 
+    bool create_aa_pipelines(std::string* error) {
+        rhi::BindGroupLayoutDesc layout;
+        layout.debugName = "player edge smoothing layout";
+        layout.bindings = {{0U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment}, {1U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment},
+                           {2U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment}, {3U, rhi::BindingType::UniformBuffer, rhi::ShaderStage::Fragment}};
+        if (!(aaLayout_ = device_->create_bind_group_layout(layout, error))) return false;
+        for (rhi::BufferHandle& b : aaConstants_)
+            if (!(b = device_->create_buffer({sizeof(AaConstants), rhi::BufferUsage::Constant, rhi::MemoryDomain::Upload, "player edge smoothing constants", ResourceState::ShaderRead}, error))) return false;
+        AaConstants copy{}; copy.mode = {1.0F, 2.0F, 0.0F, 0.0F};
+        if (!device_->write_buffer(aaConstants_[1], 0U, std::as_bytes(std::span(&copy, 1U)), error)) return false;
+        const auto make = [&](rhi::TextureFormat format, const char* name) {
+            rhi::GraphicsPipelineDesc d; d.debugName = name;
+            d.vertexBytecode = copy_bytes(shader_blobs::player_present_vs()); d.fragmentBytecode = copy_bytes(shader_blobs::player_temporal_aa_ps());
+            d.bindGroupLayouts = {aaLayout_}; d.colorFormat = format; d.depthFormat = std::nullopt; d.cullMode = rhi::CullMode::Disabled; d.depthTest = false; d.depthWrite = false;
+            return device_->create_graphics_pipeline(d, error);
+        };
+        if (!(aaPipeline_ = make(rhi::TextureFormat::RGBA16Float, "player edge smoothing")) || !(aaCopyOffscreen_ = make(rhi::TextureFormat::RGBA8Unorm, "player smoothed frame (offscreen)"))) return false;
+        return !swapchain_ || (aaCopySwapchain_ = make(swapchainFormat_, "player smoothed frame (swapchain)"));
+    }
+
+    bool create_aa_targets(std::string* error) {
+        if (!aaLayout_ && !create_aa_pipelines(error)) return false;
+        rhi::TextureDesc d; d.width = width_; d.height = height_; d.usage = rhi::TextureUsage::RenderTarget | rhi::TextureUsage::Sampled;
+        d.initialState = ResourceState::RenderTarget; d.debugName = "player frame before smoothing";
+        if (!(aaFrame_ = device_->create_texture(d, error)) || !(aaFrameView_ = device_->create_texture_view({aaFrame_, 0U, 1U, 0U, 1U, "player frame view"}, error))) return false;
+        d.format = rhi::TextureFormat::RGBA16Float; d.initialState = ResourceState::ShaderRead; d.debugName = "player smoothed frame";
+        for (std::size_t i = 0; i < 2U; ++i)
+            if (!(aaHistory_[i] = device_->create_texture(d, error)) || !(aaHistoryViews_[i] = device_->create_texture_view({aaHistory_[i], 0U, 1U, 0U, 1U, "player smoothed frame view"}, error))) return false;
+        for (std::size_t i = 0; i < 2U; ++i) {
+            rhi::BindGroupDesc g; g.layout = aaLayout_; g.debugName = "player edge smoothing group";
+            g.entries = {{0U, {}, aaFrameView_, 0U, 0U, presentSampler_}, {1U, {}, aaHistoryViews_[i], 0U, 0U, presentSampler_}, {2U, {}, depthView_, 0U, 0U, depthSampler_}, {3U, aaConstants_[0], {}, 0U, sizeof(AaConstants), {}}};
+            if (!(aaGroups_[i] = device_->create_bind_group(g, error))) return false;
+            g.entries = {{0U, {}, aaHistoryViews_[i], 0U, 0U, presentSampler_}, {1U, {}, aaHistoryViews_[i], 0U, 0U, presentSampler_}, {2U, {}, depthView_, 0U, 0U, depthSampler_}, {3U, aaConstants_[1], {}, 0U, sizeof(AaConstants), {}}};
+            if (!(aaCopyGroups_[i] = device_->create_bind_group(g, error))) return false;
+        }
+        aaHasHistory_ = false;
+        return true;
+    }
+
+    void destroy_aa_targets() {
+        std::string ignored;
+        for (std::size_t i = 0; i < 2U; ++i) {
+            for (auto* g : {&aaGroups_[i], &aaCopyGroups_[i]}) { if (*g) (void)device_->destroy_bind_group(*g, &ignored); *g = {}; }
+            if (aaHistoryViews_[i]) (void)device_->destroy_texture_view(aaHistoryViews_[i], &ignored);
+            if (aaHistory_[i]) (void)device_->destroy_texture(aaHistory_[i], &ignored);
+            aaHistoryViews_[i] = {}; aaHistory_[i] = {};
+        }
+        if (aaFrameView_) (void)device_->destroy_texture_view(aaFrameView_, &ignored);
+        if (aaFrame_) (void)device_->destroy_texture(aaFrame_, &ignored);
+        aaFrameView_ = {}; aaFrame_ = {};
+    }
+
+    // The finished frame is mixed into the picture that the frames before it have left.
+    bool resolve_over_time(std::string* error) {
+        if (!tonemap_into(aaFrame_, ResourceState::RenderTarget, presentPipelineOffscreen_, width_, height_, false, error)) return false;
+        AaConstants c{};
+        c.inverseViewProjection = invert(aaSteady_); c.previousViewProjection = aaPrevious_;
+        c.size = {static_cast<float>(width_), static_cast<float>(height_), 1.0F / static_cast<float>(width_), 1.0F / static_cast<float>(height_)};
+        const bool averaging = aaAveraged_ > 0U;
+        c.mode = {!aaHasHistory_ || aaAveraged_ == 1U ? 1.0F : averaging ? 1.0F / static_cast<float>(aaAveraged_) : 0.1F, averaging ? 1.0F : 0.0F, 0.0F, 0.0F};
+        if (!device_->write_buffer(aaConstants_[0], 0U, std::as_bytes(std::span(&c, 1U)), error)) return false;
+        const std::size_t next = 1U - aaLatest_;
+        const auto commands = device_->begin_commands(rhi::QueueKind::Graphics, "player edge smoothing", error);
+        if (!commands) return false;
+        rhi::RenderPassDesc pass; pass.debugName = "player edge smoothing"; pass.colors.push_back({aaHistory_[next], true, 0.0F, 0.0F, 0.0F, 1.0F});
+        if (!device_->transition_texture(commands, aaFrame_, ResourceState::RenderTarget, ResourceState::ShaderRead, error) ||
+            !device_->transition_texture(commands, depth_, ResourceState::DepthWrite, ResourceState::ShaderRead, error) ||
+            !device_->transition_texture(commands, aaHistory_[next], ResourceState::ShaderRead, ResourceState::RenderTarget, error) ||
+            !device_->begin_render_pass(commands, pass, error) || !device_->bind_graphics_pipeline(commands, aaPipeline_, error) ||
+            !device_->bind_graphics_bind_group(commands, 0U, aaGroups_[aaLatest_], error) ||
+            !device_->set_viewport(commands, {0.0F, 0.0F, static_cast<float>(width_), static_cast<float>(height_), 0.0F, 1.0F}, error) ||
+            !device_->set_scissor(commands, {0, 0, width_, height_}, error) || !device_->bind_index_buffer(commands, triangleIndices_, 0U, rhi::IndexFormat::Uint32, error) ||
+            !device_->draw_indexed(commands, 3U, 1U, 0U, 0, 0U, error) || !device_->end_render_pass(commands, error) ||
+            !device_->transition_texture(commands, aaHistory_[next], ResourceState::RenderTarget, ResourceState::ShaderRead, error) ||
+            !device_->transition_texture(commands, depth_, ResourceState::ShaderRead, ResourceState::DepthWrite, error) ||
+            !device_->transition_texture(commands, aaFrame_, ResourceState::ShaderRead, ResourceState::RenderTarget, error) || !device_->submit(commands, error)) return false;
+        aaLatest_ = next; aaPrevious_ = aaSteady_; aaHasHistory_ = true; aaResolved_ = frameIndex_;
+        return true;
+    }
+
     bool rebuild_swapchain(std::string* error) {
         if (options_.drawableWidth == 0U || options_.drawableHeight == 0U) return true; // minimized
         if (!device_->resize_swapchain(swapchain_, options_.drawableWidth, options_.drawableHeight, error)) {
@@ -2179,8 +2306,8 @@ private:
         if (!image.texture) return false;
         // Swapchain extents follow the window; the HDR image is the internal render size.
         const auto extent = swapchain_extent();
-        if (!tonemap_into(image.texture, ResourceState::Present, presentPipelineSwapchain_, extent.first,
-                          extent.second, false, error)) return false;
+        if (!tonemap_into(image.texture, ResourceState::Present, options_.temporalAntiAliasing ? aaCopySwapchain_ : presentPipelineSwapchain_, extent.first,
+                          extent.second, false, error, options_.temporalAntiAliasing)) return false;
         const rhi::PresentResult result = device_->present(swapchain_, lastFence_, error);
         if (result == rhi::PresentResult::OutOfDate || result == rhi::PresentResult::Suboptimal || image.suboptimal) {
             swapchainStale_ = true;
@@ -2200,6 +2327,7 @@ private:
         if (!device_) return;
         if (crystals_) crystals_->destroy_targets();
         std::string ignored;
+        destroy_aa_targets();
         if (aoGroup_) (void)device_->destroy_bind_group(aoGroup_, &ignored);
         if (aoView_) (void)device_->destroy_texture_view(aoView_, &ignored);
         if (aoTexture_) (void)device_->destroy_texture(aoTexture_, &ignored);
@@ -2244,6 +2372,7 @@ private:
         presentGroup_ = {}; hdrView_ = {}; hdr_ = {}; depthView_ = {}; depth_ = {}; capture_ = {};
     }
 
+    struct AaConstants { Matrix inverseViewProjection{}, previousViewProjection{}; std::array<float, 4> size{}, mode{}; };
     VulkanPlayerRendererOptions options_;
     std::unique_ptr<rhi::VulkanDevice> device_;
     rhi::TimestampQueryPoolHandle gpuTimestamps_{};
@@ -2252,6 +2381,21 @@ private:
     bool swapchainStale_{};
     std::uint32_t width_{};
     std::uint32_t height_{};
+    std::unique_ptr<FoliagePass> foliage_;
+    bool foliageDrawn_{};
+    rhi::BindGroupLayoutHandle aaLayout_{};
+    std::array<rhi::BufferHandle, 2> aaConstants_{};
+    rhi::GraphicsPipelineHandle aaPipeline_{}, aaCopyOffscreen_{}, aaCopySwapchain_{};
+    rhi::TextureHandle aaFrame_{};
+    rhi::TextureViewHandle aaFrameView_{};
+    std::array<rhi::TextureHandle, 2> aaHistory_{};
+    std::array<rhi::TextureViewHandle, 2> aaHistoryViews_{};
+    std::array<rhi::BindGroupHandle, 2> aaGroups_{}, aaCopyGroups_{};
+    Matrix aaSteady_{}, aaPrevious_{};
+    std::size_t aaLatest_{};
+    std::uint32_t aaAveraged_{};
+    std::uint64_t aaResolved_{};
+    bool aaHasHistory_{};
     rhi::TextureHandle hdr_{};
     rhi::TextureViewHandle hdrView_{};
     rhi::TextureHandle depth_{};

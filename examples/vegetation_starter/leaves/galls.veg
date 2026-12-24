@@ -1,0 +1,23 @@
+DVE_VEGETATION 1
+# Eight kinds of galls, each on a leaf of its own.
+field size=4 spacing=0.5 seed=1 quality=film
+wind speed=0
+light sky=physical azimuth=215 height=48 exposure=0.55
+ground soil=litter hills=0 bumps=0 shade=0.35 tile=1.5
+place leaf:beech leaf_size=0.15 x=-0.33 z=-0.02 lift=0.25 lean=20 gall=finger gall_density=14 hairs=0.2
+place leaf:elm leaf_size=0.15 x=-0.11 z=-0.02 lift=0.25 lean=20 gall=bead gall_density=40
+place leaf:birch leaf_size=0.15 x=0.11 z=-0.02 lift=0.25 lean=20 gall=cup gall_density=9
+place leaf:rose leaf_size=0.15 x=0.33 z=-0.02 lift=0.25 lean=20 gall=moss gall_density=2
+place leaf:white-oak leaf_size=0.15 x=-0.33 z=0.22 lift=0.25 lean=20 gall=horned gall_density=3
+place leaf:rose leaf_size=0.15 x=-0.11 z=0.22 lift=0.25 lean=20 seed=4 gall=spiny gall_density=8
+place leaf:sugar-maple leaf_size=0.15 x=0.11 z=0.22 lift=0.25 lean=20 gall=pouch gall_density=6 hairs=0.6
+place leaf:willow leaf_size=0.15 x=0.33 z=0.22 lift=0.25 lean=20 gall=cone gall_density=7 hairs=0.5 gall_both=1
+view all x=0 z=0.85 eye=0.85 to_x=0 to_z=0.08 to_eye=0.26 fov=42
+view finger x=-0.33 z=0.22 eye=0.46 to_x=-0.33 to_z=-0.01 to_eye=0.33 fov=26
+view bead x=-0.11 z=0.22 eye=0.46 to_x=-0.11 to_z=-0.01 to_eye=0.33 fov=26
+view cup x=0.11 z=0.22 eye=0.46 to_x=0.11 to_z=-0.01 to_eye=0.33 fov=26
+view moss x=0.33 z=0.22 eye=0.46 to_x=0.33 to_z=-0.01 to_eye=0.33 fov=26
+view horned x=-0.33 z=0.46 eye=0.46 to_x=-0.33 to_z=0.23 to_eye=0.33 fov=26
+view spiny x=-0.11 z=0.46 eye=0.46 to_x=-0.11 to_z=0.23 to_eye=0.33 fov=26
+view pouch x=0.11 z=0.46 eye=0.46 to_x=0.11 to_z=0.23 to_eye=0.33 fov=26
+view cone x=0.33 z=0.46 eye=0.46 to_x=0.33 to_z=0.23 to_eye=0.33 fov=26

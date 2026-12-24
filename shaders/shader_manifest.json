@@ -4863,6 +4863,633 @@
       ]
     },
     {
+      "name": "player_foliage_vs",
+      "source": "player_foliage_vs.hlsl",
+      "stage": "vertex",
+      "entry": "main",
+      "profile": "vs_6_0",
+      "bindings": [
+        {
+          "name": "LiveEnvironmentFrameConstants",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b8"
+        },
+        {
+          "name": "FoliageFrame",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b12"
+        },
+        {
+          "name": "FoliageLevel",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b13"
+        },
+        {
+          "name": "FoliageMaterial",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b14"
+        },
+        {
+          "name": "gLeafColorSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s20"
+        },
+        {
+          "name": "gLeafNormalSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s21"
+        },
+        {
+          "name": "gLeafMaskSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s22"
+        },
+        {
+          "name": "gLeafScatterSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s23"
+        },
+        {
+          "name": "gPlantVertices",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t60"
+        },
+        {
+          "name": "gPlantInstances",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t61"
+        },
+        {
+          "name": "gLeafColor",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t70"
+        },
+        {
+          "name": "gLeafNormal",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t71"
+        },
+        {
+          "name": "gLeafMask",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t72"
+        },
+        {
+          "name": "gLeafScatter",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t73"
+        }
+      ]
+    },
+    {
+      "name": "player_foliage_shadow_vs",
+      "source": "player_foliage_shadow_vs.hlsl",
+      "stage": "vertex",
+      "entry": "main",
+      "profile": "vs_6_0",
+      "bindings": [
+        {
+          "name": "LiveCascadeConstants",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b10"
+        },
+        {
+          "name": "FoliageFrame",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b12"
+        },
+        {
+          "name": "FoliageLevel",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b13"
+        },
+        {
+          "name": "FoliageMaterial",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b14"
+        },
+        {
+          "name": "gLeafColorSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s20"
+        },
+        {
+          "name": "gLeafNormalSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s21"
+        },
+        {
+          "name": "gLeafMaskSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s22"
+        },
+        {
+          "name": "gLeafScatterSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s23"
+        },
+        {
+          "name": "gPlantVertices",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t60"
+        },
+        {
+          "name": "gPlantInstances",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t61"
+        },
+        {
+          "name": "gLeafColor",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t70"
+        },
+        {
+          "name": "gLeafNormal",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t71"
+        },
+        {
+          "name": "gLeafMask",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t72"
+        },
+        {
+          "name": "gLeafScatter",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t73"
+        }
+      ]
+    },
+    {
+      "name": "player_foliage_depth_ps",
+      "source": "player_foliage_depth_ps.hlsl",
+      "stage": "pixel",
+      "entry": "main",
+      "profile": "ps_6_0",
+      "bindings": [
+        {
+          "name": "FoliageFrame",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b12"
+        },
+        {
+          "name": "FoliageLevel",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b13"
+        },
+        {
+          "name": "FoliageMaterial",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b14"
+        },
+        {
+          "name": "gLeafColorSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s20"
+        },
+        {
+          "name": "gLeafNormalSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s21"
+        },
+        {
+          "name": "gLeafMaskSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s22"
+        },
+        {
+          "name": "gLeafScatterSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s23"
+        },
+        {
+          "name": "gPlantVertices",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t60"
+        },
+        {
+          "name": "gPlantInstances",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t61"
+        },
+        {
+          "name": "gLeafColor",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t70"
+        },
+        {
+          "name": "gLeafNormal",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t71"
+        },
+        {
+          "name": "gLeafMask",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t72"
+        },
+        {
+          "name": "gLeafScatter",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t73"
+        }
+      ]
+    },
+    {
+      "name": "player_foliage_ps",
+      "source": "player_foliage_ps.hlsl",
+      "stage": "pixel",
+      "entry": "main",
+      "profile": "ps_6_0",
+      "bindings": [
+        {
+          "name": "LiveEnvironmentFrameConstants",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b8"
+        },
+        {
+          "name": "LiveObjectConstants",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b9"
+        },
+        {
+          "name": "FoliageFrame",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b12"
+        },
+        {
+          "name": "FoliageLevel",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b13"
+        },
+        {
+          "name": "FoliageMaterial",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b14"
+        },
+        {
+          "name": "gEnvironmentSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s1"
+        },
+        {
+          "name": "gCascadedShadowSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s2"
+        },
+        {
+          "name": "gSpecularSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s5"
+        },
+        {
+          "name": "gBrdfSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s6"
+        },
+        {
+          "name": "gDynamicShadowSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s7"
+        },
+        {
+          "name": "gBaseColorSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s8"
+        },
+        {
+          "name": "gMetallicRoughnessSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s9"
+        },
+        {
+          "name": "gNormalSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s10"
+        },
+        {
+          "name": "gEmissiveSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s11"
+        },
+        {
+          "name": "gOpacitySampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s12"
+        },
+        {
+          "name": "gAmbientOcclusionSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s13"
+        },
+        {
+          "name": "gIndirectLightSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s14"
+        },
+        {
+          "name": "gLocalReflectionSampler0",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s15"
+        },
+        {
+          "name": "gLocalReflectionSampler1",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s16"
+        },
+        {
+          "name": "gLeafColorSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s20"
+        },
+        {
+          "name": "gLeafNormalSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s21"
+        },
+        {
+          "name": "gLeafMaskSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s22"
+        },
+        {
+          "name": "gLeafScatterSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s23"
+        },
+        {
+          "name": "gDiffuseIrradiance",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t18"
+        },
+        {
+          "name": "gSpecularPrefilter",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t19"
+        },
+        {
+          "name": "gEnvironmentBrdfLut",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t20"
+        },
+        {
+          "name": "gCascadedStaticShadowDepth",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t22"
+        },
+        {
+          "name": "gCascadedDynamicShadowDepth",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t25"
+        },
+        {
+          "name": "gLiveMaterialRecords",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t26"
+        },
+        {
+          "name": "gLiveMaterialMappings",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t27"
+        },
+        {
+          "name": "gLiveBaseColorTexture",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t28"
+        },
+        {
+          "name": "gLiveMetallicRoughnessTexture",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t29"
+        },
+        {
+          "name": "gLiveNormalTexture",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t30"
+        },
+        {
+          "name": "gLiveEmissiveTexture",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t31"
+        },
+        {
+          "name": "gLiveOpacityTexture",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t32"
+        },
+        {
+          "name": "gLiveSurfaceDetails",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t33"
+        },
+        {
+          "name": "gLayerData",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t37"
+        },
+        {
+          "name": "gAmbientOcclusion",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t41"
+        },
+        {
+          "name": "gIndirectLight",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t42"
+        },
+        {
+          "name": "gSheSpecularCoefficients",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t43"
+        },
+        {
+          "name": "gLocalProbeData",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t44"
+        },
+        {
+          "name": "gLocalReflection0",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t45"
+        },
+        {
+          "name": "gLocalReflection1",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t46"
+        },
+        {
+          "name": "gPlantVertices",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t60"
+        },
+        {
+          "name": "gPlantInstances",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t61"
+        },
+        {
+          "name": "gLeafColor",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t70"
+        },
+        {
+          "name": "gLeafNormal",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t71"
+        },
+        {
+          "name": "gLeafMask",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t72"
+        },
+        {
+          "name": "gLeafScatter",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t73"
+        }
+      ]
+    },
+    {
+      "name": "player_temporal_aa_ps",
+      "source": "player_temporal_aa_ps.hlsl",
+      "stage": "pixel",
+      "entry": "main",
+      "profile": "ps_6_0",
+      "bindings": [
+        {
+          "name": "TemporalConstants",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b0"
+        },
+        {
+          "name": "gFrameSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s0"
+        },
+        {
+          "name": "gHistorySampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s1"
+        },
+        {
+          "name": "gDepthSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s2"
+        },
+        {
+          "name": "gFrame",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t0"
+        },
+        {
+          "name": "gHistory",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t1"
+        },
+        {
+          "name": "gDepth",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t2"
+        }
+      ]
+    },
+    {
       "name": "split_rc_accumulate_cs",
       "source": "split_rc_accumulate_cs.hlsl",
       "stage": "compute",

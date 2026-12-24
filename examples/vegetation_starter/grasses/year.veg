@@ -1,0 +1,11 @@
+DVE_VEGETATION 1
+field size=6 spacing=0.5 seed=1 quality=film
+wind speed=0
+light sky=physical azimuth=215 height=42 exposure=0.6
+ground soil=litter hills=0 bumps=0 shade=0.4 tile=1.2
+place grass:foxtail x=-.9 z=0 stage=.05
+place grass:foxtail x=-.45 z=0 stage=.38
+place grass:foxtail x=0 z=0 stage=.7
+place grass:foxtail x=.45 z=0 stage=1
+place grass:oat-grass x=1 z=-.1 stage=1
+view v x=0 z=2.4 eye=.6 to_x=0 to_z=0 to_eye=.36 fov=36

@@ -1,0 +1,5 @@
+DVE_GAME 1
+name=vegetation_starter
+version=1.0
+entryScene=scenes/main.dvoxscene.json
+camera=0,3,14 -> 0,2,0

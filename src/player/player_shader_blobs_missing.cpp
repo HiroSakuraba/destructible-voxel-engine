@@ -16,6 +16,11 @@ std::span<const std::byte> player_crystal_vs() noexcept { return {}; }
 std::span<const std::byte> player_crystal_ps() noexcept { return {}; }
 std::span<const std::byte> player_crystal_depth_ps() noexcept { return {}; }
 std::span<const std::byte> player_crystal_copy_ps() noexcept { return {}; }
+std::span<const std::byte> player_foliage_vs() noexcept { return {}; }
+std::span<const std::byte> player_foliage_shadow_vs() noexcept { return {}; }
+std::span<const std::byte> player_foliage_depth_ps() noexcept { return {}; }
+std::span<const std::byte> player_foliage_ps() noexcept { return {}; }
+std::span<const std::byte> player_temporal_aa_ps() noexcept { return {}; }
 std::span<const std::byte> player_ssao_ps() noexcept { return {}; }
 std::span<const std::byte> player_traced_ao_ps() noexcept { return {}; }
 std::span<const std::byte> player_traced_gi_ps() noexcept { return {}; }

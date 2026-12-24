@@ -1,0 +1,285 @@
+#include "bark.hpp"
+
+#include <atomic>
+#include <thread>
+
+namespace dve::vegetation {
+namespace {
+struct Kind {
+    const char* name;
+    // Splits: metres between them, depth, width of the mouth; their length in spacings; how they sway or cross; how many blocks they are cut into; finer ones
+    float spacing, depth, mouth, along, weave, cross, fine;
+    // Plates that flake off layer by layer: metres across, times longer than wide, thickness, layers, share that has fallen
+    float plate, tall, thick; int layers; float shed;
+    // Loose pieces: r rolls round the trunk, s strips, h lifted plates, f flakes; per square metre, length, width, turns of curl
+    char peel; float loose, reach, width, curl;
+    char pores; float fibre;                         // l lines across, d diamonds, s scars; length of the fibres against their width
+    std::uint32_t outer, tint, inner, deep, wood, core; float wax; int knots, thorns;
+};
+constexpr Kind K[] = {
+    // Ridged
+    {"oak", .034F, .017F, .011F, 9, .25F, .35F, .8F, .020F, 2.2F, .0012F, 2, .25F, 0, 0, 0, 0, 0, 0, 5, 0x7C7163, 0x8E887A, 0x6B4A33, 0x1E1813, 0xA98B62, 0x5C4128, 0, 1, 0},
+    {"willow", .045F, .026F, .017F, 15, .55F, .30F, .7F, .030F, 4, .0014F, 2, .2F, 0, 0, 0, 0, 0, 0, 9, 0x877C6A, 0xA39B87, 0x7A5A3C, 0x1D1712, 0xB89C70, 0x7A5A3A, 0, 3, 0},
+    {"ash", .030F, .015F, .012F, 5, 1.10F, .10F, .5F, .018F, 3, .0010F, 2, .2F, 0, 0, 0, 0, 0, 0, 6, 0x8C8069, 0xA09880, 0x7A6245, 0x282016, 0xC4A878, 0x8A6A44, 0, 1, 0},
+    {"fir", .050F, .014F, .010F, 10, .20F, .12F, .6F, .022F, 1.6F, .0012F, 2, .3F, 0, 0, 0, 0, 0, 0, 3, 0x6F6A55, 0x857F64, 0x6E4A34, 0x201712, 0xC2A070, 0x8A6540, 0, 1, 0},
+    {"cork-oak", .070F, .034F, .024F, 7, .60F, .45F, 1.0F, .040F, 1.2F, .0030F, 2, .3F, 'h', 40, .035F, .055F, .06F, 0, 2, 0x8D8272, 0xA59B88, 0x8A5C40, 0x241C16, 0xB08A5C, 0x6A4628, 0, 2, 0},
+    {"honey-locust", .075F, .012F, .009F, 8, .22F, .06F, .25F, .055F, 3.5F, .0012F, 1, .15F, 's', 6, .10F, .03F, .06F, 0, 2, 0x77705F, 0x8C8572, 0x6F4E38, 0x1B1612, 0xB88A5C, 0x7C4A30, .05F, 0, 9},
+    // Maples
+    {"red-maple", .040F, .015F, .012F, 12, .14F, .12F, .7F, .024F, 7, .0018F, 2, .25F, 's', 26, .13F, .022F, .07F, 0, 6, 0x9A8468, 0xB0A084, 0x8A6240, 0x231810, 0xC6A67C, 0x8E6A46, 0, 1, 0},
+    {"silver-maple", .028F, .010F, .008F, 14, .16F, .10F, .7F, .020F, 8, .0018F, 3, .35F, 's', 70, .15F, .021F, .11F, 0, 7, 0x8B8983, 0xA7A59E, 0x7E654F, 0x2A2622, 0xCBB08A, 0x927050, 0, 1, 0},
+    {"sugar-maple", .046F, .016F, .011F, 11, .20F, .18F, .7F, .030F, 4, .0022F, 2, .35F, 's', 20, .12F, .034F, .08F, 0, 5, 0xA2917A, 0xB8AA90, 0x7C5C40, 0x20170F, 0xD0B48A, 0x977550, 0, 1, 0},
+    {"norway-maple", .017F, .0065F, .0065F, 9, .55F, .18F, .3F, .014F, 3, .0006F, 1, .2F, 0, 0, 0, 0, 0, 0, 4, 0x8E908C, 0xA6A8A2, 0x8A6A50, 0x3E342A, 0xCDB28A, 0x927252, 0, 1, 0},
+    {"box-elder", .024F, .009F, .008F, 7, .50F, .30F, .7F, .016F, 2.5F, .0010F, 2, .3F, 0, 0, 0, 0, 0, 0, 4, 0x776A56, 0x8D836C, 0x7A4A34, 0x35211A, 0xCDB48E, 0x94745A, 0, 1, 0},
+    {"striped-maple", .10F, .0006F, .003F, 9, .10F, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 'v', 5, 0x55642C, 0x6C7A4A, 0x8F9A70, 0xD4D6CC, 0xD0B890, 0x9A7A58, .25F, 0, 0},
+    // Blocks
+    {"dogwood", .018F, .0085F, .0060F, 5, .35F, 1.0F, .0F, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0x857868, 0xA29A88, 0x6E5040, 0x2A211B, 0xC49E7C, 0x7E5A42, 0, 1, 0},
+    {"black-gum", .042F, .024F, .012F, 10, .32F, .62F, .35F, .030F, 1.4F, .0012F, 1, .2F, 0, 0, 0, 0, 0, 0, 3, 0x7A6E5C, 0x90866F, 0x664832, 0x191410, 0xB69468, 0x70502F, 0, 1, 0},
+    // Plates
+    {"pine", .085F, .022F, .017F, 7, .30F, .50F, .25F, .034F, 1.6F, .0022F, 5, .42F, 'f', 60, .018F, .018F, .10F, 0, 2, 0x8E897B, 0xA59C88, 0xAF5F30, 0x5A2A16, 0xC49A60, 0x8A5A30, 0, 1, 0},
+    {"spruce", .0F, 0, 0, 0, 0, 0, 0, .017F, 1.2F, .0014F, 5, .40F, 'f', 420, .012F, .013F, .13F, 0, 1.5F, 0x6F5F50, 0x857868, 0x7E4E36, 0x2C1D16, 0xCDB080, 0x9A7850, 0, 1, 0},
+    {"sycamore", .0F, 0, 0, 0, 0, 0, 0, .075F, 1.6F, .0013F, 4, .52F, 'f', 26, .035F, .035F, .14F, 0, 1, 0x7A6E58, 0x8F8A72, 0xDCD8C2, 0x4E4A3A, 0xC8AA84, 0x94704E, .05F, 2, 0},
+    {"aleppo-pine", .075F, .014F, .010F, 12, .15F, .1F, .2F, .026F, .6F, .0022F, 3, .4F, 'h', 620, .016F, .040F, .10F, 0, 2, 0x8F887B, 0xAAA294, 0xB0653A, 0x4A2A1A, 0xC49A60, 0x8A5A30, 0, 1, 0},
+    {"shagbark", .075F, .010F, .008F, 11, .15F, .1F, .3F, .050F, 6, .0022F, 2, .35F, 's', 60, .20F, .062F, .07F, 0, 4, 0x858077, 0x9D988C, 0x776455, 0x26211C, 0xC6A67A, 0x7C583A, 0, 1, 0},
+    // Peeling
+    {"cedar", .024F, .008F, .007F, 22, .12F, .03F, .9F, .013F, 16, .0011F, 3, .35F, 's', 150, .15F, .013F, .025F, 0, 16, 0x8A857A, 0xA39E8C, 0x8E4A30, 0x33190F, 0xB87850, 0x8C4A30, 0, 1, 0},
+    {"river-birch", .14F, .004F, .005F, 4, .4F, .3F, .3F, .12F, .8F, .0010F, 4, .50F, 'r', 95, .085F, .085F, .75F, 'l', .15F, 0x9A7C68, 0xB9A190, 0xB4734E, 0x4A2C20, 0xCDAE86, 0x94704E, .10F, 1, 0},
+    {"paperbark-maple", 0, 0, 0, 0, 0, 0, 0, .07F, .9F, .0006F, 3, .45F, 'f', 210, .040F, .034F, .60F, 'l', .3F, 0x7C4A30, 0x94603F, 0xB55C2C, 0x4A2414, 0xCBA078, 0x935F40, .35F, 1, 0},
+    {"birch", 0, 0, 0, 0, 0, 0, 0, .22F, .6F, .0006F, 2, .25F, 'r', 34, .05F, .07F, .8F, 'l', .12F, 0xDAD6CB, 0xC6BFB0, 0xD2A684, 0x2C2622, 0xC4A878, 0x7A5836, .15F, 2, 0},
+    // Smooth
+    {"cherry", .30F, .004F, .004F, 3, .4F, .1F, 0, .16F, .5F, .0006F, 2, .2F, 'r', 8, .03F, .05F, .7F, 'l', .10F, 0x6E5048, 0x85706A, 0x8A5238, 0x38241E, 0xBE8A5E, 0x7E4A2E, .45F, 1, 0},
+    {"aspen", 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 'd', .8F, 0xC6C7B8, 0xAEB49A, 0x8E7C66, 0x2B2620, 0xD6C4A0, 0xA68A64, .12F, 3, 0},
+    {"beech", 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 's', .25F, 0x8D8C82, 0xA3A296, 0x7A6C58, 0x3A342C, 0xBE9F74, 0x77573A, .06F, 3, 0},
+    // Dead
+    {"rotten", .036F, .016F, .012F, 8, .35F, .5F, .8F, .026F, 3, .0024F, 3, .55F, 'f', 50, .030F, .024F, .08F, 0, 6, 0x4E4034, 0x65513E, 0x5E3820, 0x15100C, 0x6B4A2E, 0x24180F, 0, 2, 0},
+    {"driftwood", .012F, .0030F, .0028F, 24, .12F, 0, .8F, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 24, 0x9A9489, 0xB4AEA2, 0x8A7C68, 0x4B463F, 0xA09784, 0x6B6355, 0, 3, 0}};
+
+// How much of the relief is ridges that part and join again
+float ridged(std::string_view n) {
+    static constexpr std::pair<std::string_view, float> kRidged[] = {{"oak", 1.0F}, {"willow", 1.0F}, {"ash", 1.0F}, {"cork-oak", .75F}, {"red-maple", .45F}, {"norway-maple", .95F}, {"box-elder", .9F}, {"fir", .6F}, {"black-gum", .35F}, {"sugar-maple", .4F}, {"rotten", .8F}, {"silver-maple", .3F}, {"honey-locust", .25F}, {"dogwood", .0F}};
+    for (const auto& [name, v] : kRidged) if (n == name) return v; return 0.0F;
+}
+const Kind* find(const std::string& name) { const std::string n = name == "maple" ? "sugar-maple" : name; const auto it = std::find_if(std::begin(K), std::end(K), [&](const Kind& k) { return n == k.name; }); return it == std::end(K) ? nullptr : &*it; }
+void rows(std::size_t n, const std::function<void(std::size_t)>& row) {
+    std::atomic<std::size_t> next{0}; const auto work = [&] { for (std::size_t y = next++; y < n; y = next++) row(y); };
+    std::vector<std::jthread> workers; for (int i = 0; i < 5; ++i) workers.emplace_back(work); work();
+}
+float around(float d, float size) { return d - size * std::round(d / size); }
+
+// Lines that open where the skin is pulled hardest and take the pull off what is beside them. That spaces them.
+struct Point { float x, y, w; };
+struct Split { std::vector<Point> points; float depth, mouth, shoulder; };
+class Skin {
+public:
+    Skin(float wide, float tall, float cell) : w_(wide), h_(tall), nx_(std::max(16, static_cast<int>(wide / cell))), ny_(std::max(16, static_cast<int>(tall / cell))), eased_(static_cast<std::size_t>(nx_) * static_cast<std::size_t>(ny_), 0.0F), open_(eased_.size(), 0) {}
+    // direction(x, y): of the grain there; `sway`: how far a line may leave it
+    void open(std::vector<Split>& out, const std::function<float(float, float)>& direction, float spacing, float along, float sway, float mouth, float depth, bool across, Rolls& roll, std::uint32_t salt) {
+        std::fill(eased_.begin(), eased_.end(), 0.0F);
+        const float step = std::max(spacing * 0.10F, w_ / static_cast<float>(nx_)); const int tries = static_cast<int>(14.0F * w_ * h_ / (spacing * spacing));
+        for (int i = 0; i < tries; ++i) {
+            const Point seed{roll() * w_, roll() * h_, 0.0F}; if (eased_[cell(seed.x, seed.y)] > 0.30F || (across && open_[cell(seed.x, seed.y)] != 0)) continue;
+            Split s; s.depth = depth * roll(0.65F, 1.15F); s.mouth = mouth; s.shoulder = spacing; const float side = roll() < 0.5F ? -1.0F : 1.0F; std::array<std::vector<Point>, 2> arms;
+            std::array<bool, 2> met{false, false}; const bool joins = across || roll() < 0.75F;
+            for (int arm = 0; arm < 2; ++arm) {
+                Point p = seed; const float far = across ? spacing * 3.0F : spacing * along * roll(0.25F, 1.0F) * 0.5F; float gone = 0.0F; const float back = arm == 0 ? 1.0F : -1.0F;
+                while (gone < far) {
+                    // Lines sway from side to side of the grain; the finer jag is where fibres tear
+                    const float t = noise3({p.x / (spacing * 1.6F), p.y / (spacing * 2.6F), side * 7.0F}, salt) - 0.5F, jag = noise3({p.x / (spacing * 0.22F), p.y / (spacing * 0.22F), 3.0F}, salt + 5U) - 0.5F; const float a = direction(p.x, p.y) + (across ? 1.5708F + 0.5F * t : 0.0F) + sway * (0.55F * side + 1.6F * t) * (across ? 0.3F : 1.0F) + 1.1F * jag;
+                    p.x += back * std::sin(a) * step; p.y += back * std::cos(a) * step; gone += step; const std::size_t c = cell(p.x, p.y); arms[static_cast<std::size_t>(arm)].push_back({p.x, p.y, 1.0F});
+                    if ((gone > step * (across ? 0.5F : 3.0F)) && open_[c] != 0) { met[static_cast<std::size_t>(arm)] = true; break; } // runs into another
+                    if (!joins && gone > step * 3.0F && eased_[c] > 0.86F) break;
+                }
+            }
+            for (std::size_t j = arms[1].size(); j-- > 0U;) s.points.push_back(arms[1][j]);
+            s.points.push_back({seed.x, seed.y, 1.0F}); for (const Point& p : arms[0]) s.points.push_back(p);
+            if (s.points.size() < 4U) continue;
+            const float count = static_cast<float>(s.points.size() - 1U);
+            for (std::size_t j = 0; j < s.points.size(); ++j) { const float t = static_cast<float>(j) / count; Point& p = s.points[j]; const float free0 = met[1] ? 1.0F : t, free1 = met[0] ? 1.0F : 1.0F - t; p.w = std::min(1.0F, 3.2F * std::min(free0, free1) + 0.12F) * (0.6F + 0.8F * noise3({p.x / spacing, p.y / spacing, 9.0F}, salt + 9U)); mark(p, across ? spacing * 0.7F : spacing); }
+            fresh_.clear(); for (std::size_t j = 0; j + 1U < s.points.size(); ++j) for (int m = 0; m < 4; ++m) { const float t = static_cast<float>(m) * 0.25F, x = std::lerp(s.points[j].x, s.points[j + 1U].x, t), y = std::lerp(s.points[j].y, s.points[j + 1U].y, t), cx = w_ / static_cast<float>(nx_), cy = h_ / static_cast<float>(ny_); for (const auto& [a, b] : {std::pair{0.0F, 0.0F}, {cx, 0.0F}, {-cx, 0.0F}, {0.0F, cy}, {0.0F, -cy}}) fresh_.push_back(cell(x + a, y + b)); } for (const auto c : fresh_) open_[c] = 1;
+            out.push_back(std::move(s));
+        }
+    }
+private:
+    float w_, h_; int nx_, ny_; std::vector<float> eased_; std::vector<std::uint8_t> open_; std::vector<std::size_t> fresh_;
+    std::size_t cell(float x, float y) const { x -= w_ * std::floor(x / w_); y -= h_ * std::floor(y / h_); return static_cast<std::size_t>(std::min(static_cast<int>(y / h_ * static_cast<float>(ny_)), ny_ - 1)) * static_cast<std::size_t>(nx_) + static_cast<std::size_t>(std::min(static_cast<int>(x / w_ * static_cast<float>(nx_)), nx_ - 1)); }
+    void mark(const Point& p, float reach) {
+        const float cx = w_ / static_cast<float>(nx_), cy = h_ / static_cast<float>(ny_); const int rx = static_cast<int>(reach / cx) + 1, ry = static_cast<int>(reach / cy) + 1;
+        for (int j = -ry; j <= ry; ++j) for (int i = -rx; i <= rx; ++i) { const float d = std::sqrt(static_cast<float>(i * i) * cx * cx + static_cast<float>(j * j) * cy * cy) / reach; if (d < 1.0F) { float& e = eased_[cell(p.x + static_cast<float>(i) * cx, p.y + static_cast<float>(j) * cy)]; e = std::max(e, 1.0F - d); } }
+    }
+};
+bool color_setting(std::map<std::string, std::string>& settings, const char* key, Float3& color, std::string* error) {
+    const auto it = settings.find(key); if (it == settings.end()) return true; const std::string& s = it->second; char* end = nullptr; const auto v = std::strtoul(s.c_str() + (s.starts_with("#") ? 1 : 0), &end, 16);
+    if (*end != '\0' || s.size() != (s.starts_with("#") ? 7U : 6U)) { set_error(error, std::string(key) + " must look like #8a7c60"); return false; }
+    color = hex(static_cast<std::uint32_t>(v)); settings.erase(it); return true;
+}
+} // namespace
+
+std::vector<std::string> bark_names() { std::vector<std::string> n; for (const Kind& k : K) n.emplace_back(k.name); return n; }
+
+bool Bark::grow(const std::string& name, std::map<std::string, std::string>& settings, float w, float h, bool film, bool twig, std::uint32_t size, std::uint32_t seed, std::string* error) {
+    const Kind* found = find(name); if (found == nullptr) { std::string known; for (const Kind& k : K) known += std::string(known.empty() ? "" : ", ") + k.name; set_error(error, "no bark is called '" + name + "'; there are " + known); return false; }
+    Kind k = *found; wide = w; tall = h; n_ = size; std::uint32_t mixed = seed * 811U + 5U; for (const char c : name) mixed = mixed * 31U + static_cast<std::uint32_t>(c); const std::uint32_t salt = mixed & 0xFFFFFU; Rolls roll{salt};
+    float depth = 1, spacing = 1, cross = 1, weave = 1, shed = 1, peel = 1, curl = 1, age = twig ? 0.45F : 1.0F, weather = 0.5F, algae = 0.25F, thornScale = 1, knotCount = -1, thornCount = -1, fall = 1, reach = 1;
+    outside = hex(k.outer); inside = hex(k.inner); Float3 tint = hex(k.tint), deep = hex(k.deep); wood = hex(k.wood); core = hex(k.core);
+    if (!take_number(settings, "bark_depth", depth, 0, 4, error) || !take_number(settings, "bark_spacing", spacing, 0.15F, 6, error) || !take_number(settings, "bark_blocks", cross, 0, 4, error) || !take_number(settings, "bark_weave", weave, 0, 4, error) || !take_number(settings, "bark_shed", shed, 0, 2.5F, error) || !take_number(settings, "bark_loose", peel, 0, 6, error) || !take_number(settings, "bark_curl", curl, 0, 4, error) ||
+        !take_number(settings, "bark_reach", reach, 0.1F, 5, error) || !take_number(settings, "bark_age", age, 0, 1, error) || !take_number(settings, "bark_weather", weather, 0, 1, error) || !take_number(settings, "bark_algae", algae, 0, 1, error) || !take_number(settings, "bark_twist", twist, -2, 2, error) || !take_number(settings, "bark_layers", fall, 0, 3, error) || !take_number(settings, "knots", knotCount, 0, 40, error) || !take_number(settings, "thorns", thornCount, 0, 200, error) || !take_number(settings, "thorn_size", thornScale, 0.1F, 5, error) ||
+        !color_setting(settings, "bark_color", outside, error) || !color_setting(settings, "bark_tint", tint, error) || !color_setting(settings, "bark_inner", inside, error) || !color_setting(settings, "bark_crack", deep, error)) return false;
+    // Young bark is thin and hardly split; the scale of a twig is its own
+    const float scale = std::min(1.0F, twig ? 0.16F : std::sqrt(wide / 0.95F)) * spacing; k.spacing *= scale; k.mouth *= scale; k.depth *= scale * depth * (0.15F + 0.85F * age); k.plate *= scale; k.thick *= scale * fall; k.reach *= scale * reach; k.width *= scale; k.shed = std::clamp(k.shed * shed, 0.0F, 0.95F);
+    if (age < 0.35F) k.fine = 0.0F;
+    rough_ = 0.86F; wax_ = k.wax; reach_ = 0.012F;
+
+    // Knots: the grain runs round them as water runs round a post
+    const int many = knotCount >= 0.0F ? static_cast<int>(knotCount) : twig ? 1 : k.knots;
+    for (int i = 0; i < many; ++i) { BarkKnot q; q.x = roll() * wide; q.y = tall * (0.12F + 0.76F * (static_cast<float>(i) + roll()) / static_cast<float>(many)); q.radius = std::min(wide * 0.10F, 0.085F) * roll(0.45F, 1.0F); q.swell = q.radius * roll(0.15F, 0.55F); q.hollow = roll() < 0.6F ? q.radius * roll(0.2F, 0.8F) : 0.0F; knots.push_back(q); }
+    const auto stream = [&](float x, float y) { // across and along the grain
+        float s = x + 0.12F * std::min(wide, 0.6F) * (noise3({std::cos(kTurn * x / wide) * 1.2F, std::sin(kTurn * x / wide) * 1.2F, std::sin(kTurn * y / tall) * tall / wide * 1.2F}, salt + 3U) - 0.5F), t = y; if (twist != 0.0F) s += std::round(twist * tall / wide * 0.6F) * wide * y / tall;
+        for (const BarkKnot& q : knots) { const float dx = around(x - q.x, wide), dy = around(y - q.y, tall), d2 = dx * dx + dy * dy, r2 = q.radius * q.radius, f = r2 / std::max(d2, r2) * soft(0.5F * wide, 0.2F * wide, std::sqrt(d2)); s -= dx * f; t += dy * f * 0.6F; }
+        return std::array<float, 2>{s, t};
+    };
+    const auto grain = [&](float x, float y) { // the way along which `across` does not change
+        const float e = 0.004F * std::max(scale, 0.2F); const float gx = stream(x + e, y)[0] - stream(x - e, y)[0], gy = stream(x, y + e)[0] - stream(x, y - e)[0]; const float a = std::atan2(-gy, gx); return std::clamp(a, -1.5F, 1.5F);
+    };
+
+    // Splits, the old deep ones first
+    std::vector<Split> splits; if (k.spacing > 0.0F && k.pores != 'v' && k.name != std::string_view("dogwood")) {
+        Skin skin(wide, tall, std::max(k.spacing * 0.055F, std::max(wide, tall) / 1400.0F));
+        skin.open(splits, grain, k.spacing, k.along, k.weave * weave, k.mouth, k.depth, false, roll, salt + 11U);
+        if (k.cross * cross > 0.0F) skin.open(splits, grain, k.spacing * 1.05F / std::max(0.3F, k.cross * cross), 2.4F, k.weave, k.mouth * 0.62F, k.depth * 0.72F * std::min(1.0F, 0.45F + 0.6F * k.cross), true, roll, salt + 21U);
+        if (k.fine > 0.0F) skin.open(splits, grain, k.spacing * 0.42F, k.along * 0.8F, k.weave * 0.8F, k.mouth * 0.32F, k.depth * 0.26F * k.fine, false, roll, salt + 31U);
+        if (k.fine * k.cross * cross > 0.0F) skin.open(splits, grain, k.spacing * 0.40F, 1.6F, 0.4F, k.mouth * 0.20F, k.depth * 0.14F * k.fine, true, roll, salt + 41U);
+    }
+
+    // Pieces that hang loose, where the bark is split or thin
+    if (k.peel != 0 && !twig) {
+        const float wanted = k.loose * peel * age * wide * tall / std::max(scale * scale, 0.05F); 
+        for (int tries = 0; tries < 60000 && static_cast<float>(peels.size()) < std::min(wanted, film ? 4000.0F : 700.0F); ++tries) {
+            BarkPeel p; p.x = roll() * wide; p.y = roll() * tall; const float crowd = clouds3({p.x / (k.width * 5.0F), p.y / (k.width * 6.0F), 0.0F}, salt + 51U); if (crowd < roll(0.25F, 0.62F)) continue;
+            const float big = 0.45F + 1.5F * std::pow(roll(), 3.0F); p.length = k.reach * big * roll(0.8F, 1.3F); p.width = k.width * big * roll(0.7F, 1.3F); p.curl = k.curl * curl * roll(0.35F, 1.4F); p.lift = roll(0.05F, 0.35F); p.cone = roll(-0.5F, 0.5F) * (k.peel == 's' ? 0.3F : 1.0F); p.thick = std::max(k.thick, 0.0005F) * (k.peel == 's' ? 1.6F : k.peel == 'h' ? 1.8F : 0.7F); p.code = static_cast<std::uint32_t>(roll() * 4.0e9F); const float along = grain(p.x, p.y);
+            // turn: the way from the edge that holds to the free one, 0 up the trunk
+            if (k.peel == 'r') p.turn = (roll() < 0.5F ? 1.5708F : -1.5708F) + roll(-0.35F, 0.35F); else if (k.peel == 's') p.turn = along + (roll() < 0.68F ? 3.14159F : 0.0F) + roll(-0.10F, 0.10F); else if (k.peel == 'h') p.turn = along + 3.14159F + roll(-0.25F, 0.25F); else p.turn = roll() * kTurn;
+            peels.push_back(p);
+        }
+    }
+    const int spikes = thornCount >= 0.0F ? static_cast<int>(thornCount) : twig ? 0 : static_cast<int>(static_cast<float>(k.thorns) * wide * tall / 0.5F);
+    for (int i = 0; i < spikes; ++i) thorns.push_back({roll() * wide, tall * roll(0.05F, 0.98F), 0.115F * thornScale * roll(0.6F, 1.3F), static_cast<std::uint32_t>(roll() * 4.0e9F)});
+
+    // ---- Onto the map ----
+    const std::size_t n = n_; const float fx = static_cast<float>(n) / wide, fy = static_cast<float>(n) / tall; std::vector<float> cut(n * n, 0.0F), near(n * n, 1.0F), bare(n * n, 0.0F);
+    const auto stampIn = [&](std::size_t from, std::size_t to, float x, float y, float r, const auto& put) { const int x0 = static_cast<int>(std::floor((x - r) * fx)), x1 = static_cast<int>(std::ceil((x + r) * fx)), y0 = static_cast<int>(std::floor((y - r) * fy)), y1 = static_cast<int>(std::ceil((y + r) * fy)); const int m = static_cast<int>(n);
+        for (int j = y0; j <= y1; ++j) { const auto line = static_cast<std::size_t>((j % m + m) % m); if (line >= from && line < to) for (int i = x0; i <= x1; ++i) put(line * n + static_cast<std::size_t>((i % m + m) % m), (static_cast<float>(i) + 0.5F) / fx - x, (static_cast<float>(j) + 0.5F) / fy - y); } };
+    const auto stamp = [&](float x, float y, float r, const auto& put) { stampIn(0U, n, x, y, r, put); };
+    rows(24U, [&](std::size_t band) { const std::size_t from = band * n / 24U, to = (band + 1U) * n / 24U; for (const Split& s : splits) {
+        const float shoulder = std::max(std::min(s.shoulder * 0.50F, s.mouth * 3.2F), s.mouth * 0.7F);
+        for (std::size_t i = 0; i + 1U < s.points.size(); i += 2U) {
+            const Point a = s.points[i], b = s.points[std::min(i + 2U, s.points.size() - 1U)]; const float dx = b.x - a.x, dy = b.y - a.y, l2 = std::max(dx * dx + dy * dy, 1.0e-12F), mx = 0.5F * (a.x + b.x), my = 0.5F * (a.y + b.y);
+            stampIn(from, to, mx, my, shoulder + 0.5F * std::sqrt(l2), [&](std::size_t c, float ox, float oy) {
+                const float px = ox + mx - a.x, py = oy + my - a.y, t = std::clamp((px * dx + py * dy) / l2, 0.0F, 1.0F), d = std::sqrt((px - dx * t) * (px - dx * t) + (py - dy * t) * (py - dy * t)), open = std::lerp(a.w, b.w, t), half = std::max(0.5F * s.mouth * open, 0.35F / fx), depthHere = s.depth * std::min(1.0F, 0.25F + open);
+                // Steep walls and a floor; the ridge between is rounded towards them
+                const float rag = half * (0.70F + 0.75F * noise3({(ox + mx) / (s.mouth * 0.45F), (oy + my) / (s.mouth * 0.9F), 5.0F}, salt + 97U)), wall = soft(rag * 1.30F, rag * 0.15F, d), q = std::clamp(1.0F - d / shoulder, 0.0F, 1.0F), round = 0.42F * q * q; cut[c] = std::max(cut[c], depthHere * std::min(1.0F, wall * 0.62F + round * 1.0F)); near[c] = std::min(near[c], d / shoulder);
+            });
+        }
+    } });
+    for (const BarkPeel& p : peels) { // what the piece covered is fresh
+        const float r = 0.62F * std::max(p.length, p.width), ax = std::sin(p.turn), ay = std::cos(p.turn);
+        stamp(p.x + ax * p.length * 0.5F, p.y + ay * p.length * 0.5F, r, [&](std::size_t c, float ox, float oy) { const float q = (ox * ax + oy * ay) / (0.5F * p.length), z = (ox * ay - oy * ax) / (0.5F * p.width), rag = 0.30F * (noise3({ox / (0.2F * p.width), oy / (0.2F * p.width), 0.0F}, p.code) - 0.5F); bare[c] = std::max(bare[c], soft(1.02F, 0.86F, std::max(std::abs(q), std::abs(z)) + rag)); });
+    }
+
+
+    height_.resize(n * n); color_.resize(n * n);
+    const auto period = [](float length, float each) { return std::max(1, static_cast<int>(std::lround(length / std::max(each, 1.0e-4F)))); };
+    const int px = period(wide, k.plate), py = period(tall, k.plate * k.tall), gx = period(wide, 0.0016F * std::max(scale, 0.35F)), gy = period(tall, 0.0016F * std::max(scale, 0.35F) * std::max(k.fibre, 0.12F)), cx = period(wide, 0.16F * std::max(scale, 0.2F)), cy = period(tall, 0.22F * std::max(scale, 0.2F));
+    const float ridges = ridged(k.name); const int rx = period(wide, k.spacing * 0.95F), ry = period(tall, k.spacing * (k.weave > 0.9F ? 2.6F : 1.2F + 0.32F * k.along));
+    const float mapScale = 0.02F * std::max(scale, 0.25F); const int bx = period(wide, mapScale), by = period(tall, mapScale);
+    rows(n, [&](std::size_t j) {
+        const float y = (static_cast<float>(j) + 0.5F) / fy;
+        for (std::size_t i = 0; i < n; ++i) {
+            const std::size_t c = j * n + i; const float x = (static_cast<float>(i) + 0.5F) / fx; const auto [s, t] = stream(x, y); const float su = s / wide, sv = t / tall, u = x / wide, v = y / tall;
+            const float large = tile_clouds(u, v, cx, cy, salt + 61U), mid = tile_clouds(u, v, bx, by, salt + 63U), fibre = tile_noise(su * static_cast<float>(gx), sv * static_cast<float>(gy), gx, gy, salt + 65U), coarse = tile_noise(su * static_cast<float>(gx / 3 + 1), sv * static_cast<float>(gy / 3 + 1), gx / 3 + 1, gy / 3 + 1, salt + 67U), speck = tile_noise(u * static_cast<float>(gx), v * static_cast<float>(period(tall, 0.0016F)), gx, period(tall, 0.0016F), salt + 69U);
+            float z = 0.0F, fresh = 0.0F, seam = 0.0F, plateTone = 0.5F;
+            // Plates in layers: what has fallen shows the one below
+            if (k.layers > 0) {
+                int left = 0; Cells top; const float bend = 0.55F * (mid - 0.5F) + 0.18F * (fibre - 0.5F);
+                for (int l = 0; l < k.layers; ++l) {
+                    const float ox = tile_hash(l, 1, 99, 9, salt + 71U), oy = tile_hash(l, 2, 99, 9, salt + 72U); const Cells q = tile_cells((su + ox) * static_cast<float>(px) + bend, (sv + oy) * static_cast<float>(py) + bend * 0.8F, px, py, salt + 75U + static_cast<std::uint32_t>(l) * 7U, 0.95F);
+                    if (l > 0 && q.code < k.shed * (0.45F + 1.1F * large) * (0.7F + 0.5F * static_cast<float>(l) / static_cast<float>(k.layers))) break; // gone, and all that lay on it
+                    ++left; top = q;
+                }
+                const float gap = top.second - top.first, gone = 1.0F - static_cast<float>(left) / static_cast<float>(k.layers); const float edge = soft(0.16F, 0.0F, gap);
+                z += k.thick * (static_cast<float>(left) + 0.55F * soft(0.30F, 0.05F, gap) * (0.4F + 1.2F * top.code)) - k.thick * 0.9F * soft(0.05F, 0.0F, gap); // edges lift
+                fresh = gone > 0.0F ? std::pow(gone, 0.7F) * (0.25F + 0.75F * tile_hash(static_cast<int>(top.code * 997.0F), left, 997, 9, salt + 79U)) : 0.0F; seam = edge; plateTone = top.code;
+            }
+            if (bare[c] > 0.0F) { z -= bare[c] * std::max(k.thick * 1.2F, 0.0006F); fresh = std::max(fresh, bare[c] * 0.85F); }
+            if (ridges > 0.0F) {
+                // Distance to the line where a slow noise crosses zero, so that furrows stay narrow where it is flat
+                const auto furrow = [&](int nx, int ny, std::uint32_t q) {
+                    const auto f = [&](float a, float b) { return tile_noise(a, b, nx, ny, q) + 0.35F * tile_noise(a * 2.0F, b * 2.0F, nx * 2, ny * 2, q + 1U) + 0.12F * tile_noise(a * 5.0F, b * 4.0F, nx * 5, ny * 4, q + 2U) - 0.735F; };
+                    const float a = su * static_cast<float>(nx) + 0.22F * (mid - 0.5F), b = sv * static_cast<float>(ny), v0 = f(a, b), ga = (f(a + 0.06F, b) - v0) / 0.06F, gb = (f(a, b + 0.06F) - v0) / 0.06F; return std::abs(v0) / (std::sqrt(ga * ga + gb * gb) + 0.12F);
+                };
+                float main = 0.0F, low = 0.0F, back = 0.0F;
+                if (k.weave > 0.9F) { // ridges that cross like a net and leave lozenges between them
+                    const auto line = [&](float a) { return std::abs(a - std::round(a)); }; const float warp = 1.3F * (large - 0.5F) + 0.75F * (mid - 0.5F) + 0.10F * (fibre - 0.5F), a = su * static_cast<float>(rx) + warp, b = sv * static_cast<float>(ry); main = std::min(line(a + b), line(a - b + 0.6F * (mid - 0.5F))); low = soft(0.13F, 0.26F, main); back = soft(0.0F, 0.24F, main);
+                } else { main = furrow(rx, ry, salt + 101U); low = soft(0.15F, 0.03F, main); back = soft(0.40F, 0.0F, main); }
+                const float small = soft(0.08F, 0.0F, furrow(rx * 2, ry * 2, salt + 105U)); low *= 0.80F + 0.4F * (fibre - 0.5F); // floor, round back, finer ones
+                cut[c] = std::max(cut[c] * (1.0F - 0.35F * ridges), k.depth * ridges * std::min(1.0F, 0.62F * low + 0.34F * back + 0.20F * small * (1.0F - low)));
+            }
+            if (k.name == std::string_view("dogwood")) { // square blocks, rounded, no two alike
+                const int nx = period(wide, k.spacing), ny = period(tall, k.spacing * 1.1F); const Cells q = tile_cells(su * static_cast<float>(nx) + 0.30F * (mid - 0.5F) + 0.10F * (coarse - 0.5F), sv * static_cast<float>(ny) + 0.10F * (fibre - 0.5F), nx, ny, salt + 111U, 0.62F);
+                const float gap = q.second - q.first; cut[c] = k.depth * std::min(1.0F, 0.75F * soft(0.17F, 0.04F, gap) + 0.30F * soft(0.60F, 0.05F, gap) + 0.12F * q.code); plateTone = q.code;
+            }
+            const float down = cut[c] / std::max(k.depth, 1.0e-6F); z -= cut[c]; const float rough = std::min(k.fibre, 6.0F) / 6.0F;
+            z += (0.0011F * rough * (coarse - 0.5F) + 0.0006F * (0.3F + rough) * (fibre - 0.5F) + 0.0035F * (mid - 0.5F) * (0.2F + 0.8F * age) * (k.pores == 0 ? 1.0F : 0.25F) + 0.00025F * (speck - 0.5F)) * std::max(scale, 0.25F);
+            // Colour: grey where it has stood in the weather for long, the inner colour where a piece just fell and on the walls of splits
+            const float grey = weather * (0.45F + 0.8F * large) * (1.0F - fresh); Float3 color = mix(outside, tint, std::clamp(grey + 0.35F * (coarse - 0.5F), 0.0F, 1.0F)) * (0.80F + 0.18F * plateTone + 0.30F * (fibre - 0.5F) * (0.4F + 0.6F * rough) + 0.24F * (mid - 0.5F) + 0.16F * (speck - 0.5F));
+            color = mix(color, inside * (0.72F + 0.5F * fibre + 0.25F * (mid - 0.5F)), std::clamp(0.92F * fresh, 0.0F, 1.0F)); color = mix(color, inside * (0.55F + 0.35F * fibre), 0.65F * soft(0.22F, 0.55F, down)); color = mix(color, deep, soft(0.45F, 0.95F, down)); color = color * (1.0F - 0.45F * seam * (0.3F + 0.7F * k.shed));
+            float worn = 0.0F;
+            if (k.pores == 'l') { // pores in short rows across
+                const int ny = period(tall, 0.011F * std::max(scale, 0.35F)), nx = period(wide, 0.045F * std::max(scale, 0.35F)); const Cells q = tile_cells(u * static_cast<float>(nx) + 0.1F * mid, v * static_cast<float>(ny), nx, ny, salt + 81U, 0.9F); const int col = static_cast<int>(q.code * 9973.0F); const float cyc = v * static_cast<float>(ny); (void)cyc; (void)col;
+                // Distance to a flat lens in the middle of every cell
+                const int ix = static_cast<int>(std::floor(u * static_cast<float>(nx))), iy = static_cast<int>(std::floor(v * static_cast<float>(ny))); float line = 0.0F;
+                for (int b = -1; b <= 1; ++b) for (int a = -1; a <= 1; ++a) { const float hash = tile_hash(ix + a, iy + b, nx, ny, salt + 83U); if (hash > 0.55F) continue; const float half = 0.12F + 0.75F * tile_hash(ix + a, iy + b, nx, ny, salt + 84U) * hash, ex = u * static_cast<float>(nx) - static_cast<float>(ix + a) - 0.5F - 0.7F * (tile_hash(ix + a, iy + b, nx, ny, salt + 85U) - 0.5F), ey = v * static_cast<float>(ny) - static_cast<float>(iy + b) - 0.5F - 0.8F * (tile_hash(ix + a, iy + b, nx, ny, salt + 86U) - 0.5F) + 0.2F * (fibre - 0.5F); const float d = std::sqrt(ex * ex / (half * half) + ey * ey / 0.022F); line = std::max(line, soft(1.0F, 0.55F, d)); }
+                worn = line; color = mix(color, name == "cherry" ? mix(tint, Float3{0.35F, 0.24F, 0.17F}, 0.6F) * 1.15F : deep, 0.80F * line); z += (name == "cherry" ? 0.0011F : 0.0003F) * line * std::max(scale, 0.3F);
+            } else if (k.pores == 'd') { // lozenge-shaped pits in broken rows, lips swollen round them
+                const int nx = period(wide, 0.030F * scale), ny = period(tall, 0.030F * scale); const float wx = u * static_cast<float>(nx) + 0.8F * (large - 0.5F), wy = v * static_cast<float>(ny) + 1.6F * (tile_noise(u * 7.0F, v * 5.0F, 7, 5, salt + 87U) - 0.5F); const int ix = static_cast<int>(std::floor(wx)), iy = static_cast<int>(std::floor(wy)); float pit = 0.0F, lip = 0.0F;
+                for (int b = -1; b <= 1; ++b) for (int a = -1; a <= 1; ++a) {
+                    const float row = tile_hash(0, iy + b, 1, ny, salt + 86U), hash = tile_hash(ix + a, iy + b, nx, ny, salt + 88U); if (hash > 0.10F + 0.62F * row * row) continue;
+                    const float size = tile_hash(ix + a, iy + b, nx, ny, salt + 89U), r = 0.07F + 0.42F * size * size * size + 0.12F * row, ex = std::abs(wx - static_cast<float>(ix + a) - 0.5F - 0.9F * (tile_hash(ix + a, iy + b, nx, ny, salt + 90U) - 0.5F)) * (0.75F + 0.5F * tile_hash(ix + a, iy + b, nx, ny, salt + 92U)), ey = std::abs(wy - static_cast<float>(iy + b) - 0.5F - 0.30F * (tile_hash(ix + a, iy + b, nx, ny, salt + 91U) - 0.5F));
+                    const float d = (std::pow(ex, 0.85F) + ey * 0.95F + 0.16F * (speck + tile_noise(u * static_cast<float>(gx / 3 + 1), v * static_cast<float>(gx / 3 + 1), gx / 3 + 1, gx / 3 + 1, salt + 93U) - 1.0F)) / r; pit = std::max(pit, soft(0.95F, 0.55F, d)); lip = std::max(lip, soft(2.1F, 1.0F, d));
+                }
+                const float lines = tile_noise(u * static_cast<float>(gx), v * static_cast<float>(period(tall, 0.03F)), gx, period(tall, 0.03F), salt + 94U); color = color * (0.86F + 0.28F * lines);
+                z += 0.0036F * scale * lip + 0.0004F * lines - 0.0075F * scale * pit * (0.5F + 0.9F * speck); color = mix(color, mix(tint, inside, 0.45F) * 0.72F, 0.50F * lip); color = mix(color, deep * (0.6F + 1.3F * speck), 0.95F * pit); worn = pit;
+            } else if (k.pores == 's') { // fine wrinkles across, old scars
+                const int ny = period(tall, 0.0045F * scale), nx = period(wide, 0.07F * scale); const float wrinkle = tile_noise(u * static_cast<float>(nx) + mid, v * static_cast<float>(ny) + 1.5F * mid, nx, ny, salt + 92U), scar = soft(0.73F, 0.80F, tile_noise(u * static_cast<float>(bx) + 0.6F * fibre, v * static_cast<float>(by) + 0.6F * speck, bx, by, salt + 93U)) * soft(0.45F, 0.65F, large);
+                z += (0.0007F * wrinkle - 0.0040F * scar) * scale; color = color * (0.88F + 0.22F * wrinkle); color = mix(color, deep, 0.75F * scar); worn = scar;
+            } else if (k.pores == 'v') { // pale stripes where the young skin parted
+                const int nx = period(wide, 0.030F * scale), ny = period(tall, 0.45F * scale); const Cells q = tile_cells(su * static_cast<float>(nx) + 0.5F * (mid - 0.5F) + 0.10F * fibre, sv * static_cast<float>(ny), nx, ny, salt + 94U, 0.9F); const float stripe = soft(0.10F, 0.02F, q.second - q.first) * soft(0.2F, 0.5F, large + 0.2F); const float dark = tile_noise(su * static_cast<float>(nx * 2), sv * static_cast<float>(ny * 2), nx * 2, ny * 2, salt + 95U);
+                color = color * (0.55F + 0.8F * dark); color = mix(color, deep * (0.85F + 0.3F * fibre), stripe); z -= 0.0005F * stripe;
+            }
+            if (k.name == std::string_view("birch")) { // black chevrons where limbs were, and a base that has cracked open
+                const int nx = period(wide, 0.16F * scale), ny = period(tall, 0.17F * scale); const Cells q = tile_cells(u * static_cast<float>(nx), v * static_cast<float>(ny), nx, ny, salt + 121U, 0.7F); (void)q; float scar = 0.0F; const int ix = static_cast<int>(std::floor(u * static_cast<float>(nx))), iy = static_cast<int>(std::floor(v * static_cast<float>(ny)));
+                for (int b = -1; b <= 1; ++b) for (int a = -1; a <= 1; ++a) { const float hash = tile_hash(ix + a, iy + b, nx, ny, salt + 122U); if (hash > 0.42F) continue; const float w = 0.14F + 0.55F * hash, ex = std::abs(u * static_cast<float>(nx) - static_cast<float>(ix + a) - 0.3F - 0.4F * tile_hash(ix + a, iy + b, nx, ny, salt + 123U)) / w, ey = v * static_cast<float>(ny) - static_cast<float>(iy + b) - 0.3F - 0.4F * tile_hash(ix + a, iy + b, nx, ny, salt + 124U) + 0.20F * ex * w / 0.3F; scar = std::max(scar, soft(1.0F, 0.75F, ex + 0.3F * (fibre - 0.5F)) * soft(0.13F * (1.15F - ex), 0.05F * (1.15F - ex), std::abs(ey + 0.05F * (speck + mid - 1.0F)))); }
+                color = mix(color, deep * (0.5F + 0.9F * speck), 0.94F * scar); z += 0.0045F * scale * scar * (0.4F + speck);
+            }
+            // Knots: rings of lips round a hollow that never closed
+            for (const BarkKnot& q : knots) { const float dx = around(x - q.x, wide), dy = around(y - q.y, tall), d = std::sqrt(dx * dx + dy * dy * 0.8F) / q.radius; if (d > 1.7F) continue; const float in = soft(1.15F, 0.75F, d), ring = 0.5F + 0.5F * std::sin(d * 15.0F + 2.0F * mid + 0.8F * fibre); z = std::lerp(z, q.radius * 0.07F * ring + 0.0010F * (fibre - 0.5F) * scale - 0.2F * k.depth, in); color = mix(color, mix(outside * 0.62F, inside, 0.25F) * (0.55F + 0.7F * ring) * (0.8F + 0.4F * fibre), 0.8F * in); if (q.hollow > 0.0F) color = mix(color, deep * 0.35F, soft(0.55F, 0.32F, d + 0.1F * (mid - 0.5F))); }
+            // Green film: in the damp, on what has been there longest, more on one side
+            const float damp = std::clamp(algae * (0.55F + 0.45F * std::sin(kTurn * u + 1.0F)) * 2.0F, 0.0F, 1.6F), film0 = soft(0.62F, 0.85F, large * 0.75F + 0.35F * damp + 0.12F * (speck - 0.5F)) * (1.0F - 0.8F * fresh) * (0.45F + 0.55F * (1.0F - soft(0.5F, 1.0F, down))); color = mix(color, Float3{0.13F, 0.17F, 0.065F} * (0.7F + 0.7F * speck), 0.62F * std::min(1.0F, film0 * std::min(1.0F, damp * 1.4F)));
+            height_[c] = z; color_[c] = {std::max(color.x, 0.0F), std::max(color.y, 0.0F), std::max(color.z, 0.0F)}; (void)worn;
+        }
+    });
+
+    return true;
+}
+
+float Bark::height(float u, float v) const noexcept {
+    const float s = static_cast<float>(n_), x = (u - std::floor(u)) * s - 0.5F, y = (v - std::floor(v)) * s - 0.5F; const int m = static_cast<int>(n_), i = static_cast<int>(std::floor(x)), j = static_cast<int>(std::floor(y)); const float a = x - std::floor(x), b = y - std::floor(y);
+    const auto at = [&](int p, int q) { return height_[static_cast<std::size_t>((q + m) % m) * n_ + static_cast<std::size_t>((p + m) % m)]; };
+    return std::lerp(std::lerp(at(i, j), at(i + 1, j), a), std::lerp(at(i, j + 1), at(i + 1, j + 1), a), b);
+}
+float Bark::swell(float u, float v) const noexcept {
+    float z = 0.0F; for (const BarkKnot& q : knots) { const float dx = around(u * wide - q.x, wide), dy = around(v * tall - q.y, tall), d = std::sqrt(dx * dx + dy * dy) / q.radius; z += q.swell * std::exp(-d * d / 2.2F) - q.hollow * std::exp(-d * d / 0.16F); } return z;
+}
+PlantMaterial Bark::material() const {
+    PlantMaterial m = paint_material(n_, reach_, [&](float u, float v) { const std::size_t i = std::min(static_cast<std::size_t>(u * static_cast<float>(n_)), static_cast<std::size_t>(n_ - 1U)), j = std::min(static_cast<std::size_t>(v * static_cast<float>(n_)), static_cast<std::size_t>(n_ - 1U)); SurfaceTexel t; t.color = color_[j * n_ + i]; t.height = height_[j * n_ + i]; t.roughness = rough_ - 0.35F * wax_; return t; }, wide, tall);
+    m.leaf = false; m.wax = wax_; return m;
+}
+} // namespace dve::vegetation

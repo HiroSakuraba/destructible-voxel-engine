@@ -1,0 +1,21 @@
+DVE_VEGETATION 1
+field size=128 seed=7 quality=game
+wind speed=2.5 gust=0.6 direction=40
+ground soil=loam hills=5 hill_size=70 clearing=14
+
+layer trees density=0.006 spacing=7 footprint=1.2 scale=0.8..1.25 clumps=0.6 clump_radius=14 clump_spacing=40
+plant "European Beech" variants=2
+plant "Silver Birch" variants=2 weight=1.5
+plant "Scots Pine" weight=0.6
+layer shrubs density=0.02 spacing=2 footprint=0.6 avoid=trees:0.5
+plant "Common Hazel"
+plant "Common Hawthorn"
+layer flowers density=0.8 spacing=0.25 footprint=0.08 clumps=0.7 clump_radius=2.5 clump_spacing=9 avoid=trees
+plant weeds:poppy
+plant weeds:cornflower
+plant weeds:oxeyeDaisy
+layer grass density=1.6 spacing=0.55 footprint=0.1 scale=0.8..1.2 avoid=trees
+plant turf:meadow variants=3
+
+view meadow x=0 z=22 eye=1.7 to_x=0 to_z=0 to_eye=2.4 fov=55
+view low x=2 z=12 eye=0.45 to_x=0 to_z=0 to_eye=1.2 fov=45

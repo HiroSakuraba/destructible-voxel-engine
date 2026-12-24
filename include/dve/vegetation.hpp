@@ -1,0 +1,211 @@
+#pragma once
+
+// Trees, shrubs, flowers, grasses, crops and ferns: grown, scattered and handed to a renderer.
+//
+//   PlantSpec  -> grow_plant()       -> PlantAsset (levels of detail, maps, far-away pictures)
+//   PlantAsset -> voxelize_plant()   -> CookedVoxelAsset (.dvox: can be placed and destroyed like any voxel object)
+//              -> plant_to_polygons()-> CookedPolygonAsset (.dmesh)
+//   .veg text  -> load_vegetation()  -> VegetationField (ground, plants, where each one stands)
+//
+// Species come from two generators, by name:
+//   "Silver Birch"   treegen-native (MIT): 1,837 trees, shrubs, flowers, ferns, crops, grasses...
+//   "weeds:poppy"    WeedsJS (MIT), packed by tools/vegetation/bake_weedsjs.mjs: 180 plants
+//   "turf:meadow"    a round piece of treegen turf: meadow, lawn, pasture, tussock, prairie, sedge, woodland, alpine
+// Placement uses the core of terrain3d_scatter (MIT). See docs/VEGETATION.md for the .veg format and all dials.
+
+#include <array>
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "dve/asset_cooker.hpp"
+#include "dve/polygon_asset.hpp"
+#include "dve/types.hpp"
+
+namespace dve::vegetation {
+
+// Game: cards for leaves, 512-texel maps, four levels of detail. Film: leaf models near the eye, 2048-texel maps, and
+// full detail much farther away; for stills, not for playing.
+enum class PlantQuality : std::uint8_t { Game, Film };
+
+struct PlantSpec {
+    std::string species{"Silver Birch"};
+    std::uint32_t seed{1};
+    float heightMeters{};  // 0: what is natural for the species
+    PlantQuality quality{PlantQuality::Game};
+    // Leaf dials for every generator: wax=0..1, translucence=0..2, roughness=0..1 (not set: natural for the kind).
+    // Autumn: autumn=0..1 (its own season), autumn_spread, yellow, orange, red, purple, brown, wear, curl, shed.
+    // Any further treegen setting by its own name: habit=old, spread=1.2, leaf=#4e752d, density=0.8 ...
+    // leaf:, sprig:, litter: and aroid: plants (leaf_plant.cpp) also take veins, vein_net, relief, mottle, hairs,
+    // hair_length, leaf_size, leaves, and gall=finger|bead|cup|moss|horned|spiny|pouch|cone with gall_density,
+    // gall_spacing, gall_clusters, gall_share, gall_size, gall_spikes, gall_hairs, gall_bend, gall_both.
+    std::map<std::string, std::string> settings;
+};
+
+// 32 bytes, read by the vertex shader from a storage buffer.
+struct PlantVertex {
+    float x{}, y{}, z{};
+    std::uint32_t normal{};    // octahedral, two signed 16-bit numbers
+    float u{}, v{};            // v grows downwards, as in the maps
+    std::uint32_t color{};     // sqrt(linear / 2) red, green, blue; share of light let through
+    std::uint32_t shade{};     // sky seen through the crown; flutter; sway; phase
+};
+static_assert(sizeof(PlantVertex) == 32U);
+
+enum class PlantMapFormat : std::uint8_t { Rgba8Srgb, Rgba8, Bc3Srgb, Bc3, Bc5 };
+struct PlantMap {
+    PlantMapFormat format{PlantMapFormat::Rgba8};
+    std::uint32_t width{}, height{}, levels{};
+    std::vector<std::uint8_t> texels;  // all levels, widest first
+    [[nodiscard]] bool empty() const noexcept { return texels.empty(); }
+};
+// Plain texels of a material, for what is made on the processor: voxels and far pictures.
+struct PlantTexel { Float3 color{1.0F, 1.0F, 1.0F}; float alpha{1.0F}; Float3 scatter{}; float light{}; };
+struct PlantTexels {
+    std::uint32_t width{}, height{};
+    std::vector<std::uint8_t> color, scatter;  // rgba8, sRGB; empty: none
+    [[nodiscard]] PlantTexel at(float u, float v) const noexcept;
+};
+struct PlantMaterial {
+    bool leaf{};              // cut out by alpha, lit from both sides
+    float roughness{0.8F};    // used without a mask
+    // Leaves: the waxy skin. 0 is dull and wets like cloth; 1 shines, and water stands on it in beads and rolls off.
+    float wax{0.35F};
+    float translucence{1.0F}; // of the light that shines through, how much is kept
+    float fuzz{};             // tiny hairs that catch the light at the rim
+    bool ages{true};          // leaves turn and dry with the season; stalks and galls do not
+    // Bark, stone and other solids
+    float relief{};           // metres between the lowest and the highest point of the map; the mask's fourth channel is the height. 0: no shadows from the map
+    float soak{};             // light that enters and comes out beside: marble, jade, wax
+    PlantMap baseColor;       // alpha: coverage
+    PlantMap normal;
+    PlantMap mask;            // roughness, occlusion, distance from the outline (1: a quarter of the leaf), height
+    PlantTexels plain;
+    PlantMap scatter;         // colour of the light that shines through, and how much
+};
+struct PlantDraw { std::uint32_t firstIndex{}, indexCount{}, material{}; };
+struct PlantLevel {
+    std::vector<PlantVertex> vertices;
+    std::vector<std::uint32_t> indices;
+    std::vector<PlantDraw> draws;
+    float minimumPixels{};    // used while the plant is at least this tall on screen
+};
+// Pictures of the whole plant from around it, for far away.
+struct PlantPicture {
+    std::uint32_t views{};
+    float halfWidth{}, bottom{}, top{};  // metres that one picture covers
+    PlantMap color;    // alpha: coverage
+    PlantMap normal;   // of the plant, not of the picture; alpha: sky seen
+    PlantMap scatter;
+};
+// Autumn. The season runs from 0 (all green) over about 0.45 (full colour) to 1 (dry and brown).
+struct PlantAutumn {
+    float season{-1.0F};      // its own; -1: the field's. 0 for evergreens
+    float spread{0.6F};       // how far leaves differ in age
+    float yellow{1.0F}, orange{0.5F}, red{}, purple{}, brown{1.0F};   // the mixer: shares of the colours
+    float wear{0.7F}, curl{0.6F}, shed{};
+    float tiles{1.0F};        // leaves along a side of the map
+    bool sized{};             // vertices carry the size of their leaf (shade, second byte)
+    bool still{};             // lies on the ground: no wind
+};
+// What a solid is made of below its surface, for voxels: minerals of a rock, inner bark and wood of a trunk.
+struct PlantInside { Float3 color{0.35F, 0.22F, 0.12F}; bool stone{}; };
+struct PlantAsset {
+    std::string species;
+    std::vector<PlantMaterial> materials;
+    std::vector<PlantLevel> levels;      // finest first
+    PlantPicture picture;
+    PlantAutumn autumn;
+    std::vector<Float3> tips;            // lowest points of leaves, where drops fall from
+    std::function<PlantInside(Float3)> inside;  // empty: plain wood
+    bool stone{};                        // its surface is stone, not wood
+    Float3 minimum{}, maximum{};
+    float heightMeters{};
+    [[nodiscard]] std::size_t triangles(std::size_t level) const noexcept {
+        return level < levels.size() ? levels[level].indices.size() / 3U : 0U;
+    }
+};
+
+struct SpeciesInfo { std::string name, kind; };
+[[nodiscard]] std::vector<SpeciesInfo> plant_species();
+
+// Where weedsjs.dveplants lies; empty: next to the program or in assets/vegetation.
+void set_plant_pack(const std::filesystem::path& path);
+
+[[nodiscard]] bool grow_plant(const PlantSpec& spec, PlantAsset& out, std::string* error = nullptr);
+
+[[nodiscard]] std::optional<CookedVoxelAsset> voxelize_plant(const PlantAsset& plant, float voxelSizeMeters,
+                                                             std::uint64_t objectId, std::string* error = nullptr);
+// The same plant built of cubes: levels of detail, crown shade, far pictures and leaf dials as before.
+[[nodiscard]] bool plant_of_voxels(const PlantAsset& plant, const CookedVoxelAsset& voxels, PlantAsset& out, std::string* error = nullptr);
+[[nodiscard]] CookedPolygonAsset plant_to_polygons(const PlantAsset& plant, std::size_t level, std::uint64_t objectId);
+
+// ---- Fields ----------------------------------------------------------------------------------------------------
+
+struct PlantInstance {      // 48 bytes, read by the vertex shader
+    float x{}, y{}, z{}, scale{1.0F};
+    float qx{}, qy{}, qz{}, qw{1.0F};
+    float red{1.0F}, green{1.0F}, blue{1.0F}, phase{};
+};
+static_assert(sizeof(PlantInstance) == 48U);
+
+struct PlantGroup {         // every copy of one plant, sorted into square cells
+    std::shared_ptr<const PlantAsset> plant;
+    std::shared_ptr<const CookedVoxelAsset> voxels;  // when the field asks for voxels
+    std::vector<PlantInstance> instances;
+    struct Cell { std::uint32_t first{}, count{}; Float3 minimum{}, maximum{}; };
+    std::vector<Cell> cells;
+    float drawDistance{1.0e9F};
+    bool castsShadow{true};
+    std::string layer;
+};
+
+struct VegetationWind { float speed{2.0F}, gust{0.5F}, directionRadians{0.6F}; };
+
+// The light that a field is meant to be seen in; players may use the scene's own instead.
+struct VegetationLight {
+    std::optional<float> azimuthDegrees; // of the sun, clockwise from north (-z); none: the scene's sun
+    float heightDegrees{45.0F};
+    float sun{1.0F};                     // times the scene's sun
+    float exposure{1.0F};                // times the scene's exposure
+    bool physicalSky{};
+};
+// A place to look from, for stills that can be repeated.
+struct VegetationViewpoint { std::string name; Float3 position{}, target{}; float verticalFieldOfViewRadians{0.7F}; VegetationLight light; };
+
+struct VegetationField {
+    std::vector<VegetationViewpoint> viewpoints;
+    std::vector<PlantGroup> groups;
+    std::shared_ptr<const CookedPolygonAsset> ground;  // null: the scene has its own
+    VegetationWind wind;
+    VegetationLight light;
+    PlantQuality quality{PlantQuality::Game};
+    float detail{1.0F};      // above 1: finer levels are kept farther away
+    float leafLight{1.0F};   // strength of light through leaves
+    float wetness{};         // 0 dry .. 1 soaked: beads on waxy leaves, a dark film on dull ones
+    float rain{};            // 0 none .. 1 heavy: water runs down the leaves and drips from their tips
+    float season{};           // 0 summer .. 0.45 full colour .. 1 bare and brown; may change while running
+    std::uint64_t revision{1};
+    [[nodiscard]] std::size_t instance_count() const noexcept {
+        std::size_t n = 0; for (const auto& g : groups) n += g.instances.size(); return n;
+    }
+    // Height of the generated ground.
+    std::uint32_t gridSize{};
+    float gridSpacing{1.0F};
+    Float3 origin{};
+    std::vector<float> heights;
+    [[nodiscard]] float height_at(float worldX, float worldZ) const noexcept;
+};
+
+// `quality` overrides what the file asks for.
+[[nodiscard]] std::unique_ptr<VegetationField> load_vegetation(std::string_view text,
+                                                               std::optional<PlantQuality> quality = std::nullopt,
+                                                               std::string* error = nullptr);
+
+} // namespace dve::vegetation

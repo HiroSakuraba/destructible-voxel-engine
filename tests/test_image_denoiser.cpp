@@ -2,6 +2,7 @@
 // or "oidn" beside the test) a grainy picture and a short sequence are cleaned and compared with the true picture.
 #include "dve/render/image_denoiser.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <limits>

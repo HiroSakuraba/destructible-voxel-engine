@@ -300,6 +300,7 @@ bool grow_growth(const PlantSpec& spec, std::map<std::string, std::string>& sett
     if (form == "cave") {
         auto made = std::make_shared<Cave>(); if (!made->grow(name, settings, film, spec.seed, error)) return false;
         for (auto& m : made->materials(film || ownMap ? size : std::max(size, 1024U))) out.materials.push_back(std::move(m));
+        out.crystals = Cave::water(made);
         hostParts = 1U; out.stone = true; out.inside = [made](Float3 p) { return made->inside(p); }; build = [made](Builder& b, int level) { made->build(b, level); };
     }
 

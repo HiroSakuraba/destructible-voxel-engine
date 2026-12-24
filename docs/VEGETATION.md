@@ -112,6 +112,9 @@ are voxels too, finer than those of the rock.
 - Amounts: `straws`, `icicles`, `stalactites`, `draperies`, `stalagmites`, `columns`, `flowstone`, `popcorn`, `shelves`, `blades`. Any kind takes all of them.
 - Place: `width`, `tall`, `deep`, `hill` (rise of the floor), `rough`, `size`; `wall=1` puts a piece in a room that is open towards +z.
 - Shape: `stretch` (how long things hang and stand), `thick`, `tiers`, `flutes`, `knobs`.
+- Water: `pools` (how many; the chamber has 2, others none), `pool_size`, `pool_depth`, `water_color` (what a metre of water leaves of white light), `murk`,
+  `ripples`. The Vulkan player shows the ground bent through the water and mirrors what is in the picture. Pools need a floor: straws and other
+  hanging kinds take them with `wall=1`. The ocean and other water of the engine are not involved.
 - Look: `wet`, `stain`, `white`, `glow` (light that enters and comes out beside), `calcite_color`, `calcite_color2`, `rust_color`, `rock_color`, `rock_color2`.
 
 `light sky=cave` is one warm lamp in the dark; `azimuth` and `height` say where it stands. Without `wall=1` the pieces come with a

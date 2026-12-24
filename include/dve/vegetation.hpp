@@ -120,7 +120,10 @@ struct PlantAutumn {
 struct PlantInside { Float3 color{0.35F, 0.22F, 0.12F}; bool stone{}, metal{}; bool air{}; };
 // Clear crystals that grow on a rock face, in its own metres: point p of the scene lies at p * unit. The player draws
 // them with its crystal pass, beside the plant that carries them.
-struct PlantCrystals { std::shared_ptr<const geo::SpecimenScene> scene; float unit{0.1F}; };
+struct PlantCrystals {
+    std::shared_ptr<const geo::SpecimenScene> scene; float unit{0.1F};
+    std::function<bool(Float3)> keep; // for water: where in its body a voxel of it belongs, in the metres of the plant
+};
 struct PlantAsset {
     std::string species;
     std::vector<PlantMaterial> materials;

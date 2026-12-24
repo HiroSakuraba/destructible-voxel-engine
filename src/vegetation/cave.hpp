@@ -13,11 +13,13 @@ class Cave {
 public:
     [[nodiscard]] bool grow(const std::string& name, std::map<std::string, std::string>& settings, bool film, std::uint32_t seed, std::string* error);
     [[nodiscard]] std::vector<PlantMaterial> materials(std::uint32_t size) const; // rock, flowstone, thin sheets, knobs, crystals
+    [[nodiscard]] static std::shared_ptr<const PlantCrystals> water(const std::shared_ptr<const Cave>& cave); // null without pools
     void build(Builder& b, int level) const;
     [[nodiscard]] PlantInside inside(Float3 p) const;
     struct Dials {
         float size{1}, width{3}, tall{2}, deep{2}, hill{0};
         float straws{}, icicles{}, stalactites{}, draperies{}, stalagmites{}, columns{}, flowstone{}, popcorn{}, shelves{}, blades{};
+        float pools{}, poolSize{1}, poolDepth{0.35F}, murk{0.1F}, ripples{0.2F}; Float3 water{};
         float wall{0}, length{1}, thick{1}, tiers{1}, flutes{1}, knobs{0.3F}, rough{1}, wet{0.6F}, stain{0.4F}, white{0.3F}, glow{0.6F};
         Float3 calcite{}, calcite2{}, rust{}, rock{}, rock2{};
     };
@@ -28,9 +30,14 @@ private:
     struct Blade { Float3 at, way, side; float l{}, w{}; std::uint32_t code{}; };
     struct Mound { float x{}, z{}, r{}, h{}; }; // where the roof swells towards what hangs from it
     struct Knob { Float3 at; float r{}; std::uint32_t code{}; };
+    struct Pool { float x{}, z{}, rx{}, rz{}; std::uint32_t code{}; };
+    std::vector<Pool> pools_;
     Dials d_; char room_{}; bool film_{}; std::uint32_t salt_{}; std::vector<Piece> pieces_; std::vector<Sheet> sheets_; std::vector<Blade> blades_; std::vector<Knob> knobs_; std::vector<Mound> mounds_; std::shared_ptr<const OpenLight> light_;
     [[nodiscard]] float round(float x, float z) const noexcept;                // 0 in the middle, 1 where floor and ceiling meet
     [[nodiscard]] float ceiling(float x, float z) const noexcept;
+    [[nodiscard]] float shore(const Pool& p, float x, float z) const noexcept; // below 1 in the water
+    [[nodiscard]] float level() const noexcept { return d_.poolDepth + 0.10F; } // of the water
+    [[nodiscard]] bool wet(float x, float z, float far) const noexcept;
     [[nodiscard]] float ground(float x, float z) const noexcept;
     [[nodiscard]] bool rock(Float3 p) const noexcept;
     [[nodiscard]] bool grown(Float3 p) const noexcept;                         // in one of the pieces

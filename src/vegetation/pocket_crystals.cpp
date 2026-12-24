@@ -70,7 +70,7 @@ std::shared_ptr<const CookedVoxelAsset> crystals_to_voxels(const PlantCrystals& 
     auto out = std::make_shared<CookedVoxelAsset>(id); out->voxelSizeMeters = voxel; VoxelMaterialDefinition air; air.name = "Air"; out->materials.push_back(air); for (const auto& m : c.scene->materials) out->materials.push_back(material_of(m));
     const float k = voxel / c.unit; const auto cell = [&](float x) { return static_cast<std::int32_t>(std::floor(x / k)); };
     for (const geo::SpecimenCrystal& q : c.scene->crystals) for (std::int32_t z = cell(q.lo.z); z <= cell(q.hi.z); ++z) for (std::int32_t y = cell(q.lo.y); y <= cell(q.hi.y); ++y) for (std::int32_t x = cell(q.lo.x); x <= cell(q.hi.x); ++x) {
-        const geo::Vec3 p{(static_cast<float>(x) + 0.5F) * k, (static_cast<float>(y) + 0.5F) * k, (static_cast<float>(z) + 0.5F) * k}; if (geo::crystal_distance(q, p) <= 0.0F) (void)out->object.set_voxel({x, y, z}, static_cast<MaterialId>(q.material + 1U));
+        const geo::Vec3 p{(static_cast<float>(x) + 0.5F) * k, (static_cast<float>(y) + 0.5F) * k, (static_cast<float>(z) + 0.5F) * k}; if (geo::crystal_distance(q, p) <= 0.0F && (!c.keep || c.keep({p.x * c.unit, p.y * c.unit, p.z * c.unit}))) (void)out->object.set_voxel({x, y, z}, static_cast<MaterialId>(q.material + 1U));
     }
     std::vector<std::uint8_t> clear(out->materials.size(), 1U); clear[0] = 0U; out->crystals = optics(c, std::move(clear), {}); return out;
 }

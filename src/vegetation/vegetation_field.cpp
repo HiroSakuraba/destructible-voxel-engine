@@ -296,7 +296,7 @@ std::unique_ptr<VegetationField> load_vegetation(std::string_view text, std::opt
             const float cube = choices[i]->voxel >= 0.0F ? choices[i]->voxel : voxel;
             std::shared_ptr<const CookedPolygonAsset> crystalPolygons; std::shared_ptr<const CookedVoxelAsset> crystalVoxels;
             if (ok && plant->crystals) { // finer voxels than the rock, or crystals would be single cubes
-                if (cube > 0.0F) crystalVoxels = crystals_to_voxels(*plant->crystals, std::clamp(0.2F * cube, 0.001F, 0.012F), 0x56480000ULL + i);
+                if (cube > 0.0F) crystalVoxels = crystals_to_voxels(*plant->crystals, plant->crystals->keep ? cube : std::clamp(0.2F * cube, 0.001F, 0.012F), 0x56480000ULL + i);
                 else crystalPolygons = crystals_to_polygons(*plant->crystals, 0x56480000ULL + i);
             }
             if (ok && cube > 0.0F) {

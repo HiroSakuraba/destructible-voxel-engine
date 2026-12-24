@@ -7,9 +7,11 @@
 #include "cutting.hpp"
 #include "pocket.hpp"
 
+#include "dve/geology/mineral_specimens.hpp"
+
 namespace dve::vegetation {
 namespace {
-struct Style {
+struct Style { // pools: only the chamber has them by itself
     const char* name; char room; float width, tall, deep, hill; // r closed room, s roof only, f floor only, b both
     float straws, icicles, stalactites, draperies, stalagmites, columns, flowstone, popcorn, shelves, blades;
     float tiers, flutes, knobs, wet, stain, white, glow; std::uint32_t calcite, calcite2, rust, rock, rock2; const char* posts; // which posts stand there
@@ -43,12 +45,22 @@ bool Cave::grow(const std::string& name, std::map<std::string, std::string>& set
         !take_number(settings, "wall", d.wall, 0, 1, error) || !take_number(settings, "stretch", d.length, 0.1F, 4, error) || !take_number(settings, "thick", d.thick, 0.2F, 4, error) || !take_number(settings, "tiers", d.tiers, 0, 2, error) || !take_number(settings, "flutes", d.flutes, 0, 2, error) || !take_number(settings, "knobs", d.knobs, 0, 2, error) || !take_number(settings, "rough", d.rough, 0, 2, error) || !take_number(settings, "wet", d.wet, 0, 1, error) || !take_number(settings, "stain", d.stain, 0, 1, error) || !take_number(settings, "white", d.white, 0, 1, error) || !take_number(settings, "glow", d.glow, 0, 1, error) ||
         !take_color(settings, "calcite_color", d.calcite, error) || !take_color(settings, "calcite_color2", d.calcite2, error) || !take_color(settings, "rust_color", d.rust, error) || !take_color(settings, "rock_color", d.rock, error) || !take_color(settings, "rock_color2", d.rock2, error)) return false;
 
+    d.pools = room_ == 'r' ? 2.0F : 0.0F; d.water = hex(0xA6E6D2);
+    if (!take_number(settings, "pools", d.pools, 0, 12, error) || !take_number(settings, "pool_size", d.poolSize, 0.2F, 2, error) || !take_number(settings, "pool_depth", d.poolDepth, 0.05F, 3, error) || !take_number(settings, "murk", d.murk, 0, 1, error) || !take_number(settings, "ripples", d.ripples, 0, 1, error) || !take_color(settings, "water_color", d.water, error)) return false;
+    if (d.pools >= 1.0F && room_ == 's' && d.wall < 0.5F) { set_error(error, "pools need a floor: add wall=1"); return false; }
     if (d.wall >= 0.5F) { room_ = 'r'; if (s.room != 'r') { d.width *= 1.35F; d.deep *= 1.6F; } }
 
     // ---- What grows where ----
     Rolls r{salt_ + 5U}; const float a = 0.5F * d.width, b = 0.5F * d.deep; const bool roof = room_ != 'f', floor = room_ != 's'; Crowd up, down;
     const auto spot = [&](float inner, bool lines) { Float3 p; for (int i = 0; i < 40; ++i) { const float t = r() * kTurn, k = inner * std::sqrt(r()); p = {a * k * std::cos(t), 0, b * k * std::sin(t)}; if (room_ == 'r' && p.z > 0.45F * b) continue; if (!lines) break; // water comes along cracks in the roof
             const float c = std::abs(clouds3(p * 1.3F, salt_ + 11U) - 0.5F); if (r() < 0.10F + soft(0.09F, 0.01F, c)) break; } return p; };
+    Rolls wr{salt_ + 91U}; // of their own, so that the rest stays where it was
+    for (int i = 0, tries = 0; i < static_cast<int>(d.pools) && tries < 200; ++tries) {
+        Pool p; const float t = wr() * kTurn, k = 0.70F * std::sqrt(wr()), s2 = d.poolSize * (i == 0 ? 1.0F : wr(0.25F, 0.50F)); p.x = i == 0 ? 0.08F * a : a * k * std::cos(t); p.z = i == 0 ? (room_ == 'r' ? 0.42F * b : 0.05F * b) : b * k * std::sin(t); p.rx = std::min(0.46F * s2, 0.60F) * a; p.rz = std::min((room_ == 'r' ? 0.27F : 0.46F) * s2, 0.55F) * b; p.code = salt_ + 93U + static_cast<std::uint32_t>(i);
+        const auto held = [&] { for (int j = 0; j < 16; ++j) { const float u = kTurn * static_cast<float>(j) / 16.0F, x = (p.x + 1.3F * p.rx * std::cos(u)) / a, z = (p.z + 1.3F * p.rz * std::sin(u)) / b; if (x * x + z * z > 0.58F) return false; } return true; };
+        for (int j = 0; j < 40 && !held(); ++j) { p.rx *= 0.95F; p.rz *= 0.95F; p.x *= 0.98F; p.z *= 0.98F; } // the ground holds it on all sides
+        bool apart = true; for (const Pool& q : pools_) { const float dx = (p.x - q.x) / (p.rx + q.rx), dz = (p.z - q.z) / (p.rz + q.rz); apart = apart && dx * dx + dz * dz > 1.9F; } if (!apart) continue; pools_.push_back(p); ++i;
+    }
     const auto code = [&] { return static_cast<std::uint32_t>(r() * 4.0e9F); };
     const auto room = [&](Float3 p) { return floor && roof ? ceiling(p.x, p.z) - ground(p.x, p.z) : d.tall; };
     const auto post = [&](Float3 p, char form, float h, float w) { Piece q; q.form = form; q.at = {p.x, ground(p.x, p.z) - 0.06F - 0.3F * w, p.z}; q.l = h + 0.06F + 0.3F * w; q.r = w; q.code = code(); q.turn = r() * kTurn; q.flutes = std::max(5, static_cast<int>(kTurn * w / (form == 'b' ? 0.085F + 0.04F * w : 0.030F + 0.07F * w) * r(0.8F, 1.2F))); // heights where the tiers begin, from the top
@@ -56,9 +68,9 @@ bool Cave::grow(const std::string& name, std::map<std::string, std::string>& set
     const auto hang = [&](Float3 p, char form, float l, float w) { Piece q; q.form = form; q.at = {p.x, ceiling(p.x, p.z) + 0.05F + (form == 's' ? 0.3F : 1.3F) * w, p.z}; q.l = l + q.at.y - ceiling(p.x, p.z); q.r = w; q.code = code(); q.turn = r() * kTurn; q.flutes = std::max(4, static_cast<int>(kTurn * w / (0.030F + 0.12F * w) * r(0.8F, 1.2F))); pieces_.push_back(std::move(q)); };
     const float grand = std::clamp(d.tall / 2.4F, 0.3F, 2.2F);
     if (roof && floor) for (int i = 0, tries = 0; i < static_cast<int>(d.columns) && tries < 400; ++tries) {
-        Float3 p = spot(0.72F, false); if (i == 0 && room_ == 'b') p = {-0.10F * a, 0, -0.05F * b}; const float h = room(p), w = d.thick * grand * (i == 0 ? 0.24F : r(0.09F, 0.20F)); if (h < 0.5F || !down.room(p, w, 1.1F)) continue; down.add(p, w); up.add(p, w); post(p, 'C', h + 0.12F + 1.1F * w, w); ++i;
+        Float3 p = spot(0.72F, false); if (wet(p.x, p.z, 1.3F)) continue; if (i == 0 && room_ == 'b') p = {-0.10F * a, 0, -0.05F * b}; const float h = room(p), w = d.thick * grand * (i == 0 ? 0.24F : r(0.09F, 0.20F)); if (h < 0.5F || !down.room(p, w, 1.1F)) continue; down.add(p, w); up.add(p, w); post(p, 'C', h + 0.12F + 1.1F * w, w); ++i;
     }
-    if (floor) for (int i = 0, tries = 0; i < static_cast<int>(d.shelves) && tries < 400; ++tries) { const Float3 p = i == 0 ? Float3{0, 0, 0.1F * b} : spot(0.72F, false); const float w = d.thick * r(0.16F, 0.34F) * (i == 0 ? 1.3F : 1.0F); if (!down.room(p, w, 0.72F)) continue; down.add(p, w); post(p, 'p', 0.34F, w); pieces_.back().l = 0.40F - pieces_.back().at.y + 0.02F * r(-0.3F, 0.3F); pieces_.back().steps.clear(); ++i; } // all of them end at the old water line
+    if (floor) for (int i = 0, tries = 0; i < static_cast<int>(d.shelves) && tries < 400; ++tries) { const Float3 p = i == 0 ? Float3{0, 0, 0.1F * b} : spot(0.72F, false); const float w = d.thick * r(0.16F, 0.34F) * (i == 0 ? 1.3F : 1.0F); if (!down.room(p, w, 0.72F)) continue; down.add(p, w); post(p, 'p', 0.34F, w); pieces_.back().l = (pools_.empty() ? 0.40F : level() + 0.022F) - pieces_.back().at.y + 0.02F * r(-0.3F, 0.3F); pieces_.back().steps.clear(); ++i; } // all of them end at the old water line
     std::vector<Float3> drips;
     if (roof) {
         for (int i = 0, tries = 0; i < static_cast<int>(d.stalactites) && tries < 8000; ++tries) { const Float3 p = spot(0.86F, true); const float k = std::pow(r(), 1.8F), w = d.thick * grand * std::lerp(0.026F, 0.115F, k), l = std::min(d.length * grand * std::lerp(0.30F, 1.30F, std::sqrt(k)) * r(0.6F, 1.15F), 0.78F * room(p)); if (!up.room(p, w, 0.75F)) continue; up.add(p, 0.7F * w); mounds_.push_back({p.x, p.z, 2.4F * w, 0.8F * w}); hang(p, 'h', l, w); if (k > 0.25F) drips.push_back(p); ++i;
@@ -76,11 +88,11 @@ bool Cave::grow(const std::string& name, std::map<std::string, std::string>& set
         }
     }
     if (floor) {
-        const std::string_view posts = s.posts; const auto stand = [&](Float3 p, float k) { const char form = posts[static_cast<std::size_t>(r() * static_cast<float>(posts.size())) % posts.size()]; const float w = d.thick * grand * std::lerp(0.045F, 0.17F, k) * (form == 'k' ? 0.42F : form == 'd' ? 0.85F : 1.0F), h = std::min(d.length * w * (form == 'k' ? r(6.0F, 13.0F) : form == 'd' ? r(2.0F, 4.2F) : r(3.2F, 6.8F)), 0.72F * room(p)); if (!down.room(p, w, 0.74F)) return false; down.add(p, w); post(p, form, h, w); return true; };
+        const std::string_view posts = s.posts; const auto stand = [&](Float3 p, float k) { if (wet(p.x, p.z, 1.12F) && chance(static_cast<std::uint32_t>(p.x * 9000.0F) ^ 77U) < 0.85F) return false; const char form = posts[static_cast<std::size_t>(r() * static_cast<float>(posts.size())) % posts.size()]; const float w = d.thick * grand * std::lerp(0.045F, 0.17F, k) * (form == 'k' ? 0.42F : form == 'd' ? 0.85F : 1.0F), h = std::min(d.length * w * (form == 'k' ? r(6.0F, 13.0F) : form == 'd' ? r(2.0F, 4.2F) : r(3.2F, 6.8F)), 0.72F * room(p)); if (!down.room(p, w, 0.74F)) return false; down.add(p, w); post(p, form, h, w); return true; };
         int made = 0; for (const Float3& p : drips) if (made < static_cast<int>(d.stalagmites) && stand(p, r(0.5F, 1.0F))) ++made; // under what drips
         for (int tries = 0; made < static_cast<int>(d.stalagmites) && tries < 6000; ++tries) if (stand(spot(room_ == 'r' ? 0.84F : 0.80F, false), std::pow(r(), 1.5F))) ++made;
         Crowd bells; for (int i = 0, tries = 0; i < static_cast<int>(d.flowstone) && tries < 4000; ++tries) { // broad bodies that run into each other, along the wall in a room
-            Float3 p = spot(0.97F, false); if (room_ == 'r') { const float t = kTurn * (0.5F + 0.5F * r()), k = r(0.80F, 0.97F); p = {a * k * std::cos(t), 0, b * k * std::sin(t)}; } const bool main = i == 0 && name == "flowstone"; if (main) p = {-0.05F * a, 0, -0.25F * b}; const float w = d.thick * grand * (main ? 0.85F : room_ == 'r' ? r(0.28F, 0.60F) : name == "flowstone" ? r(0.36F, 0.62F) : r(0.16F, 0.30F)); if (!bells.room(p, w, name == "flowstone" ? 0.27F : 0.45F)) continue; bells.add(p, w); post(p, 'b', std::min(main ? 0.92F * d.tall : w * r(1.0F, 2.6F), 0.9F * room(p)), w); ++i;
+            Float3 p = spot(0.97F, false); if (room_ == 'r') { const float t = kTurn * (0.5F + 0.5F * r()), k = r(0.80F, 0.97F); p = {a * k * std::cos(t), 0, b * k * std::sin(t)}; } if (wet(p.x, p.z, 1.4F)) continue; const bool main = i == 0 && name == "flowstone"; if (main) p = {-0.05F * a, 0, -0.25F * b}; const float w = d.thick * grand * (main ? 0.85F : room_ == 'r' ? r(0.28F, 0.60F) : name == "flowstone" ? r(0.36F, 0.62F) : r(0.16F, 0.30F)); if (!bells.room(p, w, name == "flowstone" ? 0.27F : 0.45F)) continue; bells.add(p, w); post(p, 'b', std::min(main ? 0.92F * d.tall : w * r(1.0F, 2.6F), 0.9F * room(p)), w); ++i;
         }
     }
     // Light, then popcorn on whatever faces the open
@@ -90,7 +102,7 @@ bool Cave::grow(const std::string& name, std::map<std::string, std::string>& set
     light_ = std::move(made);
     const float every = std::max(static_cast<float>(pieces_.size()), 1.0F); for (int i = 0, tries = 0; i < static_cast<int>(d.popcorn) && tries < static_cast<int>(d.popcorn) * 14; ++tries) {
         Float3 p; const bool body = name == "salt" || name == "gypsum" ? r() < 0.62F : r() < 0.22F; if (body && !pieces_.empty()) { const Piece& q = pieces_[static_cast<std::size_t>(r() * every) % pieces_.size()]; if (q.form == 's') continue; p = on(q, r(), r(0.05F, 0.97F)); } else { p = spot(room_ == 'r' ? 0.99F : 0.96F, false); p.y = floor && (!roof || r() < 0.6F) ? ground(p.x, p.z) : ceiling(p.x, p.z); }
-        if (clouds3(p * 2.4F, salt_ + 15U) < 0.58F - 0.16F * std::min(d.knobs, 1.2F)) continue; Knob k; k.at = p; k.r = 0.007F + 0.021F * std::pow(r(), 1.8F); k.code = code(); knobs_.push_back(k); ++i; if (r() < 0.75F) { const int more = static_cast<int>(r(1, 5)); for (int m = 0; m < more && i < static_cast<int>(d.popcorn); ++m, ++i) { Knob c = k; c.at = k.at + unit3({r(-1, 1), r(-1, 1), r(-1, 1)}) * (1.1F * k.r); c.r = k.r * r(0.5F, 0.95F); c.code = code(); knobs_.push_back(c); } }
+        if (p.y < level() && wet(p.x, p.z, 1.05F)) continue; if (clouds3(p * 2.4F, salt_ + 15U) < 0.58F - 0.16F * std::min(d.knobs, 1.2F)) continue; Knob k; k.at = p; k.r = 0.007F + 0.021F * std::pow(r(), 1.8F); k.code = code(); knobs_.push_back(k); ++i; if (r() < 0.75F) { const int more = static_cast<int>(r(1, 5)); for (int m = 0; m < more && i < static_cast<int>(d.popcorn); ++m, ++i) { Knob c = k; c.at = k.at + unit3({r(-1, 1), r(-1, 1), r(-1, 1)}) * (1.1F * k.r); c.r = k.r * r(0.5F, 0.95F); c.code = code(); knobs_.push_back(c); } }
     }
     return true;
 }
@@ -102,9 +114,18 @@ float Cave::ceiling(float x, float z) const noexcept {
     float low = 0.0F; for (const Mound& m : mounds_) { const float dx = x - m.x, dz = z - m.z, q = (dx * dx + dz * dz) / (m.r * m.r); if (q < 4.0F) { const float t = 1.0F - 0.25F * q; low += m.h * t * t * t; } } low = 0.6F * d_.tall * (1.0F - std::exp(-low / (0.6F * d_.tall)));
     return (room_ == 'r' ? d_.tall * (0.34F + 0.66F * e) + 2.0F * e * bumps : d_.tall + 0.20F * (1.0F - e) + 0.8F * e * bumps) - e * low;
 }
+float Cave::shore(const Pool& p, float x, float z) const noexcept { const float u = (x - p.x) / p.rx, w = (z - p.z) / p.rz, t = std::atan2(w, u); return std::sqrt(u * u + w * w) / (1.0F + 0.40F * (noise3({1.5F * std::cos(t), 1.5F * std::sin(t), 2.0F}, p.code) - 0.5F) + 0.07F * (noise3({7.0F * std::cos(t), 7.0F * std::sin(t), 5.0F}, p.code) - 0.5F)); }
+bool Cave::wet(float x, float z, float far) const noexcept { for (const Pool& p : pools_) if (shore(p, x, z) < far) return true; return false; }
 float Cave::ground(float x, float z) const noexcept {
     const float k = std::min(round(x, z), 1.0F), e = std::pow(1.0F - std::pow(k, 3.0F), 0.36F); const Float3 p{x, 1.0F, z}; const float low = clouds3(p * 0.9F, salt_ + 31U), bumps = d_.rough * (0.13F * (clouds3(p * 2.4F, salt_ + 33U) - 0.5F) + 0.030F * (clouds3(p * 9.0F, salt_ + 35U) - 0.5F));
-    if (room_ == 'r') return d_.tall * 0.34F * (1.0F - e) + e * (0.10F + bumps + d_.hill * soft(0.35F, 0.70F, low)); const float dome = std::pow(std::max(0.0F, 1.0F - k * k), 0.75F); return -0.06F + dome * (0.10F + d_.hill * (d_.hill > 1.0F ? 1.0F : 1.6F * low)) + std::min(1.0F, 3.0F * dome) * bumps;
+    const float base = pools_.empty() ? 0.0F : d_.poolDepth, dome = std::pow(std::max(0.0F, 1.0F - k * k), 0.75F);
+    float g = room_ == 'r' ? std::max(d_.tall * 0.34F, base) * (1.0F - e) + e * (0.10F + base + bumps + d_.hill * soft(0.35F, 0.70F, low)) : -0.06F + dome * (0.10F + d_.hill * (d_.hill > 1.0F ? 1.0F : 1.6F * low)) + std::min(1.0F, 3.0F * dome) * (bumps + base);
+    for (const Pool& pool : pools_) { // a hollow with a low rim
+        const float q = shore(pool, x, z), W = level(); if (q >= 1.9F) continue;
+        if (q < 1.0F) g = W - d_.poolDepth * std::pow(1.0F - q * q, 0.75F) * (0.75F + 0.5F * low) + 0.6F * bumps * soft(1.0F, 0.8F, q);
+        else { const float held = std::max(g, W + 0.03F), wide = 0.10F + 0.9F * std::max(0.0F, held - W) / std::min(pool.rx, pool.rz); g = std::lerp(std::lerp(W, held, soft(1.0F, 1.0F + std::min(wide, 0.6F), q)), g, soft(1.65F, 1.9F, q)); }
+    }
+    return g;
 }
 bool Cave::rock(Float3 p) const noexcept {
     const float k = round(p.x, p.z); if (room_ == 'r') return p.y < ground(p.x, p.z) || (p.z < 0.62F * 0.5F * d_.deep && (k > 1.0F || p.y > ceiling(p.x, p.z))); if (k > 1.0F) return p.y < 0.0F; if (room_ != 's' && p.y < ground(p.x, p.z)) return true; return room_ != 'f' && p.y > ceiling(p.x, p.z) && p.y < d_.tall + 0.55F;
@@ -162,7 +183,21 @@ Float3 Cave::paint(Float3 p, float own, float fresh) const noexcept {
     Float3 c = mix(d_.calcite, d_.calcite2, std::clamp(0.5F + 1.5F * (mid - 0.5F) + 0.9F * (own - 0.5F), 0.0F, 1.0F)); c = mix(c, d_.rust, std::min(0.85F, d_.stain * 1.7F * soft(0.44F, 0.72F, 0.55F * big + 0.45F * run + 0.30F * (own - 0.5F)))); c = c * (0.80F + 0.24F * run + 0.16F * thin);
     return mix(c, Float3{0.86F, 0.84F, 0.79F}, std::min(0.92F, d_.white * (1.5F * soft(0.60F, 0.78F, 0.6F * run + 0.4F * clouds3(p * 1.7F, salt_ + 59U)) + 0.9F * fresh)));
 }
-Float3 Cave::bare(Float3 p) const noexcept { const float n = clouds3(p * 1.6F, salt_ + 61U), f = clouds3(p * 7.0F, salt_ + 67U); Float3 c = mix(d_.rock, d_.rock2, soft(0.35F, 0.65F, n + 0.4F * (f - 0.5F))) * (0.70F + 0.6F * f); c = mix(c, d_.rust, 0.75F * d_.stain * soft(0.50F, 0.68F, clouds3(p * 1.2F, salt_ + 69U))); const float skin = soft(0.42F, 0.62F, clouds3(p * 1.4F, salt_ + 71U) + 0.10F); return mix(c, paint(p, 0.4F, 0.0F), 0.85F * skin); }
+Float3 Cave::bare(Float3 p) const noexcept {
+    float line_shade = 1.0F; if (!pools_.empty() && p.y < level() + 0.30F && wet(p.x, p.z, 1.6F)) line_shade = 1.0F + 0.45F * soft(0.045F, 0.0F, std::abs(p.y - level() - 0.012F)) - 0.12F * soft(0.0F, 0.10F, level() - p.y); // a pale crust where the water ends
+    const float n = clouds3(p * 1.6F, salt_ + 61U), f = clouds3(p * 7.0F, salt_ + 67U); Float3 c = mix(d_.rock, d_.rock2, soft(0.35F, 0.65F, n + 0.4F * (f - 0.5F))) * (0.70F + 0.6F * f); c = mix(c, d_.rust, 0.75F * d_.stain * soft(0.50F, 0.68F, clouds3(p * 1.2F, salt_ + 69U))); const float skin = soft(0.42F, 0.62F, clouds3(p * 1.4F, salt_ + 71U) + 0.10F); return mix(c, paint(p, 0.4F, 0.0F), 0.85F * skin) * line_shade; }
+std::shared_ptr<const PlantCrystals> Cave::water(const std::shared_ptr<const Cave>& cave) {
+    const Cave& c = *cave; if (c.pools_.empty()) return nullptr; auto s = std::make_shared<geo::SpecimenScene>(); s->name = "water";
+    geo::SpecimenMaterial m; m.name = "water"; m.kind = geo::OpticKind::Clear; m.ior = 1.333F; m.roughness = 0.0F; m.diffuse_rough = -1.0F; m.sparkle = c.d_.ripples; m.abbe = 0.0F; m.cloud = {3.0F * c.d_.murk * c.d_.murk, 2.0F, 1.0F, 0.0F}; // diffuse_rough -1: the player draws it as water
+    const auto left = [](float v) { return -std::log(std::clamp(v, 0.004F, 0.995F)); }; m.absorb_a = m.absorb_b = m.absorb_c = {left(c.d_.water.x), left(c.d_.water.y), left(c.d_.water.z)}; m.base = m.base2 = {0.10F * c.d_.water.x, 0.16F * c.d_.water.y, 0.15F * c.d_.water.z}; s->materials.push_back(m);
+    const float half = 0.5F * c.d_.poolDepth * 1.3F + 0.05F; const geo::CrystalFrame f = geo::crystal_frame({0, 1, 0});
+    for (const Pool& p : c.pools_) {
+        geo::CrystalForm form; form.push_back({{0, 1, 0}, half}); form.push_back({{0, -1, 0}, half});
+        for (int i = 0; i < 16; ++i) { const float t = kTurn * static_cast<float>(i) / 16.0F; const Float3 n = unit3({std::cos(t) / p.rx, 0, std::sin(t) / p.rz}); float far = 0.0F; for (int j = 0; j < 128; ++j) { const float s2 = kTurn * static_cast<float>(j) / 128.0F, x = p.rx * std::cos(s2), z = p.rz * std::sin(s2), k = 1.02F / std::max(c.shore(p, p.x + x, p.z + z), 0.1F); far = std::max(far, k * (x * n.x + z * n.z)); } form.push_back({{n.x * f.u.x + n.z * f.u.z, 0, n.x * f.v.x + n.z * f.v.z}, far}); }
+        geo::add_crystal(*s, std::move(form), {p.x, c.level() - half, p.z}, f, std::max(p.rx, p.rz), half, 0U);
+    }
+    auto out = std::make_shared<PlantCrystals>(); out->scene = s; out->unit = c.d_.size; out->keep = [cave](Float3 q) { q = q * (1.0F / cave->d_.size); return q.y > cave->ground(q.x, q.z) - 0.02F; }; return out;
+}
 bool Cave::grown(Float3 p) const noexcept {
     for (const Piece& q : pieces_) { const float dx = p.x - q.at.x, dz = p.z - q.at.z, y = q.form == 'h' || q.form == 's' || q.form == 'g' ? q.at.y - p.y : p.y - q.at.y, far = dx * dx + dz * dz; if (y < 0.0F || y > q.l || far > 6.0F * q.r * q.r + 0.0004F) continue; const float turn = std::atan2(dz, dx), r = q.form == 'p' ? 0.5F * q.r : reach(q, turn, y); if (far < r * r) return true; }
     return false;
@@ -178,11 +213,11 @@ void Cave::build(Builder& b, int level) const {
         const int nu = std::clamp(static_cast<int>(3.2F * (a + w) / cell), 16, 900), nv = std::clamp(static_cast<int>((which == 'r' ? 0.9F : 0.8F) * std::max(a, w) / cell) * (which == 's' ? 2 : 1), 8, 700); const std::size_t from = b.parts[kRock].vertices.size(), first = b.parts[kRock].indices.size();
         std::array<float, 65> way{}; { float r0 = 0.0F, y0 = 0.0F; for (int i = 0; i <= 64; ++i) { const float t = static_cast<float>(i) / 64.0F, k = which == 'r' ? std::pow(std::sin(0.25F * kTurn * t), 0.55F) : t, e = std::pow(1.0F - std::pow(std::min(k, 1.0F), 3.0F), 0.36F), y1 = which == 'r' ? d_.tall * (top_ ? 0.66F : 0.34F) * (1.0F - e) : which == 'f' ? (d_.hill > 1.0F ? d_.hill : 0.8F * d_.hill) * (1.0F - std::pow(std::max(0.0F, 1.0F - k * k), 0.75F)) : 0.0F; if (i > 0) way[static_cast<std::size_t>(i)] = way[static_cast<std::size_t>(i - 1)] + std::sqrt((k * a - r0) * (k * a - r0) + (y1 - y0) * (y1 - y0)); r0 = k * a; y0 = y1; } }
         const auto at = [&](float u, float v) { const float t = kTurn * (which != 'r' ? -u : u); float k, y; bool high; if (which == 'r') { high = top_; const float s = high ? 1.0F - v : v; k = std::pow(std::sin(0.25F * kTurn * s), 0.55F); } else if (which == 's') { high = v < 0.5F; const float s = high ? 2.0F * v : 2.0F * (1.0F - v); k = std::sin(0.25F * kTurn * s); } else { high = false; k = 1.0F - v; }
-            const float edge = 1.0F + 0.16F * d_.rough * (noise3({std::cos(t) * 1.6F, std::sin(t) * 1.6F, 3.0F}, salt_ + 21U) - 0.5F); Float3 p{a * k * edge * std::cos(t), 0, w * k * edge * std::sin(t)}; if (which == 'r') y = (top_ ? v <= 0.0F : v >= 1.0F) ? 0.34F * d_.tall : high ? ceiling(p.x, p.z) : ground(p.x, p.z); else if (which == 's') { y = ceiling(p.x, p.z); if (!high) y = std::max(y, d_.tall + 0.20F + 0.35F * std::sqrt(std::max(0.0F, 1.0F - k * k)) + 0.10F * d_.rough * (clouds3(p * 2.0F, salt_ + 29U) - 0.5F) * (1.0F - k)); } else y = ground(p.x, p.z);
+            const float edge = 1.0F + 0.16F * d_.rough * (noise3({std::cos(t) * 1.6F, std::sin(t) * 1.6F, 3.0F}, salt_ + 21U) - 0.5F); Float3 p{a * k * edge * std::cos(t), 0, w * k * edge * std::sin(t)}; if (which == 'r') y = (top_ ? v <= 0.0F : v >= 1.0F) ? std::max(0.34F * d_.tall, pools_.empty() ? 0.0F : d_.poolDepth) : high ? ceiling(p.x, p.z) : ground(p.x, p.z); else if (which == 's') { y = ceiling(p.x, p.z); if (!high) y = std::max(y, d_.tall + 0.20F + 0.35F * std::sqrt(std::max(0.0F, 1.0F - k * k)) + 0.10F * d_.rough * (clouds3(p * 2.0F, salt_ + 29U) - 0.5F) * (1.0F - k)); } else y = ground(p.x, p.z);
             p.y = y; if (which == 'r') { const float side = soft(0.80F, 1.0F, k), push = side * d_.rough * (0.55F * (clouds3(p * 0.9F, salt_ + 37U) - 0.5F) + 0.20F * (clouds3(p * 2.7F, salt_ + 39U) - 0.5F)); p.x += push * std::cos(t); p.z += push * std::sin(t); } return p; };
         const auto color = [&](float u, float v) { return pack_color(bare(at(u, v)) * 2.0F, 0.0F); };
         b.sheet(kRock, nu, nv, 0U, at, color, [&](float u, float v) { const float s = which == 'r' ? (top_ ? 1.0F - v : v) : which == 's' ? 1.0F - std::abs(1.0F - 2.0F * v) : 1.0F - v, x = std::clamp(s, 0.0F, 1.0F) * 63.999F; const auto i = static_cast<std::size_t>(x); const float far = std::lerp(way[i], way[i + 1U], x - static_cast<float>(i)) / kTile, t = kTurn * (which != 'r' ? -u : u); return std::array<float, 2>{far * std::cos(t), far * std::sin(t) * w / a}; }); shade(b, kRock, from, 1.6F);
-        if (which == 'r') { auto& part = b.parts[kRock]; std::vector<std::uint32_t> kept(part.indices.begin(), part.indices.begin() + static_cast<std::ptrdiff_t>(first)); for (std::size_t i = first; i < part.indices.size(); i += 3U) { float z = -99.0F, top = -99.0F; for (std::size_t j = 0; j < 3U; ++j) { const PlantVertex& q = part.vertices[part.indices[i + j]]; z = std::max(z, q.z); top = std::max(top, q.y); } if (z < 0.62F * w || top < 0.55F * d_.tall * 0.62F) kept.insert(kept.end(), part.indices.begin() + static_cast<std::ptrdiff_t>(i), part.indices.begin() + static_cast<std::ptrdiff_t>(i + 3U)); } part.indices = std::move(kept); } // open towards the viewer
+        if (which == 'r') { auto& part = b.parts[kRock]; std::vector<std::uint32_t> kept(part.indices.begin(), part.indices.begin() + static_cast<std::ptrdiff_t>(first)); for (std::size_t i = first; i < part.indices.size(); i += 3U) { float z = -99.0F, top = -99.0F; for (std::size_t j = 0; j < 3U; ++j) { const PlantVertex& q = part.vertices[part.indices[i + j]]; z = std::max(z, q.z); top = std::max(top, q.y); } if (!top_ || z < 0.62F * w || top < 0.55F * d_.tall * 0.62F) kept.insert(kept.end(), part.indices.begin() + static_cast<std::ptrdiff_t>(i), part.indices.begin() + static_cast<std::ptrdiff_t>(i + 3U)); } part.indices = std::move(kept); } // open towards the viewer
     };
     if (room_ == 'r') { host('r', false); host('r', true); } else { if (room_ != 'f') host('s', true); if (room_ != 's') host('f', false); }
     const auto many = [&](std::size_t count, const auto& give) { std::vector<Builder> made; for (std::size_t i = 0; i < count; ++i) made.emplace_back(b.parts.size()); geo::build_detail::for_slices(static_cast<int>(count), 6U, [&](int i) { give(made[static_cast<std::size_t>(i)], static_cast<std::size_t>(i)); });

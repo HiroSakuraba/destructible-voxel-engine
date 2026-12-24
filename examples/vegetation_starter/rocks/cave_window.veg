@@ -1,0 +1,15 @@
+DVE_VEGETATION 1
+# Looking out of a cave at a green valley
+field size=70 spacing=0.8 seed=3 quality=game
+wind speed=1
+light sky=physical azimuth=150 height=45 exposure=1.4
+ground soil=gravel hills=7 hill_size=45 clearing=13 bumps=0.05 tile=3 shade=0.4
+layer trees density=0.012 spacing=5 footprint=1.2 scale=0.6..1.1 clumps=0.6 clump_radius=12 clump_spacing=26
+plant "Silver Birch" variants=2
+plant "Scots Pine"
+plant "Common Hazel"
+layer grass density=3 spacing=0.3 footprint=0.08 scale=0.6..1.1 clumps=0.5 clump_radius=3 clump_spacing=7
+plant grass:rescue-brome
+plant grass:hair-grass
+place cave:window x=0 z=0 glow=1.6
+view out x=-0.5 z=-5.5 eye=2.2 to_x=0.3 to_z=3 to_eye=1.9 fov=70

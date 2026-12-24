@@ -11,6 +11,8 @@
   and silt floors and a whole chamber with clear pools, and `light sky=cave`. `light haze=` puts a scene under water.
 - Caves reworked against photographs: walls with ribbed `curtains`, domed flowstone, finely dripping stalagmites and columns, packed roof
   clouds, crowded popcorn and salt, branching gypsum, cracked and pitted rock, dark and white mineral stains.
+- Ten whole places in rock (`cave:mouth`, `niches`, `overhang`, `shelter`, `alcove`, `rift`, `window`, `lavatube`, `cavern`, `selenite`), with
+  daylight that comes in through their openings, as polygons or voxels.
 - The Vulkan player draws all of the engine's fog: distance fog with height falloff, volumetric fog with light shafts, and local fog
   volumes, matched against the CPU player by `dve_player_fog_tests`. Scenes that set fog now show it on both. `light fog=` and `mist=` in a field.
 - The Vulkan player draws the CPU player's lights: every kind of lamp with flicker, glowing surfaces, soft and contact sun shadows, light

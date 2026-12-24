@@ -1,0 +1,82 @@
+#pragma once
+// Caves as places: mouths and overhangs in a limestone cliff, a view out from inside, a hall with a stream, a lava
+// tube whose roof has fallen in, and a room crossed by giant selenite beams.
+//
+// The rock is one field: metres to the nearest surface, below 0 inside. Water, frost and falling blocks each change
+// that field; the polygons follow its zero, voxels ask it what is solid, and light is gathered by walking through it.
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "plant_builder.hpp"
+
+namespace dve::vegetation {
+struct HollowStyle;
+
+// Light that reaches a place through the openings, straight or by way of the walls. Made from a coarse grid of the field.
+class RoomLight {
+public:
+    using Field = std::function<float(Float3)>;
+    RoomLight(Float3 low, Float3 high, float cell, const Field& field, float glow, float walls);
+    struct Seen { float open{}, all{}, above{}; }; // straight from the sky; with what the walls pass on; how much of the sky overhead is free
+    [[nodiscard]] Seen at(Float3 p, Float3 n, int rays) const;
+    [[nodiscard]] Seen on_wall(Float3 p, Float3 n) const; // the same for a point on the rock, quickly
+    // Walks from `from` until it meets rock; false: it leaves
+    [[nodiscard]] bool meet(Float3 from, Float3 way, Float3& hit) const;
+    [[nodiscard]] Float3 slope(Float3 p) const noexcept; // away from the rock, without its fine shape
+private:
+    [[nodiscard]] float field(Float3 p) const noexcept;
+    [[nodiscard]] std::size_t id(Float3 p) const noexcept;
+    [[nodiscard]] std::size_t cell_of(Float3 p) const noexcept;
+    [[nodiscard]] std::size_t find_cell(Float3 p) const noexcept;
+    Float3 low_{}; float g_{1}; int nx_{}, ny_{}, nz_{}; std::vector<float> far_, wall_; std::vector<std::int32_t> near_, spot_; struct Spot { Float3 n; Seen seen; }; std::vector<Spot> spots_;
+};
+
+class Hollow {
+public:
+    struct Dials {
+        float size{1}, width{}, tall{}, deep{}, cliff{}, hill{}, sill{}, lean{}, holes{}, doors{}, rift{}, skylight{}, bend{}, heap{};
+        float rough{1}, smooth{}, ledges{}, pits{}, ribs{}, bands{}, scallops{}, fringe{}, clumps{}, clumpSize{1}, boulders{}, rubble{}, rubbleSize{1};
+        float streaks{}, white{}, stain{}, soot{}, dust{}, crusts{}, wet{}, glow{1}, stream{}, murk{0.25F}, ripples{0.3F}, solid{0.5F}, detail{1};
+        float beams{}, beamSize{1}, blades{}, bladeSize{1}, milk{0.5F}, notches{0.4F}, spread{1};
+        Float3 rock{}, rock2{}, inner{}, inner2{}, streak{}, dirt{}, crust{}, water{}, crystal{};
+    };
+    [[nodiscard]] bool grow(const std::string& name, std::map<std::string, std::string>& settings, bool film, std::uint32_t seed, std::string* error);
+    [[nodiscard]] std::vector<PlantMaterial> materials(std::uint32_t size) const; // weathered rock, sheltered rock, floor, clumps
+    [[nodiscard]] std::shared_ptr<const PlantCrystals> clear(const std::shared_ptr<const Hollow>& self) const; // stream or selenite; null: none
+    void build(Builder& b, int level) const;
+    [[nodiscard]] PlantInside inside(Float3 p) const;
+private:
+    struct Void { Float3 c, r; float turn{}; };                                   // a rounded hole
+    struct Finger { Float3 at; float l{}, r{}; std::uint32_t code{}; };           // of the fringe at the lip
+    struct Stone { Float3 at, r; float turn{}; std::uint32_t code{}; std::vector<std::array<float, 4>> planes; Float3 x{1, 0, 0}, y{0, 1, 0}, z{0, 0, 1}; };
+    struct Clump { Float3 at, way; float r{}; std::uint32_t code{}; };
+    struct Beam { Float3 at, axis, side; float l{}, w{}, t{}; std::uint32_t code{}; bool blade{}; }; // `at` its middle
+    struct Place { float air{}, face{}, hole{}; };                                // metres to rock; to the old face of the cliff; to the hole, below 0 in it
+
+    [[nodiscard]] bool cliff() const noexcept;                                    // seen from outside too
+    [[nodiscard]] Place place(Float3 p) const noexcept;
+    [[nodiscard]] float air(Float3 p) const noexcept { return place(p).air; }
+    [[nodiscard]] float face(Float3 p) const noexcept;
+    [[nodiscard]] float weathered(Float3 p) const noexcept;                       // how far the outer skin stands out
+    [[nodiscard]] float worn(Float3 p) const noexcept;                            // the same for walls inside
+    [[nodiscard]] float hole(Float3 p) const noexcept;
+    [[nodiscard]] float ground(float x, float z) const noexcept;
+    [[nodiscard]] float middle(float z) const noexcept;                           // of a tube or a stream
+    [[nodiscard]] Float3 slope(Float3 p, float e) const noexcept;
+    [[nodiscard]] bool throw_ray(Rolls& r, Float3 from, Float3 way, Float3& hit, Float3& normal) const;
+    [[nodiscard]] float reach(const Stone& s, Float3 way) const noexcept;
+    void drop_stones(Rolls& r); void hang_fringe(Rolls& r); void grow_beams(Rolls& r);
+    struct Paint { Float3 color; bool sheltered{}; };
+    [[nodiscard]] Paint paint(Float3 p, Float3 n, Float3 wide, float above, float all) const noexcept;
+    [[nodiscard]] Paint paint_lava(Float3 p, Float3 n, float all, bool loose) const noexcept;
+    [[nodiscard]] float lanes(Float3 p, Float3 n, float wide, std::uint32_t salt) const noexcept; // 0..1, bands that follow falling water
+
+    const HollowStyle* style_{}; Dials d_; bool film_{}; std::uint32_t salt_{}; float unit_{1}; // metres of one unit of the field
+    Float3 low_{}, high_{}; std::vector<Void> voids_; std::vector<Finger> fringe_; std::vector<Stone> stones_; std::vector<Clump> clumps_; std::vector<Beam> beams_;
+    Float3 fringeLow_{}, fringeHigh_{}; std::shared_ptr<const RoomLight> light_;
+};
+[[nodiscard]] std::vector<std::string> hollow_names();
+[[nodiscard]] bool is_hollow(const std::string& name);
+} // namespace dve::vegetation

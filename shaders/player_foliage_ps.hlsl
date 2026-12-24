@@ -159,6 +159,11 @@ float4 main(FoliageVertex i) : SV_Target0 {
     const float3 bounced = lerp(1.0F.xxx, float3(0.9F, 1.08F, 0.62F), leaf ? 0.6F * (1.0F - open) : 0.0F);
     if (guide > 0.5F) return guide > 1.5F ? float4(N, metal) : float4(saturate(base), roughness);
     float3 light = EvaluateLiveImageBasedLighting(N, V, base * bounced, metal, roughness, specular, open, 0.0F.xxxx, i.worldPosition);
+    if (gLeafMaterial.x < -0.5F) { // in a cave the light comes from its openings and its walls, not from below for a roof
+        const float3 there = gDiffuseIrradiance.SampleLevel(gEnvironmentSampler, RotateEnvironmentDirectionY(normalize(N * 0.45F + float3(0.0F, 0.9F, 0.0F)), gEnvironmentParameters.x), 0.0F).rgb;
+        const float3 more = there - gDiffuseIrradiance.SampleLevel(gEnvironmentSampler, RotateEnvironmentDirectionY(N, gEnvironmentParameters.x), 0.0F).rgb;
+        light = max(light + (maps ? max(more, 0.0F.xxx) : more) * base * (open / kPi), 0.0F.xxx); // cubes have flat sides: none of them may look straight at the bright part of the sky
+    }
     if (through > 0.0F) {
         const float3 behind = gDiffuseIrradiance.SampleLevel(gEnvironmentSampler, RotateEnvironmentDirectionY(-N, gEnvironmentParameters.x), 0.0F).rgb;
         light += behind * scatter * bounced * through * open / kPi;
@@ -173,7 +178,10 @@ float4 main(FoliageVertex i) : SV_Target0 {
     if (gSunDirectionIntensity.w > 0.0F) {
         const float facing = dot(N, L);
         const float3 towards = facing < 0.0F ? -N : N;
-        sun = gSunColorShadowStrength.rgb * gSunDirectionIntensity.w * LiveSunVisibility(i.worldPosition, towards);
+        float seen = LiveSunVisibility(i.worldPosition, towards);
+        // Shadows of the engine let a share of the sun through; in a cave that share would outshine all other light
+        if (gLeafMaterial.x < -0.5F) { const float whole = saturate(gSunColorShadowStrength.w); seen = saturate((seen - 1.0F + whole) / max(whole, 0.01F)) * i.color.a; }
+        sun = gSunColorShadowStrength.rgb * gSunDirectionIntensity.w * seen;
         const float direct = relief > 0.0F ? ReliefShadow(t, height, gradU, gradV, smoothN, L, relief, noise) : lerp(1.0F, occlusion, 0.5F);
         if (facing > 0.0F) light += ShadeDirectLight(N, V, L, sun, base, metal, roughness, specular) * direct;
         if (soak > 0.0F) { // the light spreads under the surface, so that its edge is soft and warm

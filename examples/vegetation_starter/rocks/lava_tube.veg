@@ -1,0 +1,9 @@
+DVE_VEGETATION 1
+# A lava tube whose roof has fallen in; the sun lies on the rubble below the hole
+field size=60 spacing=0.8 seed=1 quality=game
+wind speed=0
+light sky=physical azimuth=190 height=62 exposure=2.2
+ground soil=dirt hills=0 bumps=0.05 tile=3 shade=0.3
+place cave:lavatube x=0 z=0
+view tube x=0.5 z=9 eye=2 to_x=0 to_z=-4 to_eye=2.4 fov=62
+view heap x=0.6 z=3 eye=2.6 to_x=0 to_z=-5 to_eye=2.8 fov=66

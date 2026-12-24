@@ -5,6 +5,7 @@
 
 #include "bark.hpp"
 #include "cave.hpp"
+#include "hollow.hpp"
 #include "cliff.hpp"
 #include "specimen.hpp"
 #include "native_metal.hpp"
@@ -174,6 +175,7 @@ std::vector<SpeciesInfo> growths() {
     for (const auto& s : native_metal_names()) list.push_back({"metal:" + s, "stone"});
     for (const auto& s : specimen_names()) list.push_back({"specimen:" + s, "stone"});
     for (const auto& s : cave_names()) list.push_back({"cave:" + s, "cave"});
+    for (const auto& s : hollow_names()) list.push_back({"cave:" + s, "cave"});
     for (const auto& s : cliff_names()) list.push_back({"cliff:" + s, "cliff"});
     return list;
 }
@@ -297,7 +299,12 @@ bool grow_growth(const PlantSpec& spec, std::map<std::string, std::string>& sett
         hostParts = 1U; out.crystals = made->crystals(); out.stone = true; out.inside = [made](Float3 p) { return PlantInside{made->inside(p), true}; }; build = [made](Builder& b, int level) { made->build(b, level); };
     }
 
-    if (form == "cave") {
+    if (form == "cave" && is_hollow(name)) {
+        auto made = std::make_shared<Hollow>(); if (!made->grow(name, settings, film, spec.seed, error)) return false;
+        for (auto& m : made->materials(film || ownMap ? size : std::max(size, 1024U))) out.materials.push_back(std::move(m));
+        out.crystals = made->clear(made); out.crevices = 0.88F;
+        hostParts = 3U; out.stone = true; out.inside = [made](Float3 p) { return made->inside(p); }; build = [made](Builder& b, int level) { made->build(b, level); };
+    } else if (form == "cave") {
         auto made = std::make_shared<Cave>(); if (!made->grow(name, settings, film, spec.seed, error)) return false;
         for (auto& m : made->materials(film || ownMap ? size : std::max(size, 1024U))) out.materials.push_back(std::move(m));
         out.crystals = Cave::water(made); out.crevices = 0.75F;

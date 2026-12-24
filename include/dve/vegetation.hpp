@@ -84,6 +84,7 @@ struct PlantMaterial {
     // Bark, stone and other solids
     float relief{};           // metres between the lowest and the highest point of the map; the mask's fourth channel is the height. 0: no shadows from the map
     bool metal{};             // solids: the mask's third channel says how much of each place is bare metal
+    bool gathered{};          // the light that the points carry was gathered from all around, as in a cave: it falls on every side alike
     float soak{};             // light that enters and comes out beside: marble, jade, wax
     PlantMap baseColor;       // alpha: coverage
     PlantMap normal;

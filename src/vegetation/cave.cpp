@@ -1,4 +1,5 @@
 #include "cave.hpp"
+#include "hollow.hpp"
 
 #include <algorithm>
 #include <memory>
@@ -47,7 +48,7 @@ std::vector<std::string> cave_names() { std::vector<std::string> out; for (const
 
 bool Cave::grow(const std::string& name, std::map<std::string, std::string>& settings, bool film, std::uint32_t seed, std::string* error) {
     const auto it = std::find_if(std::begin(K), std::end(K), [&](const Style& s) { return name == s.name; });
-    if (it == std::end(K)) { std::string known; for (const Style& s : K) known += std::string(known.empty() ? "" : ", ") + s.name; set_error(error, "no cave formation is called '" + name + "'; there are " + known); return false; }
+    if (it == std::end(K)) { std::string known; for (const Style& s : K) known += std::string(known.empty() ? "" : ", ") + s.name; for (const std::string& other : hollow_names()) known += ", " + other; set_error(error, "no cave formation is called '" + name + "'; there are " + known); return false; }
     const Style& s = *it; Dials& d = d_; room_ = s.room; film_ = film; salt_ = (seed * 877U + 31U) & 0xFFFFFU; for (const char c : name) salt_ = (salt_ * 31U + static_cast<std::uint32_t>(c)) & 0xFFFFFU;
     d.width = s.width; d.tall = s.tall; d.deep = s.deep; d.hill = s.hill; d.straws = s.straws; d.icicles = s.icicles; d.stalactites = s.stalactites; d.draperies = s.draperies; d.stalagmites = s.stalagmites; d.columns = s.columns; d.flowstone = s.flowstone; d.popcorn = s.popcorn; d.shelves = s.shelves; d.blades = s.blades;
     d.tiers = s.tiers; d.flutes = s.flutes; d.knobs = s.knobs; d.wet = s.wet; d.stain = s.stain; d.white = s.white; d.glow = s.glow; d.calcite = hex(s.calcite); d.calcite2 = hex(s.calcite2); d.rust = hex(s.rust); d.rock = hex(s.rock); d.rock2 = hex(s.rock2);

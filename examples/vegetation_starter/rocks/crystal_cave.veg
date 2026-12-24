@@ -1,0 +1,9 @@
+DVE_VEGETATION 1
+# Selenite: beams metres long from wall to wall, blades on floor and roof
+field size=40 spacing=0.8 seed=1 quality=game
+wind speed=0
+light sky=cave azimuth=170 height=20 exposure=0.95
+ground soil=dirt hills=0 bumps=0.05 tile=3 shade=0.3
+place cave:selenite x=0 z=0
+view room x=0.5 z=5.2 eye=2.2 to_x=0 to_z=0 to_eye=2.6 fov=68
+view roof x=-1.5 z=3.4 eye=1.9 to_x=0.8 to_z=-1.5 to_eye=3.9 fov=66

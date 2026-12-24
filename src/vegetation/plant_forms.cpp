@@ -306,12 +306,12 @@ PlantLevel mesh_cubes(const std::unordered_map<std::uint64_t, std::uint8_t>& cub
 bool plant_of_voxels(const PlantAsset& plant, const CookedVoxelAsset& voxels, PlantAsset& out, std::string* error) {
     out = {}; out.species = plant.species; out.tips = plant.tips; out.autumn = plant.autumn; out.autumn.sized = false; out.autumn.tiles = 0.0F;
     PlantMaterial wood, leaf; wood.roughness = 0.9F; wood.wax = 0.0F; leaf.leaf = true; leaf.roughness = 0.65F;
-    for (const PlantMaterial& m : plant.materials) if (m.leaf) { leaf.wax = m.wax; leaf.translucence = m.translucence; }
+    for (const PlantMaterial& m : plant.materials) { if (m.leaf) { leaf.wax = m.wax; leaf.translucence = m.translucence; } wood.gathered = wood.gathered || m.gathered; }
     PlantMaterial metal = wood; metal.metal = true; metal.roughness = 0.32F; out.materials = {wood, leaf, metal};
     std::vector<std::array<std::uint32_t, 2>> looks(256U, {0U, 0U});
     for (std::size_t i = 0; i < std::min<std::size_t>(voxels.materials.size(), 256U); ++i) {
         const auto& m = voxels.materials[i]; const bool isLeaf = !m.structural;
-        looks[i] = {pack_color({m.baseColor.x, m.baseColor.y, m.baseColor.z}, isLeaf ? 0.45F : 0.0F), isLeaf ? 1U : m.metallic > 0.5F ? 2U : 0U};
+        looks[i] = {pack_color({m.baseColor.x, m.baseColor.y, m.baseColor.z}, isLeaf ? 0.45F : wood.gathered ? 1.0F : 0.0F), isLeaf ? 1U : m.metallic > 0.5F ? 2U : 0U};
     }
     const std::function<std::uint64_t(Int3)> key = [](Int3 v) { const auto p = [](std::int32_t i) { return static_cast<std::uint64_t>(i + 0x100000) & 0x1FFFFFU; }; return p(v.x) | p(v.y) << 21U | p(v.z) << 42U; };
     const std::function<Int3(std::uint64_t)> place = [](std::uint64_t k) { const auto p = [&](unsigned s) { return static_cast<std::int32_t>(k >> s & 0x1FFFFFU) - 0x100000; }; return Int3{p(0U), p(21U), p(42U)}; };

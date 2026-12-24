@@ -140,6 +140,35 @@ Light and air, on a `light` or `view` line of any field:
 patch of roof or floor, or both. Voxel caves keep the air in the room, and hollows between
 lumps come out darker. Fingers and grapes are about 3 cm wide: they need `voxels=0.01`, which takes minutes for a large room. Example: `rocks/cave.veg`.
 
+### Places in rock: `cave:mouth` and others
+
+The same maker makes whole places, where the pieces above are what grows in them. A rounded hole is cut out of layered rock,
+and the light in it is gathered from its openings and from wall to wall.
+
+| Name | What it is |
+|---|---|
+| `mouth` | an arched opening in a grey limestone cliff, ochre inside, with black streaks and a pale fringe at the lip |
+| `niches` | a tall opening among smooth round holes |
+| `overhang` | a wide orange hollow under a leaning cliff, a door at the back, coral on the roof |
+| `shelter` | a long low hollow with alcoves along its foot |
+| `alcove` | a round hollow with smooth bands and ribs |
+| `rift` | a high hollow in layers with a crack along its roof |
+| `window` | a wide low cave to look out of |
+| `lavatube` | a vault of dark glazed lava with salts and orange lichen; its roof has fallen in on a heap of rubble |
+| `cavern` | a hall 46 m wide with ribbed walls, a stream between sandbanks and one opening |
+| `selenite` | a room crossed by clear beams metres long, with bladed crystals on floor and roof |
+
+- Size, in metres: `width`, `tall`, `deep`, and for the first seven `cliff` (its width), `hill` (its height), `sill` (height of the floor of the cave), `lean`. `size` scales everything, `detail` (0.1 to 2) makes the net of points coarser or finer: 0.4 is a quick preview.
+- Openings: `holes` (smooth side holes), `doors` (dark ways on at the back), `rift` (0 to 2), `skylight` (0 to 3: the hole in the roof of the tube, the way out of the hall), `bend`, `heap` (rubble below the hole, banks of the hall).
+- Shape of the rock: `rough`, `smooth` (how round the edge of the hole is), `ledges`, `pits`, `ribs`, `bands`, `scallops`, `solid` (how thick voxel rock is, 0.5 m).
+- On it: `fringe`, `clumps`, `clump_size`, `boulders`, `rubble`, `rubble_size`; also `moss`, `lichen` and `fungus`.
+- Look: `streaks` (black), `white`, `stain`, `soot`, `dust`, `crusts` (lichen of the tube), `wet`, `glow` (0 to 3, light that the sun throws in from outside), `rock_color`, `rock_color2`, `inner_color`, `inner_color2`, `streak_color`, `dirt_color`, `crust_color`.
+- Hall only: `stream`, `murk`, `ripples`, `water_color`. Room of selenite only: `beams`, `beam_size`, `blades` (0 to 2000), `blade_size`, `milk`, `notches`, `spread`, `crystal_color`.
+
+They stand open towards +z; the window is looked out of from -z. Give a dark one a high `exposure`. Good voxel sizes are 0.05 to 0.08, and 0.2
+for the hall. The rock is limestone or lava of its own: ore veins, pockets and the kinds of `cliff:` and `stone:` do not reach into it.
+Examples: `rocks/cave_mouths.veg`, `cave_window.veg`, `lava_tube.veg`, `great_cavern.veg`, `crystal_cave.veg`.
+
 ## Crystals in hand-sized rock: `specimen:NAME`
 
 The rock swells round the foot of each crystal, a crust of small crystals spreads from there, and rust and dirt settle between them.

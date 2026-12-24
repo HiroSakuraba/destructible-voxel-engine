@@ -82,7 +82,7 @@ void closed_and_still() {
         side += 0.5F * std::abs(n); longest = std::max(longest, std::abs(c.y - a.y));
     }
     const float whole = 2.0F * (built.maximum.y - built.minimum.y) * (built.maximum.z - built.minimum.z); // the two sides that face along x
-    check(longest > 0.65F, "no long row of cubes to try"); check(std::abs(side - whole) < 0.01F * whole, "a box of voxels has holes");
+    check(built.maximum.y - built.minimum.y > 0.65F, "no long row of cubes to try"); check(longest < 0.645F, "a face covers more than 64 cubes"); check(std::abs(side - whole) < 0.01F * whole, "a box of voxels has holes");
     for (const auto& v : cubes.vertices) if ((v.shade >> 16U & 255U) != 0U) { check(false, "a voxel stone sways in the wind"); break; }
 }
 // Below the skin of a voxel rock there is rock, and in a voxel log wood; nothing is hollow

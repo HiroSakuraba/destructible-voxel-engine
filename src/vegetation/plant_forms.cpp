@@ -274,9 +274,13 @@ PlantLevel mesh_cubes(const std::unordered_map<std::uint64_t, std::uint8_t>& cub
         for (std::size_t w = 0; w < 6U; ++w) {
             const Int3 n = kWays[w], run = n.y == 0 ? Int3{0, 1, 0} : Int3{1, 0, 0};
             const auto open = [&](Int3 at) { const auto it = cubes.find(key(at)); return it != cubes.end() && it->second == material && !cubes.contains(key({at.x + n.x, at.y + n.y, at.z + n.z})); };
-            if (!open(c) || open({c.x - run.x, c.y - run.y, c.z - run.z})) continue;
+            if (!open(c)) continue;
+            // A run longer than the 64-face cap below starts a fresh rectangle every 64 voxels
+            std::int32_t behind = 0;
+            while (open({c.x - run.x * (behind + 1), c.y - run.y * (behind + 1), c.z - run.z * (behind + 1)})) ++behind;
+            if (behind % 64 != 0) continue;
             std::int32_t length = 1;
-            while (open({c.x + run.x * length, c.y + run.y * length, c.z + run.z * length})) ++length;
+            while (length < 64 && open({c.x + run.x * length, c.y + run.y * length, c.z + run.z * length})) ++length;
             const Float3 normal{static_cast<float>(n.x), static_cast<float>(n.y), static_cast<float>(n.z)}, along{static_cast<float>(run.x), static_cast<float>(run.y), static_cast<float>(run.z)}, across = cross3(normal, along);
             const Float3 middle = Float3{static_cast<float>(c.x) + 0.5F, static_cast<float>(c.y) + 0.5F, static_cast<float>(c.z) + 0.5F} + normal * 0.5F + along * (0.5F * static_cast<float>(length - 1));
             const auto first = static_cast<std::uint32_t>(level.vertices.size());

@@ -1,5 +1,7 @@
 // The pictures that lie on a plant: colour, normals, and how rough and shaded it is.
 #pragma once
+#include <cstddef>
+#include <cstdint>
 #include <vector>
 
 #include "recipe.hpp"

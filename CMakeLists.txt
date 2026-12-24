@@ -4484,14 +4484,6 @@ if(DVE_ENABLE_RTP_PLUGIN AND BUILD_TESTING)
     add_executable(dve_blackbody_tests tests/test_blackbody.cpp)
     target_link_libraries(dve_blackbody_tests PRIVATE dve_core)
     add_test(NAME dve_blackbody_tests COMMAND dve_blackbody_tests)
-    add_executable(dve_vegetation_tests tests/test_vegetation.cpp)
-    target_link_libraries(dve_vegetation_tests PRIVATE dve::vegetation)
-    foreach(part forms repeats dials mistakes scenes)
-        add_test(NAME dve_vegetation_${part}_tests COMMAND dve_vegetation_tests ${part})
-    endforeach()
-    foreach(part RANGE 3)
-        add_test(NAME dve_vegetation_kinds_${part}_tests COMMAND dve_vegetation_tests kinds ${part} 4)
-    endforeach()
 
     if(TARGET dve_render_bridge)
         add_executable(dve_rtp_composite_tests
@@ -4503,4 +4495,17 @@ if(DVE_ENABLE_RTP_PLUGIN AND BUILD_TESTING)
                  COMMAND dve_rtp_composite_tests
                  WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
     endif()
+endif()
+
+# Vegetation tests do not depend on the RTP plugin; keep them out of its block so a
+# configure with grid fluids (and therefore RTP) off still runs them.
+if(DVE_BUILD_TESTS)
+    add_executable(dve_vegetation_tests tests/test_vegetation.cpp)
+    target_link_libraries(dve_vegetation_tests PRIVATE dve::vegetation)
+    foreach(part forms repeats dials mistakes scenes)
+        add_test(NAME dve_vegetation_${part}_tests COMMAND dve_vegetation_tests ${part})
+    endforeach()
+    foreach(part RANGE 3)
+        add_test(NAME dve_vegetation_kinds_${part}_tests COMMAND dve_vegetation_tests kinds ${part} 4)
+    endforeach()
 endif()

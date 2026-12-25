@@ -1,10 +1,11 @@
 #pragma once
-// What granite, gneiss, quartzite and quartz look like inside, from a millimetre to several metres: crystals that grew
+// What granite, gneiss, quartzite, quartz and marble look like inside, from a millimetre to several metres: crystals that grew
 // into each other, layers that were folded, melt that pushed in between, cracks that filled up. A solid field, so a
 // slab, a boulder and a cliff can all be cut from the same stone.
 #include "plant_builder.hpp"
 
 namespace dve::vegetation {
+class Marble;
 class Granite {
 public:
     struct Look { Float3 color; float rough{0.3F}; float height{}; float clear{}; }; // height in metres, for a face that was not polished; clear: light goes in
@@ -15,7 +16,7 @@ public:
     [[nodiscard]] Float3 broad(Float3 p) const { return look(p, {0, 0, 1}, true).color; }
     [[nodiscard]] Look grains(Float3 p) const;
     [[nodiscard]] Float3 mean() const noexcept;
-    [[nodiscard]] bool plain() const noexcept { return r_.lay2.share <= 0 && r_.lay3.share <= 0 && r_.vein[0].form == 0; } // no layers, islands or veins
+    [[nodiscard]] bool plain() const noexcept { return r_.lay2.share <= 0 && r_.lay3.share <= 0 && r_.vein[0].form == 0 && !marble_; } // no layers, islands or veins
     [[nodiscard]] float soak() const noexcept { return soak_; }
     [[nodiscard]] float grain() const noexcept { return main_.grain; }
     [[nodiscard]] float massive() const noexcept { return main_.massive; } // 1: no crystals to be seen
@@ -46,6 +47,7 @@ private:
     [[nodiscard]] Pick crystals(const Rock& r, Float3 f, Float3 p, Float3 out, std::uint32_t salt, const Even& even, bool broad) const;
     [[nodiscard]] Float3 depth(Float3 color, Float3 p, Float3 out, float size) const noexcept;
     void vein(const Vein& v, Float3 f, Float3 p, std::uint32_t salt, const Even& even, Look& look, float& near, bool broad) const;
+    std::shared_ptr<const Marble> marble_; Float3 mean_{};
     Recipe r_{}; Rock main_{}, second_{}, third_{}; Even clump_[3]{}, lay2_{}, lay3_{}, vein_[3]{}, rust_{}, shard_{}, spray_{};
     Float3 bed_{0, 1, 0}, run_{1, 0, 0}, side_{0, 0, 1}, netTone_{}, shardTone_{}, rustTone_{}, bladeTone_{}, needleTone_{}, garnetTone_{};
     float scale_{1}, texel_{0.001F}, contrast_{1}, tint_{}, soak_{}; Float3 tintTone_{1, 1, 1}; std::uint32_t salt_{};

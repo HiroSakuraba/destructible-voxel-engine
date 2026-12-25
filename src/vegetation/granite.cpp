@@ -1,18 +1,10 @@
-#include "granite.hpp"
+#include "marble.hpp"
+#include "stone_noise.hpp"
 
 namespace dve::vegetation {
+using namespace stone_noise;
 namespace {
 using Recipe = Granite::Recipe;
-
-std::uint32_t code3(int x, int y, int z, std::uint32_t salt) noexcept { return mix_bits(static_cast<std::uint32_t>(x) * 73856093U ^ static_cast<std::uint32_t>(y) * 19349663U ^ static_cast<std::uint32_t>(z) * 83492791U ^ salt * 2654435761U); }
-// Smooth and without a grid that shows: slopes at the corners rather than values. About -0.7 .. 0.7
-float wave(Float3 p, std::uint32_t salt) noexcept {
-    const int x = floor_int(p.x), y = floor_int(p.y), z = floor_int(p.z); const float fx = p.x - static_cast<float>(x), fy = p.y - static_cast<float>(y), fz = p.z - static_cast<float>(z);
-    const auto ease = [](float t) { return t * t * t * (t * (t * 6.0F - 15.0F) + 10.0F); }; const float u = ease(fx), v = ease(fy), w = ease(fz);
-    const auto at = [&](int a, int b, int c) { const std::uint32_t h = code3(x + a, y + b, z + c, salt) & 15U; const float dx = fx - static_cast<float>(a), dy = fy - static_cast<float>(b), dz = fz - static_cast<float>(c); const float g = h < 8U ? dx : dy, k = h < 4U ? dy : h == 12U || h == 14U ? dx : dz; return ((h & 1U) != 0U ? -g : g) + ((h & 2U) != 0U ? -k : k); };
-    return std::lerp(std::lerp(std::lerp(at(0, 0, 0), at(1, 0, 0), u), std::lerp(at(0, 1, 0), at(1, 1, 0), u), v), std::lerp(std::lerp(at(0, 0, 1), at(1, 0, 1), u), std::lerp(at(0, 1, 1), at(1, 1, 1), u), v), w);
-}
-float waves(Float3 p, std::uint32_t salt, int n, float keep = 0.5F) noexcept { float s = 0.0F, a = 1.0F; for (int i = 0; i < n; ++i) { s += a * wave(p, salt + static_cast<std::uint32_t>(i) * 7U); p = Float3{p.x * 2.03F + 5.2F, p.y * 2.03F + 1.3F, p.z * 2.03F + 8.1F}; a *= keep; } return s; }
 
 // Space shared out between seeds; how far it is to the wall between the two nearest, and which wall that is
 struct Cell { float first{9}, wall{9}; std::uint32_t code{}, pair{}; Float3 off{}; };
@@ -36,15 +28,16 @@ const Recipe kRecipes[] = {
 };
 } // namespace
 
-std::vector<std::string> granite_names() { std::vector<std::string> n; for (const Recipe& r : kRecipes) n.emplace_back(r.name); return n; }
-std::string granite_says(const std::string& name) { for (const Recipe& r : kRecipes) if (name == r.name) return r.says; return {}; }
+std::vector<std::string> granite_names() { std::vector<std::string> n; for (const Recipe& r : kRecipes) n.emplace_back(r.name); for (const auto& m : Marble::names()) n.push_back(m); return n; }
+std::string granite_says(const std::string& name) { for (const Recipe& r : kRecipes) if (name == r.name) return r.says; return Marble::says(name); }
 
 float Granite::Even::operator()(float v) const noexcept { return 1.0F / (1.0F + std::exp(-1.75F * (v - middle) / std::max(wide, 1.0e-5F))); }
 
 bool Granite::grow(const std::string& name, std::map<std::string, std::string>& s, float metres, float texel, std::uint32_t seed, std::string* error) {
     const auto it = std::find_if(std::begin(kRecipes), std::end(kRecipes), [&](const Recipe& r) { return name == r.name; });
-    if (it == std::end(kRecipes)) { std::string known; for (const Recipe& r : kRecipes) known += std::string(known.empty() ? "" : ", ") + r.name; set_error(error, "no granite or quartz is called '" + name + "'; there are " + known); return false; }
-    r_ = *it; salt_ = seed * 977U + 13U; for (const char c : name) salt_ = salt_ * 31U + static_cast<std::uint32_t>(c); salt_ &= 0xFFFFFU; texel_ = texel;
+    const Recipe* own = it != std::end(kRecipes) ? &*it : Marble::base(name);
+    if (own == nullptr) { std::string known; for (const auto& n : granite_names()) known += (known.empty() ? "" : ", ") + n; set_error(error, "no granite, quartz or marble is called '" + name + "'; there are " + known); return false; }
+    r_ = *own; marble_.reset(); salt_ = seed * 977U + 13U; for (const char c : name) salt_ = salt_ * 31U + static_cast<std::uint32_t>(c); salt_ &= 0xFFFFFU; texel_ = texel;
     float pattern = std::pow(std::clamp(metres / 3.0F, 0.02F, 40.0F), 0.62F), grain = 1, veins = 1, veinWide = 1, bands = 1, second = -1, third = -1, clump = -1, saturation = 1, light = 1;
     const auto num = [&](const char* k, float& v, float a, float b) { return take_number(s, k, v, a, b, error); }; float times = 1;
     if (!num("pattern_size", times, 0.05F, 20) || !num("grain", grain, 0.2F, 12) || !num("angle", r_.angle, -180, 180) || !num("fold", r_.fold, 0, 3) || !num("swirl", r_.swirl, 0, 3) || !num("crumple", r_.crumple, 0, 3) || !num("band_lines", bands, 0, 4) ||
@@ -58,9 +51,10 @@ bool Granite::grow(const std::string& name, std::map<std::string, std::string>& 
     for (Lay* l : {&r_.lay2, &r_.lay3}) { l->size *= scale_; l->rimWide *= scale_; l->rim2Wide *= scale_; l->tone = tone(l->rim); l->tone2 = tone(l->rim2); }
     for (Vein& v : r_.vein) { v.wide *= scale_ * veinWide; v.apart *= scale_; v.hazeWide *= scale_; v.share = std::min(1.0F, v.share * veins); if (v.share <= 0) v.form = 0; v.tone = tone(v.color); v.tone2 = tone(v.second); v.hazeTone = tone(v.haze); }
     r_.foldSize *= scale_; r_.netSize *= scale_; r_.shardSize *= std::sqrt(scale_); r_.rustSize *= scale_; r_.bladeSize *= scale_; r_.needleSize *= std::sqrt(scale_); netTone_ = tone(r_.net); shardTone_ = tone(r_.shard); rustTone_ = tone(r_.rust); bladeTone_ = tone(r_.blade); needleTone_ = tone(r_.needle); garnetTone_ = tone(r_.garnet);
+    std::shared_ptr<Marble> marble; if (it == std::end(kRecipes)) { marble = std::make_shared<Marble>(); if (!marble->grow(name, s, scale_, texel_, salt_, veins, veinWide, tone, error)) return false; }
     for (const auto& [key, to] : {std::pair{"light_color", 0}, {"dark_color", 1}, {"second_color", 2}, {"vein_color", 3}, {"rust_color", 4}}) if (s.contains(key)) {
         Float3 c; if (!take_color(s, key, c, error)) return false; // the rest of the palette leans the same way
-        if (to == 3) { for (Vein& v : r_.vein) v.tone = c; } else if (to == 4) { rustTone_ = c; if (r_.rusts <= 0) r_.rusts = 0.3F; } else { Rock& k = to == 2 ? second_ : main_; std::size_t best = 0; float most = -1; for (std::size_t i = 0; i < 5U; ++i) if (k.m[i].share > 0) { const float l = k.m[i].tone.x + k.m[i].tone.y + k.m[i].tone.z, w = to == 2 ? k.m[i].share : to == 1 ? 10 - l : l; if (w > most) { most = w; best = i; } } const Float3 was = k.m[best].tone; for (Mineral& m : k.m) m.tone = {m.tone.x * std::lerp(1.0F, (c.x + 0.01F) / (was.x + 0.01F), &m == &k.m[best] ? 1.0F : 0.35F), m.tone.y * std::lerp(1.0F, (c.y + 0.01F) / (was.y + 0.01F), &m == &k.m[best] ? 1.0F : 0.35F), m.tone.z * std::lerp(1.0F, (c.z + 0.01F) / (was.z + 0.01F), &m == &k.m[best] ? 1.0F : 0.35F)}; }
+        if (to == 3) { for (Vein& v : r_.vein) v.tone = c; if (marble) marble->ink(c); } else if (to == 4) { rustTone_ = c; if (r_.rusts <= 0) r_.rusts = 0.3F; } else { Rock& k = to == 2 ? second_ : main_; std::size_t best = 0; float most = -1; for (std::size_t i = 0; i < 5U; ++i) if (k.m[i].share > 0) { const float l = k.m[i].tone.x + k.m[i].tone.y + k.m[i].tone.z, w = to == 2 ? k.m[i].share : to == 1 ? 10 - l : l; if (w > most) { most = w; best = i; } } const Float3 was = k.m[best].tone; for (Mineral& m : k.m) m.tone = {m.tone.x * std::lerp(1.0F, (c.x + 0.01F) / (was.x + 0.01F), &m == &k.m[best] ? 1.0F : 0.35F), m.tone.y * std::lerp(1.0F, (c.y + 0.01F) / (was.y + 0.01F), &m == &k.m[best] ? 1.0F : 0.35F), m.tone.z * std::lerp(1.0F, (c.z + 0.01F) / (was.z + 0.01F), &m == &k.m[best] ? 1.0F : 0.35F)}; }
     }
     // Layers rise to the right by `angle`, and lean a little out of the face
     Rolls roll{salt_}; const float a = r_.angle * kTurn / 360.0F; run_ = unit3({std::cos(a), std::sin(a), roll(-0.12F, 0.12F)}); bed_ = unit3(cross3(cross3(run_, Float3{-std::sin(a), std::cos(a), roll(0.15F, 0.4F)}), run_)); side_ = cross3(run_, bed_);
@@ -71,6 +65,7 @@ bool Granite::grow(const std::string& name, std::map<std::string, std::string>& 
     lay2_ = measure([&](Float3 f) { return layer(f, r_.lay2.size, r_.lay2.along, salt_ + 200U); }); lay3_ = measure([&](Float3 f) { return layer(f, r_.lay3.size, r_.lay3.along, salt_ + 220U); });
     for (std::uint32_t i = 0; i < 3U; ++i) vein_[i] = measure([&](Float3 f) { return layer(f, r_.vein[i].apart * 1.3F, 1.5F, salt_ + 300U + i * 40U); });
     rust_ = measure([&](Float3 f) { return layer(f, r_.rustSize, 1.6F, salt_ + 420U); }); shard_ = measure([&](Float3 f) { return layer(f, 0.35F * scale_, 1.6F, salt_ + 440U); }); spray_ = measure([&](Float3 f) { return layer(f, 0.4F * scale_, 1.3F, salt_ + 460U); });
+    if (marble) { marble->tune(spots); marble_ = std::move(marble); Float3 sum{}; for (int i = 0; i < 400; ++i) sum = sum + broad({roll(-1, 1) * reach, roll(-0.65F, 0.65F) * reach, roll(-0.2F, 0.2F) * reach}); mean_ = sum * (1.0F / 400.0F); }
     return true;
 }
 
@@ -148,7 +143,7 @@ void Granite::vein(const Vein& v, Float3 f, Float3 p, std::uint32_t salt, const 
     Float3 c = mix(v.tone, v.tone2, std::clamp(streak, 0.0F, 1.0F)); if (v.form == 'f') c = mix(c, v.tone, 0.75F * soft(0.55F * wide, 0.95F * wide, d)); look.color = mix(look.color, c, cover); look.rough = std::lerp(look.rough, 0.16F, cover); look.height -= 0.0008F * cover * v.ragged; look.clear *= 1.0F - 0.6F * cover;
 }
 
-Float3 Granite::mean() const noexcept { Float3 sum{}; for (const Mineral& m : main_.m) sum = sum + m.tone * m.share; return sum; }
+Float3 Granite::mean() const noexcept { if (marble_) return mean_; Float3 sum{}; for (const Mineral& m : main_.m) sum = sum + m.tone * m.share; return sum; }
 Granite::Look Granite::grains(Float3 p) const { Rock r = main_; r.lines = 0; if (r.clumps > 0.08F) r.clump *= 0.35F; const Pick k = crystals(r, p, p, {0, 0, 1}, salt_ + 100U, clump_[0], false); return {k.color, k.rough, k.stand, k.clear}; }
 Granite::Look Granite::at(Float3 p, Float3 out) const { return look(p, out, false); }
 Granite::Look Granite::look(Float3 p, Float3 out, bool broad) const {
@@ -167,6 +162,7 @@ Granite::Look Granite::look(Float3 p, Float3 out, bool broad) const {
             const float split = std::abs(wave({w.x * 9.0F, w.y * 1.6F, w.z * 3.0F}, salt_ + 616U)); c = mix(c, r_.rusts > 0 ? rustTone_ * 0.8F : Float3{0.2F, 0.19F, 0.18F}, 0.75F * soft(0.022F, 0.004F, split) * soft(-0.1F, 0.25F, wave(lay * 6.0F, salt_ + 617U))); look.color = mix(look.color, c, cover); look.rough = std::lerp(look.rough, 0.14F, cover); look.clear = std::lerp(look.clear, 0.3F, cover); look.height = std::lerp(look.height, 0.0012F * chance(code + 9U), cover); }
     }
     if (r_.rusts > 0) { const float m = rust_(layer(f, r_.rustSize, 1.6F, salt_ + 420U)), grit = waves(p * (1.0F / (2.6F * main_.grain)), salt_ + 431U, 3), seam = std::abs(waves(p * (1.0F / (0.28F * r_.rustSize)), salt_ + 437U, 4)); const float in = soft(1.0F - r_.rusts - 0.18F, 1.0F - r_.rusts + 0.25F, m) * (0.55F * soft(-0.1F, 0.5F, grit) + 0.75F * soft(0.09F, 0.0F, seam)); look.color = mix(look.color, mix(rustTone_, rustTone_ * 0.30F, soft(0.05F, 0.6F, grit)), std::clamp(in, 0.0F, 0.92F)); }
+    if (marble_) marble_->paint(f, p, look, broad);
     for (std::uint32_t i = 0; i < 3U; ++i) if (r_.vein[i].form != 0) vein(r_.vein[i], f, p, salt_ + 300U + i * 40U, vein_[i], look, near, broad);
     if (r_.shards > 0) { // splinters, each shaded from one side to the other
         const float patch = shard_(layer(f, 0.35F * scale_, 1.6F, salt_ + 440U)), in = std::max(soft(1.0F - r_.shards * 0.7F, 1.03F - r_.shards * 0.7F, patch), near * soft(0.55F, 0.75F, patch) * soft(0.0F, 0.3F, r_.shards)); if (in > 0) { const Float3 g = p * (1.0F / r_.shardSize), b = g + Float3{wave(g * 0.7F, salt_ + 701U), wave(g * 0.7F, salt_ + 702U), 0} * 1.3F + Float3{wave(g * 2.6F, salt_ + 705U), wave(g * 2.6F, salt_ + 706U), 0} * 0.35F; const Cell c = cell({b.x, b.y * 1.5F, b.z}, salt_ + 703U); const Float3 way = unit3({chance(c.code + 1U) - 0.5F, chance(c.code + 2U) - 0.5F, 0.1F}); const float shade = soft(-0.1F, 0.6F, dot3(c.off, way)) * chance(c.code + 3U), key = chance(c.pair + 1U), wall = key * soft((0.02F + 0.16F * key * key) + texel_ / r_.shardSize, 0.0F, c.wall); look.color = mix(look.color, shardTone_, in * std::clamp(0.85F * shade * shade + 0.9F * wall, 0.0F, 0.9F)); }

@@ -79,6 +79,19 @@ Dials of the stone, the same everywhere:
 - Veins and cracks: `vein_amount`, `vein_size`, `crackle` (healed hair cracks), `splinters` (crushed patches), `rust`.
 - Colour: `light_color`, `dark_color`, `second_color`, `vein_color`, `rust_color`, `contrast`, `saturation`, `lightness`.
 
+### Marble: `slab:NAME`, `stone:NAME`, `cliff:... marble=NAME`
+
+lilac-marble, storm-breccia, violet-net, carrara, viola-breccia, green-violet-flow, viola-stretched, plum-storm, invisible-grey, golden-calacatta, black-marquina, forest-green, brown-emperador, red-coral
+
+Marble goes wherever granite goes: `slab:`, `stone:`, `cliff:ANY marble=NAME marble_vein_size=2`, and in a cave `rock=granite
+rock_marble=NAME`. All dials above work on it, and these are its own:
+
+- Broken pieces: `broken` (how much of the stone was crushed), `piece_size`, `paste` (how wide the dark filling is), `squeeze` (how flat the
+  pieces were pressed), `rounded`, `ragged`, `chips` (crumbs in the paste), `seams` (hair cracks in the calm parts), `hearts` (grey middles),
+  `halo` (tinted rims).
+- Veins: `vein_amount`, `vein_size`, `branches` (side veins), `haze` (colour that seeps out of them), `fine_cracks` (the straight nets).
+- Colour: `mist` (clouds and specks), `mist_color`, `paste_color`, `paste_color2`, `piece_color`, `piece_color2`, `seam_color`, `heart_color`.
+
 `quality=film` draws a slab with 4096 pixels across, `quality=game` with 2048; `map=` sets it by hand.
 
 ## Rock faces: `cliff:NAME`

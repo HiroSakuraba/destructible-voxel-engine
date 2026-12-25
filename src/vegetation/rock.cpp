@@ -1,4 +1,5 @@
 #include "rock.hpp"
+#include "marble.hpp"
 
 namespace dve::vegetation {
 namespace {
@@ -105,7 +106,7 @@ std::vector<std::string> rock_names() { std::vector<std::string> n; for (const K
 
 bool Rock::grow(const std::string& name, std::map<std::string, std::string>& settings, float radius, float length, float lumps, float sunk, bool film, std::uint32_t seed, std::string* error) {
     const auto known_ = granite_names(); const bool grown = std::find(known_.begin(), known_.end(), name) != known_.end(); // crystals, bands and veins from the granite maker
-    auto it = std::find_if(std::begin(K), std::end(K), [&](const Kind& k) { return name == k.name; }); if (it == std::end(K) && grown) it = std::find_if(std::begin(K), std::end(K), [&](const Kind& k) { return std::string(name.ends_with("quartz") ? "rose-quartz" : "granite") == k.name; });
+    auto it = std::find_if(std::begin(K), std::end(K), [&](const Kind& k) { return name == k.name; }); if (it == std::end(K) && grown) it = std::find_if(std::begin(K), std::end(K), [&](const Kind& k) { return std::string(name.ends_with("quartz") ? "rose-quartz" : Marble::base(name) != nullptr ? "marble" : "granite") == k.name; });
     if (it == std::end(K)) { std::string known; for (const auto& k : rock_names()) known += std::string(known.empty() ? "" : ", ") + k; set_error(error, "no stone is called '" + name + "'; there are " + known); return false; }
     Kind k = *it; form_ = k.form; salt_ = seed * 601U + 11U; for (const char c : name) salt_ = salt_ * 31U + static_cast<std::uint32_t>(c); salt_ &= 0xFFFFFU; Rolls roll{salt_}; R_ = radius; lumps_ = lumps;
     float chips = k.chips, minerals = 1, bands = 1, stain = 1, crumbs = -1, grainRelief = 1, veinWide = 1;

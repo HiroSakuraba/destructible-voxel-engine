@@ -253,6 +253,22 @@ void every_slab(std::size_t part, std::size_t parts) {
     }
     check(n > 25U && mine > 0U, "the list of slabs is short");
 }
+// Marble: broken and pressed pieces, veins that fork, nets of cracks and mist, in the same places as granite
+void marbles(bool dials) {
+    using Set = std::map<std::string, std::string>; const auto with = [](Set a, const Set& b) { for (const auto& [k, v] : b) a[k] = v; return a; };
+    const Set small{{"map", "192"}, {"width", "1.6"}, {"tall", "0.9"}};
+    if (dials) {
+        changes("slab:viola-breccia", small, {{"broken", "0.2"}, {"piece_size", "0.4"}, {"paste", "3"}, {"squeeze", "4"}, {"rounded", "0"}, {"ragged", "3"}, {"halo", "0"}, {"paste_color", "#3366aa"}, {"paste_color2", "#3366aa"}, {"piece_color", "#3366aa"}, {"piece_color2", "#3366aa"}, {"pattern_size", "2"}, {"angle", "80"}});
+        changes("slab:viola-breccia", {{"map", "256"}, {"width", "0.5"}, {"tall", "0.3"}, {"pattern_size", "4"}}, {{"chips", "0"}}); // crumbs are too small to see on a whole slab
+        changes("slab:viola-stretched", small, {{"seams", "0"}, {"seam_color", "#aa3333"}, {"hearts", "1"}, {"vein_color", "#3366aa"}, {"lightness", "0.5"}, {"saturation", "0"}, {"contrast", "2"}});
+        changes("slab:lilac-marble", small, {{"vein_amount", "0"}, {"vein_size", "3"}, {"vein_color", "#aa3333"}, {"branches", "0"}, {"haze", "0"}, {"fine_cracks", "0"}, {"mist", "0"}, {"mist_color", "#3366aa"}, {"fold", "2"}, {"swirl", "2"}, {"crackle", "1"}}); return;
+    }
+    both_forms("slab:viola-breccia", 0.03F, small); both_forms("slab:carrara", 0.03F, with(small, {{"thick", "0.4"}, {"finish", "split"}, {"beams", "0"}})); both_forms("stone:invisible-grey", 0.03F, {{"map", "192"}});
+    const Set wall{{"map", "128"}, {"width", "2"}, {"tall", "1.6"}}; const PlantAsset plain = grow("cliff:granite", wall), white = grow("cliff:granite", with(wall, {{"marble", "carrara"}})); check(sound(white, "marble cliff") && !same(plain, white), "marble=carrara changes nothing");
+    check(same(white, grow("cliff:granite", with(wall, {{"granite", "carrara"}}))), "marble= and granite= differ"); check(!same(white, grow("cliff:granite", with(wall, {{"marble", "carrara"}, {"marble_vein_size", "4"}}))), "marble_vein_size changes nothing"); both_forms("cliff:granite", 0.06F, with(wall, {{"marble", "forest-green"}}));
+    { const Set tiny{{"map", "128"}, {"detail", "0.4"}}; check(sound(grow("cave:mouth", with(tiny, {{"rock", "granite"}, {"rock_marble", "plum-storm"}})), "marble cave"), "no cave in marble"); }
+    refuses("cliff:granite", with(wall, {{"marble", "cheese"}}), "cheese"); refuses("cliff:granite", with(wall, {{"marble", "carrara"}, {"marble_nonsense", "1"}}), "marble_nonsense"); refuses("slab:carrara", with(small, {{"broken", "9"}}), "broken"); refuses("slab:carrara", with(small, {{"mist_color", "blueish"}}), "mist_color");
+}
 // Granite and quartz: slabs, boulders, cliffs and caves cut from one stone
 void slabs(bool dials) {
     using Set = std::map<std::string, std::string>; const auto with = [](Set a, const Set& b) { for (const auto& [k, v] : b) a[k] = v; return a; }; const Set small{{"map", "128"}};
@@ -422,6 +438,7 @@ void scenes() {
 int main(int argc, char** argv) {
     const std::string what = argc > 1 ? argv[1] : "forms";
     if (what == "kinds") every_kind(argc > 2 ? static_cast<std::size_t>(std::atoi(argv[2])) : 0U, argc > 3 ? static_cast<std::size_t>(std::atoi(argv[3])) : 1U);
+    else if (what == "marbles" || what == "marble-dials") marbles(what == "marble-dials");
     else if (what == "forms") { forms(); solids(); } else if (what == "banks" || what == "bank-dials") banks(what == "bank-dials"); else if (what == "roots") roots(); else if (what == "burls") burls(); else if (what == "tree-bark") treeBark(); else if (what == "closed") closed_and_still(); else if (what == "repeats") repeats(); else if (what == "dials") dials(); else if (what == "caves") caves(false); else if (what == "ice") ice(false); else if (what == "ice-dials") ice(true); else if (what == "soil") soil(false); else if (what == "soil-dials") soil(true); else if (what == "cave-dials") caves(true); else if (what == "presets") presets(); else if (what == "every-slab") every_slab(argc > 2 ? static_cast<std::size_t>(std::atoi(argv[2])) : 0U, argc > 3 ? static_cast<std::size_t>(std::atoi(argv[3])) : 1U); else if (what == "slabs") slabs(false); else if (what == "walls" || what == "wall-dials" || what == "wall-looks") walls(what); else if (what == "slab-dials") slabs(true); else if (what == "cave-rocks") caveRocks(false); else if (what == "cave-rock-dials") caveRocks(true); else if (what == "hollows") hollows(false); else if (what == "hollow-dials") hollows(true); else if (what == "lodes") lodes(false); else if (what == "lode-dials") lodes(true); else if (what == "crystals") crystals(); else if (what == "pockets") pockets(); else if (what == "metals") metals(); else if (what == "ores") ores(); else if (what == "ore-dials") ore_dials(); else if (what == "cliffs" || what == "columns") cliffs(what == "columns"); else if (what == "mistakes") mistakes(); else if (what == "scenes") scenes(); else { std::cerr << "unknown part " << what << '\n'; return 2; }
     if (failures == 0) std::cout << "vegetation tests passed: " << what << '\n';
     return failures == 0 ? 0 : 1;

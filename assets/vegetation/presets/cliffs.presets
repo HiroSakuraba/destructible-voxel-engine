@@ -452,3 +452,33 @@ field size=30 spacing=1 seed=1 quality=game
 light sky=physical azimuth=225 height=40 exposure=0.6
 ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
 view main x=0.6 z=4.9 eye=1.9 to_x=0 to_z=0 to_eye=2.1 fov=54
+
+preset white-marble-cliff
+about A white marble mountain wall with grey veins right through it
+tags marble quarry carrara mountain
+make cliff:big-wall marble=carrara width=22 tall=20 plants=10 top_plants=12 marble_pattern_size=1.6 gold=0.05 white=0.1
+voxel 0.2
+field size=90 spacing=1 seed=1 quality=game
+light sky=physical azimuth=225 height=40 exposure=0.5
+ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
+view main x=8 z=38 eye=7 to_x=0 to_z=0 to_eye=9.5 fov=44
+
+preset marble-quarry-face
+about Big squared blocks of black-cracked white marble, stepped like an old quarry
+tags marble quarry steps blocks
+make cliff:granite marble=invisible-grey thin_share=0 loose=0.25 dip=0 bed=1.6 blocks=1.6 edge=0.01 rust=0 missing=0.35 lean=0.06 width=11 tall=6
+voxel 0.05
+field size=40 spacing=1 seed=1 quality=game
+light sky=physical azimuth=225 height=40 exposure=0.5
+ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
+view main x=2 z=13 eye=2.6 to_x=0 to_z=0 to_eye=3.0 fov=54
+
+preset broken-viola-marble-cliff
+about A low rock face of white pieces in wine-red paste
+tags marble breccia red
+make cliff:cracked-face marble=viola-breccia width=6 tall=4 gold=0
+voxel 0.05
+field size=30 spacing=1 seed=1 quality=game
+light sky=physical azimuth=225 height=40 exposure=0.5
+ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
+view main x=0.8 z=6.4 eye=1.9 to_x=0 to_z=0 to_eye=1.95 fov=50

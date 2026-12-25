@@ -168,14 +168,14 @@ void Cliff::lay_beds(Float3 low, Float3 high, Rolls& r) { // hard beds with pack
         if (d.soft > 0.01F && r() < 0.35F + d.soft) { const float packet = thick * d.soft / (1.0F - d.soft) * r(0.5F, 1.9F); const float tone = r(); for (const float end = at + packet; at < end;) { const float t = d.softBed * r(0.45F, 1.7F); beds_.push_back({at, at + t, true, std::clamp(tone + r(-0.25F, 0.25F), 0.0F, 1.0F), 0.0F, static_cast<std::uint32_t>(r() * 4.0e9F), mate}); at += t; } }
     }
 }
-// `granite=NAME` with every setting that starts with `granite_`: the stone that this face is cut from
+// `granite=NAME` or `marble=NAME`, with every setting that starts with `granite_` or `marble_`: the stone that this face is cut from
 bool Cliff::take_stone(const std::string& name, std::map<std::string, std::string>& settings, std::uint32_t seed, float metres, Float3 middle, std::string* error) {
-    std::string kind = Wall::knows(name) ? Wall::stone(name) : name == "granite" || name == "pegmatite" ? "granite" : "plain"; if (const auto it = settings.find("granite"); it != settings.end()) { kind = it->second; settings.erase(it); }
+    std::string kind = Wall::knows(name) ? Wall::stone(name) : name == "granite" || name == "pegmatite" ? "granite" : "plain"; const std::string word = settings.contains("marble") ? "marble" : "granite", start = word + "_"; if (const auto it = settings.find(word); it != settings.end()) { kind = it->second; settings.erase(it); }
     if (kind == "plain") { if (!wall_) return true; set_error(error, "cliff:" + name + " needs a stone: granite=NAME"); return false; }
-    std::map<std::string, std::string> own; for (auto it = settings.begin(); it != settings.end();) if (it->first.starts_with("granite_")) { own.emplace(it->first.substr(8), it->second); it = settings.erase(it); } else ++it;
+    std::map<std::string, std::string> own; for (auto it = settings.begin(); it != settings.end();) if (it->first.starts_with(start)) { own.emplace(it->first.substr(start.size()), it->second); it = settings.erase(it); } else ++it;
     if (!colored_[0].empty() && !own.contains("light_color")) own.emplace("light_color", colored_[0]); if (!colored_[1].empty() && !own.contains("second_color")) own.emplace("second_color", colored_[1]); // the colours of the face count here too
-    std::string why; auto again = own; auto fine = std::make_shared<Granite>(), wide = std::make_shared<Granite>(); if (!fine->grow(kind, own, metres, kTile / 2048.0F, seed, &why) || !wide->grow(kind, again, metres, film_ ? 0.008F : 0.016F, seed, &why)) { set_error(error, why.starts_with("no granite") ? why + ", plain" : "granite_" + why); return false; }
-    for (auto& [k, v] : own) settings.emplace("granite_" + k, v); // unknown: named to the user as they wrote it
+    std::string why; auto again = own; auto fine = std::make_shared<Granite>(), wide = std::make_shared<Granite>(); if (!fine->grow(kind, own, metres, kTile / 2048.0F, seed, &why) || !wide->grow(kind, again, metres, film_ ? 0.008F : 0.016F, seed, &why)) { set_error(error, why.starts_with("no granite") ? why + ", plain" : start + why); return false; }
+    for (auto& [k, v] : own) settings.emplace(start + k, v); // unknown: named to the user as they wrote it
     if (kind != "granite" && !rusted_) d_.rust *= 0.45F; // or iron would hide the pattern
     grains_ = std::move(fine); stone_ = std::move(wide); stoneMiddle_ = middle; d_.grainy = false; return true;
 }

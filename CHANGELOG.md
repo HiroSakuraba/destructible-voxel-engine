@@ -7,6 +7,8 @@
   islands, seams, healed cracks, rust and depth in clear quartz. As polished or rough slabs and blocks (`slab:`), boulders (`stone:`), and in
   cliffs and caves (`granite=NAME`), as polygons or voxels, with some 25 dials.
 - Rock faces (`cliff:`): 16 kinds, from tilted sandstone and shale, chevron folds and slate to basalt columns, granite and undercuts.
+- Marble: 14 stones (`carrara`, `viola-breccia`, `lilac-marble`, `invisible-grey` ...) with pieces broken inside pieces, paste, veins that fork,
+  nets of fine cracks and mist. As slabs, boulders, cliffs (`marble=NAME`) and caves, polygons or voxels, with some 25 dials of their own.
 - Small leafy plants keep their leaves when they become voxels: only the empty corners of small leaf cards were looked at. Plants on rock keep their greens
   among the 250 colours a voxel object can have.
 - Great walls (`cliff:big-wall`, `ribs`, `headland` ... 9 kinds): continuous rock with arches that shells left, pillars, corners, ribs, lying

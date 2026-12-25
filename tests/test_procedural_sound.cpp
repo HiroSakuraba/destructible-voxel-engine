@@ -168,6 +168,15 @@ void behaviour() {
     std::size_t blocks{};
     while (!hit.finished() && blocks < 6000U) { hit.render(block.data(), block.size()); ++blocks; }
     require(hit.finished(), "one-shot finishes");
+    // Walking presets also work with animation-driven foot contacts.
+    for (const std::string_view name : {"Broken Glass Footsteps", "Metal Catwalk Footsteps", "Deep Mud Footsteps", "Carpet Footsteps"}) {
+        auto steps = procedural_preset_patch(name).value();
+        const auto walk = perform(steps, 2.0);
+        require(rms(walk, kRate) > 0.005, std::string(name) + " repeats while walking");
+        require(steps.set("pace", 0.0F), std::string(name) + " supports individual steps");
+        const auto single = perform(steps, 2.0);
+        require(rms(single, 0, kRate / 2) > 0.005 && rms(single, kRate) < 0.001, std::string(name) + " plays once");
+    }
     // Hostile values are contained.
     hit.set_parameter(9999U, 1.0F);
     hit.set_parameter(0U, std::numeric_limits<float>::quiet_NaN());

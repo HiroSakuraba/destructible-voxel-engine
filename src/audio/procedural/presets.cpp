@@ -216,6 +216,16 @@ constexpr ProceduralPresetInfo kPresets[] = {
      "gain=-10.1 pitch_low=190 pitch_high=460 sweep_time=9 sweep_shape=1 partner=0.6 partner_ratio=1.2 brass=0.8 flutter=0.12 horn_hz=700 horn_amount=0.5 breath=0.08 distance=300 space=0.6 space_size=80"},
     {"Reversing Beeper", "Signals", Signal,
      "gain=-8.4 pitch_low=1250 pitch_high=1250 brass=0.45 flutter=0 horn_hz=1500 horn_amount=0.6 breath=0 on_time=0.5 off_time=0.5 attack=0.004 release=0.02"},
+
+    // 96-99: footsteps through damaged buildings and their surroundings
+    {"Broken Glass Footsteps", "Ground", Surface,
+     "gain=-0.8 pace=94 step_time=0.35 heel=0.65 scuff=0.38 grain_rate=1450 grain_hz=6100 grain_spread=1.6 grain_ring=4 grain_level=0.7 chunk_rate=95 chunk_hz=3800 chunk_ring=38 chunk_level=0.85 hiss_level=0.12 hiss_hz=6600 thud_level=0.7 thud_hz=115 thud_ring=0.055"},
+    {"Metal Catwalk Footsteps", "Ground", Surface,
+     "gain=-9.7 pace=112 step_time=0.21 heel=0.95 scuff=0.1 grain_rate=450 grain_hz=4200 grain_ring=2 grain_level=0.3 chunk_rate=44 chunk_hz=980 chunk_ring=96 chunk_level=0.85 hiss_level=0.08 thud_level=1.5 thud_hz=185 thud_ring=0.31 space=0.32 space_size=14"},
+    {"Deep Mud Footsteps", "Ground", Surface,
+     "gain=3.7 pace=78 step_time=0.56 heel=0.35 scuff=0.58 grain_rate=850 grain_hz=620 grain_ring=0.6 grain_level=0.3 chunk_rate=28 chunk_hz=210 chunk_ring=8 chunk_level=0.4 hiss_level=0.25 hiss_hz=1200 thud_level=0.85 thud_hz=62 thud_ring=0.07 wet=1.6"},
+    {"Carpet Footsteps", "Ground", Surface,
+     "gain=2.7 pace=100 step_time=0.32 heel=0.48 scuff=0.32 grain_rate=3200 grain_hz=1800 grain_ring=0.35 grain_level=0.14 chunk_level=0 hiss_level=0.38 hiss_hz=2100 thud_level=0.9 thud_hz=86 thud_ring=0.075 high_cut=3600"},
 };
 static_assert(std::size(kPresets) >= 60U);
 

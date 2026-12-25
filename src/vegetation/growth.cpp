@@ -9,6 +9,7 @@
 #include "crystal.hpp"
 #include "hollow.hpp"
 #include "cliff.hpp"
+#include "quarry.hpp"
 #include "bank.hpp"
 #include "earth.hpp"
 #include "roots.hpp"
@@ -169,7 +170,7 @@ template <class List> std::string names_of(const List& list) { std::string s; fo
 std::vector<std::string> split_names(const std::string& s) { std::vector<std::string> out; std::size_t at = 0; while (at <= s.size()) { const auto end = std::min(s.find(',', at), s.size()); if (end > at) out.push_back(s.substr(at, end - at)); at = end + 1U; } return out; }
 } // namespace
 
-bool is_growth(const std::string& s) noexcept { return one_of(s, {"fungus:", "moss:", "lichen:", "trunk:", "stump:", "log:", "twig:", "stone:", "slab:", "cliff:", "cave:", "specimen:", "metal:", "ore:", "crystal:", "soil:", "bank:", "root:"}); }
+bool is_growth(const std::string& s) noexcept { return one_of(s, {"fungus:", "moss:", "lichen:", "trunk:", "stump:", "log:", "twig:", "stone:", "slab:", "cliff:", "quarry:", "cave:", "specimen:", "metal:", "ore:", "crystal:", "soil:", "bank:", "root:"}); }
 std::vector<SpeciesInfo> growths() {
     std::vector<SpeciesInfo> list;
     for (const auto& n : fungus_names()) list.push_back({"fungus:" + n, "fungus"});
@@ -185,6 +186,7 @@ std::vector<SpeciesInfo> growths() {
     for (const auto& s : cave_names()) list.push_back({"cave:" + s, "cave"});
     for (const auto& s : hollow_names()) list.push_back({"cave:" + s, "cave"});
     for (const auto& s : cliff_names()) list.push_back({"cliff:" + s, "cliff"});
+    for (const auto& s : quarry_names()) list.push_back({"quarry:" + s, "quarry"});
     for (const auto& s : earth_names()) list.push_back({"soil:" + s, "ground"});
     for (const auto& s : bank_names()) list.push_back({"bank:" + s, "ground"});
     for (const auto& s : root_names()) list.push_back({"root:" + s, "root"});
@@ -339,6 +341,12 @@ bool grow_growth(const PlantSpec& spec, std::map<std::string, std::string>& sett
         auto cliff = std::make_shared<Cliff>(); if (!cliff->grow(name, settings, film, spec.seed, error)) return false;
         for (auto& m : cliff->materials(film || ownMap ? size : std::max(size, 1024U))) out.materials.push_back(std::move(m));
         hostParts = 3U; out.crystals = cliff->crystals(); out.stone = true; out.inside = [cliff](Float3 p) { return cliff->inside(p); }; build = [cliff](Builder& b, int level) { cliff->build(b, level); };
+    }
+
+    if (form == "quarry") {
+        auto made = std::make_shared<Quarry>(); if (!made->grow(name, settings, film, spec.seed, error)) return false;
+        for (auto& m : made->materials(film || ownMap ? size : std::max(size, 1024U))) out.materials.push_back(std::move(m));
+        hostParts = 3U; out.crystals = Quarry::pond(made); out.sunk = made->sunk(); out.stone = true; out.drawn = true; out.inside = [made](Float3 p) { return made->inside(p); }; build = [made](Builder& b, int level) { made->build(b, level); };
     }
 
     HostSurface host;

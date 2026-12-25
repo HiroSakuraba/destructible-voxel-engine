@@ -86,7 +86,7 @@ std::vector<std::string> lichen_names() { std::vector<std::string> n; for (const
 bool plan_moss(const std::string& name, const GrowthContext& context, std::map<std::string, std::string>& settings, PlantAsset& out, GrowthLevel& level, std::string* error) {
     const auto found = std::find_if(std::begin(kMoss), std::end(kMoss), [&](const MossKind& k) { return name == k.name; });
     if (found == std::end(kMoss)) { set_error(error, "no moss is called '" + name + "'; there are " + known(kMoss)); return false; }
-    MossKind k = *found; Cover cover; cover.amount = context.form == "moss" ? 1.6F : 0.45F; cover.patch = 0.16F; cover.up = k.up; cover.salt = context.seed * 91U + code_of(name); if (context.form == "cliff") { cover.amount = 0.26F; cover.patch = 0.35F; cover.up = 2.4F; } // on ledges, where water stays
+    MossKind k = *found; Cover cover; cover.amount = context.form == "moss" ? 1.6F : 0.45F; cover.patch = 0.16F; cover.up = k.up; cover.salt = context.seed * 91U + code_of(name); if (context.form == "cliff" || context.form == "quarry") { cover.amount = 0.26F; cover.patch = 0.35F; cover.up = 2.4F; } // on ledges, where water stays
     Float3 deep = hex(k.deep), tip = hex(k.tip), old = hex(k.old); float height = 1.0F, density = 1.0F, most = context.film ? 34000.0F : 2600.0F, fruiting = 0.0F;
     if (!take_number(settings, "moss_cover", cover.amount, 0, 2, error) || !take_number(settings, "moss_patch", cover.patch, 0.005F, 5, error) || !take_number(settings, "moss_up", cover.up, -3, 6, error) || !take_number(settings, "moss_height", height, 0.05F, 8, error) ||
         !take_number(settings, "moss_density", density, 0, 6, error) || !take_number(settings, "moss_shoots", most, 0, 200000, error) || !take_number(settings, "moss_fruits", fruiting, 0, 1, error) || !take_color(settings, "moss_color", tip, error) || !take_color(settings, "moss_deep", deep, error)) return false;
@@ -100,7 +100,7 @@ bool plan_moss(const std::string& name, const GrowthContext& context, std::map<s
     }
     // Fewer shoots than there would be: each a little larger, the mat shows between them
     const float sparse = std::clamp(std::sqrt(std::min(k.shoots * density * 1.0e4F * host->area() * 0.4F, 1.0e7F) / std::max(static_cast<float>(seats->size()), 1.0F)), 1.0F, 2.4F);
-    const std::size_t hostParts = context.form == "stump" || context.form == "log" || context.form == "twig" || context.form == "trunk" ? 2U : context.form == "cliff" ? 3U : 1U;
+    const std::size_t hostParts = context.form == "stump" || context.form == "log" || context.form == "twig" || context.form == "trunk" ? 2U : context.form == "cliff" || context.form == "quarry" ? 3U : 1U;
     level = [=](Builder& b, int l) {
         const auto lift = [&](const Seat& s, float c) { return k.height * (0.30F + 0.5F * k.bulge * (clouds3(s.at * (1.0F / (k.height * 4.0F)), cover.salt + 9U) - 0.25F)) * soft(0.0F, 0.10F, c); };
         for (std::size_t part = 0; part < hostParts; ++part) {

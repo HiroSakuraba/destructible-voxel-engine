@@ -590,7 +590,7 @@ bool grow_plant(const PlantSpec& asked, PlantAsset& out, std::string* error) {
     out.heightMeters = height;
     if (kind != "leaf") number_leaves(out);
     // A cliff works out its own light, block by block
-    if (!spec.species.starts_with("cliff:") && !spec.species.starts_with("cave:") && !spec.species.starts_with("specimen:") && !spec.species.starts_with("metal:") && !spec.species.starts_with("ore:") && !spec.species.starts_with("soil:") && !spec.species.starts_with("bank:")) for (std::size_t l = 0; l < out.levels.size(); ++l) shade_crown(out.levels[l], out.minimum, out.maximum);
+    if (!spec.species.starts_with("cliff:") && !spec.species.starts_with("quarry:") && !spec.species.starts_with("cave:") && !spec.species.starts_with("specimen:") && !spec.species.starts_with("metal:") && !spec.species.starts_with("ore:") && !spec.species.starts_with("soil:") && !spec.species.starts_with("bank:")) for (std::size_t l = 0; l < out.levels.size(); ++l) shade_crown(out.levels[l], out.minimum, out.maximum);
 
     // Coarser levels until the last one is light. Finished ones (WeedsJS, turf) are kept and only continued.
     static constexpr std::array<float, 3> kKeep{0.42F, 0.40F, 0.42F};
@@ -604,7 +604,7 @@ bool grow_plant(const PlantSpec& asked, PlantAsset& out, std::string* error) {
     for (std::size_t l = 0; l < out.levels.size(); ++l) { out.levels[l].minimumPixels = l + 1U == out.levels.size() ? 0.0F : pixels; pixels *= 0.42F; }
     out.tips = find_tips(out);
     if (out.autumn.tiles >= 0.0F) for (auto& level : out.levels) add_wind(level, out.minimum.y, height, kind == "leaf" || spec.species.starts_with("weeds:") == false, out.autumn.still);
-    bool solid = false; for (const char* f : {"stone:", "slab:", "trunk:", "stump:", "log:", "cliff:", "cave:", "specimen:", "metal:", "ore:", "crystal:", "soil:", "bank:", "root:"}) solid = solid || spec.species.starts_with(f);
+    bool solid = false; for (const char* f : {"stone:", "slab:", "trunk:", "stump:", "log:", "cliff:", "quarry:", "cave:", "specimen:", "metal:", "ore:", "crystal:", "soil:", "bank:", "root:"}) solid = solid || spec.species.starts_with(f);
     if (solid) { // a rock seen from above is no flat picture: its last few hundred triangles stay to the end
         float wide = 0.0F; for (const PlantVertex& v : out.levels.back().vertices) wide = std::max(wide, v.x * v.x + v.z * v.z);
         out.picture.halfWidth = std::sqrt(wide); out.picture.bottom = out.minimum.y; out.picture.top = out.maximum.y;

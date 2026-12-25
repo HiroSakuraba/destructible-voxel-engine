@@ -105,7 +105,7 @@ std::string preset_line(const PlantPreset& p) { std::string s = quoted(p.spec.sp
 
 std::string preset_scene(const PlantPreset& p, float voxels, bool film, const PlantSpec* overrides) {
     const std::string form = p.spec.species.find(':') == std::string::npos ? "tree" : p.spec.species.substr(0U, p.spec.species.find(':'));
-    const bool piece = has(form, {"crystal", "metal", "ore", "specimen"}), small = piece || form == "soil" || has(form, {"stone", "fungus", "moss", "lichen", "twig", "leaf", "litter"}), rock = has(form, {"cliff", "cave"}), tree = form == "tree", soil = form == "soil", bank = form == "bank";
+    const bool piece = has(form, {"crystal", "metal", "ore", "specimen"}), small = piece || form == "soil" || has(form, {"stone", "fungus", "moss", "lichen", "twig", "leaf", "litter"}), rock = has(form, {"cliff", "cave", "quarry"}), tree = form == "tree", soil = form == "soil", bank = form == "bank";
     const auto setting = [&](const char* key) -> const std::string* { if (overrides) if (const auto it = overrides->settings.find(key); it != overrides->settings.end()) return &it->second; const auto it = p.spec.settings.find(key); return it == p.spec.settings.end() ? nullptr : &it->second; };
     float square = 2.4F; if (const std::string* size = setting("size"); soil && size) { try { square = std::stof(*size); } catch (...) {} }
     float tall = 0.0F; if (bank) { try { if (const std::string* t = setting("tall")) tall = std::stof(*t); } catch (...) {} } if (p.spec.heightMeters > 0.0F) tall = p.spec.heightMeters; if (overrides && overrides->heightMeters > 0.0F) tall = overrides->heightMeters; if (tall <= 0.0F) tall = bank_height(p.spec.species.substr(std::min<std::size_t>(5U, p.spec.species.size())));

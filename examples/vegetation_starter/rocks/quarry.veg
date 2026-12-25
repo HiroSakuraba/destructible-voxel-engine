@@ -1,0 +1,10 @@
+DVE_VEGETATION 1
+# White marble cut in steps around a still pool. Try other names: dve_grow_plant --presets quarry
+field size=60 spacing=1 seed=1 quality=game
+wind speed=0
+light sky=physical azimuth=215 height=45 exposure=0.7
+ground soil=gravel hills=0 bumps=0.02 tile=3 shade=0.5
+place quarry:white-marble-pool x=0 z=0
+
+view main x=1 z=13 eye=5.5 to_x=0 to_z=-4 to_eye=5.5 fov=62
+view corner x=6 z=6 eye=2 to_x=-6 to_z=-5 to_eye=4 fov=60

@@ -142,9 +142,79 @@ entry, e.g. `package entry integrity check failed`), `4` hash/reference mismatch
 - `--quality fast|balanced|reference` picks the lighting cost. `fast` (default) uses hard sun
   shadows and hemisphere ambient; `balanced` adds the environment's GI mode capped at 2 samples;
   `reference` uses the environment unchanged (soft shadows, 4-sample one-bounce GI).
-- A future Vulkan/D3D12 presenter implements `IPlayerRenderer` directly (render from
-  `render_objects()` and present to its own swapchain), or implements only `IFrameBlitter` to
-  keep CPU tracing but present through the GPU.
+- The Vulkan player supports optional procedural clouds and rain with either sky model.
+  Omit `--weather` to keep the original scene background.
+
+#### Weather in the Vulkan player
+
+```sh
+dve_player path/to/game.dvepak --renderer vulkan --sky physical --weather breeze
+dve_player path/to/game.dvepak --renderer vulkan --sky physical --weather storm
+```
+
+| Preset | Wind | Cloud base | Appearance |
+| --- | ---: | ---: | --- |
+| `calm` | 3.2 m/s | 1400 m | Sparse, slow clouds |
+| `breeze` | 8.5 m/s | 1200 m | Broken clouds with more coverage |
+| `rain` | 11 m/s | 800 m | Low cloud, mist and steady streaks |
+| `storm` | 21 m/s | 650 m | Darker overcast with denser, slanted rain |
+| `cirrus` | 18 m/s | 6400 m | Translucent ice filaments and broken high cloud |
+| `dusk` | 6 m/s | 1700 m | Peach horizon under two layers of blue-grey cloud |
+| `highlands` | 9 m/s | 1350 m | Broad shaded bases and sunlit breaks |
+| `coastal` | 12 m/s | 700 m | Low, dry stratus with a hazy horizon |
+| `cumulus` | 5.5 m/s | 1500 m | White towers against clear blue |
+
+The presets from `cirrus` onward generate their own sky colors for views below the clouds.
+They need no photos or texture assets. For the reference angles, look toward −Z
+with a 74° horizontal field of view at time zero. Aim 67° up for `cirrus`, 2° up
+for `dusk`, 5° down for `highlands`, 7° down for `coastal` and 5° up for `cumulus`.
+The player sets a low sun for `dusk` unless you supply `--sun`. Its azimuth controls
+where the warmest part of the sunset appears.
+
+Five more skies feature distant storms, cloudlets and iridescence. Look toward −Z
+with a horizontal field of view of 74° to see the featured formation. The angle
+in the last column is the camera pitch above horizontal.
+
+| Preset | Appearance | Pitch |
+| --- | --- | ---: |
+| `anvil` | Sunlit thunderhead, low shelf and a warm ground strike | 22.4° |
+| `lightning` | Rippled storm ceiling and cold branching lightning | 20.2° |
+| `altocumulus` | Broken field of small cloudlets with blue gaps | 56° |
+| `iridescent` | Curled cloud with a gold rim and spectral fringe | 41° |
+| `nacreous` | Thin pearly lenses above a sunset | 28° |
+
+The cloudscape presets use a 69° horizontal field of view facing −Z. The
+two cloud seas include sky below the horizon, so an elevated camera without
+nearby foreground geometry gives the clearest view.
+
+| Preset | Appearance | Pitch |
+| --- | --- | ---: |
+| `sunset-tower` | Peach-lit tower above a blue-gray shelf | 16.7° |
+| `silver-tower` | White billows with deep shadows and a dark blue sky | 26.1° |
+| `cloud-sea` | Lavender cloud tops and a peach horizon | −3.4° |
+| `golden-cloud-sea` | Gold-lit foreground and a distant dark tower | −3.4° |
+| `asperitas` | A turbulent ceiling with copper ridges | 21.8° |
+
+Five additional presets cover gaps in the reference set. Use `mammatus` for
+hanging pouches, `lenticular` for stacked wave clouds, `nimbostratus` for
+steady rain under a low deck, `cirrostratus` for a thin veil with a sun halo,
+or `virga` for distant rain shafts that fade aloft. The lenticular and virga
+formations are centered toward −Z. The halo follows the scene sun.
+See [cloud and rain rendering notes](WEATHER_RENDERING.md) for the reference
+coverage and proposed improvements.
+
+**Flashing light.** `anvil` and `lightning` start with a flash that fades over
+the following second and repeats every eight or six seconds respectively.
+`--still` freezes those presets at the first strike. These are sky effects only.
+They do not trigger nearby rain, thunder, damage or light on scene objects.
+The spectral colors are artistic approximations of cloud iridescence.
+
+For a custom player, set `PlayerRenderView::weather` to a `::rtp::atmo::WeatherPreset`
+and supply elapsed seconds in `weatherSeconds`. Freeze that time for repeatable stills.
+The cloud layer uses world height in metres and the scene sun direction. It is drawn
+only on background pixels. Rain is a depth-tested visual effect with three distance
+bands. It does not detect roofs, collide with surfaces, or change gameplay physics.
+The weather pass skips submerged views. The cloud fields do not cast shadows on the scene or appear in reflections.
 
 On an 8-core box without a GPU, the sample scene at 480×270 takes about 32 ms per frame with all
 cores (`fast`), about 63 ms with `--threads 4`, about 56 ms with `balanced` and about 100 ms with

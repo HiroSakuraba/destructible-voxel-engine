@@ -168,7 +168,7 @@ struct PlantPreset {
 [[nodiscard]] std::vector<PlantPreset> find_presets(std::string_view words);
 [[nodiscard]] std::optional<PlantPreset> plant_preset(std::string_view name, std::string* error = nullptr); // with or without "preset:"
 [[nodiscard]] std::string preset_line(const PlantPreset& preset);   // `species key=value ...`, for a `place` line
-[[nodiscard]] std::string preset_scene(const PlantPreset& preset, float voxelMeters = 0.0F, bool film = false); // a whole .veg file with a camera that fits
+[[nodiscard]] std::string preset_scene(const PlantPreset& preset, float voxelMeters = 0.0F, bool film = false, const PlantSpec* overrides = nullptr); // a whole .veg file with a camera that fits; overrides (seed, height, settings) win over the preset, as beside its name
 void add_preset_folder(const std::filesystem::path& folder);        // one's own .presets files, beside those of the engine
 
 [[nodiscard]] bool grow_plant(const PlantSpec& spec, PlantAsset& out, std::string* error = nullptr);

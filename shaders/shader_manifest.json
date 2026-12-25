@@ -3704,6 +3704,12 @@
           "register": "s7"
         },
         {
+          "name": "gCloudSkySampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s8"
+        },
+        {
           "name": "gSceneColor",
           "kind": "sampled_texture",
           "access": "read",
@@ -3744,6 +3750,123 @@
           "kind": "sampled_texture",
           "access": "read",
           "register": "t7"
+        },
+        {
+          "name": "gCloudSky",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t8"
+        }
+      ]
+    },
+    {
+      "name": "player_cloud_ps",
+      "source": "player_cloud_ps.hlsl",
+      "stage": "pixel",
+      "entry": "main",
+      "profile": "ps_6_0",
+      "bindings": [
+        {
+          "name": "PlayerPresentConstants",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b0"
+        },
+        {
+          "name": "gSceneSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s0"
+        },
+        {
+          "name": "gDepthSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s2"
+        },
+        {
+          "name": "gSkyBackgroundSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s3"
+        },
+        {
+          "name": "gAerialTransmittanceSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s4"
+        },
+        {
+          "name": "gAerialInscatterSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s5"
+        },
+        {
+          "name": "gRtpVolumeSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s6"
+        },
+        {
+          "name": "gFogSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s7"
+        },
+        {
+          "name": "gCloudSkySampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s8"
+        },
+        {
+          "name": "gSceneColor",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t0"
+        },
+        {
+          "name": "gSceneDepth",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t2"
+        },
+        {
+          "name": "gSkyBackground",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t3"
+        },
+        {
+          "name": "gAerialTransmittance",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t4"
+        },
+        {
+          "name": "gAerialInscatter",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t5"
+        },
+        {
+          "name": "gRtpVolume",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t6"
+        },
+        {
+          "name": "gFog",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t7"
+        },
+        {
+          "name": "gCloudSky",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t8"
         }
       ]
     },

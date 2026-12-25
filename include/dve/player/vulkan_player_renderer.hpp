@@ -72,6 +72,8 @@ struct VulkanPlayerRendererOptions {
     // Background: RenderEnvironment::skyColor as the CPU renderer's screen-space zenith gradient
     // (CpuPlayerRendererOptions::skyGradient), or flat when false.
     bool skyGradient{true};
+    // Render the ray-marched sky presets at half width and height.
+    bool halfResolutionClouds{false};
     // Cascaded sun shadows. cascadeCount 0 disables the shadow pass (sun stays unshadowed).
     std::uint32_t shadowCascades{3};
     std::uint32_t shadowCascadeResolution{1024};

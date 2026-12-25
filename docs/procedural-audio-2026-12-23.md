@@ -1,6 +1,6 @@
 # Procedural sound
 
-DVE can synthesize sound effects live, with no recordings: 96 presets on 11 models, each model with
+DVE can synthesize sound effects live, with no recordings: 100 presets on 11 models, each model with
 27 to 46 named parameters. Sounds play through `AudioMixer` like samples do (3D position, Doppler,
 occlusion, buses, reverb), or can be baked to `.dvesample`/WAV.
 
@@ -24,6 +24,15 @@ The same from a command line:
     dve_sound render "Granite Boulder Impact" hit.wav size=2.5 shards=80 --take 3
     dve_sound render "Forest Canopy Wind Rustle" wind.dvesample --loop --seconds 12
     dve_sound save "Exotic V10" race.dveproc redline_rpm=11000 --morph "Grand Tourer V12" 0.3
+
+## Footsteps
+
+The Ground presets include Broken Glass Footsteps, Metal Catwalk Footsteps, Deep Mud Footsteps
+and Carpet Footsteps (IDs 96–99). Each starts at a walking pace. Set `pace` in steps per minute
+for continuous playback, or use `pace=0` and trigger once per foot contact in an animation.
+
+    dve_sound render "Metal Catwalk Footsteps" walk.wav pace=112 --seconds 5
+    dve_sound render "Broken Glass Footsteps" step.wav pace=0 --take 2
 
 ## Models
 

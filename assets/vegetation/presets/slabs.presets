@@ -257,7 +257,7 @@ tags marble white purple pink kitchen counter polished
 make slab:lilac-marble
 voxel 0.02
 field size=30 spacing=0.8 seed=1 quality=game
-light sky=physical azimuth=205 height=62 exposure=0.52
+light sky=physical azimuth=205 height=62 exposure=0.74
 ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
 view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
 
@@ -267,7 +267,7 @@ tags marble white grey arabescato broken kitchen counter polished
 make slab:storm-breccia
 voxel 0.02
 field size=30 spacing=0.8 seed=1 quality=game
-light sky=physical azimuth=205 height=62 exposure=0.52
+light sky=physical azimuth=205 height=62 exposure=0.74
 ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
 view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
 
@@ -277,7 +277,7 @@ tags marble white violet lilac cracks kitchen counter polished
 make slab:violet-net
 voxel 0.02
 field size=30 spacing=0.8 seed=1 quality=game
-light sky=physical azimuth=205 height=62 exposure=0.52
+light sky=physical azimuth=205 height=62 exposure=0.74
 ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
 view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
 
@@ -287,7 +287,7 @@ tags marble white grey classic statue bathroom kitchen counter polished
 make slab:carrara
 voxel 0.02
 field size=30 spacing=0.8 seed=1 quality=game
-light sky=physical azimuth=205 height=62 exposure=0.52
+light sky=physical azimuth=205 height=62 exposure=0.74
 ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
 view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
 
@@ -297,7 +297,7 @@ tags marble calacatta viola wine burgundy broken kitchen counter polished
 make slab:viola-breccia
 voxel 0.02
 field size=30 spacing=0.8 seed=1 quality=game
-light sky=physical azimuth=205 height=62 exposure=0.52
+light sky=physical azimuth=205 height=62 exposure=0.74
 ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
 view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
 
@@ -307,7 +307,7 @@ tags marble green purple white flowing kitchen counter polished
 make slab:green-violet-flow
 voxel 0.02
 field size=30 spacing=0.8 seed=1 quality=game
-light sky=physical azimuth=205 height=62 exposure=0.52
+light sky=physical azimuth=205 height=62 exposure=0.74
 ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
 view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
 
@@ -317,7 +317,7 @@ tags marble calacatta viola cream violet kitchen counter polished
 make slab:viola-stretched
 voxel 0.02
 field size=30 spacing=0.8 seed=1 quality=game
-light sky=physical azimuth=205 height=62 exposure=0.52
+light sky=physical azimuth=205 height=62 exposure=0.74
 ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
 view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
 
@@ -327,7 +327,7 @@ tags marble purple black gold rust white kitchen counter polished
 make slab:plum-storm
 voxel 0.02
 field size=30 spacing=0.8 seed=1 quality=game
-light sky=physical azimuth=205 height=62 exposure=0.52
+light sky=physical azimuth=205 height=62 exposure=0.74
 ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
 view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
 
@@ -337,7 +337,7 @@ tags marble white black grey cracks smoke kitchen counter polished
 make slab:invisible-grey
 voxel 0.02
 field size=30 spacing=0.8 seed=1 quality=game
-light sky=physical azimuth=205 height=62 exposure=0.52
+light sky=physical azimuth=205 height=62 exposure=0.74
 ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
 view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
 
@@ -347,7 +347,7 @@ tags marble white gold calacatta warm kitchen counter polished
 make slab:golden-calacatta
 voxel 0.02
 field size=30 spacing=0.8 seed=1 quality=game
-light sky=physical azimuth=205 height=62 exposure=0.52
+light sky=physical azimuth=205 height=62 exposure=0.74
 ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
 view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
 
@@ -357,7 +357,7 @@ tags marble black white dark kitchen counter polished
 make slab:black-marquina
 voxel 0.02
 field size=30 spacing=0.8 seed=1 quality=game
-light sky=physical azimuth=205 height=62 exposure=0.52
+light sky=physical azimuth=205 height=62 exposure=0.74
 ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
 view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
 
@@ -367,7 +367,7 @@ tags marble green dark verde kitchen counter polished
 make slab:forest-green
 voxel 0.02
 field size=30 spacing=0.8 seed=1 quality=game
-light sky=physical azimuth=205 height=62 exposure=0.52
+light sky=physical azimuth=205 height=62 exposure=0.74
 ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
 view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
 
@@ -377,7 +377,7 @@ tags marble brown cream dark kitchen counter polished
 make slab:brown-emperador
 voxel 0.02
 field size=30 spacing=0.8 seed=1 quality=game
-light sky=physical azimuth=205 height=62 exposure=0.52
+light sky=physical azimuth=205 height=62 exposure=0.74
 ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
 view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
 
@@ -387,7 +387,7 @@ tags marble red rosso white kitchen counter polished
 make slab:red-coral
 voxel 0.02
 field size=30 spacing=0.8 seed=1 quality=game
-light sky=physical azimuth=205 height=62 exposure=0.52
+light sky=physical azimuth=205 height=62 exposure=0.74
 ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
 view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
 
@@ -397,7 +397,7 @@ tags marble white quarry rough building statue
 make slab:carrara finish=split edges=rough width=1.2 tall=0.8 thick=0.4 beams=0
 voxel 0.02
 field size=30 spacing=0.8 seed=1 quality=game
-light sky=physical azimuth=205 height=62 exposure=0.52
+light sky=physical azimuth=205 height=62 exposure=0.74
 ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
 view main x=1.6 z=2.6 eye=1.5 to_x=0 to_z=0 to_eye=0.45 fov=46
 
@@ -407,7 +407,7 @@ tags marble green quarry rough building
 make slab:forest-green finish=split edges=rough width=1.2 tall=0.8 thick=0.4 beams=0
 voxel 0.02
 field size=30 spacing=0.8 seed=1 quality=game
-light sky=physical azimuth=205 height=62 exposure=0.52
+light sky=physical azimuth=205 height=62 exposure=0.74
 ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
 view main x=1.6 z=2.6 eye=1.5 to_x=0 to_z=0 to_eye=0.45 fov=46
 
@@ -417,6 +417,6 @@ tags marble calacatta viola matt wall
 make slab:viola-breccia finish=honed edges=polished corner=0.12
 voxel 0.02
 field size=30 spacing=0.8 seed=1 quality=game
-light sky=physical azimuth=205 height=62 exposure=0.52
+light sky=physical azimuth=205 height=62 exposure=0.74
 ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
 view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46

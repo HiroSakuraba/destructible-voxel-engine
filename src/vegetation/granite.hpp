@@ -15,7 +15,7 @@ public:
     // For rock faces, where one map repeats: `broad` is the colour of a hand's breadth without its crystals, `grains` only the crystals of the main rock
     [[nodiscard]] Float3 broad(Float3 p) const { return look(p, {0, 0, 1}, true).color; }
     [[nodiscard]] Look grains(Float3 p) const;
-    [[nodiscard]] Float3 mean() const noexcept;
+    [[nodiscard]] Float3 mean() const noexcept; // of what `grains` gives
     [[nodiscard]] bool plain() const noexcept { return r_.lay2.share <= 0 && r_.lay3.share <= 0 && r_.vein[0].form == 0 && !marble_; } // no layers, islands or veins
     [[nodiscard]] float soak() const noexcept { return soak_; }
     [[nodiscard]] float grain() const noexcept { return main_.grain; }
@@ -47,7 +47,7 @@ private:
     [[nodiscard]] Pick crystals(const Rock& r, Float3 f, Float3 p, Float3 out, std::uint32_t salt, const Even& even, bool broad) const;
     [[nodiscard]] Float3 depth(Float3 color, Float3 p, Float3 out, float size) const noexcept;
     void vein(const Vein& v, Float3 f, Float3 p, std::uint32_t salt, const Even& even, Look& look, float& near, bool broad) const;
-    std::shared_ptr<const Marble> marble_; Float3 mean_{};
+    std::shared_ptr<const Marble> marble_;
     Recipe r_{}; Rock main_{}, second_{}, third_{}; Even clump_[3]{}, lay2_{}, lay3_{}, vein_[3]{}, rust_{}, shard_{}, spray_{};
     Float3 bed_{0, 1, 0}, run_{1, 0, 0}, side_{0, 0, 1}, netTone_{}, shardTone_{}, rustTone_{}, bladeTone_{}, needleTone_{}, garnetTone_{};
     float scale_{1}, texel_{0.001F}, contrast_{1}, tint_{}, soak_{}; Float3 tintTone_{1, 1, 1}; std::uint32_t salt_{};

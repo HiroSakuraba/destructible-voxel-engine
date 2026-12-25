@@ -65,7 +65,7 @@ bool Granite::grow(const std::string& name, std::map<std::string, std::string>& 
     lay2_ = measure([&](Float3 f) { return layer(f, r_.lay2.size, r_.lay2.along, salt_ + 200U); }); lay3_ = measure([&](Float3 f) { return layer(f, r_.lay3.size, r_.lay3.along, salt_ + 220U); });
     for (std::uint32_t i = 0; i < 3U; ++i) vein_[i] = measure([&](Float3 f) { return layer(f, r_.vein[i].apart * 1.3F, 1.5F, salt_ + 300U + i * 40U); });
     rust_ = measure([&](Float3 f) { return layer(f, r_.rustSize, 1.6F, salt_ + 420U); }); shard_ = measure([&](Float3 f) { return layer(f, 0.35F * scale_, 1.6F, salt_ + 440U); }); spray_ = measure([&](Float3 f) { return layer(f, 0.4F * scale_, 1.3F, salt_ + 460U); });
-    if (marble) { marble->tune(spots); marble_ = std::move(marble); Float3 sum{}; for (int i = 0; i < 400; ++i) sum = sum + broad({roll(-1, 1) * reach, roll(-0.65F, 0.65F) * reach, roll(-0.2F, 0.2F) * reach}); mean_ = sum * (1.0F / 400.0F); }
+    if (marble) { marble->tune(spots); marble_ = std::move(marble); }
     return true;
 }
 
@@ -143,7 +143,7 @@ void Granite::vein(const Vein& v, Float3 f, Float3 p, std::uint32_t salt, const 
     Float3 c = mix(v.tone, v.tone2, std::clamp(streak, 0.0F, 1.0F)); if (v.form == 'f') c = mix(c, v.tone, 0.75F * soft(0.55F * wide, 0.95F * wide, d)); look.color = mix(look.color, c, cover); look.rough = std::lerp(look.rough, 0.16F, cover); look.height -= 0.0008F * cover * v.ragged; look.clear *= 1.0F - 0.6F * cover;
 }
 
-Float3 Granite::mean() const noexcept { if (marble_) return mean_; Float3 sum{}; for (const Mineral& m : main_.m) sum = sum + m.tone * m.share; return sum; }
+Float3 Granite::mean() const noexcept { Float3 sum{}; for (const Mineral& m : main_.m) sum = sum + m.tone * m.share; return sum; }
 Granite::Look Granite::grains(Float3 p) const { Rock r = main_; r.lines = 0; if (r.clumps > 0.08F) r.clump *= 0.35F; const Pick k = crystals(r, p, p, {0, 0, 1}, salt_ + 100U, clump_[0], false); return {k.color, k.rough, k.stand, k.clear}; }
 Granite::Look Granite::at(Float3 p, Float3 out) const { return look(p, out, false); }
 Granite::Look Granite::look(Float3 p, Float3 out, bool broad) const {

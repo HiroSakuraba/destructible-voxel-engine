@@ -476,7 +476,7 @@ view main x=2 z=13 eye=2.6 to_x=0 to_z=0 to_eye=3.0 fov=54
 preset broken-viola-marble-cliff
 about A low rock face of white pieces in wine-red paste
 tags marble breccia red
-make cliff:cracked-face marble=viola-breccia width=6 tall=4 gold=0
+make cliff:cracked-face marble=viola-breccia width=6 tall=4 gold=0 grey=0 crust=0 white=0 streaks=0.1 rust=0 spots=0.05 net=0.12 marble_pattern_size=0.55
 voxel 0.05
 field size=30 spacing=1 seed=1 quality=game
 light sky=physical azimuth=225 height=40 exposure=0.5

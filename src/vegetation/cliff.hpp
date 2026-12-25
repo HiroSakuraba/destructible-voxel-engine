@@ -15,6 +15,13 @@ public:
     [[nodiscard]] PlantInside inside(Float3 p) const;
     [[nodiscard]] Float3 bare(Float3 p) const; // the rock without its ores
     [[nodiscard]] std::shared_ptr<const PlantCrystals> crystals() const;
+    // As the rock of a cave. `walls`: metres to the smooth wall, below 0 in rock. Takes `rock` and every setting that starts with `rock_`.
+    using Walls = std::function<float(Float3)>;
+    [[nodiscard]] bool fill(std::map<std::string, std::string>& settings, bool film, std::uint32_t seed, Float3 low, Float3 high, float finest, const Walls& walls, std::string* error);
+    [[nodiscard]] float body(Float3 p, float wall) const noexcept;   // metres to the blocks that still stand
+    struct Face { Float3 color; Float3 at; Float3 n; bool thin{}, bedding{}; }; // `at`, `n` in the frame of the beds, for the maps
+    [[nodiscard]] Face face_at(Float3 p, Float3 n) const noexcept;
+    [[nodiscard]] float worn() const noexcept { return worn_; }
     struct Dials {
         float width{7}, height{4}, dip{0}, face{90}, bed{0.35F}, softBed{0.03F}, soft{0.3F}, joint{0.55F}, joint2{0.45F}, loose{0.5F}, skew{0};
         float ragged{0.35F}, recess{0.12F}, missing{0.35F}, lean{0.12F}, fold{0}, foldLength{2}, foldSharp{0}, arc{0};
@@ -22,6 +29,7 @@ public:
         Float3 hard{}, hard2{}, softer{}, rusty{}, tint{};
         bool columns{}, polished{}, grainy{};
     };
+    [[nodiscard]] const Dials& dials() const noexcept { return d_; }
 private:
     struct Bed { float low{}, high{}; bool soft{}; float tone{}, stick{}; std::uint32_t code{}, mate{}; }; // beds with one mate share the joints that face the wall
     struct Cell { int l{}, i{}, k{}; };
@@ -57,6 +65,11 @@ private:
     void line(Builder& b, float step, int rays) const; // the wall of the pocket
     void raise(Builder& b, const Three& t, std::uint32_t vein, float fine) const; // a piece of vein, broken rough
     void ores();
+    [[nodiscard]] bool start(const std::string& name, std::map<std::string, std::string>& settings, bool film, std::uint32_t seed, float& blocks, std::string* error); // dials and salt
+    void turn_frame();
+    void lay_beds(Float3 low, Float3 high, Rolls& r);
+    [[nodiscard]] bool kept(Cell c) const noexcept;                 // of the rock of a cave
+    std::vector<std::uint64_t> kept_; float worn_{}, margin_{}, reach_{};
 };
 [[nodiscard]] std::vector<std::string> cliff_names();
 } // namespace dve::vegetation

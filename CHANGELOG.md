@@ -16,6 +16,8 @@
 - The 32 mineral specimens of the crystal library can stand in any field as `crystal:NAME`, clear parts included, as polygons or voxels.
 - Ten whole places in rock (`cave:mouth`, `niches`, `overhang`, `shelter`, `alcove`, `rift`, `window`, `lavatube`, `cavern`, `selenite`), with
   daylight that comes in through their openings, as polygons or voxels.
+- Whole caves can be cut out of any rock of `cliff:` (`rock=shale`, `granite`, `columns` ...), with ore veins, pockets of crystals, boulders of any
+  `stone:` and dripstone (`stalactites=`, `straws=`, `stalagmites=`, `columns=`, `draperies=`) in them.
 - Nine caves in glaciers and snow (`cave:ice-tunnel`, `ice-vault`, `ice-slot`, `ice-keyhole`, `ice-channel`, `ice-pool`, `ice-mouth`, `snow-tunnel`,
   `snow-room`): light that comes through the ice, scooped walls with bright rims, ash, bubbles, cracks, fractures, scratches, inclusions and
   frosted patches as dials, as polygons or voxels.

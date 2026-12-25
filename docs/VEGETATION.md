@@ -168,7 +168,19 @@ and the light in it is gathered from its openings and from wall to wall.
 - Hall only: `stream`, `murk`, `ripples`, `water_color`. Room of selenite only: `beams`, `beam_size`, `blades` (0 to 2000), `blade_size`, `milk`, `notches`, `spread`, `crystal_color`.
 
 They stand open towards +z; the window is looked out of from -z. Give a dark one a high `exposure`. Good voxel sizes are 0.05 to 0.08, and 0.2
-for the hall. The rock is limestone or lava of its own: ore veins, pockets and the kinds of `cliff:` and `stone:` do not reach into it.
+for the hall.
+
+The other rock makers reach into these places (not into those of ice):
+
+- `rock=NAME` cuts the cave out of any rock of `cliff:`, with its beds, joints and columns: `rock=shale`, `granite`, `columns`. The dials of that
+  rock go along with `rock_` in front (`rock_bed`, `rock_dip`, `rock_dip_face`, `rock_blocks`, `rock_loose`, `rock_fold`, `rock_color` ...).
+  `rock_worn` (0 to 1) grinds the blocks smooth, as running water does.
+- `ore=NAME` runs veins of any `ore:` through the walls, with the dials of ore in rock faces (`ore_x`, `ore_y`, `ore_dip`, `ore_width`, `ore_rich` ...).
+- `pocket=0.8` opens a pocket of crystals in the wall, with `pocket_x`, `pocket_y`, `lining` (`quartz` or `calcite`), `quartz=amethyst`; `scattered` strews
+  crystals. Not together with `stream`, `beams` or `blades`.
+- `stone=NAME` makes the boulders of any `stone:`, with its dials as `stone_wear`, `stone_cracks` ...
+- `stalactites`, `straws`, `stalagmites`, `columns`, `draperies` (how many of each), `drip_size`, `drip_color`, `drip_color2` grow dripstone where water would drip.
+
 Examples: `rocks/cave_mouths.veg`, `cave_window.veg`, `lava_tube.veg`, `great_cavern.veg`, `crystal_cave.veg`.
 
 ### Caves in ice and snow: `cave:ice-tunnel` and others

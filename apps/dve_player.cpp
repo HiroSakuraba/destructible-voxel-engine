@@ -143,6 +143,9 @@ window / rendering
   --rtp-once                play a one-shot effect once instead of looping it
   --rtp-impacts             voxel damage inside the effect's volume sets off a burst there
   --vegetation FILE.veg     vulkan: grow a field of plants (docs/VEGETATION.md)
+  --preset NAME             vulkan: show one named preset, camera and light included
+                            (docs/PRESETS.md; dve_grow_plant --presets lists them)
+  --preset-voxels           the same preset built of voxels
   --vegetation-quality game|film   override the file's preset
   --vegetation-view NAME    look from a view of the file
   --season 0..1             override the file's season: 0 summer, 0.45 full colour, 1 dry
@@ -210,6 +213,7 @@ struct Options {
     bool vulkan{};
     bool vsync{true};
     std::filesystem::path vegetation{};
+    std::string preset{}; bool presetVoxels{};
     std::string vegetationQuality{}, vegetationView{};
     std::optional<std::pair<float, float>> sun;
     std::optional<float> season, wetness, rain;
@@ -383,6 +387,10 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
         } else if (argument == "--vegetation") {
             if (!(v = value())) return bad("--vegetation needs a .veg path");
             options.vegetation = *v;
+        } else if (argument == "--preset") {
+            if (!(v = value())) return bad("--preset needs a name; dve_grow_plant --presets lists them");
+            options.preset = *v;
+        } else if (argument == "--preset-voxels") { options.presetVoxels = true;
         } else if (argument == "--vegetation-quality") {
             if (!(v = value()) || (*v != "game" && *v != "film")) return bad("--vegetation-quality must be game or film");
             options.vegetationQuality = *v;
@@ -806,18 +814,26 @@ int run(int argc, char** argv) {
     // --- Plants -----------------------------------------------------------------------------
     std::unique_ptr<vegetation::VegetationField> plants;
     const vegetation::VegetationViewpoint* plantView = nullptr;
-    if (!options.vegetation.empty()) {
+    if (!options.vegetation.empty() || !options.preset.empty()) {
         const auto start = Clock::now();
+        std::string text;
+        if (!options.preset.empty()) {
+            const auto preset = vegetation::plant_preset(options.preset, &error);
+            if (!preset) { std::cerr << "dve_player: " << error << '\n'; return kExitContentError; }
+            text = vegetation::preset_scene(*preset, options.presetVoxels ? (preset->voxelMeters > 0.0F ? preset->voxelMeters : 0.01F) : 0.0F, options.vegetationQuality == "film");
+        } else {
         std::ifstream file(options.vegetation, std::ios::binary);
-        const std::string text(std::istreambuf_iterator<char>(file), {});
+        text.assign(std::istreambuf_iterator<char>(file), {});
         if (!file) { std::cerr << "dve_player: cannot read " << options.vegetation.string() << '\n'; return kExitContentError; }
+        }
         std::optional<vegetation::PlantQuality> quality;
         if (!options.vegetationQuality.empty()) quality = options.vegetationQuality == "film" ? vegetation::PlantQuality::Film : vegetation::PlantQuality::Game;
-        if (!(plants = vegetation::load_vegetation(text, quality, &error))) { std::cerr << "dve_player: " << options.vegetation.string() << ": " << error << '\n'; return kExitContentError; }
+        if (!(plants = vegetation::load_vegetation(text, quality, &error))) { std::cerr << "dve_player: " << (options.preset.empty() ? options.vegetation.string() : "preset " + options.preset) << ": " << error << '\n'; return kExitContentError; }
         if (options.season) plants->season = *options.season;
         if (options.wetness) plants->wetness = *options.wetness;
         if (options.rain) plants->rain = *options.rain;
         for (const auto& v : plants->viewpoints) if (v.name == options.vegetationView) plantView = &v;
+        if (plantView == nullptr && options.vegetationView.empty() && !options.preset.empty() && !plants->viewpoints.empty()) plantView = &plants->viewpoints.front();
         if (plantView == nullptr && !options.vegetationView.empty()) { std::cerr << "dve_player: the .veg file has no view '" << options.vegetationView << "'\n"; return kExitUsage; }
         log("grew " + std::to_string(plants->groups.size()) + " plants, placed " + std::to_string(plants->instance_count()) + " copies in " +
             format_ms(std::chrono::duration<double, std::milli>(Clock::now() - start).count()) + " ms");

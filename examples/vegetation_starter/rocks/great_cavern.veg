@@ -1,0 +1,8 @@
+DVE_VEGETATION 1
+# A great hall with a stream; a low sun shines in through a wide opening and haze turns the shade blue
+field size=120 spacing=1.5 seed=1 quality=game
+wind speed=0
+light sky=physical azimuth=72 height=13 exposure=4.5 mist=0.0008 mist_color=#8fb4dc
+ground soil=dirt hills=0 bumps=0.05 tile=3 shade=0.3
+place cave:cavern x=0 z=0 stream=1.4 glow=3 skylight=1.7
+view hall x=1.5 z=12 eye=2.6 to_x=2.5 to_z=-14 to_eye=6 fov=72

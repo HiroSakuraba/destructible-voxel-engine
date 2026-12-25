@@ -1,0 +1,12 @@
+DVE_VEGETATION 1
+# A limestone cliff with a cave in it, seen from outside. Other cliffs: niches, overhang, shelter, alcove, rift
+field size=50 spacing=0.8 seed=1 quality=game
+wind speed=1
+light sky=physical azimuth=200 height=52 exposure=0.6
+ground soil=gravel hills=0 bumps=0.05 tile=3 shade=0.4
+layer grass density=4 spacing=0.12 footprint=0.05 clumps=0.7 clump_radius=1.4 clump_spacing=3.5 scale=0.4..0.9
+plant grass:rescue-brome
+plant grass:hair-grass
+place cave:mouth x=0 z=0
+view front x=0.6 z=8.6 eye=1.7 to_x=0 to_z=0 to_eye=2.8 fov=54
+view lip x=1.4 z=3.6 eye=1.6 to_x=-0.4 to_z=-1.5 to_eye=2.4 fov=60

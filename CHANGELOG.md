@@ -11,6 +11,27 @@
   and silt floors and a whole chamber with clear pools, and `light sky=cave`. `light haze=` puts a scene under water.
 - Caves reworked against photographs: walls with ribbed `curtains`, domed flowstone, finely dripping stalagmites and columns, packed roof
   clouds, crowded popcorn and salt, branching gypsum, cracked and pitted rock, dark and white mineral stains.
+- Several hundred named presets (`preset:mossy-river-stone`, `preset:amethyst-geode` ...) in plain text files, with search
+  (`dve_grow_plant --presets words`, `--json` for programs), `dve_player --preset NAME`, and views that fit whatever has grown. See `docs/PRESETS.md`.
+- The 32 mineral specimens of the crystal library can stand in any field as `crystal:NAME`, clear parts included, as polygons or voxels.
+- Ten whole places in rock (`cave:mouth`, `niches`, `overhang`, `shelter`, `alcove`, `rift`, `window`, `lavatube`, `cavern`, `selenite`), with
+  daylight that comes in through their openings, as polygons or voxels.
+- Nine caves in glaciers and snow (`cave:ice-tunnel`, `ice-vault`, `ice-slot`, `ice-keyhole`, `ice-channel`, `ice-pool`, `ice-mouth`, `snow-tunnel`,
+  `snow-room`): light that comes through the ice, scooped walls with bright rims, ash, bubbles, cracks, fractures, scratches, inclusions and
+  frosted patches as dials, as polygons or voxels.
+- Ground as a thing of its own (`soil:`, 31 kinds): clay, sand and humus with crumbs, clods, stones, twigs, straw and leaves, in squares that fit
+  together (`repeat=`). One `wet` dial takes it from dust through sticky and runny mud to puddles; it dries into cracked plates and keeps
+  tyre tracks, footprints and finger marks. As polygons or voxels.
+- Layered earth (`bank:`, 12 kinds): cuttings, river banks and broken roads with any soils as layers (11 more kinds for this), stones and
+  roots that stick out, dead grass that hangs over the edge, plants on top and rubble below; `layers=` takes your own order. As polygons or voxels.
+- Roots (`root:`, 20 kinds, from hair-fine turf, corn, soybeans with nodules and wheat sprouts to dug-out, blown-over and washed-out trees), and
+  `roots=1` on any plant, tree, grass or turf. Soil that holds on to them, brace roots, rot, torn and bleached ends.
+- Whole trees: the bark of the lower trunk is a real shape, with loose strips, curls and thorns, ribbed feet and fire hollows. New barks
+  (redwood, sequoia, hackberry, old birch, two eucalypts); pine, oak, paperbark, poplar and Aleppo pine reworked against photographs.
+- Burls (`burls=`, eight kinds) on trunks, logs, stumps and whole trees.
+- 84 more presets: `layered-earth`, `roots`, `burls`, and more trunks and trees.
+- Fixed: moss and lichen placed by themselves (`moss:NAME`, `lichen:NAME`) grew upside down on a black cushion; half-fallen autumn leaves
+  were stretched down to the foot of the tree; voxel caves were nearly black.
 - The Vulkan player draws all of the engine's fog: distance fog with height falloff, volumetric fog with light shafts, and local fog
   volumes, matched against the CPU player by `dve_player_fog_tests`. Scenes that set fog now show it on both. `light fog=` and `mist=` in a field.
 - The Vulkan player draws the CPU player's lights: every kind of lamp with flicker, glowing surfaces, soft and contact sun shadows, light

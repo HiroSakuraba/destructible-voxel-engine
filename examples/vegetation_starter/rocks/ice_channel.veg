@@ -1,0 +1,8 @@
+DVE_VEGETATION 1
+# A winding azure channel with a floor of solid ice. Try: frozen=0 takes the ice floor away
+field size=60 spacing=1 seed=1 quality=game
+wind speed=0
+light sky=physical azimuth=60 height=35 exposure=12
+ground soil=gravel hills=0 bumps=0.05 tile=3 shade=0.4
+place cave:ice-channel boulders=0 rubble=0 skylight=0.5 cups=0.7 cup_size=1.3 cracks=0.3 fractures=0.3 frosted=0.15 thin=0.8 roof=2 ice_color=#0A70F0 frozen=1 width=6 bubbles=0.35 bend=1.4 x=0 z=0
+view main x=0.4 z=5.5 eye=3.0 to_x=-0.2 to_z=-3 to_eye=1.9 fov=76

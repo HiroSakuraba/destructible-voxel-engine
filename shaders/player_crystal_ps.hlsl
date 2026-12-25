@@ -153,7 +153,7 @@ float4 ShadeWater(CrystalPoint p, Material m) {
     const float2 w = ToWorld(x).xz; const float e = .012F, calm = m.extra.y * .05F / (1 + 6 * gEyeFar * gCrystal.z / .02F), h = RippleHeight(w);
     float3 n = normalize(up - calm * float3(RippleHeight(w + float2(e, 0)) - h, 0, RippleHeight(w + float2(0, e)) - h) / (e * 6.0F)); if (dot(n, d) > -.01F) n = up;
     const float F = ClearDielectricFresnel(saturate(-dot(d, n)), 1, 1.333F); const float3 r = reflect(d, n); float t; float3 mirror;
-    if (!PictureHit(x + up * (.004F / metres), r, 14.0F / metres, 72, t, mirror)) { mirror = Sky(r, .02F); const float3 edge = PictureEdge(x + up * (.004F / metres), r, 14.0F / metres); if (r.y > 0 && any(edge > 0)) mirror = lerp(mirror, edge, .8F * saturate(1 - max(mirror.x, max(mirror.y, mirror.z)) * 2.0F)); }
+    if (!PictureHit(x + up * (.004F / metres), r, 14.0F / metres, 72, t, mirror)) { mirror = Sky(r, .02F); const float3 edge = PictureEdge(x + up * (.004F / metres), r, 14.0F / metres); const float roofed = saturate(m.cloud.w); if (r.y > 0 && any(edge > 0)) mirror = lerp(mirror, edge, lerp(.8F * saturate(1 - max(mirror.x, max(mirror.y, mirror.z)) * 2.0F), 1.0F, roofed)); } // under a roof what is not in the picture is wall, not sky
     mirror += SunSpot(r, .03F);
     // Down to the ground, bent, and back up; the sun has come through the water as well
     float3 v; if (!ClearRefract(d, n, 1 / 1.333F, v)) v = d; float3 bed; float run;
@@ -161,7 +161,7 @@ float4 ShadeWater(CrystalPoint p, Material m) {
     const float3 y = x + v * run; const float deep = max(x.y - y.y, 0);
     const float3 gone = m.zoneA.xyz; const float murk = m.cloud.x; bed *= exp(-(gone + murk) * (run + deep) * metres);
     const float web = pow(saturate(1 - 2.2F * abs(Noise(float3(ToWorld(y).xz * 9.0F + 1.5F * h, 2.0F), 74u))), 3.0F); bed *= 1 + m.extra.y * saturate(deep * metres * 8) * (1.6F * web - .35F); // light gathers in lines under ripples
-    const float3 body = (SkyDiffuse(up) + gSunLight * (.12F / kPi)) * exp(-gone * .8F) * (1 - exp(-(murk + .25F) * run * metres)) * 1.3F;
+    const float3 body = (SkyDiffuse(up) * (1 - .93F * saturate(m.cloud.w)) + gSunLight * (.12F / kPi)) * exp(-gone * .8F) * (1 - exp(-(murk + .25F) * run * metres)) * 1.3F;
     return float4(max(F * mirror + (1 - F) * (bed + body), 0), 1);
 }
 

@@ -30,6 +30,58 @@ float4 ShadeDrop(FoliageVertex i) {
     return float4(light * exp2(clamp(gEnvironmentParameters.z, -32.0F, 32.0F)), 1.0F);
 }
 
+// Ice and snow. Its colour is that of the day after it has crossed the metres above; what is frozen into it hangs behind the
+// skin and shifts as the eye moves; the wet skin mirrors the way out, and its own glow everywhere else.
+float3 ShadeIce(FoliageVertex i, FoliageUv t, float3 N, float3 smoothN, float3 V, float3 L, float3 gradU, float3 gradV, bool maps, float gathered, float close, float rough, out float3 body, out float roughness) {
+    const float clear = i.ice.x, bend = gEnvironmentParameters.x;
+    float white = 0.0F, dark = 0.0F, tone = 0.5F;
+    if (maps) {
+        const float3 way = refract(-V, smoothN, 1.0F / 1.31F); const float down = max(-dot(way, smoothN), 0.45F);
+        [unroll] for (int k = 0; k < 3; ++k) {
+            const float deep = (k == 0 ? 0.0F : k == 1 ? 0.07F : 0.24F) * clear, share = k == 0 ? 0.40F : k == 1 ? 0.85F : 0.70F;
+            const float3 side = (way + smoothN * down) * (deep / down); const float zoom = k == 2 ? 0.61F : 1.0F;
+            const float3 m = gLeafColor.SampleGrad(gLeafColorSampler, (t.uv + float2(dot(gradU, side), dot(gradV, side))) * zoom + 0.37F * k, t.dx * zoom, t.dy * zoom).rgb;
+            white = max(white, m.r * share); dark = max(dark, m.g * share); tone = lerp(tone, m.b, 0.45F);
+        }
+    }
+    const float3 up = gDiffuseIrradiance.SampleLevel(gEnvironmentSampler, float3(0.0F, 1.0F, 0.0F), 0.0F).rgb / kPi;
+    const float strength = gEnvironmentParameters.y < -3.5F ? gPointLightCount.y : max(0.0F, gEnvironmentParameters.y);
+    const float3 sun = gSunColorShadowStrength.rgb * gSunDirectionIntensity.w;
+    const float3 day = up * strength + sun * (0.28F * saturate(L.y + 0.1F) / kPi);
+    // Rims are thinner than the middle of a bowl, and a slanting eye looks along the bright skin
+    const float slant = 1.0F - saturate(dot(N, V)), tilt = 1.0F + 0.9F * (dot(N, smoothN) - 0.96F) * clear;
+    float3 glow = i.color.rgb * lerp(1.0F, 0.55F + 0.90F * tone, 0.75F) * tilt;
+    const float3 out_ = normalize(float3(i.ice.zw, -sqrt(saturate(1.0F - dot(i.ice.zw, i.ice.zw))))), out3 = RotateByQuaternion(i.rotation, out_);
+    // Every bowl is a lens: behind it lies ice that is bright towards the day and dark away from it, and the skin decides which of them the eye meets
+    const float3 bentN = normalize(smoothN + 1.7F * (N - smoothN)), into = refract(-V, bentN, 1.0F / 1.45F), day3 = normalize(float3(0.0F, 0.85F, 0.0F) + out3 * (0.35F + 0.9F * i.ice.y));
+    const float lens = saturate(0.5F + 0.5F * dot(into, day3)); glow *= lerp(1.0F, 0.07F + 3.3F * lens * lens * lens * lens, 0.92F * smoothstep(0.25F, 0.85F, clear));
+    glow = lerp(glow, sqrt(max(glow, 0.0F.xxx)) * (0.10F + 0.9F * glow), 0.55F * white) * (1.0F - 0.80F * dark);
+    glow *= 1.0F + 0.45F * slant * slant;
+    const float open = saturate(gathered * lerp(1.0F, close, 0.6F));
+    body = lerp(float3(0.82F, 0.85F, 0.88F), 0.035F.xxx + white * float3(0.26F, 0.31F, 0.34F), smoothstep(0.05F, 0.60F, clear)) * (1.0F - 0.75F * dark);
+    roughness = lerp(0.75F, maps ? rough : 0.16F, saturate(clear * 1.4F));
+    float3 there = gDiffuseIrradiance.SampleLevel(gEnvironmentSampler, RotateEnvironmentDirectionY(normalize(N * 0.45F + float3(0.0F, 0.9F, 0.0F)), bend), 0.0F).rgb / kPi; there = dot(there, float3(0.30F, 0.55F, 0.15F)) * float3(0.82F, 1.0F, 1.10F);
+    // What the walls hand on has gone through ice: it is as blue as they are
+    const float most = max(max(i.color.r, i.color.g), max(i.color.b, 1.0e-4F)); const float3 pure = i.color.rgb / most, tint = lerp(pow(pure, 1.3F), 1.0F.xxx, saturate(0.28F + 1.3F * i.ice.y));
+    float3 light = glow * day + body * there * tint * strength * open;
+    // The mirror: bright only where it finds the way out
+    const float3 R = reflect(-V, N);
+    const float wide = i.ice.y * i.ice.y, cone = 1.0F - 1.5F * wide, blur = 0.05F + 0.40F * roughness;
+    const float finds = saturate(wide * 70.0F) * smoothstep(cone - blur, cone + 0.4F * blur, dot(R, out3));
+    float3 sky = gSpecularPrefilter.SampleLevel(gSpecularSampler, RotateEnvironmentDirectionY(R, bend), roughness * gEnvironmentParameters.w).rgb * strength;
+    sky = lerp(sky, dot(sky, float3(0.30F, 0.55F, 0.15F)) * float3(0.80F, 1.0F, 1.12F), 0.75F) * 0.55F; // what lies outside is snow and sky, seen through wet ice
+    // Whoever took the picture stands in some light too: a broad, dim gleam from behind
+    const float back = smoothstep(0.35F - blur, 0.95F + 0.2F * blur, dot(R, normalize(float3(-out3.x, 0.35F, -out3.z)))) * 0.45F;
+    const float mirror = (0.035F + 0.965F * pow(saturate(1.0F - dot(N, V)), 5.0F)) * lerp(0.15F, 1.0F, clear) * (1.0F - 0.6F * roughness);
+    light = lerp(light, lerp(glow * day * 0.8F, sky, max(finds, 0.7F * back)), mirror) + sky * finds * finds * 0.085F * clear * (1.0F - 0.6F * dark);
+    if (gSunDirectionIntensity.w > 0.0F) {
+        const float whole = saturate(gSunColorShadowStrength.w), seen = saturate((LiveSunVisibility(i.worldPosition, dot(N, L) < 0.0F ? -N : N) - 1.0F + whole) / max(whole, 0.01F)) * i.color.a;
+        light += ShadeDirectLight(N, V, L, sun * seen, body, 0.0F, max(roughness, 0.08F), 0.5F);
+        const float wrap = saturate((dot(smoothN, L) + 0.6F) / 1.6F); light += sun * seen * wrap * wrap * lerp(i.color.rgb / most, float3(0.8F, 1.0F, 1.0F), 0.25F) * (0.24F * (1.0F - 0.6F * dark) / kPi);
+    }
+    return light;
+}
+
 float4 main(FoliageVertex i) : SV_Target0 {
     // For a denoiser: the surface's colour and roughness, or its direction and how much of a metal it is
     // (-3 for the pass that traces light: this is a plant, which it does not trace; -4 and below: the usual picture)
@@ -157,8 +209,19 @@ float4 main(FoliageVertex i) : SV_Target0 {
     const float open = saturate(sky * occlusion * lerp(1.0F, near, leaf ? 0.5F : 1.0F));
     // Inside a crown the light has already been coloured by other leaves
     const float3 bounced = lerp(1.0F.xxx, float3(0.9F, 1.08F, 0.62F), leaf ? 0.6F * (1.0F - open) : 0.0F);
+    if (i.ice.x > 0.02F && !leaf && !picture) {
+        float3 body; float shine; const float3 ice = ShadeIce(i, t, N, smoothN, V, L, gradU, gradV, maps, sky * occlusion, near, roughness, body, shine);
+        if (guide > 0.5F) return guide > 1.5F ? float4(N, 0.0F) : float4(saturate(body + 0.5F * i.color.rgb), shine);
+        return float4(ice * exp2(clamp(gEnvironmentParameters.z, -32.0F, 32.0F)), 1.0F);
+    }
     if (guide > 0.5F) return guide > 1.5F ? float4(N, metal) : float4(saturate(base), roughness);
     float3 light = EvaluateLiveImageBasedLighting(N, V, base * bounced, metal, roughness, specular, open, 0.0F.xxxx, i.worldPosition);
+    if (gLeafMaterial.x < -0.5F) { // in a cave the light comes from its openings and its walls, not from below for a roof
+        float3 there = gDiffuseIrradiance.SampleLevel(gEnvironmentSampler, RotateEnvironmentDirectionY(normalize(N * 0.45F + float3(0.0F, 0.9F, 0.0F)), gEnvironmentParameters.x), 0.0F).rgb;
+        if (!maps && i.ice.x < 0.005F) there = max(there, gDiffuseIrradiance.SampleLevel(gEnvironmentSampler, RotateEnvironmentDirectionY(normalize(N * 0.45F - float3(0.0F, 0.9F, 0.0F)), gEnvironmentParameters.x), 0.0F).rgb); // off the sunny ground
+        const float3 more = there - gDiffuseIrradiance.SampleLevel(gEnvironmentSampler, RotateEnvironmentDirectionY(N, gEnvironmentParameters.x), 0.0F).rgb;
+        light = max(light + (maps ? max(more, 0.0F.xxx) : more) * base * (open / kPi), 0.0F.xxx); // cubes have flat sides: none of them may look straight at the bright part of the sky
+    }
     if (through > 0.0F) {
         const float3 behind = gDiffuseIrradiance.SampleLevel(gEnvironmentSampler, RotateEnvironmentDirectionY(-N, gEnvironmentParameters.x), 0.0F).rgb;
         light += behind * scatter * bounced * through * open / kPi;
@@ -167,13 +230,19 @@ float4 main(FoliageVertex i) : SV_Target0 {
         const float3 around = gDiffuseIrradiance.SampleLevel(gEnvironmentSampler, RotateEnvironmentDirectionY(smoothN, gEnvironmentParameters.x), 0.0F).rgb;
         light += metal * (1.0F - open) * (0.25F + 0.75F * open) * base * base * around / kPi;
     }
+    if (i.ice.x > 0.005F) { // stones between walls of ice: the light on them has come over snow and through ice, not out of a blue sky
+        const float3 above = gDiffuseIrradiance.SampleLevel(gEnvironmentSampler, float3(0.0F, 1.0F, 0.0F), 0.0F).rgb; light *= pow(dot(above, float3(0.30F, 0.55F, 0.15F)) / max(above, 1.0e-4F.xxx), 0.55F) * float3(0.92F, 1.0F, 1.04F);
+    }
     light *= gEnvironmentParameters.y < -3.5F ? gPointLightCount.y : max(0.0F, gEnvironmentParameters.y);
     float3 sun = 0.0F.xxx;
 
     if (gSunDirectionIntensity.w > 0.0F) {
         const float facing = dot(N, L);
         const float3 towards = facing < 0.0F ? -N : N;
-        sun = gSunColorShadowStrength.rgb * gSunDirectionIntensity.w * LiveSunVisibility(i.worldPosition, towards);
+        float seen = LiveSunVisibility(i.worldPosition, towards);
+        // Shadows of the engine let a share of the sun through; in a cave that share would outshine all other light
+        if (gLeafMaterial.x < -0.5F) { const float whole = saturate(gSunColorShadowStrength.w); seen = saturate((seen - 1.0F + whole) / max(whole, 0.01F)) * i.color.a; }
+        sun = gSunColorShadowStrength.rgb * gSunDirectionIntensity.w * seen;
         const float direct = relief > 0.0F ? ReliefShadow(t, height, gradU, gradV, smoothN, L, relief, noise) : lerp(1.0F, occlusion, 0.5F);
         if (facing > 0.0F) light += ShadeDirectLight(N, V, L, sun, base, metal, roughness, specular) * direct;
         if (soak > 0.0F) { // the light spreads under the surface, so that its edge is soft and warm

@@ -1,0 +1,8 @@
+DVE_VEGETATION 1
+# A dark green keyhole passage hung with drawn-out glossy drops of ice. Try: flutes draws the bowls out into drops
+field size=60 spacing=1 seed=1 quality=game
+wind speed=0
+light sky=physical azimuth=60 height=35 exposure=7
+ground soil=gravel hills=0 bumps=0.05 tile=3 shade=0.4
+place cave:ice-keyhole flutes=2.2 cups=0.7 exit=0.55 deep=13 thin=0.6 ash=0.6 inclusions=0.4 ice_color=#0A7F78 roof=9 wet=1 x=0 z=0
+view main x=0 z=2.2 eye=1.6 to_x=0 to_z=-6 to_eye=2.2 fov=76

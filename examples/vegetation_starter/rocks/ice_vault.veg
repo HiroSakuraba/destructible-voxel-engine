@@ -1,0 +1,8 @@
+DVE_VEGETATION 1
+# A wide turquoise roof of glittering cups, black at the sides. Try: cups, cup_size, thin and roof change the light most
+field size=60 spacing=1 seed=1 quality=game
+wind speed=0
+light sky=physical azimuth=60 height=35 exposure=11
+ground soil=gravel hills=0 bumps=0.05 tile=3 shade=0.4
+place cave:ice-vault tall=4.4 cups=2.0 cup_size=0.7 ash=1 inclusions=0.7 fractures=0.5 thin=0.75 ice_color=#0A8AA0 x=0 z=0
+view main x=0.5 z=5 eye=1.5 to_x=0 to_z=-3 to_eye=3.2 fov=70

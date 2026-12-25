@@ -1,5 +1,6 @@
 // What a grown plant is turned into: far-away pictures, voxels and an ordinary polygon asset.
 #include "plant_common.hpp"
+#include "dve/geology/shape_builders.hpp"
 
 #include <atomic>
 #include <thread>
@@ -167,10 +168,11 @@ std::optional<CookedVoxelAsset> voxelize_plant(const PlantAsset& plant, float vo
     if (plant.levels.empty() || !(voxel >= 0.002F)) { set_error(error, "voxels of a plant must be at least 2 mm"); return std::nullopt; }
     const Float3 size = plant.maximum - plant.minimum;
     if (size.x * size.y * size.z / (voxel * voxel * voxel) > 1.0e10F) { set_error(error, "these voxels are too small for a plant of this size"); return std::nullopt; }
-    struct Cell { Float3 color{}; float count{}, tries{}, metal{}; bool wood{}; };
+    struct Cell { Float3 color{}; float count{}, tries{}, metal{}, ice{}; bool wood{}; };
     std::unordered_map<std::uint64_t, Cell> cells;
     const auto key = [](Int3 v) { const auto p = [](std::int32_t i) { return static_cast<std::uint64_t>(i + 0x100000) & 0x1FFFFFU; }; return p(v.x) | p(v.y) << 21U | p(v.z) << 42U; };
     const auto place = [](std::uint64_t k) { const auto p = [&](unsigned s) { return static_cast<std::int32_t>(k >> s & 0x1FFFFFU) - 0x100000; }; return Int3{p(0U), p(21U), p(42U)}; };
+    const bool icy = plant.autumn.tiles < 0.0F; // a cave in ice: its vertices say what is ice and what is stone
     const PlantLevel& level = plant.levels.front();
     for (const PlantDraw& draw : level.draws) {
         const bool leaf = plant.materials[draw.material].leaf;
@@ -185,18 +187,18 @@ std::optional<CookedVoxelAsset> voxelize_plant(const PlantAsset& plant, float vo
                 const Surface s = sample(plant, draw, a, b, c, wa, wb, wc);
                 Cell& cell = cells[key({static_cast<std::int32_t>(std::floor(p.x / voxel)), static_cast<std::int32_t>(std::floor(p.y / voxel)), static_cast<std::int32_t>(std::floor(p.z / voxel))})];
                 if (cell.wood && leaf) continue;
-                if (!leaf && !cell.wood) cell = {{}, 0.0F, 0.0F, 0.0F, true};
+                if (!leaf && !cell.wood) cell = {{}, 0.0F, 0.0F, 0.0F, 0.0F, true};
                 cell.tries += 1.0F;
-                if (s.alpha >= 0.5F) { cell.color = cell.color + s.color * (plant.crevices > 0.0F ? 1.0F - plant.crevices * (1.0F - std::min(1.0F, 1.5F * (static_cast<float>(a.shade & 255U) * wa + static_cast<float>(b.shade & 255U) * wb + static_cast<float>(c.shade & 255U) * wc) / 255.0F)) : 1.0F); cell.count += 1.0F; cell.metal += plant.materials[draw.material].metal ? 1.0F : 0.0F; }
+                if (s.alpha >= 0.5F) { cell.color = cell.color + s.color * (plant.crevices > 0.0F ? 1.0F - plant.crevices * (1.0F - std::min(1.0F, 1.5F * (static_cast<float>(a.shade & 255U) * wa + static_cast<float>(b.shade & 255U) * wb + static_cast<float>(c.shade & 255U) * wc) / 255.0F)) : 1.0F); cell.count += 1.0F; cell.metal += plant.materials[draw.material].metal ? 1.0F : 0.0F; cell.ice += icy && ((a.shade >> 12U & 15U) != 0U) ? 1.0F : 0.0F; }
             }
         }
     }
     CookedVoxelAsset asset(objectId);
     asset.voxelSizeMeters = voxel;
     // Colours: the 5-bit-per-channel shades that are used most, others go to the nearest of them
-    // kind: 0 leaf, 1 wood, 2 stone, 3 bare metal
+    // kind: 0 leaf, 1 wood, 2 stone, 3 bare metal, 4 ice
     const auto shade_of = [](Float3 c, std::uint32_t kind) { const auto q = [](float v) { return std::min(31U, static_cast<std::uint32_t>(linear_to_srgb(std::clamp(v, 0.0F, 1.0F)) * 31.0F + 0.5F)); }; return q(c.x) | q(c.y) << 5U | q(c.z) << 10U | kind << 15U; };
-    const std::uint32_t firm = plant.stone ? 2U : 1U; const auto kind_of = [&](const Cell& c) { return !c.wood ? 0U : c.metal * 2.0F > c.count ? 3U : firm; }; const auto core_kind = [](const PlantInside& i) { return i.metal ? 3U : i.stone ? 2U : 1U; };
+    const std::uint32_t firm = plant.stone ? 2U : 1U; const auto kind_of = [&](const Cell& c) { return !c.wood ? 0U : c.metal * 2.0F > c.count ? 3U : c.ice * 2.0F > c.count ? 4U : firm; }; const auto core_kind = [](const PlantInside& i) { return i.metal ? 3U : i.ice ? 4U : i.stone ? 2U : 1U; };
     std::unordered_map<std::uint32_t, std::uint32_t> uses;
     for (auto it = cells.begin(); it != cells.end();) {
         if (it->second.count < std::max(1.0F, 0.2F * it->second.tries)) { it = cells.erase(it); continue; }
@@ -236,13 +238,14 @@ std::optional<CookedVoxelAsset> voxelize_plant(const PlantAsset& plant, float vo
     std::vector<Float3> shades;
     for (const auto& [code, n] : order) {
         VoxelMaterialDefinition m;
-        const std::uint32_t what = code >> 15U; const bool wood = what == 1U, metal = what == 3U, stone = what == 2U || metal;
+        const std::uint32_t what = code >> 15U; const bool wood = what == 1U, metal = what == 3U, ice = what == 4U, stone = what == 2U || metal || ice;
         const Float3 c{srgb_to_linear(static_cast<float>(code & 31U) / 31.0F), srgb_to_linear(static_cast<float>(code >> 5U & 31U) / 31.0F), srgb_to_linear(static_cast<float>(code >> 10U & 31U) / 31.0F)};
-        m.name = (metal ? "metal " : stone ? "stone " : wood ? "wood " : "leaf ") + std::to_string(shades.size());
+        m.name = (ice ? "ice " : metal ? "metal " : stone ? "stone " : wood ? "wood " : "leaf ") + std::to_string(shades.size());
         m.baseColor = {c.x, c.y, c.z, 1.0F}; m.roughness = wood ? 0.9F : 0.65F;
         m.densityKilogramsPerCubicMeter = wood ? 650.0F : 120.0F; m.structuralStrength = wood ? 1.2F : 0.15F; m.fractureResistance = wood ? 1.5F : 0.2F; m.flammability = wood ? 0.6F : 0.8F; m.structural = wood;
         if (stone) { m.roughness = 0.8F; m.densityKilogramsPerCubicMeter = 2650.0F; m.structuralStrength = 6.0F; m.fractureResistance = 5.0F; m.flammability = 0.0F; m.structural = true; }
         if (metal) { m.metallic = 1.0F; m.roughness = 0.32F; m.densityKilogramsPerCubicMeter = 7000.0F; m.structuralStrength = 12.0F; m.fractureResistance = 14.0F; }
+        if (ice) { m.roughness = 0.2F; m.densityKilogramsPerCubicMeter = 917.0F; m.structuralStrength = 1.0F; m.fractureResistance = 0.3F; }
         asset.materials.push_back(std::move(m)); shades.push_back(c);
     }
     std::unordered_map<std::uint32_t, MaterialId> chosen;
@@ -265,7 +268,7 @@ std::optional<CookedVoxelAsset> voxelize_plant(const PlantAsset& plant, float vo
 namespace {
 // The faces of a set of cubes that touch air; runs of one colour become one rectangle.
 PlantLevel mesh_cubes(const std::unordered_map<std::uint64_t, std::uint8_t>& cubes, float side, const std::vector<std::array<std::uint32_t, 2>>& looks,
-                      const std::function<Int3(std::uint64_t)>& place, const std::function<std::uint64_t(Int3)>& key) {
+                      const std::function<Int3(std::uint64_t)>& place, const std::function<std::uint64_t(Int3)>& key, std::int32_t longest) {
     PlantLevel level;
     std::array<std::vector<std::uint32_t>, 3> parts;
     static constexpr std::array<Int3, 6> kWays{Int3{1, 0, 0}, Int3{-1, 0, 0}, Int3{0, 1, 0}, Int3{0, -1, 0}, Int3{0, 0, 1}, Int3{0, 0, -1}};
@@ -275,12 +278,12 @@ PlantLevel mesh_cubes(const std::unordered_map<std::uint64_t, std::uint8_t>& cub
             const Int3 n = kWays[w], run = n.y == 0 ? Int3{0, 1, 0} : Int3{1, 0, 0};
             const auto open = [&](Int3 at) { const auto it = cubes.find(key(at)); return it != cubes.end() && it->second == material && !cubes.contains(key({at.x + n.x, at.y + n.y, at.z + n.z})); };
             if (!open(c)) continue;
-            // A run longer than the 64-face cap below starts a fresh rectangle every 64 voxels
+            // A run longer than `longest` starts a fresh rectangle every that many voxels
             std::int32_t behind = 0;
             while (open({c.x - run.x * (behind + 1), c.y - run.y * (behind + 1), c.z - run.z * (behind + 1)})) ++behind;
-            if (behind % 64 != 0) continue;
+            if (behind % longest != 0) continue;
             std::int32_t length = 1;
-            while (length < 64 && open({c.x + run.x * length, c.y + run.y * length, c.z + run.z * length})) ++length;
+            while (length < longest && open({c.x + run.x * length, c.y + run.y * length, c.z + run.z * length})) ++length;
             const Float3 normal{static_cast<float>(n.x), static_cast<float>(n.y), static_cast<float>(n.z)}, along{static_cast<float>(run.x), static_cast<float>(run.y), static_cast<float>(run.z)}, across = cross3(normal, along);
             const Float3 middle = Float3{static_cast<float>(c.x) + 0.5F, static_cast<float>(c.y) + 0.5F, static_cast<float>(c.z) + 0.5F} + normal * 0.5F + along * (0.5F * static_cast<float>(length - 1));
             const auto first = static_cast<std::uint32_t>(level.vertices.size());
@@ -289,9 +292,9 @@ PlantLevel mesh_cubes(const std::unordered_map<std::uint64_t, std::uint8_t>& cub
             if (looks[material][1] == 2U) for (std::int32_t e = 0; e < 2; ++e) { const std::int32_t s = e * (length - 1); const Int3 at{c.x + run.x * s, c.y + run.y * s, c.z + run.z * s}; Float3 out{0, 0, 0}; for (std::int32_t z = -2; z <= 2; ++z) for (std::int32_t y = -2; y <= 2; ++y) for (std::int32_t x = -2; x <= 2; ++x) if (!cubes.contains(key({at.x + x, at.y + y, at.z + z}))) out = out + Float3{static_cast<float>(x), static_cast<float>(y), static_cast<float>(z)}; ends[static_cast<std::size_t>(e)] = pack_normal(unit3(out * 0.04F + normal * 0.35F)); }
             for (std::uint32_t k = 0; k < 4U; ++k) {
                 const Float3 p = (middle + along * (0.5F * static_cast<float>(length) * (k == 1U || k == 2U ? 1.0F : -1.0F)) + across * (k >= 2U ? 0.5F : -0.5F)) * side;
-                level.vertices.push_back({p.x, p.y, p.z, ends[k == 1U || k == 2U ? 1U : 0U], 0.0F, 0.0F, looks[material][0], 255U});
+                level.vertices.push_back({p.x, p.y, p.z, ends[k == 1U || k == 2U ? 1U : 0U], 0.0F, 0.0F, looks[material][0], looks[material][1] == 4U ? 254U : 255U});
             }
-            auto& part = parts[looks[material][1]];
+            auto& part = parts[looks[material][1] & 3U];
             part.insert(part.end(), {first, first + 1U, first + 2U, first, first + 2U, first + 3U});
         }
     }
@@ -304,14 +307,14 @@ PlantLevel mesh_cubes(const std::unordered_map<std::uint64_t, std::uint8_t>& cub
 } // namespace
 
 bool plant_of_voxels(const PlantAsset& plant, const CookedVoxelAsset& voxels, PlantAsset& out, std::string* error) {
-    out = {}; out.species = plant.species; out.tips = plant.tips; out.autumn = plant.autumn; out.autumn.sized = false; out.autumn.tiles = 0.0F;
+    out = {}; out.species = plant.species; out.tips = plant.tips; out.sunk = plant.sunk; out.square = plant.square; out.autumn = plant.autumn; out.autumn.sized = false; out.autumn.tiles = plant.autumn.tiles < 0.0F ? -1.0F : 0.0F;
     PlantMaterial wood, leaf; wood.roughness = 0.9F; wood.wax = 0.0F; leaf.leaf = true; leaf.roughness = 0.65F;
-    for (const PlantMaterial& m : plant.materials) if (m.leaf) { leaf.wax = m.wax; leaf.translucence = m.translucence; }
+    for (const PlantMaterial& m : plant.materials) { if (m.leaf) { leaf.wax = m.wax; leaf.translucence = m.translucence; } wood.gathered = wood.gathered || m.gathered; }
     PlantMaterial metal = wood; metal.metal = true; metal.roughness = 0.32F; out.materials = {wood, leaf, metal};
     std::vector<std::array<std::uint32_t, 2>> looks(256U, {0U, 0U});
     for (std::size_t i = 0; i < std::min<std::size_t>(voxels.materials.size(), 256U); ++i) {
         const auto& m = voxels.materials[i]; const bool isLeaf = !m.structural;
-        looks[i] = {pack_color({m.baseColor.x, m.baseColor.y, m.baseColor.z}, isLeaf ? 0.45F : 0.0F), isLeaf ? 1U : m.metallic > 0.5F ? 2U : 0U};
+        looks[i] = {pack_color({m.baseColor.x, m.baseColor.y, m.baseColor.z}, isLeaf ? 0.45F : wood.gathered ? 1.0F : 0.0F), isLeaf ? 1U : m.metallic > 0.5F ? 2U : m.name.starts_with("ice ") ? 4U : 0U};
     }
     const std::function<std::uint64_t(Int3)> key = [](Int3 v) { const auto p = [](std::int32_t i) { return static_cast<std::uint64_t>(i + 0x100000) & 0x1FFFFFU; }; return p(v.x) | p(v.y) << 21U | p(v.z) << 42U; };
     const std::function<Int3(std::uint64_t)> place = [](std::uint64_t k) { const auto p = [&](unsigned s) { return static_cast<std::int32_t>(k >> s & 0x1FFFFFU) - 0x100000; }; return Int3{p(0U), p(21U), p(42U)}; };
@@ -326,7 +329,7 @@ bool plant_of_voxels(const PlantAsset& plant, const CookedVoxelAsset& voxels, Pl
     }
     float side = voxels.voxelSizeMeters;
     for (int l = 0; l < 4 && cubes.size() > 8U; ++l) {
-        out.levels.push_back(mesh_cubes(cubes, side, looks, place, key));
+        out.levels.push_back(mesh_cubes(cubes, side, looks, place, key, plant.light ? 8 : 64));
         if (out.levels.back().indices.size() < 1500U) break;
         // Two cubes a side become one of their commonest colour; empty if fewer than two were filled
         std::unordered_map<std::uint64_t, std::array<std::uint8_t, 9>> joined;
@@ -350,7 +353,16 @@ bool plant_of_voxels(const PlantAsset& plant, const CookedVoxelAsset& voxels, Pl
     out.heightMeters = std::max(out.maximum.y - std::min(out.minimum.y, 0.0F), 1.0e-3F);
     float cube = voxels.voxelSizeMeters;
     for (std::size_t l = 0; l < out.levels.size(); ++l, cube *= 2.0F) {
-        shade_crown(out.levels[l], out.minimum, out.maximum); add_wind(out.levels[l], out.minimum.y, out.heightMeters, false, out.autumn.still);
+        std::vector<bool> ice(out.levels[l].vertices.size() / 4U); for (std::size_t i = 0; i < ice.size(); ++i) ice[i] = out.levels[l].vertices[4U * i].shade == 254U;
+        shade_crown(out.levels[l], out.minimum, out.maximum);
+        if (plant.light) { // a cave: its light comes in through its openings, whatever its outline
+            auto& all = out.levels[l].vertices; std::vector<PlantLit> lit(all.size()); geo::build_detail::for_slices(static_cast<int>((all.size() + 1023U) / 1024U), 6U, [&](int k) { for (std::size_t i = static_cast<std::size_t>(k) * 1024U; i < std::min(all.size(), static_cast<std::size_t>(k + 1) * 1024U); ++i) { const PlantVertex& v = all[i]; lit[i] = plant.light({v.x, v.y, v.z}, unpack_normal(v.normal)); } });
+            for (std::size_t i = 0; i + 3U < all.size(); i += 4U) { // a face is ice or stone as a whole
+                std::size_t icy = 0, good = i; for (std::size_t k = i; k < i + 4U; ++k) if (lit[k].ice) { ++icy; good = k; }
+                for (std::size_t k = i; k < i + 4U; ++k) { const bool clear = ice[i / 4U] && icy > 0U; const PlantLit& own = lit[k].ice || !clear ? lit[k] : lit[good]; all[k].shade = clear ? own.code : byte_of(own.all); all[k].color = (clear ? pack_color(own.glow, 0.0F) : all[k].color & 0x00FFFFFFU) | byte_of(own.sky) << 24U; }
+            }
+        }
+        if (out.autumn.tiles >= 0.0F) add_wind(out.levels[l], out.minimum.y, out.heightMeters, false, out.autumn.still);
         // The next level's cubes are still about three pixels wide when it takes over
         out.levels[l].minimumPixels = l + 1U == out.levels.size() ? 0.0F : 1.5F * out.heightMeters / cube;
     }

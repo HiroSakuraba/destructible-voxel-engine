@@ -1,0 +1,395 @@
+DVE_PRESETS 1
+# Whole caves and single dripstone pieces. The name is what you write: place preset:NAME x=0 z=0
+
+preset limestone-cave-mouth
+about An arched cave opening in a grey limestone cliff, ochre inside
+tags entrance cliff
+make cave:mouth
+voxel 0.06
+light sky=physical azimuth=200 height=52 exposure=0.6
+view main x=1.4 z=5.6 eye=1.6 to_x=-0.2 to_z=-1 to_eye=2.6 fov=62
+
+preset cave-mouth-with-niches
+about A tall cave opening among smooth round holes
+tags entrance cliff holes
+make cave:niches
+voxel 0.06
+light sky=physical azimuth=200 height=52 exposure=0.6
+view main x=0.6 z=8.6 eye=1.7 to_x=0 to_z=0 to_eye=3 fov=56
+
+preset orange-rock-overhang
+about A wide orange hollow under a leaning cliff
+tags entrance cliff shelter
+make cave:overhang
+voxel 0.06
+light sky=physical azimuth=200 height=40 exposure=0.7
+view main x=0.6 z=9 eye=1.7 to_x=0 to_z=0 to_eye=2.8 fov=62
+
+preset long-rock-shelter
+about A long low hollow, a good camp out of the rain
+tags entrance cliff camp
+make cave:shelter
+voxel 0.06
+light sky=physical azimuth=200 height=36 exposure=0.7
+view main x=0.6 z=9 eye=1.7 to_x=0 to_z=0 to_eye=1.9 fov=66
+
+preset smooth-round-alcove
+about A round hollow with smooth bands and ribs
+tags entrance cliff round
+make cave:alcove
+voxel 0.06
+light sky=physical azimuth=200 height=40 exposure=0.7
+view main x=0.6 z=8.6 eye=1.7 to_x=0 to_z=0 to_eye=3 fov=60
+
+preset cave-with-cracked-roof
+about A high hollow with a crack along its roof
+tags entrance cliff
+make cave:rift
+voxel 0.06
+light sky=physical azimuth=200 height=40 exposure=0.8
+view main x=0.6 z=8 eye=1.7 to_x=0 to_z=0 to_eye=2.8 fov=62
+
+preset cave-looking-out
+about A wide low cave seen from inside, with daylight beyond
+tags view window daylight
+make cave:window glow=1.6
+voxel 0.06
+light sky=physical azimuth=150 height=45 exposure=1.4
+view main x=-0.5 z=-5.5 eye=2.2 to_x=0.3 to_z=3 to_eye=1.9 fov=70
+
+preset mossy-cave-mouth
+about A damp cave opening with moss on its rocks
+tags entrance cliff forest green
+make cave:mouth moss=carpet moss_cover=0.35 wet=0.6
+voxel 0.06
+light sky=physical azimuth=200 height=52 exposure=0.7
+view main x=1.4 z=5.6 eye=1.6 to_x=-0.2 to_z=-1 to_eye=2.6 fov=62
+
+preset lava-tube-with-fallen-roof
+about A dark lava tunnel, sun falling through a hole on a heap of rubble
+tags volcanic tunnel skylight
+make cave:lavatube
+voxel 0.08
+light sky=physical azimuth=190 height=62 exposure=2.2
+view main x=0.5 z=9 eye=2 to_x=0 to_z=-4 to_eye=2.4 fov=62
+
+preset great-cave-with-stream
+about A hall 46 m wide with a shallow stream and blue haze
+tags giant chamber river mist
+make cave:cavern stream=1.4 glow=3 skylight=1.7
+voxel 0.2
+field size=120 spacing=1.5 seed=1
+light sky=physical azimuth=72 height=13 exposure=4.5 mist=0.0008 mist_color=#8fb4dc
+view main x=1.5 z=12 eye=2.6 to_x=2.5 to_z=-14 to_eye=6 fov=72
+
+preset dry-great-cave
+about The same great hall with a dry sandy floor
+tags giant chamber sand
+make cave:cavern stream=0 glow=3 skylight=1.7
+voxel 0.2
+field size=120 spacing=1.5 seed=1
+light sky=physical azimuth=72 height=13 exposure=4.5 mist=0.0008 mist_color=#8fb4dc
+view main x=1.5 z=12 eye=2.6 to_x=2.5 to_z=-14 to_eye=6 fov=72
+
+preset giant-selenite-cave
+about A room crossed by clear crystal beams metres long
+tags naica crystals giant
+make cave:selenite glow=3
+voxel 0.05
+light sky=cave azimuth=170 height=20 exposure=0.95
+view main x=0.5 z=5.2 eye=2.2 to_x=0 to_z=0 to_eye=2.6 fov=68
+
+preset golden-crystal-cave
+about Giant crystal beams in gold
+tags fantasy crystals giant gold
+make cave:selenite glow=3 crystal_color=#e0a030
+voxel 0.05
+light sky=cave azimuth=170 height=20 exposure=0.95
+view main x=0.5 z=5.2 eye=2.2 to_x=0 to_z=0 to_eye=2.6 fov=68
+
+preset blue-crystal-cave
+about Giant crystal beams in blue
+tags fantasy crystals giant ice
+make cave:selenite glow=3 crystal_color=#5fa8e8
+voxel 0.05
+light sky=cave azimuth=170 height=20 exposure=0.95
+view main x=0.5 z=5.2 eye=2.2 to_x=0 to_z=0 to_eye=2.6 fov=68
+
+preset dripstone-cave
+about A cave room with stalactites, stalagmites, columns, flowstone and pools
+tags limestone room pool
+make cave:chamber
+voxel 0.03
+light sky=cave azimuth=170 height=24 exposure=0.62
+view main x=1 z=4.2 eye=1.9 to_x=0 to_z=0 to_eye=1.2 fov=66
+
+preset hanging-stalactites
+about Stalactites hanging from a patch of roof
+tags dripstone roof
+make cave:stalactites
+voxel 0.02
+light sky=cave azimuth=170 height=20 exposure=0.7
+
+preset soda-straws
+about Crowds of thin white hollow tubes
+tags dripstone roof thin
+make cave:straws
+voxel 0.01
+light sky=cave azimuth=170 height=20 exposure=0.7
+
+preset cave-draperies
+about Folded striped sheets of stone that light shines through
+tags dripstone curtain bacon
+make cave:draperies
+voxel 0.02
+light sky=cave azimuth=170 height=20 exposure=0.7
+
+preset standing-stalagmites
+about Tiered posts, domes and candles standing on the floor
+tags dripstone floor
+make cave:stalagmites
+voxel 0.02
+light sky=cave azimuth=170 height=30 exposure=0.7
+
+preset cave-columns
+about Posts that join roof and floor
+tags dripstone pillar
+make cave:column
+voxel 0.03
+light sky=cave azimuth=170 height=20 exposure=0.7
+
+preset flowstone-mound
+about Smooth wet domes over domes with fine drips
+tags dripstone waterfall
+make cave:flowstone
+voxel 0.02
+light sky=cave azimuth=170 height=30 exposure=0.7
+
+preset flowstone-wall
+about Flowstone that climbs a cave wall under ribbed curtains
+tags dripstone waterfall room
+make cave:flowstone wall=1
+voxel 0.03
+light sky=cave azimuth=170 height=24 exposure=0.65
+view main x=0.6 z=3.6 eye=1.7 to_x=0 to_z=0 to_eye=1.4 fov=66
+
+preset cave-popcorn
+about Knobbly cave popcorn over rock and posts
+tags coral knobs
+make cave:popcorn
+voxel 0.015
+light sky=cave azimuth=170 height=30 exposure=0.7
+
+preset white-salt-cones
+about White knobbly salt cones and strings
+tags white salt
+make cave:salt
+voxel 0.015
+light sky=cave azimuth=170 height=30 exposure=0.55
+
+preset gypsum-chandelier
+about White branches that end in flat clear crystals
+tags lechuguilla white crystals
+make cave:gypsum
+voxel 0.015
+light sky=cave azimuth=170 height=20 exposure=0.6
+
+preset cave-clouds
+about A roof packed with large smooth bulbs that grew under water
+tags mammillary round
+make cave:clouds
+voxel 0.03
+light sky=cave azimuth=170 height=24 exposure=0.65
+view main x=0.8 z=3.8 eye=1.5 to_x=0 to_z=0 to_eye=1.7 fov=66
+
+preset cave-grapes-pool
+about A shallow pool whose banks are covered in glossy round grapes
+tags botryoidal water
+make cave:grapes
+voxel 0.02
+light sky=cave azimuth=170 height=28 exposure=0.65
+view main x=0.6 z=3 eye=1.6 to_x=0 to_z=0 to_eye=0.4 fov=62
+
+preset bottlebrush-stalactite
+about A stalactite that hung in a lake and grew fat fingers
+tags pool rare
+make cave:bottlebrush
+voxel 0.02
+light sky=cave azimuth=170 height=26 exposure=0.65
+view main x=0.6 z=3.2 eye=1.5 to_x=0 to_z=0 to_eye=1.0 fov=60
+
+preset dry-pool-crust
+about The white knobbly bed of a dried cave pool, with cave pearls
+tags white floor pearls
+make cave:crust
+voxel 0.02
+light sky=cave azimuth=170 height=32 exposure=0.6
+view main x=0.4 z=2.8 eye=1.6 to_x=0 to_z=0 to_eye=0.2 fov=60
+
+preset muddy-crawlway
+about A low wide cave with cracked silt on its floor
+tags mud low flooded
+make cave:silt
+voxel 0.03
+light sky=cave azimuth=170 height=22 exposure=0.7
+view main x=0.6 z=3.6 eye=1.0 to_x=0 to_z=0 to_eye=0.7 fov=68
+
+preset bare-rock-tunnel
+about Plain rock walls in layers over a dirt floor
+tags tunnel mine room
+make cave:bedrock
+voxel 0.03
+light sky=cave azimuth=170 height=22 exposure=1.5
+view main x=0.4 z=2.7 eye=1.6 to_x=0 to_z=0 to_eye=1.4 fov=68
+
+preset scalloped-stream-passage
+about Ochre walls full of scoops cut by running water
+tags tunnel water smooth
+make cave:scalloped scallops=2
+voxel 0.03
+light sky=cave azimuth=170 height=22 exposure=1.5
+view main x=0.4 z=2.7 eye=1.6 to_x=0 to_z=0 to_eye=1.4 fov=68
+
+preset black-ice-grotto
+about Dark glossy ice over black gravel, with one teal streak where the roof is thin
+tags ice glacier dark teal rocks
+make cave:ice-tunnel width=11 tall=3.6 deep=17 bend=1.2 roof=11 exit=0.75 thin=0.7 cups=1.5 cup_size=0.75 ash=0.75 frozen=0 rubble=1300 boulders=34 ice_color=#0B7F86 inclusions=0.6 fractures=0.3 frosted=0.1
+voxel 0.06
+light sky=physical azimuth=60 height=35 exposure=10
+view main x=-1.5 z=4.5 eye=1.6 to_x=0.6 to_z=-5 to_eye=1.5 fov=66
+
+preset teal-ice-crevasse
+about A tall crack between smooth leaning walls of teal ice
+tags ice glacier slot tall teal
+make cave:ice-slot width=5.2 tall=6 cups=0.35 cup_size=1.6 ash=1 inclusions=0.7 fractures=0.5 scratches=0.5 thin=0.9 roof=2.2
+voxel 0.06
+light sky=physical azimuth=60 height=35 exposure=15
+view main x=0.2 z=5.5 eye=1.5 to_x=0 to_z=-4 to_eye=2.5 fov=74
+
+preset blue-ice-tunnel
+about An arched blue tunnel of big smooth bowls with a frozen stream
+tags ice glacier classic blue bowls
+make cave:ice-tunnel cups=0.9 cup_size=1.35 cracks=0.08 roof=5 thin=0.6 bubbles=0.15 ash=0.35 fractures=0.25 scratches=0.2 frosted=0.1 rough=0.35 boulders=34 rubble=600
+voxel 0.06
+light sky=physical azimuth=60 height=35 exposure=12
+view main x=0.6 z=6 eye=1.6 to_x=0 to_z=-4 to_eye=2.0 fov=74
+
+preset ash-streaked-ice-slot
+about A tall grey-green slot in old ice, full of volcanic ash streaks and cracks
+tags ice glacier slot ash grey dirty
+make cave:ice-slot seed=6 boulders=0 rubble=500 rubble_size=0.4 exit=1 deep=14 width=4.6 tall=6.5 cups=0.9 cup_size=0.8 ash=1 inclusions=1 fractures=0.8 scratches=0.6 frosted=0.45 ice_color=#7FB5AC roof=5 thin=1
+voxel 0.06
+light sky=physical azimuth=60 height=35 exposure=7
+view main x=0 z=3.6 eye=1.5 to_x=0 to_z=-4 to_eye=2.8 fov=84
+
+preset smooth-leaning-ice-passage
+about A low passage beside one long, leaning, polished wall of ice
+tags ice glacier smooth low
+make cave:ice-slot width=5.5 tall=4.6 crack=0.55 lean=0.5 cups=0.15 cup_size=2.4 rough=0.4 sag=1.6 ash=0.4 fractures=0.4 scratches=0.6 inclusions=0.3 thin=0.7
+voxel 0.06
+light sky=physical azimuth=60 height=35 exposure=14
+view main x=0.4 z=4.5 eye=1.5 to_x=-0.5 to_z=-4 to_eye=1.9 fov=70
+
+preset azure-ice-channel
+about A winding azure channel with a floor of solid ice
+tags ice glacier bright azure winding
+make cave:ice-channel boulders=0 rubble=0 skylight=0.5 cups=0.7 cup_size=1.3 cracks=0.3 fractures=0.3 frosted=0.15 thin=0.8 roof=2 ice_color=#0A70F0 frozen=1 width=6 bubbles=0.35 bend=1.4
+voxel 0.06
+light sky=physical azimuth=60 height=35 exposure=12
+view main x=0.4 z=5.5 eye=3.0 to_x=-0.2 to_z=-3 to_eye=1.9 fov=76
+
+preset mirror-pool-ice-hall
+about A deep blue hall with light from above and a pool that mirrors it
+tags ice glacier pool water blue reflection
+make cave:ice-pool skylight=1.6 tall=10 cups=0.6 cup_size=1.5 sag=2 fractures=0.8 scratches=0.6 inclusions=0.4 ice_color=#0A6CF0 cracks=0.2 frosted=0.1 roof=5
+voxel 0.06
+light sky=physical azimuth=60 height=35 exposure=14
+view main x=0.4 z=6 eye=2.1 to_x=0 to_z=-2 to_eye=4.0 fov=84
+
+preset swirling-ice-vault
+about A high roof of small swirling scoops over gravel
+tags ice glacier high hall scoops
+make cave:ice-vault tall=7 width=13 cups=1.6 cup_size=0.55 ash=0.7 fractures=0.5 inclusions=0.4 frosted=0.25 thin=0.6 roof=4.5 ice_color=#1A7C98 bend=0.8
+voxel 0.06
+light sky=physical azimuth=60 height=35 exposure=9
+view main x=-1 z=5.5 eye=1.6 to_x=0.5 to_z=-4 to_eye=3.8 fov=86
+
+preset glittering-turquoise-ice-hall
+about A wide turquoise roof of glittering cups, black at the sides
+tags ice glacier turquoise hall sparkling
+make cave:ice-vault tall=4.4 cups=2.0 cup_size=0.7 ash=1 inclusions=0.7 fractures=0.5 thin=0.75 ice_color=#0A8AA0
+voxel 0.06
+light sky=physical azimuth=60 height=35 exposure=11
+view main x=0.5 z=5 eye=1.5 to_x=0 to_z=-3 to_eye=3.2 fov=70
+
+preset green-ice-keyhole
+about A dark green keyhole passage hung with drawn-out glossy drops of ice
+tags ice glacier green narrow glossy
+make cave:ice-keyhole flutes=2.2 cups=0.7 exit=0.55 deep=13 thin=0.6 ash=0.6 inclusions=0.4 ice_color=#0A7F78 roof=9 wet=1
+voxel 0.06
+light sky=physical azimuth=60 height=35 exposure=7
+view main x=0 z=2.2 eye=1.6 to_x=0 to_z=-6 to_eye=2.2 fov=76
+
+preset steel-blue-ice-cave
+about Wavy steel-blue ice over dark gravel
+tags ice glacier dark waves
+make cave:ice-tunnel width=9 tall=4.2 cups=1.8 cup_size=0.75 flutes=0.8 frozen=0 ash=0.8 roof=6 thin=0.6 bend=1.6 ice_color=#2C6F98 rubble=900 bubbles=0.1 fractures=0.2 frosted=0.1
+voxel 0.06
+light sky=physical azimuth=60 height=35 exposure=9
+view main x=-1.6 z=4.5 eye=1.6 to_x=0.2 to_z=-4 to_eye=2.1 fov=74
+
+preset black-glass-ice-tunnel
+about Nearly black ice as glossy as obsidian
+tags ice glacier dark obsidian glass
+make cave:ice-tunnel clear=1 thin=0.35 roof=12 bubbles=0 ash=0.2 cracks=0.15 fractures=0.5 scratches=0.4 cups=1.3 cup_size=0.8 frozen=0 ice_color=#0B5F78
+voxel 0.06
+light sky=physical azimuth=60 height=35 exposure=14
+view main x=0.4 z=6 eye=1.7 to_x=0 to_z=-4 to_eye=1.9 fov=72
+
+preset shattered-crystal-ice-tunnel
+about Clear ice crossed by cracks, scratches and shining broken planes
+tags ice glacier cracked crystal clear
+make cave:ice-tunnel fractures=1 cracks=0.9 scratches=1 inclusions=0.2 thin=0.8 roof=4 bubbles=0.2 clear=1
+voxel 0.06
+light sky=physical azimuth=60 height=35 exposure=10
+view main x=0.4 z=6 eye=1.7 to_x=0 to_z=-4 to_eye=1.9 fov=72
+
+preset frosted-ice-tunnel
+about A blue tunnel whose walls are mostly dulled by white frost
+tags ice glacier frost rime white
+make cave:ice-tunnel frosted=0.9 snow=0.35 roof=4 thin=0.7 scratches=0.2
+voxel 0.06
+light sky=physical azimuth=60 height=35 exposure=8
+view main x=0.4 z=6 eye=1.7 to_x=0 to_z=-4 to_eye=1.9 fov=72
+
+preset milky-bubble-ice-tunnel
+about Pale milky ice full of trapped air
+tags ice glacier pale white air
+make cave:ice-tunnel bubbles=1 cracks=0.2 ash=0.05 inclusions=0.1 roof=4 thin=0.6
+voxel 0.06
+light sky=physical azimuth=60 height=35 exposure=9
+view main x=0.4 z=6 eye=1.7 to_x=0 to_z=-4 to_eye=1.9 fov=72
+
+preset glacier-mouth-with-icicles
+about The blue mouth of a glacier with icicles along its lip
+tags ice glacier outside entrance icicles
+make cave:ice-mouth
+voxel 0.06
+light sky=physical azimuth=340 height=40 exposure=0.8
+view main x=1.5 z=-15.5 eye=1.7 to_x=0 to_z=-6 to_eye=2.6 fov=66
+
+preset snow-tunnel
+about A tunnel dug through deep snow, with blue light in its walls
+tags snow dug white
+make cave:snow-tunnel
+voxel 0.06
+light sky=physical azimuth=60 height=35 exposure=7
+view main x=0 z=6 eye=1.6 to_x=0 to_z=-4 to_eye=1.5 fov=70
+
+preset round-snow-room
+about A round room hollowed out of a snow drift
+tags snow igloo shelter
+make cave:snow-room
+voxel 0.06
+light sky=physical azimuth=60 height=35 exposure=7
+view main x=0.3 z=4 eye=1.6 to_x=0 to_z=-3 to_eye=1.5 fov=74

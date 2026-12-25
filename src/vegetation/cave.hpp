@@ -28,10 +28,10 @@ public:
     };
     // Dripstone for a cave that another maker has cut: it says where water drips, and how much light there is.
     using Light = std::function<float(Float3 at, Float3 out, float lift)>;
-    void visit(const Dials& d, bool film, std::uint32_t salt);
+    void visit(const Dials& d, bool film, std::uint32_t salt, float finest); // `finest`: metres between points
     void hang(Float3 roof, char form, float length, float wide, Rolls& r);
     void stand(Float3 floor, char form, float high, float wide, Rolls& r);
-    void drape(Float3 roof, float turn, float wide, float drop, Rolls& r);
+    void drape(Float3 roof, float turn, float wide, float drop, Rolls& r, const std::function<float(Float3)>& up); // `up`: height of the roof above a point
     [[nodiscard]] bool empty() const noexcept { return pieces_.empty() && sheets_.empty(); }
     void draw(Builder& b, int level, const std::function<Light(Float3 top, Float3 end, float wide)>& around) const; // to the parts of `materials`
     [[nodiscard]] bool grown(Float3 p) const noexcept;                         // in one of the pieces
@@ -39,7 +39,7 @@ public:
 private:
     // h hanging, s straw, t tiered post, d smooth dome, c rough cone, k candle, C column, b body of flowstone, p shelf on a stem, g gypsum, m round cloud
     struct Piece { char form{}; Float3 at; float l{}, r{}; std::uint32_t code{}; float flat{1}, turn{}; int flutes{}; std::vector<float> steps; };
-    struct Sheet { Float3 at; float turn{}, wide{}, drop{}; std::uint32_t code{}; float folds{}; };
+    struct Sheet { Float3 at; float turn{}, wide{}, drop{}; std::uint32_t code{}; float folds{}; std::vector<float> roof; };
     struct Apron { float turn{}, span{}, top{}, drop{}, out{}, ribs{}; std::uint32_t code{}; bool bulbs{}; }; // ribbed flowstone on a wall, ending in teeth or in bunches of bulbs
     struct Blade { Float3 at, way, side; float l{}, w{}; std::uint32_t code{}; };
     struct Mound { float x{}, z{}, r{}, h{}; }; // where the roof swells towards what hangs from it
@@ -75,9 +75,10 @@ private:
     [[nodiscard]] Float3 fold(const Sheet& s, float u, float v) const noexcept;
     [[nodiscard]] Float3 apron(const Apron& q, float u, float v, float* groove = nullptr) const noexcept; // u along the wall, v from its top to its end
     void place();
+    float finest_{};
     void draw_piece(Builder& to, const Piece& p, int level, const Light& light) const;
     void draw_sheet(Builder& to, const Sheet& s, int level, const Light& light) const;
-    [[nodiscard]] float step(int level) const noexcept { return (film_ ? 0.008F : 0.018F) * std::array<float, 4>{1, 2.0F, 5.0F, 13.0F}[static_cast<std::size_t>(level)] * (room_ == 'r' ? 1.35F : 1.0F); }
+    [[nodiscard]] float step(int level) const noexcept { return std::max(finest_, film_ ? 0.008F : 0.018F) * std::array<float, 4>{1, 2.0F, 5.0F, 13.0F}[static_cast<std::size_t>(level)] * (room_ == 'r' ? 1.35F : 1.0F); }
 };
 [[nodiscard]] std::vector<std::string> cave_names();
 } // namespace dve::vegetation

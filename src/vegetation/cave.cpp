@@ -297,10 +297,11 @@ Float3 Cave::on(const Piece& p, float u, float v) const noexcept {
     if (falls && room_ == 'r' && y < 0.12F + 3.0F * p.r) out.y = std::min(out.y, std::max(ceiling(out.x, out.z) + 0.015F, p.at.y - 0.09F - 1.6F * p.r)); // and does not come out above it
     return out;
 }
+namespace { float above(const auto& s, float u) noexcept { const float x = std::clamp(u, 0.0F, 1.0F) * static_cast<float>(s.roof.size() - 1U) * 0.99999F; const auto i = static_cast<std::size_t>(x); return std::lerp(s.roof[i], s.roof[i + 1U], x - static_cast<float>(i)); } }
 Float3 Cave::fold(const Sheet& s, float u, float v) const noexcept {
     const Float3 along{std::cos(s.turn), 0, std::sin(s.turn)}, side{-along.z, 0, along.x}; const auto wave = [&](float x, std::uint32_t k) { return noise3({x, 2.0F, 7.0F}, (s.code & 0xFFFFU) + k) - 0.5F; }; const float x = (u - 0.5F) * s.wide, root = 0.30F * s.wide * wave(u * 2.2F, 1U);
     const Float3 top = s.at + along * x + side * root; const float w = chance(s.code + 1U) < 0.5F ? u : 1.0F - u, edge = std::pow(soft(0.0F, 1.15F, w) * 1.12F, 0.70F) * std::sqrt(soft(1.0F, 0.72F, w)), teeth = 0.84F + 0.16F * std::sqrt(std::abs(std::sin(0.5F * kTurn * s.folds * 0.6F * u + 1.0F + 3.0F * wave(u * 4.0F, 9U)))) + 0.10F * wave(u * 7.0F, 3U), drop = s.drop * std::max(0.02F, edge * teeth) * soft(0.99F, 0.86F, round(top.x, top.z));
-    const float swing = 0.036F * std::sqrt(s.wide) * (0.25F + 0.75F * std::pow(v, 0.7F)) * std::sin(kTurn * s.folds * u + 2.2F * wave(u * 3.0F, 5U) * 3.0F + 1.7F * v) + 0.010F * v * std::sin(kTurn * s.folds * 3.3F * u) + 0.16F * s.wide * v * (noise3({2.6F * u, 1.8F * v, 4.0F}, (s.code & 0xFFFFU) + 11U) - 0.5F); return {top.x + side.x * swing, (room_ == 'v' ? s.at.y + 0.08F : ceiling(top.x, top.z)) + (room_ == 'r' ? 0.012F : 0.05F) - v * (drop + 0.05F), top.z + side.z * swing};
+    const float swing = 0.036F * std::sqrt(s.wide) * (0.25F + 0.75F * std::pow(v, 0.7F)) * std::sin(kTurn * s.folds * u + 2.2F * wave(u * 3.0F, 5U) * 3.0F + 1.7F * v) + 0.010F * v * std::sin(kTurn * s.folds * 3.3F * u) + 0.16F * s.wide * v * (noise3({2.6F * u, 1.8F * v, 4.0F}, (s.code & 0xFFFFU) + 11U) - 0.5F); return {top.x + side.x * swing, (room_ == 'v' ? above(s, u) : ceiling(top.x, top.z)) + (room_ == 'r' ? 0.012F : 0.05F) - v * (drop + 0.05F), top.z + side.z * swing};
 }
 
 Float3 Cave::apron(const Apron& q, float u, float v, float* groove) const noexcept {
@@ -367,13 +368,15 @@ void Cave::draw_sheet(Builder& to, const Sheet& s, int level, const Light& light
         to.sheet(kSheet, nu, nv, 0U, [&](float u, float v) { return fold(s, u, v); }, [&](float u, float v) { const Float3 q = fold(s, u, v), end = fold(s, u, 1.0F); const float far = q.y - end.y, band = noise3({far * 42.0F, 1.0F, 3.0F}, s.code & 0xFFFFU) * 0.6F + 0.4F * noise3({far * 130.0F, 1.0F, 5.0F}, s.code & 0xFFFFU); Float3 c = mix(paint(q, chance(s.code), 0.0F), mix(d_.rust, d_.calcite, 0.25F), 0.85F * d_.stain * 1.5F * soft(0.50F, 0.66F, band)); c = mix(c, d_.calcite2, soft(0.02F, 0.0F, far)); return pack_color(c * 1.6F, 0.85F * d_.glow * (0.55F + 0.45F * v)); }, [&](float u, float v) { return std::array<float, 2>{u * s.wide / kFlowTile, v * s.drop / kFlowTile}; }); shade_by(to, kSheet, 1.8F, light);
 }
 // ---- As a guest in another cave ------------------------------------------------------------------------------------
-void Cave::visit(const Dials& d, bool film, std::uint32_t salt) { d_ = d; d_.width = d_.deep = 1.0e4F; film_ = film; salt_ = salt; room_ = 'v'; }
+void Cave::visit(const Dials& d, bool film, std::uint32_t salt, float finest) { finest_ = finest; d_ = d; d_.width = d_.deep = 1.0e4F; film_ = film; salt_ = salt; room_ = 'v'; }
 void Cave::hang(Float3 roof, char form, float length, float wide, Rolls& r) { Piece q; q.form = form; const float bury = 0.05F + (form == 's' ? 0.3F : 1.3F) * wide; q.at = {roof.x, roof.y + bury, roof.z}; q.l = length + bury; q.r = wide; q.code = static_cast<std::uint32_t>(r() * 4.0e9F); q.turn = r() * kTurn; q.flutes = std::max(4, static_cast<int>(kTurn * wide / (0.030F + 0.12F * wide) * r(0.8F, 1.2F))); pieces_.push_back(std::move(q)); }
 void Cave::stand(Float3 floor, char form, float high, float wide, Rolls& r) {
     Piece q; q.form = form; q.at = {floor.x, floor.y - 0.06F - 0.3F * wide, floor.z}; q.l = high + 0.06F + 0.3F * wide; q.r = wide; q.code = static_cast<std::uint32_t>(r() * 4.0e9F); q.turn = r() * kTurn; q.flutes = std::max(5, static_cast<int>(kTurn * wide / (0.020F + 0.055F * wide) * r(0.8F, 1.2F)));
     const float each = form == 'k' ? 1.1F : form == 'c' ? 1.0F : 0.85F; for (float y = q.l; y > 0.0F;) { q.steps.push_back(y); y -= wide * each * r(0.45F, 1.5F); } q.steps.push_back(-1.0F); pieces_.push_back(std::move(q));
 }
-void Cave::drape(Float3 roof, float turn, float wide, float drop, Rolls& r) { Sheet q; q.at = roof; q.turn = turn; q.wide = wide; q.drop = drop; q.code = static_cast<std::uint32_t>(r() * 4.0e9F); q.folds = wide * r(4.5F, 9.0F); sheets_.push_back(q); }
+void Cave::drape(Float3 roof, float turn, float wide, float drop, Rolls& r, const std::function<float(Float3)>& up) {
+    Sheet q; q.at = roof; q.turn = turn; q.wide = wide; q.drop = drop; q.code = static_cast<std::uint32_t>(r() * 4.0e9F); q.folds = wide * r(4.5F, 9.0F); q.roof = {roof.y, roof.y}; std::vector<float> tops; for (int i = 0; i <= 24; ++i) { const Float3 p = fold(q, static_cast<float>(i) / 24.0F, 0.0F); tops.push_back(up({p.x, roof.y, p.z})); } q.roof = std::move(tops); sheets_.push_back(std::move(q));
+}
 void Cave::draw(Builder& b, int level, const std::function<Light(Float3, Float3, float)>& around) const {
     in_blocks(b, pieces_.size() + sheets_.size(), [&](Builder& all, std::size_t i) {
         Builder to{all.parts.size()}; if (i < pieces_.size()) { const Piece& p = pieces_[i]; if (p.r < 0.03F && chance(p.code + 3U) > std::array<float, 4>{1, 0.75F, 0.30F, 0.08F}[static_cast<std::size_t>(level)]) return; draw_piece(to, p, level, around(on(p, 0.0F, 0.05F), on(p, 0.0F, 0.95F), p.r)); } else { const Sheet& s = sheets_[i - pieces_.size()]; draw_sheet(to, s, level, around(fold(s, 0.5F, 0.05F), fold(s, 0.5F, 0.9F), 0.05F)); }

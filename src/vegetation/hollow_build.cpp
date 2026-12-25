@@ -3,6 +3,8 @@
 #include "cutting.hpp"
 #include "open_light.hpp"
 
+#include <map>
+
 #include "dve/geology/mineral_specimens.hpp"
 
 namespace dve::vegetation {
@@ -213,7 +215,9 @@ void Hollow::build(Builder& b, int level) const {
         Builder made_{7U}; const float per = 1.0F / scale_; drip_->draw(made_, level, [&](Float3 top, Float3 end, float wide) -> Cave::Light {
             std::array<std::array<float, 6>, 2> cube{}; const std::array<Float3, 6> ways{Float3{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}}; for (std::size_t e = 0; e < 2U; ++e) for (std::size_t k = 0; k < 6U; ++k) cube[e][k] = light_->at((e == 0U ? top * 0.85F + end * 0.15F : end) * per + ways[k] * ((wide + 0.02F) * per), ways[k], 28).all; const float from = top.y, over = end.y - top.y;
             return [=](Float3 p, Float3 n, float) { const float t = std::abs(over) < 1.0e-4F ? 0.0F : std::clamp((p.y - from) / over, 0.0F, 1.0F); float sum = 0.0F; for (std::size_t k = 0; k < 3U; ++k) { const float x = k == 0U ? n.x : k == 1U ? n.y : n.z; const std::size_t i = 2U * k + (x < 0.0F ? 1U : 0U); sum += x * x * std::lerp(cube[0][i], cube[1][i], t); } return sum; }; });
-        for (std::size_t p = 1; p < 3U; ++p) { auto& to = b.parts[dripPart_ + p - 1U]; const auto first = static_cast<std::uint32_t>(to.vertices.size()); for (PlantVertex v : made_.parts[p].vertices) { v.x *= per; v.y *= per; v.z *= per; to.vertices.push_back(v); } for (const std::uint32_t i : made_.parts[p].indices) to.indices.push_back(first + i); } }
+        for (std::size_t p = 1; p < 3U; ++p) { auto& to = b.parts[dripPart_ + p - 1U]; const auto first = static_cast<std::uint32_t>(to.vertices.size()); std::map<std::array<int, 3>, float> open; for (PlantVertex v : made_.parts[p].vertices) {
+                v.x *= per; v.y *= per; v.z *= per; if (p == 1U) { const Float3 at{v.x, v.y, v.z}, out = unpack_normal(v.normal), q = at + out * 0.05F; const std::array<int, 3> cell{floor_int(q.x * 5.0F), floor_int(q.y * 5.0F), floor_int(q.z * 5.0F)}; auto it = open.find(cell); if (it == open.end()) it = open.emplace(cell, soft(0.0F, 0.03F, light_->at(q, out, 28).open)).first; v.color = (v.color & 0x00FFFFFFU) | byte_of(it->second) << 24U; }
+                else { const float lit = static_cast<float>(v.shade & 255U) / 255.0F; v.color = pack_color(unpack_color(v.color) * std::lerp(0.15F, 1.0F, std::min(1.0F, 1.6F * lit)), part_of(v.color, 3U) * lit); } to.vertices.push_back(v); } for (const std::uint32_t i : made_.parts[p].indices) to.indices.push_back(first + i); } }
     in_blocks(b, clumps_.size(), [&](Builder& to, std::size_t i) { // a branch or two with knobs at the ends
         const Clump& k = clumps_[i]; if (k.r < 0.4F * least[static_cast<std::size_t>(level)]) return; Rolls r{k.code}; const std::size_t from = to.parts[kClump].vertices.size(); const int knobs = level > 1 ? 3 : 7 + static_cast<int>(r() * 9.0F); const Float3 tint = mix(d_.inner2, Float3{0.80F, 0.72F, 0.56F}, 0.55F);
         for (int j = 0; j < knobs; ++j) { const float far = r(); const Float3 way = unit3(k.way * 0.7F + unit3({r(-1, 1), r(-1, 1), r(-1, 1)}) * 0.85F + Float3{0, -0.35F, 0}), at = k.at + way * (k.r * 1.7F * far); const float size_ = k.r * r(0.40F, 0.80F) * (1.0F - 0.3F * far); const std::uint32_t own = static_cast<std::uint32_t>(r() * 60000.0F); const int nu = level > 0 ? 6 : film_ ? 16 : 10;

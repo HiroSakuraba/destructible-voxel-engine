@@ -264,6 +264,7 @@ bool Hollow::bring(std::map<std::string, std::string>& own, std::map<std::string
     }
     if (!own.empty()) {
         PocketDials look; look.veins = 0.0F; look.width = 0.0F; look.lining = "quartz"; look.size = 0.0F; if (!take_pocket(own, look, error)) return false; if (look.lining == "feldspar") { set_error(error, "a pocket in a cave is lined with quartz or calcite"); return false; }
+        look.size *= scale_ / (unit_ * d_.size); // metres of the finished cave
         if (look.size > 0.0F || look.scattered > 0.0F) {
             if (d_.stream > 0.0F || d_.beams + d_.blades > 0.0F) { set_error(error, "a cave with a stream or with beams has no pocket of crystals"); return false; }
             pocketAt_ = seen(look.x, look.y); const Pocket::Solid solid = [&](Float3 p) { return air((p + pocketAt_) * (1.0F / scale_)) < 0.0F; }; auto made = std::make_shared<Pocket>(look, wide, high, salt_, solid); pocket_ = made; made->fill(solid);
@@ -272,7 +273,7 @@ bool Hollow::bring(std::map<std::string, std::string>& own, std::map<std::string
     return true;
 }
 void Hollow::drip(Rolls& r) {
-    Cave::Dials k; k.calcite = d_.drip; k.calcite2 = d_.drip2; k.rust = hex(0xA8662CU); k.rock = d_.inner; k.rock2 = d_.inner2; k.stain = 0.25F + 0.4F * d_.stain; k.white = 0.25F; k.knobs = 0.3F; k.wet = d_.wet; drip_ = std::make_shared<Cave>(); drip_->visit(k, film_, salt_ + 811U);
+    Cave::Dials k; k.calcite = d_.drip; k.calcite2 = d_.drip2; k.rust = hex(0xA8662CU); k.rock = d_.inner; k.rock2 = d_.inner2; k.stain = 0.10F + 0.12F * std::min(d_.stain, 1.5F); k.white = 0.30F; k.knobs = 0.3F; k.wet = d_.wet; drip_ = std::make_shared<Cave>(); drip_->visit(k, film_, salt_ + 811U, 0.6F * step(0) * scale_);
     const float grand = std::clamp(d_.tall * scale_ / 2.4F, 0.4F, 2.2F) * d_.dripSize, per = 1.0F / scale_; const bool deep = style_->form != 'm';
     // A place on the roof: highest where the rock is highest round it, so that no root hangs free
     struct Root { Float3 at; float room{}; }; const auto roof = [&](float wide, bool lines, Root& out) {
@@ -280,8 +281,8 @@ void Hollow::drip(Rolls& r) {
             Float3 from; if (style_->form == 't') { const float z = r(-0.52F, 0.30F) * d_.deep; from = {middle(z) + r(-0.36F, 0.36F) * d_.width, 0.45F * d_.tall, z}; } else { const Void& v = voids_[r() < 0.75F || voids_.size() < 2U || !deep ? 0U : 1U]; from = {v.c.x + r(-0.82F, 0.82F) * v.r.x, v.c.y, v.c.z + r(-0.88F, 0.70F) * v.r.z}; }
             if (lines && r() > 0.10F + soft(0.09F, 0.01F, std::abs(quick_clouds3({1.1F * from.x, 7.0F, 1.1F * from.z}, salt_ + 813U) - 0.5F))) continue; // water comes along cracks
             if (air(from) < 0.05F) continue; const auto up = [&](Float3 p) { while (p.y < high_.y && air(p) > 0.0F) p.y += std::max(0.01F, 0.7F * air(p)); return p.y; };
-            const float y = up(from); if (y >= high_.y - 0.05F) continue; float most = y, least = y; for (int a = 0; a < 6; ++a) { const float t = kTurn * static_cast<float>(a) / 6.0F, e = 1.6F * wide * per + 0.01F, q = up({from.x + e * std::cos(t), y - 0.25F, from.z + e * std::sin(t)}); most = std::max(most, q); least = std::min(least, q); } if (most - least > 0.22F + 2.0F * wide * per) continue;
-            if (cliff() && face({from.x, y, from.z}) > -0.25F) continue; out.at = {from.x, most, from.z}; out.room = least - ground(from.x, from.z); if (out.room < 0.25F) continue; return true;
+            const float y = up(from); if (y >= high_.y - 0.05F || (style_->form != 't' && y > voids_[0].c.y + 1.15F * voids_[0].r.y + 0.3F)) continue; float most = y, least = y; for (int a = 0; a < 6; ++a) { const float t = kTurn * static_cast<float>(a) / 6.0F, e = 1.6F * wide * per + 0.01F, q = up({from.x + e * std::cos(t), y - 0.25F, from.z + e * std::sin(t)}); most = std::max(most, q); least = std::min(least, q); } if (most - least > 0.22F + 2.0F * wide * per) continue;
+            if (cliff() && face({from.x, y, from.z}) > -0.35F) continue; out.at = {from.x, most, from.z}; out.room = least - ground(from.x, from.z); if (out.room < 0.25F) continue; return true;
         } return false; };
     Crowd up, down; std::vector<Root> drops; Root q; const auto count = [](float n) { return static_cast<int>(n); };
     const auto post = [&](Float3 at, float room, char form, float wide, float high) { const Float3 p{at.x, ground(at.x, at.z), at.z}; if (!down.room(p * scale_, wide, 0.8F)) return false; if (air({p.x, p.y + 0.12F, p.z}) < 0.02F) return false; down.add(p * scale_, wide); drip_->stand(p * scale_, form, std::min(high, 0.72F * room * scale_), wide, r); return true; };
@@ -291,7 +292,7 @@ void Hollow::drip(Rolls& r) {
         for (int kids = t > 0.12F ? static_cast<int>(r(1.0F, 6.0F)) : 0; kids > 0; --kids) { const float a = r() * kTurn, far = w * r(0.8F, 1.7F); drip_->hang(q.at * scale_ + Float3{far * std::cos(a), 0, far * std::sin(a)}, 'h', l * r(0.25F, 0.8F), w * r(0.28F, 0.6F), r); }
     }
     for (int i = 0, tries = 0; i < count(d_.straws) && tries < 12 * count(d_.straws); ++tries) { const float w = d_.dripSize * r(0.0032F, 0.0060F); if (!roof(0.02F, true, q) || !up.room(q.at * scale_, 3.0F * w, 0.7F)) continue; up.add(q.at * scale_, 3.0F * w); drip_->hang(q.at * scale_, 's', std::min(grand * (0.05F + 0.70F * std::pow(r(), 2.6F)), 0.8F * q.room * scale_), w, r); ++i; }
-    for (int i = 0, tries = 0; i < count(d_.draperies) && tries < 40 * count(d_.draperies); ++tries) { const float w = grand * r(0.30F, 0.70F), turn = 0.9F + 3.6F * r(); if (!roof(0.45F * w, false, q)) continue; drip_->drape(q.at * scale_, turn, w, std::min(grand * r(0.45F, 1.2F), 0.7F * q.room * scale_), r); ++i; }
+    for (int i = 0, tries = 0; i < count(d_.draperies) && tries < 40 * count(d_.draperies); ++tries) { const float w = grand * r(0.30F, 0.70F), turn = 0.9F + 3.6F * r(); if (!roof(0.45F * w, false, q)) continue; drip_->drape(q.at * scale_, turn, w, std::min(grand * r(0.45F, 1.2F), 0.7F * q.room * scale_), r, [&](Float3 p) { const float start = p.y; p = p * per; for (int k = 0; k < 40 && air(p) <= 0.0F; ++k) p.y -= 0.03F; for (int k = 0; k < 60 && air(p) > 0.0F; ++k) p.y += std::max(0.01F, 0.7F * air(p)); return std::clamp(p.y * scale_, start - 0.6F, start + 0.6F) + 0.02F; }); ++i; }
     int made = 0; const auto tall = [&](char form, float w) { return w * (form == 'k' ? r(6.0F, 13.0F) : form == 'd' ? r(2.0F, 4.2F) : r(3.2F, 6.8F)); }; const auto one = [&](const Root& at, float t) { const char form = "tdtckd"[static_cast<std::size_t>(r() * 5.999F)]; const float w = grand * std::lerp(0.045F, 0.17F, t) * (form == 'k' ? 0.42F : 1.0F); return post(at.at, at.room, form, w, tall(form, w)); };
     for (const Root& at : drops) if (made < count(d_.stalagmites) && one(at, r(0.4F, 1.0F))) ++made; // under what drips
     for (int tries = 0; made < count(d_.stalagmites) && tries < 30 * count(d_.stalagmites); ++tries) if (roof(0.03F, false, q) && one(q, std::pow(r(), 1.5F))) ++made;

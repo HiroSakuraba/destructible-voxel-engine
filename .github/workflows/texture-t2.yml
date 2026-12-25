@@ -2,7 +2,6 @@ name: T2 optional BC7 residency and hot reload
 on:
   pull_request:
     paths:
-      - "CMakeLists.txt"
       - "include/dve/render/texture_residency.hpp"
       - "src/render/texture_residency.cpp"
       - "include/dve/render/material_bake_residency.hpp"

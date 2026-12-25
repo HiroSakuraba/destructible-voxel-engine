@@ -7,7 +7,6 @@ name: Exact tubes, copes and plane cuts (real brepkernel)
 on:
   pull_request:
     paths:
-      - "CMakeLists.txt"
       - "cmake/DveTestCoverage.cmake"
       - "include/dve/editor_exact_cad.hpp"
       - "include/dve/editor_exact_tube.hpp"

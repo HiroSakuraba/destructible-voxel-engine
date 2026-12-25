@@ -2,7 +2,6 @@ name: T3 BC5 normal maps and native texture packaging
 on:
   pull_request:
     paths:
-      - "CMakeLists.txt"
       - "include/dve/render/normal_bc5_codec.hpp"
       - "src/render/normal_bc5_codec.cpp"
       - "include/dve/render/texture_residency.hpp"

@@ -6,7 +6,6 @@ on:
       - 'src/xr/**'
       - 'tests/xr/**'
       - 'docs/openxr-vr0-discovery.md'
-      - 'CMakeLists.txt'
       - '.github/workflows/openxr-foundation.yml'
   push:
     branches: [main]

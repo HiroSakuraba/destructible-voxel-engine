@@ -9,7 +9,6 @@ on:
       - 'shaders/rdv_bbv_trace.hlsl'
       - 'shaders/shader_manifest.json'
       - '.github/workflows/rdv-bbv.yml'
-      - 'CMakeLists.txt'
   workflow_dispatch:
 
 permissions:

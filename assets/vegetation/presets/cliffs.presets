@@ -190,3 +190,27 @@ about A granite face half fallen down into rubble
 tags ruin landslide blocks
 make cliff:granite missing=0.7 rubble=1 ragged=0.8
 voxel 0.05
+
+preset pink-gneiss-cliff
+about A wall of pink and grey banded gneiss with eyes of feldspar
+tags pink stripes mountain
+make cliff:schist granite=pink-gneiss
+voxel | light sky=physical azimuth=205 height=38 exposure=0.62; view main x=1.5 z=8 eye=1.8 to_x=0 to_z=0 to_eye=2 fov=48
+
+preset folded-grey-gneiss-cliff
+about Blue-grey rock with folded bands and cream lenses, broken into blocks
+tags grey wavy mountain
+make cliff:granite granite=folded-grey
+voxel | light sky=physical azimuth=205 height=38 exposure=0.62; view main x=1.5 z=8 eye=1.8 to_x=0 to_z=0 to_eye=2 fov=48
+
+preset black-veined-quartz-cliff
+about White quartz cliff with black veins that run from block to block
+tags white black veins
+make cliff:granite granite=black-vein-white granite_pattern_size=1.6
+voxel | light sky=physical azimuth=205 height=38 exposure=0.62; view main x=1.5 z=8 eye=1.8 to_x=0 to_z=0 to_eye=2 fov=48
+
+preset blue-granite-cliff
+about A cliff of blue granite with white drifts and black seams
+tags blue exotic fantasy
+make cliff:granite granite=blue-cloud
+voxel | light sky=physical azimuth=205 height=38 exposure=0.62; view main x=1.5 z=8 eye=1.8 to_x=0 to_z=0 to_eye=2 fov=48

@@ -1,0 +1,152 @@
+DVE_PRESETS 1
+# Slabs and blocks of granite and quartz, polished or rough. The name is what you write: place preset:NAME x=0 z=0
+
+preset blue-river-slab
+about Blue granite with dark blue bands running through pale speckle
+tags blue exotic kitchen counter polished
+make slab:blue-river
+voxel | field size=30 spacing=0.8 seed=1 quality=game; light sky=physical azimuth=205 height=38 exposure=0.62; ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75; view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
+
+preset blue-cloud-slab
+about Sky-blue granite with white drifts, pink patches and black seams
+tags blue sky pink kitchen counter polished
+make slab:blue-cloud
+voxel | field size=30 spacing=0.8 seed=1 quality=game; light sky=physical azimuth=205 height=38 exposure=0.62; ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75; view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
+
+preset folded-grey-slab
+about Blue-grey rock folded like dough, with cream lenses edged in black
+tags grey wavy folds kitchen counter polished
+make slab:folded-grey
+voxel | field size=30 spacing=0.8 seed=1 quality=game; light sky=physical azimuth=205 height=38 exposure=0.62; ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75; view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
+
+preset brown-speckle-slab
+about Cream and brown granite with dark grey clots
+tags brown cream classic kitchen counter polished
+make slab:brown-speckle
+voxel | field size=30 spacing=0.8 seed=1 quality=game; light sky=physical azimuth=205 height=38 exposure=0.62; ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75; view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
+
+preset smoky-pool-slab
+about White feldspar round a pool of clear smoky quartz, with a net of cream cracks
+tags smoky quartz white pegmatite kitchen counter polished
+make slab:smoky-pool
+voxel | field size=30 spacing=0.8 seed=1 quality=game; light sky=physical azimuth=205 height=38 exposure=0.62; ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75; view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
+
+preset layered-grey-slab
+about Dark grey bands and coarse cream granite in turn
+tags grey bands stripes kitchen counter polished
+make slab:layered-grey
+voxel | field size=30 spacing=0.8 seed=1 quality=game; light sky=physical azimuth=205 height=38 exposure=0.62; ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75; view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
+
+preset storm-grey-slab
+about Soft grey quartzite like clouds, with a white crack and charred islands
+tags grey clouds quartzite kitchen counter polished
+make slab:storm-grey
+voxel | field size=30 spacing=0.8 seed=1 quality=game; light sky=physical azimuth=205 height=38 exposure=0.62; ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75; view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
+
+preset red-ember-slab
+about Orange and red granite with ragged black blades
+tags red orange bold kitchen counter polished
+make slab:red-ember
+voxel | field size=30 spacing=0.8 seed=1 quality=game; light sky=physical azimuth=205 height=38 exposure=0.62; ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75; view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
+
+preset gold-river-slab
+about Golden granite with cream crystals, brown grain and a dark seam
+tags gold yellow kitchen counter polished
+make slab:gold-river
+voxel | field size=30 spacing=0.8 seed=1 quality=game; light sky=physical azimuth=205 height=38 exposure=0.62; ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75; view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
+
+preset white-rust-slab
+about White and cream granite with rust-stained cracks
+tags white rust cream kitchen counter polished
+make slab:white-rust
+voxel | field size=30 spacing=0.8 seed=1 quality=game; light sky=physical azimuth=205 height=38 exposure=0.62; ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75; view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
+
+preset rust-vein-slab
+about White granite with soft grey quartz, garnets and a rusty black vein
+tags white rust garnet vein kitchen counter polished
+make slab:rust-vein
+voxel | field size=30 spacing=0.8 seed=1 quality=game; light sky=physical azimuth=205 height=38 exposure=0.62; ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75; view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
+
+preset giant-feldspar-slab
+about Cream crystals as long as an arm, written through with quartz, and black tourmaline sprays
+tags pegmatite cream coarse kitchen counter polished
+make slab:giant-feldspar
+voxel | field size=30 spacing=0.8 seed=1 quality=game; light sky=physical azimuth=205 height=38 exposure=0.62; ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75; view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
+
+preset green-cells-slab
+about Grey-green granite with orange islands inside dark green rims
+tags green orange cells kitchen counter polished
+make slab:green-cells
+voxel | field size=30 spacing=0.8 seed=1 quality=game; light sky=physical azimuth=205 height=38 exposure=0.62; ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75; view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
+
+preset painted-folds-slab
+about Yellow, rose and slate-blue quartzite swirled like paint
+tags colourful swirl quartzite kitchen counter polished
+make slab:painted-folds
+voxel | field size=30 spacing=0.8 seed=1 quality=game; light sky=physical azimuth=205 height=38 exposure=0.62; ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75; view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
+
+preset blue-vein-white-slab
+about White quartz with broad blue-grey veins that split round white lenses
+tags white blue veins calm kitchen counter polished
+make slab:blue-vein-white
+voxel | field size=30 spacing=0.8 seed=1 quality=game; light sky=physical azimuth=205 height=38 exposure=0.62; ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75; view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
+
+preset cracked-white-slab
+about White quartz with a grey net of veins and crushed patches
+tags white grey veins kitchen counter polished
+make slab:cracked-white
+voxel | field size=30 spacing=0.8 seed=1 quality=game; light sky=physical azimuth=205 height=38 exposure=0.62; ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75; view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
+
+preset taupe-folds-slab
+about Warm taupe quartzite in long folds, crossed by a white crackle
+tags taupe beige folds quartzite kitchen counter polished
+make slab:taupe-folds
+voxel | field size=30 spacing=0.8 seed=1 quality=game; light sky=physical azimuth=205 height=38 exposure=0.62; ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75; view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
+
+preset white-fleck-slab
+about White granite with charcoal flecks drawn out in streaks
+tags white black speckle kitchen counter polished
+make slab:white-fleck
+voxel | field size=30 spacing=0.8 seed=1 quality=game; light sky=physical azimuth=205 height=38 exposure=0.62; ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75; view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
+
+preset black-vein-white-slab
+about Pure white quartz with broken black veins and a fine grey net
+tags white black veins dramatic kitchen counter polished
+make slab:black-vein-white
+voxel | field size=30 spacing=0.8 seed=1 quality=game; light sky=physical azimuth=205 height=38 exposure=0.62; ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75; view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
+
+preset copper-flake-slab
+about White quartz with clusters of copper and charcoal flakes along faint veins
+tags white copper flakes kitchen counter polished
+make slab:copper-flake
+voxel | field size=30 spacing=0.8 seed=1 quality=game; light sky=physical azimuth=205 height=38 exposure=0.62; ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75; view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
+
+preset honed-grey-granite-panel
+about A grey granite panel, sawn square and ground dull
+tags grey matte wall floor
+make slab:granite finish=honed edges=sawn beams=0
+voxel | field size=30 spacing=0.8 seed=1 quality=game; light sky=physical azimuth=205 height=38 exposure=0.62; ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75; view main x=1.6 z=2.6 eye=1.5 to_x=0 to_z=0 to_eye=0.45 fov=46
+
+preset flamed-granite-paving
+about A thick granite paving stone, roughened with a flame
+tags grey rough step floor
+make slab:granite finish=flamed edges=sawn width=1.2 tall=0.9 thick=0.12 beams=0
+voxel | field size=30 spacing=0.8 seed=1 quality=game; light sky=physical azimuth=205 height=38 exposure=0.62; ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75; view main x=1.6 z=2.6 eye=1.5 to_x=0 to_z=0 to_eye=0.45 fov=46
+
+preset leathered-black-vein-panel
+about White quartz with black veins and a soft leathery face
+tags white black texture
+make slab:black-vein-white finish=leathered edges=polished
+voxel | field size=30 spacing=0.8 seed=1 quality=game; light sky=physical azimuth=205 height=38 exposure=0.62; ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75; view main x=1.6 z=2.6 eye=1.5 to_x=0 to_z=0 to_eye=0.45 fov=46
+
+preset split-red-granite-block
+about A red granite block as it came from the quarry, split on every side
+tags red quarry rough building
+make slab:red-granite finish=split edges=rough width=1.2 tall=0.8 thick=0.4 beams=0
+voxel | field size=30 spacing=0.8 seed=1 quality=game; light sky=physical azimuth=205 height=38 exposure=0.62; ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75; view main x=1.6 z=2.6 eye=1.5 to_x=0 to_z=0 to_eye=0.45 fov=46
+
+preset split-gneiss-block
+about A split block of black and white banded gneiss
+tags stripes quarry rough building
+make slab:gneiss finish=split edges=rough width=1.2 tall=0.8 thick=0.4 beams=0
+voxel | field size=30 spacing=0.8 seed=1 quality=game; light sky=physical azimuth=205 height=38 exposure=0.62; ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75; view main x=1.6 z=2.6 eye=1.5 to_x=0 to_z=0 to_eye=0.45 fov=46

@@ -489,3 +489,28 @@ make cave:shelter stalactites=60 straws=200 stalagmites=16 columns=4 draperies=6
 voxel 0.05
 light sky=physical azimuth=200 height=42 exposure=0.8
 view main x=0.4 z=4.2 eye=1.5 to_x=0 to_z=-2 to_eye=1.5 fov=66
+
+preset pink-gneiss-shelter
+about A wide hollow in pink and grey banded gneiss
+tags entrance cliff pink stripes
+make cave:overhang rock=schist rock_granite=pink-gneiss stone=pink-gneiss
+voxel 0.06
+light sky=physical azimuth=200 height=42 exposure=0.8
+view main x=0.6 z=9 eye=1.7 to_x=0 to_z=0 to_eye=2.8 fov=62
+
+preset blue-vein-quartz-shelter
+about A hollow in white quartz with broad blue-grey veins
+tags entrance cliff white blue
+make cave:overhang rock=granite rock_granite=blue-vein-white stone=milky-quartz
+voxel 0.06
+light sky=physical azimuth=200 height=42 exposure=0.8
+view main x=0.6 z=9 eye=1.7 to_x=0 to_z=0 to_eye=2.8 fov=62
+
+preset great-hall-with-dripstone
+about A great dark hall with a stream, hung with stalactites, straws and draperies
+tags huge underground dark river
+make cave:cavern stream=1.4 glow=3 skylight=1.7 stalactites=160 straws=300 stalagmites=40 columns=8 draperies=14 drip_size=2.5
+voxel 0.1
+field size=50 spacing=0.8 seed=1 quality=game
+light sky=physical azimuth=72 height=13 exposure=4.5 mist=0.0008 mist_color=#8fb4dc
+view main x=-3 z=11 eye=2.2 to_x=2.5 to_z=-14 to_eye=5 fov=74

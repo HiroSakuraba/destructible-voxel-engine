@@ -3,6 +3,9 @@
 - `dve_player --vegetation FILE.veg` grows and draws fields of trees, grasses, leaves, fungi, moss, lichen, bark and rocks on
   Vulkan, with levels of detail, wind, seasons, rain and shadows. `dve_grow_plant` exports any of them as `.dmesh` or `.dvox`.
 - Rocks (`stone:`): 60 kinds as solids of minerals, bands, veins and bubbles; river-worn, chipped, cracked, crumbly or polished.
+- Granite and quartz made anew: 31 stones (`blue-river`, `giant-feldspar`, `black-vein-white` ...) with interlocking crystals, folded bands,
+  islands, seams, healed cracks, rust and depth in clear quartz. As polished or rough slabs and blocks (`slab:`), boulders (`stone:`), and in
+  cliffs and caves (`granite=NAME`), as polygons or voxels, with some 25 dials.
 - Rock faces (`cliff:`): 16 kinds, from tilted sandstone and shale, chevron folds and slate to basalt columns, granite and undercuts.
 - Veins, open pockets and see-through crystals in rock faces (`cliff:pegmatite`, or `pocket`, `lining`, `scattered` on any face).
 - Hand-sized rocks with crystals growing in them (`specimen:`, 6 kinds) and native metals (`metal:`, 10 kinds).

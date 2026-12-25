@@ -3,6 +3,7 @@
 #include <unordered_map>
 
 #include "cutting.hpp"
+#include "granite.hpp"
 #include "lode.hpp"
 
 namespace dve::vegetation {
@@ -69,6 +70,9 @@ private:
     void turn_frame();
     void lay_beds(Float3 low, Float3 high, Rolls& r);
     [[nodiscard]] bool kept(Cell c) const noexcept;                 // of the rock of a cave
+    // Granite, gneiss and quartz: `stone_` colours the points, `grains_` draws the crystals of the map
+    std::shared_ptr<const Granite> stone_, grains_; Float3 stoneMiddle_{}; bool rusted_{}; std::array<std::string, 2> colored_{}; // colours of the rock that the user asked for
+    [[nodiscard]] bool take_stone(const std::string& name, std::map<std::string, std::string>& settings, std::uint32_t seed, float metres, Float3 middle, std::string* error);
     std::vector<std::uint64_t> kept_; float worn_{}, margin_{}, reach_{};
 };
 [[nodiscard]] std::vector<std::string> cliff_names();

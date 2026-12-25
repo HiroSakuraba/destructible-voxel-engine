@@ -54,6 +54,33 @@ A rock is a solid: grains, bands, veins and gas bubbles fill space, and its surf
 
 Clear crystals (quartz points, amethyst, citrine) are made by the crystal maker, not here.
 
+## Granite and quartz: `slab:NAME`, `stone:NAME`, `cliff:... granite=NAME`
+
+One stone, solid all the way through, that slabs, boulders, cliffs and caves are cut from. Patterned stones:
+
+blue-river, blue-cloud, folded-grey, brown-speckle, smoky-pool, layered-grey, storm-grey, red-ember, gold-river, white-rust, rust-vein, giant-feldspar, green-cells, painted-folds, blue-vein-white, cracked-white, taupe-folds, white-fleck, black-vein-white, copper-flake
+
+Common ones:
+
+granite, white-granite, red-granite, amazonite-granite, pegmatite, gneiss, pink-gneiss, quartzite, milky-quartz, smoky-quartz, rose-quartz
+
+- `slab:NAME` stands on two beams and leans a little. `width`, `tall`, `thick` in metres, `lean` in degrees, `beams=0`, `corner` (how far a corner
+  broke off), `finish=polished|honed|leathered|flamed|split`, `edges=rough|sawn|polished`, `shine`. A thick one is a block: `thick=0.4 finish=split`.
+- `stone:NAME` is a boulder of it, with every dial of `stone:`.
+- `cliff:ANY granite=NAME` gives a rock face that stone; its own dials follow as `granite_fold`, `granite_vein_size` ... `granite=plain` goes
+  back to the plain rock. In a cave: `rock=granite rock_granite=NAME rock_granite_fold=1`.
+
+Dials of the stone, the same everywhere:
+
+- Pattern: `pattern_size` (all of it), `angle` (degrees the layers rise), `fold`, `swirl`, `crumple`, `band_lines` (dark films of mica).
+- Crystals: `grain` (size, 1 is normal), `clumps` (0 evenly mixed, 1 in patches), `garnets`, `needles` (black tourmaline and hornblende),
+  `blades` (giant feldspars), `runes` (quartz that grew through them like writing).
+- Other rocks in it: `second`, `third` (their share, 0..1).
+- Veins and cracks: `vein_amount`, `vein_size`, `crackle` (healed hair cracks), `splinters` (crushed patches), `rust`.
+- Colour: `light_color`, `dark_color`, `second_color`, `vein_color`, `rust_color`, `contrast`, `saturation`, `lightness`.
+
+`quality=film` draws a slab with 4096 pixels across, `quality=game` with 2048; `map=` sets it by hand.
+
 ## Rock faces: `cliff:NAME`
 
 flysch, turbidite, shale, slate, chevron, folded, strata, sandstone, limestone, undercut, schist, granite, columns, columns-tilted, columns-lying, columns-fan

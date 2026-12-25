@@ -169,7 +169,7 @@ A pit or a wall that was cut, with its floor. The back wall is at -z and it is o
 - Cuts: `course`, `course_loose`, `block`, `block_loose`, `joined` (blocks that hang together), `shift` (cuts that do not line up), `setback` (metres each
   course steps back), `uneven`, `bays`, `bay_size`, `benches`, `bench`, `steps`, `pillars`, `niches`, `hollow` (faces that are hollow).
 - Faces: `edge`, `chips`, `rough`, `drilled`, `broken` (shares; the rest is sawn), `cracks`, `crack_size`, `crack_angle`, `scratches`, `lips`, `joints`.
-- Colour, 0 to 1: `streaks` (black), `brown`, `white`, `rust`, `wet`, `grey` (old skin), `tones` (how unlike the blocks are), `streak_size`, `streak_long`, `bend`.
+- Colour, 0 to 1: `streaks` (black), `brown_streaks`, `white`, `rust`, `wet`, `grey` (old skin), `tones` (how unlike the blocks are), `streak_size`, `streak_long`, `bend`.
 - What lies on it: `soil`, `snow`, `dust`, `silt`, `bumps`, `blocks`, `heap`, `heap_size`; `water` (metres deep), `pool` (share of the floor), `murk`, `ripples`.
 - Plants: `plants` with `plant`, `top_plants` with `top_plant`, written as for great walls. `moss=` and `lichen=` grow on it.
 

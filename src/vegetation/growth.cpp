@@ -5,6 +5,7 @@
 
 #include "bark.hpp"
 #include "cave.hpp"
+#include "crystal.hpp"
 #include "hollow.hpp"
 #include "cliff.hpp"
 #include "specimen.hpp"
@@ -163,7 +164,7 @@ template <class List> std::string names_of(const List& list) { std::string s; fo
 std::vector<std::string> split_names(const std::string& s) { std::vector<std::string> out; std::size_t at = 0; while (at <= s.size()) { const auto end = std::min(s.find(',', at), s.size()); if (end > at) out.push_back(s.substr(at, end - at)); at = end + 1U; } return out; }
 } // namespace
 
-bool is_growth(const std::string& s) noexcept { return one_of(s, {"fungus:", "moss:", "lichen:", "trunk:", "stump:", "log:", "twig:", "stone:", "cliff:", "cave:", "specimen:", "metal:", "ore:"}); }
+bool is_growth(const std::string& s) noexcept { return one_of(s, {"fungus:", "moss:", "lichen:", "trunk:", "stump:", "log:", "twig:", "stone:", "cliff:", "cave:", "specimen:", "metal:", "ore:", "crystal:"}); }
 std::vector<SpeciesInfo> growths() {
     std::vector<SpeciesInfo> list;
     for (const auto& n : fungus_names()) list.push_back({"fungus:" + n, "fungus"});
@@ -173,6 +174,7 @@ std::vector<SpeciesInfo> growths() {
     for (const auto& s : rock_names()) list.push_back({"stone:" + s, "stone"});
     for (const auto& s : ore_names()) list.push_back({"ore:" + s, "stone"});
     for (const auto& s : native_metal_names()) list.push_back({"metal:" + s, "stone"});
+    for (const auto& s : crystal_names()) list.push_back({"crystal:" + s, "stone"});
     for (const auto& s : specimen_names()) list.push_back({"specimen:" + s, "stone"});
     for (const auto& s : cave_names()) list.push_back({"cave:" + s, "cave"});
     for (const auto& s : hollow_names()) list.push_back({"cave:" + s, "cave"});
@@ -275,11 +277,13 @@ bool grow_growth(const PlantSpec& spec, std::map<std::string, std::string>& sett
         build = [=](Builder& b, int level) {
             const float f = fine[static_cast<std::size_t>(level)];
             b.sheet(kSide, std::max(8, static_cast<int>(96.0F * f)), std::max(3, static_cast<int>(40.0F * f)), 0U, [&](float u, float v) {
-                const float a = -kTurn * u, r = R * v * (1.0F + 0.25F * (noise3({std::cos(a) * 1.5F, 0.0F, std::sin(a) * 1.5F}, salt + 5U) - 0.5F) * v); const Float3 p{std::cos(a) * r, 0.0F, std::sin(a) * r};
+                const float a = kTurn * u, r = R * v * (1.0F + 0.25F * (noise3({std::cos(a) * 1.5F, 0.0F, std::sin(a) * 1.5F}, salt + 5U) - 0.5F) * v); const Float3 p{std::cos(a) * r, 0.0F, std::sin(a) * r};
                 return Float3{p.x, high * (1.0F - v * v) * (0.7F + 0.6F * clouds3(p * (2.2F / R), salt + 7U)) - 0.25F * high * soft(0.9F, 1.0F, v), p.z};
-            }, [](float, float) { return pack_color({1, 1, 1}, 0.0F); }, [&](float u, float v) { return std::array<float, 2>{0.5F + 0.45F * v * std::cos(-kTurn * u), 0.5F + 0.45F * v * std::sin(-kTurn * u)}; });
+            }, [](float, float) { return pack_color({1, 1, 1}, 0.0F); }, [&](float u, float v) { return std::array<float, 2>{0.5F + 0.45F * v * std::cos(kTurn * u), 0.5F + 0.45F * v * std::sin(kTurn * u)}; });
         };
     }
+
+    if (form == "crystal") { if (!grow_crystal(name, settings, spec.seed, spec.heightMeters, out, error)) return false; out.autumn.still = true; return true; }
 
     if (form == "metal") {
         auto made = std::make_shared<NativeMetal>(); if (!made->grow(name, settings, film, spec.seed, error)) return false;
@@ -301,9 +305,10 @@ bool grow_growth(const PlantSpec& spec, std::map<std::string, std::string>& sett
 
     if (form == "cave" && is_hollow(name)) {
         auto made = std::make_shared<Hollow>(); if (!made->grow(name, settings, film, spec.seed, error)) return false;
+        if (made->icy()) { for (const char* k : {"moss", "lichen", "fungus"}) if (settings.contains(k)) { set_error(error, std::string("no ") + k + " grows on ice"); return false; } out.autumn = {}; out.autumn.season = 0.0F; out.autumn.shed = 0.0F; out.autumn.still = true; out.autumn.tiles = -1.0F; }
         for (auto& m : made->materials(film || ownMap ? size : std::max(size, 1024U))) out.materials.push_back(std::move(m));
-        out.crystals = made->clear(made); out.crevices = 0.88F;
-        hostParts = 3U; out.stone = true; out.inside = [made](Float3 p) { return made->inside(p); }; build = [made](Builder& b, int level) { made->build(b, level); };
+        out.crystals = made->clear(made); out.sunk = made->sunk();
+        hostParts = 3U; out.stone = true; out.light = [made](Float3 p, Float3 n) { return made->light(p, n); }; out.inside = [made](Float3 p) { return made->inside(p); }; build = [made](Builder& b, int level) { made->build(b, level); };
     } else if (form == "cave") {
         auto made = std::make_shared<Cave>(); if (!made->grow(name, settings, film, spec.seed, error)) return false;
         for (auto& m : made->materials(film || ownMap ? size : std::max(size, 1024U))) out.materials.push_back(std::move(m));

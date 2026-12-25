@@ -1,0 +1,254 @@
+DVE_PRESETS 1
+# Fungi. The name is what you write: place preset:NAME x=0 z=0
+
+preset red-fly-agaric
+about The red mushroom with white dots
+tags toadstool fairy red amanita
+make fungus:fly-agaric
+voxel 0.003
+
+preset white-button-mushrooms
+about Plain white mushrooms from the shop
+tags food white
+make fungus:button
+voxel 0.003
+
+preset brown-cremini
+about Brown button mushrooms
+tags food brown
+make fungus:cremini
+voxel 0.003
+
+preset big-portobello
+about Wide flat brown caps with dark gills
+tags food brown
+make fungus:portobello
+voxel 0.003
+
+preset shiitake
+about Brown caps with cracked pale marks
+tags food brown
+make fungus:shiitake
+voxel 0.003
+
+preset fat-porcini
+about A fat brown bolete on a swollen stem
+tags food forest bolete cep
+make fungus:porcini
+voxel 0.003
+
+preset orange-birch-bolete
+about An orange cap on a scaly stem
+tags forest orange
+make fungus:orange-birch-bolete
+voxel 0.003
+
+preset violet-webcap
+about A deep violet mushroom
+tags forest purple
+make fungus:violet-webcap
+voxel 0.003
+
+preset wood-blewit
+about A lilac mushroom
+tags forest purple
+make fungus:wood-blewit
+voxel 0.003
+
+preset amethyst-deceiver
+about Small thin purple mushrooms
+tags forest purple small
+make fungus:amethyst-deceiver
+voxel 0.003
+
+preset orange-milk-caps
+about Orange funnels with green stains
+tags forest orange
+make fungus:saffron-milk-cap
+voxel 0.003
+
+preset indigo-milk-cap
+about A blue mushroom
+tags forest blue
+make fungus:indigo-milk-cap
+voxel 0.003
+
+preset green-russula
+about A cracked green cap on a white stem
+tags forest green
+make fungus:green-russula
+voxel 0.003
+
+preset parrot-waxcap
+about A shiny green and yellow mushroom
+tags meadow green
+make fungus:parrot-waxcap
+voxel 0.003
+
+preset tiny-bonnets
+about Tiny pale bells on thin stems
+tags forest small fairy
+make fungus:bonnet
+voxel 0.003
+
+preset honey-mushrooms
+about A tuft of honey-brown mushrooms
+tags forest cluster
+make fungus:honey
+voxel 0.003
+
+preset enoki-bunch
+about A bunch of long thin white mushrooms
+tags food white
+make fungus:enoki
+voxel 0.003
+
+preset golden-chanterelles
+about Golden wavy funnels
+tags food forest yellow
+make fungus:chanterelle
+voxel 0.003
+
+preset black-trumpets
+about Black hollow trumpets
+tags food forest black
+make fungus:black-trumpet
+voxel 0.003
+
+preset glowing-jack-o-lantern
+about A tuft of orange mushrooms
+tags forest orange cluster
+make fungus:jack-o-lantern
+voxel 0.003
+
+preset grey-oyster-mushrooms
+about Grey oyster mushrooms in shelves
+tags food grey
+make fungus:oyster
+voxel 0.003
+
+preset golden-oyster-mushrooms
+about Yellow oyster mushrooms
+tags food yellow
+make fungus:golden-oyster
+voxel 0.003
+
+preset pink-oyster-mushrooms
+about Pink ruffled oyster mushrooms
+tags food pink
+make fungus:pink-oyster
+voxel 0.003
+
+preset turkey-tail-shelves
+about Thin shelves with rings of many colours
+tags forest stripes bracket
+make fungus:turkey-tail
+voxel 0.003
+
+preset chicken-of-the-woods
+about Orange and yellow shelves
+tags forest orange bracket
+make fungus:chicken-of-the-woods
+voxel 0.003
+
+preset shiny-red-reishi
+about A lacquered red-brown shelf
+tags forest red bracket medicine
+make fungus:reishi
+voxel 0.003
+
+preset jelly-wood-ears
+about Brown rubbery ears
+tags forest brown jelly
+make fungus:wood-ear
+voxel 0.003
+
+preset scarlet-elf-cups
+about Bright red little cups
+tags forest red cup
+make fungus:elf-cup
+voxel 0.003
+
+preset birds-nest-fungus
+about Tiny nests with eggs in them
+tags forest small cup
+make fungus:birds-nest
+voxel 0.003
+
+preset bleeding-tooth
+about A white cap that sweats red drops
+tags forest red weird
+make fungus:bleeding-tooth
+voxel 0.003
+
+preset morel
+about A honeycombed cap
+tags food forest spring
+make fungus:morel
+voxel 0.003
+
+preset veiled-lady
+about A stinkhorn with a white lace skirt
+tags tropical white lace
+make fungus:veiled-lady
+voxel 0.003
+
+preset coral-fungus
+about A branching mushroom like a coral
+tags forest branches
+make fungus:coral
+voxel 0.003
+
+preset lions-mane
+about A white ball of hanging spines
+tags food forest white
+make fungus:lions-mane
+voxel 0.003
+
+preset cauliflower-fungus
+about A cream ball of wavy ribbons
+tags forest cream
+make fungus:cauliflower
+voxel 0.003
+
+preset earthstar
+about A ball sitting on a star
+tags forest star
+make fungus:earstar
+voxel 0.003
+
+preset red-cage-stinkhorn
+about A red hollow lattice
+tags forest red weird
+make fungus:basket-stinkhorn
+voxel 0.003
+
+preset dead-mans-fingers
+about Black fingers out of the ground
+tags forest black weird
+make fungus:dead-mans-fingers
+voxel 0.003
+
+preset white-puffballs
+about White round balls
+tags meadow white round
+make fungus:puffball
+voxel 0.003
+
+preset yellow-witches-butter
+about Yellow brain-like jelly
+tags forest yellow jelly
+make fungus:witches-butter
+voxel 0.003
+
+preset giant-fly-agaric
+about Red toadstools as tall as a child
+tags fantasy fairy giant red
+make fungus:fly-agaric fungus_size=10
+voxel 0.02
+
+preset blue-fantasy-mushrooms
+about Blue see-through mushrooms
+tags fantasy magic blue
+make fungus:bonnet cap_color=#2a7bd8 rim_color=#8fd0ff stem_color=#d8ecff fungus_light=1 fungus_size=3
+voxel 0.003

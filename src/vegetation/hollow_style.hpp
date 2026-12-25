@@ -4,13 +4,18 @@
 
 namespace dve::vegetation {
 struct HollowStyle {
-    const char* name; char form; // m mouth in a cliff, t lava tube, c great hall, s room of selenite
+    const char* name; char form; // m mouth in a cliff, t lava tube, c great hall, s room of selenite, g way through a glacier
     float unit;                  // metres of one unit: how coarse the features of the rock are
     float width, tall, deep, cliff, hill, sill, lean, holes, doors, rift, skylight, bend, heap;
     float smooth, ledges, pits, ribs, bands, scallops, fringe, clumps, boulders, rubble;
     float streaks, white, stain, soot, dust, crusts, wet, stream, beams, blades;
     std::uint32_t rock, rock2, inner, inner2, streak, dirt, crust;
 };
+// What only ice needs
+struct IceStyle {
+    const char* name; float crack, exit, roof, thin, cups, cupSize, flutes, sag, bubbles, ash, cracks, scratches, fractures, inclusions, frosted, snow, frozen, icicles, chunks, clear; std::uint32_t color;
+};
+[[nodiscard]] const IceStyle* ice_style(const std::string& name);
 namespace hollow {
 inline float hash(std::uint32_t a, int b) { return chance(mix_bits(a + static_cast<std::uint32_t>(b + 4096) * 2654435761U)); }
 // The larger and the smaller of two distances, with a rounded edge `k` wide

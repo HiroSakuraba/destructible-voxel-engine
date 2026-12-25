@@ -1,0 +1,8 @@
+DVE_VEGETATION 1
+# A deep blue hall with light from above and a pool that mirrors it. Try: skylight=0 shuts the hole in the roof, murk clouds the water
+field size=60 spacing=1 seed=1 quality=game
+wind speed=0
+light sky=physical azimuth=60 height=35 exposure=14
+ground soil=gravel hills=0 bumps=0.05 tile=3 shade=0.4
+place cave:ice-pool skylight=1.6 tall=10 cups=0.6 cup_size=1.5 sag=2 fractures=0.8 scratches=0.6 inclusions=0.4 ice_color=#0A6CF0 cracks=0.2 frosted=0.1 roof=5 x=0 z=0
+view main x=0.4 z=6 eye=2.1 to_x=0 to_z=-2 to_eye=4.0 fov=84

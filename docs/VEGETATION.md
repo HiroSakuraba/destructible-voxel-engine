@@ -7,6 +7,8 @@ exported as polygons (`.dmesh`) or voxels (`.dvox`):
     dve_grow_plant --species stone:shale --out shale.dvox --voxel 0.01 finish=cracked
     dve_grow_plant --list stone:
 
+The quickest way in is a preset: several hundred finished things with plain names, such as `preset:mossy-river-stone`. See `PRESETS.md`.
+
 ## Two presets
 
 `quality=game` keeps triangle counts and maps small and has four levels of detail. `quality=film` is for stills:
@@ -30,8 +32,8 @@ One thing per line, `key=value` options, `#` starts a comment. The first line is
 | `ground` | soil, hills, hill_size, bumps, tile, clearing, shade, cover, red, green, blue; `ground none` for none |
 | `layer NAME` | density, spacing, footprint, scale=a..b, slope, height, tilt, align, sink, clumps, clump_radius, clump_spacing, patches, patch_size, avoid=layer:metres |
 | `plant SPECIES` | belongs to the layer above: weight, variants, seed, height, distance, shadow, voxels, and the maker's dials |
-| `place SPECIES` | one copy: x, z, turn, lift, lean, scale, and all of the above |
-| `view NAME` | x, z, eye, to_x, to_z, to_eye, fov, and light options |
+| `place SPECIES` | one copy: x, z, turn, lift (metres up), lean, scale, and all of the above |
+| `view NAME` | x, z, eye, to_x, to_z, to_eye, fov, and light options; or `fit`, `from`, `above`, `fov`: a camera that finds its own place (`PRESETS.md`) |
 
 Soils: pebbles, gravel, sand, dirt, mud (made here); loam, litter and others from treegen.
 
@@ -169,6 +171,33 @@ They stand open towards +z; the window is looked out of from -z. Give a dark one
 for the hall. The rock is limestone or lava of its own: ore veins, pockets and the kinds of `cliff:` and `stone:` do not reach into it.
 Examples: `rocks/cave_mouths.veg`, `cave_window.veg`, `lava_tube.veg`, `great_cavern.veg`, `crystal_cave.veg`.
 
+### Caves in ice and snow: `cave:ice-tunnel` and others
+
+Meltwater cuts these through glaciers. Hardly any light comes in by the door: it sinks through the ice, which swallows red first
+and blue last. A hand's breadth is white, two metres are turquoise, ten are nearly black. The maker knows for every point how much
+ice lies between it and the day, and the shader makes light of that, with the wet skin as a mirror of the way out.
+
+| Name | What it is |
+|---|---|
+| `ice-tunnel` | a wide arch of large scooped bowls over a frozen stream and dark stones |
+| `ice-vault` | a broad low roof of small sharp scoops, streaked with ash |
+| `ice-slot` | a high crack with smooth leaning walls that bulge over each other |
+| `ice-keyhole` | dark green walls with drawn-out glossy drops round a small way out |
+| `ice-channel` | bright blue, winding, frosted, with an iced-over floor |
+| `ice-pool` | a high hall over still water |
+| `ice-mouth` | the front of a glacier from outside, white and rotten, icicles over the dark opening |
+| `snow-tunnel`, `snow-room` | dug by melt under old snow: soft white bowls, blue in the depth |
+
+- Shape: `width`, `tall`, `deep`, `bend`, `lean`, `size`, `detail`, `rough`, `crack` (0 a vault, 1 a crack), `exit` (0.1 to 1.6: the way out next to the width), `sag` (walls that lean over each other), `skylight` (a shaft that a stream fell down).
+- Skin: `cups` (0 to 2.5: depth of the bowls), `cup_size` (metres), `flutes` (0 to 3: drawn-out drops low on the walls), `icicles`.
+- Light: `roof` (metres of ice above), `thin` (0 to 1: how much of the roof has thin places), `glow`, `clear` (0.05 snow to 1 glass), `ice_color` (white light after three metres of it).
+- In and on the ice, all 0 to 1: `bubbles`, `ash` (sheets of old eruptions), `cracks` (white, frozen shut), `fractures` (planes inside that catch the light), `scratches`, `inclusions` (stones and grit), `frosted` (dull white patches), `snow`.
+- Floor: `frozen` (0 to 1: meltwater that froze), `stream`, `murk`, `ripples`, `boulders`, `rubble`, `rubble_size`, `chunks` (clear lumps that fell).
+
+You stand inside at +z and look out towards -z. Little light gets in, so give them an `exposure` of 6 to 15 (`ice-mouth` 0.8), and
+`height=35` or so for the sun. Moss, lichen and fungi do not grow on them. Voxel ice glows the same way.
+Examples: `rocks/ice_tunnel.veg`, `ice_vault.veg`, `ice_slot.veg`, `ice_keyhole.veg`, `ice_channel.veg`, `ice_pool.veg`, `ice_mouth.veg`, `snow_tunnel.veg`.
+
 ## Crystals in hand-sized rock: `specimen:NAME`
 
 The rock swells round the foot of each crystal, a crust of small crystals spreads from there, and rust and dirt settle between them.
@@ -184,6 +213,16 @@ The rock swells round the foot of each crystal, a crust of small crystals spread
 
 Dials: `size`, `open`, `crystals`, `crystal_size`, `scattered`, `collar`, `rind`, `crumbly`, `holes`, `rust`, `dirt`, `quartz`, `clarity`,
 `crystal_stain`, `crystal_damage`, `rock_color`, `rock_color2`, `rust_color`, `crust_color`.
+
+## Mineral specimens: `crystal:NAME`
+
+tourmaline, red_stepped, chrysocolla, vanadinite, pyromorphite, topaz, corner_fluorite, green_fluorite, magenta_blades, pink_calcite, red_fluorite, clear_calcite, hematite_plates, siderite_rosette, fluorite_on_quartz, golden_calcite, neptunite, pyrrhotite, violet_fluorite, rose_quartz, malachite, aquamarine, azurite, grape_chalcedony, cinnabar, dioptase, glitter_calcite, dusted_prisms, goethite_blades, peridot, brown_tourmaline, spodumene
+
+Whole specimens of the crystal library, with exact faces and clear crystals that bend light. `size` is the longest side in metres (0.25), or give `height`.
+
+- Growth: `growth` (0 to 3), `elongation`, `symmetry`, `twist`, `rotation` (x,y,z degrees), `brittleness`, `ductile_strength`, `hardness`.
+- Look: `hue` (degrees), `saturation`, `brightness`, `tint`, `translucence` (-1 to 1), `roughness` (-1 to 1), `emission`, `emission_color` (r,g,b), `veining`, `vein_color`, `vein_scale`, `vein_width`.
+- Flaws: `scratches`, `fractures`, `divots`, `inclusions`, `inclusion_type` (1 bubbles, 2 needles, 3 specks), `inclusion_color`, `flaw_size`.
 
 ## Metals as they are found: `metal:NAME`
 

@@ -1,0 +1,116 @@
+DVE_PRESETS 1
+# Moss and lichen. The name is what you write: place preset:NAME x=0 z=0
+
+preset carpet-moss
+about Low feathery moss that covers everything
+tags forest green
+make moss:carpet
+voxel 0.003
+
+preset cushion-moss
+about Round green cushions
+tags forest green rock
+make moss:cushion
+voxel 0.003
+
+preset fork-moss
+about Tufts that all lean one way, as if combed
+tags forest green
+make moss:fork
+voxel 0.003
+
+preset haircap-moss
+about Tall starry moss like tiny pines
+tags forest green
+make moss:haircap
+voxel 0.003
+
+preset thin-green-film
+about A thin green film on wet stone
+tags algae wet
+make moss:film
+voxel 0.003
+
+preset peat-moss
+about Pale spongy bog moss
+tags bog wet
+make moss:peat
+voxel 0.003
+
+preset red-fruiting-moss
+about Moss cushions with many little red stalks
+tags forest spores red
+make moss:cushion moss_fruits=1
+voxel 0.003
+
+preset dry-golden-moss
+about Moss dried to gold
+tags dry yellow
+make moss:carpet moss_color=#b09a3c
+voxel 0.003
+
+preset map-lichen
+about Yellow-green lichen with black borders like a map
+tags rock alpine
+make lichen:map
+voxel 0.003
+
+preset sunburst-lichen
+about Bright orange lichen
+tags rock coast orange
+make lichen:sunburst
+voxel 0.003
+
+preset grey-crust-lichen
+about A pale grey crust
+tags rock grey
+make lichen:grey-crust
+voxel 0.003
+
+preset white-dust-lichen
+about White powdery lichen
+tags bark white
+make lichen:white-dust
+voxel 0.003
+
+preset shield-lichen
+about Grey-green leafy rosettes
+tags bark grey
+make lichen:shield
+voxel 0.003
+
+preset blue-shield-lichen
+about Blue-grey leafy rosettes
+tags bark blue
+make lichen:blue-shield
+voxel 0.003
+
+preset lungwort-lichen
+about Large green lobes with pits
+tags bark forest wet
+make lichen:lungwort
+voxel 0.003
+
+preset ruffled-lichen
+about Pale ruffled leaves
+tags bark
+make lichen:ruffled
+voxel 0.003
+
+preset oakmoss-lichen
+about Hanging grey-green tufts
+tags bark twig
+make lichen:oakmoss
+voxel 0.003
+
+preset antler-lichen
+about Flat branches like antlers
+tags bark
+make lichen:antler
+voxel 0.003
+
+preset reindeer-lichen
+about Pale cushions of fine branches
+tags tundra ground white
+make lichen:reindeer
+voxel 0.003

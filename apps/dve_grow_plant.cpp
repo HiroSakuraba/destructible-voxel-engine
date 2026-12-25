@@ -2,17 +2,34 @@
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <map>
 
 #include "dve/dvox.hpp"
 #include "dve/vegetation.hpp"
 
+namespace {
+std::string json(const std::string& s) { std::string out = "\""; for (const char c : s) { if (c == '"' || c == '\\') out.push_back('\\'); if (static_cast<unsigned char>(c) >= 32U) out.push_back(c); } return out + '"'; }
+std::string about(const dve::vegetation::PlantPreset& p) {
+    std::string s = "{\"name\": " + json(p.name) + ", \"group\": " + json(p.group) + ", \"about\": " + json(p.about) + ", \"tags\": [";
+    for (std::size_t i = 0; i < p.tags.size(); ++i) s += (i > 0U ? ", " : "") + json(p.tags[i]);
+    s += "], \"species\": " + json(p.spec.species) + ", \"settings\": {"; bool first = true;
+    for (const auto& [k, v] : p.spec.settings) { s += (first ? "" : ", ") + json(k) + ": " + json(v); first = false; }
+    return s + "}, \"voxel_metres\": " + std::to_string(p.voxelMeters) + ", \"place_line\": " + json("place preset:" + p.name + " x=0 z=0") + "}";
+}
+} // namespace
+
 int main(int argc, char** argv) {
     using namespace dve::vegetation;
-    PlantSpec spec; std::string out, find, maps; float voxel = 0.1F; std::size_t level = 0; bool list = false;
+    PlantSpec spec; std::string out, find, maps; float voxel = 0.0F; std::size_t level = 0; bool list = false, presets = false, asJson = false, asTable = false;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i]; const auto equals = a.find('=');
         const auto value = [&]() -> std::string { return i + 1 < argc ? argv[++i] : ""; };
         if (a == "--list") { list = true; if (i + 1 < argc && argv[i + 1][0] != '-') find = value(); }
+        else if (a == "--presets") { presets = true; while (i + 1 < argc && argv[i + 1][0] != '-') find += (find.empty() ? "" : " ") + value(); }
+        else if (a == "--preset") { spec.species = value(); if (!spec.species.starts_with("preset:")) spec.species = "preset:" + spec.species; }
+        else if (a == "--preset-folder") add_preset_folder(value());
+        else if (a == "--json") asJson = true;
+        else if (a == "--markdown") asTable = true;
         else if (a == "--species") spec.species = value();
         else if (a == "--seed") spec.seed = static_cast<std::uint32_t>(std::strtoul(value().c_str(), nullptr, 10));
         else if (a == "--height") spec.heightMeters = std::strtof(value().c_str(), nullptr);
@@ -23,17 +40,39 @@ int main(int argc, char** argv) {
         else if (a == "--maps") maps = value();
         else if (equals != std::string::npos && equals > 0U) spec.settings[a.substr(0, equals)] = a.substr(equals + 1U);
         else {
-            std::cerr << "dve_grow_plant --list [text]\ndve_grow_plant --species \"Silver Birch\" --out birch.dvox|birch.dmesh\n"
+            std::cerr << "dve_grow_plant --presets [words] [--json|--markdown]     find a ready-made thing by what it is\n"
+                         "dve_grow_plant --preset mossy-river-stone --out stone.dvox|stone.dmesh|stone.veg   (.veg: a scene that shows it)\n"
+                         "  [--preset-folder DIR]   .presets files of your own, before --preset or --presets\n"
+                         "dve_grow_plant --list [text] [--json]\ndve_grow_plant --species \"Silver Birch\" --out birch.dvox|birch.dmesh\n"
                          "  [--seed N] [--height metres] [--voxel metres] [--level 0..] [--film] [setting=value ...]\n"
                          "  [--maps PREFIX]   write the maps of made leaves as .pam pictures\n";
             return 2;
         }
+    }
+    std::string trouble; const auto known = plant_presets(&trouble); if (!trouble.empty()) std::cerr << "presets: " << trouble << '\n';
+    if (presets) {
+        const auto found = find_presets(find);
+        if (asJson) { std::cout << "[\n"; for (std::size_t i = 0; i < found.size(); ++i) std::cout << "  " << about(found[i]) << (i + 1U < found.size() ? ",\n" : "\n"); std::cout << "]\n"; return 0; }
+        std::map<std::string, std::vector<const PlantPreset*>> groups; for (const PlantPreset& p : found) groups[p.group].push_back(&p);
+        if (asTable) { for (const auto& [group, all] : groups) { std::cout << "## " << group << "\n\n| Preset | What it is |\n| --- | --- |\n"; for (const PlantPreset* p : all) std::cout << "| `" << p->name << "` | " << p->about << " |\n"; std::cout << '\n'; } return 0; }
+        for (const PlantPreset& p : found) std::cout << p.name << "  (" << p.group << ")  " << p.about << "\n    " << preset_line(p) << '\n';
+        std::cout << found.size() << " of " << known.size() << " presets\n"; return found.empty() ? 1 : 0;
+    }
+    if (list && asJson) {
+        bool first = true; std::cout << "[\n"; for (const SpeciesInfo& s : plant_species()) if (find.empty() || s.name.find(find) != std::string::npos || s.kind.find(find) != std::string::npos) { std::cout << (first ? "" : ",\n") << "  {\"name\": " << json(s.name) << ", \"kind\": " << json(s.kind) << '}'; first = false; }
+        std::cout << "\n]\n"; return 0;
     }
     if (list) {
         for (const SpeciesInfo& s : plant_species()) if (find.empty() || s.name.find(find) != std::string::npos || s.kind.find(find) != std::string::npos) std::cout << s.name << "  (" << s.kind << ")\n";
         return 0;
     }
     PlantAsset plant; std::string error;
+    if (spec.species.starts_with("preset:")) {
+        const auto preset = plant_preset(spec.species, &error); if (!preset) { std::cerr << error << '\n'; return 1; }
+        if (out.ends_with(".veg")) { std::ofstream to(out, std::ios::binary); to << preset_scene(*preset, voxel, spec.quality == PlantQuality::Film); std::cout << "scene -> " << out << '\n'; return to ? 0 : 1; }
+        if (!(voxel > 0.0F)) voxel = preset->voxelMeters;
+    }
+    if (!(voxel > 0.0F)) voxel = 0.1F;
     if (!grow_plant(spec, plant, &error)) { std::cerr << error << '\n'; return 1; }
     std::cout << plant.species << ": " << plant.heightMeters << " m, triangles";
     for (std::size_t l = 0; l < plant.levels.size(); ++l) std::cout << ' ' << plant.triangles(l);
@@ -59,6 +98,6 @@ int main(int argc, char** argv) {
         const auto mesh = plant_to_polygons(plant, level, 1U);
         if (const auto valid = dve::validate_polygon_asset(mesh); !valid || !dve::write_dmesh(out, mesh, &error)) { std::cerr << valid.message << error << '\n'; return 1; }
         std::cout << mesh.indices.size() / 3U << " triangles -> " << out << '\n';
-    } else { std::cerr << "--out must end in .dvox or .dmesh\n"; return 2; }
+    } else { std::cerr << "--out must end in .dvox or .dmesh, or .veg for a preset\n"; return 2; }
     return 0;
 }

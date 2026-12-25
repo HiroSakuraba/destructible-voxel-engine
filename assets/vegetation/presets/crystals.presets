@@ -1,0 +1,362 @@
+DVE_PRESETS 1
+# Mineral crystals and geodes. The name is what you write: place preset:NAME x=0 z=0
+
+preset watermelon-tourmaline
+about Tall tourmaline in pink, amber and black beside white albite
+tags gem pink clear matrix
+make crystal:tourmaline
+voxel 0.004
+
+preset red-stepped-crystals
+about Red-orange clear crystals stepped like stairs
+tags gem red orange clear
+make crystal:red_stepped
+voxel 0.004
+
+preset blue-green-chrysocolla
+about Blue-green beaded crust that has grown over quartz points
+tags turquoise copper crust
+make crystal:chrysocolla
+voxel 0.004
+
+preset orange-vanadinite
+about Crowded orange-red six-sided plates
+tags red orange lead cluster
+make crystal:vanadinite
+voxel 0.004
+
+preset lime-green-pyromorphite
+about Lime-green crust of tiny hollow prisms
+tags green lead cluster
+make crystal:pyromorphite
+voxel 0.004
+
+preset golden-topaz
+about Clear sherry-gold topaz prisms
+tags gem gold amber clear
+make crystal:topaz
+voxel 0.004
+
+preset green-fluorite-corner
+about A large sea-green fluorite cube standing on its corner with smoky quartz
+tags green cube clear
+make crystal:corner_fluorite
+voxel 0.004
+
+preset green-fluorite-cubes
+about Deep green glassy fluorite cubes with a smoky quartz point
+tags emerald cube clear
+make crystal:green_fluorite
+voxel 0.004
+
+preset magenta-crystal-pocket
+about A white-rimmed pocket full of magenta blades
+tags pink geode vug
+make crystal:magenta_blades
+voxel 0.004
+
+preset pink-calcite-on-rock
+about A pale pink calcite dome on dark rock with golden grains
+tags pink dome matrix
+make crystal:pink_calcite
+voxel 0.004
+
+preset red-fluorite-octahedra
+about Salmon-red eight-sided fluorite crystals
+tags red pink octahedron clear
+make crystal:red_fluorite
+voxel 0.004
+
+preset clear-calcite-rhombs
+about Colourless calcite blocks you can look through
+tags colourless ice iceland-spar clear
+make crystal:clear_calcite
+voxel 0.004
+
+preset silver-hematite-plates
+about Mirror-like stepped hematite plates
+tags silver metal iron mirror
+make crystal:hematite_plates
+voxel 0.004
+
+preset brown-siderite-rosette
+about A rose of curved brown siderite blades on dark grains
+tags brown rose iron
+make crystal:siderite_rosette
+voxel 0.004
+
+preset lilac-fluorite-on-quartz
+about Lilac fluorite cubes capping a clear quartz point
+tags purple violet cube clear
+make crystal:fluorite_on_quartz
+voxel 0.004
+
+preset golden-calcite-on-quartz
+about Honey-gold pointed calcite on white quartz
+tags gold amber honey clear
+make crystal:golden_calcite
+voxel 0.004
+
+preset black-neptunite-on-white
+about Black neptunite prisms scattered over snow-white natrolite
+tags black white matrix
+make crystal:neptunite
+voxel 0.004
+
+preset bronze-pyrrhotite-stack
+about Bronze pyrrhotite plates with white calcite and pale fluorite
+tags bronze metal plates
+make crystal:pyrrhotite
+voxel 0.004
+
+preset violet-fluorite-on-quartz
+about Dark violet fluorite cubes on a big milky quartz
+tags purple cube clear
+make crystal:violet_fluorite
+voxel 0.004
+
+preset rose-quartz-crystals
+about A pale pink mound of small rose quartz crystals
+tags pink quartz cluster
+make crystal:rose_quartz
+voxel 0.004
+
+preset leafy-green-malachite
+about Dark green velvety malachite balls with leaves all over
+tags green copper opaque
+make crystal:malachite
+voxel 0.004
+
+preset aquamarine-on-mica
+about Ice-blue aquamarine among silver mica rosettes
+tags blue gem beryl clear
+make crystal:aquamarine
+voxel 0.004
+
+preset blue-azurite-with-malachite
+about Bright blue azurite blades with a green malachite ball
+tags blue green copper
+make crystal:azurite
+voxel 0.004
+
+preset grape-chalcedony
+about Smooth violet chalcedony balls on rough rock
+tags purple agate botryoidal round
+make crystal:grape_chalcedony
+voxel 0.004
+
+preset red-cinnabar-on-quartz
+about One scarlet cinnabar crystal on white quartz points
+tags red scarlet mercury
+make crystal:cinnabar
+voxel 0.004
+
+preset emerald-green-dioptase
+about Deep emerald-green dioptase crystals
+tags green gem clear copper
+make crystal:dioptase
+voxel 0.004
+
+preset glittering-calcite
+about White calcite dusted with tarnished golden chalcopyrite
+tags gold glitter metal
+make crystal:glitter_calcite
+voxel 0.004
+
+preset clear-prisms-with-red-dust
+about Colourless prisms powdered with red-brown dust
+tags colourless red clear
+make crystal:dusted_prisms
+voxel 0.004
+
+preset golden-goethite-fans
+about Fans of golden-brown goethite blades
+tags gold brown iron spray
+make crystal:goethite_blades
+voxel 0.004
+
+preset lime-green-peridot
+about A clean lime-green peridot prism
+tags green gem olivine clear
+make crystal:peridot
+voxel 0.004
+
+preset brown-tourmaline-prism
+about One tall ribbed brown tourmaline
+tags brown dravite clear
+make crystal:brown_tourmaline
+voxel 0.004
+
+preset pale-green-spodumene
+about A tall pale green spodumene blade
+tags green gem kunzite clear
+make crystal:spodumene
+voxel 0.004
+
+preset giant-green-fluorite
+about Green fluorite cubes as large as a person
+tags giant fantasy cube clear
+make crystal:green_fluorite size=2
+voxel 0.03
+
+preset giant-topaz-tower
+about Golden topaz prisms as high as a house door
+tags giant fantasy gold clear
+make crystal:topaz size=3
+voxel 0.03
+
+preset red-crystal-monolith
+about One tall red crystal pillar
+tags giant fantasy red monolith clear
+make crystal:brown_tourmaline height=2.5 hue=-18 saturation=1.6 brightness=1.3
+voxel 0.03
+
+preset ice-blue-crystal-pillar
+about A tall ice-blue crystal with a small foot of rock
+tags giant fantasy blue ice clear
+make crystal:peridot height=2 hue=120 saturation=0.6 brightness=1.2
+voxel 0.03
+
+preset glowing-blue-crystals
+about Aquamarine that gives off blue light
+tags fantasy glow magic blue
+make crystal:aquamarine size=0.6 emission=1.2 emission_color=0.15,0.5,1.0
+voxel 0.008
+
+preset glowing-green-crystals
+about Green crystals that give off light
+tags fantasy glow magic green
+make crystal:dioptase size=0.6 emission=0.9 emission_color=0.1,1.0,0.35
+voxel 0.008
+
+preset ember-crystals
+about Red crystals that glow like embers
+tags fantasy glow magic fire red
+make crystal:red_stepped size=0.6 emission=1.0 emission_color=1.0,0.25,0.05
+voxel 0.008
+
+preset purple-topaz
+about Violet prisms with the shape of topaz
+tags fantasy purple violet clear
+make crystal:topaz hue=230 saturation=1.1
+voxel 0.004
+
+preset blue-fluorite-corner
+about A large blue fluorite cube standing on its corner
+tags blue cube clear
+make crystal:corner_fluorite hue=60
+voxel 0.004
+
+preset pink-spodumene-kunzite
+about A tall pink spodumene blade, known as kunzite
+tags pink gem clear
+make crystal:spodumene hue=230 saturation=1.2
+voxel 0.004
+
+preset flawless-clear-topaz
+about Colourless flawless prisms
+tags colourless gem clear glass
+make crystal:topaz saturation=0.05 translucence=1 roughness=-0.5
+voxel 0.004
+
+preset battered-old-topaz
+about Golden topaz that is scratched, chipped and cracked
+tags damaged worn gold clear
+make crystal:topaz scratches=0.8 divots=0.8 fractures=0.8
+voxel 0.004
+
+preset topaz-with-needles
+about Golden topaz with fine needles trapped inside
+tags rutile inclusions clear gold
+make crystal:topaz inclusions=1 inclusion_type=2
+voxel 0.004
+
+preset fluorite-with-bubbles
+about A green fluorite cube full of tiny bubbles
+tags inclusions cube clear
+make crystal:corner_fluorite inclusions=1 inclusion_type=1
+voxel 0.004
+
+preset snapped-tourmaline
+about A brown tourmaline broken into pieces
+tags damaged broken brown
+make crystal:brown_tourmaline brittleness=0.9
+voxel 0.004
+
+preset sprouting-dioptase
+about Green dioptase that has only begun to grow
+tags young small green
+make crystal:dioptase growth=0.45
+voxel 0.004
+
+preset overgrown-vanadinite
+about Vanadinite with extra large orange plates
+tags large orange cluster
+make crystal:vanadinite growth=1.7
+voxel 0.004
+
+preset smoky-quartz-pocket
+about Red rock with an open seam lined with smoky quartz
+tags brown matrix vug
+make specimen:seam quartz=smoky
+voxel 0.005
+
+preset quartz-geode
+about A hollow stone lined with slender clear quartz
+tags hollow vug clear
+make specimen:geode
+voxel 0.005
+
+preset amethyst-geode
+about A hollow stone lined with purple amethyst
+tags purple hollow vug
+make specimen:geode quartz=amethyst
+voxel 0.005
+
+preset citrine-geode
+about A hollow stone lined with yellow citrine
+tags yellow gold hollow vug
+make specimen:geode quartz=citrine
+voxel 0.005
+
+preset rose-quartz-geode
+about A hollow stone lined with pink quartz
+tags pink hollow vug
+make specimen:geode quartz=rose
+voxel 0.005
+
+preset dogtooth-calcite
+about Crowded pointed calcite in orange rock
+tags orange white matrix
+make specimen:dogtooth
+voxel 0.005
+
+preset white-needle-sprays
+about Grey bubbly rock lined with sprays of white needles
+tags zeolite white grey
+make specimen:needles
+voxel 0.005
+
+preset clear-quartz-cluster
+about Clear quartz points standing on crumbly rock
+tags points colourless rock-crystal
+make specimen:cluster
+voxel 0.005
+
+preset amethyst-cluster
+about Purple amethyst points standing on crumbly rock
+tags purple points
+make specimen:cluster quartz=amethyst
+voxel 0.005
+
+preset black-quartz-cluster
+about Nearly black quartz points on crumbly rock
+tags black dark points morion
+make specimen:cluster quartz=morion
+voxel 0.005
+
+preset crystals-in-rusty-rock
+about Quartz half buried all over a rusty rock
+tags rust orange matrix
+make specimen:scattered
+voxel 0.005

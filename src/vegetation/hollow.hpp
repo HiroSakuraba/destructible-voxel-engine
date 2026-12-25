@@ -18,8 +18,8 @@ struct HollowStyle;
 class RoomLight {
 public:
     using Field = std::function<float(Float3)>;
-    RoomLight(Float3 low, Float3 high, float cell, const Field& field, float glow, float walls);
-    struct Seen { float open{}, all{}, above{}; }; // straight from the sky; with what the walls pass on; how much of the sky overhead is free
+    RoomLight(Float3 low, Float3 high, float cell, const Field& field, float glow, float walls, const std::function<float(Float3, Float3)>& shining = {}); // shining: light that a wall gives of itself
+    struct Seen { float open{}, all{}, above{}; Float3 way{}; float part{}; }; // straight from the sky; with what the walls pass on; how much of the sky overhead is free
     [[nodiscard]] Seen at(Float3 p, Float3 n, int rays) const;
     [[nodiscard]] Seen on_wall(Float3 p, Float3 n) const; // the same for a point on the rock, quickly
     // Walks from `from` until it meets rock; false: it leaves
@@ -41,18 +41,23 @@ public:
         float streaks{}, white{}, stain{}, soot{}, dust{}, crusts{}, wet{}, glow{1}, stream{}, murk{0.25F}, ripples{0.3F}, solid{0.5F}, detail{1};
         float beams{}, beamSize{1}, blades{}, bladeSize{1}, milk{0.5F}, notches{0.4F}, spread{1};
         Float3 rock{}, rock2{}, inner{}, inner2{}, streak{}, dirt{}, crust{}, water{}, crystal{};
+        float crack{}, exit{1}, roof{3}, thin{}, cups{}, cupSize{1}, sag{}, bubbles{}, ash{}, cracks{}, scratches{}, fractures{}, inclusions{}, frosted{}, snow{}, frozen{}, chunks{}, clear{}; Float3 ice{}; // glaciers
     };
     [[nodiscard]] bool grow(const std::string& name, std::map<std::string, std::string>& settings, bool film, std::uint32_t seed, std::string* error);
     [[nodiscard]] std::vector<PlantMaterial> materials(std::uint32_t size) const; // weathered rock, sheltered rock, floor, clumps
+    [[nodiscard]] std::vector<PlantMaterial> ice_materials(std::uint32_t size) const;
     [[nodiscard]] std::shared_ptr<const PlantCrystals> clear(const std::shared_ptr<const Hollow>& self) const; // stream or selenite; null: none
     void build(Builder& b, int level) const;
     [[nodiscard]] PlantInside inside(Float3 p) const;
+    [[nodiscard]] PlantLit light(Float3 p, Float3 n) const; // for voxels, what `build` writes into its points
+    [[nodiscard]] float sunk() const noexcept { return d_.clear > 0.0F && d_.stream > 0.0F ? 0.4F * (1.0F + d_.stream) : 0.0F; } // the bed of a pool in ice lies below the ground
+    [[nodiscard]] bool icy() const noexcept { return d_.clear > 0.0F; }
 private:
     struct Void { Float3 c, r; float turn{}; };                                   // a rounded hole
     struct Finger { Float3 at; float l{}, r{}; std::uint32_t code{}; };           // of the fringe at the lip
     struct Stone { Float3 at, r; float turn{}; std::uint32_t code{}; std::vector<std::array<float, 4>> planes; Float3 x{1, 0, 0}, y{0, 1, 0}, z{0, 0, 1}; };
     struct Clump { Float3 at, way; float r{}; std::uint32_t code{}; };
-    struct Beam { Float3 at, axis, side; float l{}, w{}, t{}; std::uint32_t code{}; bool blade{}; }; // `at` its middle
+    struct Beam { Float3 at, axis, side; float l{}, w{}, t{}; std::uint32_t code{}; bool blade{}, lump{}; }; // `at` its middle
     struct Place { float air{}, face{}, hole{}; };                                // metres to rock; to the old face of the cliff; to the hole, below 0 in it
 
     [[nodiscard]] bool cliff() const noexcept;                                    // seen from outside too
@@ -68,7 +73,16 @@ private:
     [[nodiscard]] bool throw_ray(Rolls& r, Float3 from, Float3 way, Float3& hit, Float3& normal) const;
     [[nodiscard]] float reach(const Stone& s, Float3 way) const noexcept;
     void drop_stones(Rolls& r); void hang_fringe(Rolls& r); void grow_beams(Rolls& r);
-    struct Paint { Float3 color; bool sheltered{}; };
+    struct Paint { Float3 color; bool sheltered{}; float ice{}; std::uint32_t part{}; }; // ice: how clear, 0 for all that is not ice or snow; its colour is that of the light that comes through
+    [[nodiscard]] Paint paint_ice(Float3 p, Float3 n, float open) const noexcept;
+    [[nodiscard]] float ice_hole(Float3 p, Float3 q) const noexcept;
+    [[nodiscard]] float ice_worn(Float3 p) const noexcept;
+    [[nodiscard]] Float3 bent_ice(Float3 p) const noexcept;
+    [[nodiscard]] float rims(Float3 p) const noexcept;
+    [[nodiscard]] float front(float x, float y) const noexcept;
+    [[nodiscard]] float frost(float x, float z) const noexcept;
+    [[nodiscard]] float over(Float3 p, Float3 n) const noexcept;
+    [[nodiscard]] static std::uint32_t ice_code(float shade, float clear, const RoomLight::Seen& s) noexcept;
     [[nodiscard]] Paint paint(Float3 p, Float3 n, Float3 wide, float above, float all) const noexcept;
     [[nodiscard]] Paint paint_lava(Float3 p, Float3 n, float all, bool loose) const noexcept;
     [[nodiscard]] float lanes(Float3 p, Float3 n, float wide, std::uint32_t salt) const noexcept; // 0..1, bands that follow falling water

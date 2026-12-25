@@ -1,0 +1,224 @@
+DVE_PRESETS 1
+# Whole trees. The name is what you write: place preset:NAME x=0 z=0
+
+preset summer-oak
+about A broad green English oak
+tags summer green
+make "English Oak"
+voxel 0.12
+
+preset golden-autumn-oak
+about An oak in gold and russet
+tags autumn fall
+make "English Oak" autumn=0.5 yellow=1 orange=0.8 brown=0.6
+voxel 0.12
+
+preset old-spreading-oak
+about A wide low live oak
+tags old south
+make "Southern Live Oak"
+voxel 0.12
+
+preset silver-birch
+about A slender white birch
+tags white summer
+make "Silver Birch"
+voxel 0.12
+
+preset golden-birch
+about A white birch with yellow leaves
+tags autumn fall white
+make "Silver Birch" autumn=0.45 yellow=1 orange=0
+voxel 0.12
+
+preset scots-pine
+about A tall pine with an orange upper trunk
+tags evergreen conifer
+make "Scots Pine"
+voxel 0.12
+
+preset blue-spruce
+about A blue-grey cone of a tree
+tags evergreen conifer christmas
+make "Blue Spruce"
+voxel 0.12
+
+preset norway-spruce
+about A dark green spruce
+tags evergreen conifer christmas
+make "Norway Spruce"
+voxel 0.12
+
+preset fiery-sugar-maple
+about A sugar maple in orange and red
+tags autumn fall vermont
+make "Sugar Maple" autumn=0.45 orange=1 red=0.7
+voxel 0.12
+
+preset red-autumn-maple
+about A maple all in red
+tags autumn fall
+make "Red Maple" autumn=0.45 red=1 yellow=0
+voxel 0.12
+
+preset japanese-maple
+about A small layered Japanese maple
+tags garden zen
+make "Japanese Maple"
+voxel 0.12
+
+preset red-japanese-maple
+about A small maple in deep red
+tags autumn garden zen
+make "Japanese Maple" autumn=0.45 red=1 purple=0.3 yellow=0
+voxel 0.12
+
+preset weeping-willow
+about A willow with hanging branches
+tags water pond
+make "Weeping Willow"
+voxel 0.12
+
+preset cherry-in-bloom
+about A cherry tree in pink bloom
+tags spring pink sakura
+make "Cherry Bloom"
+voxel 0.12
+
+preset golden-aspen
+about An aspen in bright yellow
+tags autumn fall colorado
+make "Quaking Aspen" autumn=0.45 yellow=1 orange=0.1 red=0
+voxel 0.12
+
+preset golden-ginkgo
+about A ginkgo in clear yellow
+tags autumn fall
+make "Ginkgo" autumn=0.45 yellow=1 orange=0
+voxel 0.12
+
+preset green-beech
+about A large smooth beech
+tags summer forest
+make "European Beech"
+voxel 0.12
+
+preset copper-autumn-beech
+about A beech in copper colours
+tags autumn fall
+make "European Beech" autumn=0.55 orange=1 brown=0.8
+voxel 0.12
+
+preset savanna-acacia
+about A flat umbrella of a tree
+tags africa savanna
+make "Flat-top Acacia"
+voxel 0.12
+
+preset african-baobab
+about A tree with a huge swollen trunk
+tags africa savanna
+make "African Baobab"
+voxel 0.12
+
+preset coconut-palm
+about A leaning beach palm
+tags beach tropical
+make "Coconut Palm"
+voxel 0.12
+
+preset date-palm
+about A desert oasis palm
+tags desert oasis
+make "Date Palm"
+voxel 0.12
+
+preset fan-palm
+about A palm with a skirt of dead leaves
+tags desert california
+make "California Fan Palm"
+voxel 0.12
+
+preset italian-cypress
+about A narrow dark column
+tags tuscany garden evergreen
+make "Italian Cypress"
+voxel 0.12
+
+preset olive-tree
+about A gnarled silver-green olive
+tags mediterranean farm
+make "Mediterranean Olive"
+voxel 0.12
+
+preset giant-redwood
+about A very tall redwood
+tags giant evergreen california
+make "Coast Redwood"
+voxel 0.12
+
+preset swamp-cypress
+about A swamp tree with a flared foot
+tags swamp water louisiana
+make "Bald Cypress"
+voxel 0.12
+
+preset tall-tropical-eucalyptus
+about A tall tropical eucalyptus with a smooth plain trunk
+tags tropical rainforest
+make "Rainbow Eucalyptus"
+voxel 0.12
+
+preset joshua-tree
+about The spiky tree of the Mojave
+tags desert spiky
+make "Joshua Tree"
+voxel 0.12
+
+preset red-mangrove
+about A tree on stilts of roots
+tags coast swamp water
+make "Red Mangrove"
+voxel 0.12
+
+preset golden-larch
+about A larch gone gold
+tags autumn conifer alpine
+make "European Larch" autumn=0.45 yellow=1 orange=0.4
+voxel 0.12
+
+preset young-magnolia
+about A small open magnolia in leaf
+tags garden small
+make "Star Magnolia"
+voxel 0.12
+
+preset tree-fern
+about A fern with a trunk
+tags jungle prehistoric
+make "Tasmanian Tree Fern"
+voxel 0.12
+
+preset giant-bamboo
+about Tall green bamboo
+tags asia grove
+make "Moso Bamboo"
+voxel 0.12
+
+preset black-bamboo
+about Bamboo with black canes
+tags asia garden
+make "Black Bamboo"
+voxel 0.12
+
+preset english-holly
+about A dark shiny holly
+tags christmas evergreen
+make "English Holly"
+voxel 0.12
+
+preset bare-autumn-oak
+about An oak that has lost nearly all its leaves
+tags winter bare dead
+make "English Oak" autumn=1 shed=1
+voxel 0.12

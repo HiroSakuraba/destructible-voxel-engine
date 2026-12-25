@@ -1,0 +1,212 @@
+DVE_PRESETS 1
+# Grasses, reeds and turf. The name is what you write: place preset:NAME x=0 z=0
+
+preset green-wheat
+about Young green wheat
+tags farm crop field
+make grass:wheat stage=0.35
+voxel 0.006
+
+preset ripe-golden-wheat
+about Ripe golden wheat
+tags farm crop field harvest
+make grass:wheat stage=0.9
+voxel 0.006
+
+preset ripe-barley
+about Barley with long silky whiskers
+tags farm crop field
+make grass:barley stage=0.85
+voxel 0.006
+
+preset wild-oats
+about Hanging oat heads
+tags meadow
+make grass:oat-grass
+voxel 0.006
+
+preset spiky-sandbur
+about Grass with spiky burs
+tags dry spikes
+make grass:sandbur
+voxel 0.006
+
+preset foxtail-grass
+about Fluffy heads like fox tails
+tags meadow fluffy
+make grass:foxtail
+voxel 0.006
+
+preset dry-foxtail-grass
+about Foxtail gone dry and empty in late autumn
+tags winter dry
+make grass:foxtail stage=1 dry_tips=1
+voxel 0.006
+
+preset fountain-grass
+about A fountain of leaves with soft brushes
+tags garden ornamental
+make grass:fountain-grass
+voxel 0.006
+
+preset white-fountain-grass
+about Fountain grass with white brushes
+tags garden ornamental
+make grass:white-fountain
+voxel 0.006
+
+preset purple-fountain-grass
+about Dark red fountain grass
+tags garden ornamental red
+make grass:purple-fountain
+voxel 0.006
+
+preset bunny-tail-grass
+about Little white fluffy bunny tails
+tags garden soft white
+make grass:hare-tail
+voxel 0.006
+
+preset maiden-grass
+about Tall arching grass with silver plumes
+tags garden ornamental
+make grass:maiden-grass
+voxel 0.006
+
+preset zebra-grass
+about Tall grass with yellow cross stripes
+tags garden ornamental stripes
+make grass:zebra-grass
+voxel 0.006
+
+preset variegated-maiden-grass
+about White and green striped maiden grass
+tags garden ornamental stripes
+make grass:variegated-maiden
+voxel 0.006
+
+preset pampas-grass
+about Huge cream plumes
+tags garden tall cream
+make grass:pampas
+voxel 0.02
+
+preset feather-reed-grass
+about Narrow upright golden heads
+tags garden ornamental
+make grass:feather-reed
+voxel 0.006
+
+preset misty-hair-grass
+about A mist of fine heads
+tags meadow fine
+make grass:hair-grass
+voxel 0.006
+
+preset golden-moor-grass
+about Fine upright moor grass
+tags moor
+make grass:moor-grass
+voxel 0.006
+
+preset indian-prairie-grass
+about Tall bronze prairie grass
+tags prairie
+make grass:indian-grass
+voxel 0.006
+
+preset common-reed
+about Tall reeds for a pond's edge
+tags water pond tall
+make grass:common-reed
+voxel 0.015
+
+preset ribbon-grass
+about White striped ribbon grass
+tags garden stripes
+make grass:ribbon-grass
+voxel 0.006
+
+preset blood-grass
+about Green grass that turns blood red at the tips
+tags garden red
+make grass:blood-grass
+voxel 0.006
+
+preset golden-hakone-grass
+about Soft yellow cascading grass
+tags garden shade yellow
+make grass:hakone
+voxel 0.006
+
+preset blue-fescue
+about A small blue hedgehog of grass
+tags garden blue
+make grass:blue-fescue
+voxel 0.006
+
+preset pond-sedge
+about Sedge with brown heads
+tags water pond
+make grass:sedge
+voxel 0.006
+
+preset mace-sedge
+about Sedge with spiky star heads
+tags water pond spikes
+make grass:mace-sedge
+voxel 0.006
+
+preset purple-phacelia
+about Curled purple bee flowers
+tags flower purple meadow
+make grass:phacelia
+voxel 0.006
+
+preset orange-fiddleneck
+about Curled orange flowers
+tags flower orange meadow
+make grass:fiddleneck
+voxel 0.006
+
+preset meadow-turf
+about A patch of meadow
+tags ground lawn
+make turf:meadow
+voxel 0.006
+
+preset mown-lawn
+about A patch of short lawn
+tags ground garden
+make turf:lawn
+voxel 0.006
+
+preset grazed-pasture
+about A patch of grazed pasture
+tags ground farm
+make turf:pasture
+voxel 0.006
+
+preset grass-tussock
+about Rough tussocks
+tags ground moor
+make turf:tussock
+voxel 0.006
+
+preset tall-prairie
+about A patch of tall prairie
+tags ground tall
+make turf:prairie
+voxel 0.006
+
+preset woodland-floor-grass
+about Thin grass as under trees
+tags ground forest shade
+make turf:woodland
+voxel 0.006
+
+preset alpine-turf
+about Short mountain grass
+tags ground mountain
+make turf:alpine
+voxel 0.006

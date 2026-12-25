@@ -2014,7 +2014,10 @@ add_library(dve_vegetation
     src/vegetation/native_metal.cpp
     src/vegetation/cave.cpp
     src/vegetation/hollow.cpp
+    src/vegetation/crystal.cpp
+    src/vegetation/presets.cpp
     src/vegetation/hollow_build.cpp
+    src/vegetation/hollow_ice.cpp
     src/vegetation/lode.cpp
     src/vegetation/ore.cpp
     src/vegetation/pocket_crystals.cpp
@@ -2030,7 +2033,8 @@ target_include_directories(dve_vegetation PUBLIC ${DVE_PUBLIC_INCLUDE_DIRS})
 target_include_directories(dve_vegetation SYSTEM PRIVATE third_party/terrain3d_scatter/core)
 target_compile_features(dve_vegetation PUBLIC cxx_std_23)
 target_compile_definitions(dve_vegetation PRIVATE TG_BUILD TG_PBR_BUILD
-    DVE_VEGETATION_PACK="${CMAKE_CURRENT_SOURCE_DIR}/assets/vegetation/weedsjs.dveplants")
+    DVE_VEGETATION_PACK="${CMAKE_CURRENT_SOURCE_DIR}/assets/vegetation/weedsjs.dveplants"
+    DVE_VEGETATION_PRESETS="${CMAKE_CURRENT_SOURCE_DIR}/assets/vegetation/presets")
 target_link_libraries(dve_vegetation PUBLIC dve::core PRIVATE dve_treegen Threads::Threads)
 if(MSVC)
     target_compile_options(dve_vegetation PRIVATE /W4 /permissive- /utf-8)
@@ -4535,7 +4539,7 @@ endif()
 if(DVE_BUILD_TESTS)
     add_executable(dve_vegetation_tests tests/test_vegetation.cpp)
     target_link_libraries(dve_vegetation_tests PRIVATE dve::vegetation)
-    foreach(part forms closed repeats dials cliffs columns crystals pockets metals ores ore-dials lodes lode-dials caves cave-dials hollows hollow-dials mistakes scenes)
+    foreach(part forms closed repeats dials cliffs columns crystals pockets metals ores ore-dials lodes lode-dials caves cave-dials hollows hollow-dials ice ice-dials presets mistakes scenes)
         add_test(NAME dve_vegetation_${part}_tests COMMAND dve_vegetation_tests ${part})
     endforeach()
     foreach(part RANGE 3)

@@ -447,9 +447,16 @@ std::vector<SpeciesInfo> plant_species() {
 
 bool grow_plant(const PlantSpec& asked, PlantAsset& out, std::string* error) {
     PlantSpec spec = asked;
+    if (spec.species.starts_with("preset:")) { // what is asked for beside the name wins
+        const auto preset = plant_preset(spec.species, error); if (!preset) return false;
+        spec.species = preset->spec.species; if (asked.seed != 1U) spec.seed = asked.seed; else spec.seed = preset->spec.seed;
+        if (!(spec.heightMeters > 0.0F)) spec.heightMeters = preset->spec.heightMeters;
+        for (const auto& [key, value] : preset->spec.settings) spec.settings.try_emplace(key, value);
+    }
     std::map<std::string, float> leafDials;
     for (const char* dial : kLeafDials) if (const auto it = spec.settings.find(dial); it != spec.settings.end()) {
         if (spec.species.starts_with("stone:") && std::string_view(dial) == "wear") continue; // of a rock: how far it is worn round
+        if (spec.species.starts_with("crystal:")) continue; // a crystal has dials of its own by these names
         char* end = nullptr; const float v = std::strtof(it->second.c_str(), &end);
         if (end == it->second.c_str() || *end != '\0' || !(v >= 0.0F && v <= 4.0F)) { set_error(error, spec.species + ": " + dial + " must be a number from 0 to 4"); return false; }
         leafDials[dial] = v; spec.settings.erase(it);
@@ -579,8 +586,8 @@ bool grow_plant(const PlantSpec& asked, PlantAsset& out, std::string* error) {
     float pixels = kind == "leaf" ? (film ? 220.0F : 380.0F) : film ? 260.0F : 420.0F;
     for (std::size_t l = 0; l < out.levels.size(); ++l) { out.levels[l].minimumPixels = l + 1U == out.levels.size() ? 0.0F : pixels; pixels *= 0.42F; }
     out.tips = find_tips(out);
-    for (auto& level : out.levels) add_wind(level, out.minimum.y, height, kind == "leaf" || spec.species.starts_with("weeds:") == false, out.autumn.still);
-    bool solid = false; for (const char* f : {"stone:", "trunk:", "stump:", "log:", "cliff:", "cave:", "specimen:", "metal:", "ore:"}) solid = solid || spec.species.starts_with(f);
+    if (out.autumn.tiles >= 0.0F) for (auto& level : out.levels) add_wind(level, out.minimum.y, height, kind == "leaf" || spec.species.starts_with("weeds:") == false, out.autumn.still);
+    bool solid = false; for (const char* f : {"stone:", "trunk:", "stump:", "log:", "cliff:", "cave:", "specimen:", "metal:", "ore:", "crystal:"}) solid = solid || spec.species.starts_with(f);
     if (solid) { // a rock seen from above is no flat picture: its last few hundred triangles stay to the end
         float wide = 0.0F; for (const PlantVertex& v : out.levels.back().vertices) wide = std::max(wide, v.x * v.x + v.z * v.z);
         out.picture.halfWidth = std::sqrt(wide); out.picture.bottom = out.minimum.y; out.picture.top = out.maximum.y;

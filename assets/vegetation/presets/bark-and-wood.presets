@@ -1,0 +1,198 @@
+DVE_PRESETS 1
+# Trunks, stumps, logs and twigs. The name is what you write: place preset:NAME x=0 z=0
+
+preset furrowed-oak-trunk
+about A trunk with deep grey-brown oak furrows
+tags bark tree
+make trunk:oak
+voxel 0.01
+
+preset willow-trunk
+about A trunk with a coarse criss-cross net of willow bark
+tags bark tree
+make trunk:willow
+voxel 0.01
+
+preset diamond-ash-trunk
+about Ash bark in neat diamonds
+tags bark tree
+make trunk:ash
+voxel 0.01
+
+preset cork-oak-trunk
+about Thick soft corky bark
+tags bark tree cork
+make trunk:cork-oak
+voxel 0.01
+
+preset thorny-locust-trunk
+about Dark bark with bunches of long thorns
+tags bark tree spikes
+make trunk:honey-locust
+voxel 0.01
+
+preset snake-striped-maple-trunk
+about Green bark with white stripes
+tags bark tree snakebark
+make trunk:striped-maple
+voxel 0.01
+
+preset flowering-dogwood-trunk
+about Bark in small blocks like alligator skin
+tags bark tree blocks
+make trunk:dogwood
+voxel 0.01
+
+preset orange-pine-trunk
+about Pine bark in orange-brown plates
+tags bark tree plates
+make trunk:pine
+voxel 0.01
+
+preset spruce-trunk
+about Thin grey-brown spruce scales
+tags bark tree scales
+make trunk:spruce
+voxel 0.01
+
+preset camouflage-sycamore-trunk
+about Smooth bark flaking off in cream, green and grey patches
+tags bark tree patches plane
+make trunk:sycamore
+voxel 0.01
+
+preset shaggy-hickory-trunk
+about Long loose strips that curl off the trunk
+tags bark tree peeling
+make trunk:shagbark
+voxel 0.01
+
+preset stringy-cedar-trunk
+about Red-brown bark in long fibres
+tags bark tree red
+make trunk:cedar
+voxel 0.01
+
+preset peeling-river-birch-trunk
+about Salmon-coloured bark peeling in papery curls
+tags bark tree curls
+make trunk:river-birch
+voxel 0.01
+
+preset paperbark-maple-trunk
+about Shiny cinnamon bark in paper-thin curls
+tags bark tree red curls
+make trunk:paperbark-maple
+voxel 0.01
+
+preset white-birch-trunk
+about White birch bark with dark marks
+tags bark tree white
+make trunk:birch
+voxel 0.01
+
+preset shiny-cherry-trunk
+about Glossy red-brown cherry bark with cross lines
+tags bark tree red
+make trunk:cherry
+voxel 0.01
+
+preset aspen-trunk
+about Smooth pale green-white aspen bark with black eyes
+tags bark tree white
+make trunk:aspen
+voxel 0.01
+
+preset smooth-beech-trunk
+about Smooth silver-grey beech bark
+tags bark tree grey
+make trunk:beech
+voxel 0.01
+
+preset mossy-oak-trunk
+about An oak trunk with deep moss
+tags forest green bark
+make trunk:oak moss=cushion,fork moss_cover=0.45
+voxel 0.01
+
+preset lichen-covered-trunk
+about An ash trunk grown over with leafy lichen
+tags forest grey bark
+make trunk:ash lichen=shield,oakmoss,lungwort lichen_cover=0.45
+voxel 0.01
+
+preset trunk-with-shelf-fungus
+about A beech trunk with rows of striped shelf mushrooms
+tags forest mushroom bark
+make trunk:beech fungus=turkey-tail fungus_count=70 fungus_size=2.2
+voxel 0.01
+light sky=physical azimuth=17 height=42 exposure=0.5
+view main fit=0.95 from=180 above=10 fov=32
+
+preset oak-stump
+about A sawn oak stump with rings
+tags cut rings
+make stump:oak
+voxel 0.01
+
+preset mossy-stump-with-mushrooms
+about An old mossy stump crowded with honey mushrooms
+tags forest cut mushroom
+make stump:oak moss=cushion moss_cover=0.4 fungus=honey fungus_count=40
+voxel 0.01
+
+preset rotten-stump
+about A soft rotten stump going back to soil
+tags forest decay old
+make stump:rotten moss=carpet moss_cover=0.4
+voxel 0.01
+
+preset birch-log
+about A cut birch log
+tags firewood white
+make log:birch
+voxel 0.01
+
+preset mossy-fallen-log
+about A fallen oak log under moss
+tags forest green
+make log:oak moss=carpet moss_cover=0.55
+voxel 0.01
+
+preset log-with-oyster-mushrooms
+about A beech log with oyster mushrooms
+tags forest mushroom
+make log:beech fungus=oyster fungus_count=60 fungus_size=1.6
+voxel 0.01
+light sky=physical azimuth=17 height=42 exposure=0.5
+view main fit=0.95 from=180 above=10 fov=32
+
+preset log-with-orange-shelves
+about An oak log with bright orange shelf mushrooms
+tags forest mushroom
+make log:oak fungus=chicken-of-the-woods fungus_count=16
+voxel 0.01
+
+preset rotten-log
+about A rotting log with moss and little bonnet mushrooms
+tags forest decay mushroom
+make log:rotten moss=cushion moss_cover=0.35 fungus=bonnet fungus_count=24
+voxel 0.01
+
+preset driftwood-log
+about A silver-grey log worn by the sea
+tags beach grey
+make log:driftwood
+voxel 0.01
+
+preset pine-firewood
+about A short pine log for the fire
+tags firewood
+make log:pine length=0.45 radius=0.07
+voxel 0.01
+
+preset lichen-twig
+about A fallen twig with bushy lichen
+tags forest small
+make twig:oak lichen=oakmoss,ruffled lichen_cover=0.6
+voxel 0.01

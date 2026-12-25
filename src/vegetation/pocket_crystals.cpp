@@ -86,6 +86,8 @@ std::shared_ptr<const CookedPolygonAsset> scaled_crystal_polygons(
 }
 
 std::shared_ptr<const CookedVoxelAsset> crystals_to_voxels(const PlantCrystals& c, float voxel, std::uint64_t id) {
+    // Crystals metres long would fill the memory: they get larger cubes than was asked for
+    if (!c.keep) { float filled = 0.0F; for (const geo::SpecimenCrystal& q : c.scene->crystals) filled += (q.hi.x - q.lo.x) * (q.hi.y - q.lo.y) * (q.hi.z - q.lo.z); voxel = std::max(voxel, c.unit * std::cbrt(filled / 4.0e7F)); }
     auto out = std::make_shared<CookedVoxelAsset>(id); out->voxelSizeMeters = voxel; VoxelMaterialDefinition air; air.name = "Air"; out->materials.push_back(air); for (const auto& m : c.scene->materials) out->materials.push_back(material_of(m));
     const float k = voxel / c.unit; const auto cell = [&](float x) { return static_cast<std::int32_t>(std::floor(x / k)); };
     for (const geo::SpecimenCrystal& q : c.scene->crystals) for (std::int32_t z = cell(q.lo.z); z <= cell(q.hi.z); ++z) for (std::int32_t y = cell(q.lo.y); y <= cell(q.hi.y); ++y) for (std::int32_t x = cell(q.lo.x); x <= cell(q.hi.x); ++x) {

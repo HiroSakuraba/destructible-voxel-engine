@@ -1,0 +1,8 @@
+DVE_VEGETATION 1
+# An arched blue tunnel of big smooth bowls with a frozen stream. Try: ice_color=#0A9AB0 cracks=0.5 fractures=0.6 scratches=0.6 inclusions=0.5 frosted=0.5 (0 to 1 each)
+field size=60 spacing=1 seed=1 quality=game
+wind speed=0
+light sky=physical azimuth=60 height=35 exposure=12
+ground soil=gravel hills=0 bumps=0.05 tile=3 shade=0.4
+place cave:ice-tunnel cups=0.9 cup_size=1.35 cracks=0.08 roof=5 thin=0.6 bubbles=0.15 ash=0.35 fractures=0.25 scratches=0.2 frosted=0.1 rough=0.35 boulders=34 rubble=600 x=0 z=0
+view main x=0.6 z=6 eye=1.6 to_x=0 to_z=-4 to_eye=2.0 fov=74

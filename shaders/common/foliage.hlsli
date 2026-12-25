@@ -30,6 +30,7 @@ struct FoliageVertex {
     nointerpolation float4 fade : TEXCOORD3;    // x share drawn (negative: the other share), y, z picture slots, w blend
     nointerpolation float4 rotation : TEXCOORD4;
     float4 leaf : TEXCOORD5;        // xyz place on the plant m, w copy's phase
+    float4 ice : TEXCOORD7;         // x 0: no ice, else 1 clear .. 0.07 snow; y share of its sky that is free; zw which way that lies
     nointerpolation float4 season : TEXCOORD6;  // x age of the leaf, y, z its own chances, w dryness
 };
 
@@ -92,7 +93,7 @@ FoliageVertex ExpandDrop(uint vertexId, PlantInstance copy, float3 eye) {
     o.normal = toEye;
     o.color = 1.0F.xxxx; o.uvSky = float3(corner, 1.0F);
     o.fade = float4(1.0F, 0.0F, 0.0F, 0.0F); o.rotation = float4(right, 0.0F); o.leaf = float4(up, 0.0F);
-    o.position = 0.0F.xxxx; o.season = 0.0F.xxxx;
+    o.position = 0.0F.xxxx; o.season = 0.0F.xxxx; o.ice = 0.0F.xxxx;
     return o;
 }
 
@@ -115,7 +116,7 @@ FoliageVertex ExpandPlant(uint vertexId, uint instanceId, float3 eye, bool paral
     const float3 toEye = parallel ? eye : eye - copy.positionScale.xyz;
     precise float3 local, normal;
     float4 shade;
-    o.season = 0.0F.xxxx;
+    o.season = 0.0F.xxxx; o.ice = 0.0F.xxxx;
     if (gPlantPicture.w < -0.5F) return ExpandDrop(vertexId, copy, eye);
     if (gPlantPicture.w < 0.5F) {
         const PlantVertex v = gPlantVertices[vertexId];
@@ -124,6 +125,9 @@ FoliageVertex ExpandPlant(uint vertexId, uint instanceId, float3 eye, bool paral
         const float4 c = UnpackBytes(v.color);
         o.color = float4(2.0F * c.rgb * c.rgb * copy.tintPhase.rgb, c.a);
         shade = UnpackBytes(v.shade);
+        if (gPlantLeaf.x < -0.5F) { // ice does not bend: the bytes of the wind say how it shines
+            const uint b = v.shade >> 8u & 255u; o.ice = float4(max((b >> 4u) / 15.0F, 0.01F) /* 0.01: stones and sand in such a cave */, (b & 15u) / 15.0F, shade.zw * 2.0F - 1.0F); shade.yzw = 0.0F.xxx;
+        }
         o.uvSky = float3(v.uv, shade.x);
         if (c.a > 0.0F) {
             o.season.xyz = LeafOwn(shade.w, copy.tintPhase.w, shade.x);
@@ -134,8 +138,8 @@ FoliageVertex ExpandPlant(uint vertexId, uint instanceId, float3 eye, bool paral
                 local += UnpackPlantNormal(v.normal) * (meters * LeafLift(q, o.season.yz, o.season.w));
                 shade.y = 0.63F;
             }
-            // Leaves that have fallen
-            if (gPlantLeaf.w > 0.0F && LeafHash(float2(shade.w * 255.0F, floor(copy.tintPhase.w * 77.0F)), 87.0F) < gPlantLeaf.w * smoothstep(0.35F, 1.0F, o.season.x)) local = 0.0F.xxx;
+            // Leaves that have fallen: decided for the whole leaf, so without the light, which differs from corner to corner
+            if (gPlantLeaf.w > 0.0F && LeafHash(float2(shade.w * 255.0F, floor(copy.tintPhase.w * 77.0F)), 87.0F) < gPlantLeaf.w * smoothstep(0.35F, 1.0F, LeafOwn(shade.w, copy.tintPhase.w, 0.5F).x)) local = 0.0F.xxx;
         }
     } else {
         // Two of the pictures lie on either side of the direction that the plant is seen from

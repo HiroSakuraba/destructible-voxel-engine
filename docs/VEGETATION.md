@@ -7,6 +7,8 @@ exported as polygons (`.dmesh`) or voxels (`.dvox`):
     dve_grow_plant --species stone:shale --out shale.dvox --voxel 0.01 finish=cracked
     dve_grow_plant --list stone:
 
+The quickest way in is a preset: several hundred finished things with plain names, such as `preset:mossy-river-stone`. See `PRESETS.md`.
+
 ## Two presets
 
 `quality=game` keeps triangle counts and maps small and has four levels of detail. `quality=film` is for stills:
@@ -30,8 +32,8 @@ One thing per line, `key=value` options, `#` starts a comment. The first line is
 | `ground` | soil, hills, hill_size, bumps, tile, clearing, shade, cover, red, green, blue; `ground none` for none |
 | `layer NAME` | density, spacing, footprint, scale=a..b, slope, height, tilt, align, sink, clumps, clump_radius, clump_spacing, patches, patch_size, avoid=layer:metres |
 | `plant SPECIES` | belongs to the layer above: weight, variants, seed, height, distance, shadow, voxels, and the maker's dials |
-| `place SPECIES` | one copy: x, z, turn, lift, lean, scale, and all of the above |
-| `view NAME` | x, z, eye, to_x, to_z, to_eye, fov, and light options |
+| `place SPECIES` | one copy: x, z, turn, lift (metres up), lean, scale, and all of the above |
+| `view NAME` | x, z, eye, to_x, to_z, to_eye, fov, and light options; or `fit`, `from`, `above`, `fov`: a camera that finds its own place (`PRESETS.md`) |
 
 Soils: pebbles, gravel, sand, dirt, mud (made here); loam, litter and others from treegen.
 
@@ -140,6 +142,128 @@ Light and air, on a `light` or `view` line of any field:
 patch of roof or floor, or both. Voxel caves keep the air in the room, and hollows between
 lumps come out darker. Fingers and grapes are about 3 cm wide: they need `voxels=0.01`, which takes minutes for a large room. Example: `rocks/cave.veg`.
 
+### Places in rock: `cave:mouth` and others
+
+The same maker makes whole places, where the pieces above are what grows in them. A rounded hole is cut out of layered rock,
+and the light in it is gathered from its openings and from wall to wall.
+
+| Name | What it is |
+|---|---|
+| `mouth` | an arched opening in a grey limestone cliff, ochre inside, with black streaks and a pale fringe at the lip |
+| `niches` | a tall opening among smooth round holes |
+| `overhang` | a wide orange hollow under a leaning cliff, a door at the back, coral on the roof |
+| `shelter` | a long low hollow with alcoves along its foot |
+| `alcove` | a round hollow with smooth bands and ribs |
+| `rift` | a high hollow in layers with a crack along its roof |
+| `window` | a wide low cave to look out of |
+| `lavatube` | a vault of dark glazed lava with salts and orange lichen; its roof has fallen in on a heap of rubble |
+| `cavern` | a hall 46 m wide with ribbed walls, a stream between sandbanks and one opening |
+| `selenite` | a room crossed by clear beams metres long, with bladed crystals on floor and roof |
+
+- Size, in metres: `width`, `tall`, `deep`, and for the first seven `cliff` (its width), `hill` (its height), `sill` (height of the floor of the cave), `lean`. `size` scales everything, `detail` (0.1 to 2) makes the net of points coarser or finer: 0.4 is a quick preview.
+- Openings: `holes` (smooth side holes), `doors` (dark ways on at the back), `rift` (0 to 2), `skylight` (0 to 3: the hole in the roof of the tube, the way out of the hall), `bend`, `heap` (rubble below the hole, banks of the hall).
+- Shape of the rock: `rough`, `smooth` (how round the edge of the hole is), `ledges`, `pits`, `ribs`, `bands`, `scallops`, `solid` (how thick voxel rock is, 0.5 m).
+- On it: `fringe`, `clumps`, `clump_size`, `boulders`, `rubble`, `rubble_size`; also `moss`, `lichen` and `fungus`.
+- Look: `streaks` (black), `white`, `stain`, `soot`, `dust`, `crusts` (lichen of the tube), `wet`, `glow` (0 to 3, light that the sun throws in from outside), `rock_color`, `rock_color2`, `inner_color`, `inner_color2`, `streak_color`, `dirt_color`, `crust_color`.
+- Hall only: `stream`, `murk`, `ripples`, `water_color`. Room of selenite only: `beams`, `beam_size`, `blades` (0 to 2000), `blade_size`, `milk`, `notches`, `spread`, `crystal_color`.
+
+They stand open towards +z; the window is looked out of from -z. Give a dark one a high `exposure`. Good voxel sizes are 0.05 to 0.08, and 0.2
+for the hall. The rock is limestone or lava of its own: ore veins, pockets and the kinds of `cliff:` and `stone:` do not reach into it.
+Examples: `rocks/cave_mouths.veg`, `cave_window.veg`, `lava_tube.veg`, `great_cavern.veg`, `crystal_cave.veg`.
+
+### Caves in ice and snow: `cave:ice-tunnel` and others
+
+Meltwater cuts these through glaciers. Hardly any light comes in by the door: it sinks through the ice, which swallows red first
+and blue last. A hand's breadth is white, two metres are turquoise, ten are nearly black. The maker knows for every point how much
+ice lies between it and the day, and the shader makes light of that, with the wet skin as a mirror of the way out.
+
+| Name | What it is |
+|---|---|
+| `ice-tunnel` | a wide arch of large scooped bowls over a frozen stream and dark stones |
+| `ice-vault` | a broad low roof of small sharp scoops, streaked with ash |
+| `ice-slot` | a high crack with smooth leaning walls that bulge over each other |
+| `ice-keyhole` | dark green walls with drawn-out glossy drops round a small way out |
+| `ice-channel` | bright blue, winding, frosted, with an iced-over floor |
+| `ice-pool` | a high hall over still water |
+| `ice-mouth` | the front of a glacier from outside, white and rotten, icicles over the dark opening |
+| `snow-tunnel`, `snow-room` | dug by melt under old snow: soft white bowls, blue in the depth |
+
+- Shape: `width`, `tall`, `deep`, `bend`, `lean`, `size`, `detail`, `rough`, `crack` (0 a vault, 1 a crack), `exit` (0.1 to 1.6: the way out next to the width), `sag` (walls that lean over each other), `skylight` (a shaft that a stream fell down).
+- Skin: `cups` (0 to 2.5: depth of the bowls), `cup_size` (metres), `flutes` (0 to 3: drawn-out drops low on the walls), `icicles`.
+- Light: `roof` (metres of ice above), `thin` (0 to 1: how much of the roof has thin places), `glow`, `clear` (0.05 snow to 1 glass), `ice_color` (white light after three metres of it).
+- In and on the ice, all 0 to 1: `bubbles`, `ash` (sheets of old eruptions), `cracks` (white, frozen shut), `fractures` (planes inside that catch the light), `scratches`, `inclusions` (stones and grit), `frosted` (dull white patches), `snow`.
+- Floor: `frozen` (0 to 1: meltwater that froze), `stream`, `murk`, `ripples`, `boulders`, `rubble`, `rubble_size`, `chunks` (clear lumps that fell).
+
+You stand inside at +z and look out towards -z. Little light gets in, so give them an `exposure` of 6 to 15 (`ice-mouth` 0.8), and
+`height=35` or so for the sun. Moss, lichen and fungi do not grow on them. Voxel ice glows the same way.
+Examples: `rocks/ice_tunnel.veg`, `ice_vault.veg`, `ice_slot.veg`, `ice_keyhole.veg`, `ice_channel.veg`, `ice_pool.veg`, `ice_mouth.veg`, `snow_tunnel.veg`.
+
+## Ground: `soil:NAME`
+
+A square of real ground whose edges fit together: earth, crumbs, clods, stones, wood, straw and leaves, from dust to mud.
+`place soil:red-clay x=0 z=0 repeat=4` lays 4 x 4 of them side by side; the ground below should be flat there (`hills=0 bumps=0`).
+
+red-clay, orange-subsoil, sandy-soil, builders-sand, mixed-fill, topsoil, garden-loam, dark-humus, stony-ground, gravelly-soil,
+flinty-field, pumice-gravel, river-mud, woodland-floor, gravel-track, red-desert, cracked-clay, black-mud, volcanic-ash, chalky-soil
+
+- What it is made of, 0 to 1: `clay` (sticks, shines when wet, cracks when dry), `sand` (grains; water only darkens it), `humus` (dark, spongy).
+- Its shape: `size` (metres along a side), `bumps` and `bump_size` (slow rises), `lumps` (heaped and half fallen apart, at every scale),
+  `crumbs` and `crumb_size`, `crust` (smooth places), `clods`, `clod_size`, `round` (0 broken, 1 rolled).
+- On it: `pebbles`, `pebble_size`, `stones`, `stone_size`, `buried`, `stone=granite,river-slate` (any `stone:` kind; `river-` in front wears it
+  round), `twigs`, `twig_size`, `twig=oak,birch`, `chips` (splinters), `straw`, `straw_length`, `roots`, `leaves`, `leaf_size`, `leaf=beech`, `dust`.
+- Water: `wet` is a level that rises from below. 0.2 damp hollows with pale dry tops; 0.5 dark all over; 0.7 sticky, clods slump; 0.85
+  runny and glossy, it coats the sides of stones and leaves their tops clean; 1 puddles stand on it. How far a soil goes depends on its `clay`
+  and `humus`: pure sand never turns to mud. `puddles` (share of the ground below water), `murk`, `ripples`, `water_color`.
+- After it: `dried` shrinks it into plates, `crack_size` metres wide.
+- Marks: `tracks` (tyres), `footprints` and `fingers` (how many), `combed` (a bucket or a rake). They are deeper in clay and in wet ground.
+- Colour: `color`, `color2`, `mix` (how much of the second), `mix_size`, `tone`, `rough`.
+
+- As a layer of a bank: `laid` (how flat stones lie in the face, 0 tipped, 1 as water leaves them), `bedrock` and `slab_size` (broken rock).
+
+For layers there are also peat, iron-band, yellow-subsoil, loess, pebble-bed, glacial-till, crushed-stone, road-base, asphalt, shale-bedrock
+and chalk-bedrock. Not there yet: ground that follows hills, mud that is thrown up on trunks and walls, and mud that flows while you watch.
+Examples: `rocks/soil_red_clay.veg`, `soil_river_mud.veg`, `soil_puddles.veg`, `soil_cracked.veg`, `soil_woodland.veg`.
+
+## Layered earth: `bank:NAME`
+
+A cutting, a river bank or the edge of a broken road: a face with its layers, what sticks out of them, roots and dead grass that hang
+over it, plants on top and rubble at its foot. It looks towards +z and its ends fit together: `place bank:moor-bank x=0 z=0 repeat=3`.
+
+moor-bank, buried-soils, forest-cutting, meadow-edge, stony-bank, soil-over-shale, road-edge, washed-out-road, river-bank,
+red-clay-cutting, chalk-down, desert-wash
+
+- Your own layers, from the top down: `layers="topsoil:.2:2:.5 | peat:.1 | yellow-subsoil:.7 {stones=.2 color=#a08060}"`. Each is
+  `SOIL:SHARE:OUT:BLUR {dials}`: a soil from the list above, its share of the height, how many centimetres it stands out, how soft its
+  lower edge is (0 to 1), and any dial of that soil. `ground="..."` is what lies on top and `rubble="..."` what lies at the foot.
+- Shape: `tall`, `top` and `foot` (metres of ground above and below), `lean`, `ragged`, `overhang`, `runnels` and `runnel_size` (where water
+  ran), `slump` (heaps at the foot), `steps` (how much the layers stand out), `wavy`, `blur`, `wash` (soil that ran down over the layers below),
+  `relief`, `wet`.
+- On top: `turf=turf:meadow` or any grass, `grass`, `grass_height`, `grass_density`, `dry`; `plants` (how many) and `plant="Dandelion@.2,Timothy@.5"`
+  (names, each with a height in metres).
+- Hanging: `thatch` and `thatch_length` (dead grass), `straw_color`, `roots` and `root_length` (hair roots), `wood` and `wood_size` (thick ones).
+
+It is closed on all sides, so `voxels=0.02` cuts it through all of its layers. Examples: `rocks/bank_meadow.veg`, `bank_road.veg`, `bank_own_layers.veg`.
+
+## Roots: `root:NAME`
+
+grass, cereal, rice, sprouts (a tray of wheat with its seeds), corn, mat, weed, taproot, soybean, perennial, strawberry, tree, plate (spruce, birch, beech),
+sinker (pine), heart, surface, windthrow (blown over, with its soil), driftwood (an old upturned stump), washed-out (on an eroded bank), stilts (mangrove)
+
+By itself a root system stands washed clean on the ground; `buried=1` leaves it below. Any plant grows its own below the ground with `roots=1`
+(0 to 5: how large), and `root=heart` picks another kind: `place "Silver Birch" roots=1`. Maize, soybeans, wheat, rice, strawberries and trees find their
+own kind. Every dial below also works on a plant with `root_` before it: `place "Maize" roots=1 root_soil=.6`. What is above the ground does not change.
+
+- `count`, `length`, `radius`, `size`; `level` (0 straight down, 1 level: a steep or a wide bundle), `sink` (how soon it turns down), `wander`, `knots`.
+- `forks` (side roots per metre), `orders` (how often they fork again), `hair` and `hair_length` (the finest ones), `sinkers` (roots that drop from
+  level ones), `trunk` (0 none, 1 a cut stump), `patch` (metres that a mat covers), `depth` (a floor that they
+  cannot pass), `color`, `color2`.
+- What they hold: `soil` (0 to 1.5) and `soil_color`; `nodules`, `nodule_size`, `nodule_color` (peas, beans and clover); `seeds` and `shoots` (metres).
+- What stood on them: `stalk` (metres) and `stalks`, `stalk_color`, `stalk_base`; `brace` (corn's props); `crown`; `trunk_length` and `bark=oak` or any other bark.
+- What happened to them: `sick` (0 to 1: few, short and black), `broken` (torn ends), `bleach` (silver grey), `tipped` (1: on its side), `droop` (thin ones hang).
+
+Plants stand on the ground, so their roots are only seen where the ground is cut or left out. Trees also have `surfaceRoots` for roots that lie on it.
+Example: `rocks/roots.veg`.
+
 ## Crystals in hand-sized rock: `specimen:NAME`
 
 The rock swells round the foot of each crystal, a crust of small crystals spreads from there, and rust and dirt settle between them.
@@ -155,6 +279,16 @@ The rock swells round the foot of each crystal, a crust of small crystals spread
 
 Dials: `size`, `open`, `crystals`, `crystal_size`, `scattered`, `collar`, `rind`, `crumbly`, `holes`, `rust`, `dirt`, `quartz`, `clarity`,
 `crystal_stain`, `crystal_damage`, `rock_color`, `rock_color2`, `rust_color`, `crust_color`.
+
+## Mineral specimens: `crystal:NAME`
+
+tourmaline, red_stepped, chrysocolla, vanadinite, pyromorphite, topaz, corner_fluorite, green_fluorite, magenta_blades, pink_calcite, red_fluorite, clear_calcite, hematite_plates, siderite_rosette, fluorite_on_quartz, golden_calcite, neptunite, pyrrhotite, violet_fluorite, rose_quartz, malachite, aquamarine, azurite, grape_chalcedony, cinnabar, dioptase, glitter_calcite, dusted_prisms, goethite_blades, peridot, brown_tourmaline, spodumene
+
+Whole specimens of the crystal library, with exact faces and clear crystals that bend light. `size` is the longest side in metres (0.25), or give `height`.
+
+- Growth: `growth` (0 to 3), `elongation`, `symmetry`, `twist`, `rotation` (x,y,z degrees), `brittleness`, `ductile_strength`, `hardness`.
+- Look: `hue` (degrees), `saturation`, `brightness`, `tint`, `translucence` (-1 to 1), `roughness` (-1 to 1), `emission`, `emission_color` (r,g,b), `veining`, `vein_color`, `vein_scale`, `vein_width`.
+- Flaws: `scratches`, `fractures`, `divots`, `inclusions`, `inclusion_type` (1 bubbles, 2 needles, 3 specks), `inclusion_color`, `flaw_size`.
 
 ## Metals as they are found: `metal:NAME`
 
@@ -190,7 +324,7 @@ Metals need bright and dark things to reflect. `light sky=studio` puts soft lamp
 
 ## Bark: `trunk:NAME`, `stump:NAME`, `log:NAME`, `twig:NAME`
 
-oak, willow, ash, fir, cork-oak, honey-locust, red-maple, silver-maple, sugar-maple, norway-maple, box-elder, striped-maple, dogwood, black-gum, pine, spruce, sycamore, aleppo-pine, shagbark, cedar, river-birch, paperbark-maple, birch, cherry, aspen, beech, rotten, driftwood
+oak, willow, ash, fir, cork-oak, honey-locust, red-maple, silver-maple, sugar-maple, norway-maple, box-elder, striped-maple, dogwood, black-gum, pine, spruce, sycamore, aleppo-pine, shagbark, cedar, river-birch, paperbark-maple, birch, cherry, aspen, beech, redwood, sequoia, hackberry, old-birch, eucalyptus, rainbow-eucalyptus, rotten, driftwood
 
 Splits open where the skin is pulled hardest and ease the pull beside them, which spaces them. The grain runs round knots.
 Plates fall off layer by layer and show the fresh colour. Loose pieces are real sheets that hold along one edge and curl.
@@ -199,8 +333,23 @@ Plates fall off layer by layer and show the fresh colour. Loose pieces are real 
 - `bark_loose`, `bark_curl`, `bark_reach` (pieces that peel), `knots`, `thorns`, `thorn_size`
 - `bark_weather`, `bark_algae`, `bark_color`, `bark_tint`, `bark_inner`, `bark_crack`
 
-Trees wear this bark too. The species decides which; `bark=KIND` chooses another and `bark=own` keeps treegen's picture.
-On trees only the map is used: no curls or thorns stand off the trunk.
+- `fluted` (0..2): ribs and valleys that run up from the roots; redwood, sequoia and cedar have them by themselves
+- `burnt` (0..1) and `burnt_width`: a black hollow that fire has eaten into the foot
+
+Burls, on trunks, logs, stumps and whole trees:
+
+- `burls` (how many) and `burl`: crusty, brain, scaly, cracked, smooth, folded, open (worn down to swirling wood) or buds (many small
+  knobs). Without `burl` the bark decides.
+- `burl_size` (of the trunk's radius), `burl_out` (how far they stand out), `burl_low` (more near the foot), `burl_at` (0..1: all round one
+  height), `burl_moss`, `burl_color`
+
+Whole trees wear this bark too. The species decides which; `bark=KIND` chooses another and `bark=own` keeps treegen's picture.
+On the lower trunk the bark is a shape, with loose pieces and thorns; further up only the map shows it.
+
+- `bark_relief` (1; 0 leaves the trunk smooth and light), `bark_high` (metres up to which it is a shape), `burl_high` (share of the
+  tree's height that burls reach), and all dials above: `place "Coast Redwood" height=45 burls=9 burl=folded burnt=.7`
+
+Examples: `bark/trunks.veg`, `bark/burls.veg`, `bark/redwoods.veg`.
 
 ## Fungi, moss, lichen
 

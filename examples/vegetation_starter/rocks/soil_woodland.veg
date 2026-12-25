@@ -1,0 +1,7 @@
+DVE_VEGETATION 1
+# Clods, twigs and splinters. Every dial of the ground: docs/VEGETATION.md
+field size=20 seed=1 quality=game
+light sky=physical azimuth=40 height=40 exposure=1.2
+ground soil=dirt hills=0 bumps=0 tile=3
+place soil:woodland-floor size=1.4 repeat=3 x=0 z=0
+view main x=0 eye=0.9 z=0.6 to_x=0 to_z=0 to_eye=0 fov=46

@@ -1,0 +1,134 @@
+DVE_PRESETS 1
+# Burls: swellings on trunks, logs, stumps and whole trees. The name is what you write: place preset:NAME x=0 z=0
+
+preset crusty-willow-burls
+about An old willow with three rough, crumbly burls
+tags bark tree growth
+make trunk:willow burls=3 burl=crusty burl_size=1.15 burl_color=#80684a
+voxel 0.012
+
+preset giant-oak-burl
+about A huge lobed burl that bulges out of an oak
+tags bark tree growth forest
+make trunk:oak radius=.34 length=2.5 burls=3 burl=brain burl_size=1.35
+voxel 0.012
+
+preset round-pine-burl
+about One round burl on a pine with plated bark
+tags bark tree growth conifer
+make trunk:pine radius=.28 burls=1 burl=smooth burl_size=1.05
+voxel 0.012
+
+preset burl-covered-tree
+about A trunk with burls from the ground to the crown
+tags bark tree growth old park
+make trunk:ash radius=.5 length=2.6 burls=60 burl=crusty burl_size=.55 burl_low=.1 burl_color=#8f8472
+voxel 0.012
+
+preset stacked-smooth-burls
+about Smooth bulges stacked up a trunk
+tags bark tree growth
+make trunk:red-maple radius=.24 length=2.4 burls=10 burl=smooth burl_size=1.05 burl_color=#8d7a62
+voxel 0.012
+
+preset brain-burl
+about A great wrinkled burl like a brain
+tags bark tree growth forest
+make trunk:oak radius=.22 length=2.4 burls=2 burl=brain burl_size=1.9
+voxel 0.012
+
+preset birch-dark-burl
+about A dark crumbly burl on white birch bark
+tags bark tree growth white
+make trunk:birch radius=.16 length=1.8 burls=3 burl=crusty burl_size=1.1 burl_color=#5a5138 burl_moss=.2
+voxel 0.012
+
+preset mossy-scaly-burl
+about A dome of blunt scales with moss on top
+tags bark tree growth green
+make trunk:willow radius=.3 length=2.4 burls=1 burl=scaly burl_size=1.1 burl_moss=.6
+voxel 0.012
+
+preset redwood-burls
+about An old redwood with knobs and a hollow that fire has eaten
+tags bark tree growth giant california
+make trunk:redwood radius=.9 length=4.6 burls=9 burl=folded burl_size=.42 burnt=.7
+voxel .03
+
+preset eucalyptus-foot-burl
+about A dark red burl low on smooth streaky bark
+tags bark tree growth australia
+make trunk:eucalyptus radius=.3 length=3 burls=1 burl=folded burl_size=1.1 burl_at=.18 burl_color=#70503c
+voxel 0.012
+
+preset burl-collar
+about A collar of knobbly burls right round the trunk
+tags bark tree growth tropical
+make trunk:fir radius=.4 length=2.6 burls=22 burl=crusty burl_size=.7 burl_at=.62 burl_color=#5c453a
+voxel 0.012
+
+preset orange-cracked-birch-burls
+about Two round burls whose grey skin has cracked open in orange
+tags bark tree growth white
+make trunk:old-birch radius=.24 length=2 burls=2 burl=cracked burl_size=1.35
+voxel 0.012
+
+preset burls-up-the-trunk
+about A tall trunk with burls all the way up
+tags bark tree growth forest
+make trunk:silver-maple radius=.22 length=5 burls=26 burl=crusty burl_size=.85 burl_low=.2
+voxel 0.012
+
+preset giant-cottonwood-burl
+about A giant folded red-brown burl right round a cottonwood
+tags bark tree growth desert
+make trunk:willow radius=.3 length=2.6 burls=3 burl=folded burl_size=2.1 burl_at=.6 burl_color=#86664f
+voxel 0.012
+
+preset knobbly-trunk
+about Hundreds of smooth little knobs that break through the bark
+tags bark tree growth
+make trunk:oak radius=.26 length=2 burls=120 burl=buds burl_color=#8f8264
+voxel 0.012
+
+preset burls-at-the-foot
+about Dark knobs that crowd round the foot of a trunk
+tags bark tree growth forest
+make trunk:oak radius=.26 length=2.6 burls=34 burl=smooth burl_size=.55 burl_low=.9 burl_color=#4e433a
+voxel 0.012
+
+preset ropy-locust-burls
+about Twisted ropy bark with rough burls
+tags bark tree growth
+make trunk:willow radius=.3 length=2.6 bark_twist=.6 burls=5 burl=crusty burl_size=.9 burl_color=#6a6358
+voxel 0.012
+
+preset open-burl
+about An old burl worn open to its swirling wood
+tags bark tree growth old
+make trunk:willow radius=.34 length=2.2 burls=2 burl=open burl_size=1.4 burl_moss=.4
+voxel 0.012
+
+preset burl-log
+about A cut log with burls, as a wood turner would like it
+tags wood forest growth
+make log:oak radius=.2 length=1.8 burls=3 burl=brain burl_size=1.2 burl_moss=.3
+voxel 0.012
+
+preset burl-stump
+about A stump swollen with burls
+tags wood forest growth cut
+make stump:ash radius=.3 length=.7 burls=6 burl=crusty burl_size=.7 burl_low=.6
+voxel 0.012
+
+preset burled-oak-tree
+about A whole oak with burls on its trunk
+tags tree summer growth
+make "Bur Oak" burls=3 burl=brain burl_size=1 burl_high=.25
+voxel .12
+
+preset burled-birch-tree
+about A whole birch with two orange-cracked burls
+tags tree summer white growth
+make "Silver Birch" burls=2 burl=cracked burl_size=1.5 burl_high=.2
+voxel .12

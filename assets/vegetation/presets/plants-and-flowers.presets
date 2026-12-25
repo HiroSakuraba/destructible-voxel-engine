@@ -1,0 +1,254 @@
+DVE_PRESETS 1
+# Flowers, ferns, cacti, crops and sea life. The name is what you write: place preset:NAME x=0 z=0
+
+preset garden-rose
+about A rose bush in flower
+tags garden red
+make "Garden Rose"
+voxel 0.015
+
+preset red-poppies
+about Red field poppies
+tags meadow red
+make "Common Poppy"
+voxel 0.015
+
+preset california-poppies
+about Orange poppies
+tags meadow orange
+make "California Poppy"
+voxel 0.015
+
+preset oxeye-daisies
+about White daisies
+tags meadow white
+make "Oxeye Daisy"
+voxel 0.015
+
+preset tall-sunflower
+about A tall sunflower
+tags farm yellow
+make "Common Sunflower"
+voxel 0.015
+
+preset english-lavender
+about A lavender bush
+tags garden purple
+make "English Lavender"
+voxel 0.015
+
+preset english-bluebells
+about Bluebells for a spring wood
+tags forest spring blue
+make "English Bluebell"
+voxel 0.015
+
+preset garden-tulips
+about Tulips in spring colours
+tags garden spring
+make "Garden Tulip"
+voxel 0.015
+
+preset purple-heather
+about A cushion of heather
+tags moor purple
+make "Common Heather"
+voxel 0.015
+
+preset blue-hydrangea
+about A hydrangea with round flower heads
+tags garden blue
+make "Bigleaf Hydrangea"
+voxel 0.015
+
+preset spear-thistle
+about A tall prickly thistle
+tags weed purple spikes
+make "Spear Thistle"
+voxel 0.015
+
+preset himalayan-blue-poppy
+about A sky-blue poppy
+tags mountain blue rare
+make "Himalayan Blue Poppy"
+voxel 0.015
+
+preset sea-holly
+about A steel-blue spiky flower
+tags beach blue spikes
+make "Sea Holly"
+voxel 0.015
+
+preset wood-primroses
+about Pale yellow primroses
+tags forest spring yellow
+make "Primrose"
+voxel 0.015
+
+preset ostrich-fern
+about A shuttlecock of tall fronds
+tags forest shade
+make "Ostrich Fern"
+voxel 0.015
+
+preset sword-fern
+about A dark evergreen fern
+tags forest shade
+make "Western Sword Fern"
+voxel 0.015
+
+preset painted-fern
+about A silver and purple fern
+tags garden shade
+make "Japanese Painted Fern"
+voxel 0.015
+
+preset birds-nest-fern
+about A bowl of wide shiny fronds
+tags jungle house
+make "Bird’s Nest Fern"
+voxel 0.015
+
+preset organ-pipe-cactus
+about A cluster of tall cactus columns
+tags desert
+make "Organ Pipe Cactus"
+voxel 0.015
+
+preset golden-barrel-cactus
+about A round cactus with golden spines
+tags desert round
+make "Golden Barrel Cactus"
+voxel 0.015
+
+preset bunny-ears-cactus
+about Flat round pads
+tags desert house
+make "Bunny Ears Cactus"
+voxel 0.015
+
+preset blue-agave
+about A blue rosette of sharp leaves
+tags desert mexico
+make "Blue Agave"
+voxel 0.015
+
+preset black-rose-succulent
+about A dark purple succulent rose
+tags garden succulent
+make "Black Rose Aeonium"
+voxel 0.015
+
+preset white-water-lily
+about A water lily with floating leaves
+tags pond water
+make "White Water Lily"
+voxel 0.015
+
+preset giant-water-lily
+about Leaves large enough to sit on
+tags pond water tropical
+make "Amazon Water Lily"
+voxel 0.015
+
+preset corn-plant
+about A tall corn plant
+tags farm crop
+make "Maize"
+voxel 0.015
+
+preset tomato-plant
+about A tomato plant with fruit
+tags farm garden crop
+make "Tomato"
+voxel 0.015
+
+preset pumpkin-plant
+about A pumpkin vine
+tags farm garden autumn
+make "Pumpkin"
+voxel 0.015
+
+preset stinging-nettle
+about A stand of stinging nettles
+tags weed wild
+make weeds:nettle
+voxel 0.015
+
+preset dandelion
+about A dandelion
+tags weed lawn yellow
+make weeds:dandelion
+voxel 0.015
+
+preset bramble-bush
+about Blackberry brambles
+tags weed wild fruit
+make weeds:bramble
+voxel 0.015
+
+preset bracken
+about Tall wild bracken fern
+tags forest wild
+make weeds:bracken
+voxel 0.015
+
+preset climbing-ivy
+about Ivy with shiny dark leaves
+tags wall climbing evergreen
+make weeds:ivy
+voxel 0.015
+
+preset cattails
+about Cattails for a pond's edge
+tags pond water reed
+make weeds:cattail
+voxel 0.015
+
+preset white-clover
+about A patch of white clover
+tags lawn meadow
+make weeds:whiteClover
+voxel 0.015
+
+preset yarrow
+about Yarrow with flat white flower heads
+tags meadow white
+make weeds:yarrow
+voxel 0.015
+
+preset strawberry-plant
+about A strawberry plant
+tags garden fruit
+make weeds:strawberry
+voxel 0.015
+
+preset cabbage
+about A cabbage
+tags farm garden food
+make weeds:cabbage
+voxel 0.015
+
+preset brain-coral
+about A round brain coral
+tags sea reef underwater
+make weeds:brainCoral
+voxel 0.015
+
+preset table-coral
+about A flat table coral
+tags sea reef underwater
+make weeds:tableCoral
+voxel 0.015
+
+preset sea-fan
+about A sea fan
+tags sea reef underwater
+make weeds:seaFan
+voxel 0.015
+
+preset sea-anemone
+about A sea anemone
+tags sea reef underwater
+make weeds:seaAnemone
+voxel 0.015

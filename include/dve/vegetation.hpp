@@ -84,6 +84,7 @@ struct PlantMaterial {
     // Bark, stone and other solids
     float relief{};           // metres between the lowest and the highest point of the map; the mask's fourth channel is the height. 0: no shadows from the map
     bool metal{};             // solids: the mask's third channel says how much of each place is bare metal
+    bool gathered{};          // the light that the points carry was gathered from all around, as in a cave: it falls on every side alike
     float soak{};             // light that enters and comes out beside: marble, jade, wax
     PlantMap baseColor;       // alpha: coverage
     PlantMap normal;
@@ -112,18 +113,20 @@ struct PlantAutumn {
     float spread{0.6F};       // how far leaves differ in age
     float yellow{1.0F}, orange{0.5F}, red{}, purple{}, brown{1.0F};   // the mixer: shares of the colours
     float wear{0.7F}, curl{0.6F}, shed{};
-    float tiles{1.0F};        // leaves along a side of the map
+    float tiles{1.0F};        // leaves along a side of the map; -1: ice, whose vertices use the bytes of the wind for other things
     bool sized{};             // vertices carry the size of their leaf (shade, second byte)
     bool still{};             // lies on the ground: no wind
 };
 // What a solid is made of below its surface, for voxels: minerals of a rock, inner bark and wood of a trunk.
-struct PlantInside { Float3 color{0.35F, 0.22F, 0.12F}; bool stone{}, metal{}; bool air{}; };
+struct PlantInside { Float3 color{0.35F, 0.22F, 0.12F}; bool stone{}, metal{}; bool air{}, ice{}; };
 // Clear crystals that grow on a rock face, in its own metres: point p of the scene lies at p * unit. The player draws
 // them with its crystal pass, beside the plant that carries them.
 struct PlantCrystals {
     std::shared_ptr<const geo::SpecimenScene> scene; float unit{0.1F};
     std::function<bool(Float3)> keep; // for water: where in its body a voxel of it belongs, in the metres of the plant
 };
+// How a point of a place with gathered light is lit
+struct PlantLit { float all{}, sky{}; bool ice{}; Float3 glow{}; std::uint32_t code{}; }; // ice: the light that comes through it, and the whole `shade` of its vertex
 struct PlantAsset {
     std::string species;
     std::vector<PlantMaterial> materials;
@@ -132,7 +135,10 @@ struct PlantAsset {
     PlantAutumn autumn;
     std::vector<Float3> tips;            // lowest points of leaves, where drops fall from
     std::function<PlantInside(Float3)> inside;  // empty: plain wood
+    std::function<PlantLit(Float3, Float3)> light; // for materials with `gathered`: how much light a point facing that way gets, and whether it sees the sky
     bool stone{};                        // its surface is stone, not wood
+    float sunk{};                        // metres by which it must stand higher, so that the ground does not hide its water
+    float square{};                      // metres along a side, for ground whose edges fit together; 0: no such thing
     float crevices{};                    // 0..1: voxels in narrow places are painted darker, so that small round things show
     std::shared_ptr<const PlantCrystals> crystals; // null: none
     Float3 minimum{}, maximum{};
@@ -147,6 +153,23 @@ struct SpeciesInfo { std::string name, kind; };
 
 // Where weedsjs.dveplants lies; empty: next to the program or in assets/vegetation.
 void set_plant_pack(const std::filesystem::path& path);
+
+// Ready-made settings with a name, from the .presets files in assets/vegetation/presets (docs/PRESETS.md).
+// `preset:NAME` works wherever a species does: grow_plant(), `plant` and `place` lines, dve_grow_plant.
+struct PlantPreset {
+    std::string name, group, about;     // group: the file it stands in, such as crystals or caves
+    std::vector<std::string> tags;
+    PlantSpec spec;                     // what it makes; settings that are given beside its name win over these
+    float voxelMeters{};                // a voxel size that suits it; 0: none written
+    std::string scene;                  // lines of a .veg file that show it well: light, ground, view
+};
+[[nodiscard]] std::vector<PlantPreset> plant_presets(std::string* problem = nullptr);
+// Best match first; every word should match its name, tags, group or description. No words: all.
+[[nodiscard]] std::vector<PlantPreset> find_presets(std::string_view words);
+[[nodiscard]] std::optional<PlantPreset> plant_preset(std::string_view name, std::string* error = nullptr); // with or without "preset:"
+[[nodiscard]] std::string preset_line(const PlantPreset& preset);   // `species key=value ...`, for a `place` line
+[[nodiscard]] std::string preset_scene(const PlantPreset& preset, float voxelMeters = 0.0F, bool film = false, const PlantSpec* overrides = nullptr); // a whole .veg file with a camera that fits; overrides (seed, height, settings) win over the preset, as beside its name
+void add_preset_folder(const std::filesystem::path& folder);        // one's own .presets files, beside those of the engine
 
 [[nodiscard]] bool grow_plant(const PlantSpec& spec, PlantAsset& out, std::string* error = nullptr);
 

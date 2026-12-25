@@ -1,0 +1,302 @@
+DVE_PRESETS 1
+# Loose stones and boulders. The name is what you write: place preset:NAME x=0 z=0
+
+preset grey-river-stone
+about A smooth grey stone rounded by a river
+tags cobble pebble smooth creek
+make stone:river finish=river
+voxel 0.008
+
+preset mossy-river-stone
+about A smooth river stone under a carpet of moss
+tags cobble stream forest green
+make stone:river finish=river moss=carpet moss_cover=0.5
+voxel 0.008
+
+preset granite-boulder
+about A big speckled grey granite boulder
+tags large grey mountain
+make stone:granite radius=0.8
+voxel 0.03
+
+preset mossy-granite-boulder
+about A big granite boulder with moss cushions and map lichen
+tags large forest green
+make stone:granite radius=0.8 moss=cushion moss_cover=0.45 lichen=map lichen_cover=0.2
+voxel 0.03
+
+preset lichen-covered-granite
+about Granite spotted with green, orange and grey lichen
+tags alpine mountain orange
+make stone:granite lichen=map,sunburst,grey-crust lichen_cover=0.4
+voxel 0.008
+
+preset fresh-broken-granite
+about Freshly broken granite with sharp edges
+tags quarry sharp grey
+make stone:granite finish=fresh
+voxel 0.008
+
+preset polished-red-granite
+about Red granite with a polished face
+tags shiny pink kitchen
+make stone:red-granite finish=polished
+voxel 0.008
+
+preset amazonite-granite
+about Granite with blue-green amazonite in it
+tags turquoise speckled
+make stone:amazonite-granite
+voxel 0.008
+
+preset coarse-pegmatite
+about Pegmatite with crystals as large as a thumb
+tags coarse white pink
+make stone:pegmatite
+voxel 0.008
+
+preset black-and-white-diorite
+about Salt-and-pepper diorite
+tags speckled grey
+make stone:diorite
+voxel 0.008
+
+preset dark-gabbro
+about Coarse dark green-black gabbro
+tags black dark
+make stone:gabbro
+voxel 0.008
+
+preset black-basalt
+about Plain black basalt
+tags volcanic dark lava
+make stone:basalt
+voxel 0.008
+
+preset mossy-basalt
+about Black basalt with bright moss cushions
+tags volcanic iceland green
+make stone:basalt moss=cushion moss_cover=0.45
+voxel 0.008
+
+preset red-lava-scoria
+about Rusty red lava rock full of holes
+tags volcanic bubbles light
+make stone:scoria
+voxel 0.008
+
+preset floating-pumice
+about Pale pumice full of tiny holes
+tags volcanic white light
+make stone:pumice
+voxel 0.008
+
+preset chipped-obsidian
+about Black volcanic glass with shell-shaped chips
+tags glass black sharp volcanic
+make stone:obsidian finish=chipped
+voxel 0.008
+
+preset snowflake-obsidian
+about Polished black glass with grey snowflakes
+tags glass black volcanic
+make stone:snowflake-obsidian finish=polished
+voxel 0.008
+
+preset crumbly-sandstone
+about Tan sandstone falling apart into sand
+tags desert beige worn
+make stone:sandstone finish=crumbly
+voxel 0.008
+
+preset layered-red-sandstone
+about Red sandstone with clear layers
+tags desert canyon bands
+make stone:red-sandstone band_strength=1
+voxel 0.008
+
+preset cracked-shale
+about Dark shale split into thin sheets
+tags layers grey flaky
+make stone:shale finish=cracked
+voxel 0.008
+
+preset blue-grey-slate
+about Flat slate that splits into plates
+tags roof grey layers
+make stone:slate
+voxel 0.008
+
+preset white-limestone
+about Pale weathered limestone
+tags cream white
+make stone:limestone
+voxel 0.008
+
+preset sea-worn-chalk
+about White chalk rounded by the sea
+tags white beach soft
+make stone:chalk finish=river
+voxel 0.008
+
+preset banded-flint
+about Chipped flint with a pale skin
+tags tool sharp grey
+make stone:flint finish=chipped
+voxel 0.008
+
+preset red-jasper
+about Polished red jasper
+tags red shiny gem
+make stone:jasper finish=polished
+voxel 0.008
+
+preset pebble-conglomerate
+about Rock made of rounded pebbles stuck together
+tags pebbles mixed concrete
+make stone:conglomerate
+voxel 0.008
+
+preset sharp-breccia
+about Rock made of sharp broken pieces
+tags mixed angular
+make stone:breccia
+voxel 0.008
+
+preset striped-gneiss
+about Grey gneiss with wavy black and white stripes
+tags bands waves
+make stone:gneiss
+voxel 0.008
+
+preset pink-striped-gneiss
+about Polished gneiss with pink stripes
+tags bands pink
+make stone:pink-gneiss finish=polished
+voxel 0.008
+
+preset glittering-schist
+about Silvery schist that glitters with mica
+tags shiny silver layers
+make stone:schist
+voxel 0.008
+
+preset white-marble
+about Polished white marble with grey clouds
+tags white shiny statue
+make stone:marble finish=polished
+voxel 0.008
+
+preset gold-veined-marble
+about Polished marble with veins of gold
+tags luxury gold white kintsugi
+make stone:marble finish=polished vein=gold veins=0.6
+voxel 0.008
+
+preset gold-in-white-quartz
+about White quartzite with a rich gold vein
+tags gold ore treasure
+make stone:quartzite vein=gold veins=0.7
+voxel 0.008
+
+preset quartz-veined-slate
+about Dark slate crossed by white quartz veins
+tags white stripes
+make stone:slate vein=quartz veins=0.8
+voxel 0.008
+
+preset opal-in-ironstone
+about Brown ironstone with veins of opal
+tags opal boulder rainbow gem
+make stone:limonite vein=opal veins=0.8 finish=polished
+voxel 0.008
+
+preset green-serpentine
+about Polished dark green serpentine
+tags green shiny snake
+make stone:serpentinite finish=polished
+voxel 0.008
+
+preset polished-jade
+about Smooth green jade that lets light in
+tags green gem carving
+make stone:jade finish=polished
+voxel 0.008
+
+preset polished-agate
+about Agate with fine coloured rings
+tags bands rings gem
+make stone:agate finish=polished
+voxel 0.008
+
+preset banded-malachite
+about Polished malachite with green rings
+tags green copper bands
+make stone:malachite finish=polished
+voxel 0.008
+
+preset blue-azurite-stone
+about Deep blue azurite rock
+tags blue copper
+make stone:azurite
+voxel 0.008
+
+preset pink-rhodochrosite
+about Pink stone with white bands
+tags pink bands gem
+make stone:rhodochrosite finish=polished
+voxel 0.008
+
+preset rose-quartz-stone
+about A rounded pink quartz pebble
+tags pink smooth soft
+make stone:rose-quartz finish=river
+voxel 0.008
+
+preset peacock-ore
+about Bornite tarnished purple, blue and gold
+tags rainbow metal copper purple
+make stone:bornite
+voxel 0.008
+
+preset black-and-white-onyx
+about Polished onyx with straight black and white bands
+tags black white stripes
+make stone:onyx finish=polished
+voxel 0.008
+
+preset sparkling-sunstone
+about Orange sunstone with copper glitter
+tags orange sparkle gem
+make stone:sunstone finish=polished
+voxel 0.008
+
+preset yellow-sulphur
+about Bright yellow sulphur
+tags yellow volcanic
+make stone:sulphur
+voxel 0.008
+
+preset shiny-coal
+about Black coal with shiny broken faces
+tags black fuel mine
+make stone:coal finish=chipped
+voxel 0.008
+
+preset rusty-iron-stone
+about Heavy red-brown iron ore
+tags red rust iron
+make stone:hematite stain=1
+voxel 0.008
+
+preset iron-meteorite-stone
+about A dark burnt meteorite with thumbprint hollows
+tags space iron black
+make stone:meteorite
+voxel 0.008
+
+preset frozen-looking-gypsum
+about Pale silky gypsum
+tags white soft satin
+make stone:gypsum
+voxel 0.008

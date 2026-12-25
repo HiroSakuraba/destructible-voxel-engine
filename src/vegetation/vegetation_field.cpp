@@ -1,6 +1,8 @@
 // .veg files: ground, layers of plants, and where each one stands.
 #include "plant_builder.hpp"
 #include "plant_common.hpp"
+#include "veg_line.hpp"
+#include "dve/geology/mineral_specimens.hpp"
 
 #include <atomic>
 #include <cctype>
@@ -22,13 +24,9 @@
 #include "treegen/treegen.h"
 
 namespace dve::vegetation {
-namespace {
-
-using Options = std::map<std::string, std::string>;
-struct Line { int number{}; std::string word, name; Options options; };
 
 // word ["quoted name" | name] key=value key="value with spaces" ... # comment
-bool split(std::string_view text, int number, Line& line, std::string& problem) {
+bool split_veg_line(std::string_view text, int number, VegLine& line, std::string& problem) {
     line = {number, {}, {}, {}};
     std::vector<std::string> words;
     std::size_t at = 0;
@@ -51,6 +49,11 @@ bool split(std::string_view text, int number, Line& line, std::string& problem) 
     }
     return true;
 }
+
+namespace {
+
+using Options = std::map<std::string, std::string>;
+using Line = VegLine;
 
 struct Taker { // takes options out, so that what is left over is a mistake
     Options& options; std::string& problem;
@@ -75,7 +78,7 @@ struct Taker { // takes options out, so that what is left over is a mistake
 };
 
 struct PlantChoice { PlantSpec spec; float weight{1.0F}; float drawDistance{}; bool shadow{true}; std::size_t group{}; float voxel{-1.0F}; }; // voxel: -1 as the field, 0 polygons
-struct Placed { PlantChoice choice; float x{}, z{}, turn{}, lift{}, lean{}, scale{1.0F}; };
+struct Placed { PlantChoice choice; float x{}, z{}, turn{}, lift{}, lean{}, scale{1.0F}; int repeat{1}; };
 struct Layer { std::string name; sc::LayerParams params; std::vector<PlantChoice> plants; std::string avoid; };
 
 std::vector<std::uint8_t> bytes_of(const tg_pbr_map& map) { return {map.texels, map.texels + static_cast<std::size_t>(map.width) * map.height * 4U}; }
@@ -176,6 +179,7 @@ float VegetationField::height_at(float worldX, float worldZ) const noexcept {
 std::unique_ptr<VegetationField> load_vegetation(std::string_view text, std::optional<PlantQuality> wanted, std::string* error) {
     auto field = std::make_unique<VegetationField>();
     std::vector<Layer> layers; std::vector<Placed> places;
+    struct Fitted { std::size_t view{}; float fit{0.85F}, from{}, above{12.0F}; }; std::vector<Fitted> fitted; // views that look at whatever has grown
     float seed = 1.0F, size = 96.0F, spacing = 1.0F, voxel = 0.0F, hills = 3.0F, hillSize = 60.0F, tile = 3.0F, rough = 0.12F, shade = 1.0F, clearing = 0.0F, cover = -1.0F;
     std::string soil = "loam", problem;
     Float3 tint{1.0F, 1.0F, 1.0F};
@@ -188,7 +192,7 @@ std::unique_ptr<VegetationField> load_vegetation(std::string_view text, std::opt
         std::string_view row = text.substr(at, end - at); at = end + 1U; ++number;
         if (!row.empty() && row.back() == '\r') row.remove_suffix(1U);
         Line line;
-        if (!split(row, number, line, problem)) return fail(problem);
+        if (!split_veg_line(row, number, line, problem)) return fail(problem);
         if (line.word.empty()) continue;
         if (!header) { if (line.word != "DVE_VEGETATION" || line.name != "1") return fail("the first line must be: DVE_VEGETATION 1"); header = true; continue; }
         Taker take{line.options, problem};
@@ -239,9 +243,10 @@ std::unique_ptr<VegetationField> load_vegetation(std::string_view text, std::opt
             for (int v = 0; v < static_cast<int>(variants); ++v) { choice.spec.seed = static_cast<std::uint32_t>(first) + static_cast<std::uint32_t>(v); layers.back().plants.push_back(choice); }
         } else if (line.word == "place") { // one plant at one spot
             if (line.name.empty()) return fail("a place needs a species");
-            Placed one; one.choice.spec.species = line.name; float first = 1.0F, shadow = 1.0F;
+            Placed one; one.choice.spec.species = line.name; float first = 1.0F, shadow = 1.0F, repeat = 1.0F;
             ok = take.number("x", one.x, -2000.0F, 2000.0F) && take.number("z", one.z, -2000.0F, 2000.0F) && take.number("turn", one.turn, -360.0F, 360.0F) && take.number("lift", one.lift, -10.0F, 100.0F) && take.number("lean", one.lean, -180.0F, 180.0F) &&
-                 take.number("scale", one.scale, 0.01F, 100.0F) && take.number("height", one.choice.spec.heightMeters, 0.01F, 100.0F) && take.number("seed", first, 0.0F, 999999.0F) && take.number("distance", one.choice.drawDistance, 0.0F, 10000.0F) && take.number("voxels", one.choice.voxel, 0.0F, 1.0F) && take.number("shadow", shadow, 0.0F, 1.0F);
+                 take.number("scale", one.scale, 0.01F, 100.0F) && take.number("height", one.choice.spec.heightMeters, 0.01F, 100.0F) && take.number("seed", first, 0.0F, 999999.0F) && take.number("distance", one.choice.drawDistance, 0.0F, 10000.0F) && take.number("voxels", one.choice.voxel, 0.0F, 1.0F) && take.number("shadow", shadow, 0.0F, 1.0F) && take.number("repeat", repeat, 1.0F, 64.0F);
+            one.repeat = static_cast<int>(repeat); if (one.repeat > 1 && !line.name.starts_with("soil:") && !line.name.starts_with("bank:") && !line.name.starts_with("preset:")) return fail("only squares of soil and banks repeat");
             one.choice.shadow = shadow > 0.5F; one.choice.spec.seed = static_cast<std::uint32_t>(first); one.choice.spec.settings = line.options; line.options.clear();
             places.push_back(std::move(one));
         } else if (line.word == "view") {
@@ -250,6 +255,9 @@ std::unique_ptr<VegetationField> load_vegetation(std::string_view text, std::opt
             ok = take.number("x", v.position.x, -2000.0F, 2000.0F) && take.number("z", v.position.z, -2000.0F, 2000.0F) && take.number("eye", v.position.y, 0.0F, 2000.0F) &&
                  take.number("to_x", v.target.x, -2000.0F, 2000.0F) && take.number("to_z", v.target.z, -2000.0F, 2000.0F) && take.number("to_eye", v.target.y, -100.0F, 2000.0F) && take.number("fov", degrees, 2.0F, 120.0F);
             v.light = field->light; ok = ok && take_light(take, v.light, problem);
+            if (line.options.contains("fit")) { // the camera steps back until everything placed fills this share of the picture
+                Fitted f; f.view = field->viewpoints.size(); ok = ok && take.number("fit", f.fit, 0.05F, 4.0F) && take.number("from", f.from, -360.0F, 360.0F) && take.number("above", f.above, -89.0F, 89.0F); fitted.push_back(f);
+            }
             v.verticalFieldOfViewRadians = degrees / 57.29578F; field->viewpoints.push_back(std::move(v));
         } else return fail("'" + line.word + "' is not known: field, wind, light, ground, layer, plant, place or view");
         if (!ok) return fail(problem);
@@ -289,12 +297,17 @@ std::unique_ptr<VegetationField> load_vegetation(std::string_view text, std::opt
     for (Placed& p : places) { p.choice.group = choices.size(); choices.push_back(&p.choice); }
     if (choices.empty()) { set_error(error, "nothing is planted: add a layer with plants, or a place"); return nullptr; }
     field->groups.resize(choices.size());
-    std::atomic<std::size_t> next{0}; std::mutex mutex; std::string growProblem;
+    std::atomic<std::size_t> next{0}; std::mutex mutex; std::string growProblem; std::vector<std::array<Float3, 2>> extents(choices.size());
     const auto work = [&] {
         for (std::size_t i = next++; i < choices.size(); i = next++) {
             PlantSpec spec = choices[i]->spec; spec.quality = field->quality;
             auto plant = std::make_shared<PlantAsset>(); std::string why;
             bool ok = grow_plant(spec, *plant, &why);
+            if (ok && !fitted.empty()) {
+                Float3 low = plant->minimum, high = plant->maximum; const auto add = [&](Float3 p) { low = {std::min(low.x, p.x), std::min(low.y, p.y), std::min(low.z, p.z)}; high = {std::max(high.x, p.x), std::max(high.y, p.y), std::max(high.z, p.z)}; };
+                if (plant->crystals) for (const auto& c : plant->crystals->scene->crystals) { const float u = plant->crystals->unit; add({c.lo.x * u, c.lo.y * u, c.lo.z * u}); add({c.hi.x * u, c.hi.y * u, c.hi.z * u}); }
+                const std::scoped_lock lock(mutex); extents[i] = {low, high};
+            }
             std::shared_ptr<CookedVoxelAsset> cooked;
             const float cube = choices[i]->voxel >= 0.0F ? choices[i]->voxel : voxel;
             std::shared_ptr<const CookedPolygonAsset> crystalPolygons; std::shared_ptr<const CookedVoxelAsset> crystalVoxels;
@@ -327,6 +340,21 @@ std::unique_ptr<VegetationField> load_vegetation(std::string_view text, std::opt
     }
     if (!growProblem.empty()) { set_error(error, growProblem); return nullptr; }
 
+    if (!fitted.empty()) {
+        if (places.empty()) { set_error(error, "a view with fit= needs a place"); return nullptr; }
+        Float3 low{1.0e30F, 1.0e30F, 1.0e30F}, high{-1.0e30F, -1.0e30F, -1.0e30F};
+        for (const Placed& p : places) {
+            const auto& e = extents[p.choice.group]; const float c = std::cos(p.turn / 57.29578F), s = std::sin(p.turn / 57.29578F), up = field->height_at(p.x, p.z) + p.lift + field->groups[p.choice.group].plant->sunk * p.scale;
+            for (int k = 0; k < 8; ++k) { const Float3 q{e[static_cast<std::size_t>(k & 1)].x * p.scale, e[static_cast<std::size_t>(k >> 1 & 1)].y * p.scale, e[static_cast<std::size_t>(k >> 2)].z * p.scale}, at{p.x + c * q.x + s * q.z, std::max(up + q.y, up), p.z - s * q.x + c * q.z}; low = {std::min(low.x, at.x), std::min(low.y, at.y), std::min(low.z, at.z)}; high = {std::max(high.x, at.x), std::max(high.y, at.y), std::max(high.z, at.z)}; }
+        }
+        const Float3 middle = (low + high) * 0.5F, half = (high - low) * 0.5F;
+        for (const Fitted& f : fitted) {
+            VegetationViewpoint& v = field->viewpoints[f.view]; const float a = f.from / 57.29578F, b = f.above / 57.29578F; const Float3 back{std::sin(a) * std::cos(b), std::sin(b), std::cos(a) * std::cos(b)}, side{std::cos(a), 0.0F, -std::sin(a)}, up = cross3(back, side);
+            const float t = std::tan(0.5F * v.verticalFieldOfViewRadians) * f.fit; float far = 0.0F; // the corner that needs the most room; pictures are taken to be at least square
+            for (int k = 0; k < 8; ++k) { const Float3 q{k & 1 ? half.x : -half.x, k & 2 ? half.y : -half.y, k & 4 ? half.z : -half.z}; far = std::max(far, dot3(q, back) + std::max(std::abs(dot3(q, side)), std::abs(dot3(q, up))) / t); }
+            v.target = middle; v.position = middle + back * far; v.position.y = std::max(v.position.y, field->height_at(v.position.x, v.position.z) + 0.02F); v.target.y -= field->height_at(v.target.x, v.target.z); v.position.y -= field->height_at(v.position.x, v.position.z);
+        }
+    }
     for (VegetationViewpoint& v : field->viewpoints) { v.position.y += field->height_at(v.position.x, v.position.z); v.target.y += field->height_at(v.target.x, v.target.z); }
 
     // Places
@@ -353,9 +381,13 @@ std::unique_ptr<VegetationField> load_vegetation(std::string_view text, std::opt
         Raw raw{p.choice.group, {}}; const float a = p.turn * 0.5F / 57.29578F, b = p.lean * 0.5F / 57.29578F;
         // Leans towards +z, then turns about the vertical
         raw.instance.qx = std::cos(a) * std::sin(b); raw.instance.qy = std::sin(a) * std::cos(b); raw.instance.qz = -std::sin(a) * std::sin(b); raw.instance.qw = std::cos(a) * std::cos(b);
-        raw.instance.x = p.x; raw.instance.z = p.z; raw.instance.y = field->height_at(p.x, p.z) + p.lift; raw.instance.scale = p.scale;
+        raw.instance.x = p.x; raw.instance.z = p.z; raw.instance.y = field->height_at(p.x, p.z) + p.lift + field->groups[p.choice.group].plant->sunk * p.scale; raw.instance.scale = p.scale;
         raw.instance.phase = chance(static_cast<std::uint32_t>(p.choice.group) * 7919U + 3U) * 6.2831853F;
-        found.front().push_back(raw);
+        if (p.repeat > 1) { // squares of ground, side by side; their edges fit
+            const float wide = field->groups[p.choice.group].plant->square * p.scale, c = std::cos(p.turn / 57.29578F), s = std::sin(p.turn / 57.29578F); if (wide <= 0.0F) { set_error(error, "only squares of soil and banks repeat"); return nullptr; }
+            const int rows = field->groups[p.choice.group].plant->species.starts_with("bank:") ? 1 : p.repeat; // a bank only goes on sideways
+            for (int j = 0; j < rows; ++j) for (int i = 0; i < p.repeat; ++i) { const float u = (static_cast<float>(i) - 0.5F * static_cast<float>(p.repeat - 1)) * wide, v = (static_cast<float>(j) - 0.5F * static_cast<float>(rows - 1)) * wide; Raw copy = raw; copy.instance.x = p.x + c * u + s * v; copy.instance.z = p.z - s * u + c * v; found.front().push_back(copy); }
+        } else found.front().push_back(raw);
     }
     std::atomic<int> nextCell{0};
     const auto place = [&] {

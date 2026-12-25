@@ -1,0 +1,194 @@
+DVE_PRESETS 1
+# Ores and native metals. The name is what you write: place preset:NAME x=0 z=0
+
+preset lead-ore-cubes
+about Stepped lead-grey galena cubes
+tags metal grey lead
+make ore:galena
+voxel 0.004
+
+preset massive-lead-ore
+about Crowded galena cubes with ochre
+tags metal grey lead
+make ore:galena_massive
+voxel 0.004
+
+preset lead-zinc-ore
+about Fine-grained lead and zinc ore with quartz
+tags metal grey zinc
+make ore:lead_zinc
+voxel 0.004
+
+preset black-magnetite-crystals
+about Black eight-sided magnetite on pale rock
+tags iron black magnet
+make ore:magnetite
+voxel 0.004
+
+preset striped-magnetite-crystal
+about One large striped magnetite on white grains
+tags iron black
+make ore:magnetite_striped
+voxel 0.004
+
+preset black-zinc-ore
+about Glittering black sphalerite crust
+tags zinc black glitter
+make ore:sphalerite
+voxel 0.004
+
+preset black-manganese-ore
+about Dark manganese rock with lined hollows
+tags black
+make ore:manganese
+voxel 0.004
+
+preset silver-black-ilmenite
+about Large six-sided ilmenite plates
+tags titanium black plates
+make ore:ilmenite
+voxel 0.004
+
+preset chrome-ore
+about Crowded dark chromite grains
+tags black chrome
+make ore:chromite
+voxel 0.004
+
+preset speckled-copper-ore
+about Dark rock with bright metal specks all through it
+tags copper porphyry specks
+make ore:disseminated
+voxel 0.004
+
+preset silver-molybdenite-flakes
+about Silver flakes in an ochre skin
+tags silver soft
+make ore:molybdenite
+voxel 0.004
+
+preset molybdenite-books
+about Thick striped books of soft silver sheets
+tags silver plates
+make ore:molybdenite_books
+voxel 0.004
+
+preset stibnite-blades
+about Long striped steel-grey blades in cream rock
+tags antimony silver swords
+make ore:stibnite
+voxel 0.004
+
+preset fools-gold
+about Brassy twelve-sided pyrite crystals
+tags gold brass iron pyrite
+make ore:pyrite
+voxel 0.004
+
+preset silver-arsenopyrite
+about Crowded silver wedges
+tags silver arsenic
+make ore:arsenopyrite
+voxel 0.004
+
+preset amber-mica-books
+about Clear amber sheets of mica stacked like books
+tags sheets clear brown
+make ore:mica
+voxel 0.004
+
+preset gold-in-quartz
+about Native gold grown through white quartz
+tags treasure nugget gold
+make ore:gold_in_quartz
+voxel 0.004
+
+preset copper-in-basalt
+about Native copper in black basalt
+tags copper red
+make ore:copper_in_basalt
+voxel 0.004
+
+preset silver-in-calcite
+about Native silver in white calcite
+tags treasure silver
+make ore:silver_in_calcite
+voxel 0.004
+
+preset rusty-lead-ore
+about Old galena, dull and rusty
+tags weathered lead
+make ore:galena rust=1 tarnish=0.8
+voxel 0.004
+
+preset branching-gold
+about Branches of native gold on white quartz
+tags treasure gold
+make metal:gold
+voxel 0.004
+
+preset gold-crystals
+about Stepped eight-sided gold crystals
+tags treasure gold
+make metal:gold_crystals
+voxel 0.004
+
+preset gold-leaf
+about Thin crumpled sheets of native gold
+tags treasure gold
+make metal:gold_leaf
+voxel 0.004
+
+preset native-copper
+about Branching native copper
+tags copper red
+make metal:copper
+voxel 0.004
+
+preset green-tarnished-copper
+about Old copper gone green
+tags copper verdigris patina
+make metal:copper tarnish=1 tarnish_color=#3f8f78
+voxel 0.004
+
+preset native-silver
+about Curling native silver
+tags silver
+make metal:silver
+voxel 0.004
+
+preset black-tarnished-silver
+about Old silver gone nearly black
+tags silver dark
+make metal:silver tarnish=1
+voxel 0.004
+
+preset osmium-blocks
+about Striped blue-grey osmium blocks
+tags blue metal
+make metal:osmium
+voxel 0.004
+
+preset osmium-spikes
+about Blue-grey metal spikes
+tags blue metal spikes
+make metal:osmium_spikes
+voxel 0.004
+
+preset osmium-beads
+about Melted beads of blue-grey metal
+tags blue metal round
+make metal:osmium_beads
+voxel 0.004
+
+preset platinum-nugget
+about A worn, pitted platinum nugget
+tags silver nugget
+make metal:platinum
+voxel 0.004
+
+preset etched-meteorite-slice
+about A sawn iron meteorite with crossing bands
+tags space iron widmanstatten
+make metal:meteorite
+voxel 0.004

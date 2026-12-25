@@ -1,0 +1,200 @@
+DVE_PRESETS 1
+# Roots by themselves, washed clean. The name is what you write: place preset:NAME x=0 z=0
+
+preset dug-out-tree-roots
+about A stump with thick ropes and hanging sinkers
+tags tree stump roots uprooted dug
+make root:tree
+voxel 0.01
+
+preset shallow-spruce-roots
+about Wide and flat, as spruce, birch and beech have
+tags spruce plate shallow windthrow
+make root:plate
+voxel 0.01
+
+preset pine-roots-with-sinkers
+about Level arms with roots that drop straight down
+tags pine sinker roots
+make root:sinker
+voxel 0.01
+
+preset heart-shaped-root-ball
+about A dense ball under the trunk
+tags root ball heart tree young
+make root:heart
+voxel 0.01
+
+preset roots-over-the-ground
+about Roots that lie on top of the ground
+tags surface roots path forest fig
+make root:surface
+voxel 0.01
+
+preset mangrove-stilt-roots
+about Arched stilts that stand in mud
+tags mangrove stilts swamp prop
+make root:stilts
+voxel 0.01
+
+preset long-taproot
+about One thick root with level side roots
+tags taproot carrot dandelion alfalfa
+make root:taproot
+voxel 0.003
+
+preset perennial-root-crown
+about Many thick crooked roots from one crown
+tags perennial herb crown roots
+make root:perennial
+voxel 0.003
+
+preset corn-crown-roots
+about Pale crown roots covered with fine side roots
+tags corn maize sorghum crop roots
+make root:corn
+voxel 0.003
+
+preset steep-cereal-roots
+about A narrow bundle that goes deep
+tags wheat rice cereal deep roots
+make root:cereal level=.22
+voxel 0.003
+
+preset wide-cereal-roots
+about The same bundle spread wide
+tags wheat rice cereal wide roots
+make root:cereal level=.7 count=44
+voxel 0.003
+
+preset fine-grass-roots
+about Hair-thin roots of one tuft of grass
+tags grass fine roots tuft
+make root:grass
+voxel 0.002
+
+preset matted-turf-roots
+about A felt of roots, as under a lawn
+tags lawn sod turf mat
+make root:mat
+voxel 0.003
+
+preset small-weed-roots
+about A few forked roots, pulled out of the ground
+tags weed pulled herb roots
+make root:weed
+voxel 0.002
+
+preset birch-with-its-roots
+about A whole birch, roots and all
+tags birch tree roots whole cut-away
+make "Silver Birch" roots=1
+voxel 0.03
+
+preset corn-root-ball-with-soil
+about A pulled corn plant: green brace roots, a ball of soil and fine roots
+tags corn maize root ball soil brace crown dug
+make root:corn soil=.8 soil_color=#7d7468 stalk=.12
+voxel 0.003
+
+preset corn-roots-washed
+about Corn roots without soil, with the green stalk
+tags corn maize roots brace stalk
+make root:corn stalk=.12
+voxel 0.003
+
+preset soybean-roots-with-nodules
+about One main root with round nodules that hold bacteria
+tags soy soybean legume bean nodules nitrogen
+make root:soybean
+voxel 0.002
+
+preset wheat-sprouts-with-seeds
+about A tray of wheat: seeds, white shoots that turn green, a felt of white roots
+tags wheat sprouts seeds seedlings germination tray
+make root:sprouts
+voxel 0.002
+
+preset healthy-wheat-roots
+about A full bundle of tan roots with six stems
+tags wheat barley healthy roots
+make root:cereal stalk=.12 stalks=6
+voxel 0.002
+
+preset weak-wheat-roots
+about Fewer and shorter roots, some brown
+tags wheat disease weak roots
+make root:cereal stalk=.12 stalks=3 count=30 sick=.35
+voxel 0.002
+
+preset rotted-wheat-roots
+about Short black roots: take-all disease
+tags wheat rot disease take-all black dead roots
+make root:cereal stalk=.12 stalks=3 sick=1 stalk_base=#1e1610
+voxel 0.002
+
+preset rice-roots
+about White glassy roots under pale jointed stems
+tags rice paddy roots white
+make root:rice
+voxel 0.002
+
+preset strawberry-roots
+about A dark crown with a bundle of orange-tan roots
+tags strawberry crown bare-root
+make root:strawberry
+voxel 0.002
+
+preset fallen-tree-root-plate
+about A blown-over oak: soil between torn roots, the trunk on the ground
+tags windthrow fallen uprooted tree root plate soil storm
+make root:windthrow
+voxel 0.02
+
+preset dark-soil-root-plate
+about The same with dark soil and long hanging roots
+tags windthrow fallen uprooted hanging roots
+make root:windthrow soil_color=#4e4238 droop=1.8 broken=.15 color=#a08a70 seed=4
+voxel 0.02
+
+preset old-upturned-stump
+about Silver-grey and dark roots without any soil
+tags driftwood bleached dead stump upturned beach
+make root:driftwood
+voxel 0.015
+
+preset washed-out-tree-roots
+about Thick bleached roots of a tree on an eroded bank
+tags erosion river bank exposed roots tree
+make root:washed-out
+voxel 0.015
+
+preset beech-on-a-slope-roots
+about Smooth grey roots woven over the ground round a trunk
+tags beech surface roots trunk forest slope
+make root:surface count=18 length=2 trunk=1 trunk_length=2.4 bark=beech color=#8b8478 color2=#6a6458
+voxel 0.02
+
+preset whole-maize-with-roots
+about A whole corn plant, roots and all
+tags corn maize whole plant roots
+make "Maize" roots=1
+voxel 0.01
+
+preset whole-soybean-with-roots
+about A whole soybean with nodules on its roots
+tags soy soybean whole plant roots
+make "Soybean" roots=1
+voxel 0.005
+
+preset whole-wheat-with-roots
+about A whole wheat plant with its roots
+tags wheat whole plant roots
+make "Bread Wheat" roots=1
+voxel 0.005
+
+preset whole-strawberry-with-roots
+about A whole strawberry plant with its roots
+tags strawberry whole plant bare-root
+make "Garden Strawberry" roots=1
+voxel 0.004

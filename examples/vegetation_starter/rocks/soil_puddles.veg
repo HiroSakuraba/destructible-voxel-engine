@@ -1,0 +1,7 @@
+DVE_VEGETATION 1
+# Red mud under standing water. Every dial of the ground: docs/VEGETATION.md
+field size=20 seed=1 quality=game
+light sky=physical azimuth=200 height=35 exposure=1.2
+ground soil=dirt hills=0 bumps=0 tile=3
+place soil:red-clay size=2.4 wet=1 puddles=0.5 repeat=3 x=0 z=0
+view main x=0 eye=0.9 z=1.6 to_x=0 to_z=0 to_eye=0 fov=50

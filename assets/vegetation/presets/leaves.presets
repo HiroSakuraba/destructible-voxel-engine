@@ -1,0 +1,134 @@
+DVE_PRESETS 1
+# Single leaves, branches and fallen leaves. The name is what you write: place preset:NAME x=0 z=0
+
+preset waxy-elephant-ear-plant
+about A plant with huge waxy leaves
+tags tropical jungle
+make aroid:elephant-ear
+voxel 0.01
+
+preset monstera-plant
+about The Swiss cheese plant with split leaves
+tags tropical jungle house
+make aroid:monstera
+voxel 0.01
+
+preset elephant-ear-leaf
+about One huge waxy leaf
+tags tropical wax
+make leaf:elephant-ear
+voxel 0.004
+
+preset monstera-leaf
+about One split monstera leaf
+tags tropical holes
+make leaf:monstera
+voxel 0.004
+
+preset green-sugar-maple-leaf
+about One green sugar maple leaf
+tags summer
+make leaf:sugar-maple
+voxel 0.004
+
+preset red-autumn-maple-leaf
+about One bright red maple leaf
+tags autumn fall red
+make leaf:red-maple autumn=0.45 red=1 orange=0.2 yellow=0
+voxel 0.004
+
+preset golden-birch-leaf
+about One yellow birch leaf
+tags autumn fall yellow
+make leaf:birch autumn=0.45 yellow=1 orange=0
+voxel 0.004
+
+preset purple-autumn-oak-leaf
+about One wine-purple oak leaf
+tags autumn fall purple
+make leaf:white-oak autumn=0.5 purple=1 red=0.4 yellow=0
+voxel 0.004
+
+preset dry-brown-oak-leaf
+about One dry curled brown oak leaf
+tags autumn winter dead
+make leaf:red-oak autumn=1 curl=1 wear=1
+voxel 0.004
+
+preset hairy-elm-leaf
+about An elm leaf with a fur of tiny hairs
+tags fuzzy microstructure
+make leaf:elm hairs=1
+voxel 0.004
+
+preset veiny-beech-leaf
+about A beech leaf with deep veins
+tags veins microstructure
+make leaf:beech veins=1.6 relief=1.6
+voxel 0.004
+
+preset leaf-with-finger-galls
+about A beech leaf with red finger galls
+tags gall insect
+make leaf:beech gall=finger gall_density=14
+voxel 0.004
+
+preset leaf-with-bead-galls
+about An elm leaf with many small bead galls
+tags gall insect
+make leaf:elm gall=bead gall_density=40
+voxel 0.004
+
+preset leaf-with-moss-gall
+about A rose leaf with a mossy red gall
+tags gall insect robin
+make leaf:rose gall=moss gall_density=2
+voxel 0.004
+
+preset leaf-with-spiny-galls
+about A rose leaf with spiny ball galls
+tags gall insect
+make leaf:rose gall=spiny gall_density=8
+voxel 0.004
+
+preset red-maple-branch
+about A maple branch in autumn red
+tags autumn fall red
+make sprig:red-maple autumn=0.45 red=1 yellow=0.2
+voxel 0.004
+
+preset green-beech-branch
+about A branch of fresh beech leaves
+tags summer
+make sprig:beech
+voxel 0.004
+
+preset willow-branch
+about A branch of slender willow leaves
+tags summer
+make sprig:willow
+voxel 0.004
+
+preset rose-branch
+about A branch of rose leaves
+tags summer garden
+make sprig:rose
+voxel 0.004
+
+preset fallen-red-maple-leaves
+about Red maple leaves on the ground
+tags autumn fall ground
+make litter:red-maple autumn=0.5 red=1
+voxel 0.004
+
+preset fallen-golden-leaves
+about Yellow maple leaves on the ground
+tags autumn fall ground
+make litter:norway-maple autumn=0.5 yellow=1 red=0
+voxel 0.004
+
+preset fallen-brown-oak-leaves
+about Brown oak leaves on the ground
+tags autumn winter ground
+make litter:red-oak autumn=1
+voxel 0.004

@@ -1,0 +1,192 @@
+DVE_PRESETS 1
+# Rock faces, with veins and crystal pockets. The name is what you write: place preset:NAME x=0 z=0
+
+preset layered-sea-cliff
+about Thin hard and soft beds standing on edge, as on the Basque coast
+tags coast stripes tilted
+make cliff:flysch
+voxel 0.05
+
+preset tilted-turbidite-cliff
+about Even tilted beds of sandstone and shale
+tags coast stripes
+make cliff:turbidite
+voxel 0.05
+
+preset crumbling-shale-bank
+about Dark shale falling apart in thin plates
+tags grey flaky
+make cliff:shale
+voxel 0.05
+
+preset slate-quarry-wall
+about A wall of blue-grey slate plates
+tags quarry grey
+make cliff:slate
+voxel 0.05
+
+preset zigzag-folded-cliff
+about Beds folded into sharp zigzags
+tags folds chevron stripes
+make cliff:chevron
+voxel 0.05
+
+preset wavy-folded-cliff
+about Beds folded into smooth waves
+tags folds curves stripes
+make cliff:folded
+voxel 0.05
+
+preset flat-layered-cliff
+about A tall face of level layers
+tags canyon stripes
+make cliff:strata
+voxel 0.05
+
+preset red-desert-cliff
+about Red sandstone as in the American southwest
+tags canyon desert orange utah
+make cliff:sandstone rock_color=#b5532a rock_color2=#d08a55
+voxel 0.05
+
+preset tan-sandstone-cliff
+about A tan sandstone face with rounded ledges
+tags desert beige
+make cliff:sandstone
+voxel 0.05
+
+preset white-limestone-cliff
+about Pale limestone blocks with dark water streaks
+tags white coast
+make cliff:limestone
+voxel 0.05
+
+preset overhanging-cliff
+about A cliff whose foot has been eaten away
+tags overhang river
+make cliff:undercut
+voxel 0.05
+
+preset glittering-schist-cliff
+about Silver-grey schist in thin wavy sheets
+tags silver mountain
+make cliff:schist
+voxel 0.05
+
+preset grey-granite-cliff
+about Granite broken into big blocks
+tags mountain grey
+make cliff:granite
+voxel 0.05
+
+preset mossy-granite-cliff
+about A damp granite cliff with moss and lichen
+tags forest green mountain
+make cliff:granite moss=cushion moss_cover=0.35 lichen=map lichen_cover=0.25
+voxel 0.05
+
+preset basalt-columns
+about Upright six-sided basalt columns
+tags giants-causeway iceland volcanic
+make cliff:columns
+voxel 0.05
+
+preset tilted-basalt-columns
+about Leaning basalt columns
+tags volcanic iceland
+make cliff:columns-tilted
+voxel 0.05
+
+preset lying-basalt-columns
+about Basalt columns seen end on, like stacked logs
+tags volcanic honeycomb
+make cliff:columns-lying
+voxel 0.05
+
+preset basalt-column-fan
+about Basalt columns that spread like a fan
+tags volcanic iceland
+make cliff:columns-fan
+voxel 0.05
+
+preset granite-crystal-pocket
+about Granite with an open pocket of smoky quartz and feldspar
+tags crystals vug mine
+make cliff:pegmatite
+voxel 0.05
+view main fit=2.1 from=0 above=4 fov=40
+
+preset amethyst-cliff-pocket
+about A granite face with a hollow full of amethyst
+tags purple crystals geode
+make cliff:granite pocket=1.1 lining=quartz quartz=amethyst
+voxel 0.05
+view main fit=2.1 from=0 above=4 fov=40
+
+preset citrine-cliff-pocket
+about A sandstone face with a hollow full of yellow citrine
+tags yellow crystals geode
+make cliff:sandstone pocket=1.1 lining=quartz quartz=citrine
+voxel 0.05
+view main fit=2.1 from=0 above=4 fov=40
+
+preset calcite-cliff-pocket
+about A limestone face with a hollow full of calcite
+tags white crystals geode
+make cliff:limestone pocket=1.1 lining=calcite
+voxel 0.05
+view main fit=2.1 from=0 above=4 fov=40
+
+preset gold-vein-cliff
+about A quartz vein with gold in grey schist
+tags treasure mine gold
+make cliff:schist ore=gold_in_quartz ore_dip=20
+voxel 0.05
+view main fit=2.1 from=0 above=4 fov=40
+
+preset silver-vein-cliff
+about A calcite vein with native silver in limestone
+tags treasure mine silver
+make cliff:limestone ore=silver_in_calcite ore_dip=30
+voxel 0.05
+view main fit=2.1 from=0 above=4 fov=40
+
+preset copper-vein-cliff
+about Native copper in a basalt cliff
+tags mine copper volcanic
+make cliff:columns ore=copper_in_basalt ore_dip=35 ore_width=0.3
+voxel 0.05
+view main fit=2.1 from=0 above=4 fov=40
+
+preset lead-vein-cliff
+about Shiny lead ore cubes in a limestone cliff
+tags mine galena metal
+make cliff:limestone ore=galena ore_dip=60
+voxel 0.05
+view main fit=2.1 from=0 above=4 fov=40
+
+preset fools-gold-cliff
+about Brassy pyrite in dark slate
+tags mine pyrite gold
+make cliff:slate ore=pyrite ore_dip=25
+voxel 0.05
+view main fit=2.1 from=0 above=4 fov=40
+
+preset molybdenite-vein-cliff
+about Silver flakes in a rusty vein through granite
+tags mine silver metal
+make cliff:granite ore=molybdenite ore_dip=50
+voxel 0.05
+view main fit=2.1 from=0 above=4 fov=40
+
+preset low-rock-ledge
+about A low ledge of level layers
+tags small garden step
+make cliff:strata width=6 tall=1.2
+voxel 0.05
+
+preset broken-rubble-cliff
+about A granite face half fallen down into rubble
+tags ruin landslide blocks
+make cliff:granite missing=0.7 rubble=1 ragged=0.8
+voxel 0.05

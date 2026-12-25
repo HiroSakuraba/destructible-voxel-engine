@@ -168,31 +168,37 @@ std::optional<CookedVoxelAsset> voxelize_plant(const PlantAsset& plant, float vo
     if (plant.levels.empty() || !(voxel >= 0.002F)) { set_error(error, "voxels of a plant must be at least 2 mm"); return std::nullopt; }
     const Float3 size = plant.maximum - plant.minimum;
     if (size.x * size.y * size.z / (voxel * voxel * voxel) > 1.0e10F) { set_error(error, "these voxels are too small for a plant of this size"); return std::nullopt; }
-    struct Cell { Float3 color{}; float count{}, tries{}, metal{}, ice{}; bool wood{}; };
+    struct Cell { Float3 color{}; float count{}, tries{}, metal{}, ice{}; bool wood{}; Float3 green{}; float greens{}, leaves{}, firm{}; }; // the last: what leaves cover, and the rest, in square metres
     std::unordered_map<std::uint64_t, Cell> cells;
     const auto key = [](Int3 v) { const auto p = [](std::int32_t i) { return static_cast<std::uint64_t>(i + 0x100000) & 0x1FFFFFU; }; return p(v.x) | p(v.y) << 21U | p(v.z) << 42U; };
     const auto place = [](std::uint64_t k) { const auto p = [&](unsigned s) { return static_cast<std::int32_t>(k >> s & 0x1FFFFFU) - 0x100000; }; return Int3{p(0U), p(21U), p(42U)}; };
     const bool icy = plant.autumn.tiles < 0.0F; // a cave in ice: its vertices say what is ice and what is stone
     const PlantLevel& level = plant.levels.front();
+    const bool guests = plant.stone && plant.inside && std::any_of(plant.materials.begin(), plant.materials.end(), [](const PlantMaterial& m) { return m.leaf; }); // plants may stand on this rock
     for (const PlantDraw& draw : level.draws) {
         const bool leaf = plant.materials[draw.material].leaf;
         for (std::uint32_t t = draw.firstIndex; t + 2U < draw.firstIndex + draw.indexCount; t += 3U) {
             const PlantVertex &a = level.vertices[level.indices[t]], &b = level.vertices[level.indices[t + 1U]], &c = level.vertices[level.indices[t + 2U]];
             const Float3 pa{a.x, a.y, a.z}, pb{b.x, b.y, b.z}, pc{c.x, c.y, c.z};
             const float edge = std::max({length3(pb - pa), length3(pc - pa), length3(pc - pb)});
-            const int steps = std::clamp(static_cast<int>(std::ceil(edge / (0.4F * voxel))), 1, 400);
+            // The corners of a leaf's picture are empty: however small it is, look at its middle too
+            const int steps = std::clamp(static_cast<int>(std::ceil(edge / (0.4F * voxel))), leaf ? 5 : 1, 400);
             for (int i = 0; i <= steps; ++i) for (int j = 0; i + j <= steps; ++j) {
                 const float wb = static_cast<float>(i) / static_cast<float>(steps), wc = static_cast<float>(j) / static_cast<float>(steps), wa = 1.0F - wb - wc;
                 const Float3 p = pa * wa + pb * wb + pc * wc;
                 const Surface s = sample(plant, draw, a, b, c, wa, wb, wc);
+                const float share = guests ? length3(cross3(pb - pa, pc - pa)) / static_cast<float>((steps + 1) * (steps + 2)) : 0.0F;
                 Cell& cell = cells[key({static_cast<std::int32_t>(std::floor(p.x / voxel)), static_cast<std::int32_t>(std::floor(p.y / voxel)), static_cast<std::int32_t>(std::floor(p.z / voxel))})];
+                if (guests && !leaf) cell.firm += share; else if (guests && s.alpha >= 0.5F) { cell.green = cell.green + s.color; cell.greens += 1.0F; cell.leaves += share; }
                 if (cell.wood && leaf) continue;
-                if (!leaf && !cell.wood) cell = {{}, 0.0F, 0.0F, 0.0F, 0.0F, true};
+                if (!leaf && !cell.wood) { cell.color = {}; cell.count = cell.tries = cell.metal = cell.ice = 0.0F; cell.wood = true; }
                 cell.tries += 1.0F;
                 if (s.alpha >= 0.5F) { cell.color = cell.color + s.color * (plant.crevices > 0.0F ? 1.0F - plant.crevices * (1.0F - std::min(1.0F, 1.5F * (static_cast<float>(a.shade & 255U) * wa + static_cast<float>(b.shade & 255U) * wb + static_cast<float>(c.shade & 255U) * wc) / 255.0F)) : 1.0F); cell.count += 1.0F; cell.metal += plant.materials[draw.material].metal ? 1.0F : 0.0F; cell.ice += icy && ((a.shade >> 12U & 15U) != 0U) ? 1.0F : 0.0F; }
             }
         }
     }
+    // Twigs do not hide the leaves of what grows on a rock
+    if (guests) for (auto& [k, c] : cells) if (c.wood && c.leaves > c.firm) { const Int3 v = place(k); if (plant.inside({(static_cast<float>(v.x) + 0.5F) * voxel, (static_cast<float>(v.y) + 0.5F) * voxel, (static_cast<float>(v.z) + 0.5F) * voxel}).air) { c.wood = false; c.color = c.green; c.count = c.tries = c.greens; c.metal = c.ice = 0.0F; } }
     CookedVoxelAsset asset(objectId);
     asset.voxelSizeMeters = voxel;
     // Colours: the 5-bit-per-channel shades that are used most, others go to the nearest of them
@@ -233,7 +239,9 @@ std::optional<CookedVoxelAsset> voxelize_plant(const PlantAsset& plant, float vo
     }
     std::vector<std::pair<std::uint32_t, std::uint32_t>> order(uses.begin(), uses.end());
     std::sort(order.begin(), order.end(), [](const auto& l, const auto& r) { return l.second != r.second ? l.second > r.second : l.first < r.first; });
-    if (order.size() > 250U) order.resize(250U);
+    if (order.size() > 250U) { // every kind keeps its commonest shades: a bush on a great wall stays green
+        std::array<int, 8> of{}; std::vector<std::pair<std::uint32_t, std::uint32_t>> first, rest; for (const auto& o : order) (of[o.first >> 15U & 7U]++ < 24 ? first : rest).push_back(o); first.insert(first.end(), rest.begin(), rest.end()); order = std::move(first); order.resize(250U);
+    }
     VoxelMaterialDefinition air; air.name = "unused"; asset.materials.push_back(air);
     std::vector<Float3> shades;
     for (const auto& [code, n] : order) {

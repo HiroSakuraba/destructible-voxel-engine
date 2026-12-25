@@ -393,3 +393,140 @@ make cave:snow-room
 voxel 0.06
 light sky=physical azimuth=60 height=35 exposure=7
 view main x=0.3 z=4 eye=1.6 to_x=0 to_z=-3 to_eye=1.5 fov=74
+
+preset thin-ledge-shale-cave
+about A cave in dark shale that breaks into hundreds of thin ledges
+tags entrance cliff layers slate shale
+make cave:mouth rock=shale glow=2
+voxel 0.06
+light sky=physical azimuth=200 height=42 exposure=1
+view main x=0.9 z=7.6 eye=1.7 to_x=0 to_z=0 to_eye=2.4 fov=56
+
+preset zigzag-folded-rock-cave
+about A cave under beds that are folded into sharp zigzags
+tags entrance cliff layers chevron folds
+make cave:mouth rock=chevron glow=2
+voxel 0.06
+light sky=physical azimuth=200 height=42 exposure=1
+view main x=0.9 z=7.6 eye=1.7 to_x=0 to_z=0 to_eye=2.4 fov=56
+
+preset granite-block-shelter
+about A wide hollow under big pale granite blocks
+tags entrance cliff shelter blocks
+make cave:overhang rock=granite stone=granite
+voxel 0.06
+light sky=physical azimuth=200 height=42 exposure=0.8
+view main x=0.6 z=9 eye=1.7 to_x=0 to_z=0 to_eye=2.8 fov=62
+
+preset basalt-column-cave
+about A sea cave among six-sided basalt columns that hang from its roof
+tags entrance cliff hexagon volcanic columns
+make cave:mouth rock=columns glow=2 rock_rust=0.25 stone=basalt
+voxel 0.06
+light sky=physical azimuth=200 height=42 exposure=1
+view main x=0.9 z=7.6 eye=1.7 to_x=0 to_z=0 to_eye=2.4 fov=56
+
+preset golden-sandstone-cave
+about A high hollow in golden sandstone with rusty blocks
+tags entrance cliff desert red
+make cave:rift rock=sandstone
+voxel 0.06
+light sky=physical azimuth=200 height=42 exposure=0.8
+view main x=0.6 z=7.6 eye=1.7 to_x=0 to_z=0 to_eye=2.4 fov=60
+
+preset smooth-sandstone-cave
+about The same sandstone, ground smooth by running water
+tags entrance cliff desert worn slot
+make cave:rift rock=sandstone rock_worn=0.9
+voxel 0.06
+light sky=physical azimuth=200 height=42 exposure=0.8
+view main x=0.6 z=7.6 eye=1.7 to_x=0 to_z=0 to_eye=2.4 fov=60
+
+preset slate-cave
+about A cave in steep blue-grey slate
+tags entrance cliff layers
+make cave:mouth rock=slate glow=2
+voxel 0.06
+light sky=physical azimuth=200 height=42 exposure=1
+view main x=0.9 z=7.6 eye=1.7 to_x=0 to_z=0 to_eye=2.4 fov=56
+
+preset gold-vein-cave
+about Banded rock with a vein of quartz and gold across roof and wall
+tags mine ore treasure cliff
+make cave:shelter rock=schist ore=gold_in_quartz
+voxel 0.06
+light sky=physical azimuth=200 height=42 exposure=1
+view main x=0.4 z=4.2 eye=1.5 to_x=0 to_z=-2 to_eye=1.3 fov=62
+
+preset silver-lead-vein-cave
+about Veins of shining galena in a limestone cave
+tags mine ore metal silver
+make cave:mouth rock=limestone ore=galena ore_width=0.5 glow=3
+voxel 0.06
+light sky=physical azimuth=200 height=42 exposure=2.5
+view main x=0.4 z=2 eye=1.5 to_x=0 to_z=-2 to_eye=1.8 fov=62
+
+preset copper-vein-basalt-cave
+about Copper in a cave of basalt columns
+tags mine ore metal volcanic
+make cave:mouth rock=columns ore=copper_in_basalt ore_width=0.5 glow=3
+voxel 0.06
+light sky=physical azimuth=200 height=42 exposure=2
+view main x=0.4 z=2.6 eye=1.5 to_x=0 to_z=-2 to_eye=1.8 fov=62
+
+preset amethyst-pocket-cave
+about A round hollow with a pocket of purple crystals in its wall
+tags geode crystals gem purple
+make cave:alcove pocket=2.4 lining=quartz quartz=amethyst glow=2
+voxel 0.06
+light sky=physical azimuth=200 height=42 exposure=1.2
+view main x=0.9 z=1.6 eye=1.5 to_x=0.8 to_z=-3 to_eye=1.6 fov=60
+
+preset dripstone-shelter
+about A long shelter full of stalactites, stalagmites and columns
+tags dripstone limestone columns
+make cave:shelter stalactites=60 straws=200 stalagmites=16 columns=4 draperies=6
+voxel 0.05
+light sky=physical azimuth=200 height=42 exposure=0.8
+view main x=0.4 z=4.2 eye=1.5 to_x=0 to_z=-2 to_eye=1.5 fov=66
+
+preset pink-gneiss-shelter
+about A wide hollow in pink and grey banded gneiss
+tags entrance cliff pink stripes
+make cave:overhang rock=schist rock_granite=pink-gneiss stone=pink-gneiss
+voxel 0.06
+light sky=physical azimuth=200 height=42 exposure=0.8
+view main x=0.6 z=9 eye=1.7 to_x=0 to_z=0 to_eye=2.8 fov=62
+
+preset blue-vein-quartz-shelter
+about A hollow in white quartz with broad blue-grey veins
+tags entrance cliff white blue
+make cave:overhang rock=granite rock_granite=blue-vein-white stone=milky-quartz
+voxel 0.06
+light sky=physical azimuth=200 height=42 exposure=0.8
+view main x=0.6 z=9 eye=1.7 to_x=0 to_z=0 to_eye=2.8 fov=62
+
+preset great-hall-with-dripstone
+about A great dark hall with a stream, hung with stalactites, straws and draperies
+tags huge underground dark river
+make cave:cavern stream=1.4 glow=3 skylight=1.7 stalactites=160 straws=300 stalagmites=40 columns=8 draperies=14 drip_size=2.5
+voxel 0.1
+field size=50 spacing=0.8 seed=1 quality=game
+light sky=physical azimuth=72 height=13 exposure=4.5 mist=0.0008 mist_color=#8fb4dc
+view main x=-3 z=11 eye=2.2 to_x=2.5 to_z=-14 to_eye=5 fov=74
+
+preset plum-marble-cave
+about A cave cut into white marble with thick plum veins
+tags marble entrance purple white
+make cave:mouth rock=granite rock_marble=plum-storm stone=plum-storm
+voxel 0.06
+light sky=physical azimuth=200 height=42 exposure=0.7
+view main x=0.6 z=9 eye=1.7 to_x=0 to_z=0 to_eye=2.8 fov=62
+
+preset grey-marble-shelter
+about A wide hollow under pale marble with soft grey veins
+tags marble entrance shelter white
+make cave:overhang rock=granite rock_marble=carrara stone=carrara
+voxel 0.06
+light sky=physical azimuth=200 height=42 exposure=0.7
+view main x=0.6 z=9 eye=1.7 to_x=0 to_z=0 to_eye=2.8 fov=62

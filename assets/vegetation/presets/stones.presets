@@ -300,3 +300,33 @@ about Pale silky gypsum
 tags white soft satin
 make stone:gypsum
 voxel 0.008
+
+preset white-speckled-granite-boulder
+about A big white granite boulder, sparsely flecked with black
+tags large white bright
+make stone:white-granite radius=0.8
+voxel 0.03
+
+preset milky-quartz-boulder
+about A cloudy white lump of vein quartz with rust in its cracks
+tags white vein cracked
+make stone:milky-quartz
+voxel 0.008
+
+preset smoky-quartz-boulder
+about Smoke-brown quartz that lets light in
+tags brown clear translucent
+make stone:smoky-quartz
+voxel 0.008
+
+preset blue-granite-boulder
+about A big boulder of blue granite with white drifts and pink patches
+tags large blue exotic
+make stone:blue-cloud radius=0.8
+voxel 0.03
+
+preset blue-veined-river-quartz
+about A white river stone with blue-grey veins
+tags white blue smooth creek
+make stone:blue-vein-white finish=river
+voxel 0.008

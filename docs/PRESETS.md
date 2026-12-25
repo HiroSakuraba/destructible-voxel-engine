@@ -3,7 +3,7 @@
 A preset is a finished set of dials with a plain name: `mossy-river-stone`, `amethyst-geode`, `lava-tube-with-fallen-roof`.
 The list lies in `assets/vegetation/presets`, one text file for each group:
 
-crystals, stones, cliffs, ores-and-metals, caves, soils, layered-earth, roots, bark-and-wood, burls, mushrooms, moss-and-lichen, grasses, leaves, trees, plants-and-flowers
+crystals, stones, slabs, cliffs, ores-and-metals, caves, soils, layered-earth, roots, bark-and-wood, burls, mushrooms, moss-and-lichen, grasses, leaves, trees, plants-and-flowers
 
 ## Use one
 
@@ -53,6 +53,7 @@ Put a file that ends in `.presets` into the folder above, or into any folder tha
 - `tags`: more words that people may look for.
 - `make`: a species and its dials, as on a `place` line.
 - `voxel`: a size of voxels, in metres, that suits it.
-- Optional, to show it well: `field`, `light`, `ground`, `wind` and `view` lines as in a `.veg` file. Without them the player picks a light, a
+- Optional, to show it well: `field`, `light`, `ground`, `wind` and `view` lines as in a `.veg` file, and `place`, `layer` and `plant` for
+  what stands around it. Without them the player picks a light, a
   ground and a camera that fits. `view NAME fit=0.85 from=20 above=15 fov=35` steps back until everything placed fills 85 % of the picture;
   `from` goes round it, `above` looks down on it, both in degrees.

@@ -16,6 +16,7 @@
 #include "native_metal.hpp"
 #include "ore.hpp"
 #include "rock.hpp"
+#include "slab.hpp"
 
 namespace dve::vegetation {
 
@@ -38,7 +39,7 @@ PlantMaterial paint_material(std::uint32_t size, float occlusionReach, const std
     const std::size_t n = size; std::vector<SurfaceTexel> texels(n * n);
     const auto rows = [&](const std::function<void(std::size_t)>& row) {
         std::atomic<std::size_t> next{0}; const auto work = [&] { for (std::size_t y = next++; y < n; y = next++) row(y); };
-        std::vector<std::jthread> workers; for (int i = 0; i < 5; ++i) workers.emplace_back(work);
+        std::vector<std::jthread> workers; for (int i = 0; i < 6; ++i) workers.emplace_back(work);
         work();
     };
     const float side = static_cast<float>(size);
@@ -168,7 +169,7 @@ template <class List> std::string names_of(const List& list) { std::string s; fo
 std::vector<std::string> split_names(const std::string& s) { std::vector<std::string> out; std::size_t at = 0; while (at <= s.size()) { const auto end = std::min(s.find(',', at), s.size()); if (end > at) out.push_back(s.substr(at, end - at)); at = end + 1U; } return out; }
 } // namespace
 
-bool is_growth(const std::string& s) noexcept { return one_of(s, {"fungus:", "moss:", "lichen:", "trunk:", "stump:", "log:", "twig:", "stone:", "cliff:", "cave:", "specimen:", "metal:", "ore:", "crystal:", "soil:", "bank:", "root:"}); }
+bool is_growth(const std::string& s) noexcept { return one_of(s, {"fungus:", "moss:", "lichen:", "trunk:", "stump:", "log:", "twig:", "stone:", "slab:", "cliff:", "cave:", "specimen:", "metal:", "ore:", "crystal:", "soil:", "bank:", "root:"}); }
 std::vector<SpeciesInfo> growths() {
     std::vector<SpeciesInfo> list;
     for (const auto& n : fungus_names()) list.push_back({"fungus:" + n, "fungus"});
@@ -176,6 +177,7 @@ std::vector<SpeciesInfo> growths() {
     for (const auto& n : lichen_names()) list.push_back({"lichen:" + n, "lichen"});
     for (const char* f : {"trunk:", "stump:", "log:", "twig:"}) for (const auto& b : bark_names()) list.push_back({f + b, "wood"});
     for (const auto& s : rock_names()) list.push_back({"stone:" + s, "stone"});
+    for (const auto& s : granite_names()) list.push_back({"slab:" + s, "stone"});
     for (const auto& s : ore_names()) list.push_back({"ore:" + s, "stone"});
     for (const auto& s : native_metal_names()) list.push_back({"metal:" + s, "stone"});
     for (const auto& s : crystal_names()) list.push_back({"crystal:" + s, "stone"});
@@ -203,6 +205,9 @@ bool grow_growth(const PlantSpec& spec, std::map<std::string, std::string>& sett
     if (form == "stone") {
         auto rock = std::make_shared<Rock>(); if (!rock->grow(name, settings, radius > 0.0F ? radius : 0.35F, length, lumps, sunk, film, spec.seed, error)) return false;
         out.materials.push_back(rock->material(film || ownMap ? size : std::max(size, 1024U))); hostParts = 1U; out.stone = true; out.inside = [rock](Float3 p) { return PlantInside{rock->inside(p), true}; }; build = [=](Builder& b, int level) { rock->build(b, kSide, level, film); };
+    } else if (form == "slab") {
+        auto slab = std::make_shared<Slab>(); if (!slab->grow(name, settings, film, ownMap ? size : film ? 4096U : 2048U, spec.seed, error)) return false;
+        for (auto& m : slab->materials()) out.materials.push_back(std::move(m)); hostParts = 1U; out.stone = true; out.inside = [slab](Float3 p) { return PlantInside{slab->inside(p), true}; }; build = [slab](Builder& b, int level) { slab->build(b, level); };
     } else if (form == "stump" || form == "log" || form == "twig" || form == "trunk") {
         const bool standing = form == "trunk", stump = form == "stump" || standing, twig = form == "twig"; Rolls roll{salt}; float bends = 1.0F; if (twig && !take_number(settings, "bend", bends, 0, 4, error)) return false;
         const float R = radius > 0.0F ? radius : standing ? 0.20F : stump ? 0.24F : twig ? 0.013F : 0.15F, L = length > 0.0F ? length : standing ? 1.9F : stump ? 0.42F : twig ? 0.42F : 1.6F;

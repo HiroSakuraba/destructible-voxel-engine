@@ -1,0 +1,422 @@
+DVE_PRESETS 1
+# Slabs and blocks of granite, quartz and marble, polished or rough. The name is what you write: place preset:NAME x=0 z=0
+
+preset blue-river-slab
+about Blue granite with dark blue bands running through pale speckle
+tags blue exotic kitchen counter polished
+make slab:blue-river
+voxel 0.02
+field size=30 spacing=0.8 seed=1 quality=game
+light sky=physical azimuth=205 height=38 exposure=0.62
+ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
+view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
+
+preset blue-cloud-slab
+about Sky-blue granite with white drifts, pink patches and black seams
+tags blue sky pink kitchen counter polished
+make slab:blue-cloud
+voxel 0.02
+field size=30 spacing=0.8 seed=1 quality=game
+light sky=physical azimuth=205 height=38 exposure=0.62
+ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
+view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
+
+preset folded-grey-slab
+about Blue-grey rock folded like dough, with cream lenses edged in black
+tags grey wavy folds kitchen counter polished
+make slab:folded-grey
+voxel 0.02
+field size=30 spacing=0.8 seed=1 quality=game
+light sky=physical azimuth=205 height=38 exposure=0.62
+ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
+view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
+
+preset brown-speckle-slab
+about Cream and brown granite with dark grey clots
+tags brown cream classic kitchen counter polished
+make slab:brown-speckle
+voxel 0.02
+field size=30 spacing=0.8 seed=1 quality=game
+light sky=physical azimuth=205 height=38 exposure=0.62
+ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
+view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
+
+preset smoky-pool-slab
+about White feldspar round a pool of clear smoky quartz, with a net of cream cracks
+tags smoky quartz white pegmatite kitchen counter polished
+make slab:smoky-pool
+voxel 0.02
+field size=30 spacing=0.8 seed=1 quality=game
+light sky=physical azimuth=205 height=38 exposure=0.62
+ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
+view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
+
+preset layered-grey-slab
+about Dark grey bands and coarse cream granite in turn
+tags grey bands stripes kitchen counter polished
+make slab:layered-grey
+voxel 0.02
+field size=30 spacing=0.8 seed=1 quality=game
+light sky=physical azimuth=205 height=38 exposure=0.62
+ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
+view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
+
+preset storm-grey-slab
+about Soft grey quartzite like clouds, with a white crack and charred islands
+tags grey clouds quartzite kitchen counter polished
+make slab:storm-grey
+voxel 0.02
+field size=30 spacing=0.8 seed=1 quality=game
+light sky=physical azimuth=205 height=38 exposure=0.62
+ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
+view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
+
+preset red-ember-slab
+about Orange and red granite with ragged black blades
+tags red orange bold kitchen counter polished
+make slab:red-ember
+voxel 0.02
+field size=30 spacing=0.8 seed=1 quality=game
+light sky=physical azimuth=205 height=38 exposure=0.62
+ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
+view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
+
+preset gold-river-slab
+about Golden granite with cream crystals, brown grain and a dark seam
+tags gold yellow kitchen counter polished
+make slab:gold-river
+voxel 0.02
+field size=30 spacing=0.8 seed=1 quality=game
+light sky=physical azimuth=205 height=38 exposure=0.62
+ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
+view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
+
+preset white-rust-slab
+about White and cream granite with rust-stained cracks
+tags white rust cream kitchen counter polished
+make slab:white-rust
+voxel 0.02
+field size=30 spacing=0.8 seed=1 quality=game
+light sky=physical azimuth=205 height=38 exposure=0.62
+ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
+view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
+
+preset rust-vein-slab
+about White granite with soft grey quartz, garnets and a rusty black vein
+tags white rust garnet vein kitchen counter polished
+make slab:rust-vein
+voxel 0.02
+field size=30 spacing=0.8 seed=1 quality=game
+light sky=physical azimuth=205 height=38 exposure=0.62
+ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
+view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
+
+preset giant-feldspar-slab
+about Cream crystals as long as an arm, written through with quartz, and black tourmaline sprays
+tags pegmatite cream coarse kitchen counter polished
+make slab:giant-feldspar
+voxel 0.02
+field size=30 spacing=0.8 seed=1 quality=game
+light sky=physical azimuth=205 height=38 exposure=0.62
+ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
+view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
+
+preset green-cells-slab
+about Grey-green granite with orange islands inside dark green rims
+tags green orange cells kitchen counter polished
+make slab:green-cells
+voxel 0.02
+field size=30 spacing=0.8 seed=1 quality=game
+light sky=physical azimuth=205 height=38 exposure=0.62
+ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
+view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
+
+preset painted-folds-slab
+about Yellow, rose and slate-blue quartzite swirled like paint
+tags colourful swirl quartzite kitchen counter polished
+make slab:painted-folds
+voxel 0.02
+field size=30 spacing=0.8 seed=1 quality=game
+light sky=physical azimuth=205 height=38 exposure=0.62
+ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
+view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
+
+preset blue-vein-white-slab
+about White quartz with broad blue-grey veins that split round white lenses
+tags white blue veins calm kitchen counter polished
+make slab:blue-vein-white
+voxel 0.02
+field size=30 spacing=0.8 seed=1 quality=game
+light sky=physical azimuth=205 height=38 exposure=0.62
+ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
+view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
+
+preset cracked-white-slab
+about White quartz with a grey net of veins and crushed patches
+tags white grey veins kitchen counter polished
+make slab:cracked-white
+voxel 0.02
+field size=30 spacing=0.8 seed=1 quality=game
+light sky=physical azimuth=205 height=38 exposure=0.62
+ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
+view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
+
+preset taupe-folds-slab
+about Warm taupe quartzite in long folds, crossed by a white crackle
+tags taupe beige folds quartzite kitchen counter polished
+make slab:taupe-folds
+voxel 0.02
+field size=30 spacing=0.8 seed=1 quality=game
+light sky=physical azimuth=205 height=38 exposure=0.62
+ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
+view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
+
+preset white-fleck-slab
+about White granite with charcoal flecks drawn out in streaks
+tags white black speckle kitchen counter polished
+make slab:white-fleck
+voxel 0.02
+field size=30 spacing=0.8 seed=1 quality=game
+light sky=physical azimuth=205 height=38 exposure=0.62
+ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
+view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
+
+preset black-vein-white-slab
+about Pure white quartz with broken black veins and a fine grey net
+tags white black veins dramatic kitchen counter polished
+make slab:black-vein-white
+voxel 0.02
+field size=30 spacing=0.8 seed=1 quality=game
+light sky=physical azimuth=205 height=38 exposure=0.62
+ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
+view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
+
+preset copper-flake-slab
+about White quartz with clusters of copper and charcoal flakes along faint veins
+tags white copper flakes kitchen counter polished
+make slab:copper-flake
+voxel 0.02
+field size=30 spacing=0.8 seed=1 quality=game
+light sky=physical azimuth=205 height=38 exposure=0.62
+ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
+view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
+
+preset honed-grey-granite-panel
+about A grey granite panel, sawn square and ground dull
+tags grey matte wall floor
+make slab:granite finish=honed edges=sawn beams=0
+voxel 0.02
+field size=30 spacing=0.8 seed=1 quality=game
+light sky=physical azimuth=205 height=38 exposure=0.62
+ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
+view main x=1.2 z=4.4 eye=1.5 to_x=0 to_z=0 to_eye=1.0 fov=50
+
+preset flamed-granite-paving
+about A thick granite paving stone, roughened with a flame
+tags grey rough step floor
+make slab:granite finish=flamed edges=sawn width=1.2 tall=0.9 thick=0.12 beams=0
+voxel 0.02
+field size=30 spacing=0.8 seed=1 quality=game
+light sky=physical azimuth=205 height=38 exposure=0.62
+ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
+view main x=1.6 z=2.6 eye=1.5 to_x=0 to_z=0 to_eye=0.45 fov=46
+
+preset leathered-black-vein-panel
+about White quartz with black veins and a soft leathery face
+tags white black texture
+make slab:black-vein-white finish=leathered edges=polished
+voxel 0.02
+field size=30 spacing=0.8 seed=1 quality=game
+light sky=physical azimuth=205 height=38 exposure=0.62
+ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
+view main x=1.2 z=4.4 eye=1.5 to_x=0 to_z=0 to_eye=1.0 fov=50
+
+preset split-red-granite-block
+about A red granite block as it came from the quarry, split on every side
+tags red quarry rough building
+make slab:red-granite finish=split edges=rough width=1.2 tall=0.8 thick=0.4 beams=0
+voxel 0.02
+field size=30 spacing=0.8 seed=1 quality=game
+light sky=physical azimuth=205 height=38 exposure=0.62
+ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
+view main x=1.6 z=2.6 eye=1.5 to_x=0 to_z=0 to_eye=0.45 fov=46
+
+preset split-gneiss-block
+about A split block of black and white banded gneiss
+tags stripes quarry rough building
+make slab:gneiss finish=split edges=rough width=1.2 tall=0.8 thick=0.4 beams=0
+voxel 0.02
+field size=30 spacing=0.8 seed=1 quality=game
+light sky=physical azimuth=205 height=38 exposure=0.62
+ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
+view main x=1.6 z=2.6 eye=1.5 to_x=0 to_z=0 to_eye=0.45 fov=46
+
+preset lilac-marble-slab
+about White marble with long plum veins that branch, over pink and lilac clouds
+tags marble white purple pink kitchen counter polished
+make slab:lilac-marble
+voxel 0.02
+field size=30 spacing=0.8 seed=1 quality=game
+light sky=physical azimuth=205 height=62 exposure=0.74
+ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
+view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
+
+preset storm-breccia-marble-slab
+about White marble shattered into blocks and splinters, with flat grey pieces and charcoal seams
+tags marble white grey arabescato broken kitchen counter polished
+make slab:storm-breccia
+voxel 0.02
+field size=30 spacing=0.8 seed=1 quality=game
+light sky=physical azimuth=205 height=62 exposure=0.74
+ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
+view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
+
+preset violet-net-marble-slab
+about Milky white marble under a wide net of fine violet cracks, with a few smoky knots
+tags marble white violet lilac cracks kitchen counter polished
+make slab:violet-net
+voxel 0.02
+field size=30 spacing=0.8 seed=1 quality=game
+light sky=physical azimuth=205 height=62 exposure=0.74
+ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
+view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
+
+preset carrara-marble-slab
+about Cool white marble with a few soft grey veins that fork
+tags marble white grey classic statue bathroom kitchen counter polished
+make slab:carrara
+voxel 0.02
+field size=30 spacing=0.8 seed=1 quality=game
+light sky=physical azimuth=205 height=62 exposure=0.74
+ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
+view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
+
+preset viola-breccia-marble-slab
+about Rounded white, cream and blush pieces of every size in a wine and sage paste
+tags marble calacatta viola wine burgundy broken kitchen counter polished
+make slab:viola-breccia
+voxel 0.02
+field size=30 spacing=0.8 seed=1 quality=game
+light sky=physical azimuth=205 height=62 exposure=0.74
+ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
+view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
+
+preset green-violet-flow-marble-slab
+about White pieces pressed into a flowing band of dark green, sage and violet
+tags marble green purple white flowing kitchen counter polished
+make slab:green-violet-flow
+voxel 0.02
+field size=30 spacing=0.8 seed=1 quality=game
+light sky=physical azimuth=205 height=62 exposure=0.74
+ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
+view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
+
+preset viola-stretched-marble-slab
+about Cream pieces lying along one slant in dark violet paste, with gold hair cracks and soft grey hearts
+tags marble calacatta viola cream violet kitchen counter polished
+make slab:viola-stretched
+voxel 0.02
+field size=30 spacing=0.8 seed=1 quality=game
+light sky=physical azimuth=205 height=62 exposure=0.74
+ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
+view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
+
+preset plum-storm-marble-slab
+about White marble torn by thick black plum veins with rust and gold, washed with purple
+tags marble purple black gold rust white kitchen counter polished
+make slab:plum-storm
+voxel 0.02
+field size=30 spacing=0.8 seed=1 quality=game
+light sky=physical azimuth=205 height=62 exposure=0.74
+ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
+view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
+
+preset invisible-grey-marble-slab
+about Cold white marble with a crackle of thin black lines, crushed grey veins and brown smoke
+tags marble white black grey cracks smoke kitchen counter polished
+make slab:invisible-grey
+voxel 0.02
+field size=30 spacing=0.8 seed=1 quality=game
+light sky=physical azimuth=205 height=62 exposure=0.74
+ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
+view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
+
+preset golden-calacatta-marble-slab
+about Warm white marble with broad grey veins edged in gold
+tags marble white gold calacatta warm kitchen counter polished
+make slab:golden-calacatta
+voxel 0.02
+field size=30 spacing=0.8 seed=1 quality=game
+light sky=physical azimuth=205 height=62 exposure=0.74
+ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
+view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
+
+preset black-marquina-marble-slab
+about Black marble with sharp white veins and fine white cracks
+tags marble black white dark kitchen counter polished
+make slab:black-marquina
+voxel 0.02
+field size=30 spacing=0.8 seed=1 quality=game
+light sky=physical azimuth=205 height=62 exposure=0.74
+ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
+view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
+
+preset forest-green-marble-slab
+about Dark green marble, crushed and netted with pale green and white
+tags marble green dark verde kitchen counter polished
+make slab:forest-green
+voxel 0.02
+field size=30 spacing=0.8 seed=1 quality=game
+light sky=physical azimuth=205 height=62 exposure=0.74
+ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
+view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
+
+preset brown-emperador-marble-slab
+about Brown marble broken into angular pieces, healed with cream and gold threads
+tags marble brown cream dark kitchen counter polished
+make slab:brown-emperador
+voxel 0.02
+field size=30 spacing=0.8 seed=1 quality=game
+light sky=physical azimuth=205 height=62 exposure=0.74
+ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
+view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
+
+preset red-coral-marble-slab
+about Deep red marble with white and grey calcite patches
+tags marble red rosso white kitchen counter polished
+make slab:red-coral
+voxel 0.02
+field size=30 spacing=0.8 seed=1 quality=game
+light sky=physical azimuth=205 height=62 exposure=0.74
+ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
+view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46
+
+preset split-carrara-block
+about A white marble block as it came from the quarry, split on every side
+tags marble white quarry rough building statue
+make slab:carrara finish=split edges=rough width=1.2 tall=0.8 thick=0.4 beams=0
+voxel 0.02
+field size=30 spacing=0.8 seed=1 quality=game
+light sky=physical azimuth=205 height=62 exposure=0.74
+ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
+view main x=1.6 z=2.6 eye=1.5 to_x=0 to_z=0 to_eye=0.45 fov=46
+
+preset split-green-marble-block
+about A rough block of dark green marble
+tags marble green quarry rough building
+make slab:forest-green finish=split edges=rough width=1.2 tall=0.8 thick=0.4 beams=0
+voxel 0.02
+field size=30 spacing=0.8 seed=1 quality=game
+light sky=physical azimuth=205 height=62 exposure=0.74
+ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
+view main x=1.6 z=2.6 eye=1.5 to_x=0 to_z=0 to_eye=0.45 fov=46
+
+preset honed-viola-panel
+about A matt panel of wine-red breccia marble with a broken corner
+tags marble calacatta viola matt wall
+make slab:viola-breccia finish=honed edges=polished corner=0.12
+voxel 0.02
+field size=30 spacing=0.8 seed=1 quality=game
+light sky=physical azimuth=205 height=62 exposure=0.74
+ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
+view main x=0.5 z=4 eye=1.5 to_x=0 to_z=0 to_eye=1.05 fov=46

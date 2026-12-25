@@ -2,6 +2,9 @@
 // beds, s up through them, c out of the wall) and then folded, fanned and tilted into place.
 #include "cliff.hpp"
 #include "open_light.hpp"
+#include "wall.hpp"
+
+#include <bit>
 
 namespace dve::vegetation {
 namespace {
@@ -43,7 +46,8 @@ Facet facet(float u, float v, int n, std::uint32_t salt) {
 Float3 pale(Float3 c, float t) { const float g = 0.3F * c.x + 0.6F * c.y + 0.1F * c.z; return mix(c, {g, g, g}, t); }
 } // namespace
 
-std::vector<std::string> cliff_names() { std::vector<std::string> names; for (const Style& s : K) names.emplace_back(s.name); return names; }
+std::vector<std::string> cliff_names() { std::vector<std::string> names; for (const Style& s : K) names.emplace_back(s.name); for (auto& w : Wall::names()) names.push_back(std::move(w)); return names; }
+Cliff::Cliff() = default; Cliff::~Cliff() = default;
 
 // ---- The frame -----------------------------------------------------------------------------------------------------
 float Cliff::bend(float a) const noexcept {
@@ -143,32 +147,55 @@ bool Cliff::solid(Float3 p) const noexcept {
     return true;
 }
 
-bool Cliff::grow(const std::string& name, std::map<std::string, std::string>& settings, bool film, std::uint32_t seed, std::string* error) {
+bool Cliff::start(const std::string& name, std::map<std::string, std::string>& settings, bool film, std::uint32_t seed, float& blocks, std::string* error) {
     const auto it = std::find_if(std::begin(K), std::end(K), [&](const Style& s) { return name == s.name; });
     if (it == std::end(K)) { std::string known; for (const Style& s : K) known += std::string(known.empty() ? "" : ", ") + s.name; set_error(error, "no cliff is called '" + name + "'; there are " + known); return false; }
     const Style& s = *it; Dials& d = d_; film_ = film; salt_ = seed * 733U + 19U; for (const char c : name) salt_ = salt_ * 31U + static_cast<std::uint32_t>(c); salt_ &= 0xFFFFFU;
     d.columns = s.columns; d.dip = s.dip; d.face = s.face; d.bed = s.bed; d.softBed = s.softBed; d.soft = s.soft; d.joint = s.joint; d.joint2 = s.joint2; d.loose = s.loose; d.skew = s.skew; d.ragged = s.ragged; d.recess = s.recess; d.missing = s.missing; d.fold = s.fold; d.foldLength = s.foldLength; d.foldSharp = s.foldSharp; d.arc = s.arc; d.edge = s.edge; d.rough = s.rough; d.rust = s.rust; d.tarnish = s.tarnish; d.streaks = s.streaks; d.white = s.white; d.algae = s.algae; d.fresh = s.fresh; d.rubble = s.rubble; d.grit = s.grit; d.hard = hex(s.hard); d.hard2 = hex(s.hard2); d.softer = hex(s.softer); d.rusty = hex(s.rusty); d.polished = name == "schist";
-    float blocks = 1.0F;
+    rusted_ = settings.contains("rust"); for (std::size_t i = 0; i < 2U; ++i) if (const auto it = settings.find(i == 0U ? "rock_color" : "rock_color2"); it != settings.end()) colored_[i] = it->second;
     if (!take_number(settings, "width", d.width, 1, 60, error) || !take_number(settings, "tall", d.height, 0.5F, 40, error) || !take_number(settings, "dip", d.dip, -90, 90, error) || !take_number(settings, "dip_face", d.face, 0, 180, error) || !take_number(settings, "bed", d.bed, 0.03F, 5, error) || !take_number(settings, "thin_bed", d.softBed, 0.01F, 1, error) || !take_number(settings, "thin_share", d.soft, 0, 0.95F, error) || !take_number(settings, "blocks", blocks, 0.2F, 5, error) || !take_number(settings, "loose", d.loose, 0, 1, error) || !take_number(settings, "skew", d.skew, -45, 45, error) ||
         !take_number(settings, "ragged", d.ragged, 0, 3, error) || !take_number(settings, "recess", d.recess, 0, 1, error) || !take_number(settings, "missing", d.missing, 0, 1, error) || !take_number(settings, "lean", d.lean, -0.4F, 1, error) || !take_number(settings, "fold", d.fold, 0, 5, error) || !take_number(settings, "fold_length", d.foldLength, 0.3F, 30, error) || !take_number(settings, "fold_sharp", d.foldSharp, 0, 1, error) || !take_number(settings, "fan", d.arc, 0, 1.2F, error) ||
         !take_number(settings, "edge", d.edge, 0, 0.5F, error) || !take_number(settings, "rough", d.rough, 0, 0.2F, error) || !take_number(settings, "rust", d.rust, 0, 1, error) || !take_number(settings, "tarnish", d.tarnish, 0, 1, error) || !take_number(settings, "streaks", d.streaks, 0, 1, error) || !take_number(settings, "white", d.white, 0, 1, error) || !take_number(settings, "algae", d.algae, 0, 1, error) || !take_number(settings, "fresh", d.fresh, 0, 1, error) || !take_number(settings, "rubble", d.rubble, 0, 2000, error) || !take_number(settings, "grit", d.grit, 0, 1, error) ||
         !take_color(settings, "rock_color", d.hard, error) || !take_color(settings, "rock_color2", d.hard2, error) || !take_color(settings, "thin_color", d.softer, error) || !take_color(settings, "rust_color", d.rusty, error)) return false;
+    d.grainy = name == "granite" || name == "pegmatite"; return true;
+}
+void Cliff::turn_frame() {
+    const Dials& d = d_; const float dip = d.dip / 57.29578F, face = d.face / 57.29578F; N_ = {std::sin(dip) * std::sin(face), std::cos(dip), std::sin(dip) * std::cos(face)}; A_ = cross3(N_, {0, 0, 1}); A_ = length3(A_) < 0.05F ? Float3{1, 0, 0} : unit3(A_); C_ = cross3(A_, N_); if (C_.z < 0.0F && std::abs(C_.z) > 0.01F) { C_ = C_ * -1.0F; }
+}
+void Cliff::lay_beds(Float3 low, Float3 high, Rolls& r) { // hard beds with packets of thin ones between
+    const Dials& d = d_; std::uint32_t mate = salt_ + 991U; float at = low.y; while (at < high.y) {
+        const float thick = d.bed * std::lerp(1.0F, std::pow(2.0F, r(-1.3F, 1.3F)), 0.35F + 0.65F * d.loose); if (r() < (d.bed > 0.36F ? 0.22F : 0.38F)) mate = static_cast<std::uint32_t>(r() * 4.0e9F); beds_.push_back({at, at + thick, false, r(), r(-0.5F, 0.8F), static_cast<std::uint32_t>(r() * 4.0e9F), mate}); at += thick;
+        if (d.soft > 0.01F && r() < 0.35F + d.soft) { const float packet = thick * d.soft / (1.0F - d.soft) * r(0.5F, 1.9F); const float tone = r(); for (const float end = at + packet; at < end;) { const float t = d.softBed * r(0.45F, 1.7F); beds_.push_back({at, at + t, true, std::clamp(tone + r(-0.25F, 0.25F), 0.0F, 1.0F), 0.0F, static_cast<std::uint32_t>(r() * 4.0e9F), mate}); at += t; } }
+    }
+}
+// `granite=NAME` or `marble=NAME`, with every setting that starts with `granite_` or `marble_`: the stone that this face is cut from
+bool Cliff::take_stone(const std::string& name, std::map<std::string, std::string>& settings, std::uint32_t seed, float metres, Float3 middle, std::string* error) {
+    std::string kind = Wall::knows(name) ? Wall::stone(name) : name == "granite" || name == "pegmatite" ? "granite" : "plain"; const std::string word = settings.contains("marble") ? "marble" : "granite", start = word + "_"; if (const auto it = settings.find(word); it != settings.end()) { kind = it->second; settings.erase(it); }
+    if (kind == "plain") { if (!wall_) return true; set_error(error, "cliff:" + name + " needs a stone: granite=NAME"); return false; }
+    std::map<std::string, std::string> own; for (auto it = settings.begin(); it != settings.end();) if (it->first.starts_with(start)) { own.emplace(it->first.substr(start.size()), it->second); it = settings.erase(it); } else ++it;
+    if (!colored_[0].empty() && !own.contains("light_color")) own.emplace("light_color", colored_[0]); if (!colored_[1].empty() && !own.contains("second_color")) own.emplace("second_color", colored_[1]); // the colours of the face count here too
+    std::string why; auto again = own; auto fine = std::make_shared<Granite>(), wide = std::make_shared<Granite>(); if (!fine->grow(kind, own, metres, kTile / 2048.0F, seed, &why) || !wide->grow(kind, again, metres, film_ ? 0.008F : 0.016F, seed, &why)) { set_error(error, why.starts_with("no granite") ? why + ", plain" : start + why); return false; }
+    for (auto& [k, v] : own) settings.emplace(start + k, v); // unknown: named to the user as they wrote it
+    if (kind != "granite" && !rusted_) d_.rust *= 0.45F; // or iron would hide the pattern
+    grains_ = std::move(fine); stone_ = std::move(wide); stoneMiddle_ = middle; d_.grainy = false; return true;
+}
+bool Cliff::grow(const std::string& name, std::map<std::string, std::string>& settings, bool film, std::uint32_t seed, std::string* error) {
+    if (Wall::knows(name)) { // no blocks: one skin, with the maps and the stone of the other faces
+        film_ = film; salt_ = seed * 733U + 19U; wall_ = std::make_unique<Wall>(); if (!wall_->take(name, settings, film, seed, error)) return false; const auto& w = wall_->dials(); d_.width = w.width; d_.height = w.tall; d_.rust = 0.15F; d_.polished = false;
+        return take_stone(name, settings, seed, std::max(w.width, w.tall), wall_->middle(), error) && wall_->finish(stone_, error); }
+    if (const auto all = cliff_names(); std::find(all.begin(), all.end(), name) == all.end()) { std::string known; for (const std::string& n : all) known += (known.empty() ? "" : ", ") + n; set_error(error, "no cliff is called '" + name + "'; there are " + known); return false; }
+    float blocks = 1.0F; if (!start(name, settings, film, seed, blocks, error)) return false; Dials& d = d_; if (!take_stone(name, settings, seed, std::max(d.width, d.height), {0, 0.5F * d.height, 0}, error)) return false;
     if (settings.contains("ore")) { auto lode = std::make_unique<Lode>(); if (!lode->take(settings, film, seed, d.width, d.height, error)) return false; lode_ = std::move(lode); }
-    PocketDials veins; veins.veins = 0.0F; veins.width = 0.0F; d.grainy = name == "granite" || name == "pegmatite"; if (name == "pegmatite") { veins = PocketDials{}; veins.size = 0.95F; veins.scattered = 0.35F; }
+    PocketDials veins; veins.veins = 0.0F; veins.width = 0.0F; if (name == "pegmatite") { veins = PocketDials{}; veins.size = 0.95F; veins.scattered = 0.35F; }
     if (!take_pocket(settings, veins, error)) return false;
     d.joint *= blocks; d.joint2 *= blocks;
-    const float dip = d.dip / 57.29578F, face = d.face / 57.29578F; N_ = {std::sin(dip) * std::sin(face), std::cos(dip), std::sin(dip) * std::cos(face)}; A_ = cross3(N_, {0, 0, 1}); A_ = length3(A_) < 0.05F ? Float3{1, 0, 0} : unit3(A_); C_ = cross3(A_, N_); if (C_.z < 0.0F && std::abs(C_.z) > 0.01F) { C_ = C_ * -1.0F; }
+    turn_frame();
 
     // How far the frame must reach to fill the wall
     Float3 low{1e9F, 1e9F, 1e9F}, high{-1e9F, -1e9F, -1e9F}; const float deep = 1.6F + 2.0F * d.ragged + std::abs(d.lean) * d.height;
     for (int x = 0; x <= 12; ++x) for (int y = 0; y <= 8; ++y) for (int z = 0; z <= 4; ++z) { const Float3 q = back({(static_cast<float>(x) / 12.0F - 0.5F) * 1.2F * d.width, -0.4F + (1.25F * d.height + 0.4F) * static_cast<float>(y) / 8.0F, -deep + (deep + 0.5F + 1.5F * d.ragged) * static_cast<float>(z) / 4.0F}); low = {std::min(low.x, q.x), std::min(low.y, q.y), std::min(low.z, q.z)}; high = {std::max(high.x, q.x), std::max(high.y, q.y), std::max(high.z, q.z)}; }
     low = low - Float3{0.6F, 0.4F, 0.6F}; high = high + Float3{0.6F, 0.4F, 0.6F}; Rolls r{salt_ + 3U};
-    if (!d.columns) { // hard beds with packets of thin ones between
-        std::uint32_t mate = salt_ + 991U; float at = low.y; while (at < high.y) {
-            const float thick = d.bed * std::lerp(1.0F, std::pow(2.0F, r(-1.3F, 1.3F)), 0.35F + 0.65F * d.loose); if (r() < (d.bed > 0.36F ? 0.22F : 0.38F)) mate = static_cast<std::uint32_t>(r() * 4.0e9F); beds_.push_back({at, at + thick, false, r(), r(-0.5F, 0.8F), static_cast<std::uint32_t>(r() * 4.0e9F), mate}); at += thick;
-            if (d.soft > 0.01F && r() < 0.35F + d.soft) { const float packet = thick * d.soft / (1.0F - d.soft) * r(0.5F, 1.9F); const float tone = r(); for (const float end = at + packet; at < end;) { const float t = d.softBed * r(0.45F, 1.7F); beds_.push_back({at, at + t, true, std::clamp(tone + r(-0.25F, 0.25F), 0.0F, 1.0F), 0.0F, static_cast<std::uint32_t>(r() * 4.0e9F), mate}); at += t; } }
-        }
-    }
+    if (!d.columns) lay_beds(low, high, r);
     // The blocks that stand, a few rows deep
     const float size = std::max(d.joint, d.joint2); keep_ = (d.columns ? 0.55F : 0.95F) * size + 0.8F * d.missing * (0.35F + 1.1F * size) + 0.35F * std::abs(C_.z < 0.7F ? d.bed : 0.0F) + 0.15F; const float t = d.skew / 57.29578F;
     const auto look = [&](Cell c) { const Float3 m = middle(c), p = place(m); if (p.y < -0.35F || !stands(c, p) || p.z < front(p.x, p.y) - (d.columns || !beds_[static_cast<std::size_t>(c.l)].soft ? keep_ : 0.7F * keep_) - d.recess) return; standing_.emplace(key(c), static_cast<std::uint32_t>(blocks_.size())); blocks_.push_back({c, m, planes(c)}); };
@@ -196,6 +223,59 @@ bool Cliff::grow(const std::string& name, std::map<std::string, std::string>& se
     }
     if (lode_) ores();
     return true;
+}
+
+// ---- As the rock of a cave -----------------------------------------------------------------------------------------
+// The cave is cut out of the same beds, joints and columns: a block stays when its middle lies in the rock. What is
+// left is measured as one field, so the polygons and the voxels of the cave follow the same faces.
+namespace { std::size_t slot(std::uint64_t k, std::size_t mask) noexcept { k ^= k >> 31U; k *= 0x9E3779B97F4A7C15ULL; return static_cast<std::size_t>(k >> 24U) & mask; } }
+bool Cliff::kept(Cell c) const noexcept { const std::uint64_t k = key(c) + 1U; const std::size_t mask = kept_.size() - 1U; for (std::size_t i = slot(k, mask);; i = (i + 1U) & mask) { if (kept_[i] == k) return true; if (kept_[i] == 0U) return false; } }
+bool Cliff::fill(std::map<std::string, std::string>& settings, bool film, std::uint32_t seed, Float3 low, Float3 high, float finest, const Walls& walls, std::string* error) {
+    const std::string name = settings.at("rock"); settings.erase("rock"); std::map<std::string, std::string> own; for (auto it = settings.begin(); it != settings.end();) { if (it->first.starts_with("rock_")) { own.emplace(it->first == "rock_color" || it->first == "rock_color2" ? it->first : it->first.substr(5), it->second); it = settings.erase(it); } else ++it; }
+    std::string why; float blocks = 1.0F; worn_ = -1.0F; for (const char* k : {"width", "tall", "ragged", "lean", "missing", "fan", "rubble"}) if (own.contains(k)) { set_error(error, std::string("a cave has no dial 'rock_") + k + "'"); return false; }
+    if (!take_number(own, "worn", worn_, 0, 1, &why) || !start(name, own, film, seed, blocks, &why)) { set_error(error, why.starts_with("no cliff") ? "no rock is called '" + name + "'; there are" + why.substr(why.find("there are") + 9U) : "rock_" + why); return false; }
+    if (!take_stone(name, own, seed, std::max({high.x - low.x, high.y - low.y, high.z - low.z}), (low + high) * 0.5F, &why)) { set_error(error, "rock_" + why); return false; }
+    for (auto& [k, v] : own) settings.emplace("rock_" + k, v); // unknown: named to the user as they wrote it
+    Dials& d = d_; d.arc = 0.0F; d.height = 0.0F; d.joint *= blocks; d.joint2 *= blocks; d.softBed = std::max(d.softBed, 1.5F * finest); d.bed = std::max(d.bed, 2.5F * finest); d.joint = std::max(d.joint, 4.0F * finest); d.joint2 = std::max(d.joint2, 4.0F * finest); d.edge = std::max(d.edge, 0.30F * finest);
+    if (worn_ < 0.0F) worn_ = d.columns ? 0.0F : name == "sandstone" || name == "limestone" || name == "undercut" ? 0.35F : name == "granite" || name == "pegmatite" || name == "schist" ? 0.20F : 0.06F; turn_frame();
+    Float3 from{1e9F, 1e9F, 1e9F}, to{-1e9F, -1e9F, -1e9F}; for (int x = 0; x <= 6; ++x) for (int y = 0; y <= 6; ++y) for (int z = 0; z <= 6; ++z) { const Float3 q = back({std::lerp(low.x, high.x, static_cast<float>(x) / 6.0F), std::lerp(low.y, high.y, static_cast<float>(y) / 6.0F), std::lerp(low.z, high.z, static_cast<float>(z) / 6.0F)}); from = {std::min(from.x, q.x), std::min(from.y, q.y), std::min(from.z, q.z)}; to = {std::max(to.x, q.x), std::max(to.y, q.y), std::max(to.z, q.z)}; }
+    const Float3 more{0.8F, 0.8F + d.fold, 0.8F}; from = from - more; to = to + more; Rolls r{salt_ + 3U}; if (!d.columns) lay_beds(from, to, r);
+    // Blocks near the wall are looked at one by one; farther in all is rock, farther out all is air
+    float size = std::max({d.joint, d.joint2, d.columns ? 0.0F : 0.6F * d.bed}), wide = d.columns ? std::max(size, 0.7F * d.bed) : size; for (const Bed& b : beds_) wide = std::max({wide, spacing(b, false), spacing(b, true), b.high - b.low}); margin_ = 0.75F * size + d.recess + 0.10F; reach_ = std::max(0.30F, 3.0F * finest);
+    const float look = margin_ + 2.0F * reach_ + 1.5F * wide + 0.2F, t = d.skew / 57.29578F;
+    const auto stay = [&](Cell c, std::vector<std::uint64_t>& out) { const float w = walls(place(middle(c))); if (std::abs(w) > look) return; const bool thin = !d_.columns && beds_[static_cast<std::size_t>(c.l)].soft; const float jitter = d_.columns ? 0.30F * size * (roll(c, 41U) - 0.5F) : thin ? d_.recess * (0.35F + 0.9F * roll(c, 41U)) : d_.loose * 0.40F * size * (roll(c, 41U) - 0.5F) - beds_[static_cast<std::size_t>(c.l)].stick * d_.recess; if (w + jitter < 0.0F) out.push_back(key(c) + 1U); };
+    const int first = d.columns ? static_cast<int>(from.z / (d.joint2 * 0.866F)) - 1 : 0, last = d.columns ? static_cast<int>(to.z / (d.joint2 * 0.866F)) + 1 : static_cast<int>(beds_.size()) - 1; std::vector<std::vector<std::uint64_t>> found(static_cast<std::size_t>(last - first + 1));
+    geo::build_detail::for_slices(last - first + 1, 6U, [&](int n) {
+        auto& out = found[static_cast<std::size_t>(n)]; if (d_.columns) { const int k = first + n; for (int i = static_cast<int>(from.x / d_.joint) - 1; static_cast<float>(i) * d_.joint < to.x; ++i) for (int l = cell_at({site(i, k)[0], from.y, site(i, k)[1]}).l; drum(i, k, l) < to.y; ++l) stay({l, i, k}, out); return; }
+        const Bed& b = beds_[static_cast<std::size_t>(n)]; float u0 = 1e9F, u1 = -1e9F, w0 = 1e9F, w1 = -1e9F; for (const float x : {from.x, to.x}) for (const float z : {from.z, to.z}) { const float u = x * std::cos(t) + z * std::sin(t), w = z * std::cos(t) - x * std::sin(t); u0 = std::min(u0, u); u1 = std::max(u1, u); w0 = std::min(w0, w); w1 = std::max(w1, w); }
+        for (int i = static_cast<int>(std::floor(u0 / spacing(b, false))) - 1; cut(b, i, false) < u1; ++i) for (int k = static_cast<int>(std::floor(w0 / spacing(b, true))) - 1; cut(b, k, true) < w1; ++k) stay({n, i, k}, out); });
+    std::size_t count = 0; for (const auto& f : found) count += f.size(); kept_.assign(std::bit_ceil(2U * count + 16U), 0U); const std::size_t mask = kept_.size() - 1U; for (const auto& f : found) for (const std::uint64_t k : f) { std::size_t i = slot(k, mask); while (kept_[i] != 0U) i = (i + 1U) & mask; kept_[i] = k; }
+    return true;
+}
+float Cliff::body(Float3 p, float wall) const noexcept {
+    const float far = std::max(std::abs(wall) - margin_, reach_); if (std::abs(wall) > margin_ + reach_) return wall < 0.0F ? -far : far;
+    const Float3 q = back(p); const Cell own = cell_at(q); const bool in = wall > margin_ ? false : wall < -margin_ || kept(own); float near = reach_, seam = 9.0F, gape = 9.0F; // to the nearest block of the other kind; to the nearest joint of its own
+    const auto other = [&](Cell c, float d) { if (d < near && kept(c) != in) near = d; };
+    if (d_.columns) {
+        const auto s0 = site(own.i, own.k); const float x0 = q.x - s0[0], z0 = q.z - s0[1], d0 = x0 * x0 + z0 * z0, low = q.y - drum(own.i, own.k, own.l), high = drum(own.i, own.k, own.l + 1) - q.y; other({own.l - 1, own.i, own.k}, low); other({own.l + 1, own.i, own.k}, high); gape = std::min(low, high);
+        for (int k = own.k - 2; k <= own.k + 2; ++k) for (int i = own.i - 2; i <= own.i + 2; ++i) {
+            if (i == own.i && k == own.k) continue; const auto s = site(i, k); const float x = q.x - s[0], z = q.z - s[1], dx = s[0] - s0[0], dz = s[1] - s0[1], d = (x * x + z * z - d0) / (2.0F * std::sqrt(dx * dx + dz * dz) + 1.0e-6F); seam = std::min(seam, d); if (d >= near) continue;
+            const float length = d_.bed * (0.7F + 0.7F * roll({7, i, k}, 3U)); int l = static_cast<int>(std::floor(q.y / length - roll({9, i, k}, 4U))); while (drum(i, k, l) > q.y) --l; while (drum(i, k, l + 1) <= q.y) ++l; other({l, i, k}, d); const float a = q.y - drum(i, k, l), b = drum(i, k, l + 1) - q.y; other({l - 1, i, k}, std::sqrt(d * d + a * a)); other({l + 1, i, k}, std::sqrt(d * d + b * b)); }
+        const float depth = 1.6F * d_.edge * soft(2.0F * d_.edge + 0.01F, 0.0F, seam) + 1.2F * d_.edge * soft(1.6F * d_.edge + 0.008F, 0.0F, gape); return (in ? -near : near) + depth;
+    }
+    const float t = d_.skew / 57.29578F, u = q.x * std::cos(t) + q.z * std::sin(t), w = q.z * std::cos(t) - q.x * std::sin(t);
+    const auto bed = [&](int l) { // the blocks of one bed that come near
+        const Bed& b = beds_[static_cast<std::size_t>(l)]; const float dy = std::max({b.low - q.y, q.y - b.high, 0.0F}); if (dy >= near) return; const auto find = [&](float v, bool second) { int i = static_cast<int>(std::floor(v / spacing(b, second))); while (cut(b, i, second) > v) --i; while (cut(b, i + 1, second) <= v) ++i; return i; };
+        const int ci = l == own.l ? own.i : find(u, false), ck = l == own.l ? own.k : find(w, true); std::array<float, 3> du{}, dw{}; du[0] = u - cut(b, ci, false); du[2] = cut(b, ci + 1, false) - u; dw[0] = w - cut(b, ck, true); dw[2] = cut(b, ck + 1, true) - w;
+        if (l == own.l) { seam = std::min({du[0] / (0.4F + open(b, ci, false)), du[2] / (0.4F + open(b, ci + 1, false)), dw[0] / (0.4F + open(b, ck, true)), dw[2] / (0.4F + open(b, ck + 1, true))}); }
+        for (int k = 0; k < 3; ++k) for (int i = 0; i < 3; ++i) { if (l == own.l && i == 1 && k == 1) continue; const float x = du[static_cast<std::size_t>(i)], z = dw[static_cast<std::size_t>(k)]; other({l, ci + i - 1, ck + k - 1}, std::sqrt(dy * dy + x * x + z * z)); } };
+    bed(own.l); for (int l = own.l - 1; l >= 0 && q.y - beds_[static_cast<std::size_t>(l)].high < near; --l) bed(l); for (int l = own.l + 1; l < static_cast<int>(beds_.size()) && beds_[static_cast<std::size_t>(l)].low - q.y < near; ++l) bed(l);
+    const Bed& b = beds_[static_cast<std::size_t>(own.l)]; gape = std::min(q.y - b.low, b.high - q.y); const float edge = b.soft ? 0.5F * d_.edge : d_.edge; return (in ? -near : near) + 1.5F * edge * soft(1.8F * edge + 0.008F, 0.0F, seam) + 1.1F * edge * soft(1.4F * edge + 0.006F, 0.0F, gape);
+}
+Cliff::Face Cliff::face_at(Float3 p, Float3 n) const noexcept {
+    Face f; f.at = back(p); f.n = {dot3(n, A_), dot3(n, N_), dot3(n, C_)}; const Cell c = cell_at(f.at); f.thin = !d_.columns && beds_[static_cast<std::size_t>(c.l)].soft; f.bedding = std::abs(f.n.y) > 0.72F; const float tone = d_.columns ? roll(c, 61U) : beds_[static_cast<std::size_t>(c.l)].tone; float rim = 0.2F;
+    if (!d_.columns) { const Bed& b = beds_[static_cast<std::size_t>(c.l)]; const float t = d_.skew / 57.29578F, u = f.at.x * std::cos(t) + f.at.z * std::sin(t), w = f.at.z * std::cos(t) - f.at.x * std::sin(t); rim = std::min({u - cut(b, c.i, false), cut(b, c.i + 1, false) - u, w - cut(b, c.k, true), cut(b, c.k + 1, true) - w}); }
+    f.color = paint(p, n, c, f.bedding ? 'b' : 'j', f.thin, tone, rim); return f;
 }
 
 // ---- Ore ---
@@ -235,6 +315,7 @@ Float3 Cliff::paint(Float3 p, Float3 n, Cell c, char kind, bool soft_, float ton
     const Dials& d = d_; const float big = clouds3(p * 0.75F, salt_ + 51U), mid = clouds3(p * 3.1F, salt_ + 53U), fine = clouds3(p * 11.0F, salt_ + 55U), own = roll(c, 51U), face = roll(c, kind == 'b' ? 52U : 53U);
     Float3 color = soft_ ? mix(d.softer, mix(d.softer, d.hard2, 0.5F), tone) : d.grit > 0.5F ? mix(tone < 0.45F ? d.hard : tone < 0.75F ? d.hard2 : mix(d.hard, d.rusty, 0.5F), d.hard, 0.25F * mid) : mix(d.hard, d.hard2, std::clamp(0.6F * tone + 0.8F * (mid - 0.3F), 0.0F, 1.0F));
     color = color * (soft_ ? 0.42F + 0.95F * own * own + 0.3F * (fine - 0.25F) : 0.78F + 0.26F * own + 0.36F * (fine - 0.25F)); if (soft_ && face > 0.6F) color = Float3{color.x * 0.88F, color.y * 0.98F, color.z * 1.16F}; const bool fresh = own * 0.99F < d.fresh * 0.6F && kind != 'b';
+    if (stone_ && !soft_) { color = stone_->broad(p - stoneMiddle_) * (0.90F + 0.13F * own + 0.16F * (fine - 0.25F)); }
     // Weather takes old faces: iron comes out of the joints, bedding planes tarnish
     const float weather = fresh ? 0.12F : 1.0F, iron = std::clamp(d.rust * 1.25F - 0.98F + 1.35F * big + 1.15F * (face - 0.5F) + 0.75F * (mid - 0.5F) + (kind == 'j' ? 0.12F : -0.10F) + 0.35F * d.rust * soft(0.07F, 0.0F, edge) - (soft_ ? 0.42F : 0.0F), 0.0F, 1.0F) * weather;
     const Float3 rust = mix(mix(pale(d.rusty, 0.22F), hex(0x7A3A1C), soft(0.35F, 0.75F, clouds3(p * 2.2F + Float3{5, 1, 2}, salt_ + 57U))), hex(0xC79A55), 0.45F * soft(0.52F, 0.8F, clouds3(p * 4.5F, salt_ + 59U)));
@@ -250,8 +331,8 @@ Float3 Cliff::paint(Float3 p, Float3 n, Cell c, char kind, bool soft_, float ton
     if (n.y > 0.5F) color = mix(color, soft_ || d.grit > 0.5F ? hex(0x6B5A45) : pale(color, 0.4F) * 1.25F, 0.45F * soft(0.5F, 0.95F, n.y) * mid * 1.6F); // dust and soil lie on ledges
     return color;
 }
-PlantInside Cliff::inside(Float3 p) const { if (lode_ && lode_->vein(p) < 0.0F) return lode_->inside(p); return {bare(p), true}; }
-Float3 Cliff::bare(Float3 p) const { if (pocket_) if (const int k = pocket_->rock(p); k != 0) { const float n = noise3(p * 17.0F, salt_ + 77U); return k == 2 ? hex(0xDAD6CF) * (0.75F + 0.3F * n) : n < 0.33F ? hex(0x77736F) : n > 0.80F ? hex(0x2E2A27) : pocket_->dials().feldspar * (0.65F + 0.5F * n); } const Cell c = cell_at(back(p)); const bool thin = !d_.columns && beds_[static_cast<std::size_t>(c.l)].soft; const float tone = d_.columns ? 0.5F : beds_[static_cast<std::size_t>(c.l)].tone; return (thin ? d_.softer : mix(d_.hard, d_.hard2, tone)) * (0.8F + 0.35F * noise3(p * 21.0F, salt_ + 79U)); }
+PlantInside Cliff::inside(Float3 p) const { if (wall_) { if (!wall_->rock(p)) { PlantInside out; out.air = true; return out; } return {wall_->bare(p), true}; } if (lode_ && lode_->vein(p) < 0.0F) return lode_->inside(p); return {bare(p), true}; }
+Float3 Cliff::bare(Float3 p) const { if (pocket_) if (const int k = pocket_->rock(p); k != 0) { const float n = noise3(p * 17.0F, salt_ + 77U); return k == 2 ? hex(0xDAD6CF) * (0.75F + 0.3F * n) : n < 0.33F ? hex(0x77736F) : n > 0.80F ? hex(0x2E2A27) : pocket_->dials().feldspar * (0.65F + 0.5F * n); } const Cell c = cell_at(back(p)); const bool thin = !d_.columns && beds_[static_cast<std::size_t>(c.l)].soft; const float tone = d_.columns ? 0.5F : beds_[static_cast<std::size_t>(c.l)].tone; if (stone_ && !thin) return stone_->broad(p - stoneMiddle_) * (0.84F + 0.32F * noise3(p * 90.0F, salt_ + 79U)); return (thin ? d_.softer : mix(d_.hard, d_.hard2, tone)) * (0.8F + 0.35F * noise3(p * 21.0F, salt_ + 79U)); }
 
 // Share of the sky and of the light around that reaches a point
 float Cliff::sky(Float3 whole, Float3 m, int rays) const {
@@ -328,7 +409,8 @@ void Cliff::line(Builder& b, float step, int rays) const {
 }
 
 void Cliff::build(Builder& b, int level) const {
-    const auto l = static_cast<std::size_t>(level); const float step = film_ ? std::array<float, 4>{0.035F, 0.08F, 0.2F, 0.6F}[l] : std::array<float, 4>{0.095F, 0.22F, 0.6F, 2.0F}[l], scale = std::sqrt(std::max(d_.width * d_.height, 14.0F) / 28.0F), rough = level > 1 ? 0.3F * d_.rough : d_.rough;
+    if (wall_) { wall_->build(b, level); return; }
+    const auto l = static_cast<std::size_t>(level); const float step = (!stone_ ? 1.0F : stone_->plain() ? 0.6F : film_ ? 0.55F : 0.28F) * (film_ ? std::array<float, 4>{0.035F, 0.08F, 0.2F, 0.6F}[l] : std::array<float, 4>{0.095F, 0.22F, 0.6F, 2.0F}[l]), scale = std::sqrt(std::max(d_.width * d_.height, 14.0F) / 28.0F), rough = level > 1 ? 0.3F * d_.rough : d_.rough;
     const std::size_t kinds = lode_ ? vein_part() + 5U : pocket_ ? 6U : 3U; constexpr std::size_t kTeams = 6U; std::vector<Builder> teams(kTeams, Builder{kinds}); const auto work = [&](std::size_t team) {
         const std::size_t from = blocks_.size() * team / kTeams, to = blocks_.size() * (team + 1U) / kTeams;
         for (std::size_t i = from; i < to; ++i) { const Block& k = blocks_[i]; const bool thin = !d_.columns && beds_[static_cast<std::size_t>(k.cell.l)].soft; const float tone = d_.columns ? roll(k.cell, 61U) : beds_[static_cast<std::size_t>(k.cell.l)].tone; const auto code = static_cast<std::uint32_t>(roll(k.cell, 62U) * 4.0e9F);
@@ -382,10 +464,16 @@ std::vector<PlantMaterial> Cliff::materials(std::uint32_t size) const {
                 const int n = count(0.011F); const Cells g = tile_cells(u * static_cast<float>(n) + 0.7F * (c - 0.5F), v * static_cast<float>(n) + 0.7F * (f - 0.5F), n, n, salt + 41U, 0.95F); const bool mica = g.code > 0.90F && g.first < 0.42F, quartz = !mica && g.code < 0.30F; const float weather = 0.55F + 0.45F * soft(0.35F, 0.6F, h);
                 const Float3 k = mica ? Float3{0.20F, 0.19F, 0.18F} : quartz ? Float3{0.66F, 0.67F, 0.68F} : g.code < 0.62F ? Float3{1.22F, 1.17F, 1.10F} : Float3{1.17F, 1.02F, 0.90F}; grain_ = mix({1, 1, 1}, k, weather); t.roughness = quartz || mica ? 0.42F : t.roughness; t.height += 0.0010F * g.code * grain; bright = 1.0F + 0.55F * (bright - 0.78F); bright *= 0.80F;
             }
-            const float warm = (0.30F + 0.9F * d.rust) * (0.9F * (tile_clouds(u, v, count(0.22F), count(0.22F), salt + 21U) - 0.5F) + 0.9F * (tile_clouds(u, v, count(0.05F), count(0.05F), salt + 23U) - 0.5F) + 0.4F * (c - 0.5F)); bright = std::max(bright, 0.12F) * kGrey * 1.28F; t.color = {bright * (1.0F + 0.55F * warm) * grain_.x, bright * grain_.y, bright * (1.0F - 0.75F * warm) * grain_.z}; return t;
+            if (grains_) { // the crystals of the stone; where the map meets itself it is torn along a ragged line
+                const auto torn = [&](float w, float n) { return w > 0.86F && (w - 0.86F) / 0.14F > 0.12F + 0.76F * n ? w - 1.0F : w; }; const float n = std::clamp(0.5F + 1.7F * (tile_clouds(u, v, count(0.05F), count(0.05F), salt + 43U) - 0.5F), 0.0F, 1.0F);
+                const Granite::Look g = grains_->grains({torn(u, n) * kTile, torn(v, n) * kTile, 7.0F * static_cast<float>(which) + 3.0F}); const Float3 m = grains_->mean(); const auto over = [](float a, float b) { return std::clamp(a / std::max(b, 0.02F), 0.0F, 3.0F); };
+                grain_ = {over(g.color.x, m.x), over(g.color.y, m.y), over(g.color.z, m.z)}; bright = (0.86F + 0.42F * (bright - 0.78F)); t.height = 0.8F * t.height + 1.3F * g.height; t.roughness = std::clamp(0.42F + 0.9F * g.rough, 0.3F, 0.85F);
+            }
+            const float warm = (grains_ ? 0.45F : 1.0F) * (0.30F + 0.9F * d.rust) * (0.9F * (tile_clouds(u, v, count(0.22F), count(0.22F), salt + 21U) - 0.5F) + 0.9F * (tile_clouds(u, v, count(0.05F), count(0.05F), salt + 23U) - 0.5F) + 0.4F * (c - 0.5F)); bright = std::max(bright, 0.12F) * kGrey * 1.28F; t.color = {bright * (1.0F + 0.55F * warm) * grain_.x, bright * grain_.y, bright * (1.0F - 0.75F * warm) * grain_.z}; return t;
         }, kTile, kTile);
         m.leaf = false; m.wax = d.polished ? 0.35F : which == 1 ? 0.12F + 0.25F * d.tarnish : 0.0F; out.push_back(std::move(m));
     }
+    if (wall_) for (PlantMaterial& m : wall_->guests()) out.push_back(std::move(m));
     if (pocket_) for (PlantMaterial& m : pocket_->materials(size)) out.push_back(std::move(m));
     if (lode_) for (PlantMaterial& m : lode_->pieces().materials(size)) out.push_back(std::move(m));
     return out;

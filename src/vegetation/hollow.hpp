@@ -9,7 +9,9 @@
 #include <string>
 #include <vector>
 
-#include "plant_builder.hpp"
+#include "cave.hpp"
+#include "cliff.hpp"
+#include "rock.hpp"
 
 namespace dve::vegetation {
 struct HollowStyle;
@@ -41,10 +43,12 @@ public:
         float streaks{}, white{}, stain{}, soot{}, dust{}, crusts{}, wet{}, glow{1}, stream{}, murk{0.25F}, ripples{0.3F}, solid{0.5F}, detail{1};
         float beams{}, beamSize{1}, blades{}, bladeSize{1}, milk{0.5F}, notches{0.4F}, spread{1};
         Float3 rock{}, rock2{}, inner{}, inner2{}, streak{}, dirt{}, crust{}, water{}, crystal{};
+        float straws{}, stalactites{}, stalagmites{}, columns{}, draperies{}, dripSize{1}; Float3 drip{}, drip2{}; // what water has left
         float crack{}, exit{1}, roof{3}, thin{}, cups{}, cupSize{1}, sag{}, bubbles{}, ash{}, cracks{}, scratches{}, fractures{}, inclusions{}, frosted{}, snow{}, frozen{}, chunks{}, clear{}; Float3 ice{}; // glaciers
     };
     [[nodiscard]] bool grow(const std::string& name, std::map<std::string, std::string>& settings, bool film, std::uint32_t seed, std::string* error);
-    [[nodiscard]] std::vector<PlantMaterial> materials(std::uint32_t size) const; // weathered rock, sheltered rock, floor, clumps
+    [[nodiscard]] std::vector<PlantMaterial> materials(std::uint32_t size); // weathered rock, sheltered rock, floor, clumps, then what other makers bring; call it before `build`
+    [[nodiscard]] std::vector<PlantMaterial> own_materials(std::uint32_t size) const;
     [[nodiscard]] std::vector<PlantMaterial> ice_materials(std::uint32_t size) const;
     [[nodiscard]] std::shared_ptr<const PlantCrystals> clear(const std::shared_ptr<const Hollow>& self) const; // stream or selenite; null: none
     void build(Builder& b, int level) const;
@@ -52,6 +56,7 @@ public:
     [[nodiscard]] PlantLit light(Float3 p, Float3 n) const; // for voxels, what `build` writes into its points
     [[nodiscard]] float sunk() const noexcept { return d_.clear > 0.0F && d_.stream > 0.0F ? 0.4F * (1.0F + d_.stream) : 0.0F; } // the bed of a pool in ice lies below the ground
     [[nodiscard]] bool icy() const noexcept { return d_.clear > 0.0F; }
+    static constexpr float kPaint = 2.0F, kBedPaint = 1.0F / 0.30F; // how much the points brighten the maps of the makers
 private:
     struct Void { Float3 c, r; float turn{}; };                                   // a rounded hole
     struct Finger { Float3 at; float l{}, r{}; std::uint32_t code{}; };           // of the fringe at the lip
@@ -73,7 +78,18 @@ private:
     [[nodiscard]] bool throw_ray(Rolls& r, Float3 from, Float3 way, Float3& hit, Float3& normal) const;
     [[nodiscard]] float reach(const Stone& s, Float3 way) const noexcept;
     void drop_stones(Rolls& r); void hang_fringe(Rolls& r); void grow_beams(Rolls& r);
-    struct Paint { Float3 color; bool sheltered{}; float ice{}; std::uint32_t part{}; }; // ice: how clear, 0 for all that is not ice or snow; its colour is that of the light that comes through
+    // What other makers bring along. Their metres are those of the maps: `scale_` of them make one unit.
+    std::shared_ptr<Cliff> rock_; std::shared_ptr<Lode> lode_; std::shared_ptr<Pocket> pocket_; std::shared_ptr<Cave> drip_; std::vector<std::shared_ptr<Rock>> kinds_; float scale_{1}, kindRadius_{0.35F}; Float3 lodeAt_{}, pocketAt_{}; std::uint32_t lodePart_{}, dripPart_{}, kindPart_{};
+    struct Shell; mutable std::shared_ptr<const Shell> first_; // the finest skin, when ore had to look for its place on it
+    [[nodiscard]] bool bring(std::map<std::string, std::string>& own, std::map<std::string, std::string>& settings, std::uint32_t seed, std::string* error); // rock, ore, pocket, stones
+    void drip(Rolls& r);
+    void find_ore();
+    [[nodiscard]] float step(int level) const noexcept;
+    [[nodiscard]] float smooth(Float3 p, float hole, float& face_) const noexcept;
+    [[nodiscard]] float rocky(Float3 p, float wall) const noexcept;
+    [[nodiscard]] Float3 in_lode(Float3 p) const noexcept { return p * scale_ - lodeAt_; }
+    [[nodiscard]] Float3 in_pocket(Float3 p) const noexcept { return p * scale_ - pocketAt_; }
+    struct Paint { Float3 color; bool sheltered{}; float ice{}; std::uint32_t part{}; Float3 at{}, turned{}; }; // ice: how clear, 0 for all that is not ice or snow; its colour is that of the light that comes through
     [[nodiscard]] Paint paint_ice(Float3 p, Float3 n, float open) const noexcept;
     [[nodiscard]] float ice_hole(Float3 p, Float3 q) const noexcept;
     [[nodiscard]] float ice_worn(Float3 p) const noexcept;

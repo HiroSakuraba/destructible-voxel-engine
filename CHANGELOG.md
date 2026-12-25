@@ -3,7 +3,16 @@
 - `dve_player --vegetation FILE.veg` grows and draws fields of trees, grasses, leaves, fungi, moss, lichen, bark and rocks on
   Vulkan, with levels of detail, wind, seasons, rain and shadows. `dve_grow_plant` exports any of them as `.dmesh` or `.dvox`.
 - Rocks (`stone:`): 60 kinds as solids of minerals, bands, veins and bubbles; river-worn, chipped, cracked, crumbly or polished.
+- Granite and quartz made anew: 31 stones (`blue-river`, `giant-feldspar`, `black-vein-white` ...) with interlocking crystals, folded bands,
+  islands, seams, healed cracks, rust and depth in clear quartz. As polished or rough slabs and blocks (`slab:`), boulders (`stone:`), and in
+  cliffs and caves (`granite=NAME`), as polygons or voxels, with some 25 dials.
 - Rock faces (`cliff:`): 16 kinds, from tilted sandstone and shale, chevron folds and slate to basalt columns, granite and undercuts.
+- Marble: 14 stones (`carrara`, `viola-breccia`, `lilac-marble`, `invisible-grey` ...) with pieces broken inside pieces, paste, veins that fork,
+  nets of fine cracks and mist. As slabs, boulders, cliffs (`marble=NAME`) and caves, polygons or voxels, with some 25 dials of their own.
+- Small leafy plants keep their leaves when they become voxels: only the empty corners of small leaf cards were looked at. Plants on rock keep their greens
+  among the 250 colours a voxel object can have.
+- Great walls (`cliff:big-wall`, `ribs`, `headland` ... 9 kinds): continuous rock with arches that shells left, pillars, corners, ribs, lying
+  sheets, splinters, crack nets, water streaks, gold and grey faces, lichen, and plants on ledges and in cracks. Some 60 dials, polygons or voxels.
 - Veins, open pockets and see-through crystals in rock faces (`cliff:pegmatite`, or `pocket`, `lining`, `scattered` on any face).
 - Hand-sized rocks with crystals growing in them (`specimen:`, 6 kinds) and native metals (`metal:`, 10 kinds).
 - Ore veins in rock faces: `ore=NAME` on any `cliff:NAME`, and three ores of native metal.
@@ -16,6 +25,8 @@
 - The 32 mineral specimens of the crystal library can stand in any field as `crystal:NAME`, clear parts included, as polygons or voxels.
 - Ten whole places in rock (`cave:mouth`, `niches`, `overhang`, `shelter`, `alcove`, `rift`, `window`, `lavatube`, `cavern`, `selenite`), with
   daylight that comes in through their openings, as polygons or voxels.
+- Whole caves can be cut out of any rock of `cliff:` (`rock=shale`, `granite`, `columns` ...), with ore veins, pockets of crystals, boulders of any
+  `stone:` and dripstone (`stalactites=`, `straws=`, `stalagmites=`, `columns=`, `draperies=`) in them.
 - Nine caves in glaciers and snow (`cave:ice-tunnel`, `ice-vault`, `ice-slot`, `ice-keyhole`, `ice-channel`, `ice-pool`, `ice-mouth`, `snow-tunnel`,
   `snow-room`): light that comes through the ice, scooped walls with bright rims, ash, bubbles, cracks, fractures, scratches, inclusions and
   frosted patches as dials, as polygons or voxels.

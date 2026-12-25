@@ -2007,6 +2007,10 @@ add_library(dve_vegetation
     src/vegetation/leaf_blade.cpp
     src/vegetation/leaf_plant.cpp
     src/vegetation/bark.cpp
+    src/vegetation/granite.cpp
+    src/vegetation/marble.cpp
+    src/vegetation/slab.cpp
+    src/vegetation/wall.cpp
     src/vegetation/rock.cpp
     src/vegetation/cliff.cpp
     src/vegetation/earth.cpp
@@ -4551,10 +4555,11 @@ endif()
 if(DVE_BUILD_TESTS)
     add_executable(dve_vegetation_tests tests/test_vegetation.cpp)
     target_link_libraries(dve_vegetation_tests PRIVATE dve::vegetation)
-    foreach(part forms closed repeats dials cliffs columns crystals pockets metals ores ore-dials lodes lode-dials caves cave-dials hollows hollow-dials ice ice-dials soil soil-dials banks bank-dials roots burls tree-bark presets mistakes scenes)
+    foreach(part forms closed repeats dials cliffs columns crystals pockets metals ores ore-dials lodes lode-dials walls wall-dials wall-looks caves cave-dials hollows hollow-dials cave-rocks cave-rock-dials slabs slab-dials marbles marble-dials ice ice-dials soil soil-dials banks bank-dials roots burls tree-bark presets mistakes scenes)
         add_test(NAME dve_vegetation_${part}_tests COMMAND dve_vegetation_tests ${part})
     endforeach()
     foreach(part RANGE 3)
         add_test(NAME dve_vegetation_kinds_${part}_tests COMMAND dve_vegetation_tests kinds ${part} 4)
+        add_test(NAME dve_vegetation_every_slab_${part}_tests COMMAND dve_vegetation_tests every-slab ${part} 4)
     endforeach()
 endif()

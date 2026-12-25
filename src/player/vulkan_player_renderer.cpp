@@ -256,6 +256,8 @@ public:
         if (aaLayout_) (void)device_->destroy_bind_group_layout(aaLayout_, &ignored);
         if (presentPipelineSwapchain_) (void)device_->destroy_graphics_pipeline(presentPipelineSwapchain_, &ignored);
         if (presentPipelineOffscreen_) (void)device_->destroy_graphics_pipeline(presentPipelineOffscreen_, &ignored);
+        if (cloudPipeline_) (void)device_->destroy_graphics_pipeline(cloudPipeline_, &ignored);
+        if (cloudConstants_) (void)device_->destroy_buffer(cloudConstants_, &ignored);
         if (presentLayout_) (void)device_->destroy_bind_group_layout(presentLayout_, &ignored);
         if (presentSampler_) (void)device_->destroy_sampler(presentSampler_, &ignored);
         if (depthSampler_) (void)device_->destroy_sampler(depthSampler_, &ignored);
@@ -349,6 +351,11 @@ public:
         composeConstants_ = device_->create_buffer({256U, rhi::BufferUsage::Constant, rhi::MemoryDomain::Upload,
                                                     "player compose constants", ResourceState::ShaderRead}, error);
         if (!composeConstants_) return false;
+        if (options_.halfResolutionClouds) {
+            cloudConstants_ = device_->create_buffer({256U, rhi::BufferUsage::Constant, rhi::MemoryDomain::Upload,
+                                                       "player cloud constants", ResourceState::ShaderRead}, error);
+            if (!cloudConstants_) return false;
+        }
         rhi::SamplerDesc sampler;
         sampler.addressU = sampler.addressV = sampler.addressW = rhi::AddressMode::ClampToEdge;
         sampler.mipmapFilter = rhi::MipmapFilterMode::Nearest;
@@ -406,7 +413,8 @@ public:
                            {4U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment},
                            {5U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment},
                            {6U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment},
-                           {7U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment}};
+                           {7U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment},
+                           {8U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment}};
         presentLayout_ = device_->create_bind_group_layout(layout, error);
         if (!presentLayout_) return false;
         aoConstants_ = device_->create_buffer({512U, rhi::BufferUsage::Constant, rhi::MemoryDomain::Upload,
@@ -491,11 +499,12 @@ public:
                 if (!rcGatherPipeline_) return false;
             }
         }
-        const auto present_pipeline = [&](rhi::TextureFormat format, const char* name) {
+        const auto present_pipeline = [&](rhi::TextureFormat format, const char* name,
+                                          std::span<const std::byte> fragment = shader_blobs::player_present_ps()) {
             rhi::GraphicsPipelineDesc desc;
             desc.debugName = name;
             desc.vertexBytecode = copy_bytes(shader_blobs::player_present_vs());
-            desc.fragmentBytecode = copy_bytes(shader_blobs::player_present_ps());
+            desc.fragmentBytecode = copy_bytes(fragment);
             desc.bindGroupLayouts = {presentLayout_};
             desc.colorFormat = format;
             desc.depthFormat = std::nullopt;
@@ -508,6 +517,11 @@ public:
         if (!presentPipelineOffscreen_) return false;
         composePipeline_ = present_pipeline(rhi::TextureFormat::RGBA16Float, "player compose");
         if (!composePipeline_) return false;
+        if (options_.halfResolutionClouds) {
+            cloudPipeline_ = present_pipeline(rhi::TextureFormat::RGBA16Float, "player half-resolution clouds",
+                                               shader_blobs::player_cloud_ps());
+            if (!cloudPipeline_) return false;
+        }
         if (swapchain_) {
             presentPipelineSwapchain_ = present_pipeline(swapchainFormat_, "player present (swapchain)");
             if (!presentPipelineSwapchain_) return false;
@@ -566,6 +580,19 @@ public:
         ldr.debugName = "player capture";
         capture_ = device_->create_texture(ldr, error);
         if (!capture_) return false;
+        if (options_.halfResolutionClouds) {
+            rhi::TextureDesc clouds = volume;
+            clouds.width = (width + 1U) / 2U;
+            clouds.height = (height + 1U) / 2U;
+            clouds.usage = rhi::TextureUsage::RenderTarget | rhi::TextureUsage::Sampled;
+            clouds.debugName = "player half-resolution sky radiance";
+            cloudTexture_ = device_->create_texture(clouds, error);
+            if (!cloudTexture_) return false;
+            cloudView_ = device_->create_texture_view({cloudTexture_, 0U, 1U, 0U, 1U, "player half-resolution sky view"}, error);
+            if (!cloudView_) return false;
+            cloudGroup_ = present_group(hdrView_, cloudConstants_, rtpView_, error, true);
+            if (!cloudGroup_) return false;
+        }
         presentGroup_ = present_group(hdrView_, presentConstants_, rtpView_, error);
         composeGroup_ = present_group(hdrView_, composeConstants_, rtpView_, error);
         if (!presentGroup_ || !composeGroup_) return false;
@@ -660,18 +687,28 @@ public:
             aaJitter_ = {0.5F * jx * static_cast<float>(width_), 0.5F * jy * static_cast<float>(height_)};
             for (std::size_t c = 0; c < 4U; ++c) { camera.viewProjection[c * 4U] += jx * camera.viewProjection[c * 4U + 3U]; camera.viewProjection[c * 4U + 1U] += jy * camera.viewProjection[c * 4U + 3U]; }
         }
-        if (const Float3 loss = environment.waterExtinction; loss.x > 0.0F || loss.y > 0.0F || loss.z > 0.0F) {
+        const Float3 loss = environment.waterExtinction;
+        const bool submerged = loss.x > 0.0F || loss.y > 0.0F || loss.z > 0.0F;
+        if (view.weather || submerged || environment.skyMode == SkyMode::Physical) {
             presentSky_.inverseViewProjection = invert(camera.viewProjection);
-            presentSky_.cameraPosition = {camera.position.x, camera.position.y, camera.position.z, 1.0F};
+            presentSky_.cameraPosition = {camera.position.x, camera.position.y, camera.position.z, 0.0F};
+        }
+        if (submerged) {
             presentSky_.waterLoss = {loss.x, loss.y, loss.z, 1.0F};
             presentSky_.waterGlow = {environment.waterGlow.x, environment.waterGlow.y, environment.waterGlow.z, 0.0F};
+        } else if (view.weather) {
+            const auto w = ::rtp::atmo::get_weather_preset(*view.weather);
+            presentSky_.cameraPosition[3] = static_cast<float>(*view.weather);
+            presentSky_.weather = {static_cast<float>(view.weatherSeconds), w.wind_mps, w.cloud_coverage, w.cloud_darkness};
+            presentSky_.rain = {w.cloud_base_m, w.rain_intensity, w.mist, w.haze};
+        }
+        if (view.weather || environment.skyMode == SkyMode::Physical) {
+            const Float3 sun = unit(environment.sunDirection, {0.0F, 1.0F, 0.0F});
+            presentSky_.sunDirection = {sun.x, sun.y, sun.z, 2.0F};
         }
         if (environment.skyMode == SkyMode::Physical) {
             presentSky_.background = 3U;
-            presentSky_.inverseViewProjection = invert(camera.viewProjection);
-            presentSky_.cameraPosition = {camera.position.x, camera.position.y, camera.position.z, 1.0F};
-            const Float3 sun = unit(environment.sunDirection, {0.0F, 1.0F, 0.0F});
-            presentSky_.sunDirection = {sun.x, sun.y, sun.z, std::cos(render::kSunAngularRadius)};
+            presentSky_.sunDirection[3] = std::cos(render::kSunAngularRadius);
             if (!update_aerial(view, environment, error)) return false;
             if (environment.sunDisc > 0.0F) {
                 // The disc's radiance: sun irradiance over its solid angle, drawn as pi x radiance (CPU background_radiance).
@@ -927,6 +964,10 @@ public:
         if (view.rtpVolume != nullptr && view.rtpVolume->valid() &&
             !record_rtp_volume(*view.rtpVolume, environment, camera, error))
             return stage_failed("RTP volume", error);
+        cloudsReady_ = false;
+        if (options_.halfResolutionClouds && !view.averageFrames && !submerged && view.weather &&
+            uses_volume_clouds(*view.weather) && !record_clouds(error))
+            return stage_failed("cloud sky", error);
         if (!record_finish(view, camera, error)) return stage_failed("water and bloom", error);
         if (foliageDrawn_) {
             const FoliageStats& plants = foliage_->stats();
@@ -1994,7 +2035,7 @@ private:
         const auto& g = stats_.gpu;
         stats_.gpu.totalGpuMs = g.depthPrepassMs + g.aoMs + g.giRaysMs + g.giTemporalMs + g.giUpsampleMs +
                                 g.rcCascadesMs + g.rcGatherMs + g.splitRcSurfaceMs + g.splitRcTotalGpuMs +
-                                g.mainSceneMs + g.tonemapMs;
+                                g.mainSceneMs + g.cloudMs + g.tonemapMs;
     }
 
     bool update_local_probe_resources(const PlayerRenderView& view,
@@ -2379,7 +2420,7 @@ private:
     }
 
     // The pictures the present shader reads: light, and what is laid over it.
-    rhi::BindGroupHandle present_group(rhi::TextureViewHandle light, rhi::BufferHandle constants, rhi::TextureViewHandle over, std::string* error) {
+    rhi::BindGroupHandle present_group(rhi::TextureViewHandle light, rhi::BufferHandle constants, rhi::TextureViewHandle over, std::string* error, bool cloudPass = false) {
         rhi::BindGroupDesc group;
         group.layout = presentLayout_;
         group.debugName = "player present group";
@@ -2388,7 +2429,8 @@ private:
                          {4U, {}, aerialTransmittanceView_, 0U, 0U, aerialSampler_},
                          {5U, {}, aerialInscatterView_, 0U, 0U, aerialSampler_},
                          {6U, {}, over, 0U, 0U, presentSampler_},
-                         {7U, {}, fog_->view(), 0U, 0U, presentSampler_}};
+                         {7U, {}, fog_->view(), 0U, 0U, presentSampler_},
+                         {8U, {}, !cloudPass && cloudView_ ? cloudView_ : rtpView_, 0U, 0U, presentSampler_}};
         return device_->create_bind_group(group, error);
     }
 
@@ -2404,13 +2446,71 @@ private:
         std::array<float, 4> aerialSun;
         std::array<float, 4> waterLoss;
         std::array<float, 4> waterGlow;
+        std::array<float, 4> weather;
+        std::array<float, 4> rain;
     };
     [[nodiscard]] PresentConstants present_constants() const {
+        static_assert(sizeof(PresentConstants) <= 256U);
         return {{1.0F, 1.0F, 1.0F, exposure_},
                 {tonemapOperator_, presentSky_.background != 0U ? presentSky_.background : (options_.skyGradient ? 2U : 1U), rtpActive_ ? 1U : 0U, fogActive_ ? 1U : 0U},
-                {skyColor_.x, skyColor_.y, skyColor_.z, 0.0F},
+                {skyColor_.x, skyColor_.y, skyColor_.z, cloudsReady_ ? 1.0F : 0.0F},
                 presentSky_.inverseViewProjection, presentSky_.cameraPosition, presentSky_.sunDirection,
-                presentSky_.sunDisc, presentSky_.aerial, presentSky_.aerialSun, presentSky_.waterLoss, presentSky_.waterGlow};
+                presentSky_.sunDisc, presentSky_.aerial, presentSky_.aerialSun, presentSky_.waterLoss, presentSky_.waterGlow,
+                presentSky_.weather, presentSky_.rain};
+    }
+
+    static bool uses_volume_clouds(::rtp::atmo::WeatherPreset preset) {
+        using ::rtp::atmo::WeatherPreset;
+        switch (preset) {
+            case WeatherPreset::Calm:
+            case WeatherPreset::Breeze:
+            case WeatherPreset::Rain:
+            case WeatherPreset::Storm:
+            case WeatherPreset::Highlands:
+            case WeatherPreset::Cumulus:
+            case WeatherPreset::SunsetTower:
+            case WeatherPreset::SilverTower:
+            case WeatherPreset::CloudSea:
+            case WeatherPreset::GoldenCloudSea:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    bool record_clouds(std::string* error) {
+        const PresentConstants constants = present_constants();
+        if (!device_->write_buffer(cloudConstants_, 0U, std::as_bytes(std::span(&constants, 1U)), error))
+            return false;
+        const auto commands = device_->begin_commands(rhi::QueueKind::Graphics, "player cloudy sky", error);
+        if (!commands) return false;
+        const bool timing = gpu_timestamps_enabled() && ensure_gpu_timestamps(error);
+        const std::uint32_t width = (width_ + 1U) / 2U, height = (height_ + 1U) / 2U;
+        rhi::RenderPassDesc pass;
+        pass.debugName = "player cloudy sky";
+        pass.colors.push_back({cloudTexture_, true, 0.0F, 0.0F, 0.0F, 1.0F});
+        if (!device_->transition_texture(commands, cloudTexture_, ResourceState::ShaderRead, ResourceState::RenderTarget, error) ||
+            (timing && !device_->write_timestamp(commands, gpuTimestamps_, 0U, error)) ||
+            !device_->begin_render_pass(commands, pass, error) ||
+            !device_->bind_graphics_pipeline(commands, cloudPipeline_, error) ||
+            !device_->bind_graphics_bind_group(commands, 0U, cloudGroup_, error) ||
+            !device_->set_viewport(commands, {0.0F, 0.0F, static_cast<float>(width), static_cast<float>(height), 0.0F, 1.0F}, error) ||
+            !device_->set_scissor(commands, {0, 0, width, height}, error) ||
+            !device_->bind_index_buffer(commands, triangleIndices_, 0U, rhi::IndexFormat::Uint32, error) ||
+            !device_->draw_indexed(commands, 3U, 1U, 0U, 0U, 0U, error) ||
+            !device_->end_render_pass(commands, error) ||
+            (timing && !device_->write_timestamp(commands, gpuTimestamps_, 1U, error)) ||
+            !device_->transition_texture(commands, cloudTexture_, ResourceState::RenderTarget, ResourceState::ShaderRead, error))
+            return false;
+        const auto fence = device_->submit(commands, error);
+        if (!fence) return false;
+        if (timing) {
+            if (!device_->fence_complete(fence) || !resolve_timestamp_pair(0U, 1U, stats_.gpu.cloudMs, error)) return false;
+            stats_.gpu.valid = true;
+            recompute_gpu_total();
+        }
+        cloudsReady_ = true;
+        return true;
     }
 
     // Water, bloom and spray: sky, scene and fog are first put together as light, then handed through finish_pass.hpp.
@@ -2713,9 +2813,13 @@ private:
         }
         for (RtpFrame& frame : rtpFrames_)
             if (frame.group) { (void)device_->destroy_bind_group(frame.group, &ignored); frame.group = {}; }
-        for (auto* g : {&presentGroup_, &composeGroup_, &finishedGroups_[0], &finishedGroups_[1]}) { if (*g) (void)device_->destroy_bind_group(*g, &ignored); *g = {}; }
+        for (auto* g : {&presentGroup_, &composeGroup_, &cloudGroup_, &finishedGroups_[0], &finishedGroups_[1]}) { if (*g) (void)device_->destroy_bind_group(*g, &ignored); *g = {}; }
         if (finish_) finish_->release_targets();
         finished_ = false;
+        cloudsReady_ = false;
+        if (cloudView_) (void)device_->destroy_texture_view(cloudView_, &ignored);
+        if (cloudTexture_) (void)device_->destroy_texture(cloudTexture_, &ignored);
+        cloudView_ = {}; cloudTexture_ = {};
         if (rtpView_) (void)device_->destroy_texture_view(rtpView_, &ignored);
         if (rtpTexture_) (void)device_->destroy_texture(rtpTexture_, &ignored);
         rtpView_ = {}; rtpTexture_ = {};
@@ -2749,6 +2853,12 @@ private:
     std::unique_ptr<FinishPass> finish_;
     bool finished_{};
     rhi::BindGroupHandle composeGroup_{};
+    rhi::BindGroupHandle cloudGroup_{};
+    rhi::GraphicsPipelineHandle cloudPipeline_{};
+    rhi::BufferHandle cloudConstants_{};
+    rhi::TextureHandle cloudTexture_{};
+    rhi::TextureViewHandle cloudView_{};
+    bool cloudsReady_{};
     std::array<rhi::BindGroupHandle, 2> finishedGroups_{};
     rhi::GraphicsPipelineHandle composePipeline_{};
     rhi::BufferHandle composeConstants_{};
@@ -2889,6 +2999,8 @@ private:
         std::array<float, 4> aerial{};      // x 1: on, y table range m, z distance scale, w sun-azimuth cos
         std::array<float, 4> aerialSun{};   // rgb sun top-of-atmosphere light x pi, w sun-azimuth sin
         std::array<float, 4> waterLoss{};   // rgb per metre, w 1: on
+        std::array<float, 4> weather{};
+        std::array<float, 4> rain{};
         std::array<float, 4> waterGlow{};
     } presentSky_;
     static constexpr std::uint32_t kAerialSlices = 9U, kAerialHeights = 16U, kAerialDistances = 24U;

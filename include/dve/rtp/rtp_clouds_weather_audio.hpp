@@ -15,6 +15,7 @@
 // Zero external dependencies (pure C++23).
 
 #include "rtp_vfx_tools.hpp"
+#include "weather_presets.hpp"
 
 #include <algorithm>
 #include <array>
@@ -67,31 +68,6 @@ enum class CloudFamily : std::uint8_t {
     return std::nullopt;
 }
 
-enum class WeatherPreset : std::uint8_t {
-    Calm   = 0,
-    Breeze = 1,
-    Rain   = 2,
-    Storm  = 3,
-};
-
-[[nodiscard]] constexpr const char* weather_preset_name(WeatherPreset w) noexcept {
-    switch (w) {
-        case WeatherPreset::Calm:   return "calm";
-        case WeatherPreset::Breeze: return "breeze";
-        case WeatherPreset::Rain:   return "rain";
-        case WeatherPreset::Storm:  return "storm";
-    }
-    return "breeze";
-}
-
-[[nodiscard]] inline std::optional<WeatherPreset> parse_weather_preset_arg(std::string_view s) noexcept {
-    if (s == "calm")   return WeatherPreset::Calm;
-    if (s == "breeze") return WeatherPreset::Breeze;
-    if (s == "rain")   return WeatherPreset::Rain;
-    if (s == "storm")  return WeatherPreset::Storm;
-    return std::nullopt;
-}
-
 struct CloudFamilySpec {
     std::array<float, 3> span_km;
     float center_y_km;
@@ -112,27 +88,6 @@ struct CloudFamilySpec {
         case CloudFamily::SeaOfClouds:   return {{24.0f, 7.0f, 24.0f}, 1.3f, 21.0f, 0.40f, true};
     }
     return {{11.6f, 7.5f, 11.6f}, 2.0f, 36.0f, 0.42f, false};
-}
-
-struct WeatherParams {
-    float wind_mps       = 8.5f;
-    float cloud_coverage = 0.38f;
-    float cloud_darkness = 0.05f;
-    float cloud_base_m   = 1200.0f;
-    float rain_intensity = 0.0f;
-    float lightning_rate = 0.0f;
-    float haze           = 1.3f;
-    float mist           = 0.0f;
-};
-
-[[nodiscard]] constexpr WeatherParams get_weather_preset(WeatherPreset w) noexcept {
-    switch (w) {
-        case WeatherPreset::Calm:   return { 3.2f, 0.18f, 0.00f, 1400.0f, 0.00f, 0.00f, 1.0f, 0.00f};
-        case WeatherPreset::Breeze: return { 8.5f, 0.38f, 0.05f, 1200.0f, 0.00f, 0.00f, 1.3f, 0.00f};
-        case WeatherPreset::Rain:   return {11.0f, 0.92f, 0.55f,  800.0f, 0.65f, 0.10f, 1.6f, 0.05f};
-        case WeatherPreset::Storm:  return {21.0f, 0.95f, 0.85f,  650.0f, 0.85f, 0.70f, 1.6f, 0.05f};
-    }
-    return {8.5f, 0.38f, 0.05f, 1200.0f, 0.00f, 0.00f, 1.3f, 0.00f};
 }
 
 struct alignas(16) LightningSegment {

@@ -146,6 +146,7 @@ int run() {
 
     std::string error;
     VulkanPlayerRendererOptions options;     // offscreen: readback every frame
+    options.halfResolutionClouds = true;
     std::unique_ptr<IPlayerRenderer> gpu = make_vulkan_player_renderer(options, &error);
     if (!gpu) {
         if (std::getenv("DVE_REQUIRE_VULKAN") != nullptr) throw std::runtime_error("Vulkan required: " + error);
@@ -161,6 +162,96 @@ int run() {
     const Rgba8Image firstGpu = *gpuFrame;
     const PlayerRenderStats gpuStats = gpu->last_stats();
     require(gpuStats.voxelInstances == 2U, "GPU renderer did not see both voxel objects");
+
+    // Look above the horizon and freeze time independently of the frame count.
+    {
+        PlayerRenderView sky = view;
+        sky.camera.target = {2.6F, 4.0F, 0.0F};
+        const auto frame = [&]() {
+            const bool ok = gpu->render(sky, &error) && gpu->present(&error);
+            require(ok && gpu->readback(), "weather frame: " + error);
+            return gpu->readback()->pixels;
+        };
+        const auto originalTarget = sky.camera.target;
+        sky.camera.target = {1.0F, 1.75F, 0.0F};
+        const auto objects = sky.objects;
+        sky.objects = {};
+        const auto background = frame();
+        sky.objects = objects;
+        const auto clearWithGeometry = frame();
+        sky.weather = ::rtp::atmo::WeatherPreset::Breeze;
+        const auto reducedClouds = frame();
+        sky.averageFrames = true;
+        const auto fullClouds = frame();
+        require(reducedClouds != fullClouds, "the reduced sky and full-resolution still use different sample grids");
+        // With weather off, the empty scene identifies the pixels that contain voxels.
+        std::size_t geometryPixels = 0;
+        for (std::size_t i = 0; i < clearWithGeometry.size(); i += 4U) {
+            if (clearWithGeometry[i] == background[i] && clearWithGeometry[i+1] == background[i+1] &&
+                clearWithGeometry[i+2] == background[i+2])
+                continue;
+            require(reducedClouds[i] == fullClouds[i] && reducedClouds[i+1] == fullClouds[i+1] &&
+                    reducedClouds[i+2] == fullClouds[i+2], "reduced sky must preserve geometry pixels");
+            ++geometryPixels;
+        }
+        require(geometryPixels > 0U, "weather scene has a visible voxel silhouette");
+        sky.averageFrames = false;
+        sky.weather.reset();
+        sky.camera.target = originalTarget;
+        const auto clear = frame();
+        sky.weather = ::rtp::atmo::WeatherPreset::Breeze;
+        const auto clouds = frame();
+        require(clouds != clear, "clouds should change the sky");
+        sky.weatherSeconds = 25.0;
+        require(frame() != clouds, "wind should advect dry clouds");
+        sky.weather = ::rtp::atmo::WeatherPreset::Storm;
+        const auto storm = frame();
+        require(frame() == storm, "frozen weather should be repeatable");
+        sky.weatherSeconds += 0.05;
+        require(frame() != storm, "storm should move");
+        sky.weather.reset();
+        require(frame() == clear, "disabling weather should restore the clear sky");
+        auto previous = clear;
+        for (const std::string name : {"cirrus", "dusk", "highlands", "coastal", "cumulus",
+                                       "anvil", "lightning", "altocumulus", "iridescent", "nacreous",
+                                       "sunset-tower", "silver-tower", "cloud-sea", "golden-cloud-sea", "asperitas",
+                                       "mammatus", "lenticular", "nimbostratus", "cirrostratus", "virga"}) {
+            sky.weather = ::rtp::atmo::parse_weather_preset_arg(name);
+            require(sky.weather && name == ::rtp::atmo::weather_preset_name(*sky.weather), "weather lookup: " + name);
+            sky.weatherSeconds = 0.0;
+            const auto first = frame();
+            require(first != clear && first != previous, "distinct sky: " + name);
+            sky.weatherSeconds = 30.0;
+            require(frame() != first, "clouds move with time: " + name);
+            if (name == "anvil" || name == "lightning") {
+                // Look across the horizon so the channel and the rain shaft are visible.
+                const auto target = sky.camera.target;
+                sky.camera.target = {2.6F, 3.2F, 0.0F};
+                sky.weatherSeconds = 0.0;
+                const auto strike = frame();
+                require(frame() == strike, "repeatable lightning: " + name);
+                sky.weatherSeconds = 1.0;
+                const auto after = frame();
+                std::size_t brightened = 0;
+                for (std::size_t i = 0; i < strike.size(); i += 4)
+                    if (strike[i] > after[i] + 24) ++brightened;
+                require(brightened > 20, "lightning should illuminate the air then fade: " + name);
+                sky.camera.target = target;
+            }
+            previous = first;
+        }
+        // Point below the horizon with no geometry so only precipitation can move.
+        sky.objects = {};
+        sky.camera.target = {2.6F, -2.0F, 0.0F};
+        sky.weather = ::rtp::atmo::WeatherPreset::Rain;
+        const auto rain = frame();
+        sky.weatherSeconds += 0.05;
+        require(frame() != rain, "rain streaks should fall independently of clouds");
+        sky.weather = ::rtp::atmo::WeatherPreset::Calm;
+        const auto dry = frame();
+        sky.weatherSeconds += 0.05;
+        require(frame() == dry, "calm skies should have no precipitation");
+    }
 
     CpuPlayerRendererOptions cpuOptions;
     cpuOptions.quality = CpuRenderQuality::Fast;

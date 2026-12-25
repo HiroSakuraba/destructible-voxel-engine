@@ -228,12 +228,79 @@ about A pale granite wall where shells fell off in nested arches, with black wat
 tags yosemite mountain climbing huge arches
 make cliff:big-wall
 voxel 0.3
-field size=170 spacing=1 seed=3 quality=game
+field size=150 spacing=1 seed=3 quality=game
 light sky=physical azimuth=225 height=40 exposure=0.6
-ground soil=loam hills=0 bumps=0.05 tile=3 clearing=27 shade=0.4 cover=0.6
-layer trees density=0.022 spacing=3.4 footprint=1 scale=0.7..1.3
-plant "Douglas Fir" variants=2 height=9 weight=2
-plant "Norway Spruce" variants=2 height=8
+ground soil=loam hills=0 bumps=0.05 tile=3 shade=0.4 cover=0.6
+place "Norway Spruce" seed=1 height=9 x=-16.9 z=16.5 turn=37 scale=1.12
+place "Norway Spruce" seed=2 height=9 x=-39.0 z=29.8 turn=109 scale=0.58
+place "Douglas Fir" seed=1 height=9 x=-6.4 z=15.4 turn=217 scale=0.59
+place "Douglas Fir" seed=1 height=9 x=12.5 z=29.8 turn=299 scale=0.83
+place "Norway Spruce" seed=1 height=9 x=45.7 z=15.2 turn=148 scale=0.84
+place "Douglas Fir" seed=2 height=9 x=3.9 z=29.3 turn=349 scale=0.68
+place "Douglas Fir" seed=1 height=9 x=-12.2 z=28.3 turn=30 scale=0.98
+place "Norway Spruce" seed=2 height=9 x=-0.3 z=27.6 turn=238 scale=0.96
+place "Norway Spruce" seed=2 height=9 x=-4.5 z=19.8 turn=357 scale=1.10
+place "Douglas Fir" seed=1 height=9 x=-40.1 z=19.8 turn=175 scale=1.06
+place "Douglas Fir" seed=2 height=9 x=-20.4 z=50.8 turn=214 scale=0.67
+place "Douglas Fir" seed=1 height=9 x=-15.2 z=47.9 turn=342 scale=0.60
+place "Douglas Fir" seed=2 height=9 x=30.6 z=20.9 turn=254 scale=0.96
+place "Norway Spruce" seed=2 height=9 x=-4.2 z=42.5 turn=242 scale=1.04
+place "Douglas Fir" seed=2 height=9 x=-41.8 z=36.7 turn=295 scale=1.25
+place "Douglas Fir" seed=1 height=9 x=-11.0 z=33.7 turn=236 scale=0.80
+place "Douglas Fir" seed=1 height=9 x=10.6 z=26.1 turn=147 scale=0.64
+place "Norway Spruce" seed=1 height=9 x=-24.2 z=22.5 turn=41 scale=0.67
+place "Douglas Fir" seed=2 height=9 x=-9.4 z=19.2 turn=220 scale=1.15
+place "Douglas Fir" seed=2 height=9 x=-21.3 z=23.3 turn=194 scale=1.22
+place "Douglas Fir" seed=1 height=9 x=-33.5 z=16.9 turn=119 scale=0.56
+place "Douglas Fir" seed=1 height=9 x=31.8 z=17.0 turn=74 scale=0.84
+place "Douglas Fir" seed=2 height=9 x=43.5 z=34.7 turn=316 scale=1.01
+place "Norway Spruce" seed=1 height=9 x=23.0 z=24.8 turn=348 scale=1.11
+place "Douglas Fir" seed=2 height=9 x=-10.3 z=22.8 turn=324 scale=0.83
+place "Douglas Fir" seed=1 height=9 x=-29.7 z=51.0 turn=56 scale=0.79
+place "Douglas Fir" seed=2 height=9 x=-43.0 z=15.0 turn=51 scale=1.21
+place "Douglas Fir" seed=1 height=9 x=10.9 z=15.4 turn=192 scale=0.65
+place "Norway Spruce" seed=1 height=9 x=-13.0 z=16.0 turn=238 scale=0.89
+place "Douglas Fir" seed=1 height=9 x=24.0 z=37.2 turn=354 scale=0.66
+place "Douglas Fir" seed=2 height=9 x=-45.8 z=49.0 turn=75 scale=1.03
+place "Douglas Fir" seed=1 height=9 x=39.8 z=38.1 turn=329 scale=1.15
+place "Douglas Fir" seed=2 height=9 x=18.8 z=18.8 turn=85 scale=0.80
+place "Douglas Fir" seed=2 height=9 x=-26.6 z=28.0 turn=325 scale=0.71
+place "Norway Spruce" seed=1 height=9 x=29.9 z=51.1 turn=122 scale=1.12
+place "Douglas Fir" seed=2 height=9 x=23.0 z=18.0 turn=182 scale=1.06
+place "Douglas Fir" seed=1 height=9 x=47.0 z=39.8 turn=99 scale=1.03
+place "Norway Spruce" seed=2 height=9 x=43.8 z=24.4 turn=178 scale=1.22
+place "Douglas Fir" seed=1 height=9 x=-26.2 z=17.3 turn=319 scale=1.24
+place "Norway Spruce" seed=1 height=9 x=39.3 z=21.0 turn=338 scale=0.63
+place "Douglas Fir" seed=1 height=9 x=-28.9 z=45.3 turn=325 scale=0.78
+place "Norway Spruce" seed=1 height=9 x=-33.5 z=46.2 turn=74 scale=0.98
+place "Douglas Fir" seed=2 height=9 x=42.0 z=16.6 turn=10 scale=0.56
+place "Douglas Fir" seed=1 height=9 x=2.6 z=47.9 turn=99 scale=1.13
+place "Douglas Fir" seed=2 height=9 x=-19.9 z=18.3 turn=132 scale=0.93
+place "Norway Spruce" seed=1 height=9 x=23.0 z=45.8 turn=264 scale=0.84
+place "Douglas Fir" seed=2 height=9 x=40.1 z=26.5 turn=268 scale=0.91
+place "Norway Spruce" seed=1 height=9 x=35.8 z=39.1 turn=76 scale=0.67
+place "Douglas Fir" seed=2 height=9 x=-2.5 z=36.4 turn=166 scale=1.03
+place "Norway Spruce" seed=2 height=9 x=2.9 z=25.7 turn=286 scale=0.59
+place "Douglas Fir" seed=1 height=9 x=-29.6 z=15.2 turn=231 scale=0.94
+place "Douglas Fir" seed=2 height=9 x=-5.4 z=31.1 turn=262 scale=0.69
+place "Norway Spruce" seed=1 height=9 x=-21.4 z=26.7 turn=259 scale=1.21
+place "Norway Spruce" seed=2 height=9 x=19.1 z=44.6 turn=132 scale=1.20
+place "Douglas Fir" seed=1 height=9 x=37.7 z=17.5 turn=213 scale=0.64
+place "Norway Spruce" seed=1 height=9 x=16.3 z=39.5 turn=79 scale=1.21
+place "Douglas Fir" seed=1 height=9 x=13.8 z=21.7 turn=70 scale=1.23
+place "Douglas Fir" seed=2 height=9 x=-26.9 z=49.1 turn=249 scale=0.66
+place "Douglas Fir" seed=1 height=9 x=19.8 z=51.6 turn=215 scale=0.69
+place "Douglas Fir" seed=1 height=9 x=-17.4 z=36.3 turn=283 scale=0.87
+place "Douglas Fir" seed=2 height=9 x=19.5 z=22.3 turn=151 scale=0.91
+place "Norway Spruce" seed=2 height=9 x=-41.8 z=51.1 turn=53 scale=0.61
+place "Douglas Fir" seed=2 height=9 x=-21.9 z=46.3 turn=66 scale=1.12
+place "Norway Spruce" seed=2 height=9 x=33.6 z=34.0 turn=207 scale=0.65
+place "Douglas Fir" seed=1 height=9 x=19.2 z=15.6 turn=352 scale=0.68
+place "Douglas Fir" seed=1 height=9 x=-46.4 z=15.6 turn=311 scale=1.15
+place "Douglas Fir" seed=1 height=9 x=-41.6 z=43.8 turn=173 scale=1.25
+place "Norway Spruce" seed=1 height=9 x=-7.9 z=46.8 turn=22 scale=0.92
+place "Douglas Fir" seed=2 height=9 x=-28.6 z=20.1 turn=105 scale=0.75
+place "Douglas Fir" seed=2 height=9 x=0.0 z=17.0 turn=9 scale=1.25
 view main x=18.48 z=84 eye=17 to_x=0 to_z=0 to_eye=19 fov=42
 
 preset striped-granite-wall
@@ -343,7 +410,7 @@ make cliff:sheeted-face moss=cushion width=9 tall=6 crust=0.7 spots=0.5 grey=0.9
 voxel 0.06
 field size=60 spacing=1 seed=2 quality=game
 light sky=physical azimuth=225 height=40 exposure=0.6
-ground soil=litter hills=0 bumps=0.05 tile=3 clearing=8 shade=0.4 cover=0.6
+ground soil=litter hills=0 bumps=0.05 tile=3 shade=0.4 cover=0.6
 view main x=1.98 z=9 eye=2.2 to_x=0 to_z=0 to_eye=2.8 fov=46
 
 preset desert-sandstone-fins
@@ -365,3 +432,23 @@ field size=110 spacing=1 seed=1 quality=game
 light sky=physical azimuth=225 height=40 exposure=0.6
 ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
 view main x=14.52 z=66 eye=24 to_x=0 to_z=0 to_eye=22 fov=44
+
+preset tan-granite-block-ledges
+about Sharp-edged tan granite blocks in layers, with thin slabs between them
+tags brown beige ledges layers quarry blocks
+make cliff:granite granite=granite rock_color=#c9b48c rock_color2=#a38a66 thin_share=0.06 thin_color=#8f7a5c loose=0.95 dip=5 bed=0.34 edge=0.012 rust=0.2 missing=0.3 lean=0.15 blocks=1.1 width=9 tall=4.4
+voxel 0.05
+field size=30 spacing=1 seed=1 quality=game
+light sky=physical azimuth=225 height=40 exposure=0.6
+ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
+view main x=0.6 z=4.9 eye=1.9 to_x=0 to_z=0 to_eye=2.1 fov=54
+
+preset golden-sandstone-blocks
+about Great golden and rust-red sandstone blocks laid like masonry
+tags yellow orange ledges ruin blocks
+make cliff:strata rock_color=#c9b48c rock_color2=#a38a66 thin_color=#8f7a5c thin_share=0.10 thin_bed=0.05 rust=0.22 loose=0.95 dip=5 bed=0.36 missing=0.3 lean=0.15 blocks=1.3 width=9 tall=4.4
+voxel 0.05
+field size=30 spacing=1 seed=1 quality=game
+light sky=physical azimuth=225 height=40 exposure=0.6
+ground soil=gravel hills=0 bumps=0.01 tile=3 shade=0.75
+view main x=0.6 z=4.9 eye=1.9 to_x=0 to_z=0 to_eye=2.1 fov=54

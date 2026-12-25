@@ -130,7 +130,7 @@ Every dial works on every one of them, so they can be mixed: `cliff:ribs arches=
 - Colour, 0 to 1: `streaks` (black), `white`, `rust`, `gold` (where it broke lately, and where rain does not come), `grey` (old skin), `crust` (black
   lichen), `spots` (orange lichen), `soil` on ledges; `streak_size`; `streak_color`, `gold_color`, `rust_color`, `grey_color`, `spot_color`, `soil_color`.
 - Plants: `plants` and `top_plants` say how many; `plant` and `top_plant` which, with their height in metres:
-  `plant="Douglas Fir@2.4,Blue Fescue@0.3"`. Large ones need a ledge, small ones also take cracks.
+  `plant="Douglas Fir@2.4,grass:blue-fescue@0.3"`. Large ones need a ledge, small ones also take cracks.
 - `granite=NAME` cuts the wall from any stone above. `moss=` and `lichen=` grow on it. Veins, pockets and ore are for the faces of blocks.
 
 ### Veins, pockets and crystals in a face

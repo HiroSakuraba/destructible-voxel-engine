@@ -49,8 +49,8 @@ void read_file(const std::filesystem::path& path, Store& to) {
             if (const auto it = now.spec.settings.find("seed"); it != now.spec.settings.end()) { now.spec.seed = static_cast<std::uint32_t>(std::strtoul(it->second.c_str(), nullptr, 10)); now.spec.settings.erase(it); }
             if (const auto it = now.spec.settings.find("height"); it != now.spec.settings.end()) { now.spec.heightMeters = std::strtof(it->second.c_str(), nullptr); now.spec.settings.erase(it); }
         } else if (word == "voxel") { now.voxelMeters = std::strtof(rest.c_str(), nullptr); if (!(now.voxelMeters >= 0.002F && now.voxelMeters <= 1.0F)) wrong("voxel must be a number from 0.002 to 1 (metres)"); }
-        else if (word == "field" || word == "light" || word == "ground" || word == "view" || word == "wind") now.scene += text + '\n';
-        else wrong("'" + word + "' is not known: preset, about, tags, make, voxel, field, light, ground, wind or view");
+        else if (word == "field" || word == "light" || word == "ground" || word == "view" || word == "wind" || word == "place" || word == "layer" || word == "plant") now.scene += text + '\n';
+        else wrong("'" + word + "' is not known: preset, about, tags, make, voxel, field, light, ground, wind, view, place, layer or plant");
     }
     finish();
 }

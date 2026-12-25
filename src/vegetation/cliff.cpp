@@ -331,7 +331,7 @@ Float3 Cliff::paint(Float3 p, Float3 n, Cell c, char kind, bool soft_, float ton
     if (n.y > 0.5F) color = mix(color, soft_ || d.grit > 0.5F ? hex(0x6B5A45) : pale(color, 0.4F) * 1.25F, 0.45F * soft(0.5F, 0.95F, n.y) * mid * 1.6F); // dust and soil lie on ledges
     return color;
 }
-PlantInside Cliff::inside(Float3 p) const { if (wall_) return {wall_->bare(p), true}; if (lode_ && lode_->vein(p) < 0.0F) return lode_->inside(p); return {bare(p), true}; }
+PlantInside Cliff::inside(Float3 p) const { if (wall_) { if (!wall_->rock(p)) { PlantInside out; out.air = true; return out; } return {wall_->bare(p), true}; } if (lode_ && lode_->vein(p) < 0.0F) return lode_->inside(p); return {bare(p), true}; }
 Float3 Cliff::bare(Float3 p) const { if (pocket_) if (const int k = pocket_->rock(p); k != 0) { const float n = noise3(p * 17.0F, salt_ + 77U); return k == 2 ? hex(0xDAD6CF) * (0.75F + 0.3F * n) : n < 0.33F ? hex(0x77736F) : n > 0.80F ? hex(0x2E2A27) : pocket_->dials().feldspar * (0.65F + 0.5F * n); } const Cell c = cell_at(back(p)); const bool thin = !d_.columns && beds_[static_cast<std::size_t>(c.l)].soft; const float tone = d_.columns ? 0.5F : beds_[static_cast<std::size_t>(c.l)].tone; if (stone_ && !thin) return stone_->broad(p - stoneMiddle_) * (0.84F + 0.32F * noise3(p * 90.0F, salt_ + 79U)); return (thin ? d_.softer : mix(d_.hard, d_.hard2, tone)) * (0.8F + 0.35F * noise3(p * 21.0F, salt_ + 79U)); }
 
 // Share of the sky and of the light around that reaches a point

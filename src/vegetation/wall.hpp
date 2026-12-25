@@ -24,6 +24,7 @@ public:
     void build(Builder& b, int level) const;
     [[nodiscard]] Float3 color(Float3 p, Float3 n) const;
     [[nodiscard]] Float3 bare(Float3 p) const { return stone_->broad(p - middle()) * (0.85F + 0.3F * noise3(p * 7.0F, salt_ + 5U)); }
+    [[nodiscard]] bool rock(Float3 p) const noexcept { return air(p) < 0.5F * step(0); } // not so where only plants are
     [[nodiscard]] std::vector<PlantMaterial> guests() const;
     [[nodiscard]] const Dials& dials() const noexcept { return d_; }
     [[nodiscard]] Float3 middle() const noexcept { return {0, 0.5F * d_.tall, 0}; }

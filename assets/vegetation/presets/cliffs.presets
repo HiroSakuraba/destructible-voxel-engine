@@ -426,7 +426,7 @@ view main x=5.5 z=25 eye=5 to_x=0 to_z=0 to_eye=7.5 fov=46
 preset dark-storm-headland
 about A dark, steep sea cape with white streaks, bare on top
 tags dark coast sea storm black
-make cliff:headland granite=storm-grey grey_color=#5c6066 gold=0.02 white=0.75 crust=0.5 lean=0.02 top_plant=none plants=10 top_plants=0
+make cliff:headland granite=storm-grey granite_lightness=0.42 grey_color=#3f4348 gold=0.02 white=0.6 crust=0.75 lean=0.02 top_plant=none plants=10 top_plants=0
 voxel 0.25
 field size=110 spacing=1 seed=1 quality=game
 light sky=physical azimuth=225 height=40 exposure=0.6

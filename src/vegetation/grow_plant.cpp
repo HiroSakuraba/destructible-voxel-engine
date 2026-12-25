@@ -402,6 +402,7 @@ void shade_crown(PlantLevel& level, Float3 low, Float3 high) {
 
 // Triangles that hang together are one leaf: they share a number, by which season and flutter tell leaves apart.
 void number_leaves(PlantAsset& plant) {
+    if (plant.autumn.tiles < 0.0F) return; // ice: the top byte of shade is which way its sky lies, not a leaf number
     PlantLevel& level = plant.levels.front();
     std::vector<std::uint32_t> parent(level.vertices.size());
     std::iota(parent.begin(), parent.end(), 0U);

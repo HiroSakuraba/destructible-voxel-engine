@@ -103,11 +103,12 @@ std::optional<PlantPreset> plant_preset(std::string_view name, std::string* erro
 
 std::string preset_line(const PlantPreset& p) { std::string s = quoted(p.spec.species); if (p.spec.seed != 1U) s += " seed=" + std::to_string(p.spec.seed); if (p.spec.heightMeters > 0.0F) { std::ostringstream h; h << " height=" << p.spec.heightMeters; s += h.str(); } for (const auto& [k, v] : p.spec.settings) s += ' ' + k + '=' + quoted(v); return s; }
 
-std::string preset_scene(const PlantPreset& p, float voxels, bool film) {
+std::string preset_scene(const PlantPreset& p, float voxels, bool film, const PlantSpec* overrides) {
     const std::string form = p.spec.species.find(':') == std::string::npos ? "tree" : p.spec.species.substr(0U, p.spec.species.find(':'));
     const bool piece = has(form, {"crystal", "metal", "ore", "specimen"}), small = piece || form == "soil" || has(form, {"stone", "fungus", "moss", "lichen", "twig", "leaf", "litter"}), rock = has(form, {"cliff", "cave"}), tree = form == "tree", soil = form == "soil", bank = form == "bank";
-    float square = 2.4F; if (const auto it = p.spec.settings.find("size"); soil && it != p.spec.settings.end()) { try { square = std::stof(it->second); } catch (...) {} }
-    float tall = 0.0F; if (bank) { try { if (const auto it = p.spec.settings.find("tall"); it != p.spec.settings.end()) tall = std::stof(it->second); } catch (...) {} } if (p.spec.heightMeters > 0.0F) tall = p.spec.heightMeters; if (tall <= 0.0F) tall = bank_height(p.spec.species.substr(std::min<std::size_t>(5U, p.spec.species.size())));
+    const auto setting = [&](const char* key) -> const std::string* { if (overrides) if (const auto it = overrides->settings.find(key); it != overrides->settings.end()) return &it->second; const auto it = p.spec.settings.find(key); return it == p.spec.settings.end() ? nullptr : &it->second; };
+    float square = 2.4F; if (const std::string* size = setting("size"); soil && size) { try { square = std::stof(*size); } catch (...) {} }
+    float tall = 0.0F; if (bank) { try { if (const std::string* t = setting("tall")) tall = std::stof(*t); } catch (...) {} } if (p.spec.heightMeters > 0.0F) tall = p.spec.heightMeters; if (overrides && overrides->heightMeters > 0.0F) tall = overrides->heightMeters; if (tall <= 0.0F) tall = bank_height(p.spec.species.substr(std::min<std::size_t>(5U, p.spec.species.size())));
     const auto given = [&](const char* word) { return p.scene.starts_with(std::string(word) + ' ') || p.scene.find('\n' + std::string(word) + ' ') != std::string::npos; };
     std::ostringstream s; s << "DVE_VEGETATION 1\n# " << p.name << ": " << p.about << '\n';
     if (!given("field")) s << "field size=" << (tree ? 120 : rock ? 60 : 40) << " spacing=" << (tree || rock ? 1.0F : 0.25F) << " seed=1 quality=" << (film ? "film" : "game") << '\n';
@@ -115,7 +116,9 @@ std::string preset_scene(const PlantPreset& p, float voxels, bool film) {
     if (!given("light")) s << (piece ? "light sky=studio exposure=1.3\n" : soil ? "light sky=physical azimuth=300 height=40 exposure=1.3\n" : bank ? "light sky=physical azimuth=212 height=52 exposure=1.3 sun=0.7\n" : form == "root" ? "light sky=physical azimuth=215 height=48 exposure=1.2 sun=0.8\n" : "light sky=physical azimuth=215 height=42 exposure=0.5\n");
     if (!given("ground") && piece) s << "ground none\n";
     else if (!given("ground")) s << "ground soil=" << (small || form == "stump" || bank || form == "root" || form == "log" ? "dirt" : rock ? "gravel" : tree || form == "turf" ? "loam" : "dirt") << " hills=0 bumps=" << (small || bank || form == "root" ? 0.0F : 0.05F) << " tile=" << (small ? 1.5F : 3.0F) << " shade=0.4" << (form == "turf" || tree ? " cover=0.6" : "") << '\n';
-    s << p.scene << "place preset:" << p.name << " x=0 z=0" << (soil || bank ? " repeat=3" : ""); if (voxels > 0.0F) s << " voxels=" << voxels; s << '\n';
+    s << p.scene << "place preset:" << p.name << " x=0 z=0" << (soil || bank ? " repeat=3" : "");
+    if (overrides) { if (overrides->seed != 1U) s << " seed=" << overrides->seed; if (overrides->heightMeters > 0.0F) s << " height=" << overrides->heightMeters; for (const auto& [k, v] : overrides->settings) s << ' ' << k << '=' << quoted(v); }
+    if (voxels > 0.0F) s << " voxels=" << voxels; s << '\n';
     if (!given("view") && soil) s << "view main x=0 z=" << 0.45F * square << " eye=" << 0.55F * square << " to_x=0 to_z=0 to_eye=0 fov=46\n";
     else if (!given("view") && bank) s << "view main x=0 z=" << 0.5F + 1.65F * tall << " eye=" << 0.25F + 1.05F * tall << " to_x=0 to_z=0 to_eye=" << 0.62F * tall << " fov=42\n";
     else if (!given("view")) s << "view main fit=" << (piece ? 1.1F : rock ? 1.25F : 0.95F) << " from=" << (piece ? 0 : rock ? 8 : 18) << " above=" << (piece ? 6 : form == "moss" || form == "litter" ? 28 : small ? 20 : rock ? 5 : tree ? 3 : 10) << " fov=" << (rock ? 50 : 32) << '\n';

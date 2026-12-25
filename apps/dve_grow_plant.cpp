@@ -69,7 +69,7 @@ int main(int argc, char** argv) {
     PlantAsset plant; std::string error;
     if (spec.species.starts_with("preset:")) {
         const auto preset = plant_preset(spec.species, &error); if (!preset) { std::cerr << error << '\n'; return 1; }
-        if (out.ends_with(".veg")) { std::ofstream to(out, std::ios::binary); to << preset_scene(*preset, voxel, spec.quality == PlantQuality::Film); std::cout << "scene -> " << out << '\n'; return to ? 0 : 1; }
+        if (out.ends_with(".veg")) { std::ofstream to(out, std::ios::binary); to << preset_scene(*preset, voxel, spec.quality == PlantQuality::Film, &spec); std::cout << "scene -> " << out << '\n'; return to ? 0 : 1; }
         if (!(voxel > 0.0F)) voxel = preset->voxelMeters;
     }
     if (!(voxel > 0.0F)) voxel = 0.1F;

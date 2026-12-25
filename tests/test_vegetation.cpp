@@ -128,6 +128,16 @@ void crystals() {
     const std::map<std::string, std::string> plain{{"map", "128"}}; const PlantAsset geode = grow("specimen:geode", plain); check(geode.crystals && geode.crystals->scene->crystals.size() > 200U, "a geode has few crystals");
     if (geode.crystals) {
         const auto mesh = crystals_to_polygons(*geode.crystals, 1U); check(mesh && !mesh->indices.empty() && mesh->crystals && !mesh->crystals->shadow, "crystals as polygons");
+        // A scaled copy of a rock carries scaled crystals: geometry and optical placement together
+        const auto big = scaled_crystal_polygons(mesh, 2.0F);
+        const auto near = [](float a, float b) { return std::abs(a - b) < 1.0e-6F * (1.0F + std::abs(b)); };
+        check(big && big != mesh && scaled_crystal_polygons(mesh, 1.0F) == mesh && big->contentHash != mesh->contentHash, "scaled crystals are their own asset");
+        if (big && mesh && !mesh->vertices.empty() && mesh->crystals && big->crystals && !mesh->crystals->placements.empty()) {
+            check(near(big->vertices[0].position.x, 2.0F * mesh->vertices[0].position.x) &&
+                  near(big->bounds.maximum.y, 2.0F * mesh->bounds.maximum.y) &&
+                  near(big->crystals->placements[0].x.x, 2.0F * mesh->crystals->placements[0].x.x) &&
+                  near(big->crystals->placements[0].at.z, 2.0F * mesh->crystals->placements[0].at.z), "scaled crystals keep geometry and optics together");
+        }
         const auto cubes = crystals_to_voxels(*geode.crystals, 0.003F, 2U); check(cubes && cubes->object.occupied_voxel_count() > 1000U && cubes->crystals, "crystals as voxels");
     }
     both_forms("specimen:dogtooth", 0.006F, plain); check(grow("specimen:geode", {{"map", "128"}, {"crystals", "0"}}).crystals == nullptr, "crystals=0 still grew some");

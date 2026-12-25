@@ -148,8 +148,10 @@ bool FinishPass::prepare(std::string* error) {
     desc.usage = rhi::TextureUsage::RenderTarget | rhi::TextureUsage::Sampled;
     desc.initialState = rhi::ResourceState::ShaderRead;
     desc.debugName = "player finished light";
-    for (std::size_t i = 0; i < textures_.size(); ++i)
-        if (!(textures_[i] = device_->create_texture(desc, error)) || !(views_[i] = device_->create_texture_view({textures_[i], 0U, 1U, 0U, 1U, "player finished light view"}, error))) return false;
+    for (std::size_t i = 0; i < textures_.size(); ++i) {
+        if (!textures_[i] && !(textures_[i] = device_->create_texture(desc, error))) return false;
+        if (!views_[i] && !(views_[i] = device_->create_texture_view({textures_[i], 0U, 1U, 0U, 1U, "player finished light view"}, error))) return false;
+    }
     return true;
 }
 

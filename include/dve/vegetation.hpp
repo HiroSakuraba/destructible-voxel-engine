@@ -180,6 +180,10 @@ void add_preset_folder(const std::filesystem::path& folder);        // one's own
 [[nodiscard]] CookedPolygonAsset plant_to_polygons(const PlantAsset& plant, std::size_t level, std::uint64_t objectId);
 
 [[nodiscard]] std::shared_ptr<const CookedPolygonAsset> crystals_to_polygons(const PlantCrystals& crystals, std::uint64_t objectId);
+// The same clear crystals at another size: geometry and optical placement scaled together, so a copy
+// of a rock and its crystals stay together. A scale of 1 returns the asset itself.
+[[nodiscard]] std::shared_ptr<const CookedPolygonAsset> scaled_crystal_polygons(
+    const std::shared_ptr<const CookedPolygonAsset>& asset, float scale);
 [[nodiscard]] std::shared_ptr<const CookedVoxelAsset> crystals_to_voxels(const PlantCrystals& crystals, float voxelSizeMeters, std::uint64_t objectId);
 
 // ---- Fields ----------------------------------------------------------------------------------------------------

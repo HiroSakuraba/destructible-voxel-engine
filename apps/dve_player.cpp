@@ -18,6 +18,7 @@
 #include <iomanip>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <optional>
 #include <sstream>
@@ -35,8 +36,8 @@
 #include "dve/platform/sdl_application_host.hpp"
 #include "dve/player/frame_image.hpp"
 #include "dve/player/player_app.hpp"
-#if defined(DVE_ENABLE_RTP_PLUGIN)
 #include "dve/render/image_denoiser.hpp"
+#if defined(DVE_ENABLE_RTP_PLUGIN)
 #include "dve/render/scene_voxel_grid.hpp"
 #include "dve/rtp_plugin.hpp"
 #endif
@@ -899,6 +900,9 @@ int run(int argc, char** argv) {
 
     float interpolationAlpha = 1.0F;
     std::vector<GameRenderObject> objects;
+    // Clear crystals of scaled rock copies, one scaled asset per (group, scale); kept across frames
+    // so the renderers' caches see the same asset each frame.
+    std::map<std::pair<const CookedPolygonAsset*, float>, std::shared_ptr<const CookedPolygonAsset>> scaledCrystals;
     FrameTimes renderTimes;
     FrameTimes frameTimes;
     FrameTimes tickTimes;
@@ -1003,8 +1007,12 @@ int run(int argc, char** argv) {
                         crystal.materials = group.crystalVoxels->materials; crystal.crystals = group.crystalVoxels->crystals.get();
                         crystal.voxelSizeMeters = group.crystalVoxels->voxelSizeMeters; crystal.voxelScale = {at.scale, at.scale, at.scale};
                     } else {
-                        crystal.kind = GameGeometryKind::Polygon; crystal.polygon = group.crystalPolygons.get();
-                        crystal.crystals = group.crystalPolygons->crystals.get();
+                        // Polygon objects carry no scale, so a scaled copy gets scaled crystals
+                        // (geometry and optical placement together), as the voxel branch does above.
+                        auto& scaled = scaledCrystals[{group.crystalPolygons.get(), at.scale}];
+                        if (!scaled) scaled = vegetation::scaled_crystal_polygons(group.crystalPolygons, at.scale);
+                        crystal.kind = GameGeometryKind::Polygon; crystal.polygon = scaled.get();
+                        crystal.crystals = scaled->crystals.get();
                     }
                     objects.push_back(crystal);
                 }

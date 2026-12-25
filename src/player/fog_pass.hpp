@@ -94,6 +94,7 @@ private:
     std::array<Slot, kFrames> slots_{};
     std::size_t slot_{};
     FogVolumePacker packer_;
+    rhi::BufferHandle noGrid_{};   // bound when the scene grid was never built; the shader does not read it then
     rhi::BindGroupLayoutHandle layout_{};
     rhi::GraphicsPipelineHandle pipeline_{};
     rhi::TextureHandle texture_{};

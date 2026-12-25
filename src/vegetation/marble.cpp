@@ -84,7 +84,7 @@ void Marble::stroke(const Vein& v, Float3 f, Float3 p, std::uint32_t salt, float
     const float edge = std::max(wide * (0.25F + 1.5F * v.melt), 0.6F * texel_), in = soft(wide + (0.5F + 0.8F * v.melt) * edge, wide - 0.5F * edge, d); if (in <= 0) return;
     const float ink = std::clamp(0.80F + 0.7F * wave(f * (1.0F / (0.12F * scale_)), salt + 55U) + 0.35F * wave(p * (1.0F / (0.018F * scale_)), salt + 56U), 0.25F, 1.0F), cover = in * std::min(1.0F, wide / (0.42F * texel_)) * std::lerp(ink, 1.0F, 0.75F * strong) * v.dark;
     const float streak = 0.5F + 0.9F * waves(Float3{f.x / (0.10F * scale_), f.y / (0.018F * scale_), f.z / (0.1F * scale_)}, salt + 57U, 2) + 0.5F * wave(p * (1.0F / (0.007F * scale_)), salt + 58U); Float3 c = mix(v.tone, v.tone2, std::clamp(streak, 0.0F, 1.0F));
-    if (v.edge != 0U) c = mix(c, v.edgeTone, 0.95F * soft(0.58F, 0.92F, d / std::max(wide, 1.0e-5F) + 0.35F * wave(p * (1.0F / (0.02F * scale_)), salt + 59U)) + 0.8F * soft(0.22F, 0.08F, wide / v.wide) * (1.0F - soft(0.58F, 0.92F, d / std::max(wide, 1.0e-5F))));
+    if (v.edge != 0U) c = mix(c, v.edgeTone, 0.95F * soft(0.58F, 0.92F, d / std::max(wide, 1.0e-5F) + 0.35F * wave(p * (1.0F / (0.02F * scale_)), salt + 59U)) + 0.8F * soft(0.12F, 0.04F, wide / v.wide) * (1.0F - soft(0.58F, 0.92F, d / std::max(wide, 1.0e-5F))));
     look.color = mix(look.color, c, std::clamp(cover, 0.0F, 1.0F)); look.rough = std::lerp(look.rough, 0.17F, cover); look.clear *= 1.0F - 0.8F * cover; look.height -= 0.0005F * cover;
 }
 

@@ -42,7 +42,7 @@
  .mists = {F{0x9A8878, .18F, .40F, .20F, 2.4F, .85F}, F{0x55504E, .10F, .26F, .45F, 2.0F, .8F}, F{0xC8CBD0, .34F, .20F, .2F, 1.4F, .5F}}},
 {.name = "golden-calacatta", .says = "Warm white marble with broad grey veins edged in gold",
  .stone = {.angle = 38, .fold = .3F, .swirl = .35F, .main = {.m = {M{0xF4F3F0, .5F, 'm'}, M{0xEFEDE8, .3F, 'm'}, M{0xF4F4F3, .2F, 'm'}}, .grain = .016F, .clump = .8F, .clumps = .3F, .massive = 1}, .soak = .30F},
- .veins = {V{'t', 0x87857F, 0xA9A59C, .0230F, .70F, 3.2F, .70F, 0, .7F, .4F, .8F, 0xA17A3E, 0xD9C8A6, .045F, .95F}, V{'t', 0xA9834A, 0x7E7970, .0048F, .34F, 2.4F, .60F, 18, .7F, .3F, .7F, 0, 0xE4D6B8, .018F}},
+ .veins = {V{'t', 0x666A72, 0x8C9098, .0290F, .70F, 3.2F, .72F, 0, .7F, .3F, .8F, 0xA8793A, 0xDCCDB0, .035F, .97F}, V{'t', 0xA9834A, 0x7E7970, .0048F, .34F, 2.4F, .60F, 18, .7F, .3F, .7F, 0, 0xE4D6B8, .018F}},
  .mists = {F{0xE9DFCA, .24F, .4F, .15F, 1.8F, .45F}}},
 {.name = "black-marquina", .says = "Black marble with sharp white veins and fine white cracks",
  .stone = {.angle = 48, .fold = .25F, .swirl = .3F, .main = {.m = {M{0x17181A, .5F, 'm'}, M{0x202124, .3F, 'm'}, M{0x111214, .2F, 'm'}}, .grain = .016F, .clump = .8F, .clumps = .25F, .massive = 1}, .soak = .02F},

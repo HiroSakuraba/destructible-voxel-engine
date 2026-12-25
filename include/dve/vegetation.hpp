@@ -138,6 +138,7 @@ struct PlantAsset {
     std::function<PlantLit(Float3, Float3)> light; // for materials with `gathered`: how much light a point facing that way gets, and whether it sees the sky
     bool stone{};                        // its surface is stone, not wood
     float sunk{};                        // metres by which it must stand higher, so that the ground does not hide its water
+    float square{};                      // metres along a side, for ground whose edges fit together; 0: no such thing
     float crevices{};                    // 0..1: voxels in narrow places are painted darker, so that small round things show
     std::shared_ptr<const PlantCrystals> crystals; // null: none
     Float3 minimum{}, maximum{};

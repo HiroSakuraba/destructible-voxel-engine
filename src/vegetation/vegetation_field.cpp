@@ -78,7 +78,7 @@ struct Taker { // takes options out, so that what is left over is a mistake
 };
 
 struct PlantChoice { PlantSpec spec; float weight{1.0F}; float drawDistance{}; bool shadow{true}; std::size_t group{}; float voxel{-1.0F}; }; // voxel: -1 as the field, 0 polygons
-struct Placed { PlantChoice choice; float x{}, z{}, turn{}, lift{}, lean{}, scale{1.0F}; };
+struct Placed { PlantChoice choice; float x{}, z{}, turn{}, lift{}, lean{}, scale{1.0F}; int repeat{1}; };
 struct Layer { std::string name; sc::LayerParams params; std::vector<PlantChoice> plants; std::string avoid; };
 
 std::vector<std::uint8_t> bytes_of(const tg_pbr_map& map) { return {map.texels, map.texels + static_cast<std::size_t>(map.width) * map.height * 4U}; }
@@ -243,9 +243,10 @@ std::unique_ptr<VegetationField> load_vegetation(std::string_view text, std::opt
             for (int v = 0; v < static_cast<int>(variants); ++v) { choice.spec.seed = static_cast<std::uint32_t>(first) + static_cast<std::uint32_t>(v); layers.back().plants.push_back(choice); }
         } else if (line.word == "place") { // one plant at one spot
             if (line.name.empty()) return fail("a place needs a species");
-            Placed one; one.choice.spec.species = line.name; float first = 1.0F, shadow = 1.0F;
+            Placed one; one.choice.spec.species = line.name; float first = 1.0F, shadow = 1.0F, repeat = 1.0F;
             ok = take.number("x", one.x, -2000.0F, 2000.0F) && take.number("z", one.z, -2000.0F, 2000.0F) && take.number("turn", one.turn, -360.0F, 360.0F) && take.number("lift", one.lift, -10.0F, 100.0F) && take.number("lean", one.lean, -180.0F, 180.0F) &&
-                 take.number("scale", one.scale, 0.01F, 100.0F) && take.number("height", one.choice.spec.heightMeters, 0.01F, 100.0F) && take.number("seed", first, 0.0F, 999999.0F) && take.number("distance", one.choice.drawDistance, 0.0F, 10000.0F) && take.number("voxels", one.choice.voxel, 0.0F, 1.0F) && take.number("shadow", shadow, 0.0F, 1.0F);
+                 take.number("scale", one.scale, 0.01F, 100.0F) && take.number("height", one.choice.spec.heightMeters, 0.01F, 100.0F) && take.number("seed", first, 0.0F, 999999.0F) && take.number("distance", one.choice.drawDistance, 0.0F, 10000.0F) && take.number("voxels", one.choice.voxel, 0.0F, 1.0F) && take.number("shadow", shadow, 0.0F, 1.0F) && take.number("repeat", repeat, 1.0F, 64.0F);
+            one.repeat = static_cast<int>(repeat); if (one.repeat > 1 && !line.name.starts_with("soil:") && !line.name.starts_with("bank:") && !line.name.starts_with("preset:")) return fail("only squares of soil and banks repeat");
             one.choice.shadow = shadow > 0.5F; one.choice.spec.seed = static_cast<std::uint32_t>(first); one.choice.spec.settings = line.options; line.options.clear();
             places.push_back(std::move(one));
         } else if (line.word == "view") {
@@ -382,7 +383,11 @@ std::unique_ptr<VegetationField> load_vegetation(std::string_view text, std::opt
         raw.instance.qx = std::cos(a) * std::sin(b); raw.instance.qy = std::sin(a) * std::cos(b); raw.instance.qz = -std::sin(a) * std::sin(b); raw.instance.qw = std::cos(a) * std::cos(b);
         raw.instance.x = p.x; raw.instance.z = p.z; raw.instance.y = field->height_at(p.x, p.z) + p.lift + field->groups[p.choice.group].plant->sunk * p.scale; raw.instance.scale = p.scale;
         raw.instance.phase = chance(static_cast<std::uint32_t>(p.choice.group) * 7919U + 3U) * 6.2831853F;
-        found.front().push_back(raw);
+        if (p.repeat > 1) { // squares of ground, side by side; their edges fit
+            const float wide = field->groups[p.choice.group].plant->square * p.scale, c = std::cos(p.turn / 57.29578F), s = std::sin(p.turn / 57.29578F); if (wide <= 0.0F) { set_error(error, "only squares of soil and banks repeat"); return nullptr; }
+            const int rows = field->groups[p.choice.group].plant->species.starts_with("bank:") ? 1 : p.repeat; // a bank only goes on sideways
+            for (int j = 0; j < rows; ++j) for (int i = 0; i < p.repeat; ++i) { const float u = (static_cast<float>(i) - 0.5F * static_cast<float>(p.repeat - 1)) * wide, v = (static_cast<float>(j) - 0.5F * static_cast<float>(rows - 1)) * wide; Raw copy = raw; copy.instance.x = p.x + c * u + s * v; copy.instance.z = p.z - s * u + c * v; found.front().push_back(copy); }
+        } else found.front().push_back(raw);
     }
     std::atomic<int> nextCell{0};
     const auto place = [&] {

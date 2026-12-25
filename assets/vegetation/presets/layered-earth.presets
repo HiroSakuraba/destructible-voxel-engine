@@ -1,0 +1,98 @@
+DVE_PRESETS 1
+# Banks and cuttings with their layers, and what grows on top. The name is what you write: place preset:NAME x=0 z=0
+
+preset moorland-peat-bank
+about Peat, grey and rust-orange earth under shaggy dead grass
+tags bank layers peat moor grass erosion
+make bank:moor-bank
+voxel 0.02
+
+preset buried-black-soils
+about Old black soils between beds of gravel, with roots
+tags layers buried soil gravel roots cliff
+make bank:buried-soils
+voxel 0.02
+
+preset forest-road-cutting
+about Orange earth over grey stony ground, small spruces on top
+tags cutting forest road orange stones trees
+make bank:forest-cutting
+voxel 0.03
+
+preset meadow-soil-profile
+about Dark topsoil, an orange band and pale subsoil under grass
+tags soil profile meadow topsoil science
+make bank:meadow-edge
+voxel 0.02
+
+preset stony-river-bank
+about Brown earth full of flat stones, flowers on top
+tags bank stones rubble flowers grass
+make bank:stony-bank
+voxel 0.02
+
+preset soil-over-shale
+about Lawn, brown earth and broken blue-grey bedrock
+tags bedrock shale lawn profile slate
+make bank:soil-over-shale
+voxel 0.02
+
+preset road-in-section
+about Asphalt on layers of gravel, with fallen clods
+tags road asphalt gravel construction broken
+make bank:road-edge
+voxel 0.03
+
+preset washed-out-road
+about A road that a flood cut through, with gullies
+tags road flood damage gullies asphalt
+make bank:washed-out-road
+voxel 0.03
+
+preset eroding-river-bank
+about Overhanging grass, loess, mud and pebbles
+tags river bank mud overhang pebbles
+make bank:river-bank
+voxel 0.02
+
+preset red-clay-road-cutting
+about Red clay with gullies under dry pasture
+tags red clay cutting gullies dry
+make bank:red-clay-cutting
+voxel 0.03
+
+preset chalk-downland-edge
+about Thin turf on white chalk with flint
+tags chalk white downs flint cliff
+make bank:chalk-down
+voxel 0.03
+
+preset desert-wash-wall
+about Red and tan beds of a dry river
+tags desert red wash canyon dry layers
+make bank:desert-wash
+voxel 0.03
+
+preset simple-garden-soil-profile
+about Three plain layers, for teaching or a cut-away
+tags soil profile simple garden diagram
+make bank:meadow-edge layers=topsoil:.3|garden-loam:.3|yellow-subsoil:.4 tall=.8
+voxel 0.015
+
+preset low-grassy-ledge
+about A knee-high ledge at a stream
+tags ledge low stream grass
+make bank:river-bank tall=.45 foot=.4 top=.8
+voxel 0.015
+
+preset tall-earth-cliff
+about A four-metre face of red earth
+tags cliff earth tall red
+make bank:red-clay-cutting tall=4 runnel_size=.5
+voxel 0.05
+
+preset rain-soaked-bank
+about A stony bank after days of rain
+tags wet mud bank rain dark
+make bank:stony-bank wet=.6
+voxel 0.02

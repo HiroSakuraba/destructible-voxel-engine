@@ -1,6 +1,7 @@
-#include "bark.hpp"
+#include "tree_bark.hpp"
 #include "leaf_blade.hpp"
 #include "plant_builder.hpp"
+#include "roots.hpp"
 
 #include <array>
 #include <cstdlib>
@@ -210,8 +211,8 @@ void add_edges(PlantMap& mask, const PlantTexels& color) {
 // Which grown bark a tree wears: the last words of its name decide. Nothing: it keeps the picture it came with.
 std::string bark_of(const std::string& species, const std::string& kind) {
     if (kind != "tree" && kind != "conifer" && kind != "broadleaf") return {};
-    static constexpr std::pair<const char*, const char*> kFirst[] = {{"Paperbark Maple", "paperbark-maple"}, {"River Birch", "river-birch"}, {"Silver Maple", "silver-maple"}, {"Sugar Maple", "sugar-maple"}, {"Red Maple", "red-maple"}, {"Norway Maple", "norway-maple"}, {"Box Elder", "box-elder"}, {"Boxelder", "box-elder"}, {"Striped Maple", "striped-maple"}, {"Snakebark", "striped-maple"}, {"Cork Oak", "cork-oak"}, {"Shagbark", "shagbark"}, {"Aleppo Pine", "aleppo-pine"}, {"Honey Locust", "honey-locust"}, {"Honeylocust", "honey-locust"}, {"Black Gum", "black-gum"}, {"Tupelo", "black-gum"}, {"London Plane", "sycamore"}, {"Sycamore Maple", "norway-maple"}, {"American Sycamore", "sycamore"}, {"Horse Chestnut", "sugar-maple"}, {"Mountain Ash", "beech"}, {"Persimmon", "dogwood"},
-        {"Oak", "oak"}, {"Pine", "pine"}, {"Birch", "birch"}, {"Maple", "sugar-maple"}, {"Beech", "beech"}, {"Hornbeam", "beech"}, {"Willow", "willow"}, {"Ash", "ash"}, {"Walnut", "ash"}, {"Fir", "fir"}, {"Hemlock", "fir"}, {"Larch", "pine"}, {"Spruce", "spruce"}, {"Cedar", "cedar"}, {"Redcedar", "cedar"}, {"Cypress", "cedar"}, {"Juniper", "cedar"}, {"Yew", "cedar"}, {"Redwood", "cedar"}, {"Sequoia", "cedar"}, {"Cherry", "cherry"}, {"Plum", "cherry"}, {"Aspen", "aspen"}, {"Poplar", "aspen"}, {"Cottonwood", "oak"}, {"Elm", "oak"}, {"Chestnut", "oak"}, {"Locust", "willow"}, {"Hickory", "norway-maple"}, {"Dogwood", "dogwood"}, {"Alder", "box-elder"}, {"Lime", "norway-maple"}, {"Linden", "norway-maple"}, {"Sweetgum", "box-elder"}, {"Hawthorn", "box-elder"}, {"Apple", "sugar-maple"}, {"Pear", "dogwood"}, {"Paperbark", "paperbark-maple"}, {"Stringybark", "willow"}, {"Ironbark", "black-gum"}, {"Plane", "sycamore"}, {"Hackberry", "box-elder"}, {"Zelkova", "sycamore"}};
+    static constexpr std::pair<const char*, const char*> kFirst[] = {{"Paperbark Maple", "paperbark-maple"}, {"River Birch", "river-birch"}, {"Silver Maple", "silver-maple"}, {"Sugar Maple", "sugar-maple"}, {"Red Maple", "red-maple"}, {"Norway Maple", "norway-maple"}, {"Box Elder", "box-elder"}, {"Boxelder", "box-elder"}, {"Striped Maple", "striped-maple"}, {"Snakebark", "striped-maple"}, {"Cork Oak", "cork-oak"}, {"Shagbark", "shagbark"}, {"Aleppo Pine", "aleppo-pine"}, {"Honey Locust", "honey-locust"}, {"Honeylocust", "honey-locust"}, {"Hackberry", "hackberry"}, {"Rainbow Eucalyptus", "rainbow-eucalyptus"}, {"Red Gum", "eucalyptus"}, {"Snow Gum", "eucalyptus"}, {"Eucalyptus", "eucalyptus"}, {"Black Gum", "black-gum"}, {"Tupelo", "black-gum"}, {"London Plane", "sycamore"}, {"Sycamore Maple", "norway-maple"}, {"American Sycamore", "sycamore"}, {"Horse Chestnut", "sugar-maple"}, {"Mountain Ash", "beech"}, {"Persimmon", "dogwood"},
+        {"Oak", "oak"}, {"Pine", "pine"}, {"Birch", "birch"}, {"Maple", "sugar-maple"}, {"Beech", "beech"}, {"Hornbeam", "beech"}, {"Willow", "willow"}, {"Ash", "ash"}, {"Walnut", "ash"}, {"Fir", "fir"}, {"Hemlock", "fir"}, {"Larch", "pine"}, {"Spruce", "spruce"}, {"Cedar", "cedar"}, {"Redcedar", "cedar"}, {"Cypress", "cedar"}, {"Juniper", "cedar"}, {"Yew", "cedar"}, {"Redwood", "redwood"}, {"Sequoia", "sequoia"}, {"Cherry", "cherry"}, {"Plum", "cherry"}, {"Aspen", "aspen"}, {"Poplar", "aspen"}, {"Cottonwood", "oak"}, {"Elm", "oak"}, {"Chestnut", "oak"}, {"Locust", "willow"}, {"Hickory", "norway-maple"}, {"Dogwood", "dogwood"}, {"Alder", "box-elder"}, {"Lime", "norway-maple"}, {"Linden", "norway-maple"}, {"Sweetgum", "box-elder"}, {"Hawthorn", "box-elder"}, {"Apple", "sugar-maple"}, {"Pear", "dogwood"}, {"Paperbark", "paperbark-maple"}, {"Stringybark", "willow"}, {"Ironbark", "black-gum"}, {"Plane", "sycamore"}, {"Hackberry", "box-elder"}, {"Zelkova", "sycamore"}};
     std::string found; std::size_t at = 0U; for (std::size_t i = 0; i < std::size(kFirst); ++i) { const std::string word = kFirst[i].first; if (word.find(' ') != std::string::npos) { if (species.find(word) != std::string::npos) return kFirst[i].second; continue; } const auto p = species.rfind(word); if (p == std::string::npos || (p > 0U && species[p - 1U] != ' ') || (p + word.size() < species.size() && species[p + word.size()] != ' ')) continue; if (found.empty() || p >= at) { found = kFirst[i].second; at = p; } }
     return found;
 }
@@ -461,7 +462,13 @@ bool grow_plant(const PlantSpec& asked, PlantAsset& out, std::string* error) {
         if (end == it->second.c_str() || *end != '\0' || !(v >= 0.0F && v <= 4.0F)) { set_error(error, spec.species + ": " + dial + " must be a number from 0 to 4"); return false; }
         leafDials[dial] = v; spec.settings.erase(it);
     }
-    std::string kind = spec.species.starts_with("turf:") ? "turf" : "";
+    // roots=SIZE, root=KIND: soil and banks have dials of their own by these names
+    float rootSize = 0.0F; std::string rootKind; std::map<std::string, std::string> rootDials; const bool living = !is_growth(spec.species);
+    if (living) {
+        if (const auto it = spec.settings.find("root"); it != spec.settings.end()) { rootKind = it->second; rootSize = 1.0F; spec.settings.erase(it); }
+        if (!take_number(spec.settings, "roots", rootSize, 0.0F, 5.0F, error)) return false; if (rootSize > 0.0F) for (auto it = spec.settings.begin(); it != spec.settings.end();) if (it->first.starts_with("root_")) { rootDials[it->first.substr(5U)] = it->second; it = spec.settings.erase(it); } else ++it; // root_soil=.5: any dial of `root:`
+    }
+    std::string kind = spec.species.starts_with("turf:") ? "turf" : ""; std::optional<TreeBark> dressed; // the bark of a whole tree, as a shape
     out = {};
     out.species = spec.species;
     const bool film = spec.quality == PlantQuality::Film;
@@ -512,9 +519,11 @@ bool grow_plant(const PlantSpec& asked, PlantAsset& out, std::string* error) {
         (void)set("seed", spec.seed); (void)set("resolution", film ? 2048.0 : 512.0);
         if (spec.heightMeters > 0.0F) (void)set("height", spec.heightMeters);
         // bark=KIND, bark=own (the one that treegen draws), and every dial of the bark maker
-        std::string wears; std::map<std::string, std::string> barkDials; bool chosen = false;
+        std::string wears; std::map<std::string, std::string> barkDials, trunkDials; bool chosen = false;
         for (auto it = spec.settings.begin(); it != spec.settings.end();) {
             if (it->first == "bark") { wears = it->second; chosen = true; it = spec.settings.erase(it); }
+            else if (it->first == "bark_relief" || it->first == "fluted" || it->first == "bark_high" || it->first.starts_with("burl") || it->first == "burnt" || it->first == "burnt_width") { trunkDials.insert(*it); it = spec.settings.erase(it); }
+            else if (it->first == "thorns" || it->first == "thorn_size") { barkDials.insert(*it); it = spec.settings.erase(it); }
             else if (it->first.starts_with("bark_") && it->first != "bark_colour") { barkDials.insert(*it); it = spec.settings.erase(it); } else ++it;
         }
         for (const auto& [name, value] : spec.settings) {
@@ -531,23 +540,28 @@ bool grow_plant(const PlantSpec& asked, PlantAsset& out, std::string* error) {
         for (std::uint32_t i = 0; i < tg_species_count(); ++i) if (spec.species == tg_species_name(i)) kind = tg_species_kind(i);
         if (!chosen) wears = bark_of(spec.species, kind);
         if (wears == "own") wears.clear();
+        if (wears.empty() && !trunkDials.empty()) { set_error(error, spec.species + ": " + trunkDials.begin()->first + " needs a bark: add bark=oak, pine, birch ..."); return false; }
+        TreeBark coat; if (!wears.empty() && !coat.take(trunkDials, wears, error)) return false; if (!trunkDials.empty()) { set_error(error, spec.species + ": no setting is called '" + trunkDials.begin()->first + "'"); return false; }
         if (wears.empty() && !barkDials.empty()) { set_error(error, spec.species + ": " + barkDials.begin()->first + " needs a bark: add bark=oak, pine, birch ..."); return false; }
+        // Old giants have coarser bark
+        float top = 0.0F; for (const PlantVertex& v : out.levels.front().vertices) top = std::max(top, v.y); const float coarse = std::round(std::clamp(top / 15.0F, 1.0F, 1.5F) * 10.0F) / 10.0F;
         if (!wears.empty()) for (std::uint32_t m = 0; m < out.materials.size(); ++m) {
             PlantMaterial& old = out.materials[m]; if (old.leaf || old.baseColor.empty()) continue;
             const auto metres = map_metres(out.levels.front(), m); if (!(metres[0] > 0.05F && metres[1] > 0.05F)) continue;
             // Trees of a kind share their bark: grown once, kept while the program runs
-            static std::mutex guard; static std::map<std::string, std::shared_ptr<const PlantMaterial>> kept;
+            static std::mutex guard; static std::map<std::string, std::pair<std::shared_ptr<const Bark>, std::shared_ptr<const PlantMaterial>>> kept;
             const float across = std::max(0.1F, std::round(metres[0] * 5.0F) / 5.0F), along = std::max(0.1F, std::round(metres[1] * 5.0F) / 5.0F);
-            std::string key = wears + (film ? "|film|" : "|game|") + std::to_string(across) + '|' + std::to_string(along); for (const auto& [name, value] : barkDials) key += '|' + name + '=' + value;
+            std::string key = wears + (film ? "|film|" : "|game|") + std::to_string(across) + '|' + std::to_string(along) + '|' + std::to_string(coarse); for (const auto& [name, value] : barkDials) key += '|' + name + '=' + value;
             const std::scoped_lock lock(guard); auto& ready = kept[key];
-            if (!ready) {
-                Bark bark; auto dials = barkDials; dials.try_emplace("bark_depth", "1.4"); // nothing but the map shows the depth here
+            if (!ready.second) {
+                const auto grownBark = std::make_shared<Bark>(); Bark& bark = *grownBark; auto dials = barkDials; dials.try_emplace("bark_depth", "1.2"); if (coarse > 1.0F) dials.try_emplace("bark_spacing", std::to_string(coarse)); // higher up nothing but the map shows it
                 if (!bark.grow(wears, dials, across, along, film, false, film ? 2048U : 1024U, 1U, error)) return false;
                 if (!dials.empty()) { set_error(error, spec.species + ": no setting is called '" + dials.begin()->first + "'"); return false; }
-                ready = std::make_shared<const PlantMaterial>(bark.material());
+                ready = {grownBark, std::make_shared<const PlantMaterial>(bark.material())};
             }
-            old = *ready;
+            old = *ready.second; if (!coat.bark) { coat.bark = ready.first; coat.material = m; coat.across = across; coat.along = along; }
         }
+        if (coat.bark) dressed = coat;
     }
     for (PlantMaterial& m : out.materials) {
         const auto dial = [&](const char* name, float usual) { const auto it = leafDials.find(name); return it == leafDials.end() ? usual : it->second; };
@@ -571,10 +585,11 @@ bool grow_plant(const PlantSpec& asked, PlantAsset& out, std::string* error) {
         for (auto& level : out.levels) for (auto& v : level.vertices) { v.x *= scale; v.y *= scale; v.z *= scale; }
         find_bounds(out.levels.front(), out.minimum, out.maximum); height = spec.heightMeters;
     }
+    if (spec.species.starts_with("soil:") || spec.species.starts_with("bank:")) height = std::max({height, out.maximum.x - out.minimum.x, out.maximum.z - out.minimum.z}); // flat, but no small thing
     out.heightMeters = height;
     if (kind != "leaf") number_leaves(out);
     // A cliff works out its own light, block by block
-    if (!spec.species.starts_with("cliff:") && !spec.species.starts_with("cave:") && !spec.species.starts_with("specimen:") && !spec.species.starts_with("metal:") && !spec.species.starts_with("ore:")) for (std::size_t l = 0; l < out.levels.size(); ++l) shade_crown(out.levels[l], out.minimum, out.maximum);
+    if (!spec.species.starts_with("cliff:") && !spec.species.starts_with("cave:") && !spec.species.starts_with("specimen:") && !spec.species.starts_with("metal:") && !spec.species.starts_with("ore:") && !spec.species.starts_with("soil:") && !spec.species.starts_with("bank:")) for (std::size_t l = 0; l < out.levels.size(); ++l) shade_crown(out.levels[l], out.minimum, out.maximum);
 
     // Coarser levels until the last one is light. Finished ones (WeedsJS, turf) are kept and only continued.
     static constexpr std::array<float, 3> kKeep{0.42F, 0.40F, 0.42F};
@@ -582,16 +597,18 @@ bool grow_plant(const PlantSpec& asked, PlantAsset& out, std::string* error) {
     for (std::size_t step = 0; step < 3U && kind != "leaf" && out.levels.back().indices.size() > 900U; ++step)
         if (PlantLevel next = coarser(out.levels.back(), out.materials, kKeep[step], height / kCells[step]);
             next.indices.size() * 10U < out.levels.back().indices.size() * 8U && !next.indices.empty()) out.levels.push_back(std::move(next));
+    if (dressed) dressed->dress(out, film, spec.seed);
     // A level is good while its smallest kept detail is about a pixel wide
-    float pixels = kind == "leaf" ? (film ? 220.0F : 380.0F) : film ? 260.0F : 420.0F;
+    float pixels = kind == "leaf" ? (film ? 220.0F : 380.0F) : spec.species.starts_with("root:") ? (film ? 60.0F : 90.0F) : film ? 260.0F : 420.0F;
     for (std::size_t l = 0; l < out.levels.size(); ++l) { out.levels[l].minimumPixels = l + 1U == out.levels.size() ? 0.0F : pixels; pixels *= 0.42F; }
     out.tips = find_tips(out);
     if (out.autumn.tiles >= 0.0F) for (auto& level : out.levels) add_wind(level, out.minimum.y, height, kind == "leaf" || spec.species.starts_with("weeds:") == false, out.autumn.still);
-    bool solid = false; for (const char* f : {"stone:", "trunk:", "stump:", "log:", "cliff:", "cave:", "specimen:", "metal:", "ore:", "crystal:"}) solid = solid || spec.species.starts_with(f);
+    bool solid = false; for (const char* f : {"stone:", "trunk:", "stump:", "log:", "cliff:", "cave:", "specimen:", "metal:", "ore:", "crystal:", "soil:", "bank:", "root:"}) solid = solid || spec.species.starts_with(f);
     if (solid) { // a rock seen from above is no flat picture: its last few hundred triangles stay to the end
         float wide = 0.0F; for (const PlantVertex& v : out.levels.back().vertices) wide = std::max(wide, v.x * v.x + v.z * v.z);
         out.picture.halfWidth = std::sqrt(wide); out.picture.bottom = out.minimum.y; out.picture.top = out.maximum.y;
     } else (void)make_picture(out, film ? 512U : 256U, out.picture);
+    if (rootSize > 0.0F && !add_roots(out, rootKind, spec.species.starts_with("grass:") ? "grass" : kind, rootSize, spec.seed, film, error, rootDials)) return false; // below the ground, so nothing above it changes
     return true;
 }
 

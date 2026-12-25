@@ -1,0 +1,15 @@
+DVE_VEGETATION 1
+# Roots, washed clean: trees behind, crops and herbs in front
+field size=30 seed=1 quality=game
+light sky=physical azimuth=215 height=48 exposure=1.2 sun=0.8
+ground soil=dirt hills=0 bumps=0 tile=3
+place root:tree x=-3.8 z=-1.5
+place root:sinker x=0 z=-2.5
+place root:heart x=3.4 z=-1.5
+place root:perennial x=-0.9 z=3.4
+place root:corn x=-0.45 z=3.4
+place root:taproot x=0 z=3.4
+place root:cereal level=.22 x=0.42 z=3.4
+place root:cereal level=.7 x=0.95 z=3.4
+view main x=0 z=7.4 eye=1.1 to_x=0 to_z=0 to_eye=0.62 fov=46
+view close x=0 z=4.5 eye=0.3 to_x=0 to_z=3.4 to_eye=0.17 fov=60

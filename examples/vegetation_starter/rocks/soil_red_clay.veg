@@ -1,0 +1,7 @@
+DVE_VEGETATION 1
+# Red clay clods. Every dial of the ground: docs/VEGETATION.md
+field size=20 seed=1 quality=game
+light sky=physical azimuth=250 height=28 exposure=1.6
+ground soil=dirt hills=0 bumps=0 tile=3
+place soil:red-clay size=1.6 repeat=3 x=0 z=0
+view main x=0 eye=0.62 z=0.75 to_x=0 to_z=0 to_eye=-0.05 fov=48

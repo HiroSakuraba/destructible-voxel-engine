@@ -1,0 +1,194 @@
+DVE_PRESETS 1
+# Ground, from dust to mud, in squares that fit together. The name is what you write: place preset:NAME x=0 z=0
+
+preset red-clay-clods
+about Dry red clay broken into clods of every size
+tags clay red orange earth clods dry digging
+make soil:red-clay size=1.6
+voxel 0.01
+
+preset orange-crumbly-subsoil
+about Crumbly orange earth from under the topsoil
+tags subsoil orange crumbs earth loose
+make soil:orange-subsoil size=1.6
+voxel 0.01
+
+preset sand-with-small-pebbles
+about Coarse sand with a few small grey pebbles
+tags sand pebbles beach pale
+make soil:sandy-soil size=1.2
+voxel 0.01
+
+preset finger-marked-sand
+about Damp building sand with the marks of fingers
+tags sand fingers marks damp yellow
+make soil:builders-sand size=1.2 fingers=2
+voxel 0.01
+
+preset mixed-building-site-earth
+about Brown, dark and pinkish earth tipped together, with straw
+tags fill construction dumped straw mixed
+make soil:mixed-fill size=3
+voxel 0.02
+
+preset earth-scraped-by-a-digger
+about Fill scraped flat by a bucket, with its comb marks
+tags fill construction bucket scraped lines
+make soil:mixed-fill size=3 clods=0.35 combed=1
+voxel 0.02
+
+preset grey-brown-topsoil
+about Fine grey-brown topsoil with bits of wood
+tags topsoil garden fine brown
+make soil:topsoil size=1.2
+voxel 0.01
+
+preset fine-garden-loam
+about Fine brown loam, raked and ready to plant
+tags loam garden brown fine raked
+make soil:garden-loam size=1.6
+voxel 0.01
+
+preset dark-forest-humus
+about Dark humus with roots and rotting wood
+tags humus dark black roots compost forest
+make soil:dark-humus size=1.2
+voxel 0.01
+
+preset stony-hillside-earth
+about Brown earth full of sharp broken rock and dry stalks
+tags stones rocky hillside sharp dry grass
+make soil:stony-ground size=1.6
+voxel 0.01
+
+preset gravelly-dark-soil
+about Dark soil with many pale stones
+tags gravel stones dark soil
+make soil:gravelly-soil size=2.4
+voxel 0.015
+
+preset flinty-ploughed-field
+about Wet ploughed field with rounded stones and dry leaves
+tags field ploughed farm stones clods
+make soil:flinty-field size=1.2
+voxel 0.01
+
+preset grey-pumice-gravel
+about Grey volcanic gravel of every size
+tags pumice volcanic grey gravel rubble
+make soil:pumice-gravel size=1.2
+voxel 0.01
+
+preset woodland-floor-with-twigs
+about Small round clods, broken twigs and splinters of wood
+tags forest woodland twigs chips sticks
+make soil:woodland-floor size=1.4
+voxel 0.01
+
+preset hard-gravel-track
+about A hard track of gravel pressed into tan earth
+tags gravel road track path packed
+make soil:gravel-track size=1.4
+voxel 0.01
+
+preset red-desert-ground
+about Red desert earth with scattered rocks
+tags desert red rocks outback mars dry
+make soil:red-desert size=2.4
+voxel 0.015
+
+preset black-volcanic-ash
+about Dark ash and cinders
+tags volcano ash cinder black lava
+make soil:volcanic-ash size=1.6
+voxel 0.01
+
+preset chalky-pale-soil
+about Pale soil with lumps of chalk and flint
+tags chalk white pale downs
+make soil:chalky-soil size=1.6
+voxel 0.01
+
+preset cracked-dry-lake-bed
+about Mud that dried and cracked into plates
+tags cracked dry mud drought lake desert plates
+make soil:cracked-clay size=2.4
+voxel 0.012
+
+preset fine-cracked-mud
+about Thin dried mud with a net of small cracks
+tags cracked dry mud fine net
+make soil:cracked-clay size=1.6 crack_size=0.06
+voxel 0.008
+
+preset damp-red-clay
+about Red clay after a shower: dark hollows, dry tops
+tags clay red damp wet rain
+make soil:red-clay size=1.6 wet=0.4
+voxel 0.01
+
+preset sticky-red-clay
+about Soaked red clay whose clods start to slump
+tags clay red wet sticky soaked
+make soil:red-clay size=1.6 wet=0.7
+voxel 0.01
+
+preset red-clay-mud
+about Slippery red mud
+tags mud clay red wet slippery
+make soil:red-clay size=1.6 wet=0.88
+voxel 0.01
+
+preset red-clay-puddles
+about Red mud under standing water
+tags mud puddles water red rain
+make soil:red-clay size=2.4 wet=1 puddles=0.5
+voxel 0.012
+
+preset river-mud-with-stones
+about Runny brown mud round river stones with clean dry tops
+tags mud river stones wet bank glossy
+make soil:river-mud size=1.6
+voxel 0.01
+
+preset thick-black-mud
+about Deep black mud with leaves and twigs
+tags mud black swamp bog wet
+make soil:black-mud size=1.6
+voxel 0.01
+
+preset black-swamp-puddles
+about Swamp ground half under dark water
+tags swamp bog puddles water mud black
+make soil:black-mud size=2.4 wet=1 puddles=0.6
+voxel 0.012
+
+preset tyre-tracks-in-mud
+about Tyre tracks pressed into wet brown mud
+tags tyre tire tracks mud road wet
+make soil:river-mud size=2.4 wet=0.72 stones=0.03 pebbles=0.05 tracks=1
+voxel 0.012
+
+preset dried-tyre-tracks
+about Old tyre tracks in hard cracked mud
+tags tyre tire tracks dry hard road
+make soil:cracked-clay size=2.4 dried=0.5 tracks=1
+voxel 0.012
+
+preset footprints-in-damp-sand
+about Boot prints in damp sand
+tags footprints boots sand beach damp
+make soil:builders-sand size=1.6 clods=0 crumbs=0.4 footprints=5 wet=0.35
+voxel 0.01
+
+preset footprints-in-mud
+about Boot prints in soft wet earth
+tags footprints boots mud wet trail
+make soil:topsoil size=1.6 wet=0.75 footprints=5 clay=0.6
+voxel 0.01
+
+preset muddy-trail-after-rain
+about A woodland path with puddles, twigs and leaves
+tags trail path forest rain puddles mud
+make soil:woodland-floor size=2.4 wet=0.9 clay=0.7 leaves=0.3 puddles=0.3
+voxel 0.012

@@ -307,7 +307,7 @@ PlantLevel mesh_cubes(const std::unordered_map<std::uint64_t, std::uint8_t>& cub
 } // namespace
 
 bool plant_of_voxels(const PlantAsset& plant, const CookedVoxelAsset& voxels, PlantAsset& out, std::string* error) {
-    out = {}; out.species = plant.species; out.tips = plant.tips; out.sunk = plant.sunk; out.autumn = plant.autumn; out.autumn.sized = false; out.autumn.tiles = plant.autumn.tiles < 0.0F ? -1.0F : 0.0F;
+    out = {}; out.species = plant.species; out.tips = plant.tips; out.sunk = plant.sunk; out.square = plant.square; out.autumn = plant.autumn; out.autumn.sized = false; out.autumn.tiles = plant.autumn.tiles < 0.0F ? -1.0F : 0.0F;
     PlantMaterial wood, leaf; wood.roughness = 0.9F; wood.wax = 0.0F; leaf.leaf = true; leaf.roughness = 0.65F;
     for (const PlantMaterial& m : plant.materials) { if (m.leaf) { leaf.wax = m.wax; leaf.translucence = m.translucence; } wood.gathered = wood.gathered || m.gathered; }
     PlantMaterial metal = wood; metal.metal = true; metal.roughness = 0.32F; out.materials = {wood, leaf, metal};

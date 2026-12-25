@@ -198,6 +198,72 @@ You stand inside at +z and look out towards -z. Little light gets in, so give th
 `height=35` or so for the sun. Moss, lichen and fungi do not grow on them. Voxel ice glows the same way.
 Examples: `rocks/ice_tunnel.veg`, `ice_vault.veg`, `ice_slot.veg`, `ice_keyhole.veg`, `ice_channel.veg`, `ice_pool.veg`, `ice_mouth.veg`, `snow_tunnel.veg`.
 
+## Ground: `soil:NAME`
+
+A square of real ground whose edges fit together: earth, crumbs, clods, stones, wood, straw and leaves, from dust to mud.
+`place soil:red-clay x=0 z=0 repeat=4` lays 4 x 4 of them side by side; the ground below should be flat there (`hills=0 bumps=0`).
+
+red-clay, orange-subsoil, sandy-soil, builders-sand, mixed-fill, topsoil, garden-loam, dark-humus, stony-ground, gravelly-soil,
+flinty-field, pumice-gravel, river-mud, woodland-floor, gravel-track, red-desert, cracked-clay, black-mud, volcanic-ash, chalky-soil
+
+- What it is made of, 0 to 1: `clay` (sticks, shines when wet, cracks when dry), `sand` (grains; water only darkens it), `humus` (dark, spongy).
+- Its shape: `size` (metres along a side), `bumps` and `bump_size` (slow rises), `lumps` (heaped and half fallen apart, at every scale),
+  `crumbs` and `crumb_size`, `crust` (smooth places), `clods`, `clod_size`, `round` (0 broken, 1 rolled).
+- On it: `pebbles`, `pebble_size`, `stones`, `stone_size`, `buried`, `stone=granite,river-slate` (any `stone:` kind; `river-` in front wears it
+  round), `twigs`, `twig_size`, `twig=oak,birch`, `chips` (splinters), `straw`, `straw_length`, `roots`, `leaves`, `leaf_size`, `leaf=beech`, `dust`.
+- Water: `wet` is a level that rises from below. 0.2 damp hollows with pale dry tops; 0.5 dark all over; 0.7 sticky, clods slump; 0.85
+  runny and glossy, it coats the sides of stones and leaves their tops clean; 1 puddles stand on it. How far a soil goes depends on its `clay`
+  and `humus`: pure sand never turns to mud. `puddles` (share of the ground below water), `murk`, `ripples`, `water_color`.
+- After it: `dried` shrinks it into plates, `crack_size` metres wide.
+- Marks: `tracks` (tyres), `footprints` and `fingers` (how many), `combed` (a bucket or a rake). They are deeper in clay and in wet ground.
+- Colour: `color`, `color2`, `mix` (how much of the second), `mix_size`, `tone`, `rough`.
+
+- As a layer of a bank: `laid` (how flat stones lie in the face, 0 tipped, 1 as water leaves them), `bedrock` and `slab_size` (broken rock).
+
+For layers there are also peat, iron-band, yellow-subsoil, loess, pebble-bed, glacial-till, crushed-stone, road-base, asphalt, shale-bedrock
+and chalk-bedrock. Not there yet: ground that follows hills, mud that is thrown up on trunks and walls, and mud that flows while you watch.
+Examples: `rocks/soil_red_clay.veg`, `soil_river_mud.veg`, `soil_puddles.veg`, `soil_cracked.veg`, `soil_woodland.veg`.
+
+## Layered earth: `bank:NAME`
+
+A cutting, a river bank or the edge of a broken road: a face with its layers, what sticks out of them, roots and dead grass that hang
+over it, plants on top and rubble at its foot. It looks towards +z and its ends fit together: `place bank:moor-bank x=0 z=0 repeat=3`.
+
+moor-bank, buried-soils, forest-cutting, meadow-edge, stony-bank, soil-over-shale, road-edge, washed-out-road, river-bank,
+red-clay-cutting, chalk-down, desert-wash
+
+- Your own layers, from the top down: `layers="topsoil:.2:2:.5 | peat:.1 | yellow-subsoil:.7 {stones=.2 color=#a08060}"`. Each is
+  `SOIL:SHARE:OUT:BLUR {dials}`: a soil from the list above, its share of the height, how many centimetres it stands out, how soft its
+  lower edge is (0 to 1), and any dial of that soil. `ground="..."` is what lies on top and `rubble="..."` what lies at the foot.
+- Shape: `tall`, `top` and `foot` (metres of ground above and below), `lean`, `ragged`, `overhang`, `runnels` and `runnel_size` (where water
+  ran), `slump` (heaps at the foot), `steps` (how much the layers stand out), `wavy`, `blur`, `wash` (soil that ran down over the layers below),
+  `relief`, `wet`.
+- On top: `turf=turf:meadow` or any grass, `grass`, `grass_height`, `grass_density`, `dry`; `plants` (how many) and `plant="Dandelion@.2,Timothy@.5"`
+  (names, each with a height in metres).
+- Hanging: `thatch` and `thatch_length` (dead grass), `straw_color`, `roots` and `root_length` (hair roots), `wood` and `wood_size` (thick ones).
+
+It is closed on all sides, so `voxels=0.02` cuts it through all of its layers. Examples: `rocks/bank_meadow.veg`, `bank_road.veg`, `bank_own_layers.veg`.
+
+## Roots: `root:NAME`
+
+grass, cereal, rice, sprouts (a tray of wheat with its seeds), corn, mat, weed, taproot, soybean, perennial, strawberry, tree, plate (spruce, birch, beech),
+sinker (pine), heart, surface, windthrow (blown over, with its soil), driftwood (an old upturned stump), washed-out (on an eroded bank), stilts (mangrove)
+
+By itself a root system stands washed clean on the ground; `buried=1` leaves it below. Any plant grows its own below the ground with `roots=1`
+(0 to 5: how large), and `root=heart` picks another kind: `place "Silver Birch" roots=1`. Maize, soybeans, wheat, rice, strawberries and trees find their
+own kind. Every dial below also works on a plant with `root_` before it: `place "Maize" roots=1 root_soil=.6`. What is above the ground does not change.
+
+- `count`, `length`, `radius`, `size`; `level` (0 straight down, 1 level: a steep or a wide bundle), `sink` (how soon it turns down), `wander`, `knots`.
+- `forks` (side roots per metre), `orders` (how often they fork again), `hair` and `hair_length` (the finest ones), `sinkers` (roots that drop from
+  level ones), `trunk` (0 none, 1 a cut stump), `patch` (metres that a mat covers), `depth` (a floor that they
+  cannot pass), `color`, `color2`.
+- What they hold: `soil` (0 to 1.5) and `soil_color`; `nodules`, `nodule_size`, `nodule_color` (peas, beans and clover); `seeds` and `shoots` (metres).
+- What stood on them: `stalk` (metres) and `stalks`, `stalk_color`, `stalk_base`; `brace` (corn's props); `crown`; `trunk_length` and `bark=oak` or any other bark.
+- What happened to them: `sick` (0 to 1: few, short and black), `broken` (torn ends), `bleach` (silver grey), `tipped` (1: on its side), `droop` (thin ones hang).
+
+Plants stand on the ground, so their roots are only seen where the ground is cut or left out. Trees also have `surfaceRoots` for roots that lie on it.
+Example: `rocks/roots.veg`.
+
 ## Crystals in hand-sized rock: `specimen:NAME`
 
 The rock swells round the foot of each crystal, a crust of small crystals spreads from there, and rust and dirt settle between them.
@@ -258,7 +324,7 @@ Metals need bright and dark things to reflect. `light sky=studio` puts soft lamp
 
 ## Bark: `trunk:NAME`, `stump:NAME`, `log:NAME`, `twig:NAME`
 
-oak, willow, ash, fir, cork-oak, honey-locust, red-maple, silver-maple, sugar-maple, norway-maple, box-elder, striped-maple, dogwood, black-gum, pine, spruce, sycamore, aleppo-pine, shagbark, cedar, river-birch, paperbark-maple, birch, cherry, aspen, beech, rotten, driftwood
+oak, willow, ash, fir, cork-oak, honey-locust, red-maple, silver-maple, sugar-maple, norway-maple, box-elder, striped-maple, dogwood, black-gum, pine, spruce, sycamore, aleppo-pine, shagbark, cedar, river-birch, paperbark-maple, birch, cherry, aspen, beech, redwood, sequoia, hackberry, old-birch, eucalyptus, rainbow-eucalyptus, rotten, driftwood
 
 Splits open where the skin is pulled hardest and ease the pull beside them, which spaces them. The grain runs round knots.
 Plates fall off layer by layer and show the fresh colour. Loose pieces are real sheets that hold along one edge and curl.
@@ -267,8 +333,23 @@ Plates fall off layer by layer and show the fresh colour. Loose pieces are real 
 - `bark_loose`, `bark_curl`, `bark_reach` (pieces that peel), `knots`, `thorns`, `thorn_size`
 - `bark_weather`, `bark_algae`, `bark_color`, `bark_tint`, `bark_inner`, `bark_crack`
 
-Trees wear this bark too. The species decides which; `bark=KIND` chooses another and `bark=own` keeps treegen's picture.
-On trees only the map is used: no curls or thorns stand off the trunk.
+- `fluted` (0..2): ribs and valleys that run up from the roots; redwood, sequoia and cedar have them by themselves
+- `burnt` (0..1) and `burnt_width`: a black hollow that fire has eaten into the foot
+
+Burls, on trunks, logs, stumps and whole trees:
+
+- `burls` (how many) and `burl`: crusty, brain, scaly, cracked, smooth, folded, open (worn down to swirling wood) or buds (many small
+  knobs). Without `burl` the bark decides.
+- `burl_size` (of the trunk's radius), `burl_out` (how far they stand out), `burl_low` (more near the foot), `burl_at` (0..1: all round one
+  height), `burl_moss`, `burl_color`
+
+Whole trees wear this bark too. The species decides which; `bark=KIND` chooses another and `bark=own` keeps treegen's picture.
+On the lower trunk the bark is a shape, with loose pieces and thorns; further up only the map shows it.
+
+- `bark_relief` (1; 0 leaves the trunk smooth and light), `bark_high` (metres up to which it is a shape), `burl_high` (share of the
+  tree's height that burls reach), and all dials above: `place "Coast Redwood" height=45 burls=9 burl=folded burnt=.7`
+
+Examples: `bark/trunks.veg`, `bark/burls.veg`, `bark/redwoods.veg`.
 
 ## Fungi, moss, lichen
 

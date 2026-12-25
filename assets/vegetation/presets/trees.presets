@@ -152,9 +152,9 @@ make "Mediterranean Olive"
 voxel 0.12
 
 preset giant-redwood
-about A very tall redwood
+about A very tall redwood with a fluted red-brown trunk
 tags giant evergreen california
-make "Coast Redwood"
+make "Coast Redwood" height=60
 voxel 0.12
 
 preset swamp-cypress
@@ -164,7 +164,7 @@ make "Bald Cypress"
 voxel 0.12
 
 preset tall-tropical-eucalyptus
-about A tall tropical eucalyptus with a smooth plain trunk
+about A tall tropical eucalyptus with a trunk in every colour
 tags tropical rainforest
 make "Rainbow Eucalyptus"
 voxel 0.12
@@ -221,4 +221,28 @@ preset bare-autumn-oak
 about An oak that has lost nearly all its leaves
 tags winter bare dead
 make "English Oak" autumn=1 shed=1
+voxel 0.12
+
+preset old-burnt-redwood
+about An ancient redwood with burls and a black fire hollow
+tags giant evergreen california old
+make "Coast Redwood" height=48 radius=1.2 burls=9 burl=folded burl_size=.5 burl_high=.25 burnt=.7
+voxel 0.12
+
+preset young-redwood
+about A young redwood
+tags evergreen california
+make "Coast Redwood" height=18 radius=.35 leafSize=.12
+voxel 0.12
+
+preset giant-sequoia
+about A huge sequoia with thick cinnamon bark
+tags giant evergreen california
+make "Coast Redwood" height=50 radius=1.9 start=0.42 spread=0.15 bark=sequoia fluted=1.1 bark_relief=1.3
+voxel 0.12
+
+preset thorny-bare-trunk-locust
+about A tree with bunches of thorns on its trunk
+tags thorns spikes
+make "Silk Floss Tree" bark=honey-locust
 voxel 0.12

@@ -196,3 +196,57 @@ about A fallen twig with bushy lichen
 tags forest small
 make twig:oak lichen=oakmoss,ruffled lichen_cover=0.6
 voxel 0.01
+
+preset redwood-trunk
+about Red-brown fibrous redwood bark in deep furrows
+tags bark tree red giant california |.03
+make trunk:redwood radius=.8 length=4
+voxel 0.01
+
+preset fire-hollowed-redwood
+about A redwood whose foot a fire has eaten into a black hollow
+tags bark tree red giant burnt |.04
+make trunk:redwood radius=1.1 length=5.5 burnt=.8
+voxel 0.01
+
+preset giant-sequoia-trunk
+about Thick spongy cinnamon bark on a ribbed foot
+tags bark tree red giant california |.04
+make trunk:sequoia radius=1.1 length=5
+voxel 0.01
+
+preset warty-hackberry-trunk
+about Smooth grey bark with corky ridges and warts
+tags bark tree grey
+make trunk:hackberry
+voxel 0.01
+
+preset old-cracked-birch-trunk
+about Old birch bark split by deep black cracks
+tags bark tree white old
+make trunk:old-birch
+voxel 0.01
+
+preset streaky-eucalyptus-trunk
+about Smooth bark that sheds in long tan and grey strips
+tags bark tree australia
+make trunk:eucalyptus
+voxel 0.01
+
+preset rainbow-eucalyptus-trunk
+about Smooth bark in strips of green, blue, purple and orange
+tags bark tree tropical colour
+make trunk:rainbow-eucalyptus
+voxel 0.01
+
+preset gnarled-black-gum-trunk
+about Deep blocky ridges like alligator hide
+tags bark tree blocks
+make trunk:black-gum
+voxel 0.01
+
+preset aleppo-pine-trunk
+about Lifted grey plates with orange cracks
+tags bark tree plates mediterranean
+make trunk:aleppo-pine
+voxel 0.01

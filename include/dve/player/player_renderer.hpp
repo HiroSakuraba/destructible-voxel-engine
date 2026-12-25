@@ -15,11 +15,13 @@
 //                  `dve_player --renderer cpu|vulkan`.
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 
 #include "dve/game_world.hpp"
+#include "dve/rtp/weather_presets.hpp"
 #include "dve/irradiance_probe_grid.hpp"
 #include "dve/player/frame_image.hpp"
 #include "dve/render/polygon_renderer.hpp"
@@ -72,6 +74,9 @@ struct PlayerRenderView {
     // Stills: this and the frames before it since it was set show the same moment, and are averaged. Needs
     // VulkanPlayerRendererOptions::temporalAntiAliasing.
     bool averageFrames{};
+    // Vulkan sky and precipitation. Leave empty for the original clear background.
+    std::optional<::rtp::atmo::WeatherPreset> weather{};
+    double weatherSeconds{};
 };
 
 struct GpuPassTimings {
@@ -92,6 +97,7 @@ struct GpuPassTimings {
     double splitRcUpsampleMs{};
     double splitRcTotalGpuMs{};
     double mainSceneMs{};       // sun shadows included
+    double cloudMs{};           // separate sky pass when half-resolution clouds are active
     double tonemapMs{};
     double totalGpuMs{};
 };

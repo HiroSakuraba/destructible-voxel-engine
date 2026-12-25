@@ -18,21 +18,27 @@ DVE_LIVE_IMAGE(6,0) Texture2D<float4> gRtpVolume : register(t6);
 DVE_LIVE_IMAGE(6,0) SamplerState gRtpVolumeSampler : register(s6);
 DVE_LIVE_IMAGE(7,0) Texture2D<float4> gFog : register(t7);
 DVE_LIVE_IMAGE(7,0) SamplerState gFogSampler : register(s7);
+DVE_LIVE_IMAGE(8,0) Texture2D<float4> gCloudSky : register(t8);
+DVE_LIVE_IMAGE(8,0) SamplerState gCloudSkySampler : register(s8);
 DVE_LIVE_BIND(1,0) cbuffer PlayerPresentConstants : register(b0) {
     float4 gTintExposure;   // rgb global tint, w linear exposure multiplier
     uint4 gPresentOptions;  // x tonemap operator (255: none, write the light itself), y background: 0 none, 1 flat sky, 2 sky gradient, 3 physical sky,
                             // z 1: composite the RealTimeParticle volume, 2: lay gRtpVolume over the finished picture instead,
                             // w 1: composite the fog
-    float4 gSkyColor;       // RenderEnvironment::skyColor (linear radiance)
+    float4 gSkyColor;       // xyz scene sky radiance, w use the half-resolution sky
     float4x4 gInverseViewProjection;
-    float4 gCameraPosition;
+    float4 gCameraPosition;  // xyz metres, w WeatherPreset id
     float4 gSunDirection;   // xyz toward the sun, w cos of the sun disc's angular radius
     float4 gSunDisc;        // rgb radiance added inside the disc
     float4 gAerial;         // x 1: aerial perspective on, y table distance range m, z distance scale, w sun-azimuth cos
     float4 gAerialSun;      // rgb sun colour x intensity x pi, w sun-azimuth sin
     float4 gWaterLoss;      // rgb share of light lost per metre under water, w 1: on
     float4 gWaterGlow;      // rgb radiance of deep water
+    float4 gWeather;        // seconds, wind m/s, coverage (0 disables weather), darkness
+    float4 gRain;           // cloud base m, rain intensity, mist, haze
 };
+
+#include "common/player_weather.hlsli"
 
 // Aerial perspective: the air between the camera and a drawn pixel. Tables built on the CPU from
 // the atmosphere model (AtmosphereModel::segment): transmittance and in-scattered light by view
@@ -86,6 +92,13 @@ float3 Background(float2 uv) {
     return gSkyColor.rgb;
 }
 
+#ifdef DVE_CLOUD_PASS
+float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0 {
+    float4 world = mul(gInverseViewProjection, float4(uv*2.0-1.0,0.99999,1.0));
+    float3 ray = normalize(world.xyz/world.w-gCameraPosition.xyz);
+    return float4(CloudSky(Background(uv),ray,position.xy*2.0),1.0);
+}
+#else
 static const uint kPresentTonemapACES = 0u;
 static const uint kPresentTonemapReinhard = 1u;
 static const uint kPresentTonemapAgX = 3u;
@@ -94,10 +107,20 @@ static const uint kPresentTonemapPBRNeutral = 4u;
 float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0 {
     float3 radiance = gSceneColor.SampleLevel(gSceneSampler, uv, 0.0F).rgb;
     const float depth = gSceneDepth.SampleLevel(gDepthSampler, uv, 0.0F);
-    if (gPresentOptions.y != 0u && depth >= 1.0F)
-        radiance = Background(uv);
+    const bool skyPixel = gPresentOptions.y != 0u && depth >= 1.0F;
+    const bool reducedSky = gSkyColor.w > 0.5F;
+    if (skyPixel)
+        radiance = reducedSky ? gCloudSky.SampleLevel(gCloudSkySampler, uv, 0.0F).rgb : Background(uv);
     else if (gAerial.x > 0.5F && depth < 1.0F)
         radiance = ApplyAerialPerspective(radiance, uv, depth);
+    // Background is zero on the second pass after finishing. Apply weather only once.
+    if (gWeather.z > 0.0 && gPresentOptions.y != 0u && gWaterLoss.w < 0.5 && (gRain.y > 0.0 || (skyPixel && !reducedSky))) {
+        float4 pointWS = mul(gInverseViewProjection, float4(uv*2.0-1.0,min(depth,0.99999),1.0));
+        float3 delta = pointWS.xyz / pointWS.w - gCameraPosition.xyz;
+        float3 ray = normalize(delta);
+        if (skyPixel && !reducedSky) radiance = CloudSky(radiance,ray,position.xy);
+        if (gRain.y > 0.0) radiance = RainView(radiance,ray,depth >= 1.0 ? 18000.0 : length(delta));
+    }
     if (gPresentOptions.w != 0u) {
         const float4 fog = gFog.SampleLevel(gFogSampler, uv, 0.0F);   // light, transmittance
         radiance = radiance * fog.a + fog.rgb;
@@ -126,3 +149,4 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0 {
     }
     return float4(shown, 1.0F);
 }
+#endif

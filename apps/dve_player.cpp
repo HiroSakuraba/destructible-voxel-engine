@@ -156,6 +156,12 @@ window / rendering
   --shadow-distance m --shadow-resolution n   vulkan: reach and texels of the sun's shadow maps
   --ibl split-sum|she       vulkan: glossy reflection model (default split-sum;
                              SHE fits asynchronously, fallback for sharp surfaces)
+  --weather NAME            Vulkan skies (default off): calm, breeze, rain, storm,
+                            cirrus, dusk, highlands, coastal, cumulus, anvil,
+                            lightning, altocumulus, iridescent, nacreous, sunset-tower,
+                            silver-tower, cloud-sea, golden-cloud-sea, asperitas,
+                            mammatus, lenticular, nimbostratus, cirrostratus, virga
+  --cloud-resolution full|half   Vulkan ray-marched skies (default full)
   --sky colors|physical     override the scene's sky model (physical: atmosphere sky, sun colour and
                             sky light from the engine's atmosphere model)
   --free-camera             Maya-style Alt+mouse orbit/pan/dolly; RMB look; WASD move
@@ -222,6 +228,8 @@ struct Options {
     bool rtpImpacts{};
     std::string giMode{"ambient"};  // vulkan: ambient | bounce | cascades
     std::uint32_t giRays{32};       // vulkan: rays per traced-GI texel
+    std::optional<::rtp::atmo::WeatherPreset> weather;
+    bool halfResolutionClouds{};
     std::string skyOverride;        // "" (scene), colors | physical
     bool sheGlossyReflections{};
     bool fullscreen{};
@@ -356,6 +364,13 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
             if (!(v = value()) || (*v != "split-sum" && *v != "she"))
                 return bad("--ibl must be split-sum or she");
             options.sheGlossyReflections = *v == "she";
+        } else if (argument == "--weather") {
+            if (!(v = value()) || !(options.weather = ::rtp::atmo::parse_weather_preset_arg(*v)))
+                return bad("--weather needs a preset name (see --help)");
+        } else if (argument == "--cloud-resolution") {
+            if (!(v = value()) || (*v != "full" && *v != "half"))
+                return bad("--cloud-resolution must be full or half");
+            options.halfResolutionClouds = *v == "half";
         } else if (argument == "--sky") {
             if (!(v = value()) || (*v != "colors" && *v != "physical")) return bad("--sky must be colors or physical");
             options.skyOverride = *v;
@@ -474,6 +489,8 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
         }
     }
     if (options.headless && options.windowScreenshot) return bad("--window-screenshot needs a window");
+    if (options.halfResolutionClouds && !options.vulkan) return bad("--cloud-resolution half needs --renderer vulkan");
+    if (options.weather && !options.vulkan) return bad("--weather needs --renderer vulkan");
     if (!options.denoise.empty() && !options.vulkan) return bad("--denoise needs --renderer vulkan");
     return options;
 }
@@ -813,6 +830,7 @@ int run(int argc, char** argv) {
 #if defined(DVE_PLAYER_HAVE_VULKAN)
     if (options.vulkan) {
         VulkanPlayerRendererOptions vulkanOptions;
+        vulkanOptions.halfResolutionClouds = options.halfResolutionClouds && !options.still;
         vulkanOptions.quality = options.quality;
         vulkanOptions.globalIlluminationRays = options.giRays;
         vulkanOptions.sheGlossyReflections = options.sheGlossyReflections;
@@ -903,7 +921,7 @@ int run(int argc, char** argv) {
         const float cp = std::cos(cameraPitch);
         return {std::sin(cameraYaw) * cp, std::sin(cameraPitch), -std::cos(cameraYaw) * cp};
     };
-    const auto plantStart = Clock::now();
+    const auto effectsStart = Clock::now();
     PlayerRenderStats lastStats;
     const auto render_frame = [&](bool captureWindow) -> bool {
         const auto frameStart = Clock::now();
@@ -923,6 +941,13 @@ int run(int argc, char** argv) {
         if(mechaAudio)mechaAudio->update(app->prototype_hud());
 #endif
         PlayerRenderView view = app->render_view(objects, aspect, interpolationAlpha);
+        const double effectsSeconds = options.still ? 1.7 : deterministic ? static_cast<double>(framesRendered) * options.fixedDt
+                                                                         : std::chrono::duration<double>(frameStart - effectsStart).count();
+        view.weather = options.weather;
+        // The two storm formations start at peak illumination for still captures.
+        const bool bolt = view.weather == ::rtp::atmo::WeatherPreset::Anvil ||
+                          view.weather == ::rtp::atmo::WeatherPreset::Lightning;
+        view.weatherSeconds = options.still && bolt ? 0.0 : effectsSeconds;
         if (options.freeCamera && !options.headless) {
             if (!cameraReady) {
                 cameraPosition = view.camera.position;
@@ -968,7 +993,7 @@ int run(int argc, char** argv) {
             if (light.mist > 0.0F) { view.environment.fogDensityPerMeter = light.mist; view.environment.fogStartMeters = 0.0F; view.environment.fogColor = light.mistColor; }
             if (light.studio) { view.environment.skyMode = SkyMode::Colors; view.environment.studioLamps = true; view.environment.skyColor = {0.30F, 0.31F, 0.33F}; view.environment.groundColor = {0.15F, 0.148F, 0.145F}; view.environment.sunColor = {1.0F, 0.97F, 0.93F}; }
             view.vegetation = plants.get();
-            view.vegetationSeconds = options.still ? 1.7 : deterministic ? static_cast<double>(framesRendered) * static_cast<double>(options.fixedDt) : std::chrono::duration<double>(frameStart - plantStart).count();
+            view.vegetationSeconds = effectsSeconds;
             view.averageFrames = options.still;
             if (plants->ground) {
                 GameRenderObject ground;
@@ -1008,6 +1033,8 @@ int run(int argc, char** argv) {
                 view.camera.nearPlane = 0.02F; view.camera.farPlane = 1500.0F;
             }
         }
+        if (view.weather == ::rtp::atmo::WeatherPreset::Dusk && !options.sun)
+            view.environment.sunDirection = {0.12F, 0.015F, -0.993F};
         if (!options.skyOverride.empty())
             view.environment.skyMode = options.skyOverride == "physical" ? SkyMode::Physical : SkyMode::Colors;
 #if defined(DVE_ENABLE_RTP_PLUGIN)
@@ -1305,6 +1332,7 @@ int run(int argc, char** argv) {
         print_pass("split_rc_upsample", [](const GpuPassTimings& g) { return g.splitRcUpsampleMs; });
         print_pass("split_rc_total", [](const GpuPassTimings& g) { return g.splitRcTotalGpuMs; });
         print_pass("main_scene", [](const GpuPassTimings& g) { return g.mainSceneMs; });
+        print_pass("clouds", [](const GpuPassTimings& g) { return g.cloudMs; });
         print_pass("tonemap", [](const GpuPassTimings& g) { return g.tonemapMs; });
         print_pass("total", [](const GpuPassTimings& g) { return g.totalGpuMs; });
     }

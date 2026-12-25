@@ -99,6 +99,40 @@ bend it, some blocks have fallen, and what is left hangs together with the groun
   `thin_color`, `rust_color`.
 - `moss=` and `lichen=` grow on it.
 
+### Great walls
+
+big-wall, striped-wall, golden-wall, sheeted-face, ribs, headland, cracked-face, shattered-ridge, roofed-face
+
+These are not built from blocks. They are one skin of rock, 5 to 60 metres wide, with real overhangs, and they look towards +z too.
+
+| Name | What it is |
+| --- | --- |
+| `big-wall` | a pale wall where shells fell off in nested arches; black streaks, firs on its ledges and head |
+| `striped-wall` | one clean face, striped black, white and orange by water |
+| `golden-wall` | gold where it broke lately, grey where it is old, with pillars that stand off it |
+| `sheeted-face` | grey sheets that lie on one another, round lips, small roofs, lichen, tufts of grass |
+| `ribs` | pink fins and ribs, round and cracked across |
+| `headland` | a high fluted cape with stone pines on its head |
+| `cracked-face` | lumpy rock close by, thin cracks, broken corners |
+| `shattered-ridge` | splinters that all lean one way, firs between them |
+| `roofed-face` | red-grey, short lying cracks, small roofs, long corners |
+
+Every dial works on every one of them, so they can be mixed: `cliff:ribs arches=3`, `cliff:big-wall sheets=0.5`.
+
+- Size in metres: `width`, `tall`, `deep`. What is on the wall grows with it, but less. `detail` (0.2 to 3) makes the polygons finer.
+- Shape: `lean` (metres back for each metre up), `round` (its sides), `slope` (of the ground behind its head), `ragged` (its head), `edge` (metres
+  that the brow is rounded), `bays` (noses and bays of the whole wall), `foot` (how far it spreads at the bottom), `buttress`, `buttress_size`, `gullies`.
+- What broke off: `corners`, `corner_size`; `arches` (how many), `arch_size`, `shells` (one inside another), `shell_thick`; `pillars` (how many),
+  `pillar_size`; `scars`.
+- Ribs, sheets and splinters: `ribs`, `rib_size`, `rib_tops` (how unlike their heights are), `joints`; `sheets`, `sheet_size`, `sheet_dip`, `waves`;
+  `splinters`, `splinter_size`, `splinter_angle`.
+- Cracks: `cracks` with `crack_size`, `net` (a net of them), `rough`.
+- Colour, 0 to 1: `streaks` (black), `white`, `rust`, `gold` (where it broke lately, and where rain does not come), `grey` (old skin), `crust` (black
+  lichen), `spots` (orange lichen), `soil` on ledges; `streak_size`; `streak_color`, `gold_color`, `rust_color`, `grey_color`, `spot_color`, `soil_color`.
+- Plants: `plants` and `top_plants` say how many; `plant` and `top_plant` which, with their height in metres:
+  `plant="Douglas Fir@2.4,Blue Fescue@0.3"`. Large ones need a ledge, small ones also take cracks.
+- `granite=NAME` cuts the wall from any stone above. `moss=` and `lichen=` grow on it. Veins, pockets and ore are for the faces of blocks.
+
 ### Veins, pockets and crystals in a face
 
 `cliff:pegmatite` is granite with an open pocket of smoky quartz and feldspar. Any other face takes the same dials:

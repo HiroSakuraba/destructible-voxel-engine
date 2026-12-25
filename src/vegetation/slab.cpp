@@ -15,12 +15,15 @@ float Slab::rough(Float3 p) const noexcept { if (face_ != 's') return 0; const f
 float Slab::bite(float along, int side, float deep) const noexcept {
     const float part = static_cast<float>(side) * 17.3F; const Float3 q{along, part, deep}; if (edge_ != 'r') return 0.0012F * noise3(q * 90.0F, salt_ + 11U) * (edge_ == 's' ? 1.0F : 0.0F);
     const float s = std::min(1.0F, std::min(W_, H_) / 1.2F); if (side == 0) return s * 0.006F * noise3({along * 30.0F, part, deep * 30.0F}, salt_ + 13U);
-    return s * (0.016F * clouds3({along * 5.0F / s, part, deep * 9.0F}, salt_ + 15U) + 0.030F * soft(0.62F, 0.82F, clouds3({along * 2.6F / s, part, deep * 3.0F}, salt_ + 17U)) + 0.007F * clouds3({along * 38.0F, part, deep * 38.0F}, salt_ + 19U));
+    return s * (face_ == 's' ? std::clamp(T_ / 0.12F, 1.0F, 2.2F) : 1.0F) * (0.016F * clouds3({along * 5.0F / s, part, deep * 9.0F}, salt_ + 15U) + 0.030F * soft(0.62F, 0.82F, clouds3({along * 2.6F / s, part, deep * 3.0F}, salt_ + 17U)) + 0.007F * clouds3({along * 38.0F, part, deep * 38.0F}, salt_ + 19U));
 }
 Float3 Slab::at(float u, float v, float z) const noexcept {
     const float x = (u - 0.5F) * W_, y = v * H_; const float l = bite(y, 3, z), r = bite(y, 1, z), b = bite(x, 0, z); float t = bite(x, 2, z);
     if (corner_ > 0) { const float c = corner_ * 0.45F * std::min(W_, H_), from = (0.5F - u) * W_; if (from < c) t += (c - from) * (0.75F + 0.5F * clouds3({from * 6.0F, 3.0F, z * 6.0F}, salt_ + 23U)); }
-    return {std::lerp(-0.5F * W_ + l, 0.5F * W_ - r, u), std::lerp(b, std::max(H_ - t, b + 0.02F), v), z};
+    Float3 p{std::lerp(-0.5F * W_ + l, 0.5F * W_ - r, u), std::lerp(b, std::max(H_ - t, b + 0.02F), v), z}; if (face_ != 's' || edge_ != 'r') return p;
+    // Split all round: the breaks run askew and jump from ledge to ledge. One push for faces and sides, so that they keep meeting
+    const float L = std::min({W_, H_, 3.0F * T_}), most = std::min(0.20F * T_, 0.075F * L); const auto push = [&](std::uint32_t k) { const float n = clouds3(p * (1.5F / L) + Float3{0, 0, static_cast<float>(k)}, salt_ + 71U + 4U * k) * 7.0F, whole = std::floor(n); return ((whole + soft(0.0F, 0.30F, n - whole)) / 7.0F - 0.5F) * 2.4F + 0.35F * (clouds3(p * (7.0F / L), salt_ + 73U + 4U * k) - 0.5F); };
+    const Float3 d{push(0U), push(1U), push(2U)}; p = p + d * most; p.y = std::max(p.y, 0.0F); return p;
 }
 Float3 Slab::place(Float3 p) const noexcept { const float a = -lean_ * kTurn / 360.0F, c = std::cos(a), s = std::sin(a); return {p.x, p.y * c - p.z * s + lift_ + 0.5F * T_ * std::abs(s), p.z * c + p.y * s - 0.5F * H_ * s}; }
 Float3 Slab::back(Float3 p) const noexcept { const float a = lean_ * kTurn / 360.0F, c = std::cos(a), s = std::sin(a); p.y -= lift_ + 0.5F * T_ * std::abs(s); p.z -= 0.5F * H_ * s; return {p.x, p.y * c - p.z * s, p.z * c + p.y * s}; }

@@ -2,6 +2,7 @@
 // beds, s up through them, c out of the wall) and then folded, fanned and tilted into place.
 #include "cliff.hpp"
 #include "open_light.hpp"
+#include "wall.hpp"
 
 #include <bit>
 
@@ -45,7 +46,8 @@ Facet facet(float u, float v, int n, std::uint32_t salt) {
 Float3 pale(Float3 c, float t) { const float g = 0.3F * c.x + 0.6F * c.y + 0.1F * c.z; return mix(c, {g, g, g}, t); }
 } // namespace
 
-std::vector<std::string> cliff_names() { std::vector<std::string> names; for (const Style& s : K) names.emplace_back(s.name); return names; }
+std::vector<std::string> cliff_names() { std::vector<std::string> names; for (const Style& s : K) names.emplace_back(s.name); for (auto& w : Wall::names()) names.push_back(std::move(w)); return names; }
+Cliff::Cliff() = default; Cliff::~Cliff() = default;
 
 // ---- The frame -----------------------------------------------------------------------------------------------------
 float Cliff::bend(float a) const noexcept {
@@ -168,8 +170,8 @@ void Cliff::lay_beds(Float3 low, Float3 high, Rolls& r) { // hard beds with pack
 }
 // `granite=NAME` with every setting that starts with `granite_`: the stone that this face is cut from
 bool Cliff::take_stone(const std::string& name, std::map<std::string, std::string>& settings, std::uint32_t seed, float metres, Float3 middle, std::string* error) {
-    std::string kind = name == "granite" || name == "pegmatite" ? "granite" : "plain"; if (const auto it = settings.find("granite"); it != settings.end()) { kind = it->second; settings.erase(it); }
-    if (kind == "plain") return true;
+    std::string kind = Wall::knows(name) ? Wall::stone(name) : name == "granite" || name == "pegmatite" ? "granite" : "plain"; if (const auto it = settings.find("granite"); it != settings.end()) { kind = it->second; settings.erase(it); }
+    if (kind == "plain") { if (!wall_) return true; set_error(error, "cliff:" + name + " needs a stone: granite=NAME"); return false; }
     std::map<std::string, std::string> own; for (auto it = settings.begin(); it != settings.end();) if (it->first.starts_with("granite_")) { own.emplace(it->first.substr(8), it->second); it = settings.erase(it); } else ++it;
     if (!colored_[0].empty() && !own.contains("light_color")) own.emplace("light_color", colored_[0]); if (!colored_[1].empty() && !own.contains("second_color")) own.emplace("second_color", colored_[1]); // the colours of the face count here too
     std::string why; auto again = own; auto fine = std::make_shared<Granite>(), wide = std::make_shared<Granite>(); if (!fine->grow(kind, own, metres, kTile / 2048.0F, seed, &why) || !wide->grow(kind, again, metres, film_ ? 0.008F : 0.016F, seed, &why)) { set_error(error, why.starts_with("no granite") ? why + ", plain" : "granite_" + why); return false; }
@@ -178,6 +180,10 @@ bool Cliff::take_stone(const std::string& name, std::map<std::string, std::strin
     grains_ = std::move(fine); stone_ = std::move(wide); stoneMiddle_ = middle; d_.grainy = false; return true;
 }
 bool Cliff::grow(const std::string& name, std::map<std::string, std::string>& settings, bool film, std::uint32_t seed, std::string* error) {
+    if (Wall::knows(name)) { // no blocks: one skin, with the maps and the stone of the other faces
+        film_ = film; salt_ = seed * 733U + 19U; wall_ = std::make_unique<Wall>(); if (!wall_->take(name, settings, film, seed, error)) return false; const auto& w = wall_->dials(); d_.width = w.width; d_.height = w.tall; d_.rust = 0.15F; d_.polished = false;
+        return take_stone(name, settings, seed, std::max(w.width, w.tall), wall_->middle(), error) && wall_->finish(stone_, error); }
+    if (const auto all = cliff_names(); std::find(all.begin(), all.end(), name) == all.end()) { std::string known; for (const std::string& n : all) known += (known.empty() ? "" : ", ") + n; set_error(error, "no cliff is called '" + name + "'; there are " + known); return false; }
     float blocks = 1.0F; if (!start(name, settings, film, seed, blocks, error)) return false; Dials& d = d_; if (!take_stone(name, settings, seed, std::max(d.width, d.height), {0, 0.5F * d.height, 0}, error)) return false;
     if (settings.contains("ore")) { auto lode = std::make_unique<Lode>(); if (!lode->take(settings, film, seed, d.width, d.height, error)) return false; lode_ = std::move(lode); }
     PocketDials veins; veins.veins = 0.0F; veins.width = 0.0F; if (name == "pegmatite") { veins = PocketDials{}; veins.size = 0.95F; veins.scattered = 0.35F; }
@@ -325,7 +331,7 @@ Float3 Cliff::paint(Float3 p, Float3 n, Cell c, char kind, bool soft_, float ton
     if (n.y > 0.5F) color = mix(color, soft_ || d.grit > 0.5F ? hex(0x6B5A45) : pale(color, 0.4F) * 1.25F, 0.45F * soft(0.5F, 0.95F, n.y) * mid * 1.6F); // dust and soil lie on ledges
     return color;
 }
-PlantInside Cliff::inside(Float3 p) const { if (lode_ && lode_->vein(p) < 0.0F) return lode_->inside(p); return {bare(p), true}; }
+PlantInside Cliff::inside(Float3 p) const { if (wall_) return {wall_->bare(p), true}; if (lode_ && lode_->vein(p) < 0.0F) return lode_->inside(p); return {bare(p), true}; }
 Float3 Cliff::bare(Float3 p) const { if (pocket_) if (const int k = pocket_->rock(p); k != 0) { const float n = noise3(p * 17.0F, salt_ + 77U); return k == 2 ? hex(0xDAD6CF) * (0.75F + 0.3F * n) : n < 0.33F ? hex(0x77736F) : n > 0.80F ? hex(0x2E2A27) : pocket_->dials().feldspar * (0.65F + 0.5F * n); } const Cell c = cell_at(back(p)); const bool thin = !d_.columns && beds_[static_cast<std::size_t>(c.l)].soft; const float tone = d_.columns ? 0.5F : beds_[static_cast<std::size_t>(c.l)].tone; if (stone_ && !thin) return stone_->broad(p - stoneMiddle_) * (0.84F + 0.32F * noise3(p * 90.0F, salt_ + 79U)); return (thin ? d_.softer : mix(d_.hard, d_.hard2, tone)) * (0.8F + 0.35F * noise3(p * 21.0F, salt_ + 79U)); }
 
 // Share of the sky and of the light around that reaches a point
@@ -403,6 +409,7 @@ void Cliff::line(Builder& b, float step, int rays) const {
 }
 
 void Cliff::build(Builder& b, int level) const {
+    if (wall_) { wall_->build(b, level); return; }
     const auto l = static_cast<std::size_t>(level); const float step = (!stone_ ? 1.0F : stone_->plain() ? 0.6F : film_ ? 0.55F : 0.28F) * (film_ ? std::array<float, 4>{0.035F, 0.08F, 0.2F, 0.6F}[l] : std::array<float, 4>{0.095F, 0.22F, 0.6F, 2.0F}[l]), scale = std::sqrt(std::max(d_.width * d_.height, 14.0F) / 28.0F), rough = level > 1 ? 0.3F * d_.rough : d_.rough;
     const std::size_t kinds = lode_ ? vein_part() + 5U : pocket_ ? 6U : 3U; constexpr std::size_t kTeams = 6U; std::vector<Builder> teams(kTeams, Builder{kinds}); const auto work = [&](std::size_t team) {
         const std::size_t from = blocks_.size() * team / kTeams, to = blocks_.size() * (team + 1U) / kTeams;
@@ -466,6 +473,7 @@ std::vector<PlantMaterial> Cliff::materials(std::uint32_t size) const {
         }, kTile, kTile);
         m.leaf = false; m.wax = d.polished ? 0.35F : which == 1 ? 0.12F + 0.25F * d.tarnish : 0.0F; out.push_back(std::move(m));
     }
+    if (wall_) for (PlantMaterial& m : wall_->guests()) out.push_back(std::move(m));
     if (pocket_) for (PlantMaterial& m : pocket_->materials(size)) out.push_back(std::move(m));
     if (lode_) for (PlantMaterial& m : lode_->pieces().materials(size)) out.push_back(std::move(m));
     return out;

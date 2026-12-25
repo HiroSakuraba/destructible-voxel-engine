@@ -9,6 +9,7 @@
 namespace dve::vegetation {
 class Cliff {
 public:
+    Cliff(); ~Cliff(); Cliff(const Cliff&) = delete; Cliff& operator=(const Cliff&) = delete;
     // Settings that are used are removed.
     [[nodiscard]] bool grow(const std::string& name, std::map<std::string, std::string>& settings, bool film, std::uint32_t seed, std::string* error);
     [[nodiscard]] std::vector<PlantMaterial> materials(std::uint32_t size) const; // broken faces, bedding planes, thin beds; with veins also those and the skin of feldspar
@@ -70,6 +71,7 @@ private:
     void turn_frame();
     void lay_beds(Float3 low, Float3 high, Rolls& r);
     [[nodiscard]] bool kept(Cell c) const noexcept;                 // of the rock of a cave
+    std::unique_ptr<class Wall> wall_; // a great face instead of blocks
     // Granite, gneiss and quartz: `stone_` colours the points, `grains_` draws the crystals of the map
     std::shared_ptr<const Granite> stone_, grains_; Float3 stoneMiddle_{}; bool rusted_{}; std::array<std::string, 2> colored_{}; // colours of the rock that the user asked for
     [[nodiscard]] bool take_stone(const std::string& name, std::map<std::string, std::string>& settings, std::uint32_t seed, float metres, Float3 middle, std::string* error);

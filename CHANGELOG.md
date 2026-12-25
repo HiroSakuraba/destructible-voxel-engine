@@ -7,6 +7,8 @@
   islands, seams, healed cracks, rust and depth in clear quartz. As polished or rough slabs and blocks (`slab:`), boulders (`stone:`), and in
   cliffs and caves (`granite=NAME`), as polygons or voxels, with some 25 dials.
 - Rock faces (`cliff:`): 16 kinds, from tilted sandstone and shale, chevron folds and slate to basalt columns, granite and undercuts.
+- Great walls (`cliff:big-wall`, `ribs`, `headland` ... 9 kinds): continuous rock with arches that shells left, pillars, corners, ribs, lying
+  sheets, splinters, crack nets, water streaks, gold and grey faces, lichen, and plants on ledges and in cracks. Some 60 dials, polygons or voxels.
 - Veins, open pockets and see-through crystals in rock faces (`cliff:pegmatite`, or `pocket`, `lining`, `scattered` on any face).
 - Hand-sized rocks with crystals growing in them (`specimen:`, 6 kinds) and native metals (`metal:`, 10 kinds).
 - Ore veins in rock faces: `ore=NAME` on any `cliff:NAME`, and three ores of native metal.

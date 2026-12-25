@@ -17,9 +17,9 @@ template <class Field> Skin skin_of(Float3 low, Float3 high, float h, const Fiel
     const auto block = [&](int x, int y, int z) -> std::unique_ptr<Block>& { return all[static_cast<std::size_t>(x) + static_cast<std::size_t>(bx) * (static_cast<std::size_t>(y) + static_cast<std::size_t>(by) * static_cast<std::size_t>(z))]; };
     const auto lattice = [](int x, int y, int z) { return static_cast<std::size_t>(x + N * (y + N * z)); }; const auto cell = [](int x, int y, int z) { return static_cast<std::size_t>(x + kBlock * (y + kBlock * z)); };
     const float side = h * kBlock, close = 1.4F * 0.5F * 1.7320508F * side + 0.04F, safe = 1.4F * 1.7320508F * side + 0.08F;
-    const auto make = [&](int x, int y, int z) { // null where nothing crosses
-        const Float3 corner = low + Float3{static_cast<float>(x), static_cast<float>(y), static_cast<float>(z)} * side; auto b = std::make_unique<Block>(); b->d.resize(static_cast<std::size_t>(N * N * N)); bool in = false, out = false;
-        for (int k = 0; k < N; ++k) for (int j = 0; j < N; ++j) for (int i = 0; i < N; ++i) { const float v = field(corner + Float3{static_cast<float>(i), static_cast<float>(j), static_cast<float>(k)} * h); b->d[lattice(i, j, k)] = v; (v < 0.0F ? in : out) = true; }
+    const auto make = [&](int x, int y, int z) { // null where nothing crosses; points are reckoned from `low` in whole steps, so a point shared by blocks is the same point in each
+        const Float3 corner = low + Float3{static_cast<float>(x * kBlock), static_cast<float>(y * kBlock), static_cast<float>(z * kBlock)} * h; auto b = std::make_unique<Block>(); b->d.resize(static_cast<std::size_t>(N * N * N)); bool in = false, out = false;
+        for (int k = 0; k < N; ++k) for (int j = 0; j < N; ++j) for (int i = 0; i < N; ++i) { const float v = field(low + Float3{static_cast<float>(x * kBlock + i), static_cast<float>(y * kBlock + j), static_cast<float>(z * kBlock + k)} * h); b->d[lattice(i, j, k)] = v; (v < 0.0F ? in : out) = true; }
         if (!in || !out) return std::unique_ptr<Block>{}; b->id.assign(static_cast<std::size_t>(kBlock * kBlock * kBlock), -1);
         for (int k = 0; k < kBlock; ++k) for (int j = 0; j < kBlock; ++j) for (int i = 0; i < kBlock; ++i) {
             std::array<float, 8> v; int below = 0; for (int c = 0; c < 8; ++c) { v[static_cast<std::size_t>(c)] = b->d[lattice(i + (c & 1), j + (c >> 1 & 1), k + (c >> 2 & 1))]; below += v[static_cast<std::size_t>(c)] < 0.0F; } if (below == 0 || below == 8) continue;
@@ -32,12 +32,15 @@ template <class Field> Skin skin_of(Float3 low, Float3 high, float h, const Fiel
     geo::build_detail::for_slices((bz + 1) / 2 * ((by + 1) / 2), 6U, [&](int row) { const int Z = row / ((by + 1) / 2) * 2, Y = row % ((by + 1) / 2) * 2; for (int X = 0; X < bx; X += 2) {
         if (std::abs(field(low + Float3{static_cast<float>(X + 1), static_cast<float>(Y + 1), static_cast<float>(Z + 1)} * side)) > safe) continue;
         for (int z = Z; z < std::min(Z + 2, bz); ++z) for (int y = Y; y < std::min(Y + 2, by); ++y) for (int x = X; x < std::min(X + 2, bx); ++x) if (std::abs(field(low + (Float3{static_cast<float>(x), static_cast<float>(y), static_cast<float>(z)} + Float3{0.5F, 0.5F, 0.5F}) * side)) <= close) { block(x, y, z) = make(x, y, z); tried[index(x, y, z)] = 1U; } } });
-    // Where the skin runs on into a block that was passed over, that one is needed too
+    // Where the skin runs on into a block that was passed over, that one is needed too: every neighbour of a block
+    // the skin crosses is looked at, since a cell can cross behind a face whose own points are all one side, and
+    // the quads round an edge need the cells of the blocks that meet at that edge, corners included
     std::vector<std::array<int, 3>> look; for (int z = 0; z < bz; ++z) for (int y = 0; y < by; ++y) for (int x = 0; x < bx; ++x) if (block(x, y, z)) look.push_back({x, y, z});
     while (!look.empty()) {
-        std::vector<std::array<int, 3>> more; for (const auto& q : look) { const auto& b = block(q[0], q[1], q[2]); if (!b) continue; for (int f = 0; f < 6; ++f) {
-            std::array<int, 3> to = q; const auto axis = static_cast<std::size_t>(f / 2); to[axis] += f % 2 == 0 ? -1 : 1; if (to[axis] < 0 || to[axis] >= std::array<int, 3>{bx, by, bz}[axis] || tried[index(to[0], to[1], to[2])] != 0U) continue; bool in = false, out = false;
-            for (int u = 0; u < N; ++u) for (int w = 0; w < N; ++w) { const int at = f % 2 == 0 ? 0 : N - 1; const float v = b->d[axis == 0U ? lattice(at, u, w) : axis == 1U ? lattice(u, at, w) : lattice(u, w, at)]; (v < 0.0F ? in : out) = true; } if (in && out) { tried[index(to[0], to[1], to[2])] = 1U; more.push_back(to); } } }
+        std::vector<std::array<int, 3>> more; for (const auto& q : look) { if (!block(q[0], q[1], q[2])) continue;
+            for (int dz = -1; dz <= 1; ++dz) for (int dy = -1; dy <= 1; ++dy) for (int dx = -1; dx <= 1; ++dx) { const std::array<int, 3> to{q[0] + dx, q[1] + dy, q[2] + dz};
+                if (to[0] < 0 || to[1] < 0 || to[2] < 0 || to[0] >= bx || to[1] >= by || to[2] >= bz || tried[index(to[0], to[1], to[2])] != 0U) continue;
+                tried[index(to[0], to[1], to[2])] = 1U; more.push_back(to); } }
         geo::build_detail::for_slices(static_cast<int>(more.size()), more.size() > 64U ? 6U : 1U, [&](int i) { const auto& q = more[static_cast<std::size_t>(i)]; block(q[0], q[1], q[2]) = make(q[0], q[1], q[2]); }); look = std::move(more);
     }
     Skin out; for (auto& b : all) if (b) { b->first = static_cast<std::uint32_t>(out.at.size()); out.at.insert(out.at.end(), b->at.begin(), b->at.end()); out.n.insert(out.n.end(), b->n.begin(), b->n.end()); }

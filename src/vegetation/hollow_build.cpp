@@ -188,20 +188,25 @@ void Hollow::build(Builder& b, int level) const {
 
 // ---- Clear things --------------------------------------------------------------------------------------------------
 std::shared_ptr<const PlantCrystals> Hollow::clear(const std::shared_ptr<const Hollow>& self) const {
-    if (d_.stream <= 0.0F && beams_.empty()) { // quartz and calcite of a pocket and of a vein
-        std::vector<Prism> all; if (pocket_) for (Prism p : pocket_->prisms()) { p.at = p.at + pocketAt_; all.push_back(p); } if (lode_) for (Prism p : lode_->pieces().prisms()) { p.at = p.at + lodeAt_; all.push_back(p); } if (all.empty()) return nullptr;
-        const auto made = crystal_scene(all, pocket_ ? pocket_->dials() : lode_->pieces().look(), salt_ + 701U, 0.1F); if (!made) return nullptr; auto out = std::make_shared<PlantCrystals>(*made); out->unit *= unit_ * d_.size / scale_; return out;
-    }
+    // Quartz and calcite of a pocket and of a vein, in the metres of their makers
+    std::vector<Prism> all; if (pocket_) for (Prism p : pocket_->prisms()) { p.at = p.at + pocketAt_; all.push_back(p); } if (lode_) for (Prism p : lode_->pieces().prisms()) { p.at = p.at + lodeAt_; all.push_back(p); }
+    const auto guests = all.empty() ? nullptr : crystal_scene(all, pocket_ ? pocket_->dials() : lode_->pieces().look(), salt_ + 701U, 0.1F);
+    if (d_.stream <= 0.0F && beams_.empty()) { if (!guests) return nullptr; auto out = std::make_shared<PlantCrystals>(*guests); out->unit *= unit_ * d_.size / scale_; return out; }
     const bool ice = style_->form == 'g'; auto s = std::make_shared<geo::SpecimenScene>(); auto out = std::make_shared<PlantCrystals>(); out->unit = unit_ * d_.size; const auto left = [](float v, float over) { return -std::log(std::clamp(v, 0.004F, 0.995F)) / over; }; const auto vec = [](Float3 p) { return geo::Vec3{p.x, p.y, p.z}; };
+    const auto bring = [&] { // the guests join the water and the beams: from their makers' metres to the units of the cave, and what is reckoned per unit with them
+        if (!guests) return; const float k = 0.1F / scale_, per = scale_ / 0.1F; const auto base = static_cast<std::uint32_t>(s->materials.size());
+        for (geo::SpecimenMaterial m : guests->scene->materials) { m.absorb_a = m.absorb_a * per; m.absorb_b = m.absorb_b * per; m.absorb_c = m.absorb_c * per; m.cloud[0] *= per; m.cloud[1] *= per; m.line_freq *= per; m.steps[1] *= per; m.zone_freq *= per; m.patch_freq *= per; s->materials.push_back(std::move(m)); }
+        for (geo::SpecimenCrystal c : guests->scene->crystals) { c.center = c.center * k; c.half_width *= k; c.half_length *= k; c.lo = c.lo * k; c.hi = c.hi * k; c.material += base; c.id ^= static_cast<std::uint32_t>(s->crystals.size() + 1U) * 2654435761U; for (auto& f : c.form) f.d *= k; for (auto& f : c.flaws) { f.p = f.p * k; f.r *= k; if (f.kind == geo::FlawKind::Needle) f.a = f.a * k; } s->crystals.push_back(std::move(c)); }
+    };
     if (d_.stream > 0.0F) { // the stream: one flat sheet that the banks cut to shape
         geo::SpecimenMaterial m; s->name = "water"; m.name = "water"; m.kind = geo::OpticKind::Clear; m.ior = 1.333F; m.roughness = 0.0F; m.diffuse_rough = -1.0F; m.sparkle = d_.ripples; m.abbe = 0.0F; m.cloud = {3.0F * unit_ * d_.murk * d_.murk, 2.0F, 1.0F, ice ? 1.0F : 0.0F}; /* the last: under a roof */ const float over = 1.0F / unit_; m.absorb_a = m.absorb_b = m.absorb_c = {left(d_.water.x, over), left(d_.water.y, over), left(d_.water.z, over)}; m.base = m.base2 = {0.10F * d_.water.x, 0.14F * d_.water.y, 0.13F * d_.water.z}; s->materials.push_back(m);
         const geo::CrystalFrame f = geo::crystal_frame({0, 1, 0}); const float half = 0.20F, x = 0.5F * (high_.x - low_.x) - 0.1F, z = 0.5F * (high_.z - low_.z) - 0.1F; geo::CrystalForm form{{{0, 1, 0}, half}, {{0, -1, 0}, half}}; for (const auto& [n, far] : {std::pair{geo::Vec3{1, 0, 0}, x}, {geo::Vec3{-1, 0, 0}, x}, {geo::Vec3{0, 0, 1}, z}, {geo::Vec3{0, 0, -1}, z}}) form.push_back({{n.x * f.u.x + n.z * f.u.z, 0, n.x * f.v.x + n.z * f.v.z}, far});
-        geo::add_crystal(*s, std::move(form), {0.5F * (low_.x + high_.x), -half, 0.5F * (low_.z + high_.z)}, f, std::max(x, z), half, 0U); if (beams_.empty() || ice) out->scene = s; out->keep = [self](Float3 q) { q = q * (1.0F / (self->unit_ * self->d_.size)); return q.y > self->ground(q.x, q.z) - 0.02F && self->hole(q) < 0.1F; }; if (beams_.empty()) return out;
+        geo::add_crystal(*s, std::move(form), {0.5F * (low_.x + high_.x), -half, 0.5F * (low_.z + high_.z)}, f, std::max(x, z), half, 0U); if (beams_.empty() || ice) out->scene = s; out->keep = [self](Float3 q) { q = q * (1.0F / (self->unit_ * self->d_.size)); return q.y > self->ground(q.x, q.z) - 0.02F && self->hole(q) < 0.1F; }; if (beams_.empty()) { bring(); return out; }
     }
     if (ice) { // lumps: as clear as glass, a few cracks and bubbles
         geo::SpecimenMaterial m; m.name = "ice"; m.kind = geo::OpticKind::Clear; m.ior = 1.31F; m.abbe = 60.0F; m.absorb_a = {0.9F, 0.16F, 0.08F}; m.absorb_b = m.absorb_c = m.absorb_a; m.cloud = {1.6F * d_.bubbles, 1.6F, 1.0F, 0.2F}; m.roughness = 0.03F; m.edge_round = 0.05F; m.base = m.base2 = {0.72F, 0.80F, 0.84F}; m.forward_scatter = 0.4F; const auto own = static_cast<std::uint32_t>(s->materials.size()); s->materials.push_back(m); if (s->name.empty()) s->name = "ice";
         for (const Beam& q : beams_) { Rolls r{q.code}; geo::CrystalFrame f = geo::crystal_frame(vec(q.axis)); const Float3 u = q.side, v = cross3(u, q.axis); f.u = vec(u); f.v = vec(v); geo::CrystalForm form; for (int i = 0; i < 15; ++i) { const float y = 1.0F - 2.0F * (static_cast<float>(i) + 0.5F) / 15.0F, a = 2.3999632F * static_cast<float>(i) + 0.5F * r(-1, 1), k = std::sqrt(1.0F - y * y); const Float3 n = unit3({k * std::cos(a), y + 0.15F * r(-1, 1), k * std::sin(a)}); form.push_back({vec(Float3{n.x, n.z, n.y}), 0.5F * std::sqrt(n.x * n.x * q.w * q.w + n.y * n.y * q.l * q.l + n.z * n.z * q.t * q.t) * r(0.82F, 1.08F)}); } geo::add_crystal(*s, std::move(form), vec(q.at), f, 0.5F * q.w, 0.5F * q.l, own, 1.0F); }
-        out->scene = s; return out;
+        bring(); out->scene = s; return out;
     }
     s->name = "selenite"; const Float3 tint = d_.crystal;
     for (int k = 0; k < 2; ++k) { // long beams are milky in the middle; the small blades are clearer
@@ -215,7 +220,7 @@ std::shared_ptr<const PlantCrystals> Hollow::clear(const std::shared_ptr<const H
         if (!q.blade && r() < d_.notches) side(r(-0.7F, 0.7F), 1.0F, r(-0.7F, 0.7F), l * r(0.80F, 0.92F)); // broken off
         geo::add_crystal(*s, std::move(form), vec(q.at), f, w, l, q.blade ? 1U : 0U, r(0.85F, 1.15F));
     }
-    out->scene = s; return out;
+    bring(); out->scene = s; return out;
 }
 
 // The maps of ice do not hold its colour but what lies in it: red bubbles and white cracks, green ash and sand, blue how clear it is

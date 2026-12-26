@@ -2039,6 +2039,9 @@ add_library(dve_vegetation
     src/vegetation/flower.cpp
     src/vegetation/flower_kinds.cpp
     src/vegetation/flower_tropics.cpp
+    src/vegetation/bush.cpp
+    src/vegetation/bush_kinds.cpp
+    src/vegetation/bush_climbers.cpp
     src/vegetation/fungus.cpp
     src/vegetation/moss_lichen.cpp
     src/vegetation/plant_forms.cpp

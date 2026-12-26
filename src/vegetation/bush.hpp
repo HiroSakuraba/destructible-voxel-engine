@@ -1,0 +1,47 @@
+#pragma once
+// Woody plants: a skeleton that fills the shape of a crown, leaves set the way each kind sets them, and the flowers and fruit of flower.hpp.
+#include "flower_kinds.hpp"
+
+namespace dve::vegetation {
+enum : std::uint32_t { kBark = kFlowerSkins, kBushSkins };
+
+struct BushDials { float fruit{1}, fruitSize{1}, branches{1}, shoots{1}, thorns{1}, crook{1}, support{1}, bloom{}; };
+struct BushForm {
+    float height{2}, reach{1}, bare{0.1F};             // metres; the crown starts at this share of the height
+    float trunk{};                                      // a single trunk up to this share of the height; 0: stems from the ground
+    int stems{6}; float base{0.12F}, splay{0.4F}, arch{0.2F}; // where the stems stand, how far they lean, how far they bend over
+    int branches{7}; float angle{0.8F}, lift{0.25F}, longest{0.9F};
+    int shoots{7}; float shoot{0.2F}, shootAngle{0.7F}, shootLift{0.2F};
+    float thick{0.016F}, crook{0.03F};                  // radius of a stem
+    std::uint32_t old{0x6E6254}, young{0x7C8A50};
+};
+struct Wood { Line line; float r0{}, r1{}; int level{}; float phase{}; };
+struct Shoot { Line line; Float3 out{}; float high{}, deep{}; }; // high: 0 foot..1 top; deep: 0 at the crown's skin
+
+enum class Set { Spiral, Pairs, Threes, Ranks, Tuft }; // how leaves stand on a shoot
+
+class BushKit : public FlowerKit {
+public:
+    BushDials w; std::vector<Wood> wood; std::vector<Shoot> shoots; BushForm form;
+    using FlowerKit::FlowerKit;
+
+    void build(const BushForm& f);                      // fills wood and shoots
+    void draw_wood();
+    void limb(const Line& line, float r0, float r1, Float3 low, Float3 high, bool bark = true); // bark in metres
+    // Leaves along a shoot. angle: from the shoot; up: how much they turn their face to the sky
+    void leaves(const Line& on, int count, Set set, const Blade& p, float from = 0.1F, float angle = 0.9F, float up = 0.5F, float stalk = 0.004F);
+    void feather(Float3 at, Float3 out, Float3 up, float length, int pairs, const Blade& leaflet, float arch = 0.5F); // a leaf of many leaflets
+    [[nodiscard]] std::vector<const Shoot*> pick(int count, float deepest = 0.45F, float lowest = 0.15F); // well spread over the crown
+    // Random numbers of its own for what is thinned out further away
+    struct Own { BushKit& k; Rolls kept; explicit Own(BushKit& to) : k(to), kept(to.r) { const Rolls q = k.aside(); kept = k.r; k.r = q; } ~Own() { k.r = kept; } Own(const Own&) = delete; Own& operator=(const Own&) = delete; };
+    [[nodiscard]] bool skip(int i) const { return (tier == 2 && i % 2 != 0) || (tier == 3 && i % 5 != 0); }
+    [[nodiscard]] float grown() const { return tier < 2 ? 1.0F : tier == 2 ? 1.35F : 1.95F; }
+    void new_leaf() { phase = static_cast<std::uint32_t>(r(0.0F, 254.0F)); }
+};
+
+struct BushKind { const char* name; float height; const char* bark; float leaves, wax; std::array<float, 6> autumn; void (*grow)(BushKit&); float down{0.2F}; }; // leaves: 0 bare in winter; autumn: yellow, orange, red, purple, brown, how much sheds
+[[nodiscard]] const std::vector<BushKind>& shrubs();                 // bush_kinds.cpp
+[[nodiscard]] const std::vector<BushKind>& climbers_and_fruit();     // bush_climbers.cpp
+[[nodiscard]] std::vector<std::string> bush_names();
+[[nodiscard]] bool grow_bush(const PlantSpec& spec, std::map<std::string, std::string>& settings, PlantAsset& out, std::string* error); // bush:NAME
+} // namespace dve::vegetation

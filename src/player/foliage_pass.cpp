@@ -122,7 +122,7 @@ bool FoliagePass::upload(const vegetation::VegetationField& field, std::string* 
             const bool maps = !from.baseColor.empty();
             if (!make_map(&from.baseColor, {255U, 255U, 255U, 255U}, m.maps[0], error) || !make_map(&from.normal, {128U, 128U, 255U, 255U}, m.maps[1], error) ||
                 !make_map(&from.mask, {static_cast<std::uint8_t>(from.roughness * 255.0F), 255U, 0U, 128U}, m.maps[2], error) || !make_map(&from.scatter, {255U, 255U, 255U, 255U}, m.maps[3], error)) return false;
-            const MaterialConstants c{{from.leaf ? 1.0F : from.gathered ? -1.0F : 0.0F, from.roughness, maps ? 1.0F : 0.0F, from.scatter.empty() ? 0.0F : 1.0F}, {from.wax, from.leaf ? from.translucence : from.soak, from.leaf ? (from.ages ? 1.0F : 0.0F) : from.relief, from.metal ? -1.0F : from.fuzz}};
+            const MaterialConstants c{{from.leaf ? 1.0F : from.gathered ? -1.0F : 0.0F, from.roughness, maps ? 1.0F : 0.0F, from.scatter.empty() ? -from.thin : 1.0F}, {from.wax, from.leaf ? from.translucence : from.soak, from.leaf ? (from.ages ? 1.0F : 0.0F) : from.relief, from.metal ? -1.0F : from.fuzz}};
             if (!(m.constants = make_buffer(std::as_bytes(std::span(&c, 1U)), rhi::BufferUsage::Constant, "plant material", error))) return false;
         }
         // The far pictures are one more material and one more level

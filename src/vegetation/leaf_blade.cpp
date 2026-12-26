@@ -46,6 +46,8 @@ struct Shape {
     // Where lobes cannot tell the shape: its right half from the tip to the stalk, drawn after real leaves. Curves run
     // through the points; the third number marks a sharp corner. The lobes then only carry veins and cuts.
     std::vector<std::array<float, 3>> half;
+    Float3 through{0.27F, 0.44F, 0.022F}; // colour of the light that has crossed it
+    float grain{};                        // the domes of its skin
 };
 
 // Both sides of a leaf at once
@@ -239,6 +241,7 @@ float cell_border(Point p, std::uint32_t salt) {
 struct Texel { Float3 color{}, scatter{}; float light{}, height{}, roughness{}, occlusion{1.0F}, edge{}, alpha{}; };
 
 } // namespace
+static void build_blades(const Shape& shape, const LeafDials& dials, std::uint32_t seed, std::uint32_t size, LeafBlades& out);
 
 std::vector<std::string> leaf_blades() { std::vector<std::string> names; for (const Shape& s : shapes()) names.emplace_back(s.name); return names; }
 
@@ -248,7 +251,24 @@ bool make_leaf_blades(const std::string& name, const LeafDials& dials, std::uint
         std::string known; for (const Shape& s : shapes()) known += std::string(known.empty() ? "" : ", ") + s.name;
         set_error(error, "no leaf is called '" + name + "'; there are " + known); return false;
     }
-    const Shape& shape = *found;
+    build_blades(*found, dials, seed, size, out); return true;
+}
+
+void make_leaf_blades(const BladeForm& form, const LeafDials& dials, std::uint32_t seed, std::uint32_t size, LeafBlades& out) {
+    Shape s{"", 0.1F, 0.4F, form.net, form.relief, form.mottle, form.color, {1, 0.3F, 0, 0, 1}, 0.2F, {}, {}, {}, 1.0F};
+    if (form.like == "hand") s.lobes = form.fingers < 4 ? palmate(48, 0.80F, 98, 0, 0.27F, 0, 0, 7, 0.15F, 0.72F) : palmate(50, 0.82F, 104, 0.56F, 0.26F, 0, 0, 8, 0.16F, 0.75F);
+    else {
+        const float tip = std::lerp(1.05F, 0.42F, form.round), foot = std::lerp(0.95F, 0.35F, form.foot) * form.widest / 0.42F;
+        s.lobes = {{0, 0, 0, 1.0F, 0.5F * form.width, foot, tip, form.teeth > 0.0F ? form.toothCount : 0.0F, std::min(1.6F * form.teeth, 0.5F), 0, form.ribs, form.ribAngle}};
+        if (form.heart > 0.0F) pair(s.lobes, {0, 0.10F, 132.0F, (0.42F + 0.40F * form.heart) * form.width, 0.24F * form.width, 0.45F, 0.45F, 0, 0, 0, 0, 0, false, false});
+    }
+    // A thin leaf lets about as much light through as it sends back, and more of the yellow
+    const float most = std::max({form.color.x, form.color.y, form.color.z, 1.0e-3F}), grey = std::min({form.color.x, form.color.y, form.color.z}) / most;
+    s.through = {std::min(1.0F, 1.22F * std::sqrt(form.color.x)), std::min(1.0F, 1.18F * std::sqrt(form.color.y)), std::min(1.0F, std::lerp(0.16F, 0.85F, grey) * std::sqrt(form.color.z))};
+    build_blades(s, dials, seed, size, out);
+}
+
+static void build_blades(const Shape& shape, const LeafDials& dials, std::uint32_t seed, std::uint32_t size, LeafBlades& out) {
     out = {}; out.meters = shape.meters; out.wax = shape.wax; out.petiole = shape.petiole; out.autumn = shape.autumn; out.color = shape.color;
     const int tile = static_cast<int>(size) / kBladeTiles, fine = tile * 2;
     const auto width = static_cast<std::size_t>(size);
@@ -363,6 +383,8 @@ bool make_leaf_blades(const std::string& name, const LeafDials& dials, std::uint
             }
         }
 
+        std::vector<std::array<float, 4>> specks; float burn = 0.0F;
+        if (dials.spots > 0.0F) { burn = roll(); const int many = static_cast<int>(dials.spots * 14.0F * roll() * roll()); for (int i = 0; i < many; ++i) for (int tries = 0; tries < 20; ++tries) { const Point q = corner + Point{roll(), roll()} * span; if (side(q) > 0.0F) { specks.push_back({q.x, q.y, 0.006F + 0.020F * std::pow(roll(), 3.0F), roll()}); break; } } }
         const float net = std::max(dials.net, 0.05F);
         const Float3 fresh = shape.color;
         for (int y = 0; y < tile; ++y) for (int x = 0; x < tile; ++x) {
@@ -388,9 +410,23 @@ bool make_leaf_blades(const std::string& name, const LeafDials& dials, std::uint
             c = c * (1.0F + 0.16F * v2 + 0.07F * v3);
             const float light = std::max({v0 * 0.85F, v1 * 0.55F * std::min(dials.veins, 1.5F), 0.35F * (1.0F - smooth(0.0F, 0.022F, to.edge))});
             c = c * (1.0F - light) + pale * light;
-            to.scatter = Float3{0.27F + 0.30F * patch, 0.44F + 0.18F * patch, 0.022F} * (0.88F + 0.24F * clouds(p * 7.0F, salt + 71U));
+            to.scatter = Float3{shape.through.x + 0.30F * patch, shape.through.y + 0.18F * patch, shape.through.z} * (0.88F + 0.24F * clouds(p * 7.0F, salt + 71U));
             to.light = (1.0F - 0.80F * v0) * (1.0F - 0.68F * v1) * (1.0F - 0.38F * std::min(v2, 1.0F)) * (1.0F - 0.20F * std::min(v3, 1.0F)) * (0.72F + 0.28F * bulge);
             to.roughness = 0.50F + 0.10F * (noise2(p * 60.0F, salt + 81U) - 0.5F) + 0.08F * v0; to.occlusion = 1.0F - 0.22F * v2 - 0.10F * v3 - 0.25F * (1.0F - bulge) * lamina;
+            if (shape.grain > 0.0F) { const float dome = noise2(p * 170.0F, salt + 83U); to.height += 0.00045F * shape.grain * dome; to.roughness += 0.16F * (clouds(p * 9.0F, salt + 85U) - 0.5F) + 0.10F * (dome - 0.5F) - 0.05F * v1; }
+            if (dials.down > 0.0F) { // hairs that lie along the leaf dull its skin
+                const Point q{p.x * 150.0F + 5.0F * noise2(p * 14.0F, salt + 87U), p.y * 34.0F + 60.0F * std::abs(p.x)}; const float hair = std::min(1.0F, dials.down) * smooth(0.55F, 0.85F, noise2(q, salt + 88U));
+                c = c * (1.0F - 0.07F * hair) + Float3{0.42F, 0.50F, 0.34F} * (0.07F * hair); to.height += 0.0007F * hair; to.roughness += 0.12F * std::min(1.0F, dials.down);
+            }
+            for (const auto& g : specks) {
+                const float r = length2(p - Point{g[0], g[1]}) / g[2] * (0.75F + 0.5F * noise2(p * 60.0F, salt + 93U)); if (r > 2.6F) continue;
+                const float dead = 1.0F - smooth(0.75F, 1.05F, r), halo = 0.75F * (1.0F - smooth(1.0F, 2.6F, r)); c = c * (1.0F - halo) + Float3{0.36F, 0.34F, 0.05F} * halo; const float core = 1.0F - smooth(0.0F, 0.7F, r);
+                c = c * (1.0F - dead) + mix({0.10F, 0.045F, 0.018F}, {0.33F, 0.24F, 0.13F}, core * g[3]) * dead; to.scatter = mix(to.scatter, {0.25F, 0.12F, 0.03F}, dead); to.light *= 1.0F - 0.55F * dead; to.roughness += 0.18F * dead; to.height -= 0.0010F * dead;
+            }
+            if (dials.spots > 0.0F) { // the edge dries first, most of all near the tip
+                const float dry = std::min(1.0F, 0.8F * dials.spots) * (1.0F - smooth(0.0F, 0.045F + 0.05F * burn, to.edge + 0.10F * (noise2(p * 13.0F, salt + 95U) - 0.35F))) * smooth(0.95F - 0.5F * burn, 1.05F, p.y + 0.35F * noise2(p * 4.0F, salt + 96U));
+                c = c * (1.0F - dry) + Float3{0.24F, 0.13F, 0.045F} * dry; to.scatter = mix(to.scatter, {0.36F, 0.17F, 0.04F}, dry); to.roughness += 0.15F * dry;
+            }
             // Around a gall the leaf turns yellow, then red against it
             for (const auto& g : t.galls) {
                 const float r = length2(Point{(static_cast<float>(x) + 0.5F) / static_cast<float>(tile) - g[0], 1.0F - (static_cast<float>(y) + 0.5F) / static_cast<float>(tile) - g[1]}) / std::max(dials.gallRadius * g[2], 1.0e-4F);
@@ -428,7 +464,7 @@ bool make_leaf_blades(const std::string& name, const LeafDials& dials, std::uint
         };
         put(m.baseColor, t.alpha > 0.0F ? t.color : mean, t.alpha, true); put(m.normal, n * 0.5F + Float3{0.5F, 0.5F, 0.5F}, 1.0F, false);
         put(m.mask, {t.roughness, t.occlusion, t.edge}, std::clamp(0.5F + t.height * 40.0F, 0.0F, 1.0F), false);
-        put(m.scatter, t.alpha > 0.0F ? t.scatter : Float3{0.27F, 0.44F, 0.022F}, t.alpha > 0.0F ? t.light : 1.0F, true);
+        put(m.scatter, t.alpha > 0.0F ? t.scatter : shape.through, t.alpha > 0.0F ? t.light : 1.0F, true);
     }
     for (PlantMap* map : {&m.baseColor, &m.normal, &m.mask, &m.scatter}) add_mips(*map, map == &m.baseColor || map == &m.scatter);
     // What the processor samples: a level of about 512 texels
@@ -436,7 +472,6 @@ bool make_leaf_blades(const std::string& name, const LeafDials& dials, std::uint
     while (w > 512U) { from += static_cast<std::size_t>(w) * w * 4U; w /= 2U; }
     const auto level = [&](const PlantMap& map) { return std::vector<std::uint8_t>(map.texels.begin() + static_cast<std::ptrdiff_t>(from), map.texels.begin() + static_cast<std::ptrdiff_t>(from + static_cast<std::size_t>(w) * w * 4U)); };
     m.plain.width = m.plain.height = w; m.plain.color = level(m.baseColor); m.plain.scatter = level(m.scatter);
-    return true;
 }
 
 } // namespace dve::vegetation

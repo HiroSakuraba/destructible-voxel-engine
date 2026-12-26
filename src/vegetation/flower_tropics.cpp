@@ -252,7 +252,7 @@ void sundew(K& k) {
 
 const std::vector<FlowerKind>& meadow_and_tropics() {
     static const std::vector<FlowerKind> kinds{
-        {"buttercup", 0.60F, buttercup}, {"marsh-marigold", 0.30F, marsh_marigold}, {"fireweed", 1.30F, fireweed}, {"edelweiss", 0.12F, edelweiss}, {"red-hot-poker", 0.95F, red_hot_poker}, {"fritillary", 0.30F, fritillary}, {"moth-orchid", 0.50F, moth_orchid}, {"corsage-orchid", 0.35F, corsage_orchid}, {"bromeliad", 0.38F, bromeliad}, {"bird-of-paradise", 1.0F, bird_of_paradise}, {"heliconia", 2.1F, heliconia}, {"banana", 3.6F, banana}, {"lotus", 0.85F, lotus}, {"water-hyacinth", 0.25F, water_hyacinth}, {"pitcher-plant", 0.60F, pitcher_plant}, {"monkey-cup", 0.45F, monkey_cup}, {"flytrap", 0.09F, flytrap}, {"sundew", 0.10F, sundew}};
+        {"buttercup", 0.60F, buttercup, 1.0F}, {"marsh-marigold", 0.30F, marsh_marigold, 0.0F}, {"fireweed", 1.30F, fireweed, 0.4F}, {"edelweiss", 0.12F, edelweiss, 1.5F}, {"red-hot-poker", 0.95F, red_hot_poker, 0.0F}, {"fritillary", 0.30F, fritillary, 0.0F}, {"moth-orchid", 0.50F, moth_orchid, 0.0F}, {"corsage-orchid", 0.35F, corsage_orchid, 0.0F}, {"bromeliad", 0.38F, bromeliad, 0.1F}, {"bird-of-paradise", 1.0F, bird_of_paradise, 0.0F}, {"heliconia", 2.1F, heliconia, 0.1F}, {"banana", 3.6F, banana, 0.0F}, {"lotus", 0.85F, lotus, 0.05F}, {"water-hyacinth", 0.25F, water_hyacinth, 0.0F}, {"pitcher-plant", 0.60F, pitcher_plant, 0.6F}, {"monkey-cup", 0.45F, monkey_cup, 0.7F}, {"flytrap", 0.09F, flytrap, 0.2F}, {"sundew", 0.10F, sundew, 0.2F}};
     return kinds;
 }
 } // namespace dve::vegetation

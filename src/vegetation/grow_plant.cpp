@@ -1,4 +1,5 @@
 #include "tree_bark.hpp"
+#include "bush.hpp"
 #include "flower.hpp"
 #include "leaf_blade.hpp"
 #include "plant_builder.hpp"
@@ -446,6 +447,7 @@ std::vector<SpeciesInfo> plant_species() {
     for (const char* form : {"leaf:", "sprig:", "litter:", "aroid:"}) for (const std::string& name : leaf_blades()) list.push_back({form + name, "leaf"});
     for (const std::string& name : grass_names()) list.push_back({"grass:" + name, "grass"});
     for (const std::string& name : flower_names()) list.push_back({"flower:" + name, "flower"});
+    for (const std::string& name : bush_names()) list.push_back({"bush:" + name, "bush"});
     for (SpeciesInfo& g : growths()) list.push_back(std::move(g));
     return list;
 }
@@ -494,8 +496,8 @@ bool grow_plant(const PlantSpec& asked, PlantAsset& out, std::string* error) {
         if (!grow_grass(spec, spec.settings, out, error)) return false;
         kind = "leaf";
         if (!spec.settings.empty()) { set_error(error, spec.species + ": no setting is called '" + spec.settings.begin()->first + "'"); return false; }
-    } else if (spec.species.starts_with("flower:")) {
-        if (!grow_flower(spec, spec.settings, out, error)) return false;
+    } else if (spec.species.starts_with("flower:") || spec.species.starts_with("bush:")) {
+        if (!(spec.species.front() == 'b' ? grow_bush : grow_flower)(spec, spec.settings, out, error)) return false;
         kind = "leaf";
         if (!spec.settings.empty()) { set_error(error, spec.species + ": no setting is called '" + spec.settings.begin()->first + "'"); return false; }
     } else if (is_growth(spec.species)) {
@@ -575,7 +577,7 @@ bool grow_plant(const PlantSpec& asked, PlantAsset& out, std::string* error) {
         const auto dial = [&](const char* name, float usual) { const auto it = leafDials.find(name); return it == leafDials.end() ? usual : it->second; };
         if (kind != "leaf" || m.ages) m.wax = m.leaf ? std::min(1.0F, dial("wax", kind == "leaf" ? m.wax : natural_wax(spec.species, kind))) : 0.0F;
         if (kind != "leaf" || m.ages) m.fuzz = std::min(1.0F, dial("fuzz", m.fuzz));
-        m.translucence = dial("translucence", 1.0F); m.roughness = std::min(1.0F, dial("roughness", m.roughness));
+        m.translucence *= dial("translucence", 1.0F); m.roughness = std::min(1.0F, dial("roughness", m.roughness));
     }
 
     natural_autumn(spec.species, kind, out.autumn);

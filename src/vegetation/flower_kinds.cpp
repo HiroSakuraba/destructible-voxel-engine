@@ -207,7 +207,7 @@ void lily_of_the_valley(K& k) {
 
 const std::vector<FlowerKind>& spring_and_meadow() {
     static const std::vector<FlowerKind> kinds{
-        {"daffodil", 0.38F, daffodil}, {"snowdrop", 0.13F, snowdrop}, {"crocus", 0.10F, crocus}, {"yellow-iris", 0.95F, [](K& k) { iris(k, true); }}, {"siberian-iris", 0.85F, [](K& k) { iris(k, false); }}, {"foxglove", 1.15F, foxglove}, {"lupine", 0.90F, lupine}, {"coneflower", 0.85F, coneflower}, {"black-eyed-susan", 0.65F, black_eyed_susan}, {"cornflower", 0.65F, cornflower}, {"columbine", 0.55F, columbine}, {"trillium", 0.30F, trillium}, {"lily-of-the-valley", 0.20F, lily_of_the_valley}};
+        {"daffodil", 0.38F, daffodil, 0.0F}, {"snowdrop", 0.13F, snowdrop, 0.0F}, {"crocus", 0.10F, crocus, 0.1F}, {"yellow-iris", 0.95F, [](K& k) { iris(k, true); }}, {"siberian-iris", 0.85F, [](K& k) { iris(k, false); }}, {"foxglove", 1.15F, foxglove, 1.2F}, {"lupine", 0.90F, lupine, 1.1F}, {"coneflower", 0.85F, coneflower, 1.1F}, {"black-eyed-susan", 0.65F, black_eyed_susan, 1.8F}, {"cornflower", 0.65F, cornflower, 1.0F}, {"columbine", 0.55F, columbine, 0.5F}, {"trillium", 0.30F, trillium, 0.0F}, {"lily-of-the-valley", 0.20F, lily_of_the_valley, 0.0F}};
     return kinds;
 }
 
@@ -222,8 +222,10 @@ bool grow_flower(const PlantSpec& spec, std::map<std::string, std::string>& sett
     for (const Dial& q : {Dial{"flowers", &d.flowers, 0, 6}, {"flower_size", &d.size, 0.1F, 6}, {"open", &d.open, 0, 1.5F}, {"stems", &d.stems, 0.1F, 12}, {"leaves", &d.leaves, 0, 6}, {"leaf_size", &d.leafSize, 0.1F, 5}, {"leaf_width", &d.leafWidth, 0.1F, 5}, {"tall", &d.tall, 0.2F, 5}, {"spread", &d.spread, 0.1F, 10}, {"droop", &d.droop, -1, 4}, {"ruffle", &d.ruffle, 0, 5}, {"buds", &d.buds, 0, 4}, {"vary", &d.vary, 0, 4}, {"veins", &d.veins, 0, 3}, {"hairs", &d.hairs, 0, 4}, {"pale", &d.pale, 0, 1}, {"dark", &d.dark, 0, 1}, {"wilt", &d.wilt, 0, 1}, {"map", &map, 64, 4096}}) if (!take_number(settings, q.key, *q.value, q.low, q.high, error)) return false;
     constexpr std::array<const char*, 4> kColors{"petal_color", "second_color", "centre_color", "leaf_color"};
     for (std::size_t i = 0; i < 4U; ++i) { d.own[i] = settings.contains(kColors[i]); if (!take_color(settings, kColors[i], d.color[i], error)) return false; }
+    const auto look = std::make_shared<LeafLook>(); if (!look->read(settings, d, kind->down, error)) return false; look->seed = spec.seed * 53U + 11U; look->texels = std::max(256U, 2U * std::bit_floor(static_cast<std::uint32_t>(map)));
     out.materials = flower_skins(std::bit_floor(static_cast<std::uint32_t>(map)), spec.seed * 31U + 7U, d.veins);
-    for (int l = 0; l < 4; ++l) { Builder b{kFlowerSkins}; FlowerKit k{b, spec.seed, d, l, film}; kind->grow(k); out.levels.push_back(b.take()); }
+    for (int l = 0; l < 4; ++l) { Builder b{kFlowerSkins}; FlowerKit k{b, spec.seed, d, l, film}; k.look = look; kind->grow(k); out.levels.push_back(b.take()); }
+    look->dress(out.materials, out.autumn, 0.35F);
     if (spec.heightMeters > 0.0F) { const float s = spec.heightMeters / kind->height; for (PlantLevel& l : out.levels) for (PlantVertex& v : l.vertices) { v.x *= s; v.y *= s; v.z *= s; } }
     out.autumn.still = false; return true;
 }

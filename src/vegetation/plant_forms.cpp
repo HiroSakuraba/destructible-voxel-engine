@@ -23,7 +23,9 @@ Surface sample(const PlantAsset& plant, const PlantDraw& draw, const PlantVertex
     s.alpha = material.leaf ? t.alpha : 1.0F;
     s.normal = unit3(unpack_normal(a.normal) * wa + unpack_normal(b.normal) * wb + unpack_normal(c.normal) * wc);
     s.light = part_of(a.color, 3U) * wa + part_of(b.color, 3U) * wb + part_of(c.color, 3U) * wc;
-    if (material.plain.scatter.empty()) s.scatter = s.color;
+    if (material.plain.scatter.empty()) { s.scatter = s.color; if (material.thin > 0.0F) { // ThinLight in player_foliage_ps.hlsl
+        const float most = std::max({s.color.x, s.color.y, s.color.z, 1.0e-3F}), green = std::min(1.0F, material.thin) * std::clamp((s.color.y - std::max(s.color.x, s.color.z)) / most * 2.0F, 0.0F, 1.0F), power = 1.0F / (1.0F + 0.85F * material.thin);
+        const auto lift = [&](float c, float tone) { return std::min(1.0F, std::pow(std::max(c, 1.0e-4F), power) * std::lerp(1.0F, tone, green)); }; s.scatter = {lift(s.color.x, 1.22F), lift(s.color.y, 1.18F), lift(s.color.z, 0.45F)}; } }
     else { s.scatter = {t.scatter.x * tint.x, t.scatter.y * tint.y, t.scatter.z * tint.z}; s.light *= t.light; }
     s.sky = part_of(a.shade, 0U) * wa + part_of(b.shade, 0U) * wb + part_of(c.shade, 0U) * wc;
     return s;

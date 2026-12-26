@@ -80,6 +80,7 @@ struct PlantMaterial {
     float wax{0.35F};
     float translucence{1.0F}; // of the light that shines through, how much is kept
     float fuzz{};             // tiny hairs that catch the light at the rim
+    float thin{};             // petals and blades without a map of the light that crosses them: how much brighter and purer it comes out than what they send back; the mask's third channel says where they are thick
     bool ages{true};          // leaves turn and dry with the season; stalks and galls do not
     // Bark, stone and other solids
     float relief{};           // metres between the lowest and the highest point of the map; the mask's fourth channel is the height. 0: no shadows from the map

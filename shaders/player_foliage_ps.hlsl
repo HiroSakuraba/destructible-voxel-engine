@@ -15,6 +15,12 @@ float3 WaterShine(float3 N, float3 V, float3 L, float3 sun, float sky, out float
     return light + ShadeDirectLight(N, V, L, sun, 0.0F.xxx, 0.0F, 0.09F, 0.25F);
 }
 
+// What crosses a petal has met its colour more than once and little else: purer and brighter than what comes back. Green lets the yellow through.
+float3 ThinLight(float3 c, float thin) {
+    const float most = max(max(c.r, c.g), max(c.b, 1.0e-3F)), green = saturate((c.g - max(c.r, c.b)) / most * 2.0F);
+    return saturate(pow(max(c, 1.0e-4F.xxx), 1.0F / (1.0F + 0.85F * thin)) * lerp(1.0F.xxx, float3(1.22F, 1.18F, 0.45F), green * min(thin, 1.0F)));
+}
+
 // A hanging or falling drop shows the scene behind it upside down.
 float4 ShadeDrop(FoliageVertex i) {
     const float2 d = i.uvSky.xy;
@@ -133,9 +139,10 @@ float4 main(FoliageVertex i) : SV_Target0 {
             const float4 s = gLeafScatter.SampleGrad(gLeafScatterSampler, t.uv, t.dx, t.dy);
             scatter = i.color.rgb * s.rgb;
             through *= s.a;
-        } else scatter = base;
+        } else { scatter = base; if (gLeafMaterial.w < -0.01F && !ages) through *= 1.0F - mask.b; }
         edge = mask.b; vein = LeafVein(mask.a, through); net = saturate((0.5F - mask.a) * 6.0F);
     }
+    if (gLeafMaterial.w < -0.01F) scatter = ThinLight(scatter, -gLeafMaterial.w);
     float dry = 0.0F;
     if (ages || picture) {
         LeafLook look; float leafy = 1.0F;
@@ -154,7 +161,7 @@ float4 main(FoliageVertex i) : SV_Target0 {
         roughness = lerp(roughness, 0.78F, look.dry * leafy);
     }
     // Light that crosses a green leaf is yellower than what it reflects
-    if (leaf && gLeafMaterial.w < 0.5F && gLeafSurface.z > 0.5F && dry <= 0.0F) scatter = saturate(scatter * float3(1.35F, 1.45F, 0.55F));
+    if (leaf && gLeafMaterial.w < 0.5F && gLeafMaterial.w > -0.01F && gLeafSurface.z > 0.5F && dry <= 0.0F) scatter = saturate(scatter * float3(1.35F, 1.45F, 0.55F));
     through = saturate(through * gLeafSurface.y) * gFoliageLight.x;
     // The upper side carries the wax; the lower one is paler and dull
     float wax = leaf ? gLeafSurface.x * (1.0F - 0.9F * dry) : 0.0F;
@@ -167,7 +174,7 @@ float4 main(FoliageVertex i) : SV_Target0 {
     // Bumps smaller than a pixel spread the highlight instead of sparkling
     const float3 nx = ddx(N), ny = ddy(N);
     roughness = min(1.0F, sqrt(roughness * roughness + min(0.30F * (dot(nx, nx) + dot(ny, ny)), 0.20F)));
-    const float specular = 0.45F + (leaf ? 0.25F * wax : 0.40F * saturate(gLeafSurface.x));
+    const float specular = (0.45F + (leaf ? 0.25F * wax : 0.40F * saturate(gLeafSurface.x))) * (leaf ? 1.0F - 0.55F * saturate(gLeafSurface.w) : 1.0F); // hairs break the shine
 
     const float3 L = normalize(gSunDirectionIntensity.xyz);
     float water = 0.0F;

@@ -2,7 +2,7 @@
 #include "flower.hpp"
 
 namespace dve::vegetation {
-struct FlowerKind { const char* name; float height; void (*grow)(FlowerKit&); };
+struct FlowerKind { const char* name; float height; void (*grow)(FlowerKit&); float down{0.15F}; };
 [[nodiscard]] const std::vector<FlowerKind>& spring_and_meadow();  // flower_kinds.cpp
 [[nodiscard]] const std::vector<FlowerKind>& meadow_and_tropics(); // flower_tropics.cpp
 

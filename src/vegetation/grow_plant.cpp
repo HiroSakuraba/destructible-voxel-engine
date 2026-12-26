@@ -1,4 +1,5 @@
 #include "tree_bark.hpp"
+#include "flower.hpp"
 #include "leaf_blade.hpp"
 #include "plant_builder.hpp"
 #include "roots.hpp"
@@ -444,6 +445,7 @@ std::vector<SpeciesInfo> plant_species() {
     for (const char* t : {"meadow", "lawn", "pasture", "tussock", "prairie", "sedge", "woodland", "alpine"}) list.push_back({std::string("turf:") + t, "turf"});
     for (const char* form : {"leaf:", "sprig:", "litter:", "aroid:"}) for (const std::string& name : leaf_blades()) list.push_back({form + name, "leaf"});
     for (const std::string& name : grass_names()) list.push_back({"grass:" + name, "grass"});
+    for (const std::string& name : flower_names()) list.push_back({"flower:" + name, "flower"});
     for (SpeciesInfo& g : growths()) list.push_back(std::move(g));
     return list;
 }
@@ -490,6 +492,10 @@ bool grow_plant(const PlantSpec& asked, PlantAsset& out, std::string* error) {
         if (!spec.settings.empty()) { set_error(error, spec.species + ": no setting is called '" + spec.settings.begin()->first + "'"); return false; }
     } else if (spec.species.starts_with("grass:")) {
         if (!grow_grass(spec, spec.settings, out, error)) return false;
+        kind = "leaf";
+        if (!spec.settings.empty()) { set_error(error, spec.species + ": no setting is called '" + spec.settings.begin()->first + "'"); return false; }
+    } else if (spec.species.starts_with("flower:")) {
+        if (!grow_flower(spec, spec.settings, out, error)) return false;
         kind = "leaf";
         if (!spec.settings.empty()) { set_error(error, spec.species + ": no setting is called '" + spec.settings.begin()->first + "'"); return false; }
     } else if (is_growth(spec.species)) {

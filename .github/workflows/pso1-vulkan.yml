@@ -9,7 +9,6 @@ on:
       - "tests/test_pipeline_cache_file.cpp"
       - "tests/test_vulkan_graphics_device.cpp"
       - "tests/test_vulkan_compute_device.cpp"
-      - "CMakeLists.txt"
       - "docs/PSO1_VULKAN_PIPELINE_CACHE.md"
       - ".github/workflows/pso1-vulkan.yml"
   workflow_dispatch:

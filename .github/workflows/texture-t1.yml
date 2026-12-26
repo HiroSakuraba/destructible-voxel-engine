@@ -2,7 +2,6 @@ name: T1 native compressed textures and bc7f proof of concept
 on:
   pull_request:
     paths:
-      - "CMakeLists.txt"
       - "include/dve/rhi/device.hpp"
       - "src/rhi/vulkan_device.cpp"
       - "src/rhi/vulkan_loader_api.hpp"

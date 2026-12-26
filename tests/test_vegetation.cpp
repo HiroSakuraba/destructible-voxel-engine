@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <span>
 #include <string>
 
 using namespace dve;
@@ -121,9 +122,11 @@ void cliffs(bool columns) { // small faces, so that every dial can be tried
     auto folds = plain; folds["fold"] = "0.6"; const PlantAsset f = grow("cliff:chevron", folds); for (const auto& [d, v] : {std::pair{"fold_length", "0.8"}, {"fold_sharp", "0"}}) { auto set = folds; set[d] = v; check(!same(f, grow("cliff:chevron", set)), std::string("cliff:chevron: ") + d + " changes nothing"); }
 }
 // Crystals in hand-sized rocks and in rock faces: every dial does something, and both forms come out
-void changes(const std::string& species, const std::map<std::string, std::string>& plain, std::initializer_list<std::pair<const char*, const char*>> dials) {
+using Dial = std::pair<const char*, const char*>;
+void changes_each(const std::string& species, const std::map<std::string, std::string>& plain, std::span<const Dial> dials) {
     const PlantAsset a = grow(species, plain); sound(a, species); for (const auto& [d, v] : dials) { auto set = plain; set[d] = v; const PlantAsset b = grow(species, set); check(sound(b, species + " with " + d + "=" + v) && !same(a, b), species + ": " + d + " changes nothing"); }
 }
+void changes(const std::string& species, const std::map<std::string, std::string>& plain, std::initializer_list<Dial> dials) { changes_each(species, plain, {dials.begin(), dials.size()}); }
 void crystals() {
     const std::map<std::string, std::string> plain{{"map", "128"}}; const PlantAsset geode = grow("specimen:geode", plain); check(geode.crystals && geode.crystals->scene->crystals.size() > 200U, "a geode has few crystals");
     if (geode.crystals) {
@@ -354,13 +357,15 @@ void ice(bool dials) {
 }
 // Ground: squares that fit together, stones and twigs on them, and water that turns dust into mud
 // Layered earth: a closed block whose ends fit together, with its layers in the right order all the way through
-void banks(bool dials) {
+// In `of` parts that together look at every kind and every dial once
+void banks(bool dials, std::size_t part, std::size_t of) {
     using Set = std::map<std::string, std::string>; const auto with = [](Set a, const Set& b) { for (const auto& [k, v] : b) a[k] = v; return a; }; const Set small{{"tall", "0.5"}, {"top", "0.2"}, {"foot", "0.2"}, {"map", "128"}, {"grass_density", "60"}, {"thatch", "0.1"}, {"roots", "0.2"}};
     if (dials) {
-        changes("bank:meadow-edge", small, {{"tall", "0.7"}, {"top", "0.3"}, {"foot", "0.3"}, {"lean", "0.5"}, {"ragged", "0.4"}, {"overhang", "0.3"}, {"runnels", "1"}, {"slump", "0.5"}, {"wash", "1.2"}, {"wavy", "2"}, {"blur", "1.5"}, {"steps", "3"}, {"grass", "0"}, {"grass_height", "0.3"}, {"grass_density", "150"}, {"dry", "1"}, {"thatch", "1"}, {"thatch_length", "0.5"}, {"roots", "1"}, {"root_length", "0.4"}, {"wood", "2"}, {"wood_size", "0.02"}, {"relief", "0.3"}, {"wet", "0.6"}, {"straw_color", "#ffffff"}, {"turf", "turf:lawn"}, {"ground", "red-clay"}, {"rubble", "pebble-bed"}, {"layers", "red-clay:1|sandy-soil:1"}});
+        const Dial all[]{{"tall", "0.7"}, {"top", "0.3"}, {"foot", "0.3"}, {"lean", "0.5"}, {"ragged", "0.4"}, {"overhang", "0.3"}, {"runnels", "1"}, {"slump", "0.5"}, {"wash", "1.2"}, {"wavy", "2"}, {"blur", "1.5"}, {"steps", "3"}, {"grass", "0"}, {"grass_height", "0.3"}, {"grass_density", "150"}, {"dry", "1"}, {"thatch", "1"}, {"thatch_length", "0.5"}, {"roots", "1"}, {"root_length", "0.4"}, {"wood", "2"}, {"wood_size", "0.02"}, {"relief", "0.3"}, {"wet", "0.6"}, {"straw_color", "#ffffff"}, {"turf", "turf:lawn"}, {"ground", "red-clay"}, {"rubble", "pebble-bed"}, {"layers", "red-clay:1|sandy-soil:1"}}; std::vector<Dial> mine; for (std::size_t i = part; i < std::size(all); i += of) mine.push_back(all[i]);
+        changes_each("bank:meadow-edge", small, mine); if (part + 1U != of) return;
         changes("bank:washed-out-road", with(small, {{"runnels", "1.5"}}), {{"runnel_size", "0.12"}}); changes("bank:washed-out-road", with(small, {{"layers", "shale-bedrock:1"}}), {{"layers", "shale-bedrock:1 {laid=0}"}}); changes("bank:stony-bank", small, {{"plants", "2"}, {"plant", "White Clover@.1"}}); changes("soil:shale-bedrock", {{"size", "0.5"}, {"map", "128"}}, {{"bedrock", "0.2"}, {"slab_size", "0.1"}}); return;
     }
-    std::size_t kinds = 0; for (const auto& s : plant_species()) { if (!s.name.starts_with("bank:")) continue; ++kinds; const PlantAsset a = grow(s.name, small); check(sound(a, s.name) && a.square > 0.9F, s.name + " has no width"); } check(kinds >= 12U, "only " + std::to_string(kinds) + " banks");
+    std::size_t kinds = 0; for (const auto& s : plant_species()) { if (!s.name.starts_with("bank:")) continue; if (kinds++ % of != part) continue; const PlantAsset a = grow(s.name, small); check(sound(a, s.name) && a.square > 0.9F, s.name + " has no width"); } check(kinds >= 12U, "only " + std::to_string(kinds) + " banks"); if (part + 1U != of) return;
     const PlantAsset a = grow("bank:red-clay-cutting", with(small, {{"layers", "peat:0.4 | sandy-soil:0.6 {pebbles=0}"}, {"blur", "0"}, {"wavy", "0"}})); if (a.levels.empty()) return;
     check(same(a, grow("bank:red-clay-cutting", with(small, {{"layers", "peat:0.4 | sandy-soil:0.6 {pebbles=0}"}, {"blur", "0"}, {"wavy", "0"}}))), "a bank comes out differently");
     { // its face begins with the first draw: one row of points after the other, from one end to the other
@@ -464,7 +469,7 @@ int main(int argc, char** argv) {
     const std::string what = argc > 1 ? argv[1] : "forms";
     if (what == "kinds") every_kind(argc > 2 ? static_cast<std::size_t>(std::atoi(argv[2])) : 0U, argc > 3 ? static_cast<std::size_t>(std::atoi(argv[3])) : 1U);
     else if (what == "marbles" || what == "marble-dials") marbles(what == "marble-dials");
-    else if (what == "forms") { forms(); solids(); } else if (what == "quarries" || what == "quarry-dials" || what == "quarry-looks") quarries(what); else if (what == "banks" || what == "bank-dials") banks(what == "bank-dials"); else if (what == "roots") roots(); else if (what == "burls") burls(); else if (what == "tree-bark") treeBark(); else if (what == "closed") closed_and_still(); else if (what == "repeats") repeats(); else if (what == "dials") dials(); else if (what == "caves") caves(false); else if (what == "ice") ice(false); else if (what == "ice-dials") ice(true); else if (what == "soil") soil(false); else if (what == "soil-dials") soil(true); else if (what == "cave-dials") caves(true); else if (what == "presets") presets(); else if (what == "every-slab") every_slab(argc > 2 ? static_cast<std::size_t>(std::atoi(argv[2])) : 0U, argc > 3 ? static_cast<std::size_t>(std::atoi(argv[3])) : 1U); else if (what == "slabs") slabs(false); else if (what == "walls" || what == "wall-dials" || what == "wall-looks") walls(what); else if (what == "slab-dials") slabs(true); else if (what == "cave-rocks") caveRocks(false); else if (what == "cave-rock-dials") caveRocks(true); else if (what == "hollows") hollows(false); else if (what == "hollow-dials") hollows(true); else if (what == "lodes") lodes(false); else if (what == "lode-dials") lodes(true); else if (what == "crystals") crystals(); else if (what == "pockets") pockets(); else if (what == "metals") metals(); else if (what == "ores") ores(); else if (what == "ore-dials") ore_dials(); else if (what == "cliffs" || what == "columns") cliffs(what == "columns"); else if (what == "mistakes") mistakes(); else if (what == "scenes") scenes(); else { std::cerr << "unknown part " << what << '\n'; return 2; }
+    else if (what == "forms") { forms(); solids(); } else if (what == "quarries" || what == "quarry-dials" || what == "quarry-looks") quarries(what); else if (what == "banks" || what == "bank-dials") banks(what == "bank-dials", argc > 2 ? static_cast<std::size_t>(std::atoi(argv[2])) : 0U, argc > 3 ? static_cast<std::size_t>(std::atoi(argv[3])) : 1U); else if (what == "roots") roots(); else if (what == "burls") burls(); else if (what == "tree-bark") treeBark(); else if (what == "closed") closed_and_still(); else if (what == "repeats") repeats(); else if (what == "dials") dials(); else if (what == "caves") caves(false); else if (what == "ice") ice(false); else if (what == "ice-dials") ice(true); else if (what == "soil") soil(false); else if (what == "soil-dials") soil(true); else if (what == "cave-dials") caves(true); else if (what == "presets") presets(); else if (what == "every-slab") every_slab(argc > 2 ? static_cast<std::size_t>(std::atoi(argv[2])) : 0U, argc > 3 ? static_cast<std::size_t>(std::atoi(argv[3])) : 1U); else if (what == "slabs") slabs(false); else if (what == "walls" || what == "wall-dials" || what == "wall-looks") walls(what); else if (what == "slab-dials") slabs(true); else if (what == "cave-rocks") caveRocks(false); else if (what == "cave-rock-dials") caveRocks(true); else if (what == "hollows") hollows(false); else if (what == "hollow-dials") hollows(true); else if (what == "lodes") lodes(false); else if (what == "lode-dials") lodes(true); else if (what == "crystals") crystals(); else if (what == "pockets") pockets(); else if (what == "metals") metals(); else if (what == "ores") ores(); else if (what == "ore-dials") ore_dials(); else if (what == "cliffs" || what == "columns") cliffs(what == "columns"); else if (what == "mistakes") mistakes(); else if (what == "scenes") scenes(); else { std::cerr << "unknown part " << what << '\n'; return 2; }
     if (failures == 0) std::cout << "vegetation tests passed: " << what << '\n';
     return failures == 0 ? 0 : 1;
 }

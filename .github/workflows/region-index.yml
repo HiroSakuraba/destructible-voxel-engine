@@ -2,7 +2,6 @@ name: R0/R1/R2/R3 region indexing, streaming and dirty work
 on:
   pull_request:
     paths:
-      - "CMakeLists.txt"
       - "include/dve/region_catalog.hpp"
       - "include/dve/region_dirty_index.hpp"
       - "include/dve/region_game_damage_host.hpp"

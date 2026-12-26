@@ -25,7 +25,8 @@ DVE_LIVE_BIND(1,1) cbuffer CrystalDrawConstants : register(b1) {
     float4 gCrystal;         // x voxel size in specimen units (0: exact faces), y metres per specimen unit, z angle of a pixel, w reflections
     float4 gPicture;         // xy picture size
     float4 gUvPlace, gUvWay, gUvMore; // the black light: common/black_light.hlsli
-    float4 gUvGlow, gUvGlowShort;     // what this crystal gives back: rgb, w seconds of afterglow or below 0: as its material says
+    float4 gUvGlow, gUvGlowShort;     // what this crystal gives back: rgb, w seconds of afterglow or below 0: as its material says; then w Celsius above the air
+    float4 gBand, gBandMore;          // common/other_light.hlsli
 };
 float3 ToWorld(float3 p) { float4 q = float4(p, 1.0F); return float3(dot(gWorldRow[0], q), dot(gWorldRow[1], q), dot(gWorldRow[2], q)); }
 float3 ToWorldDirection(float3 v) { return normalize(float3(dot(gWorldRow[0].xyz, v), dot(gWorldRow[1].xyz, v), dot(gWorldRow[2].xyz, v))); }

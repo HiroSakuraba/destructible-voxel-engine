@@ -45,7 +45,7 @@ struct alignas(16) GpuLiveObjectConstants {
     std::uint32_t flags{};
     float alphaCutoff{0.5F};
     float baseAlpha{1.0F};
-    float normalScale{1.0F};
+    float heatCelsius{};         // warmer than the air by, for heat pictures
     float surfaceRecord{};       // LivePolygonDraw::firstSurfaceRecord + submesh; 0 = none
 };
 static_assert(sizeof(GpuLiveObjectConstants) == 96U);
@@ -179,6 +179,7 @@ struct LivePolygonDraw {
     std::array<float, 16> objectToWorld{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
     bool castsShadow{true};
     bool staticShadowCaster{false};
+    float heatCelsius{};   // warmer than the air by, for heat pictures
     // Left out of the depth prepass and the picture: something else draws it (clear crystals in dve_player).
     bool shadowOnly{false};
     // Which record in LiveEnvironmentFrameDesc::surfaceData belongs to submesh 0 (the next submesh has the next one).

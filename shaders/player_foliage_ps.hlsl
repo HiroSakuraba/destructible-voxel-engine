@@ -174,6 +174,10 @@ float4 main(FoliageVertex i) : SV_Target0 {
     // Light that crosses a green leaf is yellower than what it reflects
     if (leaf && gLeafMaterial.w < 0.5F && gLeafMaterial.w > -0.01F && gLeafSurface.z > 0.5F && dry <= 0.0F) scatter = saturate(scatter * float3(1.35F, 1.45F, 0.55F));
     through = saturate(through * gLeafSurface.y) * gFoliageLight.x;
+    if (gBand.x > 0.5F && gBand.x < 1.5F) { // leaves let through about as much infrared as they throw back, wherever they are thin
+        const float living = leaf || picture ? 1.0F - 0.6F * saturate(dry) : 0.0F, infrared = InfraredOf(base, living, gPlantHeat.z);
+        base = InfraredChannels(infrared, base); scatter = InfraredChannels(infrared, scatter); if (leaf) through = saturate(through * 1.5F);
+    }
     // The upper side carries the wax; the lower one is paler and dull
     float wax = leaf ? gLeafSurface.x * (1.0F - 0.9F * dry) : 0.0F;
     if (leaf && dot(N, V) < 0.0F) {
@@ -234,6 +238,11 @@ float4 main(FoliageVertex i) : SV_Target0 {
     // Inside a crown the light has already been coloured by other leaves
     // Between pale fruits it goes to and fro many times, so that hollows are coloured, not grey
     const float3 bounced = skin ? 1.0F / (1.0F - 0.9F * saturate(base) * (1.0F - open)) : lerp(1.0F.xxx, float3(0.9F, 1.08F, 0.62F), leaf ? 0.6F * (1.0F - open) : 0.0F);
+    if (gBand.x > 1.5F && guide < 0.5F) {
+        const float sunny = gSunDirectionIntensity.w > 0.0F ? saturate((dot(N, L) + (leaf ? 0.4F : 0.0F)) / (leaf ? 1.4F : 1.0F)) * LiveSunVisibility(i.worldPosition, dot(N, L) < 0.0F ? -N : N) : 0.0F; const bool frozen = i.ice.x > 0.02F && !leaf && !picture;
+        const float more = frozen ? min(0.0F, -1.5F - gBandMore.y) : gPlantHeat.x;
+        return float4(HeatLight(N, V, frozen ? 0.8F.xxx : base, metal, leaf || picture ? 1.0F : 0.0F, more - 1.5F * water, max(gPlantHeat.y, water * 0.96F), frozen ? 0.0F : sunny, open), 1.0F);
+    }
     if (i.ice.x > 0.02F && !leaf && !picture) {
         float3 body; float shine; const float3 ice = ShadeIce(i, t, N, smoothN, V, L, gradU, gradV, maps, sky * occlusion, near, roughness, body, shine);
         if (guide > 0.5F) return guide > 1.5F ? float4(N, 0.0F) : float4(saturate(body + 0.5F * i.color.rgb), shine);
@@ -297,6 +306,7 @@ float4 main(FoliageVertex i) : SV_Target0 {
         const float3 shine = WaterShine(waterNormal, V, L, sun, open, reflected);
         light = lerp(light, light * (1.0F - reflected) + shine, water);
     }
+    if (gBand.z > 0.0F && gBand.x > 0.5F) light += base * (InfraredLamp(i.worldPosition, N, leaf ? 0.4F : 0.1F) * (0.4F + 0.6F * open) / kPi);
     light += PlantBlackLight(i.worldPosition, N, base, open, leaf, through, V);
     return float4(light * exp2(clamp(gEnvironmentParameters.z, -32.0F, 32.0F)), 1.0F);
 }

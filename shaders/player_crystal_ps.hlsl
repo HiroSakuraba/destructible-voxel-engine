@@ -138,6 +138,7 @@ float3 PushInside(uint i, float3 x) {
 #ifndef DVE_DENOISER_GUIDE
 #include "crystal/player_gem.hlsli"
 #include "common/black_light.hlsli"
+#include "common/other_light.hlsli"
 #endif
 
 // ---- still water --------------------------------------------------------------------------
@@ -186,6 +187,13 @@ float4 main(CrystalPoint p) : SV_Target0 {
 #ifdef DVE_DENOISER_GUIDE
     if (m.extra.x < 0) return Guide(1, .02F, normalize(p.n));
 #else
+    if (gBand.x > 1.5F) { // glass and water are black to heat rays: only their own skin shows
+        const float3 eyeWay = normalize(gCameraWorldPosition.xyz - ToWorld(p.x)); float3 out_ = ToWorldDirection(normalize(p.n)); if (dot(out_, eyeWay) < 0) out_ = -out_;
+        return float4(HeatLight(out_, eyeWay, .5F.xxx, 0, 0, gUvGlowShort.w - (m.extra.x < 0 ? 1.5F : 0), m.extra.x < 0 ? .96F : .92F, m.extra.x < 0 ? 0 : .5F * saturate(dot(out_, gSunDirectionIntensity.xyz)) * step(1e-6F, gSunDirectionIntensity.w), 1), 1);
+    }
+    if (gBand.x > .5F) { // most colours of crystals are gone in infrared, while water takes it in
+        if (m.extra.x < 0) m.zoneA.xyz = max(m.zoneA.xyz, 2.2F); else { m.zoneA.xyz *= .2F; m.zoneB.xyz *= .2F; m.zoneC.xyz *= .2F; m.gemTint.xyz *= .2F; m.stain.xyz = InfraredChannels(InfraredOf(m.stain.xyz, 0, -1), m.stain.xyz); }
+    }
     if (m.extra.x < 0) return ShadeWater(p, m);
 #endif
     const float3 x = p.x, eye = ToSpecimen(gCameraWorldPosition.xyz), d = normalize(x - eye); float3 g = normalize(p.n);

@@ -220,6 +220,7 @@ struct PlantGroup {         // every copy of one plant, sorted into square cells
     bool castsShadow{true};
     std::string layer;
     PlantGlow glow;
+    float heatCelsius{}, emissivity{}, infrared{-1.0F}; // for other eyes: warmer than the air by; 0 by kind; below 0 by its look
 };
 
 struct VegetationWind { float speed{2.0F}, gust{0.5F}, directionRadians{0.6F}; };
@@ -236,7 +237,7 @@ struct VegetationLight {
     Float3 hazeColor{0.028F, 0.115F, 0.190F}; // linear; what is left of light that came a long way
     float fog{}, fogFalloff{0.05F}, fogBase{}, fogForward{0.6F}; // air that shows the sun's rays: density a metre, how fast it thins above its base height, share thrown forward
     float mist{}; Float3 mistColor{0.55F, 0.62F, 0.70F}; // plain distance fog: density a metre, linear colour
-    RenderEnvironment::BlackLight uv; float dark{}; // a black light, and the share of all other light that is gone
+    RenderEnvironment::BlackLight uv; float dark{}; RenderEnvironment::Vision vision; // a black light, the share of all other light that is gone, and who looks
     bool jewel{};                        // with studio: many small lamps in a dim room, for cut stones
     bool studio{};                       // soft white light from above, dark below: for looking at one piece
 };

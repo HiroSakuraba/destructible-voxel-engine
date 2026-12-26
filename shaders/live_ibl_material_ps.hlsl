@@ -76,6 +76,8 @@ DVE_LIVE_BIND(0,0) cbuffer LiveEnvironmentFrameConstants : register(b8) {
     float4 gBand, gBandMore;            // what the eye takes in
 };
 #include "common/black_light.hlsli"
+#include "common/other_light.hlsli"
+float InfraredLamp(float3 p, float3 n, float wrap) { return UltravioletAt(float4(gCameraWorldPosition.xyz, gBand.z), float4(normalize(gCameraForwardCascadeCount.xyz), gBand.w), float4(0, 0, -1, gBandMore.x), p, n, wrap); }
 // Ordinary ground and things: they glow only through what grows on them, and show the violet that leaks out of the lamp
 float3 LiveBlackLight(float3 p, float3 n, float3 base, float3 V) {
     if (gUvPlace.w <= 0.0F) return 0.0F.xxx;
@@ -322,6 +324,8 @@ float4 main(float4 position : SV_Position, float3 worldPosition : TEXCOORD0,
         }
         baseColor = s.baseColor; alpha = s.opacity; shadingNormal = s.normal; metallic = s.metallic; roughness = s.roughness; specular = s.specular; emissive = s.emissive;
     }
+    float infrared = 0.0F;
+    if (gBand.x > 0.5F && gBand.x < 1.5F) { infrared = InfraredOf(baseColor, 0.0F, -1.0F); baseColor = InfraredChannels(infrared, baseColor); emissive = InfraredChannels(max(emissive.r, max(emissive.g, emissive.b)), emissive); }
     // For the pass that traces light (player_effects_ps): which surface this is, and the way its triangle faces
     if (gEnvironmentParameters.y < -2.5F && gEnvironmentParameters.y > -3.5F) {
         float3 n = dot(faceNormal, gCameraWorldPosition.xyz - worldPosition) < 0.0F ? -faceNormal : faceNormal;
@@ -347,6 +351,11 @@ float4 main(float4 position : SV_Position, float3 worldPosition : TEXCOORD0,
 #ifdef DVE_SURFACE_DEBUG_NORMAL
     return float4(shadingNormal*.5F+.5F,roughness);
 #endif
+    if (gBand.x > 1.5F) { // what is lit from within is taken for hot
+        const float3 eye = normalize(gCameraWorldPosition.xyz - worldPosition), m = dot(shadingNormal, eye) < 0.0F ? -shadingNormal : shadingNormal, toSun = gSunDirectionIntensity.xyz;
+        const float shines = max(emissive.r, max(emissive.g, emissive.b)), sunny = gSunDirectionIntensity.w > 0.0F ? saturate(dot(m, toSun)) * LiveSunVisibility(worldPosition, faceNormal) : 0.0F;
+        return float4(HeatLight(m, eye, baseColor, metallic, saturate((baseColor.g - max(baseColor.r, baseColor.b)) / max(baseColor.g, 0.02F) * 5.0F), gObjectMaterialParameters.z + (shines > 0.0F ? 60.0F * log2(1.0F + 8.0F * shines) : 0.0F), 0.0F, sunny, 1.0F), alpha);
+    }
     // Kinds that ignore light
     if (material.shadingModel == kShadingModelUnlit) emissive = baseColor;
     else if (material.shadingModel == kShadingModelEmissive) emissive += baseColor;
@@ -432,6 +441,7 @@ float4 main(float4 position : SV_Position, float3 worldPosition : TEXCOORD0,
         }
     }
     local += LiveBlackLight(worldPosition, shadingNormal, baseColor, V);
+    if (gBand.z > 0.0F && gBand.x > 0.5F && gBand.x < 1.5F) local += baseColor * (InfraredLamp(worldPosition, dot(shadingNormal, V) < 0.0F ? -shadingNormal : shadingNormal, 0.1F) / kPi);
     if (gEnvironmentParameters.y < -3.5F) return float4(ibl + local + emissive, carried);
 
     return float4((ibl + sun + local + emissive) * exp2(clamp(gEnvironmentParameters.z,-32.0F,32.0F)) * finiteMappingUse, alpha);

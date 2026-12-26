@@ -173,6 +173,13 @@ std::array<float, 16> rigid_matrix(const RigidTransform& transform) noexcept {
 // The environment's sky model. Physical sky: built for the sun at azimuth 0 and an elevation
 // rounded to whole degrees, and queried with directions rotated by the sun's real azimuth, so
 // turning the sun costs no new atmosphere tables (a new elevation builds them, ~0.2 s).
+// What a light is to a camera for infrared. A light that is redder than white has more infrared than red, a blue sky next to none.
+Float3 infrared_light(Float3 c, RenderEnvironment::Sight sight) noexcept {
+    const float infrared = c.x * std::pow(std::clamp(c.x / std::max(c.y, 1.0e-5F), 0.25F, 2.2F), 1.6F);
+    if (sight == RenderEnvironment::Sight::Aerochrome) return {infrared, c.x, c.y};
+    if (sight == RenderEnvironment::Sight::FalseColor) return {infrared, 0.55F * infrared + 0.45F * c.x, 0.15F * infrared + 0.85F * c.x};
+    return {infrared, infrared, infrared};
+}
 struct SkySampler {
     RenderEnvironment environment;
     bool physical{};
@@ -181,11 +188,13 @@ struct SkySampler {
     [[nodiscard]] Float3 canonical(Float3 d) const noexcept {
         return {d.x * cosAzimuth + d.z * sinAzimuth, d.y, -d.x * sinAzimuth + d.z * cosAzimuth};
     }
-    [[nodiscard]] Float3 radiance(Float3 d) const { return render::sky_radiance(environment, physical ? canonical(d) : d); }
-    [[nodiscard]] Float3 irradiance(Float3 d) const { return render::sky_irradiance(environment, physical ? canonical(d) : d); }
+    [[nodiscard]] Float3 radiance(Float3 d) const { return seen(render::sky_radiance(environment, physical ? canonical(d) : d)); }
+    [[nodiscard]] Float3 irradiance(Float3 d) const { return seen(render::sky_irradiance(environment, physical ? canonical(d) : d)); }
+    // In a physical sky the light turns infrared here, elsewhere the scene's colours have done so already (render)
+    [[nodiscard]] Float3 seen(Float3 c) const noexcept { return physical && environment.vision.infrared() ? infrared_light(c, environment.vision.sight) : c; }
     // Colour x intensity x transmittance at the observer (colour x intensity in Colours mode).
     [[nodiscard]] Float3 sun_light() const {
-        if (physical) return render::sun_irradiance(environment);
+        if (physical) return seen(render::sun_irradiance(environment));
         return {environment.sunColor.x * environment.sunIntensity, environment.sunColor.y * environment.sunIntensity,
                 environment.sunColor.z * environment.sunIntensity};
     }
@@ -351,14 +360,14 @@ public:
         if (!triangleIndices_) return false;
         const std::array<std::uint32_t, 3> triangle{0U, 1U, 2U};
         if (!device_->write_buffer(triangleIndices_, 0U, std::as_bytes(std::span(triangle)), error)) return false;
-        presentConstants_ = device_->create_buffer({256U, rhi::BufferUsage::Constant, rhi::MemoryDomain::Upload,
+        presentConstants_ = device_->create_buffer({512U, rhi::BufferUsage::Constant, rhi::MemoryDomain::Upload,
                                                     "player present constants", ResourceState::ShaderRead}, error);
         if (!presentConstants_) return false;
-        composeConstants_ = device_->create_buffer({256U, rhi::BufferUsage::Constant, rhi::MemoryDomain::Upload,
+        composeConstants_ = device_->create_buffer({512U, rhi::BufferUsage::Constant, rhi::MemoryDomain::Upload,
                                                     "player compose constants", ResourceState::ShaderRead}, error);
         if (!composeConstants_) return false;
         if (options_.halfResolutionClouds) {
-            cloudConstants_ = device_->create_buffer({256U, rhi::BufferUsage::Constant, rhi::MemoryDomain::Upload,
+            cloudConstants_ = device_->create_buffer({512U, rhi::BufferUsage::Constant, rhi::MemoryDomain::Upload,
                                                        "player cloud constants", ResourceState::ShaderRead}, error);
             if (!cloudConstants_) return false;
         }
@@ -668,6 +677,19 @@ public:
     }
 
     bool render(const PlayerRenderView& view, std::string* error) override {
+        const auto& sees = view.environment.vision;
+        if (sees.sight == RenderEnvironment::Sight::Visible) return render_seen(view, error);
+        PlayerRenderView other = view; RenderEnvironment& e = other.environment;
+        if (sees.infrared()) {
+            const auto turn = [&](Float3& c) { c = infrared_light(c, sees.sight); };
+            if (e.skyMode != SkyMode::Physical) turn(e.sunColor);
+            turn(e.skyColor); turn(e.groundColor); turn(e.fogColor); for (SceneLight& l : e.lights) turn(l.color);
+            e.aerialPerspectiveScale *= 0.35F; // haze scatters infrared far less
+        } else { e.bloomIntensity = 0.0F; e.lights.clear(); e.pathTraceBounces = 0U; e.fogDensityPerMeter = 0.0F; e.volumetricFogDensityPerMeter = 0.0F; other.weather.reset(); }
+        return render_seen(other, error);
+    }
+
+    bool render_seen(const PlayerRenderView& view, std::string* error) {
         if (!hdr_) { set_error(error, "renderer has no size; call resize() first"); return false; }
         const auto start = Clock::now();
         stats_ = {};
@@ -680,6 +702,7 @@ public:
         tonemapOperator_ = static_cast<std::uint32_t>(environment.tonemapOperator);
         skyColor_ = environment.skyColor;
         presentSky_ = {};
+        vision_ = environment.vision;
 
         const float aspect = static_cast<float>(width_) / static_cast<float>(height_);
         CameraFrame camera = camera_frame(view.camera, aspect);
@@ -695,10 +718,11 @@ public:
         }
         const Float3 loss = environment.waterExtinction;
         const bool submerged = loss.x > 0.0F || loss.y > 0.0F || loss.z > 0.0F;
-        if (view.weather || submerged || environment.skyMode == SkyMode::Physical) {
+        if (view.weather || submerged || environment.skyMode == SkyMode::Physical || environment.vision.heat()) {
             presentSky_.inverseViewProjection = invert(camera.viewProjection);
             presentSky_.cameraPosition = {camera.position.x, camera.position.y, camera.position.z, 0.0F};
         }
+        if (environment.vision.heat()) presentSky_.cameraPosition[3] = environment.vision.skyCelsius;
         if (submerged) {
             presentSky_.waterLoss = {loss.x, loss.y, loss.z, 1.0F};
             presentSky_.waterGlow = {environment.waterGlow.x, environment.waterGlow.y, environment.waterGlow.z, 0.0F};
@@ -749,7 +773,7 @@ public:
                 ++stats_.voxelInstances;
                 if (mesh->asset.vertices.empty()) continue;
                 render::LivePolygonDraw draw{mesh->mirror.get(), &mesh->asset, 1U};
-                draw.objectToWorld = rigid_matrix(object.transform);
+                draw.objectToWorld = rigid_matrix(object.transform); draw.heatCelsius = object.heatCelsius;
                 draw.castsShadow = true;
                 draws_.push_back(draw);
                 sceneInstances_.push_back({&mesh->asset, draw.objectToWorld, &object, cell, object.id, true});
@@ -760,7 +784,7 @@ public:
                 ++stats_.polygonInstances;
                 const CookedPolygonAsset* asset = mesh->bound ? mesh->bound.get() : object.polygon;
                 render::LivePolygonDraw draw{mesh->mirror.get(), asset, 1U};
-                draw.objectToWorld = rigid_matrix(object.transform);
+                draw.objectToWorld = rigid_matrix(object.transform); draw.heatCelsius = object.heatCelsius;
                 draw.castsShadow = true;
                 draws_.push_back(draw);
                 sceneInstances_.push_back({asset, draw.objectToWorld, nullptr, {}, object.id, true});
@@ -834,6 +858,12 @@ public:
         {
             render::GpuLiveOtherLight other;
             other.black = black_light_rows(environment.blackLight, camera.position, camera.forward);
+            if (const auto& v = environment.vision; v.sight != RenderEnvironment::Sight::Visible) {
+                other.band = {v.heat() ? 2.0F : 1.0F, v.sight == RenderEnvironment::Sight::Aerochrome ? 2.0F : v.sight == RenderEnvironment::Sight::FalseColor ? 3.0F : 1.0F, v.heat() ? 0.0F : v.lamp, std::cos(v.lampConeDegrees * 0.017453293F)};
+                const float shine = std::clamp((sunLight.x + sunLight.y + sunLight.z) / 3.0F * (sunOn ? 1.0F : 0.0F), 0.0F, 1.2F);
+                other.bandMore = {v.lampReachMeters, v.airCelsius, v.sunCelsius * shine, v.skyCelsius};
+            }
+            band_ = other.band; bandMore_ = other.bandMore;
             std::memcpy(constants.data() + render::kLiveOtherLightOffset, &other, sizeof(other));
         }
 
@@ -2375,7 +2405,7 @@ private:
         for (const CrystalPass::Mesh* mesh : {&split->opaque, &split->caster}) {
             if (mesh->asset.vertices.empty() || (mesh == &split->caster && !object.crystals->shadow)) continue;
             render::LivePolygonDraw draw{mesh->mirror.get(), &mesh->asset, 1U};
-            draw.objectToWorld = matrix;
+            draw.objectToWorld = matrix; draw.heatCelsius = object.heatCelsius;
             draw.castsShadow = true;
             draw.shadowOnly = mesh == &split->caster;
             draws_.push_back(draw);
@@ -2402,7 +2432,7 @@ private:
         frame.shadows = &atlas_;
         frame.sampler = depthSampler_;
         frame.triangle = triangleIndices_;
-        frame.blackLight = black_light_rows(view.environment.blackLight, camera.position, camera.forward);
+        frame.blackLight = black_light_rows(view.environment.blackLight, camera.position, camera.forward); frame.band = band_; frame.bandMore = bandMore_;
         return crystals_->draw(frame, error);
     }
 
@@ -2437,7 +2467,7 @@ private:
         rhi::BindGroupDesc group;
         group.layout = presentLayout_;
         group.debugName = "player present group";
-        group.entries = {{0U, {}, light, 0U, 0U, presentSampler_}, {1U, constants, {}, 0U, 256U, {}},
+        group.entries = {{0U, {}, light, 0U, 0U, presentSampler_}, {1U, constants, {}, 0U, 512U, {}},
                          {2U, {}, depthView_, 0U, 0U, depthSampler_}, {3U, {}, skyRadianceView_, 0U, 0U, skySampler_},
                          {4U, {}, aerialTransmittanceView_, 0U, 0U, aerialSampler_},
                          {5U, {}, aerialInscatterView_, 0U, 0U, aerialSampler_},
@@ -2461,15 +2491,21 @@ private:
         std::array<float, 4> waterGlow;
         std::array<float, 4> weather;
         std::array<float, 4> rain;
+        std::array<float, 4> vision;
     };
+    [[nodiscard]] std::array<float, 4> seen_as() const {
+        using enum RenderEnvironment::Sight; const auto& v = vision_; const float turn = static_cast<float>(frameIndex_ % 997U);
+        if (v.heat()) { const bool own = v.highCelsius > v.lowCelsius; return {4.0F + static_cast<float>(v.sight) - static_cast<float>(Heat), own ? v.lowCelsius : v.airCelsius - 10.0F, own ? v.highCelsius : v.airCelsius + 26.0F, turn}; }
+        return {v.sight == Infrared ? 1.0F : v.sight == Night ? 2.0F : v.sight == NightWhite ? 3.0F : 0.0F, v.gain, v.grain, turn};
+    }
     [[nodiscard]] PresentConstants present_constants() const {
-        static_assert(sizeof(PresentConstants) <= 256U);
+        static_assert(sizeof(PresentConstants) <= 512U);
         return {{1.0F, 1.0F, 1.0F, exposure_},
                 {tonemapOperator_, presentSky_.background != 0U ? presentSky_.background : (options_.skyGradient ? 2U : 1U), rtpActive_ ? 1U : 0U, fogActive_ ? 1U : 0U},
                 {skyColor_.x, skyColor_.y, skyColor_.z, cloudsReady_ ? 1.0F : 0.0F},
                 presentSky_.inverseViewProjection, presentSky_.cameraPosition, presentSky_.sunDirection,
                 presentSky_.sunDisc, presentSky_.aerial, presentSky_.aerialSun, presentSky_.waterLoss, presentSky_.waterGlow,
-                presentSky_.weather, presentSky_.rain};
+                presentSky_.weather, presentSky_.rain, seen_as()};
     }
 
     static bool uses_volume_clouds(::rtp::atmo::WeatherPreset preset) {
@@ -3033,6 +3069,8 @@ private:
     std::vector<render::LivePolygonDraw> draws_;
     std::uint64_t frameIndex_{};
     float exposure_{1.0F};
+    RenderEnvironment::Vision vision_{};
+    std::array<float, 4> band_{}, bandMore_{};
     Float3 skyColor_{};
     bool bakedStudio_{};
     std::uint32_t tonemapOperator_{};

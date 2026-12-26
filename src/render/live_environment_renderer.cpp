@@ -46,6 +46,7 @@ GpuLiveObjectConstants make_object_constants(const LivePolygonDraw& draw,
                                              const PolygonSubmesh& submesh) {
     GpuLiveObjectConstants result;
     result.objectToWorld = draw.objectToWorld;
+    result.heatCelsius = draw.heatCelsius;
     const std::uint64_t objectId = draw.asset->objectId;
     result.objectIdLow = static_cast<std::uint32_t>(objectId & 0xFFFFFFFFULL);
     result.objectIdHigh = static_cast<std::uint32_t>(objectId >> 32U);
@@ -65,7 +66,6 @@ GpuLiveObjectConstants make_object_constants(const LivePolygonDraw& draw,
         result.flags |= kLiveObjectFlagMaskUsesUv1;
     result.alphaCutoff = binding.alphaCutoff;
     result.baseAlpha = material.baseColor.w;
-    result.normalScale = binding.normalScale;
     if (draw.firstSurfaceRecord != 0U)
         result.surfaceRecord = static_cast<float>(draw.firstSurfaceRecord + static_cast<std::uint32_t>(&submesh - draw.asset->submeshes.data()));
     return result;

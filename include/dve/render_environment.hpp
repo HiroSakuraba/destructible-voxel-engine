@@ -175,6 +175,17 @@ struct RenderEnvironment {
         float violet{1.0F}, shortwave{};    // violet that leaks out; 0 longwave (365 nm) .. 1 shortwave (254 nm)
         float offSeconds{-1.0F};              // seconds since it went out, for the afterglow; below 0 it is on
     } blackLight;
+    // What the eye, or the camera, takes in (Vulkan player). docs/VEGETATION.md, "Other eyes".
+    enum class Sight : std::uint32_t { Visible, Infrared, Aerochrome, FalseColor, Night, NightWhite, Heat, HeatBlack, HeatIron, HeatRainbow };
+    struct Vision {
+        Sight sight{Sight::Visible};
+        float lamp{}, lampConeDegrees{18.0F}, lampReachMeters{8.0F};   // an infrared lamp beside the eye that nobody else sees
+        float gain{1.0F}, grain{1.0F};                                 // night vision
+        float airCelsius{16.0F}, sunCelsius{16.0F}, skyCelsius{-35.0F}; // heat: the air, what full sun adds to dark things, a clear sky
+        float lowCelsius{}, highCelsius{};                             // coldest and hottest colour; equal: chosen from the air
+        [[nodiscard]] bool infrared() const noexcept { return sight != Sight::Visible && sight < Sight::Heat; }
+        [[nodiscard]] bool heat() const noexcept { return sight >= Sight::Heat; }
+    } vision;
     bool jewelLamps{false}; // with studioLamps: many small bright lamps in a dim room instead, as in a jeweler's window
     // The camera and the scene are under water (Vulkan player): light lost per metre for red, green and blue, and the
     // radiance that water itself sends to the eye where it is deep. 0 = off.

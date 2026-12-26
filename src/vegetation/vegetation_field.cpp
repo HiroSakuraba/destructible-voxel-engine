@@ -77,7 +77,7 @@ struct Taker { // takes options out, so that what is left over is a mistake
     }
 };
 
-struct PlantChoice { PlantSpec spec; float weight{1.0F}; float drawDistance{}; bool shadow{true}; std::size_t group{}; float voxel{-1.0F}; PlantGlow glow; std::string glowText; }; // voxel: -1 as the field, 0 polygons
+struct PlantChoice { PlantSpec spec; float weight{1.0F}; float drawDistance{}; bool shadow{true}; std::size_t group{}; float voxel{-1.0F}; PlantGlow glow; std::string glowText; float heat{}, emissivity{}, infrared{-1.0F}; }; // voxel: -1 as the field, 0 polygons
 struct Placed { PlantChoice choice; float x{}, z{}, turn{}, lift{}, lean{}, scale{1.0F}; int repeat{1}; };
 struct Layer { std::string name; sc::LayerParams params; std::vector<PlantChoice> plants; std::string avoid; };
 
@@ -158,6 +158,15 @@ bool take_light(Taker& take, VegetationLight& light, std::string& problem) {
         !take.number("fog", light.fog, 0.0F, 4.0F) || !take.number("fog_falloff", light.fogFalloff, 0.0F, 10.0F) || !take.number("fog_base", light.fogBase, -1000.0F, 1000.0F) || !take.number("fog_forward", light.fogForward, -0.9F, 0.9F) || !take.number("mist", light.mist, 0.0F, 4.0F)) return false;
     { std::map<std::string, std::string> own; if (const std::string c = take.text("haze_color", ""); !c.empty()) own["haze_color"] = c; if (!take_color(own, "haze_color", light.hazeColor, &problem)) return false;
       own.clear(); if (const std::string c = take.text("mist_color", ""); !c.empty()) own["mist_color"] = c; if (!take_color(own, "mist_color", light.mistColor, &problem)) return false; }
+    { // who looks
+        auto& v = light.vision; static constexpr std::array kSights{"eye", "infrared", "aerochrome", "false-color", "night", "night-white", "heat", "heat-black", "heat-iron", "heat-rainbow"};
+        if (const auto it = take.options.find("see"); it != take.options.end()) {
+            const auto at = std::find(kSights.begin(), kSights.end(), it->second); if (at == kSights.end()) { take.problem = "see is one of"; for (const char* s : kSights) take.problem += std::string(" ") + s; return false; }
+            v.sight = static_cast<RenderEnvironment::Sight>(at - kSights.begin()); take.options.erase(it);
+        }
+        if (!take.number("ir_lamp", v.lamp, 0.0F, 100.0F) || !take.number("ir_cone", v.lampConeDegrees, 2.0F, 89.0F) || !take.number("ir_reach", v.lampReachMeters, 0.1F, 500.0F) || !take.number("gain", v.gain, 0.01F, 10000.0F) || !take.number("grain", v.grain, 0.0F, 10.0F) ||
+            !take.number("air", v.airCelsius, -90.0F, 90.0F) || !take.number("sun_heat", v.sunCelsius, 0.0F, 80.0F) || !take.number("sky_heat", v.skyCelsius, -100.0F, 60.0F) || !take.number("heat_low", v.lowCelsius, -100.0F, 3000.0F) || !take.number("heat_high", v.highCelsius, -100.0F, 3000.0F)) return false;
+    }
     { // the black light
         auto& u = light.uv; const bool stands = take.options.contains("uv_x") || take.options.contains("uv_z") || take.options.contains("uv_height"); if (stands) u.atEye = false;
         if (!take.number("uv", u.strength, 0.0F, 100.0F) || !take.number("uv_x", u.place.x, -2000.0F, 2000.0F) || !take.number("uv_height", u.place.y, -100.0F, 2000.0F) || !take.number("uv_z", u.place.z, -2000.0F, 2000.0F) || !take.number("uv_turn", u.turnDegrees, -360.0F, 360.0F) ||
@@ -278,7 +287,7 @@ std::unique_ptr<VegetationField> load_vegetation(std::string_view text, std::opt
             PlantChoice choice; choice.spec.species = line.name;
             float variants = 1.0F, first = 1.0F, shadow = 1.0F;
             ok = take.number("weight", choice.weight, 0.0F, 1000.0F) && take.number("height", choice.spec.heightMeters, 0.01F, 100.0F) && take.number("variants", variants, 1.0F, 16.0F) &&
-                 take.number("seed", first, 0.0F, 999999.0F) && take.number("distance", choice.drawDistance, 0.0F, 10000.0F) && take.number("voxels", choice.voxel, 0.0F, 1.0F) && take.number("shadow", shadow, 0.0F, 1.0F);
+                 take.number("seed", first, 0.0F, 999999.0F) && take.number("distance", choice.drawDistance, 0.0F, 10000.0F) && take.number("voxels", choice.voxel, 0.0F, 1.0F) && take.number("heat", choice.heat, -300.0F, 3000.0F) && take.number("gives_heat", choice.emissivity, 0.0F, 1.0F) && take.number("infrared", choice.infrared, -1.0F, 1.0F) && take.number("shadow", shadow, 0.0F, 1.0F);
             choice.shadow = shadow > 0.5F;
             if (ok && !take_glow(choice.spec.species, line.options, choice.glow, choice.glowText, problem)) return fail(problem);
             choice.spec.settings = line.options; line.options.clear(); // the rest are the generator's own settings
@@ -288,7 +297,7 @@ std::unique_ptr<VegetationField> load_vegetation(std::string_view text, std::opt
             if (line.name.empty()) return fail("a place needs a species");
             Placed one; one.choice.spec.species = line.name; float first = 1.0F, shadow = 1.0F, repeat = 1.0F;
             ok = take.number("x", one.x, -2000.0F, 2000.0F) && take.number("z", one.z, -2000.0F, 2000.0F) && take.number("turn", one.turn, -360.0F, 360.0F) && take.number("lift", one.lift, -10.0F, 100.0F) && take.number("lean", one.lean, -180.0F, 180.0F) &&
-                 take.number("scale", one.scale, 0.01F, 100.0F) && take.number("height", one.choice.spec.heightMeters, 0.01F, 100.0F) && take.number("seed", first, 0.0F, 999999.0F) && take.number("distance", one.choice.drawDistance, 0.0F, 10000.0F) && take.number("voxels", one.choice.voxel, 0.0F, 1.0F) && take.number("shadow", shadow, 0.0F, 1.0F) && take.number("repeat", repeat, 1.0F, 64.0F);
+                 take.number("scale", one.scale, 0.01F, 100.0F) && take.number("heat", one.choice.heat, -300.0F, 3000.0F) && take.number("gives_heat", one.choice.emissivity, 0.0F, 1.0F) && take.number("infrared", one.choice.infrared, -1.0F, 1.0F) && take.number("height", one.choice.spec.heightMeters, 0.01F, 100.0F) && take.number("seed", first, 0.0F, 999999.0F) && take.number("distance", one.choice.drawDistance, 0.0F, 10000.0F) && take.number("voxels", one.choice.voxel, 0.0F, 1.0F) && take.number("shadow", shadow, 0.0F, 1.0F) && take.number("repeat", repeat, 1.0F, 64.0F);
             one.repeat = static_cast<int>(repeat); if (one.repeat > 1 && !line.name.starts_with("soil:") && !line.name.starts_with("bank:") && !line.name.starts_with("preset:")) return fail("only squares of soil and banks repeat");
             if (ok && !take_glow(one.choice.spec.species, line.options, one.choice.glow, one.choice.glowText, problem)) return fail(problem);
             one.choice.shadow = shadow > 0.5F; one.choice.spec.seed = static_cast<std::uint32_t>(first); one.choice.spec.settings = line.options; line.options.clear();
@@ -342,7 +351,7 @@ std::unique_ptr<VegetationField> load_vegetation(std::string_view text, std::opt
     const auto shares = [](const std::string& species) { if (species.find(':') == std::string::npos) return true; for (const char* kind : {"orchard:", "wild:", "bush:", "flower:", "crop:", "desert:", "sea:", "grass:", "fruit:", "vegetable:", "nut:"}) if (species.starts_with(kind)) return true; return false; };
     const std::size_t scattered = choices.size();
     for (Placed& p : places) {
-        const PlantChoice& c = p.choice; std::size_t twin = choices.size(); if (shares(c.spec.species)) for (std::size_t i = scattered; i < choices.size() && twin == choices.size(); ++i) { const PlantChoice& o = *choices[i]; if (o.spec.species == c.spec.species && o.spec.seed == c.spec.seed && o.spec.heightMeters == c.spec.heightMeters && o.spec.settings == c.spec.settings && o.glowText == c.glowText && o.voxel == c.voxel && o.shadow == c.shadow && o.drawDistance == c.drawDistance) twin = i; }
+        const PlantChoice& c = p.choice; std::size_t twin = choices.size(); if (shares(c.spec.species)) for (std::size_t i = scattered; i < choices.size() && twin == choices.size(); ++i) { const PlantChoice& o = *choices[i]; if (o.spec.species == c.spec.species && o.spec.seed == c.spec.seed && o.spec.heightMeters == c.spec.heightMeters && o.spec.settings == c.spec.settings && o.glowText == c.glowText && o.heat == c.heat && o.emissivity == c.emissivity && o.infrared == c.infrared && o.voxel == c.voxel && o.shadow == c.shadow && o.drawDistance == c.drawDistance) twin = i; }
         p.choice.group = twin; if (twin == choices.size()) choices.push_back(&p.choice);
     }
     if (choices.empty()) { set_error(error, "nothing is planted: add a layer with plants, or a place"); return nullptr; }
@@ -377,7 +386,7 @@ std::unique_ptr<VegetationField> load_vegetation(std::string_view text, std::opt
             const std::scoped_lock lock(mutex);
             if (!ok) { if (growProblem.empty()) growProblem = spec.species + ": " + why; continue; }
             PlantGroup& group = field->groups[i];
-            group.glow = choices[i]->glow; group.plant = std::move(plant); group.voxels = std::move(cooked); group.crystalPolygons = std::move(crystalPolygons); group.crystalVoxels = std::move(crystalVoxels); group.castsShadow = choices[i]->shadow;
+            group.glow = choices[i]->glow; group.heatCelsius = choices[i]->heat; group.emissivity = choices[i]->emissivity; group.infrared = choices[i]->infrared; group.plant = std::move(plant); group.voxels = std::move(cooked); group.crystalPolygons = std::move(crystalPolygons); group.crystalVoxels = std::move(crystalVoxels); group.castsShadow = choices[i]->shadow;
             if (choices[i]->drawDistance > 0.0F) group.drawDistance = choices[i]->drawDistance;
         }
     };

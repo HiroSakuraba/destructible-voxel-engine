@@ -36,7 +36,10 @@ DVE_LIVE_BIND(1,0) cbuffer PlayerPresentConstants : register(b0) {
     float4 gWaterGlow;      // rgb radiance of deep water
     float4 gWeather;        // seconds, wind m/s, coverage (0 disables weather), darkness
     float4 gRain;           // cloud base m, rain intensity, mist, haze
+    float4 gVision;         // x 0 an ordinary eye, 1 black and white, 2 green phosphor, 3 white phosphor, 4 heat white-hot, 5 black-hot, 6 ironbow, 7 rainbow;
+                            // y gain or lowest Celsius, z grain or highest Celsius, w changes every frame; for heat gCameraPosition.w is the sky's Celsius
 };
+#include "common/other_eyes.hlsli"
 
 #include "common/player_weather.hlsli"
 
@@ -112,9 +115,10 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0 {
     if (skyPixel)
         radiance = reducedSky ? gCloudSky.SampleLevel(gCloudSkySampler, uv, 0.0F).rgb : Background(uv);
     else if (gAerial.x > 0.5F && depth < 1.0F)
-        radiance = ApplyAerialPerspective(radiance, uv, depth);
+        radiance = gVision.x > 3.5F ? radiance : ApplyAerialPerspective(radiance, uv, depth);
+    if (gVision.x > 3.5F && skyPixel) { const float4 w = mul(gInverseViewProjection, float4(uv.x * 2.0F - 1.0F, uv.y * 2.0F - 1.0F, 1.0F, 1.0F)); radiance = HeatSky(normalize(w.xyz / w.w - gCameraPosition.xyz)); }
     // Background is zero on the second pass after finishing. Apply weather only once.
-    if (gWeather.z > 0.0 && gPresentOptions.y != 0u && gWaterLoss.w < 0.5 && (gRain.y > 0.0 || (skyPixel && !reducedSky))) {
+    if (gVision.x < 3.5F && gWeather.z > 0.0 && gPresentOptions.y != 0u && gWaterLoss.w < 0.5 && (gRain.y > 0.0 || (skyPixel && !reducedSky))) {
         float4 pointWS = mul(gInverseViewProjection, float4(uv*2.0-1.0,min(depth,0.99999),1.0));
         float3 delta = pointWS.xyz / pointWS.w - gCameraPosition.xyz;
         float3 ray = normalize(delta);
@@ -135,6 +139,9 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0 {
         radiance = radiance * volume.a + volume.rgb;
     }
     if (gPresentOptions.x == 255u) return float4(radiance, 1.0F);   // for the passes of player_finish_ps
+    if (gVision.x > 3.5F) return float4(HeatPicture(radiance.g, uv, position.xy), 1.0F);
+    if (gVision.x > 1.5F) return float4(PhosphorPicture(max(radiance, 0.0F.xxx) * gTintExposure.w, uv, position.xy), 1.0F);
+    if (gVision.x > 0.5F) radiance = dot(radiance, float3(0.34F, 0.33F, 0.33F)).xxx;
     const float3 color = max(radiance, 0.0F.xxx) * gTintExposure.rgb * gTintExposure.w;
     float3 mapped;
     if (gPresentOptions.x == kPresentTonemapACES) mapped = TonemapACES(color);

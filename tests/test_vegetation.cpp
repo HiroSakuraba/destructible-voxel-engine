@@ -488,6 +488,10 @@ void produce(bool dials, std::size_t part, std::size_t parts) {
         }
         for (const char* cut : {"half", "across", "wedge"}) for (const char* name : {"fruit:lemon", "fruit:watermelon", "vegetable:tomato"}) if (mine()) check(sound(grow(name, with({{"cut", cut}})), name) && !same(grow(name, plain), grow(name, with({{"cut", cut}}))), std::string(name) + " is not cut " + cut);
         if (part != 0U) return;
+        // The far end of the skin (v=1) is painted in the margin of the map: it must keep the fruit's
+        // colour, not turn pale grey (sin(pi) is a hair below 0, and a fractional power of that is NaN)
+        { const PlantAsset a = grow("fruit:mcintosh-apple", plain); const auto& t = a.materials.back().plain; const auto mean = [&](std::uint32_t y, std::uint32_t channel) { double sum = 0.0; int n = 0; for (std::uint32_t x = t.width / 8U; x < 3U * t.width / 8U; ++x) { sum += t.color[4U * (static_cast<std::size_t>(y) * t.width + x) + channel]; ++n; } return sum / n; };
+          for (std::uint32_t channel = 0; channel < 3U; ++channel) check(std::abs(mean(t.height / 4U - 1U, channel) - mean(t.height / 4U - 2U, channel)) < 40.0, "the end of an apple's skin turned pale in the map"); }
         refuses("fruit:cheese", {}, "no fruit is called"); refuses("nut:cheese", {}, "no nut is called"); refuses("vegetable:cheese", {}, "no vegetable is called"); refuses("fruit:lemon", {{"cut", "thrice"}}, "cut must be"); refuses("fruit:lemon", {{"count", "900"}}, "count must be"); refuses("fruit:lemon", {{"bmps", "1"}}, "bmps"); refuses("fruit:lemon", {{"skin_color", "green"}}, "must look like"); refuses("fruit:raspberry", {{"cut", "half"}}, "cannot be cut");
         return;
     }

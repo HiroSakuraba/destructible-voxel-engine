@@ -6,7 +6,7 @@ namespace {
 constexpr float kMm = 0.001F;
 Frame end_of(const Kit& k, const Frame& f, int i, float size) { Frame g = f; const Form& s = k.ware->kind().form; g.at = f.at + f.y * ((k.ware->place(i, 0.0F, 1.0F).y - k.ware->place(i, 0.0F, 0.0F).y) * size); (void)s; return g; } // the same way, at the other end
 float grain(const Cut& c, float n, std::uint32_t k) { return noise3({c.x * n, c.y * n, 0.5F}, c.salt + k); }
-float almond(float x, float y, float wide, float tall) { const float t = std::clamp(0.5F + 0.5F * y / tall, 0.0F, 1.0F), w = wide * std::pow(std::sin(kPi * std::pow(t, 0.72F)), 0.8F); return w <= 0.0F ? 9.0F : std::abs(x) / w; } // below 1: inside
+float almond(float x, float y, float wide, float tall) { const float t = std::clamp(0.5F + 0.5F * y / tall, 0.0F, 1.0F), w = wide * std::pow(std::max(0.0F, std::sin(kPi * std::pow(t, 0.72F))), 0.8F); return w <= 0.0F ? 9.0F : std::abs(x) / w; } // below 1: inside
 
 // ---- What is inside -----------------------------------------------------------------------------------------------------
 template <std::uint32_t Flesh = 0xF3EAC6, std::uint32_t Core = 0xD9D8A0> void apple_inside(const Cut& c, Look& l) {

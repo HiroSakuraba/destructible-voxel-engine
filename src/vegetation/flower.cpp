@@ -108,7 +108,7 @@ void FlowerKit::bell(const Frame& f, const Bell& p) {
 
 void FlowerKit::bead(const Frame& f, float length, float radius, Float3 low, Float3 high, float point, std::uint32_t skin, float light, float ridges) {
     b.sheet(skin, cut(12, 4), cut(12, 3), phase, [&](float u, float v) {
-        const float a = -kTurn * u, w = std::pow(std::sin(kPi * std::pow(v, std::lerp(1.0F, 0.72F, point))), std::lerp(0.55F, 0.85F, point)), rr = radius * wide() * (v >= 1.0F || v <= 0.0F ? 0.0F : w) * (1.0F + ridges * std::cos(6.0F * a));
+        const float a = -kTurn * u, w = std::pow(std::max(0.0F, std::sin(kPi * std::pow(v, std::lerp(1.0F, 0.72F, point)))), std::lerp(0.55F, 0.85F, point)), rr = radius * wide() * (v >= 1.0F || v <= 0.0F ? 0.0F : w) * (1.0F + ridges * std::cos(6.0F * a));
         return f.at + f.y * (length * v) + (f.x * std::cos(a) + f.z * std::sin(a)) * rr;
     }, [&](float, float v) { return paint(mix(low, high, v), light); });
 }

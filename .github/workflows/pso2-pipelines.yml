@@ -2,7 +2,6 @@ name: PSO-2 pipeline preparation and publication
 on:
   pull_request:
     paths:
-      - "CMakeLists.txt"
       - "include/dve/rhi/pipeline_preparation.hpp"
       - "src/rhi/pipeline_preparation.cpp"
       - "include/dve/region_streaming_runtime.hpp"

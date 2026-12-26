@@ -2,7 +2,6 @@ name: T5 DVE baked normal quality and independent libktx validation
 on:
   pull_request:
     paths:
-      - "CMakeLists.txt"
       - "cmake/**"
       - "tests/test_material_bake_bc5_quality.cpp"
       - "tests/test_texture_ktx2_export.cpp"

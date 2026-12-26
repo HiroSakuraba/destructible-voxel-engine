@@ -194,9 +194,13 @@ jobs:
             .cache/ccache
             .cache/fetchcontent/${{ matrix.preset }}
           key: ${{ steps.cache.outputs.cache-primary-key }}
-      - name: CTest (full suite, nothing excluded)
+      # The plant, rock and cave tests (dve_vegetation_*) take longer than all the others together and
+      # test the same code in every preset. They run in the player leg, the ASan leg and on Windows;
+      # these two legs run everything else.
+      - name: CTest (full suite; plant, rock and cave tests only in the player and ASan legs)
         run: >-
           xvfb-run -a ctest --test-dir out/build/${{ matrix.preset }}
+          ${{ (matrix.preset == 'linux-gcc-release' || matrix.preset == 'linux-gcc-lua-release') && '-E "^dve_vegetation_"' || '' }}
           --output-on-failure --no-tests=error -j4 --timeout 1800
           --output-junit ctest-junit.xml
       # Packaging (formerly its own job; same preset and ccache key as this leg).

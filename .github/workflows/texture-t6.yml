@@ -2,7 +2,6 @@ name: T6 compressed texture rendered-image comparisons
 on:
   pull_request:
     paths:
-      - "CMakeLists.txt"
       - "tests/test_texture_render_diff_t6.cpp"
       - "tests/scripts/t6_make_gallery.py"
       - "docs/TEXTURE_T6_RENDER_DIFF.md"

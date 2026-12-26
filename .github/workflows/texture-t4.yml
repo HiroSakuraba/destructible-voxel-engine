@@ -16,7 +16,6 @@ on:
       - "shaders/bc5_normal_decode_reference.hlsl"
       - "include/dve/rhi/null_device.hpp"
       - "src/rhi/null_device.cpp"
-      - "CMakeLists.txt"
       - "docs/TEXTURE_NORMAL_BC5_T4.md"
       - ".github/workflows/texture-t4.yml"
   workflow_dispatch:

@@ -21,7 +21,7 @@ public:
     [[nodiscard]] std::shared_ptr<const PlantCrystals> crystals() const { return crystal_scene(prisms_, look_, salt_, 0.35F * R_); }
     [[nodiscard]] const std::vector<Prism>& prisms() const noexcept { return prisms_; }
     [[nodiscard]] const PocketDials& look() const noexcept { return look_; }
-    struct Dials { float size{0.15F}, ore{0.5F}, polish{0.6F}, tarnish{0.2F}, rust{0.3F}, rough{1}, holes{0}, grain{40}, grains{1}; Float3 metal{}, metal2{}, rock{}, rock2{}, rusty{}, pale{}; };
+    struct Dials { float size{0.15F}, ore{0.5F}, polish{0.6F}, tarnish{0.2F}, rust{0.3F}, rough{1}, holes{0}, hardness{5}, grain{40}, grains{1}; Float3 metal{}, metal2{}, rock{}, rock2{}, rusty{}, pale{}; };
     [[nodiscard]] const Dials& dials() const noexcept { return d_; }
     // One size of crystal. shape: c cube, o octahedron, y twelve five-sided faces, h six-sided plate, b blade, n needle, t wedge, g grain, q clear quartz.
     // where: a all over, o on ore, r on rock, v in holes, t on top, f on the broken front. pose: o outwards, l lying in the face and fanning out, p all alike.

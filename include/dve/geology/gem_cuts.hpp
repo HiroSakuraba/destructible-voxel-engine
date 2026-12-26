@@ -24,9 +24,20 @@ struct GemCutDials {
     float pavilion{0.0f};   // and below it; 0 = usual. Too flat or too steep and light falls out of the back
     float girdle{0.035f};   // thickness of the rim, half widths
     float dome{0.0f};       // height of a cabochon, half widths; 0 = usual
+    float star{0.0f}, halves{0.0f}; // how far the star facets and the lower halves reach, 0..1; 0 = usual
+    int   mains{0};         // main facets round a brilliant; 0 = usual
+    float culet{0.0f};      // flat at the point below, share of the width
+    float index{0.0f};      // refractive index the angles are chosen for; 0 = those of a diamond
+    float skill{1.0f};      // 1 angles that suit the stone .. 0 cut for weight: too flat, so that the middle turns into a window
     float wobble{0.0f};     // 0 machine cut .. 1 old hand cut: facets a little off their angle and place
     std::uint32_t seed{1U};
 };
+// A diamond's angles leak in a stone that bends light less. These are the ones cutters use for the main facets, by index
+[[nodiscard]] inline std::array<float, 2> gem_angles(float index) noexcept { // crown, pavilion
+    constexpr std::array<std::array<float, 3>, 6> k{{{1.43f, 40.0f, 44.0f}, {1.55f, 40.0f, 43.2f}, {1.65f, 39.0f, 43.0f}, {1.77f, 37.0f, 42.2f}, {1.95f, 36.0f, 41.5f}, {2.417f, 34.5f, 40.8f}}};
+    for (std::size_t i = 1; i < k.size(); ++i) if (index <= k[i][0]) { const float t = std::clamp((index - k[i - 1U][0]) / (k[i][0] - k[i - 1U][0]), 0.0f, 1.0f); return {std::lerp(k[i - 1U][1], k[i][1], t), std::lerp(k[i - 1U][2], k[i][2], t)}; }
+    return {k.back()[1], k.back()[2]};
+}
 struct GemCut {
     CrystalForm form{};
     Vec3  dome{};           // half axes of the smooth dome, 0 = none; the planes then only close it below
@@ -131,10 +142,11 @@ inline constexpr std::array<GemCutInfo, 14> kGemCuts{{
     using namespace gem_detail;
     const std::string_view name = c.name;
     const auto pick = [](float own, float usual) { return own > 0.0f ? own : usual; };
-    const float ratio = std::max(1.0f, pick(d.ratio, c.ratio)), table = pick(d.table, c.table), crown = pick(d.crown, c.crown), pavilion = pick(d.pavilion, c.pavilion);
+    const float ratio = std::max(1.0f, pick(d.ratio, c.ratio)), lazy = 1.0f - std::clamp(d.skill, 0.0f, 1.0f); const bool steps_ = c.pavilion > 45.0f; const auto best = d.index > 0.0f ? gem_angles(d.index) : std::array<float, 2>{34.5f, 40.8f};
+    const float table = pick(d.table, std::min(0.85f, c.table * (1.0f + 0.22f * lazy))), crown = pick(d.crown, c.crown + (steps_ ? 0.0f : best[0] - 34.5f) - 7.0f * lazy), pavilion = pick(d.pavilion, c.pavilion + (steps_ ? 0.3f : 1.0f) * (best[1] - 40.8f) - 9.0f * lazy);
     GemCut g{}; CrystalForm& f = g.form; g.half_length = ratio;
-    Wobble w{{d.seed * 7919U + 77U}, d.wobble};
-    const float r = d.girdle * 0.5f;
+    Wobble w{{d.seed * 7919U + 77U}, std::max(d.wobble, 0.6f * lazy)};
+    const float r = d.girdle * (0.5f + 1.2f * lazy);
     if (name == "cabochon") {
         const float high = pick(d.dome, 0.72f), low = 0.10f; g.dome = {ratio, high, 1.0f};
         // The box round it is never reached, it only bounds the stone
@@ -178,9 +190,10 @@ inline constexpr std::array<GemCutInfo, 14> kGemCuts{{
         rim(f, o, 36);
         return g;
     }
-    const int mains = name == "trilliant" ? 9 : 8;
-    brilliant(f, o, mains, crown, table, 0.52f, r, true, w);
-    brilliant(f, o, mains, pavilion, 0.0f, 0.77f, r, false, w);
+    const int mains = d.mains > 0 ? std::clamp(d.mains, 5, 16) : name == "trilliant" ? 9 : 8;
+    brilliant(f, o, mains, crown, table, d.star > 0.0f ? std::clamp(1.0f - d.star, 0.2f, 0.8f) : 0.52f, r, true, w);
+    brilliant(f, o, mains, pavilion, 0.0f, d.halves > 0.0f ? std::clamp(d.halves, 0.4f, 0.92f) : 0.77f, r, false, w);
+    if (d.culet > 0.0f) f.push_back({{0, -1, 0}, r + (1.0f - d.culet) * std::tan(pavilion / 57.29578f)});
     f.push_back({{0, 1, 0}, r + (1.0f - table) * std::tan(crown / 57.29578f)});
     rim(f, o, 48);
     return g;

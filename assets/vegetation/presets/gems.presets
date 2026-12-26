@@ -210,3 +210,171 @@ about Orange fire opal with facets
 tags gem opal orange clear faceted
 make gem:fire-opal cut=oval pose=up
 voxel 0.002
+
+preset pink-sapphire
+about Pink sapphire, pear cut
+tags gem pink clear faceted
+make gem:pink-sapphire pose=up
+voxel 0.002
+
+preset yellow-sapphire
+about Yellow sapphire, oval
+tags gem yellow clear faceted
+make gem:yellow-sapphire pose=up
+voxel 0.002
+
+preset aquamarine
+about Pale sea-blue aquamarine, step cut
+tags gem blue clear faceted
+make gem:aquamarine pose=up
+voxel 0.002
+
+preset morganite
+about Peach-pink morganite, cushion cut
+tags gem pink clear faceted
+make gem:morganite pose=up
+voxel 0.002
+
+preset heliodor
+about Golden beryl, oval
+tags gem yellow clear faceted
+make gem:heliodor pose=up
+voxel 0.002
+
+preset amethyst
+about Purple amethyst, oval
+tags gem purple clear faceted
+make gem:amethyst pose=up
+voxel 0.002
+
+preset citrine
+about Golden citrine, cushion cut
+tags gem yellow clear faceted
+make gem:citrine pose=up
+voxel 0.002
+
+preset smoky-quartz
+about Brown smoky quartz, step cut
+tags gem brown clear faceted
+make gem:smoky-quartz pose=up
+voxel 0.002
+
+preset rose-quartz
+about Cloudy pink quartz with a polished dome
+tags gem pink clear polished
+make gem:rose-quartz pose=up
+voxel 0.002
+
+preset garnet
+about Dark red garnet, round
+tags gem red clear faceted
+make gem:garnet pose=up
+voxel 0.002
+
+preset tsavorite
+about Green garnet, oval
+tags gem green clear faceted
+make gem:tsavorite pose=up
+voxel 0.002
+
+preset mandarin-garnet
+about Orange garnet, cushion cut
+tags gem orange clear faceted
+make gem:mandarin-garnet pose=up
+voxel 0.002
+
+preset demantoid
+about Green garnet with more fire than diamond
+tags gem green clear faceted
+make gem:demantoid pose=up
+voxel 0.002
+
+preset topaz
+about Golden imperial topaz, step cut
+tags gem yellow clear faceted
+make gem:topaz pose=up
+voxel 0.002
+
+preset blue-topaz
+about Sky-blue topaz, pear cut
+tags gem blue clear faceted
+make gem:blue-topaz pose=up
+voxel 0.002
+
+preset peridot
+about Lime-green peridot that shows its back edges twice
+tags gem green clear faceted
+make gem:peridot pose=up
+voxel 0.002
+
+preset rubellite
+about Raspberry-red tourmaline, oval
+tags gem red clear faceted
+make gem:rubellite pose=up
+voxel 0.002
+
+preset chrome-tourmaline
+about Deep green tourmaline, step cut
+tags gem green clear faceted
+make gem:chrome-tourmaline pose=up
+voxel 0.002
+
+preset indicolite
+about Teal-blue tourmaline, step cut
+tags gem blue clear faceted
+make gem:indicolite pose=up
+voxel 0.002
+
+preset paraiba
+about Bright turquoise-blue copper tourmaline
+tags gem blue clear faceted
+make gem:paraiba pose=up
+voxel 0.002
+
+preset spinel
+about Red spinel, cushion cut
+tags gem red clear faceted
+make gem:spinel pose=up
+voxel 0.002
+
+preset tanzanite
+about Blue tanzanite that turns violet from the side
+tags gem blue clear faceted
+make gem:tanzanite pose=up
+voxel 0.002
+
+preset zircon
+about Blue zircon, round, strong fire
+tags gem blue clear faceted
+make gem:zircon pose=up
+voxel 0.002
+
+preset iolite
+about Violet-blue iolite, nearly clear from one side
+tags gem blue clear faceted
+make gem:iolite pose=up
+voxel 0.002
+
+preset kunzite
+about Pale lilac kunzite, cushion cut
+tags gem purple clear faceted
+make gem:kunzite pose=up
+voxel 0.002
+
+preset diamond-first-try
+about Round diamond by a beginner: uneven, crooked facets
+tags gem faceted cutter
+make gem:diamond cutter=0 pose=up
+voxel 0.002
+
+preset diamond-master-cut
+about Round diamond by a master: even, crisp star
+tags gem faceted cutter
+make gem:diamond cutter=1 pose=up
+voxel 0.002
+
+preset emerald-first-try
+about Emerald by a beginner, dull and seen through in the middle
+tags gem faceted cutter
+make gem:emerald cutter=0 pose=up
+voxel 0.002

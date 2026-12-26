@@ -10,13 +10,40 @@
 namespace dve::vegetation {
 namespace {
 using geo::GemEffect; using geo::Vec3;
-// `through`: what is left of white light after three half widths of the stone. fire: Abbe number, low = strong colours
-struct Gem { const char* name; const char* cut; float ior, fire, twice; Vec3 through; float cloud, inside; GemEffect effect; float strength, scale; Vec3 tint; float more; };
+// ior, fire (difference of the index between 431 and 687 nm) and twice (between the two halves of split light) are measured: docs/MINERAL_VALUES.md.
+// other: absorption of the half that swings along the stone's axis, against the first; glow: red light that chromium gives back.
+// `through`: what is left of white light after three half widths of the stone.
+struct Gem { const char* name; const char* cut; float ior, fire, twice; Vec3 through; float cloud, inside; GemEffect effect; float strength, scale; Vec3 tint; float more; Vec3 other{1, 1, 1}; Vec3 axis{0, 1, 0}; float glow{}; };
 constexpr std::array kGems{
-    Gem{"diamond", "round", 2.417F, 55.0F, 0.0F, {0.985F, 0.985F, 0.975F}, 0.0F, 0.0F, GemEffect::None, 0, 1, {1, 1, 1}, 0},
-    Gem{"ruby", "oval", 1.766F, 72.0F, -0.008F, {0.80F, 0.030F, 0.085F}, 0.04F, 0.12F, GemEffect::None, 0, 1, {1, 1, 1}, 0},
-    Gem{"sapphire", "oval", 1.766F, 72.0F, -0.008F, {0.035F, 0.10F, 0.66F}, 0.03F, 0.08F, GemEffect::None, 0, 1, {1, 1, 1}, 0},
-    Gem{"emerald", "emerald", 1.580F, 70.0F, -0.006F, {0.030F, 0.60F, 0.22F}, 0.12F, 0.45F, GemEffect::None, 0, 1, {1, 1, 1}, 0},
+    Gem{"diamond", "round", 2.417F, 0.044F, 0.0F, {0.985F, 0.985F, 0.975F}, 0.0F, 0.0F, GemEffect::None, 0, 1, {1, 1, 1}, 0, {1.0F, 1.0F, 1.0F}, {0, 1, 0}, 0.0F},
+    Gem{"ruby", "oval", 1.766F, 0.018F, -0.008F, {0.80F, 0.030F, 0.085F}, 0.04F, 0.12F, GemEffect::None, 0, 1, {1, 1, 1}, 0, {1.35F, 0.9F, 0.75F}, {0, 1, 0}, 0.035F},
+    Gem{"sapphire", "oval", 1.766F, 0.018F, -0.008F, {0.035F, 0.10F, 0.66F}, 0.03F, 0.08F, GemEffect::None, 0, 1, {1, 1, 1}, 0, {1.25F, 0.72F, 1.5F}, {0, 1, 0}, 0.0F},
+    Gem{"pink-sapphire", "pear", 1.766F, 0.018F, -0.008F, {0.92F, 0.22F, 0.55F}, 0.03F, 0.08F, GemEffect::None, 0, 1, {1, 1, 1}, 0, {0.9F, 0.8F, 1.4F}, {0, 1, 0}, 0.025F},
+    Gem{"yellow-sapphire", "oval", 1.766F, 0.018F, -0.008F, {0.94F, 0.78F, 0.10F}, 0.03F, 0.08F, GemEffect::None, 0, 1, {1, 1, 1}, 0, {1.0F, 1.0F, 1.0F}, {0, 1, 0}, 0.0F},
+    Gem{"emerald", "emerald", 1.580F, 0.014F, -0.006F, {0.030F, 0.60F, 0.22F}, 0.045F, 0.45F, GemEffect::None, 0, 1, {1, 1, 1}, 0, {1.25F, 1.2F, 0.75F}, {1, 0, 0}, 0.004F},
+    Gem{"aquamarine", "emerald", 1.580F, 0.014F, -0.006F, {0.42F, 0.80F, 0.86F}, 0.02F, 0.05F, GemEffect::None, 0, 1, {1, 1, 1}, 0, {1.9F, 1.1F, 0.9F}, {1, 0, 0}, 0.0F},
+    Gem{"morganite", "cushion", 1.585F, 0.014F, -0.007F, {0.93F, 0.62F, 0.56F}, 0.02F, 0.05F, GemEffect::None, 0, 1, {1, 1, 1}, 0, {1.0F, 0.8F, 1.3F}, {1, 0, 0}, 0.0F},
+    Gem{"heliodor", "oval", 1.575F, 0.014F, -0.006F, {0.90F, 0.82F, 0.20F}, 0.02F, 0.05F, GemEffect::None, 0, 1, {1, 1, 1}, 0, {1.0F, 1.0F, 1.0F}, {1, 0, 0}, 0.0F},
+    Gem{"amethyst", "oval", 1.550F, 0.013F, 0.009F, {0.30F, 0.055F, 0.62F}, 0.03F, 0.06F, GemEffect::None, 0, 1, {1, 1, 1}, 0, {1.2F, 0.9F, 1.3F}, {0.52F, 0.80F, 0.30F}, 0.0F},
+    Gem{"citrine", "cushion", 1.550F, 0.013F, 0.009F, {0.88F, 0.50F, 0.035F}, 0.02F, 0.04F, GemEffect::None, 0, 1, {1, 1, 1}, 0, {1.0F, 1.0F, 1.0F}, {0.52F, 0.80F, 0.30F}, 0.0F},
+    Gem{"smoky-quartz", "emerald", 1.550F, 0.013F, 0.009F, {0.33F, 0.19F, 0.095F}, 0.03F, 0.05F, GemEffect::None, 0, 1, {1, 1, 1}, 0, {1.0F, 1.0F, 1.0F}, {0.52F, 0.80F, 0.30F}, 0.0F},
+    Gem{"rose-quartz", "cabochon", 1.550F, 0.0F, 0.0F, {0.90F, 0.62F, 0.66F}, 0.9F, 0.10F, GemEffect::None, 0, 1, {1, 1, 1}, 0, {1.0F, 1.0F, 1.0F}, {0, 1, 0}, 0.0F},
+    Gem{"garnet", "round", 1.760F, 0.024F, 0.0F, {0.46F, 0.010F, 0.020F}, 0.02F, 0.05F, GemEffect::None, 0, 1, {1, 1, 1}, 0, {1.0F, 1.0F, 1.0F}, {0, 1, 0}, 0.0F},
+    Gem{"tsavorite", "oval", 1.740F, 0.028F, 0.0F, {0.050F, 0.62F, 0.11F}, 0.02F, 0.06F, GemEffect::None, 0, 1, {1, 1, 1}, 0, {1.0F, 1.0F, 1.0F}, {0, 1, 0}, 0.0F},
+    Gem{"mandarin-garnet", "cushion", 1.800F, 0.027F, 0.0F, {0.94F, 0.26F, 0.010F}, 0.02F, 0.08F, GemEffect::None, 0, 1, {1, 1, 1}, 0, {1.0F, 1.0F, 1.0F}, {0, 1, 0}, 0.0F},
+    Gem{"demantoid", "round", 1.888F, 0.057F, 0.0F, {0.34F, 0.74F, 0.09F}, 0.02F, 0.08F, GemEffect::None, 0, 1, {1, 1, 1}, 0, {1.0F, 1.0F, 1.0F}, {0, 1, 0}, 0.0F},
+    Gem{"topaz", "emerald", 1.619F, 0.014F, 0.009F, {0.94F, 0.58F, 0.17F}, 0.01F, 0.03F, GemEffect::None, 0, 1, {1, 1, 1}, 0, {1.5F, 0.85F, 0.8F}, {1, 0, 0}, 0.0F},
+    Gem{"blue-topaz", "pear", 1.619F, 0.014F, 0.009F, {0.24F, 0.66F, 0.90F}, 0.01F, 0.02F, GemEffect::None, 0, 1, {1, 1, 1}, 0, {1.0F, 1.0F, 1.0F}, {1, 0, 0}, 0.0F},
+    Gem{"peridot", "oval", 1.672F, 0.020F, 0.036F, {0.46F, 0.74F, 0.055F}, 0.02F, 0.06F, GemEffect::None, 0, 1, {1, 1, 1}, 0, {1.0F, 1.0F, 1.0F}, {0.70F, 0.14F, 0.70F}, 0.0F},
+    Gem{"rubellite", "oval", 1.635F, 0.017F, -0.020F, {0.80F, 0.045F, 0.24F}, 0.03F, 0.14F, GemEffect::None, 0, 1, {1, 1, 1}, 0, {0.55F, 0.5F, 0.6F}, {1, 0, 0}, 0.0F},
+    Gem{"chrome-tourmaline", "emerald", 1.635F, 0.017F, -0.020F, {0.040F, 0.46F, 0.13F}, 0.03F, 0.08F, GemEffect::None, 0, 1, {1, 1, 1}, 0, {0.6F, 0.55F, 0.5F}, {1, 0, 0}, 0.0F},
+    Gem{"indicolite", "emerald", 1.635F, 0.017F, -0.020F, {0.030F, 0.26F, 0.42F}, 0.03F, 0.08F, GemEffect::None, 0, 1, {1, 1, 1}, 0, {0.6F, 0.5F, 0.5F}, {1, 0, 0}, 0.0F},
+    Gem{"paraiba", "oval", 1.635F, 0.017F, -0.020F, {0.045F, 0.82F, 0.80F}, 0.03F, 0.12F, GemEffect::None, 0, 1, {1, 1, 1}, 0, {0.8F, 0.7F, 0.7F}, {1, 0, 0}, 0.0F},
+    Gem{"spinel", "cushion", 1.718F, 0.020F, 0.0F, {0.84F, 0.055F, 0.14F}, 0.02F, 0.05F, GemEffect::None, 0, 1, {1, 1, 1}, 0, {1.0F, 1.0F, 1.0F}, {0, 1, 0}, 0.028F},
+    Gem{"tanzanite", "cushion", 1.695F, 0.030F, 0.009F, {0.16F, 0.11F, 0.76F}, 0.01F, 0.03F, GemEffect::None, 0, 1, {1, 1, 1}, 0, {0.65F, 1.6F, 1.4F}, {1, 0, 0}, 0.0F},
+    Gem{"zircon", "round", 1.950F, 0.039F, 0.059F, {0.30F, 0.72F, 0.88F}, 0.01F, 0.03F, GemEffect::None, 0, 1, {1, 1, 1}, 0, {1.0F, 1.0F, 1.0F}, {0, 1, 0}, 0.0F},
+    Gem{"iolite", "oval", 1.545F, 0.017F, -0.010F, {0.15F, 0.16F, 0.52F}, 0.03F, 0.08F, GemEffect::None, 0, 1, {1, 1, 1}, 0, {0.35F, 0.4F, 1.7F}, {1, 0, 0}, 0.0F},
+    Gem{"kunzite", "cushion", 1.668F, 0.017F, 0.015F, {0.90F, 0.60F, 0.86F}, 0.01F, 0.03F, GemEffect::None, 0, 1, {1, 1, 1}, 0, {0.5F, 0.4F, 0.5F}, {1, 0, 0}, 0.0F},
     // Play of colour, stars, eyes, glows and colour change
     Gem{"white-opal", "cabochon", 1.45F, 0.0F, 0.0F, {0.80F, 0.82F, 0.84F}, 2.0F, 0.0F, GemEffect::Opal, 2.0F, 1.0F, {1, 1, 1}, 0.35F},
     Gem{"black-opal", "cabochon", 1.45F, 0.0F, 0.0F, {0.0010F, 0.0022F, 0.0075F}, 0.16F, 0.0F, GemEffect::Opal, 1.25F, 1.0F, {1, 1, 1}, 0.45F},
@@ -28,7 +55,7 @@ constexpr std::array kGems{
     Gem{"cats-eye", "cabochon", 1.746F, 0.0F, 0.0F, {0.50F, 0.20F, 0.004F}, 0.50F, 0.0F, GemEffect::CatsEye, 1.0F, 1.0F, {1.0F, 0.96F, 0.80F}, 2.0F},
     Gem{"moonstone", "cabochon", 1.52F, 0.0F, 0.0F, {0.93F, 0.94F, 0.95F}, 0.28F, 0.0F, GemEffect::Moon, 1.0F, 1.0F, {0.20F, 0.45F, 1.0F}, 0},
     Gem{"labradorite", "cabochon", 1.565F, 0.0F, 0.0F, {0.004F, 0.006F, 0.007F}, 0.22F, 0.0F, GemEffect::Labrador, 1.0F, 1.0F, {1, 1, 1}, 0},
-    Gem{"alexandrite", "cushion", 1.746F, 65.0F, 0.009F, {0.055F, 0.50F, 0.30F}, 0.03F, 0.08F, GemEffect::Change, 1.0F, 1.0F, {0.58F, 0.045F, 0.20F}, -1.0F}};
+    Gem{"alexandrite", "cushion", 1.746F, 0.015F, 0.009F, {0.055F, 0.50F, 0.30F}, 0.03F, 0.08F, GemEffect::Change, 1.0F, 1.0F, {0.58F, 0.045F, 0.20F}, -1.0F}};
 const char* const kPoses[] = {"lying", "up", "down"};
 } // namespace
 
@@ -44,11 +71,12 @@ bool grow_gem(const std::string& name, std::map<std::string, std::string>& setti
     if (shape == nullptr) { std::string known; for (const auto& c : geo::kGemCuts) known += std::string(known.empty() ? "" : ", ") + c.name; set_error(error, "cut is " + known); return false; }
     if (std::find(std::begin(kPoses), std::end(kPoses), pose) == std::end(kPoses)) { set_error(error, "pose is lying, up (table to the sky) or down (table on the ground)"); return false; }
 
-    geo::GemCutDials d; float size = 0.03F, count = 1.0F, reflections = film ? 14.0F : 8.0F, fire = 1.0F, depth = 1.0F, haze = 1.0F, strength = 1.0F, patch = 1.0F, more = g.more, clarity = 1.0F; Float3 tint{g.tint.x, g.tint.y, g.tint.z};
+    geo::GemCutDials d; float size = 0.03F, count = 1.0F, reflections = film ? 14.0F : 8.0F, fire = 1.0F, depth = 1.0F, haze = 1.0F, strength = 1.0F, patch = 1.0F, more = g.more, clarity = 1.0F, doubling = 1.0F, pleo = 1.0F, glow = 1.0F, mains = 0.0F; d.index = g.ior; Float3 tint{g.tint.x, g.tint.y, g.tint.z};
     Float3 through{g.through.x, g.through.y, g.through.z}; const bool star = g.effect == GemEffect::Star, change = g.effect == GemEffect::Change, opal = g.effect == GemEffect::Opal;
     if (!take_number(settings, "size", size, 0.002F, 10.0F, error) || !take_number(settings, "count", count, 1.0F, 40.0F, error) || !take_number(settings, "ratio", d.ratio, 1.0F, 4.0F, error) || !take_number(settings, "table", d.table, 0.2F, 0.9F, error) ||
         !take_number(settings, "crown", d.crown, 10.0F, 55.0F, error) || !take_number(settings, "pavilion", d.pavilion, 20.0F, 60.0F, error) || !take_number(settings, "girdle", d.girdle, 0.005F, 0.3F, error) || !take_number(settings, "dome", d.dome, 0.15F, 1.5F, error) ||
-        !take_number(settings, "wobble", d.wobble, 0.0F, 1.0F, error) || !take_number(settings, "reflections", reflections, 2.0F, 24.0F, error) || !take_number(settings, "fire", fire, 0.0F, 4.0F, error) || !take_number(settings, "depth", depth, 0.0F, 4.0F, error) ||
+        !take_number(settings, "cutter", d.skill, 0.0F, 1.0F, error) || !take_number(settings, "facets", mains, 5.0F, 16.0F, error) || !take_number(settings, "star", d.star, 0.2F, 0.8F, error) || !take_number(settings, "halves", d.halves, 0.4F, 0.92F, error) || !take_number(settings, "culet", d.culet, 0.0F, 0.3F, error) ||
+        !take_number(settings, "doubling", doubling, 0.0F, 3.0F, error) || !take_number(settings, "two_color", pleo, 0.0F, 1.5F, error) || !take_number(settings, "red_glow", glow, 0.0F, 15.0F, error) || !take_number(settings, "wobble", d.wobble, 0.0F, 1.0F, error) || !take_number(settings, "reflections", reflections, 2.0F, 24.0F, error) || !take_number(settings, "fire", fire, 0.0F, 4.0F, error) || !take_number(settings, "depth", depth, 0.0F, 4.0F, error) ||
         !take_number(settings, "haze", haze, 0.0F, 4.0F, error) || !take_number(settings, "clarity", clarity, 0.0F, 1.0F, error) || !take_color(settings, "color", through, error)) return false;
     if (g.effect != GemEffect::None && !change && (!take_number(settings, "effect", strength, 0.0F, 4.0F, error) || !take_number(settings, "patch", patch, 0.2F, 5.0F, error))) return false;
     if (star && !take_number(settings, "rays", more, 4.0F, 12.0F, error)) return false;
@@ -63,7 +91,7 @@ bool grow_gem(const std::string& name, std::map<std::string, std::string>& setti
     if (change && !take_number(settings, "warm", more, 0.0F, 1.0F, error)) return false;
     if (g.effect != GemEffect::None && !take_color(settings, "effect_color", tint, error)) return false;
 
-    const bool rough = cut == "rough"; Float3 rock{0.20F, 0.135F, 0.070F}; float cover = 0.45F;
+    d.mains = static_cast<int>(mains); const bool rough = cut == "rough"; Float3 rock{0.20F, 0.135F, 0.070F}; float cover = 0.45F;
     if (rough && (!take_color(settings, "rock_color", rock, error) || !take_number(settings, "rock", cover, 0.0F, 1.0F, error))) return false; if (rough) count = 1.0F;
     geo::SpecimenControls flaws; flaws.seed = seed; if (rough) { flaws.fractures = 0.2F; }
     for (const auto& info : geo::control_list()) if (const auto it = settings.find(info.name); it != settings.end() && std::string_view(info.name) != "seed" && std::string_view(info.name) != "growth" && std::string_view(info.name) != "elongation") {
@@ -73,7 +101,7 @@ bool grow_gem(const std::string& name, std::map<std::string, std::string>& setti
 
     const auto gone = [&](Float3 c) { Vec3 a = geo::specimen_detail::absorb({c.x, c.y, c.z}, 3.0F); return a * depth; };
     auto made = std::make_shared<geo::SpecimenScene>(); made->name = std::string("gem ") + g.name;
-    geo::SpecimenMaterial m; m.name = g.name; m.kind = geo::OpticKind::Clear; m.ior = g.ior; m.abbe = g.fire > 0.0F && fire > 0.0F ? g.fire / fire : 0.0F; m.birefringence = g.twice;
+    geo::SpecimenMaterial m; m.name = g.name; m.kind = geo::OpticKind::Clear; m.ior = g.ior; m.abbe = g.fire > 0.0F && fire > 0.0F ? (g.ior - 1.0F) / (0.5847F * g.fire * fire) : 0.0F; m.pleochroism = {1.0F + (g.other.x - 1.0F) * pleo, 1.0F + (g.other.y - 1.0F) * pleo, 1.0F + (g.other.z - 1.0F) * pleo}; m.zones = {g.axis.x, g.axis.y, g.axis.z, 0.0F}; m.glow = {g.glow * glow, 0.02F * g.glow * glow, 0.05F * g.glow * glow}; m.birefringence = g.twice * doubling;
     m.base = m.base2 = {std::pow(through.x, 0.4F), std::pow(through.y, 0.4F), std::pow(through.z, 0.4F)};
     m.absorb_a = m.absorb_b = m.absorb_c = gone(through); m.roughness = rough ? 0.03F : 0.008F; m.edge_round = 0.0F; m.cloud = {g.cloud * haze, 1.4F, 0.75F, 0.0F};
     // Natural stones keep healed cracks: feathery sheets that catch the light

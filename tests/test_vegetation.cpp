@@ -155,7 +155,7 @@ void pockets() {
 }
 void metals() {
     const std::map<std::string, std::string> plain{{"map", "128"}}; both_forms("metal:platinum", 0.002F, plain); both_forms("metal:osmium", 0.003F, plain); both_forms("metal:meteorite", 0.002F, plain); bool bare = false; for (const auto& m : grow("metal:gold", plain).materials) bare = bare || m.metal; check(bare, "gold is not a metal");
-    changes("metal:copper", plain, {{"size", "0.3"}, {"amount", "0.5"}, {"grain", "2"}, {"polish", "0"}, {"tarnish", "1"}, {"rock", "0"}, {"flat", "1"}, {"metal_color", "#33aa66"}, {"tarnish_color", "#33aa66"}, {"rock_color", "#3366aa"}}); changes("metal:gold_crystals", plain, {{"steps", "0"}}); changes("metal:platinum", plain, {{"pits", "0"}});
+    changes("metal:copper", plain, {{"size", "0.3"}, {"hardness", "9"}, {"amount", "0.5"}, {"grain", "2"}, {"polish", "0"}, {"tarnish", "1"}, {"rock", "0"}, {"flat", "1"}, {"metal_color", "#33aa66"}, {"tarnish_color", "#33aa66"}, {"rock_color", "#3366aa"}}); changes("metal:gold_crystals", plain, {{"steps", "0"}}); changes("metal:platinum", plain, {{"pits", "0"}});
 }
 void ores() {
     const std::map<std::string, std::string> plain{{"map", "128"}}; both_forms("ore:galena", 0.004F, plain); both_forms("ore:mica", 0.004F, plain);
@@ -165,7 +165,7 @@ void ores() {
 }
 void ore_dials() {
     const std::map<std::string, std::string> plain{{"map", "128"}};
-    changes("ore:galena", plain, {{"size", "0.3"}, {"ore", "0.9"}, {"crystals", "0.4"}, {"crystal_size", "0.6"}, {"polish", "0"}, {"tarnish", "1"}, {"rust", "0.8"}, {"rough", "0"}, {"holes", "0.8"}, {"grain", "2.5"}, {"pale", "0"}, {"metal_color", "#aa8833"}, {"rock_color", "#3366aa"}, {"rust_color", "#33aa66"}, {"pale_color", "#aa3333"}, {"clarity", "1"}}); changes("ore:pyrite", plain, {{"metal_color2", "#33aa66"}});
+    changes("ore:galena", plain, {{"size", "0.3"}, {"hardness", "9"}, {"ore", "0.9"}, {"crystals", "0.4"}, {"crystal_size", "0.6"}, {"polish", "0"}, {"tarnish", "1"}, {"rust", "0.8"}, {"rough", "0"}, {"holes", "0.8"}, {"grain", "2.5"}, {"pale", "0"}, {"metal_color", "#aa8833"}, {"rock_color", "#3366aa"}, {"rust_color", "#33aa66"}, {"pale_color", "#aa3333"}, {"clarity", "1"}}); changes("ore:pyrite", plain, {{"metal_color2", "#33aa66"}});
 }
 // Ore veins in rock faces: metal shows, crystals stand on it, both forms know what is inside, every dial works
 void lodes(bool dials) {
@@ -576,6 +576,7 @@ void gems() {
     turns("gem:ruby", {{"cut", "pear"}, {"pose", "up"}, {"size", "0.05"}, {"ratio", "1.8"}, {"table", "0.7"}, {"crown", "28"}, {"pavilion", "44"}, {"girdle", "0.1"}, {"wobble", "1"}, {"reflections", "5"}, {"fire", "2"}, {"depth", "2"}, {"haze", "3"}, {"clarity", "0.2"}, {"color", "#ff8800"}, {"scratches", "0.5"}, {"fractures", "0.5"}, {"inclusions", "0.5"}});
     turns("gem:black-opal", {{"dome", "1.2"}, {"effect", "2"}, {"patch", "2"}, {"dead", "0.8"}, {"pattern", "ribbon"}, {"blue", "560"}, {"red", "600"}, {"ironstone", "0.5"}, {"mix", "1"}, {"soft", "1"}, {"honeycomb", "1"}, {"sheen", "1"}, {"cut", "freeform"}, {"effect_color", "#ffaa88"}});
     turns("gem:star-sapphire", {{"rays", "12"}, {"effect", "0.3"}}); turns("gem:alexandrite", {{"warm", "1"}}); turns("gem:labradorite", {{"patch", "2"}});
+    turns("gem:peridot", {{"cutter", "0"}, {"facets", "10"}, {"star", "0.8"}, {"halves", "0.5"}, {"culet", "0.2"}, {"doubling", "0"}}); turns("gem:tanzanite", {{"two_color", "0"}}); turns("gem:spinel", {{"red_glow", "4"}});
     { // as it was found: a clear piece in solid rock, as polygons and as cubes
         const PlantAsset p = grow("gem:black-opal", {{"cut", "rough"}}); check(p.crystals != nullptr && !p.levels.empty() && p.levels.front().indices.size() > 9000U, "a rough opal has no rock round it"); both_forms("gem:black-opal", 0.004F, {{"cut", "rough"}});
         const PlantAsset bare = grow("gem:black-opal", {{"cut", "rough"}, {"rock", "0"}}), red = grow("gem:black-opal", {{"cut", "rough"}, {"rock_color", "#883322"}}); check(!same(p, bare), "rock changes nothing"); check(!same(p, red), "rock_color changes nothing"); refuses("gem:black-opal", {{"rock", "1"}}, "rock");

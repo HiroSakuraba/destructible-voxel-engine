@@ -407,13 +407,20 @@ Whole specimens of the crystal library, with exact faces and clear crystals that
 
 ## Cut gems: `gem:NAME`
 
-diamond, ruby, sapphire, emerald, white-opal, black-opal, fire-opal, boulder-opal, crystal-opal, star-sapphire, star-ruby, cats-eye, moonstone, labradorite, alexandrite
+diamond, ruby, sapphire, pink-sapphire, yellow-sapphire, emerald, aquamarine, morganite, heliodor, amethyst, citrine, smoky-quartz, rose-quartz, garnet, tsavorite, mandarin-garnet, demantoid, topaz, blue-topaz, peridot, rubellite, chrome-tourmaline, indicolite, paraiba, spinel, tanzanite, zircon, iolite, kunzite, white-opal, black-opal, fire-opal, boulder-opal, crystal-opal, star-sapphire, star-ruby, cats-eye, moonstone, labradorite, alexandrite
+
+How strongly each bends light, its fire and its doubling come from published tables: [MINERAL_VALUES.md](MINERAL_VALUES.md). Body colours are matched to photographs.
 
 Real facets at a cutter's angles. Light is followed through many reflections, in film quality each colour on its own path, so that the
 stone sparkles and shows fire by itself. `size` is the length in metres (0.03, larger than life so that it can be seen). Polygons and
 voxels both work; as voxels a stone is made of cubes no larger than about 1/56 of its width, and light still uses the true facets.
 
 `light sky=jewel` lights them as a jeweler's window does: many small lamps in a dim room.
+
+- Cutter: `cutter` (0 a beginner, 1 a master: how even the facets are and how close their angles come to the best ones for that stone), `facets`
+  (main facets round a brilliant), `star` and `halves` (length of the small facets of the crown and below), `culet` (the flat at the bottom tip)
+- Light: `doubling` (back edges seen twice, as in peridot and zircon; film quality), `two_color` (a different colour along the stone, as in tanzanite and
+  iolite), `red_glow` (red light that ruby and spinel give back)
 
 - Cut: `cut` (round, oval, cushion, pear, marquise, trilliant, emerald, asscher, baguette, princess, rose, cabochon, freeform, rough), `ratio` (length to width),
   `table` (size of the flat top), `crown` and `pavilion` (angles in degrees above and below the rim), `girdle` (thickness of the rim), `dome` (height of a
@@ -435,7 +442,7 @@ voxels both work; as voxels a stone is made of cubes no larger than about 1/56 o
 `gold` (branches on white quartz), `gold_crystals` (stepped octahedra), `gold_leaf`, `copper`, `silver`, `osmium` (striped blocks),
 `osmium_spikes`, `osmium_beads`, `platinum` (a worn, pitted nugget) and `meteorite` (a sawn, etched slice of iron).
 
-Dials: `size`, `amount`, `grain`, `polish`, `tarnish`, `rock`, `steps`, `pits`, `flat`, `metal_color`, `tarnish_color`, `rock_color`.
+Dials: `size`, `amount`, `grain`, `hardness` (Mohs, 1 to 10: softer means more fine scratches), `polish`, `tarnish`, `rock`, `steps`, `pits`, `flat`, `metal_color`, `tarnish_color`, `rock_color`.
 
 ## Ores: `ore:NAME`
 
@@ -454,7 +461,7 @@ kind: the shape of the lump, how much of it is bare ore, and up to five sizes of
 | `mica` | books of clear amber sheets |
 | `gold_in_quartz`, `copper_in_basalt`, `silver_in_calcite` | native metal as it sits in its rock |
 
-Dials: `size`, `ore` (share of bare ore), `crystals`, `crystal_size`, `rust`, `rough`, `holes`, `grain`, `pale`, `polish`, `tarnish`,
+Dials: `size`, `ore` (share of bare ore), `crystals`, `crystal_size`, `rust`, `rough`, `holes`, `grain`, `pale`, `hardness`, `polish`, `tarnish`,
 `metal_color`, `metal_color2`, `rock_color`, `rock_color2`, `rust_color`, `pale_color`, and for clear quartz `quartz`, `clarity`,
 `crystal_stain`, `crystal_damage`.
 

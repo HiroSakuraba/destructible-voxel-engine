@@ -110,16 +110,22 @@ float3 GemRay(uint first, Prim c, Material m, float3 x, float3 d, float3 n, floa
     if (m.veils.x > 0) { float t; float3 vn; if (VeilHit(m, c, o, v, run, t, vn)) { if (dot(vn, v) > 0) vn = -vn; const float vv = saturate(-dot(v, vn)), R = saturate(m.veils.y * (.05F + 1.1F * ClearDielectricFresnel(vv, ior, 1))); L += T * R * exp(-gone * t) * lerp(lit * exp(-gone * c.halfW), InnerLight(m, first, ior, o + v * t, reflect(v, vn), gone, glow, milk), .6F); T *= 1 - R; } }
     if (max(T.x, max(T.y, T.z)) < .004F) return L;
 
-    const int steps = int(m.gem.x + .5F); const bool apart = m.optic.y > 0; float3 through = 0; const float3 waves = float3(615, 545, 460);
-    [loop] for (int k = 0; k < (apart ? 3 : 1) + gMore; ++k) {
-        const float own = apart ? DispersedIor(ior, m.optic.y, waves[k]) : ior; float3 y = o, b, G = 0, P = 1; if (!ClearRefract(d, n, 1 / own, b)) continue;
+    // Each colour bends by its own index. Stones that split light in two are followed twice, once for each half: the ordinary
+    // half has one speed, the other one's speed and colour depend on its direction to the stone's axis (m.zones.xyz)
+    const int steps = int(m.gem.x + .5F); const bool apart = m.optic.y > 0, two = steps > 9 && abs(m.optic.x) > .004F; float3 through = 0; const float3 waves = float3(615, 545, 460), axis = FromLocal(c, m.zones.xyz);
+    [loop] for (int half_ = 0; half_ < (two ? 2 : 1) + gMore; ++half_) [loop] for (int k = 0; k < (apart ? 3 : 1) + gMore; ++k) {
+        const float no = apart ? DispersedIor(ior, m.optic.y, waves[k]) : ior; float own = no; float3 y = o, b, G = 0, P = 1; if (!ClearRefract(d, n, 1 / no, b)) continue;
+        if (half_ == 1) { own = ExtraordinaryIor(no, m.optic.x, dot(b, axis)); if (!ClearRefract(d, n, 1 / own, b)) continue; }
         [loop] for (int i = 0; i < steps; ++i) {
-            float3 bn, w; const float far_ = ExitCrystal(first, y, b, bn); const float3 stay = exp(-(gone + milk) * far_); G += P * (1 - stay) * glow; P *= stay; y += b * far_;
+            const float tilt = 1 - dot(b, axis) * dot(b, axis); if (half_ == 1) own = ExtraordinaryIor(no, m.optic.x, dot(b, axis));
+            const float3 lost = gone * (m.pleo.w > 0 ? two ? half_ == 1 ? lerp(1.0F.xxx, m.pleo.xyz, tilt) : 1.0F.xxx : lerp(1.0F.xxx, m.pleo.xyz, .5F * tilt) : 1.0F.xxx);
+            float3 bn, w; const float far_ = ExitCrystal(first, y, b, bn); const float3 stay = exp(-(lost + milk) * far_); G += P * (1 - stay) * glow; y += b * far_;
+            G += P * m.glow.xyz * lit.y * (1 - exp(-lost.y * far_)); P *= stay; // chromium: green light goes in, red comes out
             const bool leaves = ClearRefract(b, -bn, own, w); const float R = leaves ? ClearDielectricFresnel(saturate(dot(b, bn)), own, 1) : 1.0F;
             if (leaves) { float t; float3 seen; const bool near_ = i < 3 && PictureHit(y + w * 1e-3F * c.halfW, w, 40.0F / gCrystal.y, 10, t, seen); G += P * (1 - R) * (near_ ? seen : GemSky(w, blur)); }
             P *= R; if (max(P.x, max(P.y, P.z)) < .004F) break; b = reflect(b, bn); y -= bn * (2e-5F * c.halfW);
         }
-        G += P * lit * .8F; if (apart) through[k] = G[k]; else through = G;
+        G += P * lit * .8F; if (two) G *= .5F; if (apart) through[k] += G[k]; else through += G;
     }
     return L + T * through;
 }

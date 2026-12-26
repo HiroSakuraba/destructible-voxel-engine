@@ -418,7 +418,8 @@ void number_leaves(PlantAsset& plant) {
 void add_wind(PlantLevel& level, float low, float height, bool keepPhase, bool still) {
     for (PlantVertex& v : level.vertices) {
         const float up = still ? 0.0F : std::clamp((v.y - low) / std::max(height, 1.0e-3F), 0.0F, 1.0F);
-        const std::uint32_t phase = mix_bits(static_cast<std::uint32_t>(static_cast<std::int32_t>(std::floor(v.x * 3.0F)) * 73856093 ^ static_cast<std::int32_t>(std::floor(v.y * 3.0F)) * 19349663 ^ static_cast<std::int32_t>(std::floor(v.z * 3.0F)) * 83492791)) & 255U;
+        const auto cell = [](float f) { return static_cast<std::uint32_t>(static_cast<std::int32_t>(std::floor(f * 3.0F))); }; // unsigned: these products wrap around
+        const std::uint32_t phase = mix_bits(cell(v.x) * 73856093U ^ cell(v.y) * 19349663U ^ cell(v.z) * 83492791U) & 255U;
         v.shade = (v.shade & 0x0000FFFFU) | byte_of(up * up) << 16U | (keepPhase ? v.shade & 0xFF000000U : phase << 24U);
     }
 }

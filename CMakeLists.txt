@@ -2036,6 +2036,22 @@ add_library(dve_vegetation
     src/vegetation/soil.cpp
     src/vegetation/growth.cpp
     src/vegetation/grass.cpp
+    src/vegetation/flower.cpp
+    src/vegetation/flower_kinds.cpp
+    src/vegetation/flower_tropics.cpp
+    src/vegetation/bend.cpp
+    src/vegetation/bush.cpp
+    src/vegetation/bush_kinds.cpp
+    src/vegetation/bush_climbers.cpp
+    src/vegetation/bush_parts.cpp
+    src/vegetation/plants_crop.cpp
+    src/vegetation/plants_desert.cpp
+    src/vegetation/plants_sea.cpp
+    src/vegetation/plants_orchard.cpp
+    src/vegetation/produce.cpp
+    src/vegetation/produce_fruit.cpp
+    src/vegetation/produce_nuts.cpp
+    src/vegetation/produce_vegetables.cpp
     src/vegetation/fungus.cpp
     src/vegetation/moss_lichen.cpp
     src/vegetation/plant_forms.cpp
@@ -4561,8 +4577,18 @@ if(DVE_BUILD_TESTS)
         add_test(NAME dve_vegetation_${part}_tests COMMAND dve_vegetation_tests ${part})
     endforeach()
     foreach(part RANGE 3)
-        add_test(NAME dve_vegetation_kinds_${part}_tests COMMAND dve_vegetation_tests kinds ${part} 4)
         add_test(NAME dve_vegetation_every_slab_${part}_tests COMMAND dve_vegetation_tests every-slab ${part} 4)
+    endforeach()
+    foreach(part RANGE 7)
+        add_test(NAME dve_vegetation_kinds_${part}_tests COMMAND dve_vegetation_tests kinds ${part} 8)
+    endforeach()
+    foreach(part RANGE 3)
+        add_test(NAME dve_vegetation_garden_${part}_tests COMMAND dve_vegetation_tests garden ${part} 4)
+        add_test(NAME dve_vegetation_garden-dials_${part}_tests COMMAND dve_vegetation_tests garden-dials ${part} 4)
+        add_test(NAME dve_vegetation_bends_${part}_tests COMMAND dve_vegetation_tests bends ${part} 4)
+        add_test(NAME dve_vegetation_produce_${part}_tests COMMAND dve_vegetation_tests produce ${part} 4)
+        add_test(NAME dve_vegetation_produce-dials_${part}_tests COMMAND dve_vegetation_tests produce-dials ${part} 4)
+        add_test(NAME dve_vegetation_orchards_${part}_tests COMMAND dve_vegetation_tests orchards ${part} 4)
     endforeach()
     foreach(part RANGE 2) # the slowest ones, in thirds
         add_test(NAME dve_vegetation_banks_${part}_tests COMMAND dve_vegetation_tests banks ${part} 3)

@@ -210,3 +210,33 @@ about Short mountain grass
 tags ground mountain
 make turf:alpine
 voxel 0.006
+
+preset drooping-rescue-brome
+about A pasture grass with flat hanging spikelets
+tags meadow farm
+make grass:rescue-brome
+voxel 0.006
+
+preset white-edged-silver-grass
+about A garden fountain of thin white-edged leaves
+tags garden fountain silver
+make grass:morning-light
+voxel 0.008
+
+preset giant-silver-grass
+about A tall clump of maiden grass with plumes
+tags garden tall plume
+make grass:giant-maiden
+voxel 0.012
+
+preset blue-green-sedge
+about A low clump of blue-green sedge
+tags garden blue
+make grass:blue-sedge
+voxel 0.006
+
+preset sallow-sedge-clump
+about A wet-meadow sedge with spiky round heads
+tags wetland swamp spiky
+make grass:sallow-sedge
+voxel 0.006

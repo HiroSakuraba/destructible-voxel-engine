@@ -192,3 +192,69 @@ about A woodland path with puddles, twigs and leaves
 tags trail path forest rain puddles mud
 make soil:woodland-floor size=2.4 wet=0.9 clay=0.7 leaves=0.3 puddles=0.3
 voxel 0.012
+
+preset brown-peat
+about Dark fibrous peat
+tags moor bog dark
+make soil:peat
+voxel 0.01
+
+preset rusty-iron-band
+about Sand with a hard rust-coloured iron layer
+tags rust orange hard
+make soil:iron-band
+voxel 0.01
+
+preset yellow-subsoil-ground
+about Plain yellow-brown subsoil
+tags digging yellow
+make soil:yellow-subsoil
+voxel 0.01
+
+preset fine-loess
+about Fine wind-blown silt, pale yellow
+tags silt wind yellow
+make soil:loess
+voxel 0.01
+
+preset river-pebble-bed
+about Rounded pebbles packed together
+tags river stones round
+make soil:pebble-bed stones=3 pebbles=3 buried=0.3 dust=0.15 crumbs=0.4
+voxel 0.01
+
+preset glacial-till-ground
+about Stiff grey clay with stones of every size
+tags ice age clay stones
+make soil:glacial-till
+voxel 0.01
+
+preset crushed-stone-ground
+about Sharp broken stone, freshly spread
+tags building gravel sharp
+make soil:crushed-stone stones=4 pebbles=4 buried=0.15 dust=0.1
+voxel 0.01
+
+preset packed-road-base
+about Broken stone and grit rolled flat
+tags road building
+make soil:road-base
+voxel 0.01
+
+preset worn-asphalt
+about Road asphalt with its stones showing
+tags road street black
+make soil:asphalt pebbles=4 pebble_size=0.008 buried=0.85 dust=0.12 crumbs=0.15 color=#26272A color2=#303133
+voxel 0.01
+
+preset broken-shale-bedrock
+about Shale that breaks into flat chips
+tags rock ground grey
+make soil:shale-bedrock
+voxel 0.01
+
+preset broken-chalk-bedrock
+about White chalk rubble
+tags rock ground white
+make soil:chalk-bedrock
+voxel 0.01

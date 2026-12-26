@@ -1,0 +1,163 @@
+DVE_PRESETS 1
+
+preset walnuts-in-the-shell
+about Walnuts with a wrinkled shell and a seam
+tags food nut shell harvest walnut
+make nut:walnut
+voxel 0.002
+
+preset walnut-kernels
+about Walnut halves, folded like a brain
+tags food nut shell harvest walnut kernel
+make nut:walnut-kernel
+voxel 0.002
+
+preset black-walnuts
+about Black walnuts with deep furrows
+tags food nut shell harvest black walnut
+make nut:black-walnut
+voxel 0.002
+
+preset green-walnuts-cut
+about Walnuts in green husks, one cut open
+tags food nut shell harvest cut slice green walnut
+make nut:green-walnut cut=half
+voxel 0.002
+
+preset split-green-almonds
+about Almonds in felted husks that begin to split
+tags food nut shell harvest green almond
+make nut:green-almond
+voxel 0.002
+
+preset split-pecan-husks
+about Pecans in husks that open in four
+tags food nut shell harvest green pecan
+make nut:green-pecan
+voxel 0.002
+
+preset pistachio-clusters
+about Pistachios in their pink skins
+tags food nut shell harvest green pistachio
+make nut:green-pistachio
+voxel 0.002
+
+preset macadamias-in-the-husk
+about Macadamias in split green husks
+tags food nut shell harvest green macadamia
+make nut:green-macadamia
+voxel 0.002
+
+preset closed-chestnut-burrs
+about Closed green chestnut burrs
+tags food nut shell harvest green chestnut
+make nut:green-chestnut
+voxel 0.002
+
+preset almonds-in-the-shell
+about Almonds in pitted shells
+tags food nut shell harvest almond
+make nut:almond
+voxel 0.002
+
+preset almond-kernels
+about Shelled almonds with brown ribbed skins
+tags food nut shell harvest almond kernel
+make nut:almond-kernel
+voxel 0.002
+
+preset hazelnuts
+about Hazelnuts, some still in their husks
+tags food nut shell harvest hazelnut
+make nut:hazelnut
+voxel 0.002
+
+preset striped-pecans
+about Pecans with dark stripes at the tip
+tags food nut shell harvest pecan
+make nut:pecan
+voxel 0.002
+
+preset pecan-halves
+about Pecan halves with two deep grooves
+tags food nut shell harvest pecan half
+make nut:pecan-half
+voxel 0.002
+
+preset open-pistachios
+about Pistachios in split shells
+tags food nut shell harvest pistachio
+make nut:pistachio
+voxel 0.002
+
+preset round-macadamias
+about Macadamias in smooth brown shells
+tags food nut shell harvest macadamia
+make nut:macadamia
+voxel 0.002
+
+preset brazil-nuts
+about Brazil nuts, three sided and rough
+tags food nut shell harvest brazil nut
+make nut:brazil-nut
+voxel 0.002
+
+preset cashew-kernels
+about Cashews, curved and cream
+tags food nut shell harvest cashew
+make nut:cashew
+voxel 0.002
+
+preset glossy-chestnuts
+about Sweet chestnuts with a pale scar
+tags food nut shell harvest chestnut
+make nut:chestnut
+voxel 0.002
+
+preset open-chestnut-burrs
+about Chestnut burrs that have sprung open
+tags food nut shell harvest chestnut burr
+make nut:chestnut-burr
+voxel 0.002
+
+preset acorns-with-caps
+about Acorns, some in their caps
+tags food nut shell harvest acorn
+make nut:acorn
+voxel 0.002
+
+preset peanuts-in-the-shell
+about Peanuts in netted shells
+tags food nut shell harvest peanut
+make nut:peanut
+voxel 0.002
+
+preset pine-nuts
+about Pine nuts, small and ivory
+tags food nut shell harvest pine nut
+make nut:pine-nut
+voxel 0.002
+
+preset open-pine-cones
+about Pine cones with open scales
+tags food nut shell harvest pine cone
+make nut:pine-cone
+voxel 0.002
+
+preset closed-pine-cones
+about Pine cones that are still closed
+tags food nut shell harvest pine cone
+make nut:pine-cone ripe=0.12 seed=4
+voxel 0.002
+
+preset whole-nutmegs
+about Nutmegs with a brown net of furrows
+tags food nut shell harvest nutmeg
+make nut:nutmeg
+voxel 0.002
+
+preset ginkgo-nuts
+about Ginkgo nuts, pale with a sharp seam
+tags food nut shell harvest ginkgo nut
+make nut:ginkgo-nut
+voxel 0.002

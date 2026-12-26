@@ -15,6 +15,12 @@ float3 WaterShine(float3 N, float3 V, float3 L, float3 sun, float sky, out float
     return light + ShadeDirectLight(N, V, L, sun, 0.0F.xxx, 0.0F, 0.09F, 0.25F);
 }
 
+// What crosses a petal has met its colour more than once and little else: purer and brighter than what comes back. Green lets the yellow through.
+float3 ThinLight(float3 c, float thin) {
+    const float most = max(max(c.r, c.g), max(c.b, 1.0e-3F)), green = saturate((c.g - max(c.r, c.b)) / most * 2.0F);
+    return saturate(pow(max(c, 1.0e-4F.xxx), 1.0F / (1.0F + 0.85F * thin)) * lerp(1.0F.xxx, float3(1.22F, 1.18F, 0.45F), green * min(thin, 1.0F)));
+}
+
 // A hanging or falling drop shows the scene behind it upside down.
 float4 ShadeDrop(FoliageVertex i) {
     const float2 d = i.uvSky.xy;
@@ -98,7 +104,8 @@ float4 main(FoliageVertex i) : SV_Target0 {
     float metal = !leaf && !picture && gLeafSurface.w < 0.0F ? 1.0F : 0.0F, edge = 1.0F, vein = 0.0F, net = 0.0F, height = 0.5F;
     float3 N = normalize(i.normal), gradU = 0.0F.xxx, gradV = 0.0F.xxx;
     const float3 smoothN = N;
-    const float relief = leaf || picture || !maps ? 0.0F : gLeafSurface.z, soak = leaf || picture ? 0.0F : gLeafSurface.y;
+    const bool skin = !leaf && !picture && gLeafSurface.y > 1.5F;
+    const float relief = leaf || picture || !maps ? 0.0F : gLeafSurface.z, soak = leaf || picture ? 0.0F : gLeafSurface.y - (skin ? 2.0F : 0.0F);
     const float3 V = normalize(gCameraWorldPosition.xyz - i.worldPosition);
     if (maps) {
         base *= gLeafColor.SampleGrad(gLeafColorSampler, t.uv, t.dx, t.dy).rgb;
@@ -133,9 +140,10 @@ float4 main(FoliageVertex i) : SV_Target0 {
             const float4 s = gLeafScatter.SampleGrad(gLeafScatterSampler, t.uv, t.dx, t.dy);
             scatter = i.color.rgb * s.rgb;
             through *= s.a;
-        } else scatter = base;
+        } else { scatter = base; if (gLeafMaterial.w < -0.01F && !ages) through *= 1.0F - mask.b; }
         edge = mask.b; vein = LeafVein(mask.a, through); net = saturate((0.5F - mask.a) * 6.0F);
     }
+    if (gLeafMaterial.w < -0.01F) scatter = ThinLight(scatter, -gLeafMaterial.w);
     float dry = 0.0F;
     if (ages || picture) {
         LeafLook look; float leafy = 1.0F;
@@ -154,7 +162,7 @@ float4 main(FoliageVertex i) : SV_Target0 {
         roughness = lerp(roughness, 0.78F, look.dry * leafy);
     }
     // Light that crosses a green leaf is yellower than what it reflects
-    if (leaf && gLeafMaterial.w < 0.5F && gLeafSurface.z > 0.5F && dry <= 0.0F) scatter = saturate(scatter * float3(1.35F, 1.45F, 0.55F));
+    if (leaf && gLeafMaterial.w < 0.5F && gLeafMaterial.w > -0.01F && gLeafSurface.z > 0.5F && dry <= 0.0F) scatter = saturate(scatter * float3(1.35F, 1.45F, 0.55F));
     through = saturate(through * gLeafSurface.y) * gFoliageLight.x;
     // The upper side carries the wax; the lower one is paler and dull
     float wax = leaf ? gLeafSurface.x * (1.0F - 0.9F * dry) : 0.0F;
@@ -167,7 +175,8 @@ float4 main(FoliageVertex i) : SV_Target0 {
     // Bumps smaller than a pixel spread the highlight instead of sparkling
     const float3 nx = ddx(N), ny = ddy(N);
     roughness = min(1.0F, sqrt(roughness * roughness + min(0.30F * (dot(nx, nx) + dot(ny, ny)), 0.20F)));
-    const float specular = 0.45F + (leaf ? 0.25F * wax : 0.40F * saturate(gLeafSurface.x));
+    // The wax of a fruit throws back three to four hundredths of the light, whatever its polish
+    const float specular = skin ? lerp(0.34F, 0.44F, saturate(gLeafSurface.x)) : (0.45F + (leaf ? 0.25F * wax : 0.40F * saturate(gLeafSurface.x))) * (leaf ? 1.0F - 0.55F * saturate(gLeafSurface.w) : 1.0F); // hairs break the shine
 
     const float3 L = normalize(gSunDirectionIntensity.xyz);
     float water = 0.0F;
@@ -204,11 +213,17 @@ float4 main(FoliageVertex i) : SV_Target0 {
 
     uint aoWidth, aoHeight;
     gAmbientOcclusion.GetDimensions(aoWidth, aoHeight);
-    const float near = gAmbientOcclusion.SampleLevel(gAmbientOcclusionSampler,
+    float near = gAmbientOcclusion.SampleLevel(gAmbientOcclusionSampler,
         i.position.xy / float2(max(aoWidth, 1u), max(aoHeight, 1u)), 0.0F).r;
+    if (skin) { // smooth and pale: grain shows at once, and light creeps in under a round fruit from all sides
+        const float2 texel = 1.0F / float2(max(aoWidth, 1u), max(aoHeight, 1u)), here = i.position.xy * texel; float sum = near;
+        [unroll] for (int k = 0; k < 12; ++k) { const float turn = 2.3999632F * (float)k, far = 1.6F * sqrt((float)k + 0.6F); sum += gAmbientOcclusion.SampleLevel(gAmbientOcclusionSampler, here + float2(cos(turn), sin(turn)) * far * texel, 0.0F).r; }
+        near = 0.16F + 0.84F * sum / 13.0F;
+    }
     const float open = saturate(sky * occlusion * lerp(1.0F, near, leaf ? 0.5F : 1.0F));
     // Inside a crown the light has already been coloured by other leaves
-    const float3 bounced = lerp(1.0F.xxx, float3(0.9F, 1.08F, 0.62F), leaf ? 0.6F * (1.0F - open) : 0.0F);
+    // Between pale fruits it goes to and fro many times, so that hollows are coloured, not grey
+    const float3 bounced = skin ? 1.0F / (1.0F - 0.9F * saturate(base) * (1.0F - open)) : lerp(1.0F.xxx, float3(0.9F, 1.08F, 0.62F), leaf ? 0.6F * (1.0F - open) : 0.0F);
     if (i.ice.x > 0.02F && !leaf && !picture) {
         float3 body; float shine; const float3 ice = ShadeIce(i, t, N, smoothN, V, L, gradU, gradV, maps, sky * occlusion, near, roughness, body, shine);
         if (guide > 0.5F) return guide > 1.5F ? float4(N, 0.0F) : float4(saturate(body + 0.5F * i.color.rgb), shine);
@@ -238,14 +253,19 @@ float4 main(FoliageVertex i) : SV_Target0 {
 
     if (gSunDirectionIntensity.w > 0.0F) {
         const float facing = dot(N, L);
-        const float3 towards = facing < 0.0F ? -N : N;
-        float seen = LiveSunVisibility(i.worldPosition, towards);
+        const float3 towards = facing < 0.0F && !skin ? -N : N; // skin lights up a little past its own edge
+        float seen = LiveSunVisibility(i.worldPosition + (skin ? 0.002F * smoothN : 0.0F.xxx), towards);
         // Shadows of the engine let a share of the sun through; in a cave that share would outshine all other light
         if (gLeafMaterial.x < -0.5F) { const float whole = saturate(gSunColorShadowStrength.w); seen = saturate((seen - 1.0F + whole) / max(whole, 0.01F)) * i.color.a; }
         sun = gSunColorShadowStrength.rgb * gSunDirectionIntensity.w * seen;
         const float direct = relief > 0.0F ? ReliefShadow(t, height, gradU, gradV, smoothN, L, relief, noise) : lerp(1.0F, occlusion, 0.5F);
-        if (facing > 0.0F) light += ShadeDirectLight(N, V, L, sun, base, metal, roughness, specular) * direct;
-        if (soak > 0.0F) { // the light spreads under the surface, so that its edge is soft and warm
+        if (skin) { // no light is added: what leaves beside the place where it came in is missing there
+            const float3 reach = soak * float3(0.42F, 0.24F, 0.15F) * (0.30F + 0.90F * sqrt(saturate(base))), even = saturate(soak * float3(0.95F, 0.65F, 0.45F));
+            const float3 slope = float3(dot(normalize(lerp(N, smoothN, even.r)), L), dot(normalize(lerp(N, smoothN, even.g)), L), dot(normalize(lerp(N, smoothN, even.b)), L));
+            light += 0.96F * base * sun * saturate((slope + reach) / ((1.0F + reach) * (1.0F + reach))) * lerp(direct, 1.0F, 0.4F * soak) / kPi;
+            if (facing > 0.0F) light += (0.68F * ShadeDirectLight(N, V, L, sun, 0.0F.xxx, 0.0F, roughness, specular) + 0.32F * ShadeDirectLight(N, V, L, sun, 0.0F.xxx, 0.0F, min(1.0F, 0.22F + 1.25F * roughness), specular)) * direct;
+        } else if (facing > 0.0F) light += ShadeDirectLight(N, V, L, sun, base, metal, roughness, specular) * direct;
+        if (soak > 0.0F && !skin) { // the light spreads under the surface, so that its edge is soft and warm
             const float3 inside = pow(max(base, 1.0e-3F.xxx), 0.80F.xxx) * float3(1.0F, 0.93F, 0.86F); const float wrap = saturate((dot(smoothN, L) + 0.55F) / 1.55F);
             light += soak * inside * sun * (0.65F * max(wrap * wrap - saturate(facing) * direct, 0.0F) + 0.30F * pow(1.0F - saturate(dot(N, V)), 2.0F) * wrap) / kPi;
         }

@@ -482,6 +482,94 @@ wheat, barley, rescue-brome, oat-grass, sandbur, foxtail, fountain-grass, white-
 `stage` 0..1 runs from the first heads of spring to open, empty husks. Also stage_spread, heads, blades, tall, blade_width, arch,
 awns, silk, gape, flowers, head_size, dry_tips, spread, stripes, blade_color, stripe_color, head_color.
 
+## Flowers, shrubs, crops, desert and sea
+
+Each kind is built part by part from photographs: petals, stamens, leaves with their veins, bark, thorns, fruit and hairs. As polygons or voxels.
+
+- `flower:` daffodil, snowdrop, crocus, yellow-iris, siberian-iris, foxglove, lupine, coneflower, black-eyed-susan, cornflower, columbine, trillium, lily-of-the-valley, buttercup, marsh-marigold, fireweed, edelweiss, red-hot-poker, fritillary, moth-orchid, corsage-orchid, bromeliad, bird-of-paradise, heliconia, banana, lotus, water-hyacinth, pitcher-plant, monkey-cup, flytrap, sundew
+- `bush:` lilac, camellia, forsythia, azalea, rosemary, sagebrush, red-dogwood, creeping-juniper, gorse, king-protea, bottlebrush, oleander, dog-rose, beautyberry, blueberry, pussy-willow, hibiscus, winterberry, box-hedge, yew-hedge, spiral-topiary, wisteria, grapevine, clematis, honeysuckle, liana, spanish-moss, apple, orange, lemon, peach, cocoa
+- `desert:` saguaro, prickly-pear, old-man-cactus, aloe-vera, tree-aloe, ocotillo, madagascar-palm, living-stones
+- `crop:` potato, lettuce, onion, bell-pepper, sugarcane, cotton, rhubarb
+- `sea:` kelp, sea-lettuce, bladderwrack, staghorn-coral, barrel-sponge, tube-sponge
+
+| Dials | What they do |
+| --- | --- |
+| flowers, flower_size, open, buds, bloom, ruffle | how many flowers, how big, how far open, how ruffled |
+| stems, tall, spread, branches, shoots, crook, thorns, support | the build of the plant; support is the wire, post or branch a climber hangs on |
+| leaves, leaf_size, leaf_width, droop, pale, dark, wilt, vary | the leaves; vary makes no two alike |
+| fruit, fruit_size | the crop |
+| petal_color, second_color, centre_color, leaf_color | colours as `#rrggbb` |
+| wax, translucence, roughness, fuzz | how a leaf or petal shines and how much light passes through it |
+| veins, vein_net, relief, mottle, spots, new_growth | veins, bumps, uneven green, blemishes, pale young leaves |
+| hairs, hair_length | real hairs on stems and leaves |
+| bark_depth, bark_spacing and the other bark dials | shrubs and trees with bark |
+
+Examples: `examples/vegetation_starter/garden/flowers.veg`, `garden/bends.veg`.
+
+## Fruit, vegetables and nuts: `fruit:NAME`, `vegetable:NAME`, `nut:NAME`
+
+A heap of one kind, as it lies on a table. No two are alike: size, shape, ripeness, the side that saw the sun, streaks, dots, rust and scars all
+differ, and another `seed` gives another heap. As polygons or voxels.
+
+- `fruit:` (78) fuji-apple, gala-apple, granny-smith-apple, golden-delicious-apple, red-delicious-apple, honeycrisp-apple, mcintosh-apple, pink-lady-apple, braeburn-apple, cox-orange-apple, russet-apple, arkansas-black-apple, wild-apple, crab-apple, bartlett-pear, bosc-pear, red-anjou-pear, asian-pear, quince, navel-orange, valencia-orange, blood-orange, mandarin, lemon, meyer-lemon, lime, key-lime, kaffir-lime, white-grapefruit, ruby-grapefruit, pomelo, citron, yuzu, kumquat, peach, white-peach, nectarine, apricot, purple-plum, yellow-plum, greengage, sweet-cherry, rainier-cherry, sour-cherry, green-olive, black-olive, mango, papaya, avocado, kiwi, passion-fruit, cashew-apple, dragon-fruit, lychee, rambutan, mangosteen, guava, starfruit, durian, pineapple, coconut, bananas, banana, fig, date, persimmon, pomegranate, watermelon, cantaloupe, honeydew, strawberry, raspberry, blackberry, blueberry, gooseberry, red-currants, green-grapes, red-grapes
+- `vegetable:` (57) tomato, beefsteak-tomato, purple-heirloom-tomato, yellow-tomato, cherry-tomato, plum-tomato, eggplant, striped-eggplant, white-eggplant, red-pepper, yellow-pepper, green-pepper, orange-pepper, chili, jalapeno, habanero, okra, cucumber, gherkin, zucchini, yellow-squash, pumpkin, butternut-squash, acorn-squash, turban-squash, potato, russet-potato, red-potato, purple-potato, sweet-potato, carrot, purple-carrot, parsnip, beet, turnip, radish, daikon, yellow-onion, red-onion, white-onion, garlic, ginger, sweetcorn, indian-corn, peas, green-beans, broccoli, cauliflower, romanesco, cabbage, red-cabbage, savoy-cabbage, brussels-sprouts, asparagus, artichoke, leek, celery
+- `nut:` (26) walnut, walnut-kernel, black-walnut, green-walnut, green-almond, green-pecan, green-pistachio, green-macadamia, green-chestnut, almond, almond-kernel, hazelnut, pecan, pecan-half, pistachio, macadamia, brazil-nut, cashew, chestnut, chestnut-burr, acorn, peanut, pine-nut, pine-cone, nutmeg, ginkgo-nut
+
+| Dial | Range | What it does |
+| --- | --- | --- |
+| count, heap, spread | 1 .. 200, 0 .. 1, 0.8 .. 6 | how many, whether some lie on top of others, how far apart |
+| cut, cut_share | whole, half, across, wedge; 0 .. 1 | cuts some of them open, and how many |
+| fruit_size, longer, fruit_bend, ribs, bumps | | size, length, bend, ribs and the bumps of the peel |
+| fruit_vary | 0 .. 4 | how much they differ |
+| ripe | 0 .. 1.3 | from green to overripe |
+| blush, streaks, speckles, russet | 0 .. 4 | the red cheek, stripes, dots and brown net |
+| bloom_wax, shine, down | 0 .. 4 | dull wax that fingers rub off, polish, fine hair |
+| marks, soil | | scars and spots; earth on the skin |
+| skin_color, blush_color, flesh_color | `#rrggbb` | your own colours |
+| stem, leaves, map | | stalks and leaves; size of the colour map (2048, film 4096) |
+
+Skins are lit in their own way. Colours stay within what pigments can throw back: a ripe tomato about a third of the red light and one part in
+thirty of the green. Light that enters the skin comes out a little beside, red farthest, and is missing where it went in, so nothing glows.
+The shine is that of thin wax, broken up by smudges and small dents. With `skin_color` and the like your colour is taken as it is.
+
+## Fruit and nut trees: `orchard:NAME`, `wild:NAME`
+
+`orchard:` trees are trained and pruned as growers do it and carry a full crop; `wild:` ones have crooked trunks, suckers, dead wood and small,
+uneven fruit, much of it on the ground. Both bear the fruit above, the ripest and reddest on the sunny outside.
+
+- `orchard:` (60) fuji-apple, gala-apple, granny-smith-apple, golden-delicious-apple, red-delicious-apple, honeycrisp-apple, mcintosh-apple, pink-lady-apple, braeburn-apple, cox-orange-apple, russet-apple, arkansas-black-apple, crab-apple, bartlett-pear, bosc-pear, red-anjou-pear, asian-pear, quince, navel-orange, valencia-orange, blood-orange, mandarin, yuzu, kumquat, lemon, meyer-lemon, citron, lime, key-lime, kaffir-lime, white-grapefruit, ruby-grapefruit, pomelo, peach, white-peach, nectarine, apricot, purple-plum, yellow-plum, greengage, sweet-cherry, rainier-cherry, sour-cherry, green-olive, black-olive, mango, avocado, pomegranate, fig, persimmon, lychee, guava, almond, walnut, pecan, hazelnut, pistachio, macadamia, chestnut, cashew
+- `wild:` (29) apple, crab-apple, pear, quince, orange, lemon, lime, grapefruit, peach, apricot, plum, cherry, olive, mango, avocado, pomegranate, fig, persimmon, lychee, guava, almond, walnut, pecan, hazel, pistachio, macadamia, chestnut, cashew, black-walnut
+
+| Dial | Range | What it does |
+| --- | --- | --- |
+| training | spindle, row, vase, leader, globe, bush | the shape it is pruned to; `row` ties the limbs to wires (`orchard:` only) |
+| fruit, fruit_size, fallen | | the crop, and how much of it lies below the tree |
+| bloom | 0 .. 1 | blossom instead of fruit |
+| painted, support | 0 .. 1 | white paint on the trunk, the stake or the posts and wires |
+
+All dials of the fruit (`ripe`, `blush`, `russet` ...), of shrubs, of bark and of bends work as well. The crop weighs on the limbs: more `fruit`
+bends them further.
+
+Examples: `examples/vegetation_starter/garden/orchard.veg`, `garden/harvest.veg`.
+
+## Nothing grows straight: bends
+
+These dials work on every living plant. Trees, flowers, shrubs, crops, desert plants and sea life have them switched on at 1; grasses,
+weeds and sprigs bend only when asked. `trunk:` and `log:` keep their own dials.
+
+| Dial | Range | What it does |
+| --- | --- | --- |
+| gravity | -3 .. 6 | how far limbs sag; long and thin ones sag most, below 0 they lift |
+| rise | 0 .. 6 | how far the tips turn up to the light again, which gives a limb its S |
+| wander | 0 .. 5 | how far the direction of growth strays |
+| wander_size | 0.2 .. 5 | length of the bends |
+| wander_color | -1 .. 1 | which noise: -1 long smooth bends only, 0 pink (long bends with smaller ones on them, as in nature), 1 white (all sizes alike, gnarled) |
+| kink | 0 .. 5 | a small turn at every node, where a leaf or twig sits |
+| windswept | 0 .. 3 | the whole plant leans away from the wind |
+
+The noise turns the direction of growth; it does not push points about, so a stem keeps its length and stays smooth.
+`wander=0 kink=0 gravity=1 rise=0` gives a straight one.
+
 ## Leaves: `leaf:NAME`, `sprig:NAME`
 
 elephant-ear, monstera, red-maple, sugar-maple, silver-maple, norway-maple, striped-maple, mountain-maple, black-maple, box-elder, white-oak, red-oak, beech, birch, elm, rose, willow

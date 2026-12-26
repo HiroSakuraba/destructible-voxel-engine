@@ -294,7 +294,13 @@ std::unique_ptr<VegetationField> load_vegetation(std::string_view text, std::opt
         if (layer.plants.empty()) { set_error(error, "layer '" + layer.name + "' has no plants"); return nullptr; }
         for (PlantChoice& c : layer.plants) { c.group = choices.size(); choices.push_back(&c); layer.params.mesh_ids.push_back(static_cast<int>(c.group)); layer.params.mesh_weights.push_back(c.weight); }
     }
-    for (Placed& p : places) { p.choice.group = choices.size(); choices.push_back(&p.choice); }
+    // The same plant with the same seed and dials grows once, however often it is placed
+    const auto shares = [](const std::string& species) { if (species.find(':') == std::string::npos) return true; for (const char* kind : {"orchard:", "wild:", "bush:", "flower:", "crop:", "desert:", "sea:", "grass:", "fruit:", "vegetable:", "nut:"}) if (species.starts_with(kind)) return true; return false; };
+    const std::size_t scattered = choices.size();
+    for (Placed& p : places) {
+        const PlantChoice& c = p.choice; std::size_t twin = choices.size(); if (shares(c.spec.species)) for (std::size_t i = scattered; i < choices.size() && twin == choices.size(); ++i) { const PlantChoice& o = *choices[i]; if (o.spec.species == c.spec.species && o.spec.seed == c.spec.seed && o.spec.heightMeters == c.spec.heightMeters && o.spec.settings == c.spec.settings && o.voxel == c.voxel && o.shadow == c.shadow && o.drawDistance == c.drawDistance) twin = i; }
+        p.choice.group = twin; if (twin == choices.size()) choices.push_back(&p.choice);
+    }
     if (choices.empty()) { set_error(error, "nothing is planted: add a layer with plants, or a place"); return nullptr; }
     field->groups.resize(choices.size());
     std::atomic<std::size_t> next{0}; std::mutex mutex; std::string growProblem; std::vector<std::array<Float3, 2>> extents(choices.size());
@@ -377,12 +383,12 @@ std::unique_ptr<VegetationField> load_vegetation(std::string_view text, std::opt
     const int cells = std::max(1, static_cast<int>(std::ceil(size / cell)));
     struct Raw { std::size_t group; PlantInstance instance; };
     std::vector<std::vector<Raw>> found(static_cast<std::size_t>(cells * cells));
-    for (const Placed& p : places) {
-        Raw raw{p.choice.group, {}}; const float a = p.turn * 0.5F / 57.29578F, b = p.lean * 0.5F / 57.29578F;
+    std::size_t order = scattered; for (const Placed& p : places) {
+        const std::size_t own = order++; Raw raw{p.choice.group, {}}; const float a = p.turn * 0.5F / 57.29578F, b = p.lean * 0.5F / 57.29578F;
         // Leans towards +z, then turns about the vertical
         raw.instance.qx = std::cos(a) * std::sin(b); raw.instance.qy = std::sin(a) * std::cos(b); raw.instance.qz = -std::sin(a) * std::sin(b); raw.instance.qw = std::cos(a) * std::cos(b);
         raw.instance.x = p.x; raw.instance.z = p.z; raw.instance.y = field->height_at(p.x, p.z) + p.lift + field->groups[p.choice.group].plant->sunk * p.scale; raw.instance.scale = p.scale;
-        raw.instance.phase = chance(static_cast<std::uint32_t>(p.choice.group) * 7919U + 3U) * 6.2831853F;
+        raw.instance.phase = chance(static_cast<std::uint32_t>(own) * 7919U + 3U) * 6.2831853F;
         if (p.repeat > 1) { // squares of ground, side by side; their edges fit
             const float wide = field->groups[p.choice.group].plant->square * p.scale, c = std::cos(p.turn / 57.29578F), s = std::sin(p.turn / 57.29578F); if (wide <= 0.0F) { set_error(error, "only squares of soil and banks repeat"); return nullptr; }
             const int rows = field->groups[p.choice.group].plant->species.starts_with("bank:") ? 1 : p.repeat; // a bank only goes on sideways

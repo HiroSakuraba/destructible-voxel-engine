@@ -11,6 +11,15 @@ struct LeafDials {
     // Galls. Lengths are shares of the leaf's tile.
     int galls{}, galledTiles{};
     float gallSpacing{0.06F}, gallClusters{0.5F}, gallRadius{0.03F};
+    float spots{}, down{};   // brown specks that insects and fungi leave; soft hairs that lie on the skin
+};
+// A leaf told by its measures. Lengths are shares of the leaf's length.
+struct BladeForm {
+    std::string like;        // "hand": lobes like fingers; empty: one blade
+    float width{0.45F}, foot{0.25F}, widest{0.42F}, round{0.1F}, teeth{}, toothCount{12}, heart{};
+    int ribs{6}; float ribAngle{48}; int fingers{5};
+    float net{1}, relief{1}, mottle{0.35F};
+    Float3 color{0.05F, 0.14F, 0.02F};
 };
 struct LeafBlades {
     struct Tile {
@@ -26,6 +35,7 @@ struct LeafBlades {
 };
 [[nodiscard]] std::vector<std::string> leaf_blades();
 [[nodiscard]] bool make_leaf_blades(const std::string& name, const LeafDials& dials, std::uint32_t seed, std::uint32_t size, LeafBlades& out, std::string* error);
+void make_leaf_blades(const BladeForm& form, const LeafDials& dials, std::uint32_t seed, std::uint32_t size, LeafBlades& out);
 
 // leaf:NAME, sprig:NAME, litter:NAME, aroid:NAME
 [[nodiscard]] bool is_leaf_plant(const std::string& species) noexcept;

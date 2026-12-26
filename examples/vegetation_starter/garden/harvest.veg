@@ -1,0 +1,26 @@
+DVE_VEGETATION 1
+field size=6 seed=3 quality=game
+wind speed=0
+light sky=physical azimuth=215 height=48 exposure=0.62
+ground soil=loam hills=0 bumps=0.004 tile=1.5 shade=0.5 cover=0
+
+# A harvest laid out side by side: no two fruits of a heap are the same
+place fruit:fuji-apple x=-0.49 z=0.45 turn=0 seed=1 map=1024
+place fruit:mcintosh-apple x=-0.17 z=0.45 turn=0 seed=2 map=1024
+place fruit:granny-smith-apple x=0.17 z=0.45 turn=0 seed=3 map=1024
+place fruit:navel-orange cut=half x=0.49 z=0.45 turn=0 seed=4 map=1024
+place fruit:ruby-grapefruit cut=across x=-0.49 z=0.15 turn=0 seed=5 map=1024
+place fruit:lemon x=-0.17 z=0.15 turn=0 seed=6 map=1024
+place vegetable:tomato x=0.17 z=0.15 turn=0 seed=7 map=1024
+place vegetable:red-pepper x=0.49 z=0.15 turn=0 seed=8 map=1024
+place vegetable:carrot x=-0.49 z=-0.15 turn=0 seed=9 map=1024
+place vegetable:broccoli x=-0.17 z=-0.15 turn=0 seed=10 map=1024
+place vegetable:red-onion x=0.17 z=-0.15 turn=0 seed=11 map=1024
+place vegetable:eggplant x=0.49 z=-0.15 turn=0 seed=12 map=1024
+place nut:walnut x=-0.49 z=-0.45 turn=0 seed=13 map=1024
+place nut:hazelnut x=-0.17 z=-0.45 turn=0 seed=14 map=1024
+place nut:chestnut-burr x=0.17 z=-0.45 turn=0 seed=15 map=1024
+place fruit:pomegranate cut=half x=0.49 z=-0.45 turn=0 seed=16 map=1024
+
+view heaps x=0.1 z=1.28 eye=0.98 to_x=0 to_z=0.02 to_eye=0.03 fov=44
+view near x=-0.25 z=1.0 eye=0.36 to_x=-0.3 to_z=0.3 to_eye=0.05 fov=40

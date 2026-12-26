@@ -530,3 +530,21 @@ make cave:overhang rock=granite rock_marble=carrara stone=carrara
 voxel 0.06
 light sky=physical azimuth=200 height=42 exposure=0.7
 view main x=0.6 z=9 eye=1.7 to_x=0 to_z=0 to_eye=2.8 fov=62
+
+preset cave-shelfstone
+about A flat shelf of stone that grew along an old pool line
+tags dripstone pool shelf
+make cave:shelfstone
+voxel 0.02
+
+preset cave-stone-fringe
+about A curtain edge of thin hanging stone teeth
+tags dripstone curtain
+make cave:fringe
+voxel 0.02
+
+preset sandstone-cave
+about A low cave worn into banded sandstone
+tags stripes red desert
+make cave:sandstone
+voxel 0.06

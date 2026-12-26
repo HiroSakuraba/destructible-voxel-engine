@@ -1,0 +1,351 @@
+DVE_PRESETS 1
+
+preset fuji-orchard-tree
+about A slender Fuji tree tied to a stake, as growers plant it
+tags orchard farm tree fruit harvest fuji apple
+make orchard:fuji-apple
+voxel 0.04
+ground soil=loam hills=0 bumps=0.01
+
+preset apple-tree-on-wires
+about A Gala apple tree trained flat on five wires
+tags orchard farm tree fruit harvest gala apple
+make orchard:gala-apple training=row
+voxel 0.04
+ground soil=loam hills=0 bumps=0.01
+
+preset green-apple-orchard-tree
+about A Granny Smith tree with its trunk painted white
+tags orchard farm tree fruit harvest granny smith apple
+make orchard:granny-smith-apple painted=1
+voxel 0.04
+ground soil=loam hills=0 bumps=0.01
+
+preset mcintosh-orchard-tree
+about A McIntosh tree grown as an open bush
+tags orchard farm tree fruit harvest mcintosh apple
+make orchard:mcintosh-apple training=vase
+voxel 0.04
+ground soil=loam hills=0 bumps=0.01
+
+preset apple-tree-in-blossom
+about An orchard apple tree in full bloom
+tags orchard farm tree fruit harvest blossom spring flowers pink lady apple
+make orchard:pink-lady-apple bloom=1
+voxel 0.04
+ground soil=loam hills=0 bumps=0.01
+
+preset crab-apple-tree
+about A crab apple tree full of small red fruit
+tags orchard farm tree fruit harvest crab apple
+make orchard:crab-apple
+voxel 0.04
+ground soil=loam hills=0 bumps=0.01
+
+preset pear-orchard-tree
+about A Bartlett pear on a stake
+tags orchard farm tree fruit harvest bartlett pear
+make orchard:bartlett-pear
+voxel 0.04
+ground soil=loam hills=0 bumps=0.01
+
+preset bosc-pear-on-wires
+about A Bosc pear trained along wires
+tags orchard farm tree fruit harvest bosc pear
+make orchard:bosc-pear training=row
+voxel 0.04
+ground soil=loam hills=0 bumps=0.01
+
+preset quince-tree
+about A quince tree with yellow fruit
+tags orchard farm tree fruit harvest quince
+make orchard:quince
+voxel 0.04
+ground soil=loam hills=0 bumps=0.01
+
+preset orange-grove-tree
+about A round orange tree, leaves down to the ground
+tags orchard farm tree fruit harvest navel orange
+make orchard:navel-orange
+voxel 0.04
+ground soil=loam hills=0 bumps=0.01
+
+preset orange-tree-with-fallen-fruit
+about A Valencia orange tree with fruit on the ground
+tags orchard farm tree fruit harvest valencia orange
+make orchard:valencia-orange fallen=0.35
+voxel 0.04
+ground soil=loam hills=0 bumps=0.01
+
+preset mandarin-tree
+about A mandarin tree
+tags orchard farm tree fruit harvest mandarin
+make orchard:mandarin
+voxel 0.04
+ground soil=loam hills=0 bumps=0.01
+
+preset lemon-grove-tree
+about A lemon tree
+tags orchard farm tree fruit harvest lemon
+make orchard:lemon
+voxel 0.04
+ground soil=loam hills=0 bumps=0.01
+
+preset lime-grove-tree
+about A lime tree
+tags orchard farm tree fruit harvest lime
+make orchard:lime
+voxel 0.04
+ground soil=loam hills=0 bumps=0.01
+
+preset grapefruit-tree
+about A ruby grapefruit tree with clusters of fruit
+tags orchard farm tree fruit harvest ruby grapefruit
+make orchard:ruby-grapefruit
+voxel 0.04
+ground soil=loam hills=0 bumps=0.01
+
+preset pomelo-tree
+about A pomelo tree with few very large fruits
+tags orchard farm tree fruit harvest pomelo
+make orchard:pomelo
+voxel 0.006
+ground soil=loam hills=0 bumps=0.01
+
+preset open-peach-tree
+about A peach tree pruned to an open vase
+tags orchard farm tree fruit harvest peach
+make orchard:peach
+voxel 0.04
+ground soil=loam hills=0 bumps=0.01
+
+preset peach-tree-in-blossom
+about A pink peach tree in spring
+tags orchard farm tree fruit harvest blossom spring flowers peach
+make orchard:peach bloom=1
+voxel 0.04
+ground soil=loam hills=0 bumps=0.01
+
+preset apricot-tree
+about An apricot tree
+tags orchard farm tree fruit harvest apricot
+make orchard:apricot
+voxel 0.04
+ground soil=loam hills=0 bumps=0.01
+
+preset plum-orchard-tree
+about A purple plum tree
+tags orchard farm tree fruit harvest purple plum
+make orchard:purple-plum
+voxel 0.04
+ground soil=loam hills=0 bumps=0.01
+
+preset cherry-orchard-tree
+about A sweet cherry tree with clusters of dark cherries
+tags orchard farm tree fruit harvest sweet cherry
+make orchard:sweet-cherry
+voxel 0.04
+ground soil=loam hills=0 bumps=0.01
+
+preset cherry-tree-in-white-blossom
+about A sour cherry tree in white blossom
+tags orchard farm tree fruit harvest blossom spring flowers sour cherry
+make orchard:sour-cherry bloom=1
+voxel 0.04
+ground soil=loam hills=0 bumps=0.01
+
+preset old-olive-grove-tree
+about An olive tree with narrow grey leaves
+tags orchard farm tree fruit harvest green olive
+make orchard:green-olive crook=2
+voxel 0.04
+ground soil=loam hills=0 bumps=0.01
+
+preset mango-tree
+about A mango tree with fruit on long stalks
+tags orchard farm tree fruit harvest mango
+make orchard:mango
+voxel 0.04
+ground soil=loam hills=0 bumps=0.01
+
+preset avocado-tree
+about An avocado tree
+tags orchard farm tree fruit harvest avocado
+make orchard:avocado
+voxel 0.04
+ground soil=loam hills=0 bumps=0.01
+
+preset pomegranate-bush
+about A pomegranate with many stems
+tags orchard farm tree fruit harvest pomegranate
+make orchard:pomegranate
+voxel 0.04
+ground soil=loam hills=0 bumps=0.01
+
+preset fig-orchard-tree
+about A fig tree with lobed leaves
+tags orchard farm tree fruit harvest fig
+make orchard:fig
+voxel 0.04
+ground soil=loam hills=0 bumps=0.01
+
+preset persimmon-tree
+about A persimmon tree
+tags orchard farm tree fruit harvest persimmon
+make orchard:persimmon
+voxel 0.04
+ground soil=loam hills=0 bumps=0.01
+
+preset lychee-tree
+about A lychee tree with red clusters
+tags orchard farm tree fruit harvest lychee
+make orchard:lychee
+voxel 0.04
+ground soil=loam hills=0 bumps=0.01
+
+preset almond-orchard-tree
+about An almond tree with green husks
+tags orchard farm tree fruit harvest almond
+make orchard:almond
+voxel 0.04
+ground soil=loam hills=0 bumps=0.01
+
+preset almond-tree-in-blossom
+about An almond tree in pale pink blossom
+tags orchard farm tree fruit harvest blossom spring flowers almond
+make orchard:almond bloom=1
+voxel 0.04
+ground soil=loam hills=0 bumps=0.01
+
+preset walnut-orchard-tree
+about A walnut tree with a straight trunk
+tags orchard farm tree fruit harvest walnut
+make orchard:walnut
+voxel 0.04
+ground soil=loam hills=0 bumps=0.01
+
+preset pecan-orchard-tree
+about A tall pecan tree
+tags orchard farm tree fruit harvest pecan
+make orchard:pecan
+voxel 0.04
+ground soil=loam hills=0 bumps=0.01
+
+preset hazelnut-bush
+about A hazel bush with many stems
+tags orchard farm tree fruit harvest hazelnut
+make orchard:hazelnut
+voxel 0.04
+ground soil=loam hills=0 bumps=0.01
+
+preset pistachio-tree
+about A pistachio tree
+tags orchard farm tree fruit harvest pistachio
+make orchard:pistachio
+voxel 0.04
+ground soil=loam hills=0 bumps=0.01
+
+preset macadamia-tree
+about A macadamia tree
+tags orchard farm tree fruit harvest macadamia
+make orchard:macadamia
+voxel 0.04
+ground soil=loam hills=0 bumps=0.01
+
+preset chestnut-orchard-tree
+about A sweet chestnut full of burrs
+tags orchard farm tree fruit harvest chestnut
+make orchard:chestnut
+voxel 0.04
+ground soil=loam hills=0 bumps=0.01
+
+preset cashew-tree
+about A cashew tree
+tags orchard farm tree fruit harvest cashew
+make orchard:cashew
+voxel 0.04
+ground soil=loam hills=0 bumps=0.01
+
+preset wild-apple-tree
+about A wild apple with crooked trunks, suckers and small fruit on the ground
+tags tree fruit harvest wild nature apple
+make wild:apple
+voxel 0.04
+ground soil=loam hills=0 bumps=0.01
+
+preset wild-pear-tree
+about A tall wild pear
+tags tree fruit harvest wild nature pear
+make wild:pear
+voxel 0.04
+ground soil=loam hills=0 bumps=0.01
+
+preset overgrown-orange-tree
+about An orange tree nobody has pruned for years
+tags tree fruit harvest wild nature orange
+make wild:orange
+voxel 0.04
+ground soil=loam hills=0 bumps=0.01
+
+preset wild-peach-tree
+about A wild peach with small fruit
+tags tree fruit harvest wild nature peach
+make wild:peach
+voxel 0.04
+ground soil=loam hills=0 bumps=0.01
+
+preset wild-plum-thicket
+about A wild plum with several stems
+tags tree fruit harvest wild nature plum
+make wild:plum
+voxel 0.04
+ground soil=loam hills=0 bumps=0.01
+
+preset wild-cherry-tree
+about A tall wild cherry
+tags tree fruit harvest wild nature cherry
+make wild:cherry
+voxel 0.04
+ground soil=loam hills=0 bumps=0.01
+
+preset wild-olive-tree
+about A wild olive, crooked and thin
+tags tree fruit harvest wild nature olive
+make wild:olive crook=1.6
+voxel 0.04
+ground soil=loam hills=0 bumps=0.01
+
+preset wild-fig-tree
+about A wild fig
+tags tree fruit harvest wild nature fig
+make wild:fig
+voxel 0.04
+ground soil=loam hills=0 bumps=0.01
+
+preset wild-walnut-tree
+about A wide old walnut tree
+tags tree fruit harvest wild nature walnut
+make wild:walnut
+voxel 0.04
+ground soil=loam hills=0 bumps=0.01
+
+preset wild-black-walnut-tree
+about A black walnut in the woods
+tags tree fruit harvest wild nature black walnut
+make wild:black-walnut
+voxel 0.04
+ground soil=loam hills=0 bumps=0.01
+
+preset wild-hazel-thicket
+about A wild hazel thicket
+tags tree fruit harvest wild nature hazel
+make wild:hazel
+voxel 0.04
+ground soil=loam hills=0 bumps=0.01
+
+preset wild-chestnut-tree
+about A tall chestnut in the forest
+tags tree fruit harvest wild nature chestnut
+make wild:chestnut
+voxel 0.04
+ground soil=loam hills=0 bumps=0.01

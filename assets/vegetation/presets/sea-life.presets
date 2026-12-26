@@ -1,0 +1,38 @@
+DVE_PRESETS 1
+# Seaweeds, corals and sponges. The name is what you write: place preset:NAME x=0 z=0
+
+preset giant-kelp
+about Kelp held up by its floats
+tags sea underwater seaweed brown
+make sea:kelp
+voxel 0.02
+
+preset green-sea-lettuce
+about Thin bright green seaweed
+tags sea underwater seaweed green
+make sea:sea-lettuce
+voxel 0.002
+
+preset bladderwrack-seaweed
+about Olive forked seaweed of rocky shores
+tags sea coast seaweed brown
+make sea:bladderwrack
+voxel 0.003
+
+preset staghorn-coral
+about Branching coral with pale growing tips
+tags sea reef underwater
+make sea:staghorn-coral
+voxel 0.005
+
+preset giant-barrel-sponge
+about A ribbed sponge like a barrel
+tags sea reef underwater
+make sea:barrel-sponge
+voxel 0.01
+
+preset yellow-tube-sponges
+about A cluster of soft yellow tubes
+tags sea reef underwater yellow
+make sea:tube-sponge
+voxel 0.006

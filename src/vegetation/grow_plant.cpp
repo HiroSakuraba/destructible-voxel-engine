@@ -1,6 +1,9 @@
 #include "tree_bark.hpp"
+#include "bush.hpp"
+#include "flower.hpp"
 #include "leaf_blade.hpp"
 #include "plant_builder.hpp"
+#include "produce.hpp"
 #include "roots.hpp"
 
 #include <array>
@@ -444,6 +447,9 @@ std::vector<SpeciesInfo> plant_species() {
     for (const char* t : {"meadow", "lawn", "pasture", "tussock", "prairie", "sedge", "woodland", "alpine"}) list.push_back({std::string("turf:") + t, "turf"});
     for (const char* form : {"leaf:", "sprig:", "litter:", "aroid:"}) for (const std::string& name : leaf_blades()) list.push_back({form + name, "leaf"});
     for (const std::string& name : grass_names()) list.push_back({"grass:" + name, "grass"});
+    for (const std::string& name : flower_names()) list.push_back({"flower:" + name, "flower"});
+    for (const std::string& name : bush_names()) list.push_back({name, name.substr(0U, name.find(':'))});
+    for (const std::string& name : produce::names()) list.push_back({name, name.substr(0U, name.find(':'))});
     for (SpeciesInfo& g : growths()) list.push_back(std::move(g));
     return list;
 }
@@ -465,8 +471,9 @@ bool grow_plant(const PlantSpec& asked, PlantAsset& out, std::string* error) {
         leafDials[dial] = v; spec.settings.erase(it);
     }
     // roots=SIZE, root=KIND: soil and banks have dials of their own by these names
-    float rootSize = 0.0F; std::string rootKind; std::map<std::string, std::string> rootDials; const bool living = !is_growth(spec.species);
-    if (living) {
+    float rootSize = 0.0F; std::string rootKind; std::map<std::string, std::string> rootDials; const bool living = !is_growth(spec.species) && !produce::is_produce(spec.species);
+    Bends bends; if (living) {
+        if (!bends.take(spec.settings, error)) return false;
         if (const auto it = spec.settings.find("root"); it != spec.settings.end()) { rootKind = it->second; rootSize = 1.0F; spec.settings.erase(it); }
         if (!take_number(spec.settings, "roots", rootSize, 0.0F, 5.0F, error)) return false; if (rootSize > 0.0F) for (auto it = spec.settings.begin(); it != spec.settings.end();) if (it->first.starts_with("root_")) { rootDials[it->first.substr(5U)] = it->second; it = spec.settings.erase(it); } else ++it; // root_soil=.5: any dial of `root:`
     }
@@ -490,6 +497,14 @@ bool grow_plant(const PlantSpec& asked, PlantAsset& out, std::string* error) {
         if (!spec.settings.empty()) { set_error(error, spec.species + ": no setting is called '" + spec.settings.begin()->first + "'"); return false; }
     } else if (spec.species.starts_with("grass:")) {
         if (!grow_grass(spec, spec.settings, out, error)) return false;
+        kind = "leaf";
+        if (!spec.settings.empty()) { set_error(error, spec.species + ": no setting is called '" + spec.settings.begin()->first + "'"); return false; }
+    } else if (spec.species.starts_with("flower:") || is_bush(spec.species)) {
+        if (!(is_bush(spec.species) ? grow_bush : grow_flower)(spec, spec.settings, out, bends, error)) return false;
+        kind = "leaf";
+        if (!spec.settings.empty()) { set_error(error, spec.species + ": no setting is called '" + spec.settings.begin()->first + "'"); return false; }
+    } else if (produce::is_produce(spec.species)) {
+        if (!produce::grow(spec, spec.settings, out, bends, error)) return false;
         kind = "leaf";
         if (!spec.settings.empty()) { set_error(error, spec.species + ": no setting is called '" + spec.settings.begin()->first + "'"); return false; }
     } else if (is_growth(spec.species)) {
@@ -569,7 +584,7 @@ bool grow_plant(const PlantSpec& asked, PlantAsset& out, std::string* error) {
         const auto dial = [&](const char* name, float usual) { const auto it = leafDials.find(name); return it == leafDials.end() ? usual : it->second; };
         if (kind != "leaf" || m.ages) m.wax = m.leaf ? std::min(1.0F, dial("wax", kind == "leaf" ? m.wax : natural_wax(spec.species, kind))) : 0.0F;
         if (kind != "leaf" || m.ages) m.fuzz = std::min(1.0F, dial("fuzz", m.fuzz));
-        m.translucence = dial("translucence", 1.0F); m.roughness = std::min(1.0F, dial("roughness", m.roughness));
+        m.translucence *= dial("translucence", 1.0F); m.roughness = std::min(1.0F, dial("roughness", m.roughness));
     }
 
     natural_autumn(spec.species, kind, out.autumn);
@@ -579,6 +594,8 @@ bool grow_plant(const PlantSpec& asked, PlantAsset& out, std::string* error) {
         dial("autumn", a.season); dial("autumn_spread", a.spread); dial("yellow", a.yellow); dial("orange", a.orange); dial("red", a.red); dial("purple", a.purple);
         dial("brown", a.brown); dial("wear", a.wear); dial("curl", a.curl); dial("shed", a.shed);
     }
+
+    if (const bool kit = spec.species.starts_with("flower:") || is_bush(spec.species), tree = living && spec.species.find(':') == std::string::npos; kit || tree || (living && bends.asked)) bend_plant(out.levels, bends, spec.seed * 97U + 13U, kit); // whole trees are never quite straight; the rest is bent when asked
 
     find_bounds(out.levels.front(), out.minimum, out.maximum);
     float height = std::max(out.maximum.y - std::min(out.minimum.y, 0.0F), 1.0e-3F);

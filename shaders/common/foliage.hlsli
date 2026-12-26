@@ -192,7 +192,7 @@ DVE_LIVE_IMAGE(23,3) Texture2D<float4> gLeafScatter : register(t73);
 DVE_LIVE_IMAGE(23,3) SamplerState gLeafScatterSampler : register(s23);
 DVE_LIVE_BIND(24,3) cbuffer FoliageMaterial : register(b14) {
     float4 gLeafMaterial;   // x 1: a leaf, y roughness, z 1: has maps, w 1: the colour of the light through leaves is a map
-    float4 gLeafSurface;    // x wax, y translucence (solids: light that soaks in), z 1: ages with the season (solids: metres of relief), w tiny hairs
+    float4 gLeafSurface;    // x wax, y translucence (solids: light that soaks in; from 2 on the skin of a fruit), z 1: ages with the season (solids: metres of relief), w tiny hairs
 };
 
 struct FoliageUv { float2 uv; float2 dx; float2 dy; };

@@ -250,3 +250,69 @@ about Lifted grey plates with orange cracks
 tags bark tree plates mediterranean
 make trunk:aleppo-pine
 voxel 0.01
+
+preset sugar-maple-trunk
+about A trunk with long grey plates that lift at one side
+tags bark tree
+make trunk:sugar-maple
+voxel 0.01
+
+preset norway-maple-trunk
+about A trunk with a fine even net of ridges
+tags bark tree
+make trunk:norway-maple
+voxel 0.01
+
+preset box-elder-trunk
+about A pale trunk with narrow ridges
+tags bark tree
+make trunk:box-elder
+voxel 0.01
+
+preset rotten-trunk
+about A dead trunk whose wood is falling to pieces
+tags dead tree forest decay
+make trunk:rotten
+voxel 0.01
+
+preset driftwood-trunk
+about Grey wood, washed smooth by the sea
+tags beach dead grey sea
+make trunk:driftwood
+voxel 0.01
+
+preset cedar-log
+about A log of red cedar with stringy bark
+tags fallen forest red
+make log:cedar
+voxel 0.01
+
+preset cherry-log
+about A log with the shiny banded bark of cherry
+tags fallen forest
+make log:cherry
+voxel 0.01
+
+preset sycamore-log
+about A log with flaking, patchy bark
+tags fallen forest patches
+make log:sycamore
+voxel 0.01
+
+preset redwood-stump
+about The stump of a felled redwood
+tags cut forest red
+make stump:redwood
+voxel 0.012
+
+preset pine-stump
+about A pine stump with its rings
+tags cut forest
+make stump:pine
+voxel 0.01
+
+preset cherry-stump
+about A cherry stump with a red-brown heart
+tags cut forest
+make stump:cherry
+voxel 0.01

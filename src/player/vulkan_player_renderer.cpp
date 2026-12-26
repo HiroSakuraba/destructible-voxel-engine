@@ -2231,7 +2231,7 @@ private:
         const bool physical = sky_.physical;
         std::vector<float> key{environment.skyColor.x, environment.skyColor.y, environment.skyColor.z,
                                environment.groundColor.x, environment.groundColor.y, environment.groundColor.z,
-                               physical ? 1.0F : 0.0F, environment.studioLamps && !physical ? 1.0F : 0.0F};
+                               physical ? 1.0F : 0.0F, environment.studioLamps && !physical ? environment.jewelLamps ? 2.0F : 1.0F : 0.0F};
         if (physical) {
             // The physical sky depends on the sun, the atmosphere and the observer: sample it.
             static constexpr std::array<Float3, 7> kProbes{{{0.0F, 1.0F, 0.0F}, {1.0F, 0.3F, 0.0F}, {-1.0F, 0.1F, 0.4F},

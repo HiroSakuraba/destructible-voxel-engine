@@ -28,7 +28,7 @@ One thing per line, `key=value` options, `#` starts a comment. The first line is
 | --- | --- |
 | `field` | seed, size, spacing, quality, voxels, detail, leaf_light, wetness, rain, season |
 | `wind` | speed, gust, direction |
-| `light` | sky=physical\|scene\|studio\|cave, azimuth, height, exposure, sun, haze, haze_color, fog, fog_falloff, fog_base, fog_forward, mist, mist_color |
+| `light` | sky=physical\|scene\|studio\|jewel\|cave, azimuth, height, exposure, sun, haze, haze_color, fog, fog_falloff, fog_base, fog_forward, mist, mist_color |
 | `ground` | soil, hills, hill_size, bumps, tile, clearing, shade, cover, red, green, blue; `ground none` for none |
 | `layer NAME` | density, spacing, footprint, scale=a..b, slope, height, tilt, align, sink, clumps, clump_radius, clump_spacing, patches, patch_size, avoid=layer:metres |
 | `plant SPECIES` | belongs to the layer above: weight, variants, seed, height, distance, shadow, voxels, and the maker's dials |
@@ -404,6 +404,31 @@ Whole specimens of the crystal library, with exact faces and clear crystals that
 - Growth: `growth` (0 to 3), `elongation`, `symmetry`, `twist`, `rotation` (x,y,z degrees), `brittleness`, `ductile_strength`, `hardness`.
 - Look: `hue` (degrees), `saturation`, `brightness`, `tint`, `translucence` (-1 to 1), `roughness` (-1 to 1), `emission`, `emission_color` (r,g,b), `veining`, `vein_color`, `vein_scale`, `vein_width`.
 - Flaws: `scratches`, `fractures`, `divots`, `inclusions`, `inclusion_type` (1 bubbles, 2 needles, 3 specks), `inclusion_color`, `flaw_size`.
+
+## Cut gems: `gem:NAME`
+
+diamond, ruby, sapphire, emerald, white-opal, black-opal, fire-opal, boulder-opal, crystal-opal, star-sapphire, star-ruby, cats-eye, moonstone, labradorite, alexandrite
+
+Real facets at a cutter's angles. Light is followed through many reflections, in film quality each colour on its own path, so that the
+stone sparkles and shows fire by itself. `size` is the length in metres (0.03, larger than life so that it can be seen). Polygons and
+voxels both work; as voxels a stone is made of cubes no larger than about 1/56 of its width, and light still uses the true facets.
+
+`light sky=jewel` lights them as a jeweler's window does: many small lamps in a dim room.
+
+- Cut: `cut` (round, oval, cushion, pear, marquise, trilliant, emerald, asscher, baguette, princess, rose, cabochon, freeform, rough), `ratio` (length to width),
+  `table` (size of the flat top), `crown` and `pavilion` (angles in degrees above and below the rim), `girdle` (thickness of the rim), `dome` (height of a
+  cabochon), `wobble` (0 machine cut, 1 old hand cut). `freeform` is a polished slab with an outline of its own. `rough` is a broken piece
+  still in its rock, with `rock` (how much of it is covered) and `rock_color`. There is no heart: only shapes that bulge everywhere can be cut this way.
+- Place: `pose` (`lying` on its side, `up`, `down`), `count` (a spilled handful, up to 40).
+- Light: `reflections` (2 to 24; 14 for film, 8 for games), `fire` (how far colours part), `color`, `depth` (how deep the colour is), `haze`,
+  `clarity` (1 clean, 0 full of healed cracks), and the flaws of mineral specimens (`scratches`, `fractures`, `inclusions` ...).
+- Effects: `effect` (strength), `patch` (size of its patches or width of its bands), `effect_color`.
+  - Opal: `pattern` (patchy, pinfire, harlequin, flash, ribbon, flame, fleck), `blue` and `red` (range of colours in nanometres), `dead` (share of
+    patches without colour), `ironstone` (share of brown rock), `mix` (0 colours drift across the stone, 1 every patch by itself), `soft` (blurred edges and a broad glow),
+    `honeycomb` (amber walls between cells), `sheen` (blue glow of a clear body). Every patch is a mirror for one colour at one angle: turn the stone or walk round it and
+    the colours change, slide towards blue and go out.
+  - Star: `rays` (4, 6 or 12). The star and the band of a cat's-eye follow the sun.
+  - Alexandrite: `warm` (0 green daylight, 1 red candle light). Without it the light of the scene decides.
 
 ## Metals as they are found: `metal:NAME`
 

@@ -52,6 +52,7 @@ void HitPrim(uint i, float3 o, float3 d, inout Hit h) {
         if (dn < 0) { if (t > tn) { tn = t; n = q.xyz; } } else tf = min(tf, t);
         if (tn > tf) return;
     }
+    if (p.dome > 0) { float a, b; if (!DomeSpan(p, r, d, a, b)) return; if (a > tn) { tn = a; n = DomeNormal(p, DomeSpace(p, r + d * a)); } tf = min(tf, b); if (tn > tf) return; }
     if (p.chipCount > 0) { // go on through the hollows
         float t = max(tn, 0); bool inHollow = false;
         for (int pass = 0; pass < 3; ++pass) {
@@ -91,6 +92,7 @@ bool InsidePrim(uint i, float3 x) {
     Prim p = prims[i]; float3 r = x - p.center;
     if (p.planeCount == 0) return dot(r, r) < p.halfW * p.halfW;
     for (uint k = 0; k < p.planeCount; ++k) { float4 q = planes[p.planeStart + k]; if (dot(q.xyz, r) > q.w - 2e-6F) return false; }
+    if (p.dome > 0) { float3 q = DomeSpace(p, r); if (dot(q, q) > 1 - 4e-6F) return false; }
     return !Chipped(p, r);
 }
 // Another clear crystal containing x; one of the same mineral wins.

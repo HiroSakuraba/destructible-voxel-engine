@@ -116,7 +116,7 @@ float3 PathAbsorption(Material m, uint i, float3 o, float3 v, float len) {
     float3 s = 0; [loop] for (int k = 0; k < 4 + gMore; ++k) s += Absorption(m, c, o + v * (len * (float(k) + .5F) / 4.0F)); return s * .25F * two;
 }
 float PathScattering(Material m, uint i, float3 o, float3 v, float len) { if (m.cloud.x <= 0) return 0; len = min(len, 1.5F / m.cloud.x); return .5F * (Scattering(m, prims[i], o + v * (len * .18F)) + Scattering(m, prims[i], o + v * (len * .78F))); }
-bool Within(uint i, float3 x) { Prim p = prims[i]; float3 r = x - p.center; for (uint k = 0; k < p.planeCount; ++k) { float4 q = planes[p.planeStart + k]; if (dot(q.xyz, r) > q.w - 2e-4F) return false; } return p.planeCount > 0 && !Chipped(p, r); }
+bool Within(uint i, float3 x) { Prim p = prims[i]; float3 r = x - p.center; for (uint k = 0; k < p.planeCount; ++k) { float4 q = planes[p.planeStart + k]; if (dot(q.xyz, r) > q.w - 2e-4F) return false; } if (p.dome > 0) { float3 q = DomeSpace(p, r); if (dot(q, q) > .9996F) return false; } return p.planeCount > 0 && !Chipped(p, r); }
 // Light that reaches y from direction b inside the crystal, after up to two inner reflections
 float3 InnerLight(Material m, uint cur, float ior, float3 y, float3 b, float3 a, float3 rest, float cloudy) {
     float3 L = 0, T = 1; const float3 gone = a + cloudy * .55F;
@@ -131,8 +131,13 @@ float3 InnerLight(Material m, uint cur, float ior, float3 y, float3 b, float3 a,
 float3 PushInside(uint i, float3 x) {
     Prim p = prims[i]; if (p.planeCount == 0) { float3 r = x - p.center; float l = length(r); return l < p.halfW * .999F ? x : p.center + r * (p.halfW * .999F / l); }
     [unroll] for (int pass = 0; pass < 2; ++pass) for (uint k = 0; k < p.planeCount; ++k) { float4 q = planes[p.planeStart + k]; float e = q.w - dot(q.xyz, x - p.center); if (e < 1e-4F) x += q.xyz * (e - 1.5e-4F); }
+    if (p.dome > 0) { const float3 r = x - p.center; const float l = length(DomeSpace(p, r)); if (l > .9998F) x = p.center + r * (.9997F / l); }
     return x;
 }
+
+#ifndef DVE_DENOISER_GUIDE
+#include "crystal/player_gem.hlsli"
+#endif
 
 // ---- still water --------------------------------------------------------------------------
 float RippleHeight(float2 w) { return .60F * Noise(float3(w * 1.7F, 3.0F), 71u) + .28F * Noise(float3(w * 5.3F, 9.0F), 72u) + .12F * Noise(float3(w * 14.0F, 5.0F), 73u); }
@@ -172,6 +177,9 @@ float4 Guide(float3 albedo, float rough, float3 n) { return gEnvironmentParamete
 
 float4 main(CrystalPoint p) : SV_Target0 {
     gMore = int(gPicture.z);
+#ifndef DVE_DENOISER_GUIDE
+    const float3 wideX = ddx(p.x), wideY = ddy(p.x);
+#endif
     const uint first = p.crystal; Prim c = prims[first]; uint material = c.material; Material m = materials[material];
 #ifdef DVE_DENOISER_GUIDE
     if (m.extra.x < 0) return Guide(1, .02F, normalize(p.n));
@@ -191,6 +199,7 @@ float4 main(CrystalPoint p) : SV_Target0 {
 #ifdef DVE_DENOISER_GUIDE
     return Guide(lerp(1.0F, m.stain.xyz, saturate(stain)), rough, n);
 #else
+    if (m.gem.x > 0) return ShadeGem(first, c, m, x, d, n, wideX, wideY, eye, voxels_);
     const float nv = saturate(-dot(d, n)), F = ClearDielectricFresnel(nv, 1, ior); const float3 r = reflect(d, n);
     float3 L = F * Sky(r, rough), T = 1 - F;
     if (stain > .02F) { L += m.stain.xyz * Lit(n) * (T * stain); T *= 1 - stain; }

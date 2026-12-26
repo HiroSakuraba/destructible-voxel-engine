@@ -126,6 +126,7 @@ struct PlantInside { Float3 color{0.35F, 0.22F, 0.12F}; bool stone{}, metal{}; b
 struct PlantCrystals {
     std::shared_ptr<const geo::SpecimenScene> scene; float unit{0.1F};
     std::function<bool(Float3)> keep; // for water: where in its body a voxel of it belongs, in the metres of the plant
+    float fine{}; // cut stones: their largest voxel, metres; larger ones would lose the facets
 };
 // How a point of a place with gathered light is lit
 struct PlantLit { float all{}, sky{}; bool ice{}; Float3 glow{}; std::uint32_t code{}; }; // ice: the light that comes through it, and the whole `shade` of its vertex
@@ -226,6 +227,7 @@ struct VegetationLight {
     Float3 hazeColor{0.028F, 0.115F, 0.190F}; // linear; what is left of light that came a long way
     float fog{}, fogFalloff{0.05F}, fogBase{}, fogForward{0.6F}; // air that shows the sun's rays: density a metre, how fast it thins above its base height, share thrown forward
     float mist{}; Float3 mistColor{0.55F, 0.62F, 0.70F}; // plain distance fog: density a metre, linear colour
+    bool jewel{};                        // with studio: many small lamps in a dim room, for cut stones
     bool studio{};                       // soft white light from above, dark below: for looking at one piece
 };
 // A place to look from, for stills that can be repeated.

@@ -1008,6 +1008,7 @@ int run(int argc, char** argv) {
             if (light.fog > 0.0F) { view.environment.volumetricFogDensityPerMeter = light.fog; view.environment.volumetricFogHeightFalloffPerMeter = light.fogFalloff; view.environment.volumetricFogBaseHeightMeters = light.fogBase; view.environment.volumetricFogAnisotropy = light.fogForward; }
             if (light.mist > 0.0F) { view.environment.fogDensityPerMeter = light.mist; view.environment.fogStartMeters = 0.0F; view.environment.fogColor = light.mistColor; }
             if (light.studio) { view.environment.skyMode = SkyMode::Colors; view.environment.studioLamps = true; view.environment.skyColor = {0.30F, 0.31F, 0.33F}; view.environment.groundColor = {0.15F, 0.148F, 0.145F}; view.environment.sunColor = {1.0F, 0.97F, 0.93F}; }
+            if (light.jewel) { view.environment.jewelLamps = true; view.environment.skyColor = {0.17F, 0.175F, 0.185F}; view.environment.groundColor = {0.20F, 0.20F, 0.205F}; if (!light.azimuthDegrees) view.environment.sunDirection = {0.26F, 0.88F, 0.40F}; }
             view.vegetation = plants.get();
             view.vegetationSeconds = effectsSeconds;
             view.averageFrames = options.still;

@@ -15,7 +15,7 @@ struct Prim {                                                       // planeCoun
     float3 axis;   uint planeStart;
     float3 v;      uint planeCount;
     uint material; uint id; float tone; float pad;
-    uint flawStart; uint chipCount; uint flawCount; float spare;    // flaws: two entries of `planes` each, chips first
+    uint flawStart; uint chipCount; uint flawCount; float dome;     // dome 1: one more entry after the faces holds the half axes of a smooth dome; flaws: two entries of `planes` each, chips first
 };
 struct Tri { float4 p0; float4 e1; float4 e2; float4 n0; float4 n1; float4 n2; }; // p0.w = material
 struct Material {
@@ -44,6 +44,10 @@ struct Material {
     float4 emit;      // rgb light given off
     float4 scratch;   // x = share of the faces with scratches, y = scratches per unit
     float4 guest;     // rgb needles and specks inside
+    float4 gem;       // cut stones: x = reflections followed (0 = not a gem), y = effect: 1 opal, 2 star, 3 cat's-eye, 4 moonstone, 5 labradorite, 6 colour change, z = its strength, w = its scale
+    float4 gemTint;   // rgb effect colour, w = rays of a star, share of warm light, dead patches
+    float4 opal;      // x = pattern: 0 patchy, 1 pinfire, 2 harlequin, 3 flash, 4 ribbon, 5 flame, 6 fleck; y, z = bluest and reddest colour in nm, w = share of ironstone
+    float4 opalMore;  // x = how freely neighbouring patches differ in colour, y = softness, z = amber honeycomb walls, w = blue scattering of a clear body
 };
 struct Light { float4 dirTanW; float4 upTanH; float4 colorSoft; };
 struct Frame {
@@ -151,11 +155,20 @@ void ThroughBubble(float ior, float r, float3 n, inout float3 x, inout float3 d)
 }
 float3 GuestColor(Material m, Flaw f) { return m.guest.xyz * (.6F + .8F * Unit(Pcg(f.seed))); }
 
+// ---- smooth domes --------------------------------------------------------------
+float3 DomeAxes(Prim p) { return planes[p.planeStart + p.planeCount].xyz; }
+float3 DomeSpace(Prim p, float3 v) { return float3(dot(v, p.u), dot(v, p.axis), dot(v, p.v)) / DomeAxes(p); } // the dome becomes a ball of radius 1
+float3 DomeNormal(Prim p, float3 q) { float3 k = q / DomeAxes(p); return normalize(p.u * k.x + p.axis * k.y + p.v * k.z); }
+bool DomeSpan(Prim p, float3 r, float3 d, out float near_, out float far_) {
+    float3 a = DomeSpace(p, r), b = DomeSpace(p, d); float bb = dot(b, b), ab = dot(a, b), q = ab * ab - bb * (dot(a, a) - 1); near_ = far_ = 0; if (q < 0) return false; q = sqrt(q); near_ = (-ab - q) / bb; far_ = (-ab + q) / bb; return true;
+}
+
 // ---- inside a crystal ---------------------------------------------------------
 float ExitCrystal(uint i, float3 o, float3 d, out float3 n) {
     Prim p = prims[i]; float3 r = o - p.center; float tf = 1e30F; n = d;
     if (p.planeCount == 0) { float b = dot(r, d); tf = max(0, -b + sqrt(max(0, b * b - dot(r, r) + p.halfW * p.halfW))); n = normalize(r + d * tf); return tf; }
     for (uint k = 0; k < p.planeCount; ++k) { float4 q = planes[p.planeStart + k]; float dn = dot(q.xyz, d); if (dn > 1e-9F) { float t = (q.w - dot(q.xyz, r)) / dn; if (t < tf) { tf = t; n = q.xyz; } } }
+    if (p.dome > 0) { float a, b; if (DomeSpan(p, r, d, a, b) && b < tf) { tf = b; n = DomeNormal(p, DomeSpace(p, r + d * b)); } }
     for (uint c = 0; c < p.chipCount; ++c) { float4 q = planes[p.flawStart + c * 2]; float3 w = r - q.xyz; float b = dot(w, d), e = dot(w, w) - q.w * q.w; if (e <= 0 || b >= 0) continue; float s = b * b - e; if (s <= 0) continue; float t = -b - sqrt(s); if (t < tf) { tf = t; n = -(w + d * t) / q.w; } }
     return max(tf, 0);
 }
@@ -164,6 +177,7 @@ float3 ToLocal(Prim p, float3 x) { float3 r = x - p.center; return float3(dot(r,
 float2 FaceDistances(Prim p, float3 x) {
     float a = 1e9F, b = 1e9F; float3 r = x - p.center; if (p.planeCount == 0) return p.halfW - length(r);
     for (uint k = 0; k < p.planeCount; ++k) { float4 q = planes[p.planeStart + k]; float e = q.w - dot(q.xyz, r); if (e < a) { b = a; a = e; } else b = min(b, e); }
+    if (p.dome > 0) { float3 h = DomeAxes(p); float e = (1 - length(DomeSpace(p, r))) * min(h.x, min(h.y, h.z)); if (e < a) { b = a; a = e; } else b = min(b, e); }
     return float2(a, b);
 }
 
@@ -280,6 +294,7 @@ float3 Rainbow(float x) { return .55F + .45F * cos(6.2831853F * (x + float3(0, .
 float3 FaceNormal(uint i, float3 x) {
     Prim p = prims[i]; float3 r = x - p.center, n = 0; float a = 1e9F; if (p.planeCount == 0) return normalize(r);
     for (uint k = 0; k < p.planeCount; ++k) { float4 q = planes[p.planeStart + k]; float e = q.w - dot(q.xyz, r); if (e < a) { a = e; n = q.xyz; } }
+    if (p.dome > 0) { float3 h = DomeAxes(p), q = DomeSpace(p, r); float e = (1 - length(q)) * min(h.x, min(h.y, h.z)); if (e < a) { a = e; n = DomeNormal(p, q); } }
     for (uint c = 0; c < p.chipCount; ++c) { float4 q = planes[p.flawStart + c * 2]; float3 w = q.xyz - r; float l = length(w), e = l - q.w; if (e < a) { a = e; n = w / l; } }
     return n;
 }

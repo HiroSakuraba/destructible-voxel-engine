@@ -165,6 +165,7 @@ struct RenderEnvironment {
     // Colors mode: soft lamps in a room of skyColor over groundColor, so that metals and crystals have bright and dark
     // things to reflect. For looking at one object.
     bool studioLamps{false};
+    bool jewelLamps{false}; // with studioLamps: many small bright lamps in a dim room instead, as in a jeweler's window
     // The camera and the scene are under water (Vulkan player): light lost per metre for red, green and blue, and the
     // radiance that water itself sends to the eye where it is deep. 0 = off.
     Float3 waterExtinction{};

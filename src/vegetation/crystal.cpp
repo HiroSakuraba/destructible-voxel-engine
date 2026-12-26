@@ -30,10 +30,13 @@ bool grow_crystal(const std::string& name, std::map<std::string, std::string>& s
         if (!geo::set_control(c, info.name, it->second)) { set_error(error, std::string(info.name) + " must be " + (info.is_vector ? "three numbers such as 0.8,0.4,0.2" : "a number") + " from " + std::to_string(info.low) + " to " + std::to_string(info.high) + ": " + info.help); return false; }
         settings.erase(it);
     }
-    auto made = std::make_shared<geo::SpecimenScene>(geo::make_specimen(*found, c));
+    return place_specimen(std::make_shared<geo::SpecimenScene>(geo::make_specimen(*found, c)), size, height, true, out, error);
+}
+
+bool place_specimen(std::shared_ptr<geo::SpecimenScene> made, float size, float height, bool rooted, PlantAsset& out, std::string* error) {
     const auto [lo, hi] = geo::specimen_bounds(*made); const geo::Vec3 wide = hi - lo;
     if (!(wide.x > 0.0F)) { set_error(error, "nothing is left of the specimen; raise growth"); return false; }
-    const float unit = height > 0.0F ? height / wide.y : size / std::max({wide.x, wide.y, wide.z}); const geo::Vec3 shift{0.5F * (lo.x + hi.x), lo.y + 0.03F * wide.y, 0.5F * (lo.z + hi.z)}; // its foot goes a little into the ground
+    const float unit = height > 0.0F ? height / wide.y : rooted ? size / std::max({wide.x, wide.y, wide.z}) : size; const geo::Vec3 shift{0.5F * (lo.x + hi.x), lo.y + (rooted ? 0.03F : 0.002F) * wide.y, 0.5F * (lo.z + hi.z)}; // its foot goes a little into the ground
     const auto place = [unit, shift](geo::Vec3 p) { return f((p - shift) * unit); };
 
     // One material for each mineral that light does not pass
@@ -47,7 +50,7 @@ bool grow_crystal(const std::string& name, std::map<std::string, std::string>& s
     // The clear crystals alone, moved so that they stand where the rest does
     auto see = std::make_shared<geo::SpecimenScene>(); see->name = made->name; see->materials = made->materials;
     for (const auto& k : made->crystals) if (clear_kind(made->materials[k.material])) { auto q = k; q.center = q.center - shift; q.lo = q.lo - shift; q.hi = q.hi - shift; see->crystals.push_back(std::move(q)); }
-    if (!see->crystals.empty()) { auto to = std::make_shared<PlantCrystals>(); to->scene = std::move(see); to->unit = unit; out.crystals = std::move(to); }
+    if (!see->crystals.empty()) { auto to = std::make_shared<PlantCrystals>(); to->scene = std::move(see); to->unit = unit; if (!rooted && !made->host) to->fine = unit / 28.0F; out.crystals = std::move(to); }
 
     // The solid part: exact faces near the eye; farther away the rock is coarser and the smallest crystals are left out
     const float longest = std::max({wide.x, wide.y, wide.z});
@@ -66,7 +69,7 @@ bool grow_crystal(const std::string& name, std::map<std::string, std::string>& s
         std::size_t used = 0; for (const auto& p : b.parts) used += p.indices.size();
         if (level > 0 && (used == 0U || out.levels.back().indices.size() < 900U)) break;
         if (used == 0U) { // all of it is clear: a grain of dust under it carries the plant
-            const float r = 0.02F * longest * unit; auto& p = b.parts[0]; const std::uint32_t grey = pack_color({0.2F, 0.2F, 0.2F}, 0.0F);
+            const float r = (rooted ? 0.02F : 0.0015F) * longest * unit; auto& p = b.parts[0]; const std::uint32_t grey = pack_color({0.2F, 0.2F, 0.2F}, 0.0F);
             for (int i = 0; i < 4; ++i) { const float a = 1.5707963F * static_cast<float>(i); p.vertices.push_back({r * std::cos(a), 0.0F, r * std::sin(a), pack_normal({std::cos(a), 0.3F, std::sin(a)}), 0, 0, grey, 255U}); }
             p.vertices.push_back({0, r, 0, pack_normal({0, 1, 0}), 0, 0, grey, 255U}); p.indices = {0, 4, 1, 1, 4, 2, 2, 4, 3, 3, 4, 0};
         }

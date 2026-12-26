@@ -514,6 +514,11 @@ Float3 colour_blend(const RenderEnvironment& environment, Float3 direction) noex
         const auto edge = [](float x, float size) { const float s = std::clamp((size * 1.12F - x) / (size * 0.24F), 0.0F, 1.0F); return s * s * (3.0F - 2.0F * s); };
         return bright * edge(a, wide) * edge(b, high);
     };
+    if (environment.jewelLamps) { // cut stones need sharp contrast: small lamps to sparkle with, two soft cards, and dark between them
+        float glow = lamp({-1.0F, 0.75F, -0.35F}, 0.42F, 0.34F, 2.6F) + lamp({0.75F, 0.8F, -1.0F}, 0.30F, 0.36F, 2.2F) + lamp({1.0F, 0.35F, 0.5F}, 0.16F, 0.45F, 1.5F);
+        for (int i = 0; i < 15; ++i) { const float a = 2.399963F * static_cast<float>(i) + 0.6F, y = 0.30F + 0.62F * static_cast<float>((i * 7) % 15) / 14.0F, r = std::sqrt(1.0F - y * y); const float to = d.x * r * std::cos(a) + d.y * y + d.z * r * std::sin(a), s = std::clamp((to - 0.9970F) / 0.0014F, 0.0F, 1.0F); glow += (i % 3 == 0 ? 22.0F : 13.0F) * s * s * (3.0F - 2.0F * s); }
+        return add(room, Float3{glow, glow * 0.985F, glow * 0.95F});
+    }
     const float light = lamp({0.15F, 1.0F, 0.25F}, 0.62F, 0.42F, 3.4F) + lamp({-1.0F, 0.55F, 0.55F}, 0.34F, 0.62F, 3.0F) +
                         lamp({0.9F, 0.35F, -0.75F}, 0.13F, 0.75F, 3.6F) + lamp({0.8F, 0.25F, 1.0F}, 0.30F, 0.30F, 0.9F) + lamp({-0.15F, 0.12F, 1.0F}, 0.75F, 0.45F, 0.55F);
     return add(multiply(room, 1.0F), Float3{light, light * 0.99F, light * 0.97F});

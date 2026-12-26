@@ -2027,6 +2027,7 @@ add_library(dve_vegetation
     src/vegetation/cave.cpp
     src/vegetation/hollow.cpp
     src/vegetation/crystal.cpp
+    src/vegetation/gem.cpp
     src/vegetation/presets.cpp
     src/vegetation/hollow_build.cpp
     src/vegetation/hollow_ice.cpp
@@ -4573,7 +4574,7 @@ endif()
 if(DVE_BUILD_TESTS)
     add_executable(dve_vegetation_tests tests/test_vegetation.cpp)
     target_link_libraries(dve_vegetation_tests PRIVATE dve::vegetation)
-    foreach(part forms closed repeats dials cliffs columns crystals pockets metals ores ore-dials lodes lode-dials walls wall-dials wall-looks quarries quarry-dials quarry-looks caves cave-dials hollows hollow-dials cave-rocks cave-rock-dials slabs slab-dials marbles marble-dials ice ice-dials soil soil-dials roots burls tree-bark presets mistakes scenes)
+    foreach(part forms closed repeats dials gem-cuts gems cliffs columns crystals pockets metals ores ore-dials lodes lode-dials walls wall-dials wall-looks quarries quarry-dials quarry-looks caves cave-dials hollows hollow-dials cave-rocks cave-rock-dials slabs slab-dials marbles marble-dials ice ice-dials soil soil-dials roots burls tree-bark presets mistakes scenes)
         add_test(NAME dve_vegetation_${part}_tests COMMAND dve_vegetation_tests ${part})
     endforeach()
     foreach(part RANGE 3)

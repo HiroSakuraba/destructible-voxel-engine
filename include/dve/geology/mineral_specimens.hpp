@@ -41,6 +41,10 @@ using CrystalForm = std::vector<FacePlane>; // local frame, y along the crystal'
 enum class OpticKind : std::uint8_t { Opaque = 0, Clear, Metal, MetalPlate };
 enum class ZoneMode : std::uint8_t { None = 0, AlongAxis, RimToCore, Patches };
 
+// Light effects of gems. more: Star = rays (4, 6, 12), Change = share of warm light (-1 = that of the scene), Opal = share of dead patches
+inline constexpr std::array<const char*, 7> kOpalPatterns{"patchy", "pinfire", "harlequin", "flash", "ribbon", "flame", "fleck"};
+enum class GemEffect : std::uint8_t { None = 0, Opal, Star, CatsEye, Moon, Labrador, Change };
+
 struct SpecimenMaterial {
     std::string name{};
     OpticKind kind{OpticKind::Opaque};
@@ -82,6 +86,13 @@ struct SpecimenMaterial {
     float sparkle{0.0f}, sparkle_share{0.0f}, sparkle_freq{60.0f}; // extra shine, share and number per unit of tiny facets
     float scratches{0.0f}, scratch_freq{9.0f};            // share of the faces with fine scratches, scratches per unit
     Vec3  inclusion_color{0.42f, 0.22f, 0.08f};           // needles and specks
+    // Cut stones (gem_cuts.hpp): their light is followed through many more reflections, each colour on its own way
+    float reflections{0.0f};                              // 0 = an ordinary crystal
+    GemEffect effect{GemEffect::None};
+    float effect_strength{0.0f}, effect_scale{1.0f}, effect_more{0.0f};
+    std::array<float, 4> opal{0.0f, 450.0f, 700.0f, 0.0f}; // pattern (kOpalPatterns), bluest and reddest colour in nm, share of ironstone
+    std::array<float, 4> opal_more{0.0f, 0.0f, 0.0f, 0.0f}; // how freely neighbours differ in colour, softness, honeycomb walls, blue scattering
+    Vec3  effect_color{1.0f, 1.0f, 1.0f};                 // for Change: absorption per unit in warm light
 };
 
 // Damage and guests, in the crystal's own frame. Chips come first in SpecimenCrystal::flaws.
@@ -100,6 +111,7 @@ struct SpecimenCrystal {
     float        half_width{0.1f};
     float        half_length{0.1f};
     CrystalForm  form{};       // empty: a ball of radius half_width
+    Vec3         dome{};       // half axes of a smooth dome that cuts the form, along u, axis and v; 0 = none
     std::uint32_t material{0U};
     std::uint32_t id{0U};
     float        tone{1.0f};   // darker or lighter than its neighbours
@@ -371,7 +383,7 @@ inline constexpr float kTau = 6.2831853f;
 // Building a specimen
 // ----------------------------------------------------------------------------
 inline SpecimenCrystal& add_crystal(SpecimenScene& s, CrystalForm form, Vec3 center, CrystalFrame frame, float w, float l, std::uint32_t material, float tone = 1.0f) {
-    SpecimenCrystal c{center, frame, w, l, std::move(form), material, pcg_u32(static_cast<std::uint32_t>(s.crystals.size()) * 7919U + 13U), tone, {}, {}};
+    SpecimenCrystal c{center, frame, w, l, std::move(form), {}, material, pcg_u32(static_cast<std::uint32_t>(s.crystals.size()) * 7919U + 13U), tone, {}, {}};
     if (c.form.empty()) {
         c.lo = center - Vec3{w, w, w};
         c.hi = center + Vec3{w, w, w};
@@ -449,8 +461,8 @@ struct SpecimenPrimGPU {
     std::uint32_t flaw_start, chip_count, flaw_count; float spare; // two entries of `planes` for each flaw: place and radius, then direction and kind
 };
 struct SpecimenTriGPU { float v[6][4]; };
-struct SpecimenMaterialGPU { float v[25][4]; };
-static_assert(sizeof(SpecimenNodeGPU) == 32 && sizeof(SpecimenPrimGPU) == 96 && sizeof(SpecimenTriGPU) == 96 && sizeof(SpecimenMaterialGPU) == 400);
+struct SpecimenMaterialGPU { float v[29][4]; };
+static_assert(sizeof(SpecimenNodeGPU) == 32 && sizeof(SpecimenPrimGPU) == 96 && sizeof(SpecimenTriGPU) == 96 && sizeof(SpecimenMaterialGPU) == 464);
 
 struct SpecimenBuffers {
     std::vector<SpecimenNodeGPU>      nodes{};
@@ -491,6 +503,10 @@ struct SpecimenBuffers {
     put3(m.emission, 0.0f);
     put(m.scratches, m.scratch_freq, 0.0f, 0.0f);
     put3(m.inclusion_color, 0.0f);
+    put(m.reflections, static_cast<float>(m.effect), m.effect_strength, m.effect_scale);
+    put3(m.effect_color, m.effect_more);
+    put(m.opal[0], m.opal[1], m.opal[2], m.opal[3]);
+    put(m.opal_more[0], m.opal_more[1], m.opal_more[2], m.opal_more[3]);
     return g;
 }
 
@@ -601,6 +617,7 @@ inline void build_tree(std::vector<SpecimenNodeGPU>& nodes, std::vector<std::uin
             const Vec3 n = c.frame.to_world(q.n);
             b.planes.push_back({n.x, n.y, n.z, q.d});
         }
+        if (c.dome.x > 0.0f) { g.spare = 1.0f; b.planes.push_back({c.dome.x, c.dome.y, c.dome.z, 0.0f}); } // right after the faces
         g.flaw_start = static_cast<std::uint32_t>(b.planes.size());
         g.flaw_count = static_cast<std::uint32_t>(c.flaws.size());
         for (const auto& q : c.flaws) {
@@ -656,6 +673,7 @@ inline void build_tree(std::vector<SpecimenNodeGPU>& nodes, std::vector<std::uin
     const Vec3 q = c.frame.to_local(p - c.center);
     float d = -1.0e9f;
     for (const auto& f : c.form) d = std::max(d, dot3(f.n, q) - f.d);
+    if (c.dome.x > 0.0f) d = std::max(d, (length3({q.x / c.dome.x, q.y / c.dome.y, q.z / c.dome.z}) - 1.0f) * std::min({c.dome.x, c.dome.y, c.dome.z}));
     for (const auto& f : c.flaws) {
         if (f.kind != FlawKind::Chip) break;
         d = std::max(d, f.r - length3(q - f.p));
@@ -890,6 +908,39 @@ inline void carve_chips(PolygonMesh& m, const SpecimenCrystal& c, ChipDetail det
                 form.push_back({crystal_forms::around(2.3999632f * static_cast<float>(i), y), c.half_width});
             }
         const CrystalFrame f = c.form.empty() ? CrystalFrame{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}} : c.frame;
+        if (c.dome.x > 0.0f && form.size() > 6U) { // a dome over straight sides: back, sides and top meet in sharp rims
+            constexpr std::uint32_t kRound = 288U, kRings = 24U; const float low = -form.front().d; const bool mirrored = dot3(cross3(f.u, f.axis), f.v) < 0.0f;
+            struct Rim { float x, z, foot, edge, y; Vec3 n; }; std::vector<Rim> rim(kRound);
+            for (std::uint32_t i = 0; i < kRound; ++i) {
+                const float a = 6.2831853f * static_cast<float>(i) / static_cast<float>(kRound); Rim r{std::cos(a), std::sin(a), 0.0f, 0.0f, 0.0f, {}};
+                const auto reach = [&](float y) { float t = 1.0e9f; for (const auto& q : form) if (const float k = q.n.x * r.x + q.n.z * r.z; k > 0.1f) if (const float e = (q.d - q.n.y * y) / k; e < t) { t = e; r.n = q.n; } return t; };
+                for (int k = 0; k < 6; ++k) { r.edge = reach(r.y); r.y = c.dome.y * std::sqrt(std::max(0.0f, 1.0f - (r.x * r.x / (c.dome.x * c.dome.x) + r.z * r.z / (c.dome.z * c.dome.z)) * r.edge * r.edge)); }
+                r.foot = reach(low); rim[i] = r;
+            }
+            const auto add = [&](Vec3 p, Vec3 n) { one.positions.push_back(c.center + f.to_world(p)); one.normals.push_back(f.to_world(n)); return static_cast<std::uint32_t>(one.positions.size()) - 1U; };
+            const auto put = [&](std::uint32_t x, std::uint32_t y, std::uint32_t z) { if (mirrored) std::swap(y, z); one.triangles.insert(one.triangles.end(), {x, y, z}); };
+            const auto ring = [&](const auto& point) { const auto first = static_cast<std::uint32_t>(one.positions.size()); for (const Rim& r : rim) point(r); return first; };
+            const auto join = [&](std::uint32_t a, std::uint32_t b) { for (std::uint32_t i = 0; i < kRound; ++i) { const std::uint32_t n = (i + 1U) % kRound; put(a + i, b + i, b + n); put(a + i, b + n, a + n); } };
+            const auto fan = [&](std::uint32_t middle, std::uint32_t a, bool top) { for (std::uint32_t i = 0; i < kRound; ++i) { const std::uint32_t n = (i + 1U) % kRound; if (top) put(middle, a + n, a + i); else put(middle, a + i, a + n); } };
+            const std::uint32_t back = ring([&](const Rim& r) { add({r.x * r.foot, low, r.z * r.foot}, {0, -1, 0}); }); fan(add({0, low, 0}, {0, -1, 0}), back, false);
+            const std::uint32_t foot = ring([&](const Rim& r) { add({r.x * r.foot, low, r.z * r.foot}, r.n); }); join(foot, ring([&](const Rim& r) { add({r.x * r.edge, r.y, r.z * r.edge}, r.n); }));
+            const auto cap = [&](float t) { return ring([&](const Rim& r) { const float x = r.x * r.edge * t, z = r.z * r.edge * t, y = c.dome.y * std::sqrt(std::max(0.0f, 1.0f - x * x / (c.dome.x * c.dome.x) - z * z / (c.dome.z * c.dome.z))); add({x, y, z}, normalize3({x / (c.dome.x * c.dome.x), y / (c.dome.y * c.dome.y), z / (c.dome.z * c.dome.z)})); }); };
+            std::uint32_t last = cap(1.0f); for (std::uint32_t k = 1; k < kRings; ++k) { const std::uint32_t next = cap(1.0f - static_cast<float>(k) / static_cast<float>(kRings)); join(last, next); last = next; } fan(add({0, c.dome.y, 0}, {0, 1, 0}), last, true);
+            form.clear();
+        } else if (c.dome.x > 0.0f) { // a smooth dome on its flat back, form[0]
+            constexpr std::uint32_t kRound = 128U, kUp = 40U; const float low = -form.front().d, start = std::asin(std::clamp(low / c.dome.y, -1.0f, 1.0f));
+            const bool mirrored = dot3(cross3(f.u, f.axis), f.v) < 0.0f; std::vector<Vec3> back;
+            for (std::uint32_t j = 0; j <= kUp; ++j) for (std::uint32_t i = 0; i < kRound; ++i) {
+                const float a = std::lerp(start, 1.5707963f, static_cast<float>(j) / static_cast<float>(kUp)), b = 6.2831853f * static_cast<float>(i) / static_cast<float>(kRound);
+                const Vec3 k{std::cos(a) * std::cos(b), std::sin(a), std::cos(a) * std::sin(b)}, p{k.x * c.dome.x, k.y * c.dome.y, k.z * c.dome.z};
+                one.positions.push_back(c.center + f.to_world(p)); one.normals.push_back(f.to_world(normalize3({k.x / c.dome.x, k.y / c.dome.y, k.z / c.dome.z}))); if (j == 0U) back.push_back(one.positions.back());
+            }
+            const auto put = [&](std::uint32_t x, std::uint32_t y, std::uint32_t z) { if (mirrored) std::swap(y, z); one.triangles.insert(one.triangles.end(), {x, y, z}); };
+            for (std::uint32_t j = 0; j < kUp; ++j) for (std::uint32_t i = 0; i < kRound; ++i) { const std::uint32_t n = (i + 1U) % kRound, p = j * kRound; put(p + i, p + kRound + i, p + kRound + n); if (j + 1U <= kUp) put(p + i, p + kRound + n, p + n); }
+            const auto first = static_cast<std::uint32_t>(one.positions.size()); for (const Vec3 p : back) { one.positions.push_back(p); one.normals.push_back(f.to_world({0, -1, 0})); }
+            for (std::uint32_t i = 2; i < kRound; ++i) put(first, first + i - 1U, first + i);
+            form.clear();
+        }
         const std::vector<Vec3> all = specimen_detail::corners(form);
         for (const auto& q : form) {
             std::vector<Vec3> ring;

@@ -8,6 +8,8 @@
   60 fruit and nut trees as growers prune them (`orchard:`) and 29 wild ones (`wild:`) that bear them; 227 presets. Skins keep the colours of
   real pigments, let light in without glowing and shine like thin wax.
 - Fixed: narrow leaves (olive, pecan, almond) vanished from trees far away, and leaves cut to their outline were thinned twice; plants with fine hairs turned nearly white as voxels.
+- Cut gems (`gem:`): 14 cuts with true facet angles and pieces still in their rock, 15 stones, fire from light that is followed colour by colour, and the special effects of opal,
+  star sapphire, cat's-eye, moonstone, labradorite and alexandrite. 35 presets, polygons or voxels, with some 40 dials.
 - A plant placed several times with the same seed and dials grows once and is shared, so rows of trees load faster.
 - Plants no longer grow straight: `gravity`, `rise`, `wander`, `wander_size`, `wander_color`, `kink` and `windswept` bend every living plant,
   the trees of the library included.

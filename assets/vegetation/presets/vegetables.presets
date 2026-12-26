@@ -1,0 +1,379 @@
+DVE_PRESETS 1
+
+preset vine-ripe-tomatoes
+about Tomatoes with green stars and orange shoulders
+tags food market kitchen garden harvest tomato
+make vegetable:tomato
+voxel 0.004
+
+preset tomatoes-cut-across
+about Tomatoes, two cut across: walls, jelly and seeds
+tags food market kitchen garden harvest cut slice tomato
+make vegetable:tomato cut=across cut_share=0.4
+voxel 0.004
+
+preset half-green-tomatoes
+about Tomatoes in every stage from green to red
+tags food market kitchen garden harvest tomato
+make vegetable:tomato ripe=0.5 fruit_vary=3 seed=8
+voxel 0.004
+
+preset ribbed-beefsteak-tomatoes
+about Beefsteak tomatoes with deep ribs
+tags food market kitchen garden harvest beefsteak tomato
+make vegetable:beefsteak-tomato
+voxel 0.004
+
+preset purple-heirloom-tomatoes
+about Dark heirloom tomatoes with green shoulders
+tags food market kitchen garden harvest purple heirloom tomato
+make vegetable:purple-heirloom-tomato
+voxel 0.004
+
+preset yellow-tomatoes
+about Yellow tomatoes with green stars
+tags food market kitchen garden harvest yellow tomato
+make vegetable:yellow-tomato
+voxel 0.004
+
+preset cherry-tomatoes
+about Cherry tomatoes, round and shiny
+tags food market kitchen garden harvest cherry tomato
+make vegetable:cherry-tomato
+voxel 0.004
+
+preset plum-tomatoes
+about Long plum tomatoes for sauce
+tags food market kitchen garden harvest plum tomato
+make vegetable:plum-tomato
+voxel 0.004
+
+preset glossy-eggplants
+about Eggplants, almost black
+tags food market kitchen garden harvest eggplant
+make vegetable:eggplant
+voxel 0.004
+
+preset striped-eggplants
+about Eggplants with violet and white stripes
+tags food market kitchen garden harvest striped eggplant
+make vegetable:striped-eggplant
+voxel 0.004
+
+preset white-eggplants
+about White eggplants, egg shaped and glossy
+tags food market kitchen garden harvest white eggplant
+make vegetable:white-eggplant
+voxel 0.004
+
+preset red-peppers-cut
+about Red peppers, one cut open
+tags food market kitchen garden harvest cut slice red pepper
+make vegetable:red-pepper cut=half
+voxel 0.004
+
+preset yellow-peppers
+about Yellow peppers with three or four lobes
+tags food market kitchen garden harvest yellow pepper
+make vegetable:yellow-pepper
+voxel 0.004
+
+preset green-peppers
+about Green peppers, some that begin to turn
+tags food market kitchen garden harvest green pepper
+make vegetable:green-pepper fruit_vary=1.6
+voxel 0.004
+
+preset orange-peppers
+about Orange peppers with three or four lobes
+tags food market kitchen garden harvest orange pepper
+make vegetable:orange-pepper
+voxel 0.004
+
+preset hot-red-chilies
+about Long red chilies
+tags food market kitchen garden harvest chili
+make vegetable:chili
+voxel 0.004
+
+preset jalapenos-with-cracks
+about Jalapeños with fine brown cracks
+tags food market kitchen garden harvest jalapeno
+make vegetable:jalapeno marks=3
+voxel 0.004
+
+preset wrinkled-habaneros
+about Habaneros, orange and folded
+tags food market kitchen garden harvest habanero
+make vegetable:habanero
+voxel 0.004
+
+preset okra-pods
+about Okra pods with five ridges
+tags food market kitchen garden harvest okra
+make vegetable:okra
+voxel 0.004
+
+preset ridged-cucumbers
+about Cucumbers with pale lines and small warts
+tags food market kitchen garden harvest cucumber
+make vegetable:cucumber
+voxel 0.004
+
+preset cucumber-cut-across
+about Cucumbers, one cut across
+tags food market kitchen garden harvest cut slice cucumber
+make vegetable:cucumber cut=across
+voxel 0.004
+
+preset warty-gherkins
+about Small warty gherkins
+tags food market kitchen garden harvest gherkin
+make vegetable:gherkin
+voxel 0.004
+
+preset speckled-zucchini
+about Zucchini with pale flecks
+tags food market kitchen garden harvest zucchini
+make vegetable:zucchini
+voxel 0.004
+
+preset yellow-summer-squash
+about Yellow squash with a bent neck
+tags food market kitchen garden harvest yellow squash
+make vegetable:yellow-squash
+voxel 0.006
+
+preset ribbed-orange-pumpkin
+about A large ribbed pumpkin with a woody stem
+tags food market kitchen garden harvest pumpkin
+make vegetable:pumpkin
+voxel 0.006
+
+preset pumpkin-cut-open
+about A pumpkin cut open: threads and seeds
+tags food market kitchen garden harvest cut slice pumpkin
+make vegetable:pumpkin cut=half count=2
+voxel 0.006
+
+preset butternut-squash
+about Butternut squash, smooth and tan
+tags food market kitchen garden harvest butternut squash
+make vegetable:butternut-squash
+voxel 0.006
+
+preset acorn-squash
+about Dark green acorn squash with deep ribs
+tags food market kitchen garden harvest acorn squash
+make vegetable:acorn-squash
+voxel 0.006
+
+preset turban-squash
+about Turban squash, striped below the cap
+tags food market kitchen garden harvest turban squash
+make vegetable:turban-squash
+voxel 0.006
+
+preset earthy-potatoes
+about Potatoes with eyes and earth on them
+tags food market kitchen garden harvest potato
+make vegetable:potato soil=0.8
+voxel 0.004
+
+preset netted-russet-potatoes
+about Russet potatoes with a rough net
+tags food market kitchen garden harvest russet potato
+make vegetable:russet-potato
+voxel 0.004
+
+preset red-skinned-potatoes
+about Red potatoes with small eyes
+tags food market kitchen garden harvest red potato
+make vegetable:red-potato
+voxel 0.004
+
+preset purple-potatoes-cut
+about Purple potatoes, one cut across
+tags food market kitchen garden harvest cut slice purple potato
+make vegetable:purple-potato cut=across
+voxel 0.004
+
+preset sweet-potatoes
+about Sweet potatoes, crooked and pointed
+tags food market kitchen garden harvest sweet potato
+make vegetable:sweet-potato
+voxel 0.004
+
+preset bunch-of-carrots
+about Carrots with their feathery leaves
+tags food market kitchen garden harvest carrot
+make vegetable:carrot
+voxel 0.004
+
+preset carrots-from-the-ground
+about Carrots just pulled, earth and all
+tags food market kitchen garden harvest carrot
+make vegetable:carrot soil=1.2 fruit_vary=2 seed=6
+voxel 0.004
+
+preset purple-carrots
+about Purple carrots, orange at the tip
+tags food market kitchen garden harvest purple carrot
+make vegetable:purple-carrot
+voxel 0.004
+
+preset pale-parsnips
+about Parsnips, cream with fine brown rings
+tags food market kitchen garden harvest parsnip
+make vegetable:parsnip
+voxel 0.004
+
+preset beets-with-leaves
+about Beets with red stalks
+tags food market kitchen garden harvest beet
+make vegetable:beet
+voxel 0.004
+
+preset beet-cut-across
+about Beets, one cut across to show its rings
+tags food market kitchen garden harvest cut slice beet
+make vegetable:beet cut=across
+voxel 0.004
+
+preset purple-topped-turnips
+about Turnips, white with purple shoulders
+tags food market kitchen garden harvest turnip
+make vegetable:turnip
+voxel 0.004
+
+preset bunch-of-radishes
+about Red radishes with leaves
+tags food market kitchen garden harvest radish
+make vegetable:radish
+voxel 0.004
+
+preset long-white-daikon
+about Daikon radishes
+tags food market kitchen garden harvest daikon
+make vegetable:daikon
+voxel 0.004
+
+preset yellow-onions
+about Yellow onions with a papery skin
+tags food market kitchen garden harvest yellow onion
+make vegetable:yellow-onion
+voxel 0.004
+
+preset red-onions-cut
+about Red onions, one cut in half
+tags food market kitchen garden harvest cut slice red onion
+make vegetable:red-onion cut=half
+voxel 0.004
+
+preset white-onions
+about White onions with a thin papery skin
+tags food market kitchen garden harvest white onion
+make vegetable:white-onion
+voxel 0.004
+
+preset garlic-bulbs
+about Garlic bulbs with violet streaks
+tags food market kitchen garden harvest garlic
+make vegetable:garlic
+voxel 0.004
+
+preset ginger-root
+about A ginger root with many fingers
+tags food market kitchen garden harvest ginger
+make vegetable:ginger
+voxel 0.004
+
+preset ears-of-sweetcorn
+about Sweetcorn in opened husks
+tags food market kitchen garden harvest sweetcorn
+make vegetable:sweetcorn
+voxel 0.004
+
+preset speckled-indian-corn
+about Indian corn, every kernel another color
+tags food market kitchen garden harvest indian corn
+make vegetable:indian-corn
+voxel 0.004
+
+preset peas-in-the-pod
+about Pea pods, some open
+tags food market kitchen garden harvest peas
+make vegetable:peas
+voxel 0.004
+
+preset green-beans
+about A handful of green beans
+tags food market kitchen garden harvest green beans
+make vegetable:green-beans
+voxel 0.004
+
+preset broccoli-head
+about A head of broccoli
+tags food market kitchen garden harvest broccoli
+make vegetable:broccoli
+voxel 0.004
+
+preset cauliflower-head
+about A head of cauliflower with its leaves
+tags food market kitchen garden harvest cauliflower
+make vegetable:cauliflower
+voxel 0.004
+
+preset romanesco-head
+about Romanesco: spirals built of spirals
+tags food market kitchen garden harvest romanesco
+make vegetable:romanesco
+voxel 0.004
+
+preset green-cabbage
+about A cabbage with loose outer leaves
+tags food market kitchen garden harvest cabbage
+make vegetable:cabbage
+voxel 0.006
+
+preset red-cabbage
+about A red cabbage with a blue bloom
+tags food market kitchen garden harvest red cabbage
+make vegetable:red-cabbage
+voxel 0.006
+
+preset crinkled-savoy-cabbage
+about A savoy cabbage with crinkled leaves
+tags food market kitchen garden harvest savoy cabbage
+make vegetable:savoy-cabbage
+voxel 0.006
+
+preset brussels-sprouts
+about Brussels sprouts with tightly wrapped leaves
+tags food market kitchen garden harvest brussels sprouts
+make vegetable:brussels-sprouts
+voxel 0.004
+
+preset green-asparagus
+about Green asparagus with violet tips
+tags food market kitchen garden harvest asparagus
+make vegetable:asparagus
+voxel 0.004
+
+preset globe-artichokes
+about Artichokes with thick overlapping scales
+tags food market kitchen garden harvest artichoke
+make vegetable:artichoke
+voxel 0.004
+
+preset leeks-with-roots
+about Leeks with their roots
+tags food market kitchen garden harvest leek
+make vegetable:leek
+voxel 0.004
+
+preset stalks-of-celery
+about Stalks of celery with deep ribs and pale feet
+tags food market kitchen garden harvest celery
+make vegetable:celery
+voxel 0.004

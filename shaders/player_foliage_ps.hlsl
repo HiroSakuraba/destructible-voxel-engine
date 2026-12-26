@@ -213,8 +213,13 @@ float4 main(FoliageVertex i) : SV_Target0 {
 
     uint aoWidth, aoHeight;
     gAmbientOcclusion.GetDimensions(aoWidth, aoHeight);
-    const float near = gAmbientOcclusion.SampleLevel(gAmbientOcclusionSampler,
+    float near = gAmbientOcclusion.SampleLevel(gAmbientOcclusionSampler,
         i.position.xy / float2(max(aoWidth, 1u), max(aoHeight, 1u)), 0.0F).r;
+    if (skin) { // smooth and pale: grain shows at once, and light creeps in under a round fruit from all sides
+        const float2 texel = 1.0F / float2(max(aoWidth, 1u), max(aoHeight, 1u)), here = i.position.xy * texel; float sum = near;
+        [unroll] for (int k = 0; k < 12; ++k) { const float turn = 2.3999632F * (float)k, far = 1.6F * sqrt((float)k + 0.6F); sum += gAmbientOcclusion.SampleLevel(gAmbientOcclusionSampler, here + float2(cos(turn), sin(turn)) * far * texel, 0.0F).r; }
+        near = 0.16F + 0.84F * sum / 13.0F;
+    }
     const float open = saturate(sky * occlusion * lerp(1.0F, near, leaf ? 0.5F : 1.0F));
     // Inside a crown the light has already been coloured by other leaves
     // Between pale fruits it goes to and fro many times, so that hollows are coloured, not grey
@@ -248,8 +253,8 @@ float4 main(FoliageVertex i) : SV_Target0 {
 
     if (gSunDirectionIntensity.w > 0.0F) {
         const float facing = dot(N, L);
-        const float3 towards = facing < 0.0F ? -N : N;
-        float seen = LiveSunVisibility(i.worldPosition, towards);
+        const float3 towards = facing < 0.0F && !skin ? -N : N; // skin lights up a little past its own edge
+        float seen = LiveSunVisibility(i.worldPosition + (skin ? 0.002F * smoothN : 0.0F.xxx), towards);
         // Shadows of the engine let a share of the sun through; in a cave that share would outshine all other light
         if (gLeafMaterial.x < -0.5F) { const float whole = saturate(gSunColorShadowStrength.w); seen = saturate((seen - 1.0F + whole) / max(whole, 0.01F)) * i.color.a; }
         sun = gSunColorShadowStrength.rgb * gSunDirectionIntensity.w * seen;

@@ -113,7 +113,7 @@ Form shape(float length, float radius, std::array<float, 7> wide = {1, 1, 1, 1, 
 Form ribbed(Form f, int n, float depth, float sharp) { f.ribs = n; f.rib = depth; f.ribSharp = sharp; return f; }
 Form bent(Form f, float bend) { f.bend = bend; return f; }
 Form full(Form f, float round) { f.round = round; return f; }
-constexpr std::array<float, 7> kRound{1.0F, 1.07F, 1.06F, 1.0F, 0.95F, 0.90F, 0.90F}, kTall{1.05F, 1.14F, 1.10F, 0.99F, 0.88F, 0.78F, 0.74F}, kFlat{1.0F, 1.08F, 1.07F, 1.0F, 0.97F, 0.97F, 1.0F}, kPear{0.50F, 0.62F, 0.68F, 0.85F, 1.05F, 1.10F, 1.0F}, kLongPear{0.55F, 0.70F, 0.66F, 0.78F, 1.02F, 1.12F, 1.0F}, kLemon{0.62F, 0.90F, 1.03F, 1.0F, 1.02F, 0.88F, 0.52F}, kEgg{0.9F, 0.96F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F}, kHeart{1.20F, 1.20F, 1.11F, 0.97F, 0.84F, 0.75F, 0.78F};
+constexpr std::array<float, 7> kRound{1.0F, 1.07F, 1.06F, 1.0F, 0.95F, 0.90F, 0.90F}, kTall{1.05F, 1.14F, 1.10F, 0.99F, 0.88F, 0.78F, 0.74F}, kConic{1.02F, 1.09F, 1.08F, 1.0F, 0.92F, 0.85F, 0.83F}, kFlat{1.0F, 1.08F, 1.07F, 1.0F, 0.97F, 0.97F, 1.0F}, kPear{0.50F, 0.62F, 0.68F, 0.85F, 1.05F, 1.10F, 1.0F}, kLongPear{0.55F, 0.70F, 0.66F, 0.78F, 1.02F, 1.12F, 1.0F}, kLemon{0.62F, 0.90F, 1.03F, 1.0F, 1.02F, 0.88F, 0.52F}, kEgg{0.9F, 0.96F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F}, kHeart{1.20F, 1.20F, 1.11F, 0.97F, 0.84F, 0.75F, 0.78F};
 } // namespace
 
 const std::vector<Kind>& fruits() {
@@ -121,7 +121,7 @@ const std::vector<Kind>& fruits() {
         std::vector<Kind> v; const auto add = [&](const char* name, char pose, Form form, Coat coat, float soak, float wax, int count = 3) -> Kind& { Kind k; k.name = name; k.family = 'f'; k.pose = pose; k.form = form; k.coat = coat; k.soak = soak; k.wax = wax; k.count = count; v.push_back(k); return v.back(); };
         const auto an_apple = [&](const char* name, Form f, Coat c, float wax = 0.7F) { Kind& k = add(name, 'r', f, c, 0.35F, wax, 5); k.inside = apple_inside<>; k.trim = apple_trim; };
         an_apple("fuji-apple", shape(0.069F, 0.0400F, kRound, 0.34F, 0.30F, 0.20F, 0.26F, 0.035F, 0.05F), apple(0xAEB452, 0xD8C46E, 0xDB7A5C, 0xA83438, 0.60F, 0.72F, 3.6F, 0.42F, 0xEFDDA6));
-        an_apple("gala-apple", shape(0.068F, 0.0365F, kTall, 0.32F, 0.28F, 0.22F, 0.26F, 0.06F), apple(0xBCB84C, 0xE4C258, 0xE27440, 0xC0301E, 0.62F, 0.90F, 4.2F, 0.32F, 0xF2DC98));
+        an_apple("gala-apple", shape(0.067F, 0.0365F, kConic, 0.30F, 0.27F, 0.20F, 0.26F, 0.035F), apple(0xBCB84C, 0xE4C258, 0xDE7440, 0xB43020, 0.72F, 0.80F, 4.2F, 0.32F, 0xF2DC98));
         an_apple("granny-smith-apple", shape(0.070F, 0.0385F, kRound, 0.30F, 0.26F, 0.18F, 0.22F, 0.03F), apple(0x567E26, 0x7A9A36, 0xB88E58, 0xA8604A, 0.07F, 0.0F, 4.0F, 0.62F, 0xE8F0C8, 0.35F), 0.9F);
         an_apple("golden-delicious-apple", shape(0.072F, 0.0375F, kTall, 0.34F, 0.28F, 0.22F, 0.24F, 0.06F), apple(0xAABA40, 0xE4D05C, 0xE8A458, 0xD88848, 0.10F, 0.0F, 3.4F, 0.50F, 0x9C8046, 0.9F, 0.06F));
         an_apple("red-delicious-apple", shape(0.078F, 0.0385F, kHeart, 0.34F, 0.30F, 0.20F, 0.24F, 0.10F), apple(0x9A8A3A, 0xB8863C, 0x96202A, 0x560C18, 0.98F, 0.45F, 3.6F, 0.34F, 0xCC9A7C, 0.5F, 0, 0.12F), 0.9F);

@@ -1,0 +1,523 @@
+DVE_PRESETS 1
+
+preset red-and-gold-fuji-apples
+about Fuji apples with gold flecks, thin red stripes and one side the sun never saw
+tags food market kitchen harvest fuji apple
+make fruit:fuji-apple
+voxel 0.003
+
+preset pale-shaded-fuji-apples
+about Fuji apples that hung in the shade: pale yellow with a faint pink cheek
+tags food market kitchen harvest fuji apple
+make fruit:fuji-apple blush=0.45 ripe=0.55 seed=11
+voxel 0.003
+
+preset striped-gala-apples
+about Gala apples, orange stripes over yellow
+tags food market kitchen harvest gala apple
+make fruit:gala-apple
+voxel 0.003
+
+preset green-granny-smith-apples
+about Granny Smith apples with white dots and a brown stem hollow
+tags food market kitchen harvest granny smith apple
+make fruit:granny-smith-apple
+voxel 0.003
+
+preset golden-delicious-apples
+about Golden Delicious apples, some with a rough brown net
+tags food market kitchen harvest golden delicious apple
+make fruit:golden-delicious-apple russet=1.4
+voxel 0.003
+
+preset dark-red-delicious-apples
+about Red Delicious apples, tall with bumps at the lower end
+tags food market kitchen harvest red delicious apple
+make fruit:red-delicious-apple
+voxel 0.003
+
+preset honeycrisp-apples-cut
+about Honeycrisp apples, one cut in half with its seeds
+tags food market kitchen harvest cut slice honeycrisp apple
+make fruit:honeycrisp-apple cut=half
+voxel 0.003
+
+preset mcintosh-apples
+about McIntosh apples, wine red and green under a dull wax bloom
+tags food market kitchen harvest mcintosh apple
+make fruit:mcintosh-apple
+voxel 0.003
+
+preset half-ripe-mcintosh-apples
+about McIntosh apples picked early, still half green
+tags food market kitchen harvest mcintosh apple
+make fruit:mcintosh-apple ripe=0.45 blush=0.6 seed=7
+voxel 0.003
+
+preset pink-lady-apples
+about Pink Lady apples, rose over pale yellow
+tags food market kitchen harvest pink lady apple
+make fruit:pink-lady-apple
+voxel 0.003
+
+preset braeburn-apples
+about Braeburn apples, brick red streaks on green gold
+tags food market kitchen harvest braeburn apple
+make fruit:braeburn-apple
+voxel 0.003
+
+preset cox-orange-apples
+about Cox's Orange Pippin, orange red with russet and dots
+tags food market kitchen harvest cox orange apple
+make fruit:cox-orange-apple
+voxel 0.003
+
+preset russet-apples
+about Rough brown russet apples
+tags food market kitchen harvest russet apple
+make fruit:russet-apple
+voxel 0.003
+
+preset black-apples
+about Arkansas Black apples, nearly black and glossy
+tags food market kitchen harvest arkansas black apple
+make fruit:arkansas-black-apple
+voxel 0.003
+
+preset windfall-apples
+about Apples from the ground: marks, scars and earth on the skin
+tags food market kitchen harvest gala apple
+make fruit:gala-apple marks=4 soil=0.7 russet=1.5 fruit_vary=1.8 seed=5
+voxel 0.003
+
+preset wild-apples
+about Small sour wild apples, all of them lopsided
+tags food market kitchen harvest wild apple
+make fruit:wild-apple fruit_vary=1.6
+voxel 0.003
+
+preset red-crab-apples
+about A handful of crab apples on long stalks
+tags food market kitchen harvest crab apple
+make fruit:crab-apple
+voxel 0.003
+
+preset yellow-bartlett-pears
+about Bartlett pears, yellow with small dots
+tags food market kitchen harvest bartlett pear
+make fruit:bartlett-pear
+voxel 0.003
+
+preset brown-bosc-pears
+about Bosc pears with long necks and a brown rough skin
+tags food market kitchen harvest bosc pear
+make fruit:bosc-pear
+voxel 0.003
+
+preset red-anjou-pears
+about Red Anjou pears, dark red with pale dots
+tags food market kitchen harvest red anjou pear
+make fruit:red-anjou-pear
+voxel 0.003
+
+preset round-asian-pears
+about Asian pears, round and golden brown
+tags food market kitchen harvest asian pear
+make fruit:asian-pear
+voxel 0.003
+
+preset knobbly-quinces
+about Quinces, knobbly and yellow with grey down
+tags food market kitchen harvest quince
+make fruit:quince
+voxel 0.003
+
+preset navel-oranges
+about Navel oranges of several sizes, pores in the peel
+tags food market kitchen harvest navel orange
+make fruit:navel-orange
+voxel 0.003
+
+preset coarse-peel-oranges
+about Oranges with a coarse, bumpy peel
+tags food market kitchen harvest navel orange
+make fruit:navel-orange bumps=2.2 fruit_vary=1.7 seed=9
+voxel 0.003
+
+preset oranges-cut-in-half
+about Oranges, two cut in half: segments, white rind and juice cells
+tags food market kitchen harvest cut slice navel orange
+make fruit:navel-orange cut=half
+voxel 0.003
+
+preset smooth-valencia-oranges
+about Valencia oranges, smooth and a little green at the stem
+tags food market kitchen harvest valencia orange
+make fruit:valencia-orange ripe=0.75
+voxel 0.003
+
+preset blood-oranges-cut
+about Blood oranges with a red cheek, cut across
+tags food market kitchen harvest cut slice blood orange
+make fruit:blood-orange cut=across
+voxel 0.003
+
+preset loose-skinned-mandarins
+about Mandarins, flat and puffy
+tags food market kitchen harvest mandarin
+make fruit:mandarin
+voxel 0.003
+
+preset yellow-lemons
+about Lemons with pointed tips and coarse peel
+tags food market kitchen harvest lemon
+make fruit:lemon
+voxel 0.003
+
+preset lemon-wedges
+about Lemons and lemon wedges
+tags food market kitchen harvest cut slice lemon
+make fruit:lemon cut=wedge cut_share=0.5
+voxel 0.003
+
+preset green-turning-lemons
+about Lemons that turn from green to yellow
+tags food market kitchen harvest lemon
+make fruit:lemon ripe=0.35 fruit_vary=1.8 seed=4
+voxel 0.003
+
+preset meyer-lemons
+about Meyer lemons, round, smooth and nearly orange
+tags food market kitchen harvest meyer lemon
+make fruit:meyer-lemon
+voxel 0.003
+
+preset persian-limes
+about Persian limes, one cut across
+tags food market kitchen harvest cut slice lime
+make fruit:lime cut=across
+voxel 0.003
+
+preset yellow-key-limes
+about Small key limes, ripe and yellow green
+tags food market kitchen harvest key lime
+make fruit:key-lime
+voxel 0.003
+
+preset knobbly-kaffir-limes
+about Kaffir limes with a deeply knobbly peel
+tags food market kitchen harvest kaffir lime
+make fruit:kaffir-lime
+voxel 0.003
+
+preset white-grapefruits
+about White grapefruits, pale yellow
+tags food market kitchen harvest white grapefruit
+make fruit:white-grapefruit
+voxel 0.003
+
+preset ruby-grapefruits-cut
+about Ruby grapefruits, pink cheeks and red flesh
+tags food market kitchen harvest cut slice ruby grapefruit
+make fruit:ruby-grapefruit cut=across
+voxel 0.003
+
+preset huge-pomelo
+about Pomelos, the largest citrus fruit
+tags food market kitchen harvest pomelo
+make fruit:pomelo
+voxel 0.006
+
+preset knobbly-citron
+about Citrons with a thick warty peel
+tags food market kitchen harvest citron
+make fruit:citron
+voxel 0.003
+
+preset yuzu-fruit
+about Yuzu, small, yellow and uneven
+tags food market kitchen harvest yuzu
+make fruit:yuzu
+voxel 0.003
+
+preset kumquats
+about Kumquats, orange and oval, with leaves
+tags food market kitchen harvest kumquat
+make fruit:kumquat
+voxel 0.002
+
+preset ripe-peaches
+about Peaches with a red cheek and fine down
+tags food market kitchen harvest peach
+make fruit:peach
+voxel 0.003
+
+preset peaches-cut-in-half
+about Peaches cut open, the stone taken out of red flesh
+tags food market kitchen harvest cut slice peach
+make fruit:peach cut=half
+voxel 0.003
+
+preset white-peaches
+about White peaches, cream and rose
+tags food market kitchen harvest white peach
+make fruit:white-peach
+voxel 0.003
+
+preset smooth-nectarines
+about Nectarines, smooth and glossy
+tags food market kitchen harvest nectarine
+make fruit:nectarine
+voxel 0.003
+
+preset ripe-apricots
+about Apricots with a warm red side
+tags food market kitchen harvest apricot
+make fruit:apricot
+voxel 0.003
+
+preset bloomed-purple-plums
+about Purple plums under a blue wax bloom that fingers have rubbed
+tags food market kitchen harvest purple plum
+make fruit:purple-plum
+voxel 0.003
+
+preset yellow-plums
+about Small yellow plums with red dots
+tags food market kitchen harvest yellow plum
+make fruit:yellow-plum
+voxel 0.003
+
+preset greengages
+about Greengages, dull green with a pale bloom
+tags food market kitchen harvest greengage
+make fruit:greengage
+voxel 0.003
+
+preset dark-sweet-cherries
+about Dark sweet cherries on long stalks
+tags food market kitchen harvest sweet cherry
+make fruit:sweet-cherry
+voxel 0.002
+
+preset rainier-cherries
+about Rainier cherries, yellow with a red cheek
+tags food market kitchen harvest rainier cherry
+make fruit:rainier-cherry
+voxel 0.002
+
+preset sour-red-cherries
+about Sour cherries, bright and glassy
+tags food market kitchen harvest sour cherry
+make fruit:sour-cherry
+voxel 0.002
+
+preset green-olives
+about Green olives with grey leaves
+tags food market kitchen harvest green olive
+make fruit:green-olive
+voxel 0.002
+
+preset black-olives
+about Ripe black olives
+tags food market kitchen harvest black olive
+make fruit:black-olive
+voxel 0.002
+
+preset ripe-mangoes
+about Mangoes from green over gold to red
+tags food market kitchen harvest mango
+make fruit:mango fruit_vary=1.5
+voxel 0.003
+
+preset papaya-cut-open
+about Papayas, one halved and full of black seeds
+tags food market kitchen harvest cut slice papaya
+make fruit:papaya cut=half
+voxel 0.003
+
+preset avocados-cut-open
+about Avocados with pebbled skin, one halved with its stone
+tags food market kitchen harvest cut slice avocado
+make fruit:avocado cut=half
+voxel 0.003
+
+preset kiwis-cut-across
+about Kiwis with brown fur, two cut across
+tags food market kitchen harvest cut slice kiwi
+make fruit:kiwi cut=across
+voxel 0.003
+
+preset wrinkled-passion-fruit
+about Passion fruit, purple and beginning to wrinkle
+tags food market kitchen harvest passion fruit
+make fruit:passion-fruit ripe=1.1
+voxel 0.003
+
+preset cashew-apples
+about Cashew apples with the nut below
+tags food market kitchen harvest cashew apple
+make fruit:cashew-apple
+voxel 0.003
+
+preset dragon-fruit
+about Dragon fruit with green tipped scales
+tags food market kitchen harvest dragon fruit
+make fruit:dragon-fruit
+voxel 0.003
+
+preset lychees
+about Lychees with a red scaly shell
+tags food market kitchen harvest lychee
+make fruit:lychee
+voxel 0.003
+
+preset hairy-rambutans
+about Rambutans with soft red hair
+tags food market kitchen harvest rambutan
+make fruit:rambutan
+voxel 0.003
+
+preset mangosteens
+about Mangosteens, dark purple under a green cap
+tags food market kitchen harvest mangosteen
+make fruit:mangosteen
+voxel 0.003
+
+preset green-guavas
+about Guavas, bumpy and yellow green
+tags food market kitchen harvest guava
+make fruit:guava
+voxel 0.003
+
+preset starfruit-sliced
+about Starfruit, one cut into a star
+tags food market kitchen harvest cut slice starfruit
+make fruit:starfruit cut=across
+voxel 0.003
+
+preset spiny-durian
+about A durian with broad sharp spines
+tags food market kitchen harvest durian
+make fruit:durian
+voxel 0.006
+
+preset pineapple-with-crown
+about A pineapple with its crown of leaves
+tags food market kitchen harvest pineapple
+make fruit:pineapple
+voxel 0.006
+
+preset hairy-coconuts
+about Coconuts with three eyes
+tags food market kitchen harvest coconut
+make fruit:coconut
+voxel 0.006
+
+preset hand-of-bananas
+about A hand of ripe bananas
+tags food market kitchen harvest bananas
+make fruit:bananas
+voxel 0.003
+
+preset green-bananas
+about A hand of bananas that is still green
+tags food market kitchen harvest bananas
+make fruit:bananas ripe=0.15 seed=3
+voxel 0.003
+
+preset purple-figs-cut
+about Purple figs, cut open
+tags food market kitchen harvest cut slice fig
+make fruit:fig cut=half
+voxel 0.003
+
+preset dried-dates
+about Dates, brown, glossy and wrinkled
+tags food market kitchen harvest date
+make fruit:date
+voxel 0.003
+
+preset orange-persimmons
+about Persimmons with four dry leaves on top
+tags food market kitchen harvest persimmon
+make fruit:persimmon
+voxel 0.003
+
+preset pomegranates-cut
+about Pomegranates, one open with rooms full of seeds
+tags food market kitchen harvest cut slice pomegranate
+make fruit:pomegranate cut=half
+voxel 0.003
+
+preset striped-watermelon
+about A watermelon with dark jagged stripes
+tags food market kitchen harvest watermelon
+make fruit:watermelon
+voxel 0.006
+
+preset watermelon-cut-in-half
+about Watermelons, one cut in half
+tags food market kitchen harvest cut slice watermelon
+make fruit:watermelon cut=half count=2
+voxel 0.006
+
+preset netted-cantaloupe
+about A cantaloupe with a cork net
+tags food market kitchen harvest cantaloupe
+make fruit:cantaloupe
+voxel 0.006
+
+preset pale-honeydew
+about A pale smooth honeydew melon
+tags food market kitchen harvest honeydew
+make fruit:honeydew
+voxel 0.006
+
+preset ripe-strawberries
+about Strawberries with seeds in small pits
+tags food market kitchen harvest strawberry
+make fruit:strawberry
+voxel 0.002
+
+preset picked-raspberries
+about Raspberries with fine hairs
+tags food market kitchen harvest raspberry
+make fruit:raspberry
+voxel 0.002
+
+preset picked-blackberries
+about Blackberries, black and glassy
+tags food market kitchen harvest blackberry
+make fruit:blackberry
+voxel 0.002
+
+preset bloomed-blueberries
+about Blueberries under a pale bloom
+tags food market kitchen harvest blueberry
+make fruit:blueberry
+voxel 0.002
+
+preset hairy-gooseberries
+about Gooseberries with pale veins and short hairs
+tags food market kitchen harvest gooseberry
+make fruit:gooseberry
+voxel 0.002
+
+preset strings-of-red-currants
+about Red currants on their strings
+tags food market kitchen harvest red currants
+make fruit:red-currants
+voxel 0.002
+
+preset bunch-of-green-grapes
+about A bunch of green grapes
+tags food market kitchen harvest green grapes
+make fruit:green-grapes
+voxel 0.003
+
+preset bunch-of-red-grapes
+about A bunch of red grapes, some less ripe
+tags food market kitchen harvest red grapes
+make fruit:red-grapes
+voxel 0.003

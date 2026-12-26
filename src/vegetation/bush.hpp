@@ -24,7 +24,7 @@ enum class Set { Spiral, Pairs, Threes, Ranks, Tuft }; // how leaves stand on a 
 
 class BushKit : public FlowerKit {
 public:
-    BushDials w; const BushKind* kind{}; std::vector<Wood> wood; std::vector<Shoot> shoots; BushForm form;
+    BushDials w; const BushKind* kind{}; std::vector<Wood> wood; std::vector<Shoot> shoots; BushForm form; int simpler{}; // simpler: a crown of very many leaves takes them from a lighter level
     using FlowerKit::FlowerKit;
 
     void build(const BushForm& f);                      // fills wood and shoots

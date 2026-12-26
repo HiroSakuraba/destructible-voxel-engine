@@ -1,0 +1,34 @@
+DVE_VEGETATION 1
+field size=60 seed=5 quality=game
+wind speed=1.2 gust=0.4 direction=40
+light sky=physical azimuth=215 height=46 exposure=0.62
+ground soil=loam hills=0 bumps=0.015
+
+# Three rows as growers plant them: bare strips under the trees, mown grass between
+place orchard:fuji-apple x=-4.2 z=0.00 turn=0 seed=1 map=1024
+place orchard:fuji-apple x=-4.2 z=-1.70 turn=77 seed=2 map=1024
+place orchard:fuji-apple x=-4.2 z=-3.40 turn=154 seed=1 map=1024
+place orchard:fuji-apple x=-4.2 z=-5.10 turn=231 seed=2 map=1024
+place orchard:fuji-apple x=-4.2 z=-6.80 turn=308 seed=1 map=1024
+place orchard:fuji-apple x=-4.2 z=-8.50 turn=25 seed=2 map=1024
+place orchard:fuji-apple x=-4.2 z=-10.20 turn=102 seed=1 map=1024
+place orchard:gala-apple x=0.0 z=0.00 turn=0 seed=1 map=1024
+place orchard:gala-apple x=0.0 z=-1.70 turn=77 seed=2 map=1024
+place orchard:gala-apple x=0.0 z=-3.40 turn=154 seed=1 map=1024
+place orchard:gala-apple x=0.0 z=-5.10 turn=231 seed=2 map=1024
+place orchard:gala-apple x=0.0 z=-6.80 turn=308 seed=1 map=1024
+place orchard:gala-apple x=0.0 z=-8.50 turn=25 seed=2 map=1024
+place orchard:gala-apple x=0.0 z=-10.20 turn=102 seed=1 map=1024
+place orchard:pink-lady-apple x=4.2 z=0.00 turn=0 seed=1 map=1024
+place orchard:pink-lady-apple x=4.2 z=-1.70 turn=77 seed=2 map=1024
+place orchard:pink-lady-apple x=4.2 z=-3.40 turn=154 seed=1 map=1024
+place orchard:pink-lady-apple x=4.2 z=-5.10 turn=231 seed=2 map=1024
+place orchard:pink-lady-apple x=4.2 z=-6.80 turn=308 seed=1 map=1024
+place orchard:pink-lady-apple x=4.2 z=-8.50 turn=25 seed=2 map=1024
+place orchard:pink-lady-apple x=4.2 z=-10.20 turn=102 seed=1 map=1024
+
+layer sward density=60 spacing=0.09 footprint=0.02 scale=0.5..0.8 avoid=trees
+plant turf:meadow variants=3
+
+view row x=2.1 z=4.6 eye=1.65 to_x=1.2 to_z=-5 to_eye=1.4 fov=50
+view close x=1.2 z=2.2 eye=1.5 to_x=0 to_z=0 to_eye=1.4 fov=38

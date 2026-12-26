@@ -184,6 +184,8 @@ std::optional<CookedVoxelAsset> voxelize_plant(const PlantAsset& plant, float vo
             const Float3 pa{a.x, a.y, a.z}, pb{b.x, b.y, b.z}, pc{c.x, c.y, c.z};
             const float edge = std::max({length3(pb - pa), length3(pc - pa), length3(pc - pb)});
             if (plant.drawn && !leaf && a.shade >> 24U == 255U && length3(cross3(pb - pa, pc - pa)) < 0.5F * voxel * edge) continue;
+            // A tiny hair is one thin triangle by itself: it has no part in the colour of a cube
+            if (level.indices[t + 1U] == level.indices[t] + 1U && level.indices[t + 2U] == level.indices[t] + 2U && a.u == 0.0F && b.u == 0.0F && c.u == 0.0F && a.v == 0.0F && c.v == 0.0F && length3(pb - pa) < 0.0005F && edge < std::max(voxel, 0.004F)) continue;
             // The corners of a leaf's picture are empty: however small it is, look at its middle too
             const int steps = std::clamp(static_cast<int>(std::ceil(edge / (0.4F * voxel))), leaf ? 5 : 1, 400);
             for (int i = 0; i <= steps; ++i) for (int j = 0; i + j <= steps; ++j) {

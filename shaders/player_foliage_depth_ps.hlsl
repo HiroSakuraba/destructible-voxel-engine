@@ -11,7 +11,9 @@ void main(FoliageVertex i) {
     const float alpha = gLeafColor.SampleGrad(gLeafColorSampler, t.uv, t.dx, t.dy).a;
     // One pixel wide edge, drawn as a share of the frames
     const float edge = (alpha - 0.5F) / max(fwidth(alpha), 1.0e-3F) + 0.5F;
-    clip(gFoliageView.w > 0.5F ? min(edge, alpha * 4.0F) - max(noise, 0.02F) : alpha - 0.5F);
+    // A leaf finer than a pixel has no edge left: it covers the share of the pixel that the map gives, or thin leaves would vanish far away
+    const float fine = smoothstep(0.10F, 0.30F, max(length(t.dx), length(t.dy)) * max(gPlantLeaf.x, 1.0F));
+    clip(gFoliageView.w > 0.5F ? lerp(min(edge, alpha * 4.0F), alpha, fine) - max(noise, 0.02F) : alpha - lerp(0.5F, 0.25F, fine));
     const float wear = gPlantSeason.z * smoothstep(0.42F, 1.0F, i.season.x);
     if (wear > 0.0F && gPlantPicture.w < 0.5F && LeafAges(i)) {
         const float2 q = LeafPlace(i);

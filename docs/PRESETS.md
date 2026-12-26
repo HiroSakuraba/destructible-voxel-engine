@@ -3,7 +3,7 @@
 A preset is a finished set of dials with a plain name: `mossy-river-stone`, `amethyst-geode`, `lava-tube-with-fallen-roof`.
 The list lies in `assets/vegetation/presets`, one text file for each group:
 
-crystals, stones, slabs, cliffs, ores-and-metals, caves, soils, layered-earth, roots, bark-and-wood, burls, mushrooms, moss-and-lichen, grasses, leaves, trees, plants-and-flowers
+crystals, stones, slabs, cliffs, quarries, ores-and-metals, caves, soils, layered-earth, roots, bark-and-wood, burls, mushrooms, moss-and-lichen, grasses, leaves, trees, plants-and-flowers
 
 ## Use one
 

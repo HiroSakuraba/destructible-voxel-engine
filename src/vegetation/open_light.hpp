@@ -6,8 +6,8 @@
 
 namespace dve::vegetation {
 // Builds many small pieces side by side; `give(Builder&, index)` adds one. They are joined in their order, whatever thread made them.
-template <class Give> void in_blocks(Builder& b, std::size_t count, const Give& give) {
-    const std::size_t each = 256U, blocks = (count + each - 1U) / each; std::vector<Builder> made; made.reserve(blocks); for (std::size_t i = 0; i < blocks; ++i) made.emplace_back(b.parts.size());
+template <class Give> void in_blocks(Builder& b, std::size_t count, const Give& give, std::size_t each = 256U) {
+    const std::size_t blocks = (count + each - 1U) / each; std::vector<Builder> made; made.reserve(blocks); for (std::size_t i = 0; i < blocks; ++i) made.emplace_back(b.parts.size());
     geo::build_detail::for_slices(static_cast<int>(blocks), 6U, [&](int k) { const auto from = static_cast<std::size_t>(k) * each; for (std::size_t i = from; i < std::min(count, from + each); ++i) give(made[static_cast<std::size_t>(k)], i); });
     for (const Builder& m : made) for (std::size_t p = 0; p < b.parts.size(); ++p) { auto& to = b.parts[p]; const auto first = static_cast<std::uint32_t>(to.vertices.size()); to.vertices.insert(to.vertices.end(), m.parts[p].vertices.begin(), m.parts[p].vertices.end()); for (const std::uint32_t i : m.parts[p].indices) to.indices.push_back(first + i); }
 }

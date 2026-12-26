@@ -157,7 +157,7 @@ float4 ShadeWater(CrystalPoint p, Material m) {
     mirror += SunSpot(r, .03F);
     // Down to the ground, bent, and back up; the sun has come through the water as well
     float3 v; if (!ClearRefract(d, n, 1 / 1.333F, v)) v = d; float3 bed; float run;
-    if (!PictureHit(x, v, 4.0F / metres, 40, run, bed)) { const float4 b = gBehind.Load(int3(p.clip.xy, 0)); bed = b.rgb; run = b.a > 0 ? max(b.a - gEyeFar, 0) / metres : 2.0F / metres; }
+    if (!PictureHit(x, v, 4.0F / metres, 40, run, bed)) { const float4 b = gBehind.Load(int3(p.clip.xy, 0)); bed = b.rgb; run = b.a > 0 ? max(b.a - gEyeFar, 0) * saturate(-normalize(ToWorld(x) - gCameraWorldPosition.xyz).y / max(-v.y, .2F)) / metres : 2.0F / metres; } // as deep as what lies straight behind, along the bent way
     const float3 y = x + v * run; const float deep = max(x.y - y.y, 0);
     const float3 gone = m.zoneA.xyz; const float murk = m.cloud.x; bed *= exp(-(gone + murk) * (run + deep) * metres);
     const float web = pow(saturate(1 - 2.2F * abs(Noise(float3(ToWorld(y).xz * 9.0F + 1.5F * h, 2.0F), 74u))), 3.0F); bed *= 1 + m.extra.y * saturate(deep * metres * 8) * (1.6F * web - .35F); // light gathers in lines under ripples

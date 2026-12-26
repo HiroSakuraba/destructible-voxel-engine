@@ -1,0 +1,146 @@
+DVE_PRESETS 1
+# Quarries in marble, granite and quartz. The name is what you write: place preset:NAME x=0 z=0
+
+preset blue-marble-quarry-face
+about A sawn wall of blue-green marble in near square blocks, scratched and streaked white
+tags marble blue teal blocks sawn
+make quarry:blue-marble-face
+voxel 0.1
+light sky=physical azimuth=205 height=60 exposure=0.8
+view main x=1 z=17 eye=8 to_x=0 to_z=0 to_eye=8.5 fov=55
+
+preset slate-blue-quarry-corner
+about A deep corner of blue marble, fourteen courses with dry grass on their ledges
+tags marble blue pit ledges streaks
+make quarry:slate-blue-pit
+voxel 0.1
+light sky=physical azimuth=205 height=60 exposure=0.8
+view main x=6 z=14 eye=15 to_x=-3 to_z=-4 to_eye=8 fov=60
+
+preset white-marble-quarry-pool
+about Stepped white marble with black runs around a still green pool
+tags marble white water pool carrara
+make quarry:white-marble-pool
+voxel 0.1
+light sky=physical azimuth=215 height=45 exposure=0.7
+view main x=1 z=13 eye=5.5 to_x=0 to_z=-4 to_eye=5.5 fov=62
+
+preset turquoise-marble-quarry
+about Broad white benches down to turquoise water, with a slope of rubble
+tags marble white water benches
+make quarry:turquoise-marble-quarry
+voxel 0.15
+light sky=physical azimuth=205 height=60 exposure=0.7
+view main x=20 z=40 eye=30 to_x=-2 to_z=-2 to_eye=4 fov=50
+
+preset old-granite-quarry
+about Sawn granite steps under weathered rock and firs
+tags granite grey trees abandoned
+make quarry:old-granite-quarry
+voxel 0.1
+light sky=physical azimuth=205 height=50 exposure=0.7
+view main x=0 z=27 eye=11 to_x=0 to_z=0 to_eye=12 fov=52
+
+preset granite-quarry-pit
+about A square granite pit seen from its brink, muddy pools and cut blocks on the floor
+tags granite deep mud blocks
+make quarry:granite-pit
+voxel 0.12
+light sky=physical azimuth=205 height=65 exposure=0.7
+view main x=6 z=20 eye=26 to_x=0 to_z=-2 to_eye=3 fov=62
+
+preset drilled-granite-benches
+about High benches with the half holes of the drill side by side, a little snow
+tags granite grey drill snow
+make quarry:drilled-granite-benches
+voxel 0.12
+light sky=physical azimuth=225 height=35 exposure=0.7
+view main x=8 z=16 eye=3 to_x=-3 to_z=-3 to_eye=6 fov=62
+
+preset snowy-granite-quarry
+about Dark granite with wavy lips, a line of snow on every one
+tags granite dark winter ledges
+make quarry:snowy-granite-quarry
+voxel 0.1
+light sky=physical azimuth=205 height=45 exposure=0.7
+view main x=2 z=17 eye=11 to_x=-1 to_z=-3 to_eye=9 fov=56
+
+preset banded-granite-quarry-wall
+about A huge pale wall where water ran in curved bands across every block
+tags granite pale huge streaks
+make quarry:banded-granite-wall
+voxel 0.12
+light sky=physical azimuth=205 height=55 exposure=0.7
+view main x=9 z=26 eye=17 to_x=0 to_z=-3 to_eye=11 fov=58
+
+preset white-quartz-quarry
+about Broken white quartz in rough steps, with rust in its cracks
+tags quartz milky white rough
+make quarry:white-quartz-quarry
+voxel 0.1
+light sky=physical azimuth=205 height=45 exposure=0.7
+view main x=2 z=17 eye=5 to_x=-1 to_z=-3 to_eye=5 fov=56
+
+preset dry-white-marble-quarry
+about White marble steps without water, swept clean
+tags marble white clean carrara
+make quarry:white-marble-pool water=0 streaks=0.25 grey=0
+voxel 0.1
+light sky=physical azimuth=215 height=45 exposure=0.6
+view main x=1 z=13 eye=5.5 to_x=0 to_z=-4 to_eye=5.5 fov=62
+
+preset red-granite-quarry
+about Red granite cut in broad steps
+tags granite red blocks
+make quarry:old-granite-quarry stone_color=#8f6a5e grey=0.3
+voxel 0.1
+light sky=physical azimuth=205 height=50 exposure=0.7
+view main x=0 z=27 eye=11 to_x=0 to_z=0 to_eye=12 fov=52
+
+preset black-granite-quarry
+about Black granite benches, drilled and split, with white dust on the floor
+tags granite black dark drill
+make quarry:drilled-granite-benches stone_color=#3a3b3e snow=0 white=0.5 grey=0.15
+voxel 0.12
+light sky=physical azimuth=225 height=45 exposure=0.9
+view main x=8 z=16 eye=3 to_x=-3 to_z=-3 to_eye=6 fov=62
+
+preset green-marble-quarry
+about Green marble in square blocks with white scratches
+tags marble green serpentine blocks
+make quarry:blue-marble-face stone_color=#4c5e53
+voxel 0.1
+light sky=physical azimuth=205 height=60 exposure=0.8
+view main x=1 z=17 eye=8 to_x=0 to_z=0 to_eye=8.5 fov=55
+
+preset rose-quartz-quarry
+about Pale pink quartz in broken steps
+tags quartz pink rose rough
+make quarry:white-quartz-quarry stone_color=#d8c2bf rust=0.1
+voxel 0.1
+light sky=physical azimuth=205 height=45 exposure=0.7
+view main x=2 z=17 eye=5 to_x=-1 to_z=-3 to_eye=5 fov=56
+
+preset flooded-granite-quarry
+about A granite pit that filled with dark green water after the work stopped
+tags granite water lake abandoned
+make quarry:granite-pit water=3 pool=1 murk=0.12 water_color=#2a4a3c heap=0 blocks=0 plants=30
+voxel 0.12
+light sky=physical azimuth=205 height=60 exposure=0.7
+view main x=6 z=20 eye=26 to_x=0 to_z=-2 to_eye=3 fov=62
+
+preset snowed-in-marble-quarry
+about White marble steps under fresh snow, the pool still open
+tags marble white winter snow water
+make quarry:white-marble-pool snow=1 setback=0.12
+voxel 0.1
+light sky=physical azimuth=215 height=35 exposure=0.65
+view main x=3 z=15 eye=16 to_x=-1 to_z=-4 to_eye=3 fov=60
+
+preset small-quarry-corner
+about A corner of cut granite, small enough to stand in any scene
+tags granite small corner prop
+make quarry:old-granite-quarry width=9 deep=6 tall=6 back=2.5 course=0.9 block=1.4 top_plants=0 blocks=3 heap=20 heap_size=0.4
+voxel 0.05
+light sky=physical azimuth=205 height=50 exposure=0.7
+view main x=1 z=10 eye=3.5 to_x=0 to_z=0 to_eye=3 fov=50

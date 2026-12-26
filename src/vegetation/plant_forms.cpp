@@ -181,6 +181,7 @@ std::optional<CookedVoxelAsset> voxelize_plant(const PlantAsset& plant, float vo
             const PlantVertex &a = level.vertices[level.indices[t]], &b = level.vertices[level.indices[t + 1U]], &c = level.vertices[level.indices[t + 2U]];
             const Float3 pa{a.x, a.y, a.z}, pb{b.x, b.y, b.z}, pc{c.x, c.y, c.z};
             const float edge = std::max({length3(pb - pa), length3(pc - pa), length3(pc - pb)});
+            if (plant.drawn && !leaf && a.shade >> 24U == 255U && length3(cross3(pb - pa, pc - pa)) < 0.5F * voxel * edge) continue;
             // The corners of a leaf's picture are empty: however small it is, look at its middle too
             const int steps = std::clamp(static_cast<int>(std::ceil(edge / (0.4F * voxel))), leaf ? 5 : 1, 400);
             for (int i = 0; i <= steps; ++i) for (int j = 0; i + j <= steps; ++j) {

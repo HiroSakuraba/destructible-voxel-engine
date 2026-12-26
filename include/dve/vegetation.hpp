@@ -139,6 +139,7 @@ struct PlantAsset {
     bool stone{};                        // its surface is stone, not wood
     float sunk{};                        // metres by which it must stand higher, so that the ground does not hide its water
     float square{};                      // metres along a side, for ground whose edges fit together; 0: no such thing
+    bool drawn{};                        // points whose phase is 255 are thin lines drawn on a surface: voxels leave out those narrower than half a cube
     float crevices{};                    // 0..1: voxels in narrow places are painted darker, so that small round things show
     std::shared_ptr<const PlantCrystals> crystals; // null: none
     Float3 minimum{}, maximum{};

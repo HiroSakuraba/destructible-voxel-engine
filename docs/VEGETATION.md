@@ -146,6 +146,35 @@ Every dial works on every one of them, so they can be mixed: `cliff:ribs arches=
   `plant="Douglas Fir@2.4,grass:blue-fescue@0.3"`. Large ones need a ledge, small ones also take cracks.
 - `granite=NAME` cuts the wall from any stone above. `moss=` and `lichen=` grow on it. Veins, pockets and ore are for the faces of blocks.
 
+## Quarries: `quarry:NAME`
+
+A pit or a wall that was cut, with its floor. The back wall is at -z and it is open towards +z. Example: `rocks/quarry.veg`.
+
+| Name | What it is |
+| --- | --- |
+| `blue-marble-face` | blue-green marble in a near square grid, scratches, white runs |
+| `slate-blue-pit` | a deep corner of blue marble, each course set back a little, dry grass on the ledges |
+| `turquoise-marble-quarry` | broad white benches, turquoise water, a heap of rubble |
+| `white-marble-pool` | white marble in steps of many depths, a niche, black runs, a still green pool |
+| `old-granite-quarry` | sawn steps under old weathered rock and firs |
+| `granite-pit` | granite on three sides, many shallow bays, mud and cut blocks |
+| `drilled-granite-benches` | benches over 4 metres high with drill holes side by side |
+| `snowy-granite-quarry` | dark granite, wavy lips, snow on every one |
+| `banded-granite-wall` | a huge pale wall, runs bent into curved bands, a wet patch |
+| `white-quartz-quarry` | broken white quartz with rust in its cracks |
+
+- Stone: `granite=NAME` or `marble=NAME` as above, and `stone_color=#rrggbb` gives all of it another colour with its pattern left as it is.
+- Size in metres: `width`, `deep`, `tall`, `back`, `left`, `right` (how thick the rock is on each side, 0 = open), `natural` (share of the height that
+  is old rock). `detail` (0.2 to 3) makes the polygons finer.
+- Cuts: `course`, `course_loose`, `block`, `block_loose`, `joined` (blocks that hang together), `shift` (cuts that do not line up), `setback` (metres each
+  course steps back), `uneven`, `bays`, `bay_size`, `benches`, `bench`, `steps`, `pillars`, `niches`, `hollow` (faces that are hollow).
+- Faces: `edge`, `chips`, `rough`, `drilled`, `broken` (shares; the rest is sawn), `cracks`, `crack_size`, `crack_angle`, `scratches`, `lips`, `joints`.
+- Colour, 0 to 1: `streaks` (black), `brown_streaks`, `white`, `rust`, `wet`, `grey` (old skin), `tones` (how unlike the blocks are), `streak_size`, `streak_long`, `bend`.
+- What lies on it: `soil`, `snow`, `dust`, `silt`, `bumps`, `blocks`, `heap`, `heap_size`; `water` (metres deep), `pool` (share of the floor), `murk`, `ripples`.
+- Plants: `plants` with `plant`, `top_plants` with `top_plant`, written as for great walls. `moss=` and `lichen=` grow on it.
+
+They are large: voxels of 0.1 to 0.15 are fine for a whole one, 0.05 for a small one.
+
 ### Veins, pockets and crystals in a face
 
 `cliff:pegmatite` is granite with an open pocket of smoky quartz and feldspar. Any other face takes the same dials:

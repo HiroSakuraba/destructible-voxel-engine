@@ -13,6 +13,9 @@
   among the 250 colours a voxel object can have.
 - Great walls (`cliff:big-wall`, `ribs`, `headland` ... 9 kinds): continuous rock with arches that shells left, pillars, corners, ribs, lying
   sheets, splinters, crack nets, water streaks, gold and grey faces, lichen, and plants on ledges and in cracks. Some 60 dials, polygons or voxels.
+- Quarries (`quarry:`, 10 kinds in marble, granite and quartz): courses of cut blocks, benches, bays and corners, saw and drill marks, chipped lips,
+  cracks, runs of black, brown, white and rust, snow, mud, pools, loose blocks and heaps, old rock and firs on top. Some 60 dials, polygons or
+  voxels, and 18 presets.
 - Veins, open pockets and see-through crystals in rock faces (`cliff:pegmatite`, or `pocket`, `lining`, `scattered` on any face).
 - Hand-sized rocks with crystals growing in them (`specimen:`, 6 kinds) and native metals (`metal:`, 10 kinds).
 - Ore veins in rock faces: `ore=NAME` on any `cliff:NAME`, and three ores of native metal.

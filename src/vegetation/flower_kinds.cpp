@@ -213,18 +213,18 @@ const std::vector<FlowerKind>& spring_and_meadow() {
 
 std::vector<std::string> flower_names() { std::vector<std::string> names; for (const auto* list : {&spring_and_meadow(), &meadow_and_tropics()}) for (const FlowerKind& q : *list) names.emplace_back(q.name); return names; }
 
-bool grow_flower(const PlantSpec& spec, std::map<std::string, std::string>& settings, PlantAsset& out, std::string* error) {
+bool grow_flower(const PlantSpec& spec, std::map<std::string, std::string>& settings, PlantAsset& out, const Bends& bends, std::string* error) {
     const std::string name = spec.species.substr(7U); const FlowerKind* kind = nullptr;
     for (const auto* list : {&spring_and_meadow(), &meadow_and_tropics()}) for (const FlowerKind& q : *list) if (name == q.name) kind = &q;
     if (kind == nullptr) { std::string known; for (const std::string& q : flower_names()) known += (known.empty() ? "" : ", ") + q; set_error(error, "no flower is called '" + name + "'; there are " + known); return false; }
-    const bool film = spec.quality == PlantQuality::Film; FlowerDials d; float map = film ? 1024.0F : 256.0F;
+    const bool film = spec.quality == PlantQuality::Film; FlowerDials d; d.bends = bends; float map = film ? 1024.0F : 256.0F;
     struct Dial { const char* key; float* value; float low, high; };
     for (const Dial& q : {Dial{"flowers", &d.flowers, 0, 6}, {"flower_size", &d.size, 0.1F, 6}, {"open", &d.open, 0, 1.5F}, {"stems", &d.stems, 0.1F, 12}, {"leaves", &d.leaves, 0, 6}, {"leaf_size", &d.leafSize, 0.1F, 5}, {"leaf_width", &d.leafWidth, 0.1F, 5}, {"tall", &d.tall, 0.2F, 5}, {"spread", &d.spread, 0.1F, 10}, {"droop", &d.droop, -1, 4}, {"ruffle", &d.ruffle, 0, 5}, {"buds", &d.buds, 0, 4}, {"vary", &d.vary, 0, 4}, {"veins", &d.veins, 0, 3}, {"hairs", &d.hairs, 0, 4}, {"pale", &d.pale, 0, 1}, {"dark", &d.dark, 0, 1}, {"wilt", &d.wilt, 0, 1}, {"map", &map, 64, 4096}}) if (!take_number(settings, q.key, *q.value, q.low, q.high, error)) return false;
     constexpr std::array<const char*, 4> kColors{"petal_color", "second_color", "centre_color", "leaf_color"};
     for (std::size_t i = 0; i < 4U; ++i) { d.own[i] = settings.contains(kColors[i]); if (!take_color(settings, kColors[i], d.color[i], error)) return false; }
     const auto look = std::make_shared<LeafLook>(); if (!look->read(settings, d, kind->down, error)) return false; look->seed = spec.seed * 53U + 11U; look->texels = std::max(256U, 2U * std::bit_floor(static_cast<std::uint32_t>(map)));
     out.materials = flower_skins(std::bit_floor(static_cast<std::uint32_t>(map)), spec.seed * 31U + 7U, d.veins);
-    for (int l = 0; l < 4; ++l) { Builder b{kFlowerSkins}; FlowerKit k{b, spec.seed, d, l, film}; k.look = look; kind->grow(k); out.levels.push_back(b.take()); }
+    for (int l = 0; l < 4; ++l) { Builder b{kFlowerSkins}; FlowerKit k{b, spec.seed, d, l, film}; k.look = look; k.freshen = true; kind->grow(k); out.levels.push_back(b.take()); }
     look->dress(out.materials, out.autumn, 0.35F);
     if (spec.heightMeters > 0.0F) { const float s = spec.heightMeters / kind->height; for (PlantLevel& l : out.levels) for (PlantVertex& v : l.vertices) { v.x *= s; v.y *= s; v.z *= s; } }
     out.autumn.still = false; return true;

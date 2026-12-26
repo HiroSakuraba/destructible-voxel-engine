@@ -56,7 +56,7 @@ Line FlowerKit::rod(Float3 from, Float3 up, Float3 out, float length, float bend
         const float t = static_cast<float>(i) / static_cast<float>(steps), a = bend * std::pow(t, late); l.points.push_back(q);
         q = q + unit3(up * std::cos(a) + out * std::sin(a) + side * (sway * std::sin(w + 5.0F * t)) + out * (sway * std::cos(w + 4.0F * t))) * (length / static_cast<float>(steps));
     }
-    return l;
+    bend_line(l.points, d.bends, limber, static_cast<std::uint32_t>(w * 1.0e6F)); return l;
 }
 
 void FlowerKit::stem(const Line& line, float r0, float r1, Float3 low, Float3 high, std::uint32_t skin, int sides) {
@@ -177,8 +177,8 @@ void LeafLook::dress(std::vector<PlantMaterial>& skins, PlantAutumn& autumn, flo
 
 Frame FlowerKit::card(const Frame& f, const Card& p) {
     const LeafBlades& all = *look->blades; Rolls own = aside(); const int pick = static_cast<int>(own() * 3.999F); const LeafBlades::Tile& t = all.tiles[static_cast<std::size_t>(pick)]; const float wave = own(0.0F, kTurn), tone = own(0.86F, 1.12F), hue = own(-1.0F, 1.0F) * std::min(d.vary, 2.0F), loose = 0.055F * std::min(d.vary, 2.0F), skew = own(-0.12F, 0.12F) * d.vary;
-    constexpr int kSteps = 20; std::array<Float3, kSteps + 1> line{}; Float3 q = f.at; const float bend = p.bend * d.droop * own(0.7F, 1.35F);
-    for (int i = 0; i <= kSteps; ++i) { line[static_cast<std::size_t>(i)] = q; const float a = bend * std::pow(static_cast<float>(i) / kSteps, 1.4F); q = q + (f.y * std::cos(a) - f.z * std::sin(a)) * (p.length / kSteps); }
+    constexpr int kSteps = 20; std::array<Float3, kSteps + 1> line{}; Float3 q = f.at; const float bend = p.bend * d.droop * own(0.7F, 1.35F) + 0.35F * (d.bends.gravity - 1.0F), bow = own(-0.30F, 0.30F) * d.bends.wander * limber, bow2 = own(-0.35F, 0.35F) * d.bends.wander * limber; // no two leaves lie quite the same way
+    for (int i = 0; i <= kSteps; ++i) { line[static_cast<std::size_t>(i)] = q; const float a = bend * std::pow(static_cast<float>(i) / kSteps, 1.4F); const float t = static_cast<float>(i) / kSteps; q = q + unit3(f.y * std::cos(a) - f.z * std::sin(a) + f.x * (bow * t + bow2 * std::sin(6.0F * t)) + f.z * (0.5F * bow2 * std::sin(5.0F * t + 1.0F) - 0.42F * bow2)) * (p.length / kSteps); }
     // Where the leaf reaches on its tile, row by row
     std::array<float, 64> left{}, right{}; int first = 63, last = 0; for (int y = 0; y < 64; ++y) { left[static_cast<std::size_t>(y)] = 1.0F; right[static_cast<std::size_t>(y)] = 0.0F; for (int x = 0; x < 64; ++x) if (t.cover[static_cast<std::size_t>((63 - y) * 64 + x)] != 0U) { left[static_cast<std::size_t>(y)] = std::min(left[static_cast<std::size_t>(y)], static_cast<float>(x) / 64.0F); right[static_cast<std::size_t>(y)] = std::max(right[static_cast<std::size_t>(y)], static_cast<float>(x + 1) / 64.0F); first = std::min(first, y); last = std::max(last, y); } }
     const int nu = 2 * std::max(1, cut(static_cast<int>(6.0F * p.detail + 0.5F), 1)), nv = cut(static_cast<int>(15.0F * p.detail), 2); const float low = static_cast<float>(first) / 64.0F, high = static_cast<float>(last + 1) / 64.0F; std::vector<std::array<float, 2>> rows(static_cast<std::size_t>(nv) + 1U);
@@ -192,7 +192,7 @@ Frame FlowerKit::card(const Frame& f, const Card& p) {
     };
     const auto spot = [&](float u, float v) { const float x = std::clamp(v, 0.0F, 1.0F) * static_cast<float>(nv); const auto i = std::min(static_cast<std::size_t>(x), static_cast<std::size_t>(nv - 1)); const float k = x - static_cast<float>(i); return std::array<float, 2>{std::lerp(std::lerp(rows[i][0], rows[i + 1U][0], k), std::lerp(rows[i][1], rows[i + 1U][1], k), u), std::lerp(low, high, v)}; };
     // The map holds the usual colour; a leaf only tells how it differs
-    const Float3 ref = look->color, base{p.color.x * tone * (1.0F + 0.16F * hue), p.color.y * tone * (1.0F + 0.04F * hue), p.color.z * tone * (1.0F - 0.10F * hue)}; const auto differs = [&](Float3 c) { return Float3{std::min(1.0F, 0.72F * c.x / std::max(ref.x, 0.004F)), std::min(1.0F, 0.72F * c.y / std::max(ref.y, 0.004F)), std::min(1.0F, 0.72F * c.z / std::max(ref.z, 0.004F))}; };
+    const Float3 ref = look->color; Float3 base{p.color.x * tone * (1.0F + 0.16F * hue), p.color.y * tone * (1.0F + 0.04F * hue), p.color.z * tone * (1.0F - 0.10F * hue)}; if (freshen && own() < 0.18F * look->young) base = mix(base, Float3{base.x * 1.9F + 0.015F, base.y * 1.38F, base.z * 0.9F}, 0.8F); const auto differs = [&](Float3 c) { return Float3{std::min(1.0F, 0.72F * c.x / std::max(ref.x, 0.004F)), std::min(1.0F, 0.72F * c.y / std::max(ref.y, 0.004F)), std::min(1.0F, 0.72F * c.z / std::max(ref.z, 0.004F))}; };
     const float cell = 1.0F / static_cast<float>(kBladeTiles), u0 = static_cast<float>(pick % kBladeTiles), v0 = static_cast<float>(pick / kBladeTiles); const std::size_t from = b.parts[kNetLeaf].vertices.size();
     b.sheet(kNetLeaf, nu, nv, phase, [&](float u, float v) { const auto o = spot(u, v); return place(o[0], v < 0.0F || v > 1.0F ? std::lerp(low, high, v) : o[1]); },
         [&](float u, float v) { const float s = std::abs(2.0F * u - 1.0F); Float3 c = base; if (p.ribs > 0.0F) c = mix(c, p.rib, p.ribs * soft(0.16F, 0.05F, s) * soft(1.0F, 0.8F, v)); if (p.edges > 0.0F) c = mix(c, p.edge, p.edges * soft(0.75F, 0.97F, s)); if (d.wilt > 0.0F) c = mix(c, Float3{0.35F, 0.24F, 0.09F}, 0.9F * d.wilt * soft(0.8F - d.wilt, 1.2F - d.wilt, std::max(v, s))); return paint(differs(c), p.light); },
@@ -260,6 +260,7 @@ void FlowerKit::pod(const Line& line, float radius, float foot, float widest, fl
 void FlowerKit::strap(Float3 at, Float3 out, float length, float width, float rise, float arch, Float3 color, Float3 tip, float fold, float mid, float widest, float point, Float3 midColor) {
     length *= d.leafSize; const float bend = arch * d.droop * r(0.7F, 1.25F), half = 0.5F * width * d.leafWidth * wide(), twist = r(-0.7F, 0.7F) * d.vary, sway = r(-0.14F, 0.14F) * d.vary, tone = r(0.86F, 1.14F), where = r(1.6F, 2.4F); const Float3 across = unit3(cross3({0, 1, 0}, out)); Line l; Float3 q = at; constexpr int kSteps = 24;
     for (int i = 0; i <= kSteps; ++i) { const float t = static_cast<float>(i) / kSteps, a = std::min(rise + bend * std::pow(t, where), 2.9F); l.points.push_back(q); q = q + (out * std::sin(a) + Float3{0, std::cos(a), 0} + across * (sway * t)) * (length / kSteps); if (q.y < 0.002F && at.y >= 0.0F) q.y = 0.002F; }
+    bend_line(l.points, d.bends, 0.55F * limber, static_cast<std::uint32_t>(where * 1.0e6F)); if (at.y >= 0.0F) for (Float3& o : l.points) o.y = std::max(o.y, 0.002F);
     b.sheet(kLineLeaf, cut(6, mid > 0.0F ? 2 : 1), cut(24, 4), phase, [&](float u, float v) {
         const Float3 o = l.at(v), t = l.way(v); Float3 x = unit3(across - t * dot3(across, t)); const Float3 z = cross3(x, t); const float k = twist * v * v; x = x * std::cos(k) + z * std::sin(k); const Float3 n = cross3(x, t); const float s = 2.0F * u - 1.0F, w = half * std::max(0.012F, std::pow(outline(v, 0.72F, widest, 0.25F), point));
         return o + x * (s * w) + n * (std::abs(s) * w * fold);

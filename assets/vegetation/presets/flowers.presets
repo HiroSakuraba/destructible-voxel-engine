@@ -1,0 +1,194 @@
+DVE_PRESETS 1
+# Garden, wild and tropical flowers. The name is what you write: place preset:NAME x=0 z=0
+
+preset yellow-daffodils
+about Yellow daffodils with long ruffled trumpets
+tags garden spring yellow bulb
+make flower:daffodil
+voxel 0.008
+
+preset white-snowdrops
+about Snowdrops, the first white bells of the year
+tags garden winter spring white bulb
+make flower:snowdrop
+voxel 0.004
+
+preset purple-crocuses
+about Purple crocuses with orange threads
+tags garden spring purple bulb
+make flower:crocus
+voxel 0.003
+
+preset yellow-water-iris
+about Tall yellow irises of ponds and ditches
+tags pond wetland yellow
+make flower:yellow-iris
+voxel 0.008
+
+preset blue-siberian-iris
+about Slim blue-violet irises with veined petals
+tags garden blue purple
+make flower:siberian-iris
+voxel 0.008
+
+preset pink-foxgloves
+about Tall spires of spotted pink bells
+tags forest garden pink poison
+make flower:foxglove
+voxel 0.008
+
+preset blue-lupines
+about Upright candles of blue lupine over fingered leaves
+tags meadow garden blue
+make flower:lupine
+voxel 0.008
+
+preset purple-coneflowers
+about Purple coneflowers with spiky orange hearts
+tags prairie garden purple
+make flower:coneflower
+voxel 0.008
+
+preset black-eyed-susans
+about Yellow stars with dark domes on hairy stems
+tags prairie garden yellow
+make flower:black-eyed-susan
+voxel 0.008
+
+preset blue-cornflowers
+about Bright blue cornflowers from the edge of a field
+tags meadow farm blue
+make flower:cornflower
+voxel 0.008
+
+preset red-and-yellow-columbine
+about Nodding columbines with long spurs
+tags forest garden red yellow
+make flower:columbine
+voxel 0.008
+
+preset white-trilliums
+about Three white petals over three leaves
+tags forest spring white
+make flower:trillium
+voxel 0.005
+
+preset lily-of-the-valley
+about Small white bells between broad leaves
+tags forest spring white poison
+make flower:lily-of-the-valley
+voxel 0.004
+
+preset golden-buttercups
+about Shiny yellow buttercups
+tags meadow yellow
+make flower:buttercup
+voxel 0.005
+
+preset marsh-marigolds
+about Golden cups over round leaves in wet ground
+tags wetland stream yellow
+make flower:marsh-marigold
+voxel 0.005
+
+preset pink-fireweed
+about Tall pink spikes that follow a forest fire
+tags mountain forest pink
+make flower:fireweed
+voxel 0.01
+
+preset woolly-edelweiss
+about The white felted star of the Alps
+tags mountain alpine white woolly
+make flower:edelweiss
+voxel 0.003
+
+preset red-hot-pokers
+about Orange and yellow torches over a tuft of leaves
+tags garden orange africa
+make flower:red-hot-poker
+voxel 0.008
+
+preset checkered-fritillaries
+about Nodding purple bells with a chessboard pattern
+tags meadow spring purple
+make flower:fritillary
+voxel 0.004
+
+preset moth-orchid
+about A white and pink orchid for the window sill
+tags tropical house white pink
+make flower:moth-orchid
+voxel 0.005
+
+preset ruffled-corsage-orchid
+about A big ruffled lilac orchid
+tags tropical house purple
+make flower:corsage-orchid
+voxel 0.004
+
+preset red-bromeliad
+about A rosette with a red heart that holds water
+tags tropical jungle red
+make flower:bromeliad
+voxel 0.005
+
+preset bird-of-paradise-flower
+about Orange and blue flowers like the head of a crane
+tags tropical garden orange blue
+make flower:bird-of-paradise
+voxel 0.01
+
+preset hanging-lobster-claws
+about Hanging red and yellow heliconia
+tags tropical jungle red yellow
+make flower:heliconia
+voxel 0.015
+
+preset banana-plant
+about A banana plant with torn leaves and a bunch of fruit
+tags tropical farm fruit
+make flower:banana
+voxel 0.03
+
+preset pink-lotus
+about Pink lotus flowers above round leaves
+tags pond water pink sacred
+make flower:lotus
+voxel 0.01
+
+preset floating-water-hyacinth
+about Lilac flowers on swollen floating stems
+tags pond water purple
+make flower:water-hyacinth
+voxel 0.005
+
+preset trumpet-pitcher-plants
+about Tall veined tubes that catch flies
+tags bog carnivorous red green
+make flower:pitcher-plant
+voxel 0.006
+
+preset hanging-monkey-cups
+about Hanging jugs that catch insects
+tags jungle carnivorous red
+make flower:monkey-cup
+voxel 0.005
+
+preset venus-flytrap
+about Toothed red traps, open and closed
+tags bog carnivorous red
+make flower:flytrap
+voxel 0.002
+
+preset sticky-sundew
+about Leaves with drops of glue on red hairs
+tags bog carnivorous red dew
+make flower:sundew
+voxel 0.002
+
+preset windblown-foxgloves
+about Foxgloves pushed over by the wind
+tags forest garden wind
+make flower:foxglove windswept=1.5 wander=1.6
+voxel 0.008

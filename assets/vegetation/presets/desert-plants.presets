@@ -1,0 +1,50 @@
+DVE_PRESETS 1
+# Cacti and other plants of dry land. The name is what you write: place preset:NAME x=0 z=0
+
+preset giant-saguaro
+about The tall armed cactus of Arizona
+tags desert cactus arizona
+make desert:saguaro
+voxel 0.03
+
+preset prickly-pear-in-fruit
+about Flat spiny pads with red fruit
+tags desert cactus red
+make desert:prickly-pear
+voxel 0.012
+
+preset woolly-old-man-cactus
+about A column wrapped in long white hair
+tags desert cactus white hair
+make desert:old-man-cactus
+voxel 0.012
+
+preset aloe-vera-plant
+about A clump of thick toothed leaves
+tags desert medicine house
+make desert:aloe-vera
+voxel 0.008
+
+preset quiver-tree
+about A tree aloe with peeling golden bark
+tags desert africa tree
+make desert:tree-aloe
+voxel 0.03
+
+preset flaming-ocotillo
+about Long thorny wands with red tips
+tags desert red thorn
+make desert:ocotillo
+voxel 0.02
+
+preset madagascar-palm-plant
+about A spiny silver trunk with a tuft of leaves
+tags desert africa spiny
+make desert:madagascar-palm
+voxel 0.012
+
+preset living-stones
+about Plants that look like pebbles
+tags desert africa small
+make desert:living-stones
+voxel 0.002

@@ -31,11 +31,11 @@ constexpr FungusKind K[] = {
     {"indigo-milk-cap", 'c', .10F, .45F, .20F, 0, .22F, .30F, .05F, .3F, .12F, 0, .15F, 'g', 144, 'z', .7F, 0x3E66A8, 0x7C9CC8, 0x2C56A6, 0x5578B0, 0x274683, .30F, .2F, 3, 1.4F, false, false},
     {"green-russula", 'c', .11F, .65F, .24F, 0, .22F, .18F, .06F, .10F, 0, 0, .15F, 'g', 144, 'c', 1.0F, 0x86A488, 0xC6D2B4, 0xF0E9D6, 0xF0EADC, 0, .10F, .18F, 2, 1.6F, false, false},
     {"parrot-waxcap", 'c', .035F, 1.5F, .13F, 0, .75F, 0, .05F, .05F, .05F, 0, .12F, 'g', 40, ' ', 0, 0x4F8A2C, 0xE08F1E, 0xE0B536, 0xB6B23C, 0, 1.0F, .45F, 5, 1.8F, false, false},
-    {"emperor-bolete", 'c', .11F, .9F, .24F, .1F, .42F, 0, .05F, .2F, 0, 0, .28F, 'p', 60, 'c', .35F, 0x9A7468, 0xB58F80, 0xCFC0A8, 0x9C7468, 0, .06F, .1F, 1, 1.5F, false, false},
+    {"emperor-bolete", 'c', .11F, .9F, .24F, .1F, .42F, 0, .05F, .2F, 0, 0, .28F, 'p', 60, 'c', .35F, 0x5E3A2A, 0x7E5440, 0xCFC0A8, 0x8E6450, 0, .06F, .1F, 1, 1.5F, false, false},
     {"bonnet", 'c', .022F, 3.6F, .055F, 0, 1.05F, 0, .03F, 0, 0, 0, .08F, 'g', 32, 'f', 1.0F, 0x8B7C6C, 0xC4B8A4, 0xE4DCCC, 0x9A8C7A, 0, .15F, .6F, 14, 1.0F, true, false},
     // Tufts
     {"honey", 'c', .05F, 1.8F, .13F, .15F, .55F, 0, .06F, .12F, .05F, 0, .14F, 'g', 80, 's', .35F, 0xC98A22, 0xE3B348, 0xE8D49C, 0xD29A5C, 0x5C3312, .40F, .28F, 22, .62F, true, true},
-    {"chestnut", 'c', .035F, 2.0F, .15F, .1F, .75F, 0, .03F, .20F, 0, 0, .16F, 'g', 64, 's', .55F, 0xB5661A, 0xDFA848, 0xC79A5C, 0xDCC088, 0xF0DDA8, .75F, .25F, 18, .55F, true, false},
+    {"chestnut", 'c', .035F, 2.0F, .15F, .1F, .75F, 0, .03F, .20F, 0, 0, .16F, 'g', 64, 's', .55F, 0x8C4A1A, 0xC08440, 0xB8925C, 0xC8A670, 0xEBD8AC, .75F, .25F, 18, .55F, true, false},
     {"beech-mushroom", 'c', .024F, 2.4F, .26F, .15F, .75F, 0, .02F, .25F, 0, 0, .25F, 'g', 48, 'b', .25F, 0xEFE7D6, 0xF2ECDF, 0xEDE4D2, 0xF1EBDF, 0, .20F, .40F, 20, .55F, true, false},
     {"enoki", 'c', .010F, 11.0F, .24F, 0, .90F, 0, 0, .3F, 0, 0, .3F, 's', 0, ' ', 0, 0xF2E9C8, 0xF4ECD0, 0xF0E6C4, 0xF1E8C8, 0, .35F, .55F, 130, .42F, true, false},
     // Funnels
@@ -327,7 +327,7 @@ void Grower::fruit(Builder& b, const Fruit& fruit, float detail) const {
         for (int i = 0; i < count; ++i) {
             const float z = 0.97F - 0.95F * (static_cast<float>(i) + 0.5F) / static_cast<float>(count), a = static_cast<float>(i) * 2.39996F, s = std::sqrt(1.0F - z * z); const Float3 out = unit3(f.x * (std::cos(a) * s) + f.y * (std::sin(a) * s) + f.z * z);
             Frame g; g.y = unit3(out + Float3{roll(-1, 1), roll(-0.2F, 1), roll(-1, 1)} * 0.35F); Float3 hold = up * (1.25F - 0.75F * z) + lean * z + f.x * (z * std::cos(a * 1.7F)) + f.y * (z * std::sin(a * 1.7F)); g.x = unit3(cross3(g.y, hold)); g.z = cross3(g.x, g.y); g.at = root + out * (R * roll(0.48F, 0.72F));
-            Rolls own{fruit.code + static_cast<std::uint32_t>(i) * 977U}; const std::uint32_t c = tone(own); cap(b, g, R * each * roll(0.75F, 1.2F), 0.0F, R * 0.03F, roll(0.3F, 1.0F), own, c, static_cast<std::uint32_t>(i * 37) & 255U, detail * 0.6F);
+            Rolls own{fruit.code + static_cast<std::uint32_t>(i) * 977U}; const std::uint32_t c = tone(own); cap(b, g, R * each * roll(0.75F, 1.2F), 0.0F, R * 0.03F, roll(0.3F, 1.0F), own, c, static_cast<std::uint32_t>(i * 37) & 255U, detail * 0.95F);
         }
     }
 }

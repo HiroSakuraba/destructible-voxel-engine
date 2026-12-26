@@ -1,0 +1,14 @@
+DVE_VEGETATION 1
+# One plant, five times, with other bend dials. Left to right: straight, as it grows, heavy, gnarled (white noise), windswept
+field size=24 spacing=0.5 seed=1 quality=game
+wind speed=0
+light sky=physical azimuth=215 height=44 exposure=0.62
+ground soil=sand hills=0 bumps=0.02 tile=1.5 shade=0.4 cover=0
+
+place desert:ocotillo x=-6 z=0 wander=0 kink=0 rise=0 gravity=0 height=2.6
+place desert:ocotillo x=-3 z=0 height=2.6
+place desert:ocotillo x=0 z=0 gravity=3.5 rise=2.5 height=2.6
+place desert:ocotillo x=3 z=0 wander=2 wander_color=1 kink=3 height=2.6
+place desert:ocotillo x=6 z=0 windswept=2 height=2.6
+
+view main x=0 z=13 eye=2.2 to_x=0 to_z=0 to_eye=1.2 fov=36

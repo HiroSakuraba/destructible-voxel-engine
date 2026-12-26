@@ -1,0 +1,164 @@
+DVE_PRESETS 1
+# Shrubs, hedges, climbers and what hangs from trees. The name is what you write: place preset:NAME x=0 z=0
+
+preset purple-lilac-bush
+about A lilac full of scented purple flower heads
+tags garden spring purple
+make bush:lilac
+voxel 0.02
+
+preset pink-camellia
+about A dark shiny shrub with full pink flowers
+tags garden pink evergreen
+make bush:camellia
+voxel 0.015
+
+preset golden-forsythia
+about Bare arching canes covered in yellow stars
+tags garden spring yellow
+make bush:forsythia
+voxel 0.015
+
+preset bright-azalea
+about A low bush hidden under pink flowers
+tags garden spring pink
+make bush:azalea
+voxel 0.01
+
+preset rosemary-bush
+about Upright twigs with needle leaves and blue flowers
+tags garden herb kitchen blue
+make bush:rosemary
+voxel 0.008
+
+preset silver-sagebrush
+about The grey-green brush of the dry West
+tags desert steppe silver
+make bush:sagebrush
+voxel 0.01
+
+preset red-stemmed-dogwood
+about Blood-red winter stems
+tags garden winter red
+make bush:red-dogwood
+voxel 0.015
+
+preset creeping-juniper-mat
+about A flat blue-green mat of juniper
+tags garden rock evergreen
+make bush:creeping-juniper
+voxel 0.01
+
+preset spiny-yellow-gorse
+about A dense thorn bush with yellow flowers
+tags moor coast yellow thorn
+make bush:gorse
+voxel 0.012
+
+preset king-protea-bush
+about Huge pink flower heads from the Cape
+tags africa pink
+make bush:king-protea
+voxel 0.01
+
+preset red-bottlebrush
+about Red brushes at the ends of the twigs
+tags australia garden red
+make bush:bottlebrush
+voxel 0.015
+
+preset pink-oleander
+about A tall roadside shrub with pink flowers
+tags mediterranean pink poison
+make bush:oleander
+voxel 0.015
+
+preset wild-dog-rose
+about Arching thorny canes with pale pink roses
+tags hedge meadow pink thorn
+make bush:dog-rose
+voxel 0.012
+
+preset purple-beautyberry
+about Clusters of bright purple berries
+tags garden autumn purple berry
+make bush:beautyberry
+voxel 0.01
+
+preset ripe-blueberry-bush
+about Blueberries with a pale bloom
+tags farm fruit blue berry
+make bush:blueberry
+voxel 0.01
+
+preset silky-pussy-willow
+about Bare twigs with grey silk buds
+tags spring stream silver
+make bush:pussy-willow
+voxel 0.012
+
+preset red-hibiscus
+about Big red flowers with a long yellow column
+tags tropical garden red
+make bush:hibiscus
+voxel 0.012
+
+preset winterberry-holly
+about Red berries on bare winter twigs
+tags winter red berry
+make bush:winterberry
+voxel 0.012
+
+preset clipped-box-hedge
+about A low clipped hedge
+tags garden formal green
+make bush:box-hedge
+voxel 0.015
+
+preset tall-yew-hedge
+about A tall dark clipped hedge
+tags garden formal dark
+make bush:yew-hedge
+voxel 0.02
+
+preset spiral-topiary-tree
+about An evergreen cut into a spiral
+tags garden formal green
+make bush:spiral-topiary
+voxel 0.015
+
+preset hanging-wisteria
+about Long lilac flower chains from a twisted trunk
+tags garden climber purple
+make bush:wisteria
+voxel 0.02
+
+preset ripe-grapevine
+about A vine on wires with blue grapes
+tags farm vineyard fruit climber
+make bush:grapevine
+voxel 0.015
+
+preset purple-clematis
+about Large purple stars on a post
+tags garden climber purple
+make bush:clematis
+voxel 0.015
+
+preset scented-honeysuckle
+about Cream and pink trumpets on a twining stem
+tags garden climber pink
+make bush:honeysuckle
+voxel 0.012
+
+preset twisted-jungle-lianas
+about Woody ropes that hang and loop
+tags jungle climber rope
+make bush:liana
+voxel 0.03
+
+preset spanish-moss-branch
+about Grey beards that hang from a branch
+tags swamp tree grey hanging
+make bush:spanish-moss
+voxel 0.015

@@ -252,3 +252,51 @@ about Blue see-through mushrooms
 tags fantasy magic blue
 make fungus:bonnet cap_color=#2a7bd8 rim_color=#8fd0ff stem_color=#d8ecff fungus_light=1 fungus_size=3
 voxel 0.003
+
+preset dark-emperor-bolete
+about A thick bolete with a dark brown cap
+tags food forest brown
+make fungus:emperor-bolete
+voxel 0.003
+
+preset brown-chestnut-mushrooms
+about Brown caps with white flakes at the rim
+tags food wood brown
+make fungus:chestnut
+voxel 0.003
+
+preset white-beech-mushrooms
+about A tight tuft of small pale caps on long stems
+tags food white tuft
+make fungus:beech-mushroom
+voxel 0.003
+
+preset king-oyster-mushrooms
+about Fat white stems under small brown caps
+tags food white
+make fungus:king-oyster
+voxel 0.003
+
+preset orange-lobster-mushroom
+about A lumpy orange-red mushroom like a cooked lobster
+tags food orange red
+make fungus:lobster
+voxel 0.003
+
+preset tiny-fan-mushrooms
+about Small pale fans on dead wood
+tags wood shelf white
+make fungus:little-fan
+voxel 0.003
+
+preset grey-maitake
+about A big rosette of grey-brown fronds at the foot of an oak
+tags food forest grey
+make fungus:maitake
+voxel 0.003
+
+preset devils-cigar-star
+about A dark cigar that opens into a leathery star
+tags rare star brown
+make fungus:devils-cigar
+voxel 0.003

@@ -1,5 +1,6 @@
 #pragma once
 // What flowers are put together with: petals, bells, cones, stamens, leaves, stems. Any plant that bears flowers can use them.
+#include "bend.hpp"
 #include "leaf_blade.hpp"
 #include "plant_builder.hpp"
 
@@ -12,6 +13,7 @@ enum : std::uint32_t { kPetalSkin, kNetLeaf, kLineLeaf, kPlainSkin, kGlossSkin, 
 struct FlowerDials {
     float flowers{1}, size{1}, open{1}, stems{1}, leaves{1}, leafSize{1}, leafWidth{1}, tall{1}, spread{1}, droop{1}, ruffle{1}, buds{1}, vary{1}, veins{1}, hairs{1}, pale{0}, dark{0}, wilt{0};
     std::array<Float3, 4> color{}; std::array<bool, 4> own{}; // petal_color, second_color, centre_color, leaf_color
+    Bends bends;
 };
 
 // How the skin of leaves is made: one set of blades for each plant, shaped after the first broad leaf that it draws.
@@ -74,7 +76,7 @@ struct Line {
 
 class FlowerKit {
 public:
-    Builder& b; Rolls r; FlowerDials d; int tier{}; bool film{}; std::uint32_t phase{}; std::shared_ptr<LeafLook> look;
+    Builder& b; Rolls r; FlowerDials d; int tier{}; bool film{}; std::uint32_t phase{}; std::shared_ptr<LeafLook> look; bool freshen{}; float limber{1}; // limber: how easily its stems bend; freshen: some leaves are new ones; bushes see to that themselves
     FlowerKit(Builder& to, std::uint32_t seed, const FlowerDials& dials, int level, bool fine) : b(to), r{seed * 7919U + 17U}, d(dials), tier(level), film(fine) {}
 
     [[nodiscard]] int cut(int fine, int least) const;            // fewer steps further away
@@ -106,6 +108,6 @@ public:
 
 // flower_kinds.cpp: flower:NAME
 [[nodiscard]] std::vector<std::string> flower_names();
-[[nodiscard]] bool grow_flower(const PlantSpec& spec, std::map<std::string, std::string>& settings, PlantAsset& out, std::string* error);
+[[nodiscard]] bool grow_flower(const PlantSpec& spec, std::map<std::string, std::string>& settings, PlantAsset& out, const Bends& bends, std::string* error);
 [[nodiscard]] std::vector<PlantMaterial> flower_skins(std::uint32_t texels, std::uint32_t salt, float veins);
 } // namespace dve::vegetation

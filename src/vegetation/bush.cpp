@@ -69,12 +69,43 @@ std::vector<const Shoot*> BushKit::pick(int count, float deepest, float lowest) 
     return out;
 }
 
-std::vector<std::string> bush_names() { std::vector<std::string> names; for (const auto* list : {&shrubs(), &climbers_and_fruit()}) for (const BushKind& q : *list) names.emplace_back(q.name); return names; }
+namespace {
+struct Family { const char* prefix; const char* noun; std::vector<const std::vector<BushKind>*> kinds; };
+const std::vector<Family>& families() { static const std::vector<Family> all{{"bush:", "bush", {&shrubs(), &climbers_and_fruit()}}, {"desert:", "desert plant", {&desert_plants()}}, {"crop:", "crop", {&crop_plants()}}, {"sea:", "sea life", {&sea_life()}}}; return all; }
 
-bool grow_bush(const PlantSpec& spec, std::map<std::string, std::string>& settings, PlantAsset& out, std::string* error) {
-    const std::string name = spec.species.substr(5U); const BushKind* kind = nullptr; for (const auto* list : {&shrubs(), &climbers_and_fruit()}) for (const BushKind& q : *list) if (name == q.name) kind = &q;
-    if (kind == nullptr) { std::string known; for (const std::string& q : bush_names()) known += (known.empty() ? "" : ", ") + q; set_error(error, "no bush is called '" + name + "'; there are " + known); return false; }
-    const bool film = spec.quality == PlantQuality::Film; FlowerDials d; BushDials w; d.leaves = kind->leaves; float map = film ? 1024.0F : 256.0F; std::string bark = kind->bark; if (const auto it = settings.find("bark"); it != settings.end()) { bark = it->second; settings.erase(it); }
+// The sixth skin. The colour comes from the plant; this adds the grain, the relief and the gloss.
+PlantMaterial hide_skin(Hide hide, std::uint32_t texels, std::uint32_t salt, float veins) {
+    PlantMaterial m = paint_material(texels, 0.010F, [=](float u, float v) {
+        SurfaceTexel t; const float cloud = tile_clouds(u, v, 5, 5, salt), fine = tile_noise(u * 110.0F, v * 110.0F, 110, 110, salt + 1U); t.metal = 0.0F;
+        if (hide == Hide::Waxy) { // pores and a bloom of wax that is rubbed off in places
+            const Cells c = tile_cells(u * 70.0F, v * 70.0F, 70, 70, salt + 3U, 0.9F); const float pore = soft(0.30F, 0.10F, c.first), bloom = tile_clouds(u, v, 9, 9, salt + 5U), scar = soft(0.74F, 0.80F, tile_clouds(u, v, 13, 11, salt + 9U));
+            t.color = Float3{0.94F, 0.96F, 0.94F} * (0.90F + 0.22F * (cloud - 0.5F) + 0.10F * (fine - 0.5F) - 0.08F * pore) + Float3{0.04F, 0.05F, 0.05F} * bloom; t.color = mix(t.color, Float3{0.95F, 0.86F, 0.66F} * 0.8F, 0.45F * scar); t.height = -0.0012F * pore + 0.006F * cloud + 0.0008F * fine + 0.002F * scar; t.roughness = 0.50F + 0.26F * bloom + 0.15F * scar; t.metal = 0.8F;
+        } else if (hide == Hide::Crinkle) { // a net of veins with the skin pushed up between them
+            const float wx = 0.10F * (tile_clouds(u, v, 11, 11, salt + 41U) - 0.5F), wy = 0.10F * (tile_clouds(u, v, 11, 11, salt + 47U) - 0.5F); const Cells big = tile_cells(u * 9.0F + 9.0F * wx, v * 9.0F + 9.0F * wy, 9, 9, salt + 3U, 0.95F), small = tile_cells(u * 34.0F + 14.0F * wx, v * 34.0F + 14.0F * wy, 34, 34, salt + 5U, 0.95F); const float vein = soft(0.13F, 0.02F, big.second - big.first), net = soft(0.14F, 0.03F, small.second - small.first);
+            t.color = Float3{0.88F, 0.90F, 0.84F} * (0.92F + 0.18F * (cloud - 0.5F) + 0.06F * (fine - 0.5F)); t.color = mix(t.color, {1.0F, 1.0F, 0.86F}, std::min(1.0F, veins) * (0.16F * vein + 0.07F * net)); t.height = 0.0050F * std::sqrt(std::max(0.0F, std::min(1.0F, big.second - big.first))) + veins * (-0.0012F * vein - 0.0007F * net) + 0.0006F * fine; t.roughness = 0.44F + 0.18F * cloud + 0.06F * fine; t.metal = std::min(0.8F, 0.14F * vein + 0.05F * net + 0.14F * cloud);
+        } else if (hide == Hide::Weed) { // wet and leathery, with wrinkles along it
+            const float wrinkle = tile_noise(u * 26.0F + 1.5F * cloud, v * 7.0F, 26, 7, salt + 3U), dot = soft(0.16F, 0.05F, tile_cells(u * 40.0F, v * 40.0F, 40, 40, salt + 5U, 1.0F).first), spot = tile_clouds(u, v, 11, 11, salt + 7U);
+            t.color = Float3{0.94F, 0.92F, 0.84F} * (0.90F + 0.30F * (cloud - 0.5F) + 0.18F * (spot - 0.5F) + 0.06F * (fine - 0.5F) - 0.10F * dot); t.height = 0.008F * wrinkle + 0.010F * cloud + 0.0014F * dot; t.roughness = 0.26F + 0.20F * spot; t.metal = std::clamp(0.12F + 0.35F * wrinkle - 0.1F + 0.2F * spot, 0.0F, 0.7F);
+        } else if (hide == Hide::Coral) { // small cups between the large ones, on a spongy skeleton
+            const Cells c = tile_cells(u * 16.0F, v * 16.0F, 16, 16, salt + 3U, 0.7F); const float ring = std::exp(-90.0F * (c.first - 0.24F) * (c.first - 0.24F)), hole = soft(0.20F, 0.08F, c.first), lace = tile_noise(u * 64.0F, v * 64.0F, 64, 64, salt + 7U);
+            t.color = Float3{0.90F, 0.90F, 0.88F} * (0.90F + 0.22F * (cloud - 0.5F) + 0.16F * (lace - 0.5F) + 0.16F * ring - 0.42F * hole); t.height = 0.014F * ring - 0.012F * hole + 0.004F * lace + 0.001F * fine; t.roughness = 0.72F + 0.14F * lace;
+        } else { // a felt full of holes
+            const Cells c = tile_cells(u * 22.0F, v * 22.0F, 22, 22, salt + 3U, 1.0F), d = tile_cells(u * 60.0F, v * 60.0F, 60, 60, salt + 5U, 1.0F); const float hole = soft(0.34F, 0.14F, c.first) * soft(0.25F, 0.55F, c.code), pore = soft(0.36F, 0.12F, d.first), felt = tile_clouds(u, v, 30, 30, salt + 7U);
+            t.color = Float3{0.94F, 0.92F, 0.92F} * (0.92F + 0.34F * (felt - 0.5F) + 0.16F * (cloud - 0.5F) - 0.50F * hole - 0.16F * pore); t.height = -0.022F * hole - 0.005F * pore + 0.012F * felt + 0.012F * cloud; t.roughness = 0.80F + 0.12F * fine;
+        }
+        return t; });
+    m.leaf = true; m.ages = false; const bool sheet = hide == Hide::Crinkle || hide == Hide::Weed; m.thin = sheet ? 1.0F : 0.0F; m.translucence = sheet ? 1.4F : 1.0F; m.fuzz = hide == Hide::Pores ? 0.35F : hide == Hide::Coral ? 0.15F : 0.0F; return m;
+}
+} // namespace
+
+std::vector<std::string> bush_names() { std::vector<std::string> names; for (const Family& f : families()) for (const auto* list : f.kinds) for (const BushKind& q : *list) names.push_back(std::string(f.prefix) + q.name); return names; }
+bool is_bush(std::string_view species) { for (const Family& f : families()) if (species.starts_with(f.prefix)) return true; return false; }
+
+bool grow_bush(const PlantSpec& spec, std::map<std::string, std::string>& settings, PlantAsset& out, const Bends& bends, std::string* error) {
+    const std::string name = spec.species.substr(spec.species.find(':') + 1U); const BushKind* kind = nullptr; const Family* home = nullptr; for (const Family& f : families()) if (spec.species.starts_with(f.prefix)) home = &f; if (home == nullptr) { set_error(error, spec.species + " is not a bush"); return false; }
+    std::string known; for (const auto* list : home->kinds) for (const BushKind& q : *list) { if (name == q.name) kind = &q; known += (known.empty() ? "" : ", ") + std::string(q.name); }
+    if (kind == nullptr) { set_error(error, std::string("no ") + home->noun + " is called '" + name + "'; there are " + known); return false; }
+    const bool film = spec.quality == PlantQuality::Film; FlowerDials d; d.bends = bends; BushDials w; d.leaves = kind->leaves; float map = film ? 1024.0F : 256.0F; std::string bark = kind->bark; if (const auto it = settings.find("bark"); it != settings.end()) { bark = it->second; settings.erase(it); }
     struct Dial { const char* key; float* value; float low, high; };
     for (const Dial& q : {Dial{"flowers", &d.flowers, 0, 6}, {"flower_size", &d.size, 0.1F, 6}, {"open", &d.open, 0, 1.5F}, {"stems", &d.stems, 0.1F, 8}, {"leaves", &d.leaves, 0, 4}, {"leaf_size", &d.leafSize, 0.1F, 5}, {"leaf_width", &d.leafWidth, 0.1F, 5}, {"tall", &d.tall, 0.2F, 4}, {"spread", &d.spread, 0.2F, 4}, {"droop", &d.droop, -1, 4}, {"ruffle", &d.ruffle, 0, 5}, {"buds", &d.buds, 0, 4}, {"vary", &d.vary, 0, 4}, {"veins", &d.veins, 0, 3}, {"hairs", &d.hairs, 0, 4}, {"pale", &d.pale, 0, 1}, {"dark", &d.dark, 0, 1}, {"wilt", &d.wilt, 0, 1}, {"fruit", &w.fruit, 0, 6}, {"fruit_size", &w.fruitSize, 0.1F, 5}, {"branches", &w.branches, 0.1F, 4}, {"shoots", &w.shoots, 0.1F, 4}, {"thorns", &w.thorns, 0, 4}, {"crook", &w.crook, 0, 6}, {"support", &w.support, 0, 1}, {"bloom", &w.bloom, 0, 4}, {"map", &map, 64, 4096}}) if (!take_number(settings, q.key, *q.value, q.low, q.high, error)) return false;
     constexpr std::array<const char*, 4> kColors{"petal_color", "second_color", "centre_color", "leaf_color"};
@@ -83,9 +114,10 @@ bool grow_bush(const PlantSpec& spec, std::map<std::string, std::string>& settin
     const auto look = std::make_shared<LeafLook>(); if (!look->read(settings, d, kind->down, error)) return false; look->seed = spec.seed * 53U + 11U; look->texels = std::max(256U, (film ? 1U : 4U) * texels);
     { Bark coat; std::map<std::string, std::string> dials; for (auto it = settings.begin(); it != settings.end();) if (it->first.starts_with("bark_")) { dials.insert(*it); it = settings.erase(it); } else ++it;
       dials.try_emplace("bark_spacing", "0.35"); if (!coat.grow(bark, dials, 0.30F, 0.50F, film, false, film ? 1024U : 256U, spec.seed, error)) return false; if (!dials.empty()) { set_error(error, spec.species + ": no setting is called '" + dials.begin()->first + "'"); return false; } out.materials.push_back(coat.material()); }
+    if (kind->hide != Hide::None) { PlantMaterial skin = hide_skin(kind->hide, film ? texels : 2U * texels, spec.seed * 71U + 19U, d.veins); skin.wax = kind->wax; out.materials.push_back(std::move(skin)); }
     for (int l = 0; l < 4; ++l) { Builder b{kBushSkins}; BushKit k{b, spec.seed, d, l, film}; k.w = w; k.look = look; kind->grow(k); out.levels.push_back(b.take()); }
     look->dress(out.materials, out.autumn, kind->wax);
     if (spec.heightMeters > 0.0F) { const float s = spec.heightMeters / kind->height; for (PlantLevel& l : out.levels) for (PlantVertex& v : l.vertices) { v.x *= s; v.y *= s; v.z *= s; } }
-    PlantAutumn& a = out.autumn; a.yellow = kind->autumn[0]; a.orange = kind->autumn[1]; a.red = kind->autumn[2]; a.purple = kind->autumn[3]; a.brown = kind->autumn[4]; a.shed = kind->autumn[5]; if (a.yellow + a.orange + a.red + a.purple <= 0.0F) a.season = 0.0F; a.still = false; return true;
+    PlantAutumn& a = out.autumn; a.yellow = kind->autumn[0]; a.orange = kind->autumn[1]; a.red = kind->autumn[2]; a.purple = kind->autumn[3]; a.brown = kind->autumn[4]; a.shed = kind->autumn[5]; if (a.yellow + a.orange + a.red + a.purple <= 0.0F) a.season = 0.0F; a.still = kind->still; return true;
 }
 } // namespace dve::vegetation

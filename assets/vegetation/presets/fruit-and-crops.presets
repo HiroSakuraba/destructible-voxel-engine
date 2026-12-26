@@ -1,0 +1,80 @@
+DVE_PRESETS 1
+# Fruit trees and field crops. The name is what you write: place preset:NAME x=0 z=0
+
+preset red-apple-tree
+about An apple tree with ripe red fruit
+tags farm orchard fruit red
+make bush:apple
+voxel 0.03
+
+preset heavy-apple-tree
+about An apple tree whose limbs bend under the crop
+tags farm orchard fruit red harvest
+make bush:apple fruit=2 gravity=2.5
+voxel 0.03
+
+preset orange-tree
+about A round dark tree full of oranges
+tags farm orchard fruit orange
+make bush:orange
+voxel 0.025
+
+preset lemon-tree
+about A lemon tree with fruit and flowers
+tags farm orchard fruit yellow
+make bush:lemon
+voxel 0.025
+
+preset peach-tree
+about A peach tree with downy fruit
+tags farm orchard fruit pink
+make bush:peach
+voxel 0.025
+
+preset cocoa-tree
+about Cocoa pods that grow straight from the trunk
+tags tropical farm chocolate
+make bush:cocoa
+voxel 0.03
+
+preset potato-plant
+about A potato plant in flower with its tubers
+tags farm vegetable white
+make crop:potato
+voxel 0.008
+
+preset curly-lettuce
+about A head of crinkled lettuce
+tags farm garden vegetable green
+make crop:lettuce
+voxel 0.003
+
+preset row-of-onions
+about Onions with papery bulbs above the ground
+tags farm garden vegetable
+make crop:onion
+voxel 0.005
+
+preset ripe-bell-peppers
+about A pepper plant with red and green fruit
+tags farm garden vegetable red
+make crop:bell-pepper
+voxel 0.008
+
+preset tall-sugarcane
+about A stand of ringed sugar cane
+tags tropical farm tall
+make crop:sugarcane
+voxel 0.02
+
+preset ripe-cotton-plant
+about White cotton bursting from its shells
+tags farm white fibre
+make crop:cotton
+voxel 0.008
+
+preset red-rhubarb
+about Huge leaves on red stalks
+tags garden vegetable red
+make crop:rhubarb
+voxel 0.01

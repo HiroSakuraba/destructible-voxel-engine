@@ -2,6 +2,12 @@
 
 - `dve_player --vegetation FILE.veg` grows and draws fields of trees, grasses, leaves, fungi, moss, lichen, bark and rocks on
   Vulkan, with levels of detail, wind, seasons, rain and shadows. `dve_grow_plant` exports any of them as `.dmesh` or `.dvox`.
+- Plants built part by part from photographs: 31 flowers (`flower:`), 32 shrubs, climbers and fruit trees (`bush:`), 8 desert plants (`desert:`),
+  7 crops (`crop:`) and 6 kinds of sea life (`sea:`), with leaves that have veins, bumps and uneven greens, petals that let light through and real hairs.
+- Plants no longer grow straight: `gravity`, `rise`, `wander`, `wander_size`, `wander_color`, `kink` and `windswept` bend every living plant,
+  the trees of the library included.
+- Some 140 new presets: the plants above, 16 stones, 11 kinds of ground, 11 trunks, logs and stumps, 8 fungi, 5 grasses and 3 caves. Stones: rust soaks in instead
+  of lying on top, veins swell and pinch out, and eight kinds have the colours of real specimens.
 - Rocks (`stone:`): 60 kinds as solids of minerals, bands, veins and bubbles; river-worn, chipped, cracked, crumbly or polished.
 - Granite and quartz made anew: 31 stones (`blue-river`, `giant-feldspar`, `black-vein-white` ...) with interlocking crystals, folded bands,
   islands, seams, healed cracks, rust and depth in clear quartz. As polished or rough slabs and blocks (`slab:`), boulders (`stone:`), and in

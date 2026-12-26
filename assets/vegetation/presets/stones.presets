@@ -330,3 +330,99 @@ about A white river stone with blue-grey veins
 tags white blue smooth creek
 make stone:blue-vein-white finish=river
 voxel 0.008
+
+preset pink-grey-syenite
+about A pink-grey feldspar rock with hardly any quartz
+tags coarse feldspar grey
+make stone:syenite
+voxel 0.008
+
+preset pale-anorthosite
+about The pale feldspar rock of the bright parts of the moon
+tags moon pale feldspar
+make stone:anorthosite
+voxel 0.008
+
+preset green-peridotite
+about Olive-green rock from deep below the crust
+tags mantle olivine green
+make stone:peridotite
+voxel 0.008
+
+preset grey-andesite
+about A grey volcanic stone with small pale crystals
+tags volcano grey
+make stone:andesite
+voxel 0.008
+
+preset banded-rhyolite
+about A pinkish volcanic stone with folded flow bands
+tags volcano pink stripes
+make stone:rhyolite
+voxel 0.008
+
+preset spotted-porphyry
+about Large pale crystals in a dark wine-red ground
+tags volcano red spots
+make stone:porphyry
+voxel 0.008
+
+preset blue-tuff-stone
+about Blue volcanic ash stone with turquoise crumbs
+tags volcano blue ash
+make stone:blue-tuff
+voxel 0.008
+
+preset sharp-chert
+about A dense stone that breaks with sharp edges
+tags flint tool sharp
+make stone:chert
+voxel 0.008
+
+preset sugary-dolomite
+about A pale buff stone with a sugary face
+tags pale limestone
+make stone:dolomite
+voxel 0.008
+
+preset carved-soapstone
+about Soft grey-green stone that feels like soap
+tags talc green soft
+make stone:soapstone
+voxel 0.008
+
+preset pea-bauxite
+about Rust-orange aluminium ore full of dark round peas
+tags ore red aluminium
+make stone:bauxite
+voxel 0.008
+
+preset volcanic-tuff
+about Pale ash turned to stone, with bits of pumice
+tags volcano ash pale
+make stone:tuff
+voxel 0.008
+
+preset dark-hornfels
+about A hard dark stone baked beside hot magma
+tags baked dark hard
+make stone:hornfels
+voxel 0.008
+
+preset black-amphibolite
+about A dark stone of glittering black needles
+tags dark glitter metamorphic
+make stone:amphibolite
+voxel 0.008
+
+preset pistachio-epidote
+about A pistachio-green stone
+tags green mineral
+make stone:epidote
+voxel 0.008
+
+preset green-and-blue-copper-ore
+about Copper ore with green and blue crusts
+tags ore copper green blue
+make stone:copper-ore
+voxel 0.008

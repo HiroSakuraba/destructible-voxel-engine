@@ -482,6 +482,48 @@ wheat, barley, rescue-brome, oat-grass, sandbur, foxtail, fountain-grass, white-
 `stage` 0..1 runs from the first heads of spring to open, empty husks. Also stage_spread, heads, blades, tall, blade_width, arch,
 awns, silk, gape, flowers, head_size, dry_tips, spread, stripes, blade_color, stripe_color, head_color.
 
+## Flowers, shrubs, crops, desert and sea
+
+Each kind is built part by part from photographs: petals, stamens, leaves with their veins, bark, thorns, fruit and hairs. As polygons or voxels.
+
+- `flower:` daffodil, snowdrop, crocus, yellow-iris, siberian-iris, foxglove, lupine, coneflower, black-eyed-susan, cornflower, columbine, trillium, lily-of-the-valley, buttercup, marsh-marigold, fireweed, edelweiss, red-hot-poker, fritillary, moth-orchid, corsage-orchid, bromeliad, bird-of-paradise, heliconia, banana, lotus, water-hyacinth, pitcher-plant, monkey-cup, flytrap, sundew
+- `bush:` lilac, camellia, forsythia, azalea, rosemary, sagebrush, red-dogwood, creeping-juniper, gorse, king-protea, bottlebrush, oleander, dog-rose, beautyberry, blueberry, pussy-willow, hibiscus, winterberry, box-hedge, yew-hedge, spiral-topiary, wisteria, grapevine, clematis, honeysuckle, liana, spanish-moss, apple, orange, lemon, peach, cocoa
+- `desert:` saguaro, prickly-pear, old-man-cactus, aloe-vera, tree-aloe, ocotillo, madagascar-palm, living-stones
+- `crop:` potato, lettuce, onion, bell-pepper, sugarcane, cotton, rhubarb
+- `sea:` kelp, sea-lettuce, bladderwrack, staghorn-coral, barrel-sponge, tube-sponge
+
+| Dials | What they do |
+| --- | --- |
+| flowers, flower_size, open, buds, bloom, ruffle | how many flowers, how big, how far open, how ruffled |
+| stems, tall, spread, branches, shoots, crook, thorns, support | the build of the plant; support is the wire, post or branch a climber hangs on |
+| leaves, leaf_size, leaf_width, droop, pale, dark, wilt, vary | the leaves; vary makes no two alike |
+| fruit, fruit_size | the crop |
+| petal_color, second_color, centre_color, leaf_color | colours as `#rrggbb` |
+| wax, translucence, roughness, fuzz | how a leaf or petal shines and how much light passes through it |
+| veins, vein_net, relief, mottle, spots, new_growth | veins, bumps, uneven green, blemishes, pale young leaves |
+| hairs, hair_length | real hairs on stems and leaves |
+| bark_depth, bark_spacing and the other bark dials | shrubs and trees with bark |
+
+Examples: `examples/vegetation_starter/garden/flowers.veg`, `garden/bends.veg`.
+
+## Nothing grows straight: bends
+
+These dials work on every living plant. Trees, flowers, shrubs, crops, desert plants and sea life have them switched on at 1; grasses,
+weeds and sprigs bend only when asked. `trunk:` and `log:` keep their own dials.
+
+| Dial | Range | What it does |
+| --- | --- | --- |
+| gravity | -3 .. 6 | how far limbs sag; long and thin ones sag most, below 0 they lift |
+| rise | 0 .. 6 | how far the tips turn up to the light again, which gives a limb its S |
+| wander | 0 .. 5 | how far the direction of growth strays |
+| wander_size | 0.2 .. 5 | length of the bends |
+| wander_color | -1 .. 1 | which noise: -1 long smooth bends only, 0 pink (long bends with smaller ones on them, as in nature), 1 white (all sizes alike, gnarled) |
+| kink | 0 .. 5 | a small turn at every node, where a leaf or twig sits |
+| windswept | 0 .. 3 | the whole plant leans away from the wind |
+
+The noise turns the direction of growth; it does not push points about, so a stem keeps its length and stays smooth.
+`wander=0 kink=0 gravity=1 rise=0` gives a straight one.
+
 ## Leaves: `leaf:NAME`, `sprig:NAME`
 
 elephant-ear, monstera, red-maple, sugar-maple, silver-maple, norway-maple, striped-maple, mountain-maple, black-maple, box-elder, white-oak, red-oak, beech, birch, elm, rose, willow

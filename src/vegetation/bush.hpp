@@ -3,7 +3,8 @@
 #include "flower_kinds.hpp"
 
 namespace dve::vegetation {
-enum : std::uint32_t { kBark = kFlowerSkins, kBushSkins };
+enum : std::uint32_t { kBark = kFlowerSkins, kHide, kBushSkins };
+enum class Hide { None, Waxy, Crinkle, Weed, Coral, Pores }; // a sixth skin: of cacti, of quilted leaves, of seaweed, of corals, of sponges
 
 struct BushDials { float fruit{1}, fruitSize{1}, branches{1}, shoots{1}, thorns{1}, crook{1}, support{1}, bloom{}; };
 struct BushForm {
@@ -39,9 +40,13 @@ public:
     void new_leaf() { phase = static_cast<std::uint32_t>(r(0.0F, 254.0F)); }
 };
 
-struct BushKind { const char* name; float height; const char* bark; float leaves, wax; std::array<float, 6> autumn; void (*grow)(BushKit&); float down{0.2F}; }; // leaves: 0 bare in winter; autumn: yellow, orange, red, purple, brown, how much sheds
+struct BushKind { const char* name; float height; const char* bark; float leaves, wax; std::array<float, 6> autumn; void (*grow)(BushKit&); float down{0.2F}; Hide hide{Hide::None}; bool still{}; }; // leaves: 0 bare in winter; autumn: yellow, orange, red, purple, brown, how much sheds
 [[nodiscard]] const std::vector<BushKind>& shrubs();                 // bush_kinds.cpp
 [[nodiscard]] const std::vector<BushKind>& climbers_and_fruit();     // bush_climbers.cpp
-[[nodiscard]] std::vector<std::string> bush_names();
-[[nodiscard]] bool grow_bush(const PlantSpec& spec, std::map<std::string, std::string>& settings, PlantAsset& out, std::string* error); // bush:NAME
+[[nodiscard]] const std::vector<BushKind>& desert_plants();        // plants_desert.cpp
+[[nodiscard]] const std::vector<BushKind>& crop_plants();          // plants_crop.cpp
+[[nodiscard]] const std::vector<BushKind>& sea_life();             // plants_sea.cpp
+[[nodiscard]] std::vector<std::string> bush_names();                 // with their families: bush:, desert:, crop:, sea:
+[[nodiscard]] bool is_bush(std::string_view species);
+[[nodiscard]] bool grow_bush(const PlantSpec& spec, std::map<std::string, std::string>& settings, PlantAsset& out, const Bends& bends, std::string* error); // FAMILY:NAME
 } // namespace dve::vegetation

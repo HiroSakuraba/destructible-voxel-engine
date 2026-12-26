@@ -541,6 +541,7 @@ void scenes() {
     const std::string text = "DVE_VEGETATION 1\nfield size=6 spacing=0.5 seed=3 quality=game\nplace stone:river x=0 z=0 map=128\nplace grass:foxtail x=1 z=0\nplace grass:foxtail x=2 z=0 voxels=0.01\nview v x=0 z=3 eye=1 to_x=0 to_z=0 to_eye=0.2 fov=40\n"; std::string error;
     const auto a = load_vegetation(text, std::nullopt, &error), b = load_vegetation(text, std::nullopt, &error); check(a && b, "scene: " + error); if (!a || !b) return;
     check(a->instance_count() == b->instance_count() && a->groups.size() == 3U && !a->groups[1].voxels && a->groups[2].voxels && a->instance_count() == 3U && a->viewpoints.size() == 1U, "the same scene came out differently");
+    const auto rows = load_vegetation("DVE_VEGETATION 1\nfield size=6 spacing=0.5 seed=3 quality=game\nplace grass:foxtail x=1 z=0\nplace grass:foxtail x=2 z=0 turn=90\nplace grass:foxtail x=3 z=0 seed=2\nview v x=0 z=3 eye=1 to_x=0 to_z=0 to_eye=0.2 fov=40\n", std::nullopt, &error); check(rows && rows->groups.size() == 2U && rows->instance_count() == 3U, "one plant placed twice must grow once: " + error);
     for (const char* bad : {"DVE_VEGETATION 1\nfield size=6\nplace stone:river x=0 z=0 sparkle=1\n", "DVE_VEGETATION 1\nfield size=-6\n", "nothing\n", "DVE_VEGETATION 1\nplace nothing:here x=0 z=0\n"}) { error.clear(); check(load_vegetation(bad, std::nullopt, &error) == nullptr && !error.empty(), std::string("accepted: ") + bad); }
 }
 } // namespace

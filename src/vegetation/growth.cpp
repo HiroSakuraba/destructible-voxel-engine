@@ -36,6 +36,15 @@ void add_mips(PlantMap& map, bool srgb) {
     }
 }
 
+void fill_mips(PlantMap& map) {
+    std::uint32_t w = map.width; std::size_t from = 0U;
+    for (std::uint32_t level = 1U; level < map.levels; ++level) {
+        const std::uint32_t n = w / 2U; const std::size_t to = from + static_cast<std::size_t>(w) * w * 4U;
+        if (level > 2U) for (std::uint32_t y = 0; y < n; ++y) for (std::uint32_t x = 0; x < n; ++x) { std::uint8_t most = 0U; for (std::uint32_t k = 0; k < 4U; ++k) most = std::max(most, map.texels[from + (static_cast<std::size_t>(y * 2U + (k >> 1U)) * w + x * 2U + (k & 1U)) * 4U + 3U]); map.texels[to + (static_cast<std::size_t>(y) * n + x) * 4U + 3U] = most; }
+        from = to; w = n;
+    }
+}
+
 PlantMaterial paint_material(std::uint32_t size, float occlusionReach, const std::function<SurfaceTexel(float, float)>& paint, float wide, float tall) {
     const std::size_t n = size; std::vector<SurfaceTexel> texels(n * n);
     const auto rows = [&](const std::function<void(std::size_t)>& row) {

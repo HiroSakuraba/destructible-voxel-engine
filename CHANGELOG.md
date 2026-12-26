@@ -7,7 +7,8 @@
 - Fruit (78 kinds, `fruit:`), vegetables (57, `vegetable:`) and nuts (26, `nut:`), whole or cut open, each one different in shape, colour and marks;
   60 fruit and nut trees as growers prune them (`orchard:`) and 29 wild ones (`wild:`) that bear them; 227 presets. Skins keep the colours of
   real pigments, let light in without glowing and shine like thin wax.
-- Fixed: narrow leaves (olive, pecan, willow) vanished from trees far away; plants with fine hairs turned nearly white as voxels.
+- Fixed: narrow leaves (olive, pecan, almond) vanished from trees far away, and leaves cut to their outline were thinned twice; plants with fine hairs turned nearly white as voxels.
+- A plant placed several times with the same seed and dials grows once and is shared, so rows of trees load faster.
 - Plants no longer grow straight: `gravity`, `rise`, `wander`, `wander_size`, `wander_color`, `kink` and `windswept` bend every living plant,
   the trees of the library included.
 - Some 140 new presets: the plants above, 16 stones, 11 kinds of ground, 11 trunks, logs and stumps, 8 fungi, 5 grasses and 3 caves. Stones: rust soaks in instead

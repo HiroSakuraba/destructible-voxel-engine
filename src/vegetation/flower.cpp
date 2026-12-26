@@ -164,7 +164,7 @@ void FlowerKit::cone(const Frame& f, float radius, float height, int count, floa
     }
 }
 
-void LeafLook::take(const BladeForm& form) { if (blades) return; blades = std::make_shared<LeafBlades>(); color = form.color; make_leaf_blades(form, dials, seed, texels, *blades); }
+void LeafLook::take(const BladeForm& form) { if (blades) return; blades = std::make_shared<LeafBlades>(); color = form.color; make_leaf_blades(form, dials, seed, texels, *blades); fill_mips(blades->material.baseColor); }
 bool LeafLook::read(std::map<std::string, std::string>& settings, const FlowerDials& d, float usual, std::string* error) {
     dials.veins = d.veins; dials.spots = 0.5F; if (!take_number(settings, "vein_net", dials.net, 0.2F, 3, error) || !take_number(settings, "relief", dials.relief, 0, 4, error) || !take_number(settings, "mottle", dials.mottle, 0, 3, error) || !take_number(settings, "spots", dials.spots, 0, 5, error) || !take_number(settings, "hair_length", hairLength, 0.1F, 6, error) || !take_number(settings, "new_growth", young, 0, 4, error)) return false;
     down = usual * d.hairs; dials.down = std::min(1.0F, 0.7F * down); return true;

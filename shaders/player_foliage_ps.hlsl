@@ -104,7 +104,8 @@ float4 main(FoliageVertex i) : SV_Target0 {
     float metal = !leaf && !picture && gLeafSurface.w < 0.0F ? 1.0F : 0.0F, edge = 1.0F, vein = 0.0F, net = 0.0F, height = 0.5F;
     float3 N = normalize(i.normal), gradU = 0.0F.xxx, gradV = 0.0F.xxx;
     const float3 smoothN = N;
-    const float relief = leaf || picture || !maps ? 0.0F : gLeafSurface.z, soak = leaf || picture ? 0.0F : gLeafSurface.y;
+    const bool skin = !leaf && !picture && gLeafSurface.y > 1.5F;
+    const float relief = leaf || picture || !maps ? 0.0F : gLeafSurface.z, soak = leaf || picture ? 0.0F : gLeafSurface.y - (skin ? 2.0F : 0.0F);
     const float3 V = normalize(gCameraWorldPosition.xyz - i.worldPosition);
     if (maps) {
         base *= gLeafColor.SampleGrad(gLeafColorSampler, t.uv, t.dx, t.dy).rgb;
@@ -174,7 +175,8 @@ float4 main(FoliageVertex i) : SV_Target0 {
     // Bumps smaller than a pixel spread the highlight instead of sparkling
     const float3 nx = ddx(N), ny = ddy(N);
     roughness = min(1.0F, sqrt(roughness * roughness + min(0.30F * (dot(nx, nx) + dot(ny, ny)), 0.20F)));
-    const float specular = (0.45F + (leaf ? 0.25F * wax : 0.40F * saturate(gLeafSurface.x))) * (leaf ? 1.0F - 0.55F * saturate(gLeafSurface.w) : 1.0F); // hairs break the shine
+    // The wax of a fruit throws back three to four hundredths of the light, whatever its polish
+    const float specular = skin ? lerp(0.34F, 0.44F, saturate(gLeafSurface.x)) : (0.45F + (leaf ? 0.25F * wax : 0.40F * saturate(gLeafSurface.x))) * (leaf ? 1.0F - 0.55F * saturate(gLeafSurface.w) : 1.0F); // hairs break the shine
 
     const float3 L = normalize(gSunDirectionIntensity.xyz);
     float water = 0.0F;
@@ -215,7 +217,8 @@ float4 main(FoliageVertex i) : SV_Target0 {
         i.position.xy / float2(max(aoWidth, 1u), max(aoHeight, 1u)), 0.0F).r;
     const float open = saturate(sky * occlusion * lerp(1.0F, near, leaf ? 0.5F : 1.0F));
     // Inside a crown the light has already been coloured by other leaves
-    const float3 bounced = lerp(1.0F.xxx, float3(0.9F, 1.08F, 0.62F), leaf ? 0.6F * (1.0F - open) : 0.0F);
+    // Between pale fruits it goes to and fro many times, so that hollows are coloured, not grey
+    const float3 bounced = skin ? 1.0F / (1.0F - 0.9F * saturate(base) * (1.0F - open)) : lerp(1.0F.xxx, float3(0.9F, 1.08F, 0.62F), leaf ? 0.6F * (1.0F - open) : 0.0F);
     if (i.ice.x > 0.02F && !leaf && !picture) {
         float3 body; float shine; const float3 ice = ShadeIce(i, t, N, smoothN, V, L, gradU, gradV, maps, sky * occlusion, near, roughness, body, shine);
         if (guide > 0.5F) return guide > 1.5F ? float4(N, 0.0F) : float4(saturate(body + 0.5F * i.color.rgb), shine);
@@ -251,8 +254,13 @@ float4 main(FoliageVertex i) : SV_Target0 {
         if (gLeafMaterial.x < -0.5F) { const float whole = saturate(gSunColorShadowStrength.w); seen = saturate((seen - 1.0F + whole) / max(whole, 0.01F)) * i.color.a; }
         sun = gSunColorShadowStrength.rgb * gSunDirectionIntensity.w * seen;
         const float direct = relief > 0.0F ? ReliefShadow(t, height, gradU, gradV, smoothN, L, relief, noise) : lerp(1.0F, occlusion, 0.5F);
-        if (facing > 0.0F) light += ShadeDirectLight(N, V, L, sun, base, metal, roughness, specular) * direct;
-        if (soak > 0.0F) { // the light spreads under the surface, so that its edge is soft and warm
+        if (skin) { // no light is added: what leaves beside the place where it came in is missing there
+            const float3 reach = soak * float3(0.42F, 0.24F, 0.15F) * (0.30F + 0.90F * sqrt(saturate(base))), even = saturate(soak * float3(0.95F, 0.65F, 0.45F));
+            const float3 slope = float3(dot(normalize(lerp(N, smoothN, even.r)), L), dot(normalize(lerp(N, smoothN, even.g)), L), dot(normalize(lerp(N, smoothN, even.b)), L));
+            light += 0.96F * base * sun * saturate((slope + reach) / ((1.0F + reach) * (1.0F + reach))) * lerp(direct, 1.0F, 0.4F * soak) / kPi;
+            if (facing > 0.0F) light += (0.68F * ShadeDirectLight(N, V, L, sun, 0.0F.xxx, 0.0F, roughness, specular) + 0.32F * ShadeDirectLight(N, V, L, sun, 0.0F.xxx, 0.0F, min(1.0F, 0.22F + 1.25F * roughness), specular)) * direct;
+        } else if (facing > 0.0F) light += ShadeDirectLight(N, V, L, sun, base, metal, roughness, specular) * direct;
+        if (soak > 0.0F && !skin) { // the light spreads under the surface, so that its edge is soft and warm
             const float3 inside = pow(max(base, 1.0e-3F.xxx), 0.80F.xxx) * float3(1.0F, 0.93F, 0.86F); const float wrap = saturate((dot(smoothN, L) + 0.55F) / 1.55F);
             light += soak * inside * sun * (0.65F * max(wrap * wrap - saturate(facing) * direct, 0.0F) + 0.30F * pow(1.0F - saturate(dot(N, V)), 2.0F) * wrap) / kPi;
         }

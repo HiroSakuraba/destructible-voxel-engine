@@ -31,7 +31,7 @@ constexpr FungusKind K[] = {
     {"indigo-milk-cap", 'c', .10F, .45F, .20F, 0, .22F, .30F, .05F, .3F, .12F, 0, .15F, 'g', 144, 'z', .7F, 0x3E66A8, 0x7C9CC8, 0x2C56A6, 0x5578B0, 0x274683, .30F, .2F, 3, 1.4F, false, false},
     {"green-russula", 'c', .11F, .65F, .24F, 0, .22F, .18F, .06F, .10F, 0, 0, .15F, 'g', 144, 'c', 1.0F, 0x86A488, 0xC6D2B4, 0xF0E9D6, 0xF0EADC, 0, .10F, .18F, 2, 1.6F, false, false},
     {"parrot-waxcap", 'c', .035F, 1.5F, .13F, 0, .75F, 0, .05F, .05F, .05F, 0, .12F, 'g', 40, ' ', 0, 0x4F8A2C, 0xE08F1E, 0xE0B536, 0xB6B23C, 0, 1.0F, .45F, 5, 1.8F, false, false},
-    {"emperor-bolete", 'c', .11F, .9F, .24F, .1F, .42F, 0, .05F, .2F, 0, 0, .28F, 'p', 60, 'c', .35F, 0x5E3A2A, 0x7E5440, 0xCFC0A8, 0x8E6450, 0, .06F, .1F, 1, 1.5F, false, false},
+    {"emperor-bolete", 'c', .11F, .9F, .24F, .1F, .42F, 0, .05F, .2F, 0, 0, .28F, 'p', 60, 'c', .35F, 0x35251C, 0x503A2A, 0xCFC0A8, 0x8A7258, 0, .06F, .1F, 1, 1.5F, false, false},
     {"bonnet", 'c', .022F, 3.6F, .055F, 0, 1.05F, 0, .03F, 0, 0, 0, .08F, 'g', 32, 'f', 1.0F, 0x8B7C6C, 0xC4B8A4, 0xE4DCCC, 0x9A8C7A, 0, .15F, .6F, 14, 1.0F, true, false},
     // Tufts
     {"honey", 'c', .05F, 1.8F, .13F, .15F, .55F, 0, .06F, .12F, .05F, 0, .14F, 'g', 80, 's', .35F, 0xC98A22, 0xE3B348, 0xE8D49C, 0xD29A5C, 0x5C3312, .40F, .28F, 22, .62F, true, true},

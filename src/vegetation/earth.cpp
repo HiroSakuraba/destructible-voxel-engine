@@ -241,13 +241,13 @@ bool Earth::grow(const std::string& name, std::map<std::string, std::string>& se
     std::vector<Piece> order;
     const float least = std::max(film ? 0.005F : 0.009F, 0.9F * d.crumbSize);
     if (d.clods > 0.0F) for (const float r : sizes(d.clods, least, std::max(d.clodSize, least * 1.5F), 1.9F, film ? 30000U : 11000U)) { Piece p; p.kind = 'c'; p.r = r; order.push_back(p); }
-    if (d.pebbles > 0.0F) for (const float r : sizes(d.pebbles, std::max(0.35F * d.pebbleSize, film ? 0.004F : 0.007F), 1.8F * d.pebbleSize, 1.5F, film ? 24000U : wall_ ? 12000U : 3500U)) { Piece p; p.kind = 's'; p.r = r; p.guest = pebbles[static_cast<std::size_t>(roll() * static_cast<float>(pebbles.size())) % pebbles.size()]; order.push_back(p); }
-    if (d.stones > 0.0F) for (const float r : sizes(d.stones, 0.45F * d.stoneSize, 2.4F * d.stoneSize, 1.6F, wall_ ? 2200U : 900U)) { Piece p; p.kind = 's'; p.r = r; p.guest = stones[static_cast<std::size_t>(roll() * static_cast<float>(stones.size())) % stones.size()]; order.push_back(p); }
+    if (d.pebbles > 0.0F) for (const float r : sizes(d.pebbles, std::max(0.35F * d.pebbleSize, film ? 0.004F : 0.007F), 1.8F * d.pebbleSize, 1.5F, static_cast<std::uint32_t>((film ? 24000.0F : wall_ ? 12000.0F : 3500.0F) * std::max(1.0F, d.pebbles)))) { Piece p; p.kind = 's'; p.r = r; p.guest = pebbles[static_cast<std::size_t>(roll() * static_cast<float>(pebbles.size())) % pebbles.size()]; order.push_back(p); }
+    if (d.stones > 0.0F) for (const float r : sizes(d.stones, 0.45F * d.stoneSize, 2.4F * d.stoneSize, 1.6F, static_cast<std::uint32_t>((wall_ ? 2200.0F : 900.0F) * std::max(1.0F, d.stones)))) { Piece p; p.kind = 's'; p.r = r; p.guest = stones[static_cast<std::size_t>(roll() * static_cast<float>(stones.size())) % stones.size()]; order.push_back(p); }
     std::stable_sort(order.begin(), order.end(), [](const Piece& a, const Piece& b) { return a.r > b.r; });
     // The large ones come to rest first; mud flows round them; what is small then lies on top
     std::vector<float> clay = h_; const float spread = 0.004F + 0.017F * melt_;
     for (Piece& p : order) {
-        p.code = 1U + static_cast<std::uint32_t>(roll() * 1.0e6F); p.turn = roll() * kTurn; const bool stone = p.kind == 's'; settle(p, p.r, stone ? 0.50F : 0.75F, stone ? 81U : 83U, p.r > 0.03F ? 5 : 7);
+        p.code = 1U + static_cast<std::uint32_t>(roll() * 1.0e6F); p.turn = roll() * kTurn; const bool stone = p.kind == 's'; settle(p, p.r, stone ? (d.stones + d.pebbles > 3.0F ? 0.0F : 0.50F) : 0.75F, stone ? 81U : 83U, p.r > 0.03F ? 5 : 7);
         p.tilt = roll(-0.5F, 0.5F) * (stone ? 0.7F : 6.0F); p.lean = roll(-0.5F, 0.5F) * (stone ? 0.7F : 6.0F); p.tint = roll(0.86F, 1.12F); if (stone) p.flat = roll(0.58F, 1.0F); p.second = std::clamp(at(second_, p.at.x, p.at.z) + (roll() < d.mix ? roll(-0.8F, 0.8F) : 0.0F), 0.0F, 1.0F);
         if (wall_ && stone) { const float any = 1.0F - d.laid; p.flat = std::lerp(roll(0.75F, 1.1F), roll(0.62F, 1.0F), d.laid); p.turn = roll(-0.35F, 0.35F) * (1.0F + 5.0F * any) + (roll() < 0.5F ? 0.5F * kTurn : 0.0F); p.tilt = 0.25F * kTurn + roll(-0.30F, 0.30F) * (1.0F + 4.5F * any); p.lean = roll(-0.5F, 0.5F) * (0.7F + 3.0F * any); }
         const float in = stone ? d.buried * roll(0.2F, 1.3F) : 0.16F + 0.30F * roll() * roll();

@@ -57,12 +57,12 @@ void both_forms(const std::string& species, float voxel, std::map<std::string, s
 // One of `parts` shares of every made kind, so that the work can be split over several tests
 void every_kind(std::size_t part, std::size_t parts) {
     std::size_t n = 0U; for (const auto& s : plant_species()) {
-        bool made = false; for (const char* f : {"trunk:", "stone:", "slab:", "cliff:", "specimen:", "metal:", "ore:", "fungus:", "moss:", "lichen:", "grass:", "flower:", "bush:", "desert:", "crop:", "sea:"}) made = made || s.name.starts_with(f);
+        bool made = false; for (const char* f : {"trunk:", "stone:", "slab:", "cliff:", "specimen:", "metal:", "ore:", "fungus:", "moss:", "lichen:", "grass:", "flower:", "bush:", "desert:", "crop:", "sea:", "fruit:", "vegetable:", "nut:", "orchard:", "wild:"}) made = made || s.name.starts_with(f);
         if (!made || n++ % parts != part) continue;
         if (s.name.starts_with("cliff:")) { sound(grow(s.name, {{"map", "128"}, {"width", "3"}, {"tall", "2"}}), s.name); continue; }
         sound(grow(s.name, s.name.starts_with("grass:") ? std::map<std::string, std::string>{} : std::map<std::string, std::string>{{"map", "128"}}), s.name);
     }
-    check(n > 150U, "the list of made kinds is short");
+    check(n > 350U, "the list of made kinds is short");
 }
 void forms() {
     both_forms("stone:granite", 0.02F, {{"map", "128"}}); both_forms("stone:sandstone", 0.02F, {{"map", "128"}, {"finish", "crumbly"}});
@@ -466,6 +466,40 @@ void garden(bool dials) {
     changes("bush:apple", {{"bark_depth", "3"}});
     changes("bush:orange", {{"fruit", "2"}, {"fruit_size", "1.5"}, {"branches", "1.5"}, {"crook", "3"}, {"leaves", "0.5"}, {"spots", "2"}, {"mottle", "2"}, {"leaf_color", "#88aa33"}});
 }
+// Fruit, vegetables and nuts: whole and cut, as voxels and as polygons, no two alike, and every dial does something
+void produce(bool dials) {
+    const std::map<std::string, std::string> plain{{"map", "256"}}; const auto with = [&](std::map<std::string, std::string> more) { for (const auto& [k, v] : plain) more.emplace(k, v); return more; };
+    if (!dials) {
+        for (const auto& [name, voxel] : {std::pair{"fruit:fuji-apple", 0.003F}, {"fruit:banana", 0.003F}, {"fruit:pineapple", 0.004F}, {"fruit:raspberry", 0.002F}, {"vegetable:pumpkin", 0.008F}, {"vegetable:broccoli", 0.004F}, {"vegetable:carrot", 0.003F}, {"nut:walnut", 0.002F}, {"nut:chestnut-burr", 0.002F}, {"nut:pine-cone", 0.003F}}) both_forms(name, voxel, plain);
+        for (const char* name : {"fruit:navel-orange", "vegetable:eggplant", "nut:pecan"}) {
+            const PlantAsset a = grow(name, plain, 5U), b = grow(name, plain, 5U), c = grow(name, plain, 6U); check(same(a, b), std::string(name) + ": one seed gave two fruits"); check(!same(a, c), std::string(name) + ": two seeds gave one fruit");
+            for (std::size_t l = 1; l < a.levels.size(); ++l) check(a.levels[l].indices.size() < a.levels[l - 1U].indices.size(), std::string(name) + ": a far level is not lighter");
+        }
+        // Every body of a map is another fruit: neither the colours of two nor their patterns are the same
+        for (const char* name : {"fruit:mcintosh-apple", "fruit:fuji-apple", "fruit:ruby-grapefruit", "nut:hazelnut"}) {
+            const PlantAsset a = grow(name, plain); if (a.materials.empty()) continue; const auto& t = a.materials.back().plain; const std::uint32_t w = t.width / 2U, h = t.height / 4U; if (t.color.size() < 4U * static_cast<std::size_t>(t.width) * t.height || h == 0U) { check(false, std::string(name) + " has no colours"); continue; } const auto at = [&](std::uint32_t body, std::uint32_t x, std::uint32_t y, std::uint32_t channel) { return static_cast<int>(t.color[4U * (((body / 2U) * h + y) * t.width + (body % 2U) * w + x) + channel]); };
+            for (std::uint32_t i = 0; i < 8U; ++i) for (std::uint32_t j = i + 1U; j < 8U; ++j) { std::size_t differ = 0, all = 0; for (std::uint32_t y = h / 6U; y < 5U * h / 6U; ++y) for (std::uint32_t x = w / 8U; x < 7U * w / 8U; ++x) { ++all; int most = 0; for (std::uint32_t s = 0; s < 3U; ++s) most = std::max(most, std::abs(at(i, x, y, s) - at(j, x, y, s))); differ += most > 6 ? 1U : 0U; } check(differ * 3U > all, std::string(name) + ": fruits " + std::to_string(i) + " and " + std::to_string(j) + " look the same (" + std::to_string(100U * differ / all) + "% differs)"); }
+        }
+        for (const char* cut : {"half", "across", "wedge"}) for (const char* name : {"fruit:lemon", "fruit:watermelon", "vegetable:tomato"}) check(sound(grow(name, with({{"cut", cut}})), name) && !same(grow(name, plain), grow(name, with({{"cut", cut}}))), std::string(name) + " is not cut " + cut);
+        refuses("fruit:cheese", {}, "no fruit is called"); refuses("nut:cheese", {}, "no nut is called"); refuses("vegetable:cheese", {}, "no vegetable is called"); refuses("fruit:lemon", {{"cut", "thrice"}}, "cut must be"); refuses("fruit:lemon", {{"count", "900"}}, "count must be"); refuses("fruit:lemon", {{"bmps", "1"}}, "bmps"); refuses("fruit:lemon", {{"skin_color", "green"}}, "must look like"); refuses("fruit:raspberry", {{"cut", "half"}}, "cannot be cut");
+        return;
+    }
+    const auto changes = [&](const std::string& species, const std::map<std::string, std::string>& set, std::initializer_list<std::pair<const char*, const char*>> list) { const PlantAsset a = grow(species, with(set)); for (const auto& [dial, value] : list) { auto more = with(set); more[dial] = value; const PlantAsset b = grow(species, more); check(sound(b, species + " with " + dial + "=" + value) && !same(a, b), species + ": " + dial + " does nothing"); } };
+    changes("fruit:fuji-apple", {}, {{"ripe", "0.1"}, {"blush", "2"}, {"streaks", "3"}, {"speckles", "3"}, {"russet", "3"}, {"shine", "0.2"}, {"bloom_wax", "3"}, {"marks", "5"}, {"fruit_vary", "3"}, {"longer", "1.4"}, {"soil", "1.5"}, {"skin_color", "#40a0e0"}, {"blush_color", "#40a0e0"}, {"count", "9"}, {"fruit_size", "1.5"}, {"spread", "2"}, {"stem", "2"}, {"leaves", "0"}, {"map", "512"}});
+    changes("fruit:navel-orange", {{"cut", "half"}, {"count", "6"}}, {{"bumps", "3"}, {"flesh_color", "#b02040"}, {"cut_share", "0.9"}, {"heap", "0"}});
+    changes("fruit:banana", {}, {{"fruit_bend", "0.2"}}); changes("vegetable:pumpkin", {}, {{"ribs", "0"}}); changes("fruit:kiwi", {}, {{"down", "0"}}); changes("nut:chestnut", {}, {{"shine", "0.2"}, {"fruit_vary", "3"}});
+}
+// Trees as growers train them, and the same trees left alone
+void orchards() {
+    using Set = std::map<std::string, std::string>; const Set plain{{"map", "128"}}; const auto with = [&](Set more) { for (const auto& [k, v] : plain) more.emplace(k, v); return more; }; const auto size = [](const PlantAsset& p) { float x = 0.0F; for (const auto& v : p.levels.front().vertices) x = std::max(x, std::hypot(v.x, v.z)); return std::pair{p.heightMeters, x}; };
+    both_forms("orchard:fuji-apple", 0.05F, plain); both_forms("wild:cherry", 0.08F, plain); both_forms("orchard:walnut", 0.08F, plain);
+    for (const auto& [tame, wild] : {std::pair{"orchard:mcintosh-apple", "wild:apple"}, {"orchard:navel-orange", "wild:orange"}, {"orchard:pecan", "wild:pecan"}}) {
+        const PlantAsset a = grow(tame, plain, 3U), b = grow(tame, plain, 3U), c = grow(tame, plain, 4U), w = grow(wild, plain, 3U); check(sound(a, tame) && sound(w, wild) && same(a, b), std::string(tame) + ": one seed gave two trees"); check(!same(a, c), std::string(tame) + ": two seeds gave one tree"); check(size(w).first > 1.2F * size(a).first && size(w).second > 1.15F * size(a).second, std::string(wild) + " is no larger than one in an orchard");
+        for (std::size_t l = 1; l < a.levels.size(); ++l) check(a.levels[l].indices.size() < a.levels[l - 1U].indices.size(), std::string(tame) + ": a far level is not lighter");
+    }
+    const PlantAsset one = grow("orchard:fuji-apple", plain); for (const auto& [dial, value] : {std::pair{"training", "vase"}, {"training", "row"}, {"training", "globe"}, {"training", "leader"}, {"training", "bush"}, {"variety", "granny-smith-apple"}, {"fruit", "2"}, {"fruit_size", "1.4"}, {"painted", "1"}, {"fallen", "0.8"}, {"support", "0"}, {"bloom", "1"}, {"ripe", "0.1"}, {"fruit_vary", "4"}}) { const PlantAsset b = grow("orchard:fuji-apple", with({{dial, value}})); check(sound(b, std::string("an apple tree with ") + dial) && !same(one, b), std::string("orchard:fuji-apple: ") + dial + "=" + value + " does nothing"); }
+    refuses("orchard:cheese", {}, "no orchard tree is called"); refuses("wild:cheese", {}, "no wild fruit tree is called"); refuses("orchard:fuji-apple", {{"training", "bonsai"}}, "training must be"); refuses("wild:apple", {{"training", "vase"}}, "training must be"); refuses("orchard:fuji-apple", {{"variety", "cheese"}}, "no fruit or nut is called"); refuses("orchard:fuji-apple", {{"fruit", "99"}}, "fruit must be");
+}
 // Nothing grows quite straight: the dials that bend stems, on plants from every maker
 void bends() {
     const auto spec = [](const std::string& s) { return std::map<std::string, std::string>(s.find(':') == std::string::npos || s.starts_with("grass:") ? std::map<std::string, std::string>{} : std::map<std::string, std::string>{{"map", "128"}}); };
@@ -501,7 +535,7 @@ void scenes() {
 int main(int argc, char** argv) {
     const std::string what = argc > 1 ? argv[1] : "forms";
     if (what == "kinds") every_kind(argc > 2 ? static_cast<std::size_t>(std::atoi(argv[2])) : 0U, argc > 3 ? static_cast<std::size_t>(std::atoi(argv[3])) : 1U);
-    else if (what == "bends") bends(); else if (what == "garden" || what == "garden-dials") garden(what == "garden-dials"); else if (what == "marbles" || what == "marble-dials") marbles(what == "marble-dials");
+    else if (what == "produce" || what == "produce-dials") produce(what == "produce-dials"); else if (what == "orchards") orchards(); else if (what == "bends") bends(); else if (what == "garden" || what == "garden-dials") garden(what == "garden-dials"); else if (what == "marbles" || what == "marble-dials") marbles(what == "marble-dials");
     else if (what == "forms") { forms(); solids(); } else if (what == "quarries" || what == "quarry-dials" || what == "quarry-looks") quarries(what); else if (what == "banks" || what == "bank-dials") banks(what == "bank-dials", argc > 2 ? static_cast<std::size_t>(std::atoi(argv[2])) : 0U, argc > 3 ? static_cast<std::size_t>(std::atoi(argv[3])) : 1U); else if (what == "roots") roots(); else if (what == "burls") burls(); else if (what == "tree-bark") treeBark(); else if (what == "closed") closed_and_still(); else if (what == "repeats") repeats(); else if (what == "dials") dials(); else if (what == "caves") caves(false); else if (what == "ice") ice(false); else if (what == "ice-dials") ice(true); else if (what == "soil") soil(false); else if (what == "soil-dials") soil(true); else if (what == "cave-dials") caves(true); else if (what == "presets") presets(); else if (what == "every-slab") every_slab(argc > 2 ? static_cast<std::size_t>(std::atoi(argv[2])) : 0U, argc > 3 ? static_cast<std::size_t>(std::atoi(argv[3])) : 1U); else if (what == "slabs") slabs(false); else if (what == "walls" || what == "wall-dials" || what == "wall-looks") walls(what); else if (what == "slab-dials") slabs(true); else if (what == "cave-rocks") caveRocks(false); else if (what == "cave-rock-dials") caveRocks(true); else if (what == "hollows") hollows(false); else if (what == "hollow-dials") hollows(true); else if (what == "lodes") lodes(false); else if (what == "lode-dials") lodes(true); else if (what == "crystals") crystals(); else if (what == "pockets") pockets(); else if (what == "metals") metals(); else if (what == "ores") ores(); else if (what == "ore-dials") ore_dials(); else if (what == "cliffs" || what == "columns") cliffs(what == "columns"); else if (what == "mistakes") mistakes(); else if (what == "scenes") scenes(); else { std::cerr << "unknown part " << what << '\n'; return 2; }
     if (failures == 0) std::cout << "vegetation tests passed: " << what << '\n';
     return failures == 0 ? 0 : 1;

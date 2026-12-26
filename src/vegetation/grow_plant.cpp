@@ -3,6 +3,7 @@
 #include "flower.hpp"
 #include "leaf_blade.hpp"
 #include "plant_builder.hpp"
+#include "produce.hpp"
 #include "roots.hpp"
 
 #include <array>
@@ -448,6 +449,7 @@ std::vector<SpeciesInfo> plant_species() {
     for (const std::string& name : grass_names()) list.push_back({"grass:" + name, "grass"});
     for (const std::string& name : flower_names()) list.push_back({"flower:" + name, "flower"});
     for (const std::string& name : bush_names()) list.push_back({name, name.substr(0U, name.find(':'))});
+    for (const std::string& name : produce::names()) list.push_back({name, name.substr(0U, name.find(':'))});
     for (SpeciesInfo& g : growths()) list.push_back(std::move(g));
     return list;
 }
@@ -469,7 +471,7 @@ bool grow_plant(const PlantSpec& asked, PlantAsset& out, std::string* error) {
         leafDials[dial] = v; spec.settings.erase(it);
     }
     // roots=SIZE, root=KIND: soil and banks have dials of their own by these names
-    float rootSize = 0.0F; std::string rootKind; std::map<std::string, std::string> rootDials; const bool living = !is_growth(spec.species);
+    float rootSize = 0.0F; std::string rootKind; std::map<std::string, std::string> rootDials; const bool living = !is_growth(spec.species) && !produce::is_produce(spec.species);
     Bends bends; if (living) {
         if (!bends.take(spec.settings, error)) return false;
         if (const auto it = spec.settings.find("root"); it != spec.settings.end()) { rootKind = it->second; rootSize = 1.0F; spec.settings.erase(it); }
@@ -499,6 +501,10 @@ bool grow_plant(const PlantSpec& asked, PlantAsset& out, std::string* error) {
         if (!spec.settings.empty()) { set_error(error, spec.species + ": no setting is called '" + spec.settings.begin()->first + "'"); return false; }
     } else if (spec.species.starts_with("flower:") || is_bush(spec.species)) {
         if (!(is_bush(spec.species) ? grow_bush : grow_flower)(spec, spec.settings, out, bends, error)) return false;
+        kind = "leaf";
+        if (!spec.settings.empty()) { set_error(error, spec.species + ": no setting is called '" + spec.settings.begin()->first + "'"); return false; }
+    } else if (produce::is_produce(spec.species)) {
+        if (!produce::grow(spec, spec.settings, out, bends, error)) return false;
         kind = "leaf";
         if (!spec.settings.empty()) { set_error(error, spec.species + ": no setting is called '" + spec.settings.begin()->first + "'"); return false; }
     } else if (is_growth(spec.species)) {

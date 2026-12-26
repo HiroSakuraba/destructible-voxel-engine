@@ -87,6 +87,7 @@ struct PlantMaterial {
     bool metal{};             // solids: the mask's third channel says how much of each place is bare metal
     bool gathered{};          // the light that the points carry was gathered from all around, as in a cave: it falls on every side alike
     float soak{};             // light that enters and comes out beside: marble, jade, wax
+    bool skin{};              // fruit: what soaks in is taken from what is thrown back, red goes furthest, and the shine is that of thin wax
     PlantMap baseColor;       // alpha: coverage
     PlantMap normal;
     PlantMap mask;            // roughness, occlusion, distance from the outline (1: a quarter of the leaf), height

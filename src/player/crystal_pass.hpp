@@ -64,6 +64,7 @@ public:
         rhi::SamplerHandle sampler;                // nearest, clamped
         rhi::BufferHandle triangle;                // indices 0, 1, 2
         std::array<float, 4> band{}, bandMore{};   // common/other_light.hlsli
+        std::array<float, 72> lamps{};
         std::array<float, 12> blackLight{};        // common/black_light.hlsli
         bool guide{};                              // colours or directions for a denoiser instead of light
     };

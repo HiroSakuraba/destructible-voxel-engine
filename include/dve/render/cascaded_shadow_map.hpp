@@ -10,6 +10,7 @@
 namespace dve::render {
 
 inline constexpr std::uint32_t kMaximumShadowCascades = 4U;
+inline constexpr std::uint32_t kMaximumShadowMaps = 16U; // the sun's and those of lamps
 
 // How cascaded_shadow_resolve.hlsl turns the depth atlases into sun visibility.
 enum class CascadedSoftShadowFilter : std::uint32_t {
@@ -69,6 +70,7 @@ struct CascadedShadowCascade {
     float texelSizeMeters{};
     float minimumLightDepth{};
     float maximumLightDepth{};
+    float lampTangent{};   // above 0: seen from a lamp at snappedCenter, tangent of half its view; the depths are metres from it
     ShadowAtlasViewport atlas{};
 };
 
@@ -77,6 +79,8 @@ struct CascadedShadowPlan {
     std::uint32_t atlasWidth{};
     std::uint32_t atlasHeight{};
     std::vector<CascadedShadowCascade> cascades;
+    bool keepOtherMaps{};      // the atlas holds more than these maps: clear only their own places
+    std::uint32_t lampMaps{}; // so many at the end belong to lamps; with lamps alone there are none of the sun
     [[nodiscard]] bool validate(std::string* error = nullptr) const noexcept;
 };
 

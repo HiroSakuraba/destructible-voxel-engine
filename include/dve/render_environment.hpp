@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -129,6 +130,25 @@ struct RenderEnvironment {
     float shadowMaxDistanceMeters{2500.0F};
     float contactShadowDistanceMeters{2.0F};
     float shadowBiasMeters{0.015F};
+    // How the edges of shadow maps look (Vulkan player). Pcf: the same small blur everywhere. Pcss: sharp where a
+    // thing touches the ground, softer the farther it stands from its shadow and the larger the light is.
+    enum class ShadowFilter : std::uint32_t { Pcf, Pcss } shadowFilter{ShadowFilter::Pcf};
+    std::uint32_t shadowTaps{16};      // Pcss: looks into the map to find what is in the way, and as many to blur
+    // Contact shadows on the screen for grass, pebbles and crumbs that a shadow map is too coarse for: metres, 0 none
+    float screenShadowMeters{};
+    // Ways to shadow that do without maps. All of them add to the maps; with shadowMaps off they stand alone.
+    bool shadowMaps{true};
+    // Virtual shadow maps of the sun: texels about as wide as `virtualShadowDetail` pixels everywhere, near and far, drawn
+    // only where the picture looks. They take the place of the sun's ordinary maps.
+    bool virtualShadows{}; float virtualShadowDetail{1.0F};
+    // Shadows from grids of distances around the camera: metres a ray looks, 0 none. Beyond the sun's maps, or everywhere
+    // and for the lamps when there are no maps. Soft by themselves; as fine as the innermost cells.
+    float fieldShadowMeters{}, fieldCellMeters{0.1F};
+    // Light probes that the renderer bakes by itself around the camera: metres between them, 0 none. They carry the light
+    // that surfaces throw on each other, on polygons, voxels and plants alike.
+    float lightProbeMeters{}; std::uint32_t lightProbeBounces{3};
+    float blobShadows{};               // soft round spots under things: 0 none .. 1 black
+    float planarShadows{}, planarShadowHeight{}; // sharp shadows of the sun on one level floor: 0 none .. 1 black; its height
 
     // Ambient occlusion: how much of the sky a surface point sees, from cosine-weighted rays out
     // to ambientOcclusionMaxDistanceMeters. A ray that hits at distance d occludes
@@ -175,6 +195,22 @@ struct RenderEnvironment {
         float violet{1.0F}, shortwave{};    // violet that leaks out; 0 longwave (365 nm) .. 1 shortwave (254 nm)
         float offSeconds{-1.0F};              // seconds since it went out, for the afterglow; below 0 it is on
     } blackLight;
+    // One lamp with shadows while no sun shines (Vulkan player: plants, stone, crystals, ground, objects).
+    struct Lamp {
+        float strength{}; Float3 color{1.0F, 1.0F, 1.0F};       // light on a surface that faces it at its reach; 0: none
+        bool atEye{true}; Float3 place{}, beside{};             // beside the eye by metres right, up, ahead; or standing somewhere
+        float turnDegrees{}, tiltDegrees{};                     // away from where the eye looks; of a standing lamp: from north, from level
+        float coneDegrees{}, reachMeters{}, radiusMeters{}, kelvin{}; // 0: as its kind has them. A larger radius makes softer shadows
+        float infrared{-1.0F};                                  // near infrared against white; below 0: by its colour
+    } lamp;
+    // Which light shines, whatever the scene has of its own. render/light_kinds.hpp
+    enum class LightKind : std::uint32_t { Scene, Sunlight, Moonlight, Starlight, Led, Limelight, Incandescent, Candle, Ultraviolet, Infrared } lightKind{LightKind::Scene};
+    // Up to three lamps more, beside whatever shines: Led, Limelight, Incandescent or Candle; Scene: none
+    struct MoreLamp { LightKind kind{LightKind::Scene}; float level{1.0F}; Lamp lamp; };
+    std::array<MoreLamp, 3> moreLamps{};
+    [[nodiscard]] std::size_t more_lamps() const noexcept { std::size_t n = 0U; for (const auto& m : moreLamps) if (m.kind != LightKind::Scene) ++n; return n; }
+    float lightLevel{1.0F}, lightWhiteKelvin{}, lightFill{1.0F}; // brightness; what the camera takes for white (0: by the light); light off everything around a lamp
+    float nightBlue{0.8F}, starLight{1.0F};                      // how blue eyes see the night; how bright the stars are
     // What the eye, or the camera, takes in (Vulkan player). docs/VEGETATION.md, "Other eyes".
     enum class Sight : std::uint32_t { Visible, Infrared, Aerochrome, FalseColor, Night, NightWhite, Heat, HeatBlack, HeatIron, HeatRainbow };
     struct Vision {

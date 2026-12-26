@@ -6,7 +6,13 @@
 // Materials, flaws and formulas are those of crystal_game.hlsl; only the lights are DVE's sun, sky and shadows.
 #include "crystal/common/mineral_trace.hlsli"
 #include "crystal/player_crystal_shared.hlsli"
+#include "common/black_light.hlsli"
+#include "common/other_light.hlsli"
+// Where the strongest light comes from: the sun, or a lamp when there is none. x in the specimen.
+float3 ToLight(float3 x) { return gLampPlace.w > 0 && gSunDirectionIntensity.w <= 0 ? normalize(gLampPlace.xyz - ToWorld(x)) : gSunDirectionIntensity.xyz; }
+float3 LightHere(float3 x) { return gLampPlace.w > 0 && gSunDirectionIntensity.w <= 0 ? gLampColor.rgb * UltravioletAt(gLampPlace, gLampWay, float4(0, 0, -1, gLampColor.w), ToWorld(x), ToLight(x), 0) : gSunColorShadowStrength.rgb * gSunDirectionIntensity.w; }
 #include "common/cascaded_shadow_map.hlsli"
+#include "common/lamp_maps.hlsli"
 
 DVE_LIVE_IMAGE(2,1) Texture2D<float4> gBehind : register(t2);
 DVE_LIVE_IMAGE(2,1) SamplerState gBehindSampler : register(s2);
@@ -22,6 +28,7 @@ DVE_LIVE_IMAGE(6,1) SamplerComparisonState gDynamicShadowSampler : register(s6);
 // ---- light ----------------------------------------------------------------------------------
 static float3 gSunLight = 0;      // sunlight on a surface facing it, 0 in shadow
 static float3 gToSun = 0;         // in the specimen
+static float3 gOtherLight[4]; static float3 gToOther[4]; // the lamps besides that strongest light
 static float gEyeFar = 0;         // metres from the camera to the face being shaded
 
 float3 Turned(float3 d) { float s = sin(gEnvironmentParameters.x), c = cos(gEnvironmentParameters.x); return float3(c * d.x + s * d.z, d.y, -s * d.x + c * d.z); }
@@ -29,7 +36,13 @@ float3 Turned(float3 d) { float s = sin(gEnvironmentParameters.x), c = cos(gEnvi
 float3 SkyDiffuse(float3 n) { return gDiffuseIrradiance.SampleLevel(gDiffuseSampler, Turned(ToWorldDirection(n)), 0).rgb * (max(gEnvironmentParameters.y, 0) / kPi); }
 float3 Sky(float3 d, float rough) { return gSpecularPrefilter.SampleLevel(gSpecularSampler, Turned(ToWorldDirection(d)), saturate(rough) * gEnvironmentParameters.w).rgb * max(gEnvironmentParameters.y, 0); }
 // The sun as a soft spot, wider on rough faces
-float3 SunSpot(float3 d, float rough) { float s = .0009F + rough * rough * .35F; return gSunLight * min(exp(-(1 - dot(d, gToSun)) / s) / (2 * kPi * s), 60.0F); }
+// A lamp also lights what stands around it, which a stone mirrors as a soft glow
+float3 SunSpot(float3 d, float rough) {
+    const float s = .0009F + rough * rough * .35F, off = 1 - dot(d, gToSun); float3 spot = gSunLight * min(exp(-off / s) / (2 * kPi * s), 60.0F);
+    if (gLampPlace.w > 0 && gSunDirectionIntensity.w <= 0) spot += gSunLight * (120.0F * exp(-off / .0004F) + .40F * exp(-off / .06F) + .10F * exp(-off / .5F));
+    [unroll] for (uint k = 0u; k < 4u; ++k) { const float o = 1 - dot(d, gToOther[k]); spot += gOtherLight[k] * (min(exp(-o / s) / (2 * kPi * s), 60.0F) + 120.0F * exp(-o / .0004F) + .40F * exp(-o / .06F) + .10F * exp(-o / .5F)); }
+    return spot;
+}
 
 float ShadowNoise(float2 p) { return frac(52.9829189F * frac(dot(p, float2(0.06711056F, 0.00583715F)))); }
 float ShadowTile(Texture2D<float> atlas, SamplerComparisonState comparison, float2 uv, float depth, float4 scaleOffset, float angle) {
@@ -41,7 +54,16 @@ float ShadowTile(Texture2D<float> atlas, SamplerComparisonState comparison, floa
     }
     return sum / 8.0F;
 }
+// Shadows of lamp k; of the black light
+uint ShadowTaps() { return (uint)gCascadeDepth[0].w; }
+float LampVisibility(uint k, float3 world, float2 pixel) {
+    return LampShadowMap(gStaticShadow, gStaticShadowSampler, gDynamicShadow, gDynamicShadowSampler, gLamp[k * 4u + 3u], gShadowGrid, gLamp[k * 4u].xyz, gLamp[k * 4u + 1u].xyz, world, 0, gShadowAtlasTexelBias.xy, ShadowTaps(), ShadowNoise(pixel) * 6.2831853F);
+}
+float BlackLightVisibility(float3 world, float2 pixel) {
+    return LampShadowMap(gStaticShadow, gStaticShadowSampler, gDynamicShadow, gDynamicShadowSampler, gUvShadow, gShadowGrid, gUvPlace.xyz, gUvWay.xyz, world, 0, gShadowAtlasTexelBias.xy, ShadowTaps(), ShadowNoise(pixel) * 6.2831853F);
+}
 float SunVisibility(float3 world, float2 pixel) {
+    if (gLampPlace.w > 0 && gSunDirectionIntensity.w <= 0) return LampVisibility(0u, world, pixel);
     const uint cascades = min((uint)gCameraForwardCascadeCount.w, 4u);
     if (cascades == 0u) return 1;
     const float view = max(dot(world - gCameraWorldPosition.xyz, gCameraForwardCascadeCount.xyz), 0);
@@ -53,6 +75,10 @@ float SunVisibility(float3 world, float2 pixel) {
     if (any(uv < 0) || any(uv > 1)) return 1;
     const float depth = (dot(world, gCascadeForward[c].xyz) - gCascadeDepth[c].x - gShadowAtlasTexelBias.z) / max(gCascadeDepth[c].y - gCascadeDepth[c].x, 1e-5F);
     if (depth > 1) return 1;
+    if (gCascadeDepth[0].z > 0) {
+        ShadowLens l; l.wide = radius; l.nearest = gCascadeDepth[c].x; l.farthest = gCascadeDepth[c].y; l.lamp = 0; l.size = gCascadeDepth[0].z;
+        return lerp(1.0F, SoftShadow(gStaticShadow, gStaticShadowSampler, gDynamicShadow, gDynamicShadowSampler, l, uv, dot(world, gCascadeForward[c].xyz) - gShadowAtlasTexelBias.z, float3(0, 0, -1), gCascadeAtlasScaleOffset[c], gShadowAtlasTexelBias.xy, (uint)gCascadeDepth[0].w, ShadowNoise(pixel) * 6.2831853F), saturate(gSunColorShadowStrength.w));
+    }
     const float2 at = uv * gCascadeAtlasScaleOffset[c].xy + gCascadeAtlasScaleOffset[c].zw; const float angle = ShadowNoise(pixel) * 6.2831853F;
     const float lit = min(ShadowTile(gStaticShadow, gStaticShadowSampler, at, depth, gCascadeAtlasScaleOffset[c], angle),
                           ShadowTile(gDynamicShadow, gDynamicShadowSampler, at, depth, gCascadeAtlasScaleOffset[c], angle));
@@ -63,8 +89,8 @@ bool IsClear(Hit h) { return h.prim != kNoPrim && int(materials[h.material].base
 // Sunlight that reaches x: its own specimen by rays, everything else by the shadow maps. The shadow maps also hold the
 // clear crystals, so they are read beyond the specimen.
 float3 SunAt(float3 x, float2 pixel) {
-    if (gSunDirectionIntensity.w <= 0) return 0;
-    float3 light = gSunColorShadowStrength.rgb * gSunDirectionIntensity.w, inv = 1 / gToSun, a = (nodes[0].lo - x) * inv, b = (nodes[0].hi - x) * inv, m = max(a, b);
+    if (gSunDirectionIntensity.w <= 0 && gLampPlace.w <= 0) return 0;
+    float3 light = LightHere(x), inv = 1 / gToSun, a = (nodes[0].lo - x) * inv, b = (nodes[0].hi - x) * inv, m = max(a, b);
     float leave = max(min(m.x, min(m.y, m.z)), 0), from = 2e-3F;
     [loop] for (int i = 0; i < 4 && gCrystal.x <= 0; ++i) {
         Hit h; if (!SceneTrace(x + gToSun * from, gToSun, leave, -1, h)) break;
@@ -73,9 +99,17 @@ float3 SunAt(float3 x, float2 pixel) {
         float3 en; from += h.t + 1e-4F; from += ExitCrystal(h.prim, x + gToSun * from, gToSun, en) + 1e-4F;
     }
     float3 out_ = ToWorld(x + gToSun * (leave + .02F));
-    return light * SunVisibility(out_ + gSunDirectionIntensity.xyz * (gShadowAtlasTexelBias.w + 2.5F * gCrystal.x * gCrystal.y), pixel);
+    return light * SunVisibility(out_ + ToLight(x) * (gShadowAtlasTexelBias.w + 2.5F * gCrystal.x * gCrystal.y), pixel);
 }
-float3 Lit(float3 n) { return SkyDiffuse(n) + gSunLight * (saturate(dot(n, gToSun)) / kPi); }
+void FindOtherLamps(float3 x, float2 pixel) {
+    const bool sun = gSunDirectionIntensity.w > 0; const float3 world = ToWorld(x);
+    [loop] for (uint k = 0u; k < 4u; ++k) {
+        gOtherLight[k] = 0; gToOther[k] = float3(0, 1, 0); const float4 place = gLamp[k * 4u]; if (place.w <= 0 || (k == 0u && !sun)) continue;
+        const float3 way = normalize(place.xyz - world); const float e = UltravioletAt(place, gLamp[k * 4u + 1u], float4(0, 0, -1, gLamp[k * 4u + 2u].w), world, way, 0); if (e <= 1e-5F) continue;
+        gToOther[k] = ToSpecimenDirection(way); gOtherLight[k] = gLamp[k * 4u + 2u].rgb * (e * LampVisibility(k, world + way * (.004F + 2.5F * gCrystal.x * gCrystal.y), pixel));
+    }
+}
+float3 Lit(float3 n) { float3 l = SkyDiffuse(n) + gSunLight * (saturate(dot(n, gToSun)) / kPi); [unroll] for (uint k = 0u; k < 4u; ++k) l += gOtherLight[k] * (saturate(dot(n, gToOther[k])) / kPi); return l; }
 
 // ---- the picture behind ---------------------------------------------------------------------------
 bool OnPicture(float3 world, out int2 pixel, out float far) {
@@ -137,8 +171,6 @@ float3 PushInside(uint i, float3 x) {
 
 #ifndef DVE_DENOISER_GUIDE
 #include "crystal/player_gem.hlsli"
-#include "common/black_light.hlsli"
-#include "common/other_light.hlsli"
 #endif
 
 // ---- still water --------------------------------------------------------------------------
@@ -153,8 +185,8 @@ float3 PictureEdge(float3 a, float3 d, float len) {
 }
 float4 ShadeWater(CrystalPoint p, Material m) {
     const float3 x = p.x, eye = ToSpecimen(gCameraWorldPosition.xyz), d = normalize(x - eye); const float metres = gCrystal.y;
-    gEyeFar = distance(ToWorld(x), gCameraWorldPosition.xyz); gToSun = ToSpecimenDirection(gSunDirectionIntensity.xyz);
-    const float3 sunHere = gSunColorShadowStrength.rgb * gSunDirectionIntensity.w; gSunLight = sunHere * SunVisibility(ToWorld(x) + gSunDirectionIntensity.xyz * (gShadowAtlasTexelBias.w + .01F), p.clip.xy);
+    gEyeFar = distance(ToWorld(x), gCameraWorldPosition.xyz); gToSun = ToSpecimenDirection(ToLight(x));
+    const float3 sunHere = LightHere(x); gSunLight = sunHere * SunVisibility(ToWorld(x) + ToLight(x) * (gShadowAtlasTexelBias.w + .01F), p.clip.xy); FindOtherLamps(x, p.clip.xy);
     float3 up = normalize(p.n); if (gCrystal.x > 0 && up.y < .5F) up = float3(0, 1, 0); if (dot(up, d) > 0) up = -up;
     // Ripples fade where they are finer than a pixel
     const float2 w = ToWorld(x).xz; const float e = .012F, calm = m.extra.y * .05F / (1 + 6 * gEyeFar * gCrystal.z / .02F), h = RippleHeight(w);
@@ -199,7 +231,7 @@ float4 main(CrystalPoint p) : SV_Target0 {
     const float3 x = p.x, eye = ToSpecimen(gCameraWorldPosition.xyz), d = normalize(x - eye); float3 g = normalize(p.n);
     if (dot(g, d) > -.01F) g = normalize(g - d * (dot(g, d) + .01F)); // the rounded wall of a hollow seen at its rim: skipping it would leave a hole
 
-    gEyeFar = distance(ToWorld(x), gCameraWorldPosition.xyz); gPixel = distance(x, eye) * gCrystal.z; gToSun = ToSpecimenDirection(gSunDirectionIntensity.xyz); gSunLight = SunAt(x + g * 1e-3F, p.clip.xy);
+    gEyeFar = distance(ToWorld(x), gCameraWorldPosition.xyz); gPixel = distance(x, eye) * gCrystal.z; gToSun = ToSpecimenDirection(ToLight(x)); gSunLight = SunAt(x + g * 1e-3F, p.clip.xy); FindOtherLamps(x, p.clip.xy);
     const bool voxels_ = gCrystal.x > 0; const float3 lp = ToLocal(c, x) + Unit(c.id) * 9.0F; float3 sm = g, onFace = x;
     if (voxels_) { if (abs(FaceDistances(c, x).x) < 1.3F * gCrystal.x) sm = FaceNormal(first, x); if (dot(sm, d) >= -.02F) sm = g; onFace = PushInside(first, x); }
     if (m.edge.w > 0) sm = RoundEdges(first, onFace, sm, m.edge.w);
@@ -211,7 +243,7 @@ float4 main(CrystalPoint p) : SV_Target0 {
 #else
     float3 uvLight = 0;
     if (gUvPlace.w > 0) {
-        const float e = UltravioletAt(gUvPlace, gUvWay, gUvMore, ToWorld(x), ToWorldDirection(n), .6F) / kPi, slant = 1 - saturate(-dot(d, n)); // the glow comes from all through the stone, so that rims are brighter
+        const float e = UltravioletAt(gUvPlace, gUvWay, gUvMore, ToWorld(x), ToWorldDirection(n), .6F) * BlackLightVisibility(ToWorld(x) + ToWorldDirection(n) * .004F, p.clip.xy) / kPi, slant = 1 - saturate(-dot(d, n)); // the glow comes from all through the stone, so that rims are brighter
         const float3 back = gUvGlow.w < 0 ? m.glow.xyz : lerp(gUvGlow.xyz, gUvGlowShort.xyz, gUvMore.y);
         uvLight = e * (back * AfterGlow(gUvMore, gUvGlow.w < 0 ? .5F : gUvGlow.w) * (.7F + .8F * slant * slant) + VioletOf(gUvMore) * .15F);
         if (m.gem.x > 0) { gGemGlow = .45F * e * back * AfterGlow(gUvMore, gUvGlow.w < 0 ? .5F : gUvGlow.w); uvLight = e * VioletOf(gUvMore) * (.012F + .3F * pow(slant, 5.0F)); }

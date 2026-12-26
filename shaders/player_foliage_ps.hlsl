@@ -9,7 +9,8 @@
 
 float3 PlantBlackLight(float3 p, float3 n, float3 base, float open, bool leaf, float through, float3 V) {
     if (gUvPlace.w <= 0.0F) return 0.0F.xxx;
-    const float e = UltravioletAt(gUvPlace, gUvWay, gUvMore, p, dot(n, V) < 0.0F ? -n : n, leaf ? 0.4F : 0.35F), shade = 0.5F + 0.5F * open;
+    float e = UltravioletAt(gUvPlace, gUvWay, gUvMore, p, dot(n, V) < 0.0F ? -n : n, leaf ? 0.4F : 0.35F), shade = 0.5F + 0.5F * open;
+    e *= BlackLightVisibility(p, dot(n, V) < 0.0F ? -n : n);
     float3 glow = MineralGlow(gGlowBody, gGlowShort, gGlowSeam, gGlowSpot, gUvMore.y, p, base);
     float3 light = glow * AfterGlow(gUvMore, gGlowBody.w) * shade;
     if (leaf && gUvMore.z < 0.0F) light += float3(0.30F, 0.012F, 0.016F) * saturate((base.g - base.r) / max(base.g, 0.02F) * 2.5F); // the green of leaves glows dark red
@@ -99,6 +100,7 @@ float3 ShadeIce(FoliageVertex i, FoliageUv t, float3 N, float3 smoothN, float3 V
 }
 
 float4 main(FoliageVertex i) : SV_Target0 {
+    BeginShade(i.position.xy);
     // For a denoiser: the surface's colour and roughness, or its direction and how much of a metal it is
     // (-3 for the pass that traces light: this is a plant, which it does not trace; -4 and below: the usual picture)
     const float guide = gEnvironmentParameters.y < -3.5F ? 0.0F : -gEnvironmentParameters.y;
@@ -307,6 +309,11 @@ float4 main(FoliageVertex i) : SV_Target0 {
         light = lerp(light, light * (1.0F - reflected) + shine, water);
     }
     if (gBand.z > 0.0F && gBand.x > 0.5F) light += base * (InfraredLamp(i.worldPosition, N, leaf ? 0.4F : 0.1F) * (0.4F + 0.6F * open) / kPi);
+    [loop] for (uint k = 0u; k < 4u; ++k) if (gLamp[k * 4u].w > 0.0F) {
+        float3 toLamp; const float3 shine = LampHere(k, i.worldPosition, dot(smoothN, normalize(gLamp[k * 4u].xyz - i.worldPosition)) < 0.0F ? -smoothN : smoothN, toLamp);
+        light += ShadeDirectLight(N, V, toLamp, shine, base * bounced, metal, roughness, specular) * (0.55F + 0.45F * occlusion);
+        const float behind = -dot(N, toLamp); if (through > 0.0F && behind > -0.25F) light += scatter * shine * (through * saturate((behind + 0.25F) / 1.25F) / kPi);
+    }
     light += PlantBlackLight(i.worldPosition, N, base, open, leaf, through, V);
     return float4(light * exp2(clamp(gEnvironmentParameters.z, -32.0F, 32.0F)), 1.0F);
 }

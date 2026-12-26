@@ -33,6 +33,10 @@ ShadowVertexOutput main(ShadowVertexInput input) {
                              -dot(relative, gCascadeUp.xyz) / radius,
                              max(depth, 0.0F), // depth pancaking keeps near-extruding casters alive
                              1.0F);
+    if (gCascadeDepthAndIndex.w > 0.0F) { // seen from a lamp
+        const float away = dot(world - gCascadeCenterRadius.xyz, gCascadeForward.xyz), n = gCascadeDepthAndIndex.x, f = gCascadeDepthAndIndex.y;
+        output.position = float4(dot(relative, gCascadeRight.xyz) / gCascadeDepthAndIndex.w, -dot(relative, gCascadeUp.xyz) / gCascadeDepthAndIndex.w, f / (f - n) * (away - n), away);
+    }
     output.uv = input.uv;output.uv1=input.uv1;output.worldPosition=world;
     output.objectPosition=input.position;output.normal=normalize(mul((float3x3)gObjectToWorld,input.normal));
     output.alpha = input.color.a * gObjectMaterialParameters.y;

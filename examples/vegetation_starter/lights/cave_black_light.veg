@@ -1,0 +1,8 @@
+DVE_VEGETATION 1
+# A dripstone cave under a black light. Try --light candle, or the L and V keys.
+field size=24 spacing=0.5 seed=1 quality=game 
+wind speed=0
+light sky=cave azimuth=170 height=24 exposure=0.62 dark=0.985 uv=4 uv_cone=42
+ground soil=gravel hills=0 bumps=0.05 tile=3 shade=0.3
+place cave:chamber x=0 z=0 uv_seam=calcite uv_spot=autunite uv_patch=0.9 uv_share=0.22
+view v x=1 z=4.2 eye=1.9 to_x=0 to_z=0 to_eye=1.2 fov=66

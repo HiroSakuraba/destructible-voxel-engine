@@ -237,7 +237,10 @@ struct VegetationLight {
     Float3 hazeColor{0.028F, 0.115F, 0.190F}; // linear; what is left of light that came a long way
     float fog{}, fogFalloff{0.05F}, fogBase{}, fogForward{0.6F}; // air that shows the sun's rays: density a metre, how fast it thins above its base height, share thrown forward
     float mist{}; Float3 mistColor{0.55F, 0.62F, 0.70F}; // plain distance fog: density a metre, linear colour
-    RenderEnvironment::BlackLight uv; float dark{}; RenderEnvironment::Vision vision; // a black light, the share of all other light that is gone, and who looks
+    RenderEnvironment::BlackLight uv; float dark{}; RenderEnvironment::Vision vision; RenderEnvironment::Lamp lamp; RenderEnvironment::LightKind kind{}; float level{1.0F}, whiteKelvin{}, fill{1.0F}, nightBlue{0.8F}, stars{1.0F}; // a black light, the share of all other light that is gone, and who looks
+    std::array<RenderEnvironment::MoreLamp, 3> moreLamps{};
+    RenderEnvironment::ShadowFilter shadowFilter{RenderEnvironment::ShadowFilter::Pcss}; std::uint32_t shadowTaps{}; float contactMeters{0.12F}, sunSize{0.7F}; // edges of shadows; 0 taps: by the quality; degrees
+    bool shadowMaps{true}, virtualShadows{}; float virtualDetail{1.0F}, fieldMeters{}, fieldCell{0.1F}, blobs{}, planar{}, planarHeight{}, probeMeters{}, probeBounces{3.0F}; // other ways to shadow, as in RenderEnvironment
     bool jewel{};                        // with studio: many small lamps in a dim room, for cut stones
     bool studio{};                       // soft white light from above, dark below: for looking at one piece
 };

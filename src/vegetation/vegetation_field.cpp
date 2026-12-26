@@ -2,6 +2,7 @@
 #include "plant_builder.hpp"
 #include "plant_common.hpp"
 #include "veg_line.hpp"
+#include "dve/render/light_kinds.hpp"
 #include "dve/geology/mineral_specimens.hpp"
 
 #include <atomic>
@@ -159,13 +160,38 @@ bool take_light(Taker& take, VegetationLight& light, std::string& problem) {
     { std::map<std::string, std::string> own; if (const std::string c = take.text("haze_color", ""); !c.empty()) own["haze_color"] = c; if (!take_color(own, "haze_color", light.hazeColor, &problem)) return false;
       own.clear(); if (const std::string c = take.text("mist_color", ""); !c.empty()) own["mist_color"] = c; if (!take_color(own, "mist_color", light.mistColor, &problem)) return false; }
     { // who looks
-        auto& v = light.vision; static constexpr std::array kSights{"eye", "infrared", "aerochrome", "false-color", "night", "night-white", "heat", "heat-black", "heat-iron", "heat-rainbow"};
+        auto& v = light.vision;
         if (const auto it = take.options.find("see"); it != take.options.end()) {
-            const auto at = std::find(kSights.begin(), kSights.end(), it->second); if (at == kSights.end()) { take.problem = "see is one of"; for (const char* s : kSights) take.problem += std::string(" ") + s; return false; }
-            v.sight = static_cast<RenderEnvironment::Sight>(at - kSights.begin()); take.options.erase(it);
+            const auto found = render::find_sight(it->second); if (!found) { take.problem = "see is one of " + render::sight_names(); return false; }
+            v.sight = *found; take.options.erase(it);
         }
         if (!take.number("ir_lamp", v.lamp, 0.0F, 100.0F) || !take.number("ir_cone", v.lampConeDegrees, 2.0F, 89.0F) || !take.number("ir_reach", v.lampReachMeters, 0.1F, 500.0F) || !take.number("gain", v.gain, 0.01F, 10000.0F) || !take.number("grain", v.grain, 0.0F, 10.0F) ||
             !take.number("air", v.airCelsius, -90.0F, 90.0F) || !take.number("sun_heat", v.sunCelsius, 0.0F, 80.0F) || !take.number("sky_heat", v.skyCelsius, -100.0F, 60.0F) || !take.number("heat_low", v.lowCelsius, -100.0F, 3000.0F) || !take.number("heat_high", v.highCelsius, -100.0F, 3000.0F)) return false;
+    }
+    { // which light, and its lamp
+        if (const auto it = take.options.find("kind"); it != take.options.end()) { const auto found = render::find_light_kind(it->second); if (!found) { take.problem = "kind is one of " + render::light_kind_names(); return false; } light.kind = *found; take.options.erase(it); }
+        auto& l = light.lamp; if (take.options.contains("lamp_x") || take.options.contains("lamp_z") || take.options.contains("lamp_height")) l.atEye = false;
+        if (!take.number("level", light.level, 0.0F, 1000.0F) || !take.number("white", light.whiteKelvin, 0.0F, 20000.0F) || !take.number("fill", light.fill, 0.0F, 50.0F) || !take.number("night_blue", light.nightBlue, 0.0F, 1.0F) || !take.number("stars", light.stars, 0.0F, 100.0F) ||
+            !take.number("lamp_x", l.place.x, -2000.0F, 2000.0F) || !take.number("lamp_height", l.place.y, -100.0F, 2000.0F) || !take.number("lamp_z", l.place.z, -2000.0F, 2000.0F) || !take.number("lamp_right", l.beside.x, -100.0F, 100.0F) || !take.number("lamp_up", l.beside.y, -100.0F, 100.0F) || !take.number("lamp_ahead", l.beside.z, -100.0F, 100.0F) ||
+            !take.number("lamp_turn", l.turnDegrees, -360.0F, 360.0F) || !take.number("lamp_tilt", l.tiltDegrees, -90.0F, 90.0F) || !take.number("lamp_cone", l.coneDegrees, 0.0F, 180.0F) || !take.number("lamp_reach", l.reachMeters, 0.0F, 500.0F) || !take.number("lamp_size", l.radiusMeters, 0.0F, 5.0F) || !take.number("kelvin", l.kelvin, 0.0F, 20000.0F)) return false;
+    }
+    for (std::size_t i = 0; i < light.moreLamps.size(); ++i) { // lamp2=candle lamp2_x= ...
+        auto& m = light.moreLamps[i]; const std::string own = "lamp" + std::to_string(i + 2U); const std::string kind = take.text(own.c_str(), ""); if (kind.empty()) continue;
+        const auto found = render::find_light_kind(kind); if (!found || *found < RenderEnvironment::LightKind::Led || *found > RenderEnvironment::LightKind::Candle) { take.problem = own + " is led, limelight, incandescent or candle"; return false; }
+        m.kind = *found; auto& l = m.lamp; l.atEye = false; const auto dial = [&](const char* name, float& v, float lo, float hi) { return take.number((own + name).c_str(), v, lo, hi); };
+        if (!dial("_x", l.place.x, -2000.0F, 2000.0F) || !dial("_height", l.place.y, -100.0F, 2000.0F) || !dial("_z", l.place.z, -2000.0F, 2000.0F) || !dial("_level", m.level, 0.0F, 1000.0F) || !dial("_turn", l.turnDegrees, -360.0F, 360.0F) || !dial("_tilt", l.tiltDegrees, -90.0F, 90.0F) ||
+            !dial("_cone", l.coneDegrees, 0.0F, 180.0F) || !dial("_reach", l.reachMeters, 0.0F, 500.0F) || !dial("_size", l.radiusMeters, 0.0F, 5.0F) || !dial("_kelvin", l.kelvin, 0.0F, 20000.0F)) return false;
+    }
+    { // shadows; a view keeps what the light line said
+        const std::string filter = take.text("shadow_filter", light.shadowFilter == RenderEnvironment::ShadowFilter::Pcf ? "pcf" : "pcss"); if (filter != "pcf" && filter != "pcss") { take.problem = "shadow_filter is pcf or pcss"; return false; }
+        light.shadowFilter = filter == "pcf" ? RenderEnvironment::ShadowFilter::Pcf : RenderEnvironment::ShadowFilter::Pcss;
+        float taps = static_cast<float>(light.shadowTaps); if (!take.number("shadow_taps", taps, 0.0F, 64.0F) || !take.number("contact_shadows", light.contactMeters, 0.0F, 10.0F) || !take.number("sun_size", light.sunSize, 0.0F, 14.0F)) return false;
+        const std::string maps = take.text("shadow_maps", light.shadowMaps ? "on" : "off"); if (maps != "on" && maps != "off") { take.problem = "shadow_maps is on or off"; return false; }
+        light.shadowMaps = maps == "on";
+        const std::string pages = take.text("virtual_shadows", light.virtualShadows ? "on" : "off"); if (pages != "on" && pages != "off") { take.problem = "virtual_shadows is on or off"; return false; }
+        light.virtualShadows = pages == "on"; if (!take.number("virtual_detail", light.virtualDetail, 0.25F, 16.0F)) return false;
+        if (!take.number("field_shadows", light.fieldMeters, 0.0F, 2000.0F) || !take.number("field_cell", light.fieldCell, 0.005F, 5.0F) || !take.number("blob_shadows", light.blobs, 0.0F, 1.0F) || !take.number("planar_shadows", light.planar, 0.0F, 1.0F) || !take.number("planar_height", light.planarHeight, -1000.0F, 1000.0F) || !take.number("light_probes", light.probeMeters, 0.0F, 100.0F) || !take.number("probe_bounces", light.probeBounces, 1.0F, 16.0F)) return false;
+        light.shadowTaps = taps < 0.5F ? 0U : static_cast<std::uint32_t>(std::clamp(taps, 4.0F, 64.0F));
     }
     { // the black light
         auto& u = light.uv; const bool stands = take.options.contains("uv_x") || take.options.contains("uv_z") || take.options.contains("uv_height"); if (stands) u.atEye = false;

@@ -1,3 +1,4 @@
+#include "dve/render/light_kinds.hpp"
 #include "dve/render/image_denoiser.hpp"
 #include "dve/render/scene_lighting.hpp"
 #include "dve/player/vulkan_player_renderer.hpp"
@@ -5,6 +6,8 @@
 #include "effects_pass.hpp"
 #include "finish_pass.hpp"
 #include "fog_pass.hpp"
+#include "screen_shadow_pass.hpp"
+#include "dve/render/light_probe_bake.hpp"
 #include "foliage_pass.hpp"
 #include "rtp_volume_pass.hpp"
 #include "dve/player/split_rc_probe_layout.hpp"
@@ -48,6 +51,40 @@ namespace dve::player {
 namespace {
 
 using Clock = std::chrono::steady_clock;
+constexpr float kLampNearest = 0.03F;
+// A lamp as shaders/live_ibl_material_ps.hlsl reads it: place and strength, way and cone, colour and reach.
+std::array<float, 12> lamp_rows(const RenderEnvironment::Lamp& l, Float3 eye, Float3 forward) noexcept {
+    const float d = 0.017453293F, flat = std::sqrt(forward.x * forward.x + forward.z * forward.z), facing = flat > 1.0e-5F ? std::atan2(forward.x, -forward.z) : 0.0F, nod = std::atan2(forward.y, flat);
+    const Float3 right{std::cos(facing), 0.0F, std::sin(facing)}, up{-std::sin(facing) * std::sin(nod), std::cos(nod), std::cos(facing) * std::sin(nod)};
+    const Float3 at = l.atEye ? Float3{eye.x + right.x * l.beside.x + up.x * l.beside.y + forward.x * l.beside.z, eye.y + right.y * l.beside.x + up.y * l.beside.y + forward.y * l.beside.z, eye.z + right.z * l.beside.x + up.z * l.beside.y + forward.z * l.beside.z} : l.place;
+    float yaw = l.turnDegrees * d, pitch = l.tiltDegrees * d;
+    if (l.atEye) { // it shines at what the eye looks at, a few metres away
+        const float far = std::max(l.reachMeters, 1.0F); const Float3 to{eye.x + forward.x * far - at.x, eye.y + forward.y * far - at.y, eye.z + forward.z * far - at.z}; const float level = std::sqrt(to.x * to.x + to.z * to.z);
+        yaw += level > 1.0e-5F ? std::atan2(to.x, -to.z) : 0.0F; pitch += std::atan2(to.y, level);
+    }
+    pitch = std::clamp(pitch, -1.5707F, 1.5707F);
+    return {at.x, at.y, at.z, l.strength, std::sin(yaw) * std::cos(pitch), std::sin(pitch), -std::cos(yaw) * std::cos(pitch), l.coneDegrees >= 179.0F ? -1.0F : std::cos(l.coneDegrees * d), l.color.x, l.color.y, l.color.z, std::max(l.reachMeters, 0.05F)};
+}
+constexpr float kAroundDegrees = 72.0F; // a wider lamp takes four maps that see everything
+// The atlas with room for `maps` of them
+struct ShadowGrid { std::uint32_t across{1U}, down{1U}; };
+ShadowGrid shadow_grid(std::uint32_t maps) noexcept { const std::uint32_t across = maps <= 1U ? 1U : maps <= 4U ? 2U : maps <= 9U ? 3U : 4U; return {across, std::max(1U, (maps + across - 1U) / across)}; }
+// Adds the maps of a lamp behind those that are there: one along its cone, or four along the corners of a tetrahedron. Returns the row for
+// shaders/common/lamp_maps.hlsli; its axes must be found there the same way.
+std::array<float, 4> aim_lamp_maps(render::CascadedShadowPlan& plan, Float3 at, Float3 way, float coneDegrees, float farthest, float radius) {
+    const bool around = coneDegrees > kAroundDegrees; const std::uint32_t count = around ? 4U : 1U, first = static_cast<std::uint32_t>(plan.cascades.size()); if (first + count > render::kMaximumShadowMaps) return {};
+    const float wide = around ? 2.9F : std::tan(std::min(coneDegrees + 1.5F, 74.0F) * 0.017453293F), k = 0.57735027F;
+    const std::array<Float3, 4> corners{{{k, k, k}, {k, -k, -k}, {-k, k, -k}, {-k, -k, k}}};
+    for (std::uint32_t i = 0; i < count; ++i) {
+        render::CascadedShadowCascade c; const Float3 f = around ? corners[i] : way, side = std::abs(f.y) > 0.98F ? Float3{1.0F, 0.0F, 0.0F} : Float3{0.0F, 1.0F, 0.0F};
+        Float3 r{f.y * side.z - f.z * side.y, f.z * side.x - f.x * side.z, f.x * side.y - f.y * side.x}; const float l = 1.0F / std::sqrt(r.x * r.x + r.y * r.y + r.z * r.z); r = {r.x * l, r.y * l, r.z * l};
+        c.center = c.snappedCenter = at; c.lightForward = f; c.lightRight = r; c.lightUp = {r.y * f.z - r.z * f.y, r.z * f.x - r.x * f.z, r.x * f.y - r.y * f.x};
+        c.radiusMeters = farthest; c.minimumLightDepth = kLampNearest; c.maximumLightDepth = farthest; c.lampTangent = wide; c.splitFarMeters = farthest; c.index = first + i;
+        c.texelSizeMeters = 2.0F * wide * 2.0F / static_cast<float>(std::max(plan.settings.cascadeResolution, 1U)); // at two metres
+        plan.cascades.push_back(c); ++plan.lampMaps;
+    }
+    return {around ? -static_cast<float>(first + 1U) : static_cast<float>(first + 1U), wide, farthest, radius};
+}
 // The black light as shaders/common/black_light.hlsli reads it.
 std::array<float, 12> black_light_rows(const RenderEnvironment::BlackLight& b, Float3 eye, Float3 forward) noexcept {
     const float d = 0.017453293F, flat = std::sqrt(forward.x * forward.x + forward.z * forward.z), yaw = (flat > 1.0e-5F ? std::atan2(forward.x, -forward.z) : 0.0F) + b.turnDegrees * d;
@@ -264,7 +301,7 @@ public:
         voxelMeshes_.clear();
         polygonMeshes_.clear();
         foliage_.reset();
-        fog_.reset(); effects_.reset(); finish_.reset();
+        fog_.reset(); screenShadows_.reset(); virtualShadows_.reset(); effects_.reset(); finish_.reset();
         destroy_targets();
         for (auto p : {aaPipeline_, aaCopyOffscreen_, aaCopySwapchain_}) if (p) (void)device_->destroy_graphics_pipeline(p, &ignored);
         for (auto b : aaConstants_) if (b) (void)device_->destroy_buffer(b, &ignored);
@@ -587,6 +624,7 @@ public:
         if (!rtpView_) return false;
         if (!fog_) fog_ = std::make_unique<FogPass>(*device_);
         if (!fog_->resize(width, height, error)) return false;
+        if (screenShadows_ && !screenShadows_->resize(width, height, error)) return false;
         rhi::TextureDesc ldr;
         ldr.format = rhi::TextureFormat::RGBA8Unorm;
         ldr.width = width; ldr.height = height;
@@ -677,17 +715,31 @@ public:
     }
 
     bool render(const PlayerRenderView& view, std::string* error) override {
-        const auto& sees = view.environment.vision;
-        if (sees.sight == RenderEnvironment::Sight::Visible) return render_seen(view, error);
+        if (view.environment.lightKind == RenderEnvironment::LightKind::Scene && view.environment.more_lamps() == 0U && view.environment.vision.sight == RenderEnvironment::Sight::Visible) return render_seen(view, error);
         PlayerRenderView other = view; RenderEnvironment& e = other.environment;
+        render::use_light(e);
+        const auto sees = e.vision;
+        if (sees.sight == RenderEnvironment::Sight::Visible) return render_seen(other, error);
         if (sees.infrared()) {
             const auto turn = [&](Float3& c) { c = infrared_light(c, sees.sight); };
             if (e.skyMode != SkyMode::Physical) turn(e.sunColor);
+            const auto turnLamp = [&](RenderEnvironment::Lamp& l) { const Float3 seen = l.color; turn(l.color); if (l.infrared >= 0.0F) l.color = sees.sight == RenderEnvironment::Sight::Aerochrome ? Float3{l.infrared, seen.x, seen.y} : Float3{l.infrared, l.infrared, l.infrared}; };
+            turnLamp(e.lamp); for (auto& m : e.moreLamps) turnLamp(m.lamp);
             turn(e.skyColor); turn(e.groundColor); turn(e.fogColor); for (SceneLight& l : e.lights) turn(l.color);
             e.aerialPerspectiveScale *= 0.35F; // haze scatters infrared far less
+            if (sees.sight == RenderEnvironment::Sight::Night || sees.sight == RenderEnvironment::Sight::NightWhite) { // a tube turns itself up until it sees enough; the less light, the more it swarms
+                const auto bright = [](Float3 c) { return (c.x + c.y + c.z) / 3.0F; };
+                float lamps = e.lamp.strength * bright(e.lamp.color); for (const auto& m : e.moreLamps) lamps += m.lamp.strength * bright(m.lamp.color);
+                const float light = 0.22F * e.sunIntensity * bright(e.sunColor) + (e.skyMode == SkyMode::Physical ? 0.10F * e.sunIntensity : 0.40F * bright(e.skyColor)) + 0.10F * lamps + 0.12F * sees.lamp;
+                e.vision.gain *= std::clamp(0.45F / std::max(light * options_.exposure * e.exposure, 1.0e-7F), 0.05F, 50000.0F); e.vision.grain *= std::clamp(std::pow(0.02F / std::max(light, 1.0e-7F), 0.25F), 0.5F, 2.5F);
+            }
         } else { e.bloomIntensity = 0.0F; e.lights.clear(); e.pathTraceBounces = 0U; e.fogDensityPerMeter = 0.0F; e.volumetricFogDensityPerMeter = 0.0F; other.weather.reset(); }
         return render_seen(other, error);
     }
+
+    static bool night(const RenderEnvironment& e) noexcept { return e.lightKind == RenderEnvironment::LightKind::Moonlight || e.lightKind == RenderEnvironment::LightKind::Starlight; }
+
+    static bool lamplight(const RenderEnvironment& e) noexcept { return e.lightKind >= RenderEnvironment::LightKind::Led && e.lightKind <= RenderEnvironment::LightKind::Candle; }
 
     bool render_seen(const PlayerRenderView& view, std::string* error) {
         if (!hdr_) { set_error(error, "renderer has no size; call resize() first"); return false; }
@@ -701,8 +753,15 @@ public:
         exposure_ = options_.exposure * (environment.exposure > 0.0F ? environment.exposure : 1.0F);
         tonemapOperator_ = static_cast<std::uint32_t>(environment.tonemapOperator);
         skyColor_ = environment.skyColor;
+        if (night(environment)) skyColor_ = {0.16F * skyColor_.x, 0.18F * skyColor_.y, 0.22F * skyColor_.z}; // eyes used to the dark see things better than a camera set for the sky
+        if (lamplight(environment)) skyColor_ = {0.0035F, 0.0045F, 0.0075F}; // the sky colour stands for what a lamp lights all around; the sky itself is night
         presentSky_ = {};
         vision_ = environment.vision;
+        night_ = {};
+        if (night(environment) || lamplight(environment)) {
+            night_[3] = environment.starLight * (environment.lightKind == RenderEnvironment::LightKind::Starlight ? 1.0F : lamplight(environment) ? 0.5F : 0.35F); // the moon outshines most of them
+            if (environment.lightKind == RenderEnvironment::LightKind::Moonlight) { const Float3 m = unit(environment.sunDirection, {0.0F, 1.0F, 0.0F}); night_[0] = m.x; night_[1] = m.y; night_[2] = m.z; }
+        }
 
         const float aspect = static_cast<float>(width_) / static_cast<float>(height_);
         CameraFrame camera = camera_frame(view.camera, aspect);
@@ -718,7 +777,7 @@ public:
         }
         const Float3 loss = environment.waterExtinction;
         const bool submerged = loss.x > 0.0F || loss.y > 0.0F || loss.z > 0.0F;
-        if (view.weather || submerged || environment.skyMode == SkyMode::Physical || environment.vision.heat()) {
+        if (view.weather || submerged || environment.skyMode == SkyMode::Physical || environment.vision.heat() || night(environment)) {
             presentSky_.inverseViewProjection = invert(camera.viewProjection);
             presentSky_.cameraPosition = {camera.position.x, camera.position.y, camera.position.z, 0.0F};
         }
@@ -799,7 +858,13 @@ public:
         // Sun shadows follow the camera; atlas size is fixed by the settings.
         render::CascadedShadowPlan plan;
         const bool sunOn = environment.sunIntensity > 0.0F;
-        const bool shadowsOn = sunOn && options_.shadowCascades > 0U && environment.shadowMode != ShadowMode::Off &&
+        const std::array<float, 12> lampRows = lamp_rows(environment.lamp, camera.position, camera.forward), uvRows = black_light_rows(environment.blackLight, camera.position, camera.forward);
+        const std::array<const RenderEnvironment::Lamp*, 4> lamps{&environment.lamp, &environment.moreLamps[0].lamp, &environment.moreLamps[1].lamp, &environment.moreLamps[2].lamp};
+        const bool blackStands = environment.blackLight.strength > 0.0F && !environment.blackLight.atEye && !environment.vision.infrared();
+        std::uint32_t mapsWanted = 0U; // of the lamps; the black light's come second, so that it keeps them when there are many lamps
+        const auto maps_of = [](float cone) { return cone > kAroundDegrees ? 4U : 1U; };
+        if (!environment.vision.heat()) { for (const auto* l : lamps) if (l->strength > 0.0F) mapsWanted += maps_of(l->coneDegrees); if (blackStands) mapsWanted += maps_of(environment.blackLight.coneDegrees); }
+        const bool shadowsOn = (sunOn || mapsWanted > 0U) && options_.shadowCascades > 0U && environment.shadowMaps && environment.shadowMode != ShadowMode::Off &&
                                environment.shadowStrength > 0.0F;
         camera::CameraPose pose;
         pose.position = view.camera.position;
@@ -811,7 +876,10 @@ public:
         pose.lens.aspectRatio = aspect;
         render::CascadedShadowSettings shadowSettings;
         shadowSettings.cascadeCount = std::clamp(options_.shadowCascades, 1U, 4U);
-        shadowSettings.cascadeResolution = options_.shadowCascadeResolution;
+        // The atlas grows when more lights shine and stays that large; very many maps get fewer texels each
+        mapsHeld_ = std::max(mapsHeld_, std::min((sunOn ? shadowSettings.cascadeCount : 0U) + (shadowsOn ? mapsWanted : 0U), render::kMaximumShadowMaps)); if (mapsHeld_ == 0U) mapsHeld_ = shadowSettings.cascadeCount;
+        const ShadowGrid grid = shadow_grid(mapsHeld_); mapsHeld_ = grid.across * grid.down;
+        shadowSettings.cascadeResolution = mapsHeld_ > 9U ? std::min(options_.shadowCascadeResolution, 3072U) : options_.shadowCascadeResolution;
         shadowSettings.maximumDistanceMeters = std::min(options_.shadowDistanceMeters, pose.lens.farPlaneMeters);
         if (view.vegetation != nullptr && shadowSettings.maximumDistanceMeters < 60.0F) {
             // Leaves seen closely shade each other from a few millimetres away; the shader adds a texel to this
@@ -819,8 +887,26 @@ public:
             shadowSettings.receiverBiasMeters *= fine; shadowSettings.normalBiasMeters *= fine;
         }
         plan = render::make_cascaded_shadow_plan(pose, environment.sunDirection, shadowSettings);
-        if (!atlas_.valid() && !render::create_cascaded_shadow_atlas(*device_, plan, atlas_, error))
-            return stage_failed("shadow atlas creation", error);
+        std::array<std::array<float, 4>, 4> lampMaps{}; std::array<float, 4> blackMaps{};
+        if (shadowsOn && mapsWanted > 0U) {
+            if (!sunOn) plan.cascades.clear();
+            const auto aim = [&](const std::array<float, 12>& r, float cone, float reach, float radius) { return aim_lamp_maps(plan, {r[0], r[1], r[2]}, {r[4], r[5], r[6]}, cone, std::clamp(reach * 12.0F, 6.0F, 120.0F), radius); };
+            for (std::size_t i = 0; i < lamps.size(); ++i) {
+                if (lamps[i]->strength > 0.0F) lampMaps[i] = aim(lamp_rows(*lamps[i], camera.position, camera.forward), lamps[i]->coneDegrees, lamps[i]->reachMeters, lamps[i]->radiusMeters);
+                if (i == 0U && blackStands) blackMaps = aim(uvRows, environment.blackLight.coneDegrees, environment.blackLight.reachMeters, 0.02F);
+            }
+        }
+        {
+            const std::uint32_t size = plan.settings.cascadeResolution; plan.atlasWidth = grid.across * size; plan.atlasHeight = grid.down * size;
+            for (auto& c : plan.cascades) c.atlas = {(c.index % grid.across) * size, (c.index / grid.across) * size, size, size};
+        }
+        if (!atlas_.valid() || atlas_.width != plan.atlasWidth || atlas_.height != plan.atlasHeight) {
+            if (atlas_.valid()) { // its bind groups go with it
+                device_->wait_idle();
+                if (live_.valid() && !render::destroy_live_environment_renderer(*device_, live_, error)) return stage_failed("live renderer", error);
+            }
+            if (!render::create_cascaded_shadow_atlas(*device_, plan, atlas_, error)) return stage_failed("shadow atlas creation", error);
+        }
         if (!live_.valid() && !create_live(error)) return stage_failed("live renderer creation", error);
 
         std::array<std::byte, render::kLiveFrameConstantBytes> constants{};
@@ -837,10 +923,13 @@ public:
         std::memcpy(constants.data(), head.data(), sizeof(head));
         // Physical sky: the sun's colour is what reaches the ground (transmittance applied).
         const Float3 sunLight = sky_.sun_light();
-        const render::GpuLiveSunConstants sun = render::make_live_sun_constants(
+        render::GpuLiveSunConstants sun = render::make_live_sun_constants(
             shadowsOn ? &plan : nullptr, environment.sunDirection, sunLight,
             sunOn ? std::numbers::pi_v<float> : 0.0F,
             environment.shadowStrength, camera.forward);
+        if (environment.shadowFilter == RenderEnvironment::ShadowFilter::Pcss) { sun.cascadeDepth[0][2] = std::max(std::tan(environment.shadowSoftnessRadians), 1.0e-5F); sun.cascadeDepth[0][3] = static_cast<float>(environment.shadowTaps); }
+        const bool virtualOn = environment.virtualShadows && sunOn && ScreenShadowPass::wanted(environment) && environment.shadowStrength > 0.0F && !draws_.empty() && !shader_blobs::player_virtual_shadow_pages_cs().empty();
+        if (virtualOn) sun.cascadeDepth[1][2] = 1.0F; // the ordinary maps are left to fog
         std::memcpy(constants.data() + render::kLiveSunConstantsOffset, &sun, sizeof(sun));
 
         if (view.rtpVolume != nullptr && !traced_.lamps) {   // the tracing pass has them among the scene's lights
@@ -857,7 +946,13 @@ public:
 
         {
             render::GpuLiveOtherLight other;
-            other.black = black_light_rows(environment.blackLight, camera.position, camera.forward);
+            other.black = uvRows;
+            for (std::size_t i = 0; i < lamps.size(); ++i) {
+                const std::array<float, 12> row = lamp_rows(*lamps[i], camera.position, camera.forward);
+                std::copy(row.begin(), row.end(), other.lamps.begin() + static_cast<std::ptrdiff_t>(16U * i)); std::copy(lampMaps[i].begin(), lampMaps[i].end(), other.lamps.begin() + static_cast<std::ptrdiff_t>(16U * i + 12U));
+            }
+            other.blackShadow = blackMaps; other.shadowGrid = {static_cast<float>(grid.across), static_cast<float>(grid.down), kLampNearest, 0.0F};
+            std::copy(other.lamps.begin(), other.lamps.end(), lamps_.begin()); std::copy(other.blackShadow.begin(), other.blackShadow.end(), lamps_.begin() + 64); std::copy(other.shadowGrid.begin(), other.shadowGrid.end(), lamps_.begin() + 68);
             if (const auto& v = environment.vision; v.sight != RenderEnvironment::Sight::Visible) {
                 other.band = {v.heat() ? 2.0F : 1.0F, v.sight == RenderEnvironment::Sight::Aerochrome ? 2.0F : v.sight == RenderEnvironment::Sight::FalseColor ? 3.0F : 1.0F, v.heat() ? 0.0F : v.lamp, std::cos(v.lampConeDegrees * 0.017453293F)};
                 const float shine = std::clamp((sunLight.x + sunLight.y + sunLight.z) / 3.0F * (sunOn ? 1.0F : 0.0F), 0.0F, 1.2F);
@@ -902,14 +997,52 @@ public:
         const bool fogOn = fog_wanted(view) && !shader_blobs::player_fog_ps().empty();
         if ((aoTraced || giTraced || (fogOn && fog_needs_scene_grid(view))) && !update_scene_grid(view, view.camera.position, error))
             return stage_failed("scene voxel grid", error);
-        if ((aoOn || giTraced) &&
+        contact_ = {};
+        const bool screenShadowsOn = ScreenShadowPass::wanted(environment) && !draws_.empty() && !shader_blobs::player_screen_shadow_ps().empty();
+        if ((environment.screenShadowMeters > 0.0F || screenShadowsOn) && environment.shadowMode != ShadowMode::Off && !environment.vision.heat() && !draws_.empty()) {
+            const bool black = environment.blackLight.strength > 0.0F && !environment.blackLight.atEye;
+            contact_ = {environment.screenShadowMeters, 16.0F, sunOn ? 1.0F : 0.0F, 0.0F, lampRows[0], lampRows[1], lampRows[2], environment.lamp.strength > 0.0F ? 1.0F : 0.0F, uvRows[0], uvRows[1], uvRows[2], black ? 1.0F : 0.0F};
+            if (!sunOn && contact_[7] < 0.5F && !black) contact_ = {};
+        }
+        const bool contactOn = contact_[0] > 0.0F;
+        if ((aoOn || giTraced || contactOn || screenShadowsOn) &&
             !record_screen_passes(environment, camera, constants, plan, aoOn, aoTraced, giTraced, giCascades, error))
             return stage_failed("ambient occlusion / indirect light", error);
+        const bool fieldFresh = screenShadowsOn && environment.fieldShadowMeters > 0.0F;
+        if (screenShadowsOn) {
+            if (!screenShadows_) { screenShadows_ = std::make_unique<ScreenShadowPass>(*device_); }
+            if (!screenShadows_->resize(width_, height_, error)) return stage_failed("screen shadows", error);
+            ScreenShadowFrame f; f.cameraPosition = camera.position; f.draws = draws_; f.depth = depth_; f.depthView = depthView_; f.sampler = depthSampler_;
+            f.before = aoOn || contactOn ? aoView_ : rhi::TextureViewHandle{}; f.screenConstants = aoConstants_; f.screenConstantBytes = 512U; f.triangleIndices = triangleIndices_;
+            // Where there are maps, only the sun's end somewhere
+            f.sun = sunOn; f.sunSpread = std::tan(environment.shadowSoftnessRadians); f.sunMapsEnd = shadowsOn && sunOn && !plan.cascades.empty() ? shadowSettings.maximumDistanceMeters : 0.0F;
+            f.lamp = !shadowsOn && environment.lamp.strength > 0.0F; f.blackLight = !shadowsOn && blackStands; f.lampRadius = environment.lamp.radiusMeters; f.blackRadius = 0.02F;
+            if (environment.planarShadows > 0.0F && sunOn && environment.sunDirection.y > 0.02F) {
+                if (!record_planar(environment, camera, constants, plan, error)) return stage_failed("planar shadows", error);
+                f.planar = planarDepth_; f.planarView = planarView_;
+            }
+            if (virtualOn) {
+                if (!virtualShadows_) virtualShadows_ = std::make_unique<VirtualShadowPass>(*device_);
+                VirtualShadowFrame v; v.cameraPosition = camera.position; v.pixelMeters = 2.0F * std::tan(std::clamp(view.camera.verticalFieldOfViewRadians, 1.0e-3F, 3.1F) * 0.5F) / static_cast<float>(height_); v.width = width_; v.height = height_;
+                v.draws = draws_; v.plants = foliageDrawn_ ? foliage_.get() : nullptr; v.depth = depth_; v.depthView = depthView_; v.sampler = depthSampler_; v.screenConstants = aoConstants_; v.screenConstantBytes = 512U;
+                v.frameConstants = constants; v.lighting = &lighting_; v.live = &live_;
+                if (!virtualShadows_->record(view, v, error)) return stage_failed("virtual shadow maps", error);
+                f.virtualMaps = virtualShadows_.get(); f.sunMapsEnd = 1.0e9F; // they end nowhere
+            }
+            if (!screenShadows_->record(view, f, error)) return stage_failed("screen shadows", error);
+        }
 
         render::LiveEnvironmentFrameDesc frame;
+        const bool bakes = environment.lightProbeMeters > 0.0F && view.localIrradianceGrid == nullptr && environment.globalIlluminationMode != GlobalIlluminationMode::Off && !environment.vision.heat() && !draws_.empty();
+        if (bakes) {
+            if (!screenShadows_) screenShadows_ = std::make_unique<ScreenShadowPass>(*device_);
+            if (!fieldFresh) { ScreenShadowFrame f; f.cameraPosition = camera.position; f.draws = draws_; screenShadows_->update_field(view, f); }
+            update_light_probes(view, sunOn ? sunLight : Float3{}, lamps, camera);
+        }
+        if (!bakes && bakedProbes_) { if (nextProbes_.valid()) nextProbes_.wait(), nextProbes_ = {}; bakedProbes_.reset(); probeKey_.clear(); ++bakedRevision_; }
         if(!update_local_probe_resources(view,error))
             return stage_failed("local probe upload",error);
-        frame.ambientOcclusion = aoOn ? aoView_ : rhi::TextureViewHandle{};
+        frame.ambientOcclusion = screenShadowsOn ? screenShadows_->view() : aoOn || contactOn ? aoView_ : rhi::TextureViewHandle{};
         frame.indirectLight = giTraced ? giView_ : rhi::TextureViewHandle{};
         if (surfaceRecords_) {
             frame.surfaceData = effectsFrame_; frame.surfaceDataBytes = effectsFrameBytes_;
@@ -934,7 +1067,7 @@ public:
         if (foliageDrawn_) {
             frame.extraGeometry = foliage_.get();
             // The pre-pass has the same depth, unless something in it was drawn without its holes
-            frame.depthReady = (aoOn || giTraced) && std::all_of(draws_.begin(), draws_.end(), [](const render::LivePolygonDraw& d) {
+            frame.depthReady = (aoOn || giTraced || contactOn || screenShadowsOn) && std::all_of(draws_.begin(), draws_.end(), [](const render::LivePolygonDraw& d) {
                 return std::all_of(d.asset->materials.begin(), d.asset->materials.end(), [](const VoxelMaterialDefinition& m) { return m.blendMode == MaterialBlendMode::Opaque && !(m.transmission > 0.0F); });
             });
         }
@@ -999,6 +1132,7 @@ public:
                 fog.gridOrigin = {origin.x, origin.y, origin.z, grid_.cell_meters()};
                 fog.gridSize = {static_cast<float>(dims[0]), static_cast<float>(dims[1]), static_cast<float>(dims[2]), static_cast<float>(coarseOffsetWords_)};
             }
+            fog.lamps = lamps_; if (!environment.vision.infrared()) fog.blackLight = uvRows;   // infrared does not see violet
             if (!fog_->record(view, fog, error)) return stage_failed("fog", error);
             fogActive_ = true;
         }
@@ -1704,6 +1838,34 @@ public:
         return true;
     }
 
+    // Everything pressed flat onto one level floor along the sun's rays, as the camera sees it there: the screen shadow
+    // pass darkens the floor's pixels where this picture holds something.
+    bool record_planar(const RenderEnvironment& environment, const CameraFrame& camera, std::span<const std::byte> frameConstants, const render::CascadedShadowPlan& plan, std::string* error) {
+        if (!planarDepth_) {
+            rhi::TextureDesc depth; depth.format = rhi::TextureFormat::D32Float; depth.width = width_; depth.height = height_;
+            depth.usage = rhi::TextureUsage::DepthStencil | rhi::TextureUsage::Sampled; depth.initialState = ResourceState::DepthWrite; depth.debugName = "player planar shadows";
+            planarDepth_ = device_->create_texture(depth, error); if (!planarDepth_) return false;
+            planarView_ = device_->create_texture_view({planarDepth_, 0U, 1U, 0U, 1U, "player planar shadow view"}, error); if (!planarView_) return false;
+        }
+        const Float3 sun = unit(environment.sunDirection, {0.0F, 1.0F, 0.0F}); const float floor = environment.planarShadowHeight, a = sun.x / sun.y, b = sun.z / sun.y;
+        const Matrix press{1, 0, 0, 0, -a, 0, -b, 0, 0, 0, 1, 0, a * floor, floor, b * floor, 1}; // columns
+        std::vector<std::byte> pressed(frameConstants.begin(), frameConstants.end()); const Matrix flat = multiply(camera.viewProjection, press); std::memcpy(pressed.data(), flat.data(), sizeof(flat));
+        std::vector<render::LivePolygonDraw> casters;
+        for (const render::LivePolygonDraw& draw : draws_) { // the floor itself and what lies under it cast none
+            if (!draw.castsShadow || draw.asset == nullptr) continue;
+            const Float3 lo = draw.asset->bounds.minimum, hi = draw.asset->bounds.maximum; const auto& m = draw.objectToWorld; float top = -1.0e30F, x0 = 1.0e30F, x1 = -1.0e30F, z0 = 1.0e30F, z1 = -1.0e30F;
+            for (int c = 0; c < 8; ++c) { const float x = (c & 1) != 0 ? hi.x : lo.x, y = (c & 2) != 0 ? hi.y : lo.y, z = (c & 4) != 0 ? hi.z : lo.z;
+                const float wx = m[0] * x + m[4] * y + m[8] * z + m[12], wy = m[1] * x + m[5] * y + m[9] * z + m[13], wz = m[2] * x + m[6] * y + m[10] * z + m[14]; top = std::max(top, wy); x0 = std::min(x0, wx); x1 = std::max(x1, wx); z0 = std::min(z0, wz); z1 = std::max(z1, wz); }
+            if (top > floor + 0.02F && std::max(x1 - x0, z1 - z0) < 24.0F * (top - floor)) casters.push_back(draw);
+        }
+        render::LiveEnvironmentFrameDesc pass; pass.depthTarget = planarDepth_; pass.width = width_; pass.height = height_; pass.frameConstants = pressed; pass.polygonDraws = casters; pass.cameraWorldPosition = camera.position;
+        pass.drawSkybox = false; pass.drawMaterials = false; pass.drawShadowCasters = false; pass.depthPrepassOnly = true; if (foliageDrawn_) pass.extraGeometry = foliage_.get();
+        // The passes of a frame share one buffer of camera and object constants, and this one needs its own values in it
+        device_->wait_idle();
+        render::LiveEnvironmentFrameStats unused; const bool drawn = render::record_live_environment_frame(*device_, lighting_, plan, atlas_, live_, pass, unused, nullptr, error);
+        device_->wait_idle(); return drawn;
+    }
+
     // Depth pre-pass, then the screen-sized passes that read it: ambient occlusion (aoTexture_)
     // and traced indirect light (giTexture_).
     bool record_screen_passes(const RenderEnvironment& environment, const CameraFrame& camera,
@@ -1778,14 +1940,17 @@ public:
             Matrix previousViewProjection;
             std::array<float, 4> previousCamera;   // xyz position, w frame counter (uint bits)
             std::array<float, 4> giTemporal;       // x history blend, y 1: no history, zw half-resolution size
+            std::array<float, 12> contact;         // shaders/common/contact_shadow.hlsli
         } constants{};
+        static_assert(sizeof(constants) == 480U);   // the buffer holds 512
+        constants.contact = contact_;
         constants.viewProjection = camera.viewProjection;
         constants.inverseViewProjection = invert(camera.viewProjection);
         constants.cameraPosition = {camera.position.x, camera.position.y, camera.position.z, 1.0F};
         const std::uint32_t seed = 1U;
         float seedBits{};
         std::memcpy(&seedBits, &seed, sizeof(seedBits));
-        constants.params = {static_cast<float>(std::min(environment.ambientOcclusionSamples, 64U)),
+        constants.params = {aoOn ? static_cast<float>(std::min(environment.ambientOcclusionSamples, 64U)) : 0.0F,
                             environment.ambientOcclusionMaxDistanceMeters, std::max(environment.shadowBiasMeters, 1.0e-3F),
                             seedBits};
         // History is only good while the lighting is: colour/intensity changes restart it, a moving
@@ -1895,7 +2060,7 @@ public:
             if (gpuTarget && !end_ts(bSlot, gpuTarget)) return false;
             return device_->transition_texture(commands, target, ResourceState::RenderTarget, ResourceState::ShaderRead, error);
         };
-        if (aoOn && !fullscreen_pass(aoTexture_, aoTraced ? tracedAoPipeline_ : aoPipeline_, "player ambient occlusion", 1.0F, aoGroup_, width_, height_, &stats_.gpu.aoMs))
+        if ((aoOn || contact_[0] > 0.0F) && !fullscreen_pass(aoTexture_, aoTraced ? tracedAoPipeline_ : aoPipeline_, "player ambient occlusion", 1.0F, aoGroup_, width_, height_, &stats_.gpu.aoMs))
             return false;
         if (giCascades && !splitExperiment) {
             // Top level first: each level reads the one above it.
@@ -2080,10 +2245,34 @@ private:
                                 g.mainSceneMs + g.cloudMs + g.tonemapMs;
     }
 
+    // Bakes the probes around the camera anew when the scene, the lights or the place changed; beside the game, except for stills.
+    void update_light_probes(const PlayerRenderView& view, Float3 sun, const std::array<const RenderEnvironment::Lamp*, 4>& lamps, const CameraFrame& camera) {
+        const RenderEnvironment& e = view.environment;
+        if (nextProbes_.valid() && nextProbes_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) { bakedProbes_ = std::make_unique<IrradianceProbeGrid>(nextProbes_.get()); probeKey_ = nextProbeKey_; ++bakedRevision_; }
+        if (nextProbes_.valid() && !view.averageFrames) return;
+        const auto field = screenShadows_->field(); if (!field || field->paint.empty()) return;
+        render::LightProbeSettings settings; settings.spacing = e.lightProbeMeters; settings.bounces = e.lightProbeBounces;
+        render::LightProbeScene scene; scene.sunDirection = unit(e.sunDirection, {0.0F, 1.0F, 0.0F}); scene.sun = sun; scene.sunSpread = std::tan(e.shadowSoftnessRadians);
+        const IrradianceProbeGrid place = render::place_light_probes(settings, camera.position);
+        std::vector<float> key{static_cast<float>(screenShadows_->field_revision()), place.origin.x, place.origin.y, place.origin.z, settings.spacing, static_cast<float>(settings.bounces), scene.sunDirection.x, scene.sunDirection.y, scene.sunDirection.z, sun.x, sun.y, sun.z,
+                               e.skyColor.x, e.skyColor.y, e.skyColor.z, e.groundColor.x, e.groundColor.y, e.groundColor.z};
+        for (const auto* l : lamps) {
+            if (!(l->strength > 0.0F) || l->atEye) continue; // a lamp in the hand moves with every step
+            const auto r = lamp_rows(*l, camera.position, camera.forward); key.insert(key.end(), r.begin(), r.end());
+            scene.lamps.push_back({{r[0], r[1], r[2]}, {r[4], r[5], r[6]}, {r[8], r[9], r[10]}, r[3], r[7], r[11]});
+        }
+        if (key == probeKey_ && bakedProbes_) return;
+        for (std::uint32_t r = 0; r < settings.rays; ++r) scene.sky.push_back(sky_.radiance(render::probe_direction(r, settings.rays)));
+        auto work = [field, scene = std::move(scene), settings, at = camera.position] { return render::bake_light_probes(*field, scene, settings, at); };
+        if (!bakedProbes_ || view.averageFrames) { if (nextProbes_.valid()) nextProbes_.wait(), nextProbes_ = {}; bakedProbes_ = std::make_unique<IrradianceProbeGrid>(work()); probeKey_ = std::move(key); ++bakedRevision_; return; }
+        nextProbeKey_ = std::move(key); nextProbes_ = std::async(std::launch::async, std::move(work));
+    }
+
     bool update_local_probe_resources(const PlayerRenderView& view,
                                       std::string* error) {
-        const bool unchanged=view.localProbeRevision==probeSourceRevision_ &&
-            view.localIrradianceGrid==probeSourceGrid_ &&
+        const IrradianceProbeGrid* const gridNow = view.localIrradianceGrid != nullptr ? view.localIrradianceGrid : bakedProbes_.get();
+        const bool unchanged=view.localProbeRevision==probeSourceRevision_ && bakedRevision_==probeBakedSource_ &&
+            gridNow==probeSourceGrid_ &&
             view.localReflectionVolumes.data()==probeSourceVolumes_ &&
             view.localReflectionCaptures.data()==probeSourceCaptures_;
         if(unchanged)return true;
@@ -2132,13 +2321,13 @@ private:
             maximumMip.push_back(static_cast<float>(temporary.mipLevels-1U));
         }
         const auto packed=render::pack_local_probe_gpu(
-            view.localIrradianceGrid,selected,maximumMip);
+            gridNow,selected,maximumMip);
         // No local captures and no valid diffuse grid: send zero header
         // so the pre-existing sky/environment path remains bit-identical.
         localProbeWords_=(packed.irradiance_enabled()||!selected.empty())
             ? packed.words:std::vector<render::ProbeFloat4>{};
         probeSourceRevision_=view.localProbeRevision;
-        probeSourceGrid_=view.localIrradianceGrid;
+        probeSourceGrid_=gridNow; probeBakedSource_=bakedRevision_;
         probeSourceVolumes_=view.localReflectionVolumes.data();
         probeSourceCaptures_=view.localReflectionCaptures.data();
         ++localProbeGeneration_;
@@ -2432,7 +2621,7 @@ private:
         frame.shadows = &atlas_;
         frame.sampler = depthSampler_;
         frame.triangle = triangleIndices_;
-        frame.blackLight = black_light_rows(view.environment.blackLight, camera.position, camera.forward); frame.band = band_; frame.bandMore = bandMore_;
+        frame.blackLight = black_light_rows(view.environment.blackLight, camera.position, camera.forward); frame.lamps = lamps_; frame.band = band_; frame.bandMore = bandMore_;
         return crystals_->draw(frame, error);
     }
 
@@ -2491,11 +2680,12 @@ private:
         std::array<float, 4> waterGlow;
         std::array<float, 4> weather;
         std::array<float, 4> rain;
+        std::array<float, 4> night;
         std::array<float, 4> vision;
     };
     [[nodiscard]] std::array<float, 4> seen_as() const {
         using enum RenderEnvironment::Sight; const auto& v = vision_; const float turn = static_cast<float>(frameIndex_ % 997U);
-        if (v.heat()) { const bool own = v.highCelsius > v.lowCelsius; return {4.0F + static_cast<float>(v.sight) - static_cast<float>(Heat), own ? v.lowCelsius : v.airCelsius - 10.0F, own ? v.highCelsius : v.airCelsius + 26.0F, turn}; }
+        if (v.heat()) { const bool own = v.highCelsius > v.lowCelsius; return {4.0F + static_cast<float>(v.sight) - static_cast<float>(Heat), own ? v.lowCelsius : v.airCelsius - 7.0F, own ? v.highCelsius : v.airCelsius + 13.0F, turn}; }
         return {v.sight == Infrared ? 1.0F : v.sight == Night ? 2.0F : v.sight == NightWhite ? 3.0F : 0.0F, v.gain, v.grain, turn};
     }
     [[nodiscard]] PresentConstants present_constants() const {
@@ -2505,7 +2695,7 @@ private:
                 {skyColor_.x, skyColor_.y, skyColor_.z, cloudsReady_ ? 1.0F : 0.0F},
                 presentSky_.inverseViewProjection, presentSky_.cameraPosition, presentSky_.sunDirection,
                 presentSky_.sunDisc, presentSky_.aerial, presentSky_.aerialSun, presentSky_.waterLoss, presentSky_.waterGlow,
-                presentSky_.weather, presentSky_.rain, seen_as()};
+                presentSky_.weather, presentSky_.rain, night_, seen_as()};
     }
 
     static bool uses_volume_clouds(::rtp::atmo::WeatherPreset preset) {
@@ -2873,6 +3063,7 @@ private:
         if (rtpTexture_) (void)device_->destroy_texture(rtpTexture_, &ignored);
         rtpView_ = {}; rtpTexture_ = {};
         if (fog_) fog_->release_targets();
+        if (screenShadows_) screenShadows_->release_targets();
         if (effects_) effects_->release_targets();
         fogActive_ = false;
         rtpActive_ = false;
@@ -2881,6 +3072,9 @@ private:
         if (splitSurfaceGroup_) (void)device_->destroy_bind_group(splitSurfaceGroup_, &ignored);
         if (splitSurfaceBuffer_) (void)device_->destroy_buffer(splitSurfaceBuffer_, &ignored);
         splitSurfaceGroup_ = {}; splitSurfaceBuffer_ = {}; splitSurfaceCount_ = 0;
+        if (planarView_) (void)device_->destroy_texture_view(planarView_, &ignored);
+        if (planarDepth_) (void)device_->destroy_texture(planarDepth_, &ignored);
+        planarView_ = {}; planarDepth_ = {};
         if (depthView_) (void)device_->destroy_texture_view(depthView_, &ignored);
         if (depth_) (void)device_->destroy_texture(depth_, &ignored);
         if (capture_) (void)device_->destroy_texture(capture_, &ignored);
@@ -2898,6 +3092,9 @@ private:
     std::uint32_t height_{};
     std::unique_ptr<FoliagePass> foliage_;
     std::unique_ptr<FogPass> fog_;
+    std::unique_ptr<ScreenShadowPass> screenShadows_;
+    std::unique_ptr<VirtualShadowPass> virtualShadows_;
+    rhi::TextureHandle planarDepth_; rhi::TextureViewHandle planarView_;
     std::unique_ptr<EffectsPass> effects_;
     std::unique_ptr<FinishPass> finish_;
     bool finished_{};
@@ -3020,6 +3217,7 @@ private:
     std::uint64_t localProbeGeneration_{};
     std::uint64_t probeSourceRevision_{~std::uint64_t{0}};
     const IrradianceProbeGrid* probeSourceGrid_{};
+    std::unique_ptr<IrradianceProbeGrid> bakedProbes_; std::future<IrradianceProbeGrid> nextProbes_; std::vector<float> probeKey_, nextProbeKey_; std::uint64_t bakedRevision_{}, probeBakedSource_{};
     const ReflectionProbe* probeSourceVolumes_{};
     const ReflectionProbeRadiance* probeSourceCaptures_{};
     render::EnvironmentLightingGpuResources lighting_{};
@@ -3070,6 +3268,10 @@ private:
     std::uint64_t frameIndex_{};
     float exposure_{1.0F};
     RenderEnvironment::Vision vision_{};
+    std::array<float, 4> night_{};
+    std::array<float, 72> lamps_{};      // GpuLiveOtherLight: lamps, blackShadow, shadowGrid
+    std::uint32_t mapsHeld_{};           // room in the shadow atlas
+    std::array<float, 12> contact_{};   // contact shadows of this frame, 0 none: gContact and the two rows after it
     std::array<float, 4> band_{}, bandMore_{};
     Float3 skyColor_{};
     bool bakedStudio_{};

@@ -3,6 +3,7 @@
 #include "dve/game_ui.hpp"
 #include "dve/gameplay_runtime.hpp"
 #include "dve/master_material.hpp"
+#include "dve/render/light_kinds.hpp"
 #include "dve/render_environment.hpp"
 #include "dve/camera_runtime.hpp"
 #include "dve/camera_sequence.hpp"
@@ -1789,6 +1790,25 @@ int l_clear_damage_marks(lua_State* L) {
 // --- Render environment bindings (Material-Parameter-Collection / Godot-Environment-resource
 // equivalent) -------------------------------------------------------------------------------
 
+// Dials of the lights and of the eyes. docs/VEGETATION.md, "Kinds of light". Saved in this order: add new ones at the end.
+using LightDials = std::array<std::pair<const char*, float*>, 54>;
+LightDials light_dials(RenderEnvironment& e) {
+    return {{
+        {"LightLevel", &e.lightLevel}, {"LightWhiteKelvin", &e.lightWhiteKelvin}, {"LightFill", &e.lightFill}, {"NightBlue", &e.nightBlue}, {"StarLight", &e.starLight},
+        {"LampKelvin", &e.lamp.kelvin}, {"LampConeDegrees", &e.lamp.coneDegrees}, {"LampReachMeters", &e.lamp.reachMeters}, {"LampRadiusMeters", &e.lamp.radiusMeters}, {"LampTurnDegrees", &e.lamp.turnDegrees}, {"LampTiltDegrees", &e.lamp.tiltDegrees},
+        {"BlackLight", &e.blackLight.strength}, {"BlackLightShortwave", &e.blackLight.shortwave}, {"BlackLightViolet", &e.blackLight.violet}, {"BlackLightConeDegrees", &e.blackLight.coneDegrees}, {"BlackLightReachMeters", &e.blackLight.reachMeters}, {"BlackLightOffSeconds", &e.blackLight.offSeconds},
+        {"SightLamp", &e.vision.lamp}, {"SightGain", &e.vision.gain}, {"SightGrain", &e.vision.grain}, {"AirCelsius", &e.vision.airCelsius}, {"SunCelsius", &e.vision.sunCelsius}, {"SkyCelsius", &e.vision.skyCelsius}, {"HeatLowCelsius", &e.vision.lowCelsius}, {"HeatHighCelsius", &e.vision.highCelsius},
+        {"ScreenShadowMeters", &e.screenShadowMeters},
+        {"Lamp2Level", &e.moreLamps[0].level}, {"Lamp2Kelvin", &e.moreLamps[0].lamp.kelvin}, {"Lamp2ConeDegrees", &e.moreLamps[0].lamp.coneDegrees}, {"Lamp2ReachMeters", &e.moreLamps[0].lamp.reachMeters}, {"Lamp2RadiusMeters", &e.moreLamps[0].lamp.radiusMeters}, {"Lamp2TurnDegrees", &e.moreLamps[0].lamp.turnDegrees}, {"Lamp2TiltDegrees", &e.moreLamps[0].lamp.tiltDegrees},
+        {"Lamp3Level", &e.moreLamps[1].level}, {"Lamp3Kelvin", &e.moreLamps[1].lamp.kelvin}, {"Lamp3ConeDegrees", &e.moreLamps[1].lamp.coneDegrees}, {"Lamp3ReachMeters", &e.moreLamps[1].lamp.reachMeters}, {"Lamp3RadiusMeters", &e.moreLamps[1].lamp.radiusMeters}, {"Lamp3TurnDegrees", &e.moreLamps[1].lamp.turnDegrees}, {"Lamp3TiltDegrees", &e.moreLamps[1].lamp.tiltDegrees},
+        {"Lamp4Level", &e.moreLamps[2].level}, {"Lamp4Kelvin", &e.moreLamps[2].lamp.kelvin}, {"Lamp4ConeDegrees", &e.moreLamps[2].lamp.coneDegrees}, {"Lamp4ReachMeters", &e.moreLamps[2].lamp.reachMeters}, {"Lamp4RadiusMeters", &e.moreLamps[2].lamp.radiusMeters}, {"Lamp4TurnDegrees", &e.moreLamps[2].lamp.turnDegrees}, {"Lamp4TiltDegrees", &e.moreLamps[2].lamp.tiltDegrees},
+        {"FieldShadowMeters", &e.fieldShadowMeters}, {"FieldShadowCellMeters", &e.fieldCellMeters}, {"BlobShadows", &e.blobShadows}, {"PlanarShadows", &e.planarShadows}, {"PlanarShadowHeight", &e.planarShadowHeight}, {"LightProbeMeters", &e.lightProbeMeters}, {"VirtualShadowDetail", &e.virtualShadowDetail}}};
+}
+float* light_dial(RenderEnvironment& e, const std::string& name) {
+    for (const auto& [own, dial] : light_dials(e)) if (name == own) return dial;
+    return nullptr;
+}
+
 int l_set_environment_scalar(lua_State* L) {
     const std::string name = luaL_checkstring(L, 1);
     const float value = static_cast<float>(luaL_checknumber(L, 2));
@@ -1840,6 +1860,7 @@ int l_set_environment_scalar(lua_State* L) {
     else if (name == "ObserverAltitudeMeters") environment.observerAltitudeMeters = value;
     else if (name == "AerialPerspectiveScale") environment.aerialPerspectiveScale = value;
     else if (name == "SunDisc") environment.sunDisc = value;
+    else if (float* dial = light_dial(environment, name)) *dial = value;
     else if (name == "FogHeightFalloffPerMeter") environment.fogHeightFalloffPerMeter = value;
     else if (name == "FogBaseHeightMeters") environment.fogBaseHeightMeters = value;
     else if (name == "VolumetricFogDensityPerMeter") environment.volumetricFogDensityPerMeter = value;
@@ -1878,6 +1899,9 @@ int l_set_environment_vector(lua_State* L) {
     else if (name == "GroundColor") environment.groundColor = value;
     else if (name == "GlobalTint") environment.globalTint = value;
     else if (name == "FogColor") environment.fogColor = value;
+    else if (name == "LampPosition") { environment.lamp.place = value; environment.lamp.atEye = false; }
+    else if (name == "LampBesideEye") { environment.lamp.beside = value; environment.lamp.atEye = true; }
+    else if (name == "BlackLightPosition") { environment.blackLight.place = value; environment.blackLight.atEye = false; }
     else if (name == "VolumetricFogAlbedo") environment.volumetricFogAlbedo = value;
     else known = false;
     if (!known) {
@@ -1942,6 +1966,43 @@ int l_set_environment_shadow_mode(lua_State* L) {
         lua_pushstring(L, "shadow mode must be \"off\", \"hard\", \"soft\", \"contact\", or \"hybrid\"");
         return 2;
     }
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+// world.set_light("candle"), world.set_light("scene"): which light shines. world.set_sight("heat"): how the picture is seen.
+// world.set_shadow_filter("pcf" | "pcss" [, taps])
+int l_set_shadow_filter(lua_State* L) {
+    const std::string name = luaL_checkstring(L, 1); const double taps = luaL_optnumber(L, 2, 16.0);
+    if ((name != "pcf" && name != "pcss") || !(taps >= 4.0 && taps <= 64.0)) { lua_pushboolean(L, 0); lua_pushstring(L, "shadow filter is \"pcf\" or \"pcss\", with 4 to 64 taps"); return 2; }
+    auto& e = impl_from_state(L)->environment; e.shadowFilter = name == "pcf" ? RenderEnvironment::ShadowFilter::Pcf : RenderEnvironment::ShadowFilter::Pcss; e.shadowTaps = static_cast<std::uint32_t>(taps);
+    lua_pushboolean(L, 1); return 1;
+}
+// world.set_virtual_shadows(true): the sun's shadows as fine as the picture, near and far
+int l_set_virtual_shadows(lua_State* L) { impl_from_state(L)->environment.virtualShadows = lua_toboolean(L, 1) != 0; return 0; }
+// world.set_shadow_maps(false): shadows only from distance fields, spots and the flat ones
+int l_set_shadow_maps(lua_State* L) { impl_from_state(L)->environment.shadowMaps = lua_toboolean(L, 1) != 0; return 0; }
+// world.set_extra_lamp(n, "candle", x, y, z) for n from 2 to 4; "off" puts it out. Its dials: Lamp2Level, Lamp2ConeDegrees ...
+int l_set_extra_lamp(lua_State* L) {
+    const lua_Integer n = luaL_checkinteger(L, 1); const std::string name = luaL_checkstring(L, 2); const auto kind = render::find_light_kind(name);
+    const bool lamp = kind && *kind >= RenderEnvironment::LightKind::Led && *kind <= RenderEnvironment::LightKind::Candle;
+    if (n < 2 || n > 4 || (!lamp && name != "off")) { lua_pushboolean(L, 0); lua_pushstring(L, "extra lamps are 2 to 4: led, limelight, incandescent, candle or off"); return 2; }
+    auto& m = impl_from_state(L)->environment.moreLamps[static_cast<std::size_t>(n - 2)];
+    if (lamp) { const Float3 at{static_cast<float>(luaL_checknumber(L, 3)), static_cast<float>(luaL_checknumber(L, 4)), static_cast<float>(luaL_checknumber(L, 5))}; m.kind = *kind; m.lamp.atEye = false; m.lamp.place = at; }
+    else m.kind = RenderEnvironment::LightKind::Scene;
+    lua_pushboolean(L, 1); return 1;
+}
+int l_set_light(lua_State* L) {
+    const auto kind = render::find_light_kind(luaL_checkstring(L, 1));
+    if (!kind) { lua_pushboolean(L, 0); lua_pushstring(L, ("light must be one of " + render::light_kind_names()).c_str()); return 2; }
+    impl_from_state(L)->environment.lightKind = *kind;
+    lua_pushboolean(L, 1);
+    return 1;
+}
+int l_set_sight(lua_State* L) {
+    const auto sight = render::find_sight(luaL_checkstring(L, 1));
+    if (!sight) { lua_pushboolean(L, 0); lua_pushstring(L, ("sight must be one of " + render::sight_names()).c_str()); return 2; }
+    impl_from_state(L)->environment.vision.sight = *sight;
     lua_pushboolean(L, 1);
     return 1;
 }
@@ -2077,6 +2138,8 @@ int l_get_environment(lua_State* L) {
     lua_setfield(L, -2, "path_trace_roulette");
     lua_pushnumber(L, environment.lightingTimeSeconds);
     lua_setfield(L, -2, "lighting_time_seconds");
+    lua_pushstring(L, std::string(render::light_kind_name(environment.lightKind)).c_str()); lua_setfield(L, -2, "light");
+    lua_pushstring(L, std::string(render::sight_name(environment.vision.sight)).c_str()); lua_setfield(L, -2, "sight");
     push_float3_table(L, environment.sunDirection); lua_setfield(L, -2, "sun_direction");
     lua_pushnumber(L, environment.sunIntensity); lua_setfield(L, -2, "sun_intensity");
     push_float3_table(L, environment.sunColor); lua_setfield(L, -2, "sun_color");
@@ -2343,8 +2406,9 @@ int l_camera_load_runtime_state(lua_State* L) {
 
 constexpr std::uint32_t kScriptStateMagic = 0x534C5644U;   // "DVLS"
 constexpr std::uint32_t kScriptStateVersion =
-    7U; // 2 environment/HUD/materials/timers; 3 fog; 4 fog height; 5 scene
-        // lights and path budgets; 6 physical sky; 7 volumetric fog
+    8U; // 2 environment/HUD/materials/timers; 3 fog; 4 fog height; 5 scene
+        // lights and path budgets; 6 physical sky; 7 volumetric fog; 8 kinds of light and
+        // eyes, only written when a script has changed them
 constexpr int kScriptStateMaximumDepth = 32;
 constexpr std::uint32_t kScriptStateMaximumEntries = 1U << 20U;
 constexpr std::size_t kScriptStateMaximumBytes = 16U * 1024U * 1024U;
@@ -2734,6 +2798,41 @@ bool read_environment_volumetric_fog(ScriptStateReader& r, RenderEnvironment& e)
     return true;
 }
 
+// Version 8: which light shines and who looks.
+struct SavedLights { std::array<std::uint32_t, 10> choices{}; std::array<float, 18> places{}; std::vector<float> dials; bool operator==(const SavedLights&) const = default; };
+SavedLights lights_of(RenderEnvironment e) {
+    SavedLights s; const auto& l = e.lamp; const auto& b = e.blackLight;
+    s.choices = {static_cast<std::uint32_t>(e.lightKind), static_cast<std::uint32_t>(e.vision.sight), l.atEye ? 1U : 0U, b.atEye ? 1U : 0U, static_cast<std::uint32_t>(e.shadowFilter), e.shadowTaps, 0U, 0U, 0U, (e.shadowMaps ? 1U : 0U) | (e.virtualShadows ? 2U : 0U)};
+    s.places = {l.place.x, l.place.y, l.place.z, l.beside.x, l.beside.y, l.beside.z, b.place.x, b.place.y, b.place.z};
+    for (std::size_t i = 0; i < e.moreLamps.size(); ++i) { const auto& m = e.moreLamps[i]; s.choices[6U + i] = static_cast<std::uint32_t>(m.kind); s.places[9U + 3U * i] = m.lamp.place.x; s.places[10U + 3U * i] = m.lamp.place.y; s.places[11U + 3U * i] = m.lamp.place.z; }
+    for (const auto& [name, dial] : light_dials(e)) s.dials.push_back(*dial);
+    return s;
+}
+
+void write_environment_lights(ScriptStateWriter& w, const SavedLights& s) {
+    for (const std::uint32_t c : s.choices) w.u32(c);
+    for (const float v : s.places) w.u32(std::bit_cast<std::uint32_t>(v));
+    w.u32(static_cast<std::uint32_t>(s.dials.size()));
+    for (const float v : s.dials) w.u32(std::bit_cast<std::uint32_t>(v));
+}
+
+bool read_environment_lights(ScriptStateReader& r, RenderEnvironment& e) {
+    std::uint32_t kind{}, sight{}, lampAtEye{}, blackAtEye{}, filter{}, taps{}, raw{}, count{};
+    if (!r.u32(kind) || !r.u32(sight) || !r.u32(lampAtEye) || !r.u32(blackAtEye) || !r.u32(filter) || !r.u32(taps)) return false;
+    for (auto& m : e.moreLamps) { std::uint32_t other{}; if (!r.u32(other)) return false; m.kind = static_cast<RenderEnvironment::LightKind>(other); m.lamp.atEye = false; }
+    std::uint32_t maps{}; if (!r.u32(maps)) return false;
+    e.shadowMaps = (maps & 1U) != 0U; e.virtualShadows = (maps & 2U) != 0U;
+    if (kind > static_cast<std::uint32_t>(RenderEnvironment::LightKind::Infrared) || sight > static_cast<std::uint32_t>(RenderEnvironment::Sight::HeatRainbow)) return r.bad("script state has an invalid light or sight");
+    e.lightKind = static_cast<RenderEnvironment::LightKind>(kind); e.vision.sight = static_cast<RenderEnvironment::Sight>(sight); e.lamp.atEye = lampAtEye != 0U; e.blackLight.atEye = blackAtEye != 0U; e.shadowFilter = static_cast<RenderEnvironment::ShadowFilter>(filter); e.shadowTaps = taps;
+    for (Float3* place : {&e.lamp.place, &e.lamp.beside, &e.blackLight.place, &e.moreLamps[0].lamp.place, &e.moreLamps[1].lamp.place, &e.moreLamps[2].lamp.place}) for (float* v : {&place->x, &place->y, &place->z}) { if (!r.u32(raw)) return false; *v = std::bit_cast<float>(raw); }
+    const auto dials = light_dials(e);
+    if (!r.u32(count)) return false;
+    if (count > dials.size()) return r.bad("script state has light dials this version does not know");
+    for (std::uint32_t i = 0; i < count; ++i) { if (!r.u32(raw)) return false; *dials[i].second = std::bit_cast<float>(raw); }
+    std::string problem; if (!e.validate(&problem)) return r.bad("script state: " + problem);
+    return true;
+}
+
 bool parse_script_state(std::span<const std::byte> bytes, ScriptStateContents& contents, std::string* error) {
     ScriptStateReader r{bytes, 0U, {}};
     const auto failWith = [&]() {
@@ -2781,6 +2880,7 @@ bool parse_script_state(std::span<const std::byte> bytes, ScriptStateContents& c
         }
         if (version >= 6U && !read_environment_sky(r, environment)) return failWith();
         if (version >= 7U && !read_environment_volumetric_fog(r, environment)) return failWith();
+        if (version >= 8U && !read_environment_lights(r, environment)) return failWith();
         contents.environment = environment;
         if (!r.text(contents.hudPrompt) || !r.u32(count) || count > kScriptStateMaximumEntries) return r.bad("invalid HUD state"), failWith();
         for (std::uint32_t i = 0; i < count; ++i) {
@@ -2984,6 +3084,12 @@ constexpr luaL_Reg kWorldFunctions[] = {
     {"set_environment_gi_mode", l_set_environment_gi_mode},
     {"set_environment_shadow_mode", l_set_environment_shadow_mode},
     {"set_environment_sky_mode", l_set_environment_sky_mode},
+    {"set_shadow_filter", l_set_shadow_filter},
+    {"set_shadow_maps", l_set_shadow_maps},
+    {"set_virtual_shadows", l_set_virtual_shadows},
+    {"set_extra_lamp", l_set_extra_lamp},
+    {"set_light", l_set_light},
+    {"set_sight", l_set_sight},
     {"get_environment", l_get_environment},
     {"camera_force_live", l_camera_force_live},
     {"camera_clear_forced_live", l_camera_clear_forced_live},
@@ -3233,7 +3339,8 @@ std::optional<std::vector<std::byte>> GameScriptHost::save_state(std::string* er
     const int top = lua_gettop(L);
     ScriptStateWriter w;
     w.u32(kScriptStateMagic);
-    w.u32(kScriptStateVersion);
+    const SavedLights lights = lights_of(impl_->environment); const bool ownLights = lights != lights_of(RenderEnvironment{});
+    w.u32(ownLights ? kScriptStateVersion : 7U); // without lights of its own, builds from before them can open it
     std::vector<std::pair<std::string, double>> globals(impl_->globals.begin(), impl_->globals.end());
     std::sort(globals.begin(), globals.end());
     w.u32(static_cast<std::uint32_t>(globals.size()));
@@ -3274,6 +3381,7 @@ std::optional<std::vector<std::byte>> GameScriptHost::save_state(std::string* er
     w.bytes(lighting.data(), lighting.size());
     write_environment_sky(w, impl_->environment);
     write_environment_volumetric_fog(w, impl_->environment);
+    if (ownLights) write_environment_lights(w, lights);
     w.bytes(impl_->hud.interaction_prompt().data(), impl_->hud.interaction_prompt().size());
     w.u32(static_cast<std::uint32_t>(impl_->hud.tools().size()));
     for (const ui::ToolWheelEntry& tool : impl_->hud.tools()) {

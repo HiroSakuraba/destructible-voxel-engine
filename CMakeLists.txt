@@ -131,6 +131,7 @@ add_library(dve_core
     src/work_debt.cpp
     src/job_system.cpp
     src/render/blackbody.cpp
+    src/render/light_kinds.cpp
     src/derived_jobs.cpp
     src/gpu_brick_mirror.cpp
     src/packed_brickmap.cpp
@@ -798,6 +799,9 @@ if(DVE_BUILD_RHI)
         src/render/multi_surface_presenter.cpp
         src/render/voxel_lighting_plan.cpp
         src/render/cascaded_shadow_map.cpp
+        src/render/distance_field.cpp
+        src/render/virtual_shadow_map.cpp
+        src/render/light_probe_bake.cpp
         src/render/bitmask_soft_shadow.cpp
         src/render/cascaded_shadow_atlas.cpp
         src/render/environment_lighting_gpu.cpp
@@ -2100,7 +2104,7 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
     # build time and embedded in the library, so the player ships no loose .spv files. Without
     # a SPIR-V-capable DXC the backend still links but reports itself unavailable.
     if(TARGET dve_rhi_vulkan)
-        target_sources(dve_player_runtime PRIVATE src/player/vulkan_player_renderer.cpp src/player/crystal_pass.cpp src/player/foliage_pass.cpp src/player/fog_pass.cpp src/player/effects_scene.cpp src/player/effects_pass.cpp src/player/finish_pass.cpp)
+        target_sources(dve_player_runtime PRIVATE src/player/vulkan_player_renderer.cpp src/player/crystal_pass.cpp src/player/foliage_pass.cpp src/player/fog_pass.cpp src/player/screen_shadow_pass.cpp src/player/virtual_shadow_pass.cpp src/player/effects_scene.cpp src/player/effects_pass.cpp src/player/finish_pass.cpp)
         target_link_libraries(dve_player_runtime PUBLIC dve::rhi_vulkan)
         target_compile_definitions(dve_player_runtime PUBLIC DVE_PLAYER_HAVE_VULKAN=1)
         find_program(DVE_DXC_EXECUTABLE NAMES dxc HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin")
@@ -2124,7 +2128,7 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
             set(_dve_player_spv)
             foreach(_shader IN ITEMS live_ibl_material_vs live_ibl_material_ps live_environment_skybox_vs
                                      live_environment_skybox_ps live_csm_caster_vs live_csm_caster_ps
-                                     player_present_vs player_present_ps player_cloud_ps player_rtp_volume_ps player_fog_ps player_finish_ps player_effects_ps player_crystal_vs player_crystal_ps player_crystal_guide_ps player_crystal_depth_ps player_crystal_copy_ps player_ssao_ps player_traced_ao_ps player_traced_gi_ps player_rc_cascade_ps player_rc_gather_ps player_gi_temporal_ps player_gi_upsample_ps player_split_rc_surface_cs player_split_rc_trace_cs player_split_rc_upsample_cs player_split_rc_clear_cs player_split_rc_prepare_cs player_split_rc_weighted_merge_cs split_rc_probe_assign_cs split_rc_intervals_cs split_rc_compact_offsets_cs split_rc_build_queries_cs split_rc_accumulate_cs split_rc_resolve_cs split_rc_spatial_merge_cs split_rc_scatter_cs split_rc_diffuse_gather_cs player_foliage_vs player_foliage_shadow_vs player_foliage_depth_ps player_foliage_ps player_temporal_aa_ps)
+                                     player_present_vs player_present_ps player_cloud_ps player_rtp_volume_ps player_fog_ps player_screen_shadow_ps player_virtual_shadow_pages_cs player_finish_ps player_effects_ps player_crystal_vs player_crystal_ps player_crystal_guide_ps player_crystal_depth_ps player_crystal_copy_ps player_ssao_ps player_traced_ao_ps player_traced_gi_ps player_rc_cascade_ps player_rc_gather_ps player_gi_temporal_ps player_gi_upsample_ps player_split_rc_surface_cs player_split_rc_trace_cs player_split_rc_upsample_cs player_split_rc_clear_cs player_split_rc_prepare_cs player_split_rc_weighted_merge_cs split_rc_probe_assign_cs split_rc_intervals_cs split_rc_compact_offsets_cs split_rc_build_queries_cs split_rc_accumulate_cs split_rc_resolve_cs split_rc_spatial_merge_cs split_rc_scatter_cs split_rc_diffuse_gather_cs player_foliage_vs player_foliage_shadow_vs player_foliage_depth_ps player_foliage_ps player_temporal_aa_ps)
                 if(_shader MATCHES "_vs$")
                     set(_profile vs_6_0)
                 elseif(_shader MATCHES "_cs$")
@@ -4234,6 +4238,15 @@ if(DVE_BUILD_TESTS AND DVE_BUILD_RHI)
     target_link_libraries(dve_voxel_lighting_plan_tests PRIVATE dve::render_bridge)
     add_test(NAME dve_voxel_lighting_plan_tests COMMAND dve_voxel_lighting_plan_tests)
 
+    add_executable(dve_light_probe_bake_tests tests/test_light_probe_bake.cpp)
+    target_link_libraries(dve_light_probe_bake_tests PRIVATE dve::render_bridge)
+    add_test(NAME dve_light_probe_bake_tests COMMAND dve_light_probe_bake_tests)
+    add_executable(dve_virtual_shadow_map_tests tests/test_virtual_shadow_map.cpp)
+    target_link_libraries(dve_virtual_shadow_map_tests PRIVATE dve::render_bridge)
+    add_test(NAME dve_virtual_shadow_map_tests COMMAND dve_virtual_shadow_map_tests)
+    add_executable(dve_distance_field_tests tests/test_distance_field.cpp)
+    target_link_libraries(dve_distance_field_tests PRIVATE dve::render_bridge)
+    add_test(NAME dve_distance_field_tests COMMAND dve_distance_field_tests)
     add_executable(dve_cascaded_shadow_map_tests tests/test_cascaded_shadow_map.cpp)
     target_link_libraries(dve_cascaded_shadow_map_tests PRIVATE dve::render_bridge)
     add_test(NAME dve_cascaded_shadow_map_tests COMMAND dve_cascaded_shadow_map_tests)
@@ -4553,6 +4566,9 @@ if(DVE_ENABLE_RTP_PLUGIN AND BUILD_TESTING)
              COMMAND dve_rtp_plugin_tests
              WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 
+    add_executable(dve_light_kinds_tests tests/test_light_kinds.cpp)
+    target_link_libraries(dve_light_kinds_tests PRIVATE dve_core)
+    add_test(NAME dve_light_kinds_tests COMMAND dve_light_kinds_tests)
     add_executable(dve_blackbody_tests tests/test_blackbody.cpp)
     target_link_libraries(dve_blackbody_tests PRIVATE dve_core)
     add_test(NAME dve_blackbody_tests COMMAND dve_blackbody_tests)
@@ -4574,7 +4590,7 @@ endif()
 if(DVE_BUILD_TESTS)
     add_executable(dve_vegetation_tests tests/test_vegetation.cpp)
     target_link_libraries(dve_vegetation_tests PRIVATE dve::vegetation)
-    foreach(part forms closed repeats dials gem-cuts gems cliffs columns crystals pockets metals ores ore-dials lodes lode-dials walls wall-dials wall-looks quarries quarry-dials quarry-looks caves cave-dials hollows hollow-dials cave-rocks cave-rock-dials slabs slab-dials marbles marble-dials ice ice-dials soil soil-dials roots burls tree-bark presets mistakes scenes)
+    foreach(part forms closed repeats dials lights gem-cuts gems cliffs columns crystals pockets metals ores ore-dials lodes lode-dials walls wall-dials wall-looks quarries quarry-dials quarry-looks caves cave-dials hollows hollow-dials cave-rocks cave-rock-dials slabs slab-dials marbles marble-dials ice ice-dials soil soil-dials roots burls tree-bark presets mistakes scenes)
         add_test(NAME dve_vegetation_${part}_tests COMMAND dve_vegetation_tests ${part})
     endforeach()
     foreach(part RANGE 3)

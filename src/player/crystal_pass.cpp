@@ -16,7 +16,7 @@ namespace dve::player {
 namespace {
 
 using rhi::ResourceState;
-constexpr std::size_t kDrawStride = 256U;
+constexpr std::size_t kDrawStride = 768U;
 constexpr std::size_t kLayers = 8U; // crystals in front of each other that still show each other
 constexpr float kReflections = 8.0F;
 
@@ -44,9 +44,9 @@ struct Affine { // columns
 [[nodiscard]] Affine from_placement(const CrystalPlacement& p) noexcept { return {p.x, p.y, p.z, p.at}; }
 
 struct DrawConstants {
-    float worldRow[3][4], specimenRow[3][4], crystal[4], picture[4], blackLight[12], glow[8], band[8];
+    float worldRow[3][4], specimenRow[3][4], crystal[4], picture[4], blackLight[12], glow[8], band[8], lamps[72];
 };
-static_assert(sizeof(DrawConstants) == 240U);
+static_assert(sizeof(DrawConstants) == 528U);
 void rows(float (&out)[3][4], const Affine& a) noexcept {
     const float m[3][4]{{a.x.x, a.y.x, a.z.x, a.at.x}, {a.x.y, a.y.y, a.z.y, a.at.y}, {a.x.z, a.y.z, a.z.z, a.at.z}};
     std::memcpy(out, m, sizeof(m));
@@ -603,6 +603,7 @@ bool CrystalPass::draw(const Frame& f, std::string* error) {
             std::memcpy(const_cast<float*>(constants.glow), v.glow.data(), sizeof(constants.glow));
             const std::array<float, 8> band{f.band[0], f.band[1], f.band[2], f.band[3], f.bandMore[0], f.bandMore[1], f.bandMore[2], f.bandMore[3]};
             std::memcpy(const_cast<float*>(constants.band), band.data(), sizeof(constants.band));
+            std::memcpy(const_cast<float*>(constants.lamps), f.lamps.data(), sizeof(constants.lamps));
             items.push_back(item);
         }
     }

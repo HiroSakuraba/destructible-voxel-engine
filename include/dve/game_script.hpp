@@ -75,6 +75,8 @@ class ContentSource;
 //   world.on_damage(function(objectId, center, radius, removedCount, destroyed, fragmentIds) ... end)
 //   world.on_destroyed(function(objectId) ... end)
 //   world.on_lifecycle(function(kind, objectId, otherId, componentId, componentType, poolName) ... end)
+//   world.set_light("scene"|"sunlight"|"moonlight"|"starlight"|"led"|"limelight"|"incandescent"|"candle"|"uv"|"infrared")
+//   world.set_sight("eye"|"infrared"|"aerochrome"|"false-color"|"night"|"night-white"|"heat"|"heat-black"|"heat-iron"|"heat-rainbow")
 //   world.set_scene_light(index, {kind="point"|"spot"|"quad"|"disc"|"candle",
 //     position={x,y,z}, direction={x,y,z}, edge_u={x,y,z}, edge_v={x,y,z},
 //     color={x,y,z}, intensity=, inner_cone=, outer_cone=, two_sided=,

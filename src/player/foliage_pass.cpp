@@ -316,10 +316,20 @@ void FoliagePass::select(const vegetation::VegetationField& field, const Foliage
     // Near plants first: they hide what is behind them
     std::stable_sort(cameraDraws_.begin(), cameraDraws_.end(), [](const Draw& a, const Draw& b) { return a.distance < b.distance; });
 
-    if (plan == nullptr) return;
+    if (plan != nullptr) select_shadows(field, *plan);
+}
+
+void FoliagePass::select_pages(const vegetation::VegetationField& field, const render::CascadedShadowPlan& pages) {
+    if (!paging_) { std::swap(keptDraws_, shadowDraws_); paging_ = true; }
+    for (auto& d : shadowDraws_) d.clear();
+    select_shadows(field, pages);
+}
+void FoliagePass::end_pages() { if (paging_) std::swap(keptDraws_, shadowDraws_); paging_ = false; }
+
+void FoliagePass::select_shadows(const vegetation::VegetationField& field, const render::CascadedShadowPlan& plan) {
     std::vector<std::uint32_t> finest(plants_.size(), ~0U);  // that the camera sees
     for (const Draw& d : cameraDraws_) finest[d.plant] = std::min(finest[d.plant], d.level);
-    for (const auto& cascade : plan->cascades) {
+    for (const auto& cascade : plan.cascades) {
         if (cascade.index >= shadowDraws_.size()) continue;
         auto& draws = shadowDraws_[cascade.index];
         const Float3 center = cascade.snappedCenter;
@@ -327,13 +337,15 @@ void FoliagePass::select(const vegetation::VegetationField& field, const Foliage
             const Plant& plant = plants_[p]; const auto& group = field.groups[p];
             if (!group.castsShadow) continue;
             // Shadows are softened, so a coarser level does
-            const float pixels = (field.quality == vegetation::PlantQuality::Film ? 0.55F : 0.30F) * plant.size / std::max(cascade.texelSizeMeters, 1.0e-5F);
+            const float pixels = (field.quality == vegetation::PlantQuality::Film || plan.keepOtherMaps ? 0.55F : 0.30F) * plant.size / std::max(cascade.texelSizeMeters, 1.0e-5F);
             if (pixels < 2.0F) continue;
             const auto looks = static_cast<std::uint32_t>(plant.drips >= 0 ? static_cast<std::size_t>(plant.drips) : plant.levels.size());
             std::uint32_t level = looks - 1U;
             for (std::uint32_t l = 0; l < looks; ++l) if (pixels >= plant.levels[l].smallest) { level = l; break; }
             // Larger cubes stand out in front of the small ones and would shade them in bands
             if (group.voxels != nullptr) level = std::min(level, finest[p]);
+            // Another shape than the one that is seen stands out in front of it in places: near a lamp both are the same, and none is finer
+            else if (finest[p] < looks) level = cascade.lampTangent > 0.0F ? finest[p] : std::max(level, finest[p]);
             for (const auto& cell : group.cells) {
                 const Float3 middle{0.5F * (cell.minimum.x + cell.maximum.x) - center.x, 0.5F * (cell.minimum.y + cell.maximum.y) - center.y, 0.5F * (cell.minimum.z + cell.maximum.z) - center.z};
                 const Float3 half{0.5F * (cell.maximum.x - cell.minimum.x), 0.5F * (cell.maximum.y - cell.minimum.y), 0.5F * (cell.maximum.z - cell.minimum.z)};

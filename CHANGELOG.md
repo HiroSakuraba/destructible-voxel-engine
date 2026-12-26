@@ -10,6 +10,13 @@
 - Fixed: narrow leaves (olive, pecan, almond) vanished from trees far away, and leaves cut to their outline were thinned twice; plants with fine hairs turned nearly white as voxels.
 - Cut gems (`gem:`): 14 cuts with true facet angles and pieces still in their rock, 40 stones, fire from light that is followed colour by colour, and the special effects of opal,
   star sapphire, cat's-eye, moonstone, labradorite and alexandrite. 63 presets, polygons or voxels, with some 45 dials, among them how good the cutter was.
+- Kinds of light (Vulkan): sunlight, moonlight, starlight, LED, limelight, incandescent, candle, black light and infrared, switched by one setting, by `--light`, by the L key
+  or by `world.set_light` in a game script. Lamps cast shadows and show their beams in fog; night skies have stars and a moon.
+- Shadows (Vulkan): the sun, up to four lamps and a black light cast them at the same time; edges that soften with distance (PCSS), and contact shadows
+  found on the screen for grass and pebbles. `world.set_extra_lamp`, `world.set_shadow_filter`.
+- Black light: minerals, dripstone, gems and leaves glow in their own colours, longwave or shortwave, with afterglow. Dials `uv...` for the lamp and for each thing.
+- Other eyes: infrared photographs (black and white, Aerochrome, false colour), night vision in green or white, and heat vision in four palettes (`see=`, `--see`, V key,
+  `world.set_sight`).
 - Metals and ores use measured colours and hardness (`docs/MINERAL_VALUES.md`); soft metals show more fine scratches. New dial `hardness`.
 - A plant placed several times with the same seed and dials grows once and is shared, so rows of trees load faster.
 - Plants no longer grow straight: `gravity`, `rise`, `wander`, `wander_size`, `wander_color`, `kink` and `windswept` bend every living plant,

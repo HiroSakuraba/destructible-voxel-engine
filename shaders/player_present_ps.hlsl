@@ -36,6 +36,7 @@ DVE_LIVE_BIND(1,0) cbuffer PlayerPresentConstants : register(b0) {
     float4 gWaterGlow;      // rgb radiance of deep water
     float4 gWeather;        // seconds, wind m/s, coverage (0 disables weather), darkness
     float4 gRain;           // cloud base m, rain intensity, mist, haze
+    float4 gNight;          // xyz towards the moon (0: none), w brightness of the stars
     float4 gVision;         // x 0 an ordinary eye, 1 black and white, 2 green phosphor, 3 white phosphor, 4 heat white-hot, 5 black-hot, 6 ironbow, 7 rainbow;
                             // y gain or lowest Celsius, z grain or highest Celsius, w changes every frame; for heat gCameraPosition.w is the sky's Celsius
 };
@@ -86,13 +87,28 @@ float3 PhysicalBackground(float2 uv) {
     return sky;
 }
 
+// Stars and the moon over a night sky
+float3 Stars(float3 d, float cells, float salt) {
+    const float3 a = abs(d); const float face = salt + (a.x > a.y && a.x > a.z ? (d.x > 0.0F ? 0.0F : 1.0F) : a.y > a.z ? (d.y > 0.0F ? 2.0F : 3.0F) : (d.z > 0.0F ? 4.0F : 5.0F));
+    const float2 q = (a.x > a.y && a.x > a.z ? d.yz / a.x : a.y > a.z ? d.xz / a.y : d.xy / a.z) * cells, cell = floor(q); const float pixel = max(length(ddx(d)), length(ddy(d))) * cells;
+    const float3 h = frac(sin(float3(dot(cell, float2(127.1F, 311.7F)) + face * 17.3F, dot(cell, float2(269.5F, 183.3F)) + face * 31.7F, dot(cell, float2(419.2F, 371.9F)) + face * 7.9F)) * 43758.5453F);
+    const float size = clamp(0.62F * pixel, 0.004F, 0.10F), r = length(q - cell - 0.12F - 0.76F * h.xy), bright = h.z > 0.30F ? pow((h.z - 0.30F) / 0.70F, 14.0F) * 4.0F + 0.05F : 0.0F; // a few bright ones, many faint
+    return bright * exp(-r * r / (size * size)) * lerp(float3(1.0F, 0.82F, 0.62F), float3(0.72F, 0.84F, 1.0F), frac(h.z * 37.0F));
+}
+float3 NightLights(float2 uv) {
+    const float4 w = mul(gInverseViewProjection, float4(uv.x * 2.0F - 1.0F, uv.y * 2.0F - 1.0F, 1.0F, 1.0F)); const float3 d = normalize(w.xyz / w.w - gCameraPosition.xyz); if (d.y < -0.02F) return 0.0F.xxx;
+    const float3 turned = float3(0.36F * d.x + 0.48F * d.y - 0.80F * d.z, -0.80F * d.x + 0.60F * d.y, 0.48F * d.x + 0.64F * d.y + 0.60F * d.z); // the grids do not line up with each other
+    float3 light = gNight.w * (Stars(d, 31.0F, 0.0F) + 0.6F * Stars(turned, 53.0F, 9.0F)) * saturate(d.y * 5.0F + 0.1F);
+    if (any(gNight.xyz != 0.0F)) { const float c = dot(d, gNight.xyz); light += float3(1.0F, 0.96F, 0.88F) * (1.6F * smoothstep(0.999985F, 0.999991F, c)) + float3(0.6F, 0.75F, 1.0F) * 0.035F * pow(saturate(c), 900.0F); }
+    return light;
+}
 float3 Background(float2 uv) {
     if (gPresentOptions.y == 3u) return PhysicalBackground(uv);
     if (gPresentOptions.y == 2u) {
         const float zenith = 1.6F - 0.9F * uv.y;
-        return float3(gSkyColor.r * zenith, gSkyColor.g * zenith, gSkyColor.b * (zenith + 0.15F));
+        return float3(gSkyColor.r * zenith, gSkyColor.g * zenith, gSkyColor.b * (zenith + 0.15F)) + (gNight.w > 0.0F ? NightLights(uv) : 0.0F.xxx);
     }
-    return gSkyColor.rgb;
+    return gSkyColor.rgb + (gNight.w > 0.0F ? NightLights(uv) : 0.0F.xxx);
 }
 
 #ifdef DVE_CLOUD_PASS

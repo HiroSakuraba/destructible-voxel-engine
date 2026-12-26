@@ -583,13 +583,36 @@ void gems() {
     }
     refuses("gem:kryptonite", {}, "no gem is called"); refuses("gem:ruby", {{"cut", "heart"}}, "cut is"); refuses("gem:ruby", {{"pose", "asleep"}}, "pose is"); refuses("gem:black-opal", {{"pattern", "plaid"}}, "pattern is"); refuses("gem:ruby", {{"rays", "6"}}, "rays");
 }
+// Lights, eyes and glow as a scene file writes them
+void lights() {
+    std::string why;
+    const auto load = [&](const std::string& light, const std::string& thing) { return load_vegetation("DVE_VEGETATION 1\nfield size=6 seed=1\nlight " + light + "\nplace gem:ruby size=0.1 " + thing + "\nview far x=0 z=2 see=heat-iron kind=moonlight air=5\n", std::nullopt, &why); };
+    if (const auto f = load("kind=sunlight lamp2=candle lamp2_x=1 lamp2_height=0.5 lamp2_z=-1 lamp4=led lamp4_cone=30 lamp4_level=2 shadow_filter=pcf shadow_taps=24 contact_shadows=0.3 sun_size=2 shadow_maps=off virtual_shadows=on virtual_detail=0.5 field_shadows=60 field_cell=0.05 blob_shadows=0.5 planar_shadows=0.7 planar_height=0.2", "")) {
+        const auto& l = f->light;
+        check(l.moreLamps[0].kind == RenderEnvironment::LightKind::Candle && l.moreLamps[0].lamp.place.x == 1.0F && !l.moreLamps[0].lamp.atEye && l.moreLamps[1].kind == RenderEnvironment::LightKind::Scene && l.moreLamps[2].level == 2.0F && l.moreLamps[2].lamp.coneDegrees == 30.0F, "more lamps and their dials");
+        check(l.shadowFilter == RenderEnvironment::ShadowFilter::Pcf && l.shadowTaps == 24U && l.contactMeters == 0.3F && l.sunSize == 2.0F, "dials of shadows");
+        check(l.virtualShadows && l.virtualDetail == 0.5F && !l.shadowMaps && l.fieldMeters == 60.0F && l.fieldCell == 0.05F && l.blobs == 0.5F && l.planar == 0.7F && l.planarHeight == 0.2F, "dials of shadows without maps");
+        const auto& v = f->viewpoints.at(0).light; check(v.shadowFilter == RenderEnvironment::ShadowFilter::Pcf && !v.shadowMaps && v.fieldMeters == 60.0F && v.blobs == 0.5F, "a view keeps the shadows of the light line");
+    } else check(false, "more lamps");
+    check(!load("lamp2=moonlight", "") && !load("shadow_filter=soft", ""), "words that are no lamp and no filter");
+    if (const auto f = load("kind=candle level=2 kelvin=1850 lamp_x=1 lamp_height=0.5 lamp_z=-1 lamp_size=0.02 uv=3 uv_cone=30 uv_short=0.5 see=night gain=2", "uv_color=willemite uv_after=4 heat=20 gives_heat=0.3 infrared=0.7")) {
+        const auto& l = f->light;
+        check(l.kind == RenderEnvironment::LightKind::Candle && l.level == 2.0F && l.lamp.kelvin == 1850.0F && !l.lamp.atEye && l.lamp.place.x == 1.0F && l.lamp.place.z == -1.0F && l.lamp.radiusMeters == 0.02F, "a lamp and its dials");
+        check(l.uv.strength == 3.0F && l.uv.atEye && l.uv.shortwave == 0.5F && l.vision.sight == RenderEnvironment::Sight::Night && l.vision.gain == 2.0F, "black light and night vision");
+        check(f->viewpoints.size() == 1U && f->viewpoints[0].light.kind == RenderEnvironment::LightKind::Moonlight && f->viewpoints[0].light.vision.sight == RenderEnvironment::Sight::HeatIron && f->viewpoints[0].light.vision.airCelsius == 5.0F, "a view has its own light and eyes");
+    } else check(false, "lights: " + why);
+    check(!load("kind=sunshine", "") && why.find("kind is one of") != std::string::npos && why.find("limelight") != std::string::npos, "an unknown light is named: " + why);
+    check(!load("see=x-ray", "") && why.find("see is one of") != std::string::npos, "an unknown eye is named: " + why);
+    check(!load("kind=led", "uv_color=cheese"), "an unknown glow");
+    check(!load("night_blue=2", ""), "a dial out of range");
+}
 } // namespace
 
 int main(int argc, char** argv) {
     const std::string what = argc > 1 ? argv[1] : "forms";
     if (what == "kinds") every_kind(argc > 2 ? static_cast<std::size_t>(std::atoi(argv[2])) : 0U, argc > 3 ? static_cast<std::size_t>(std::atoi(argv[3])) : 1U);
     else if (what == "produce" || what == "produce-dials") produce(what == "produce-dials", argc > 2 ? static_cast<std::size_t>(std::atoi(argv[2])) : 0U, argc > 3 ? static_cast<std::size_t>(std::atoi(argv[3])) : 1U); else if (what == "orchards") orchards(argc > 2 ? static_cast<std::size_t>(std::atoi(argv[2])) : 0U, argc > 3 ? static_cast<std::size_t>(std::atoi(argv[3])) : 1U); else if (what == "bends") bends(argc > 2 ? static_cast<std::size_t>(std::atoi(argv[2])) : 0U, argc > 3 ? static_cast<std::size_t>(std::atoi(argv[3])) : 1U); else if (what == "garden" || what == "garden-dials") garden(what == "garden-dials", argc > 2 ? static_cast<std::size_t>(std::atoi(argv[2])) : 0U, argc > 3 ? static_cast<std::size_t>(std::atoi(argv[3])) : 1U); else if (what == "marbles" || what == "marble-dials") marbles(what == "marble-dials");
-    else if (what == "gem-cuts") gemCuts(); else if (what == "gems") gems();
+    else if (what == "lights") lights(); else if (what == "gem-cuts") gemCuts(); else if (what == "gems") gems();
     else if (what == "forms") { forms(); solids(); } else if (what == "quarries" || what == "quarry-dials" || what == "quarry-looks") quarries(what); else if (what == "banks" || what == "bank-dials") banks(what == "bank-dials", argc > 2 ? static_cast<std::size_t>(std::atoi(argv[2])) : 0U, argc > 3 ? static_cast<std::size_t>(std::atoi(argv[3])) : 1U); else if (what == "roots") roots(); else if (what == "burls") burls(); else if (what == "tree-bark") treeBark(); else if (what == "closed") closed_and_still(); else if (what == "repeats") repeats(); else if (what == "dials") dials(); else if (what == "caves") caves(false); else if (what == "ice") ice(false); else if (what == "ice-dials") ice(true); else if (what == "soil") soil(false); else if (what == "soil-dials") soil(true); else if (what == "cave-dials") caves(true); else if (what == "presets") presets(); else if (what == "every-slab") every_slab(argc > 2 ? static_cast<std::size_t>(std::atoi(argv[2])) : 0U, argc > 3 ? static_cast<std::size_t>(std::atoi(argv[3])) : 1U); else if (what == "slabs") slabs(false); else if (what == "walls" || what == "wall-dials" || what == "wall-looks") walls(what); else if (what == "slab-dials") slabs(true); else if (what == "cave-rocks") caveRocks(false); else if (what == "cave-rock-dials") caveRocks(true); else if (what == "hollows") hollows(false); else if (what == "hollow-dials") hollows(true); else if (what == "lodes") lodes(false); else if (what == "lode-dials") lodes(true); else if (what == "crystals") crystals(); else if (what == "pockets") pockets(); else if (what == "metals") metals(); else if (what == "ores") ores(); else if (what == "ore-dials") ore_dials(); else if (what == "cliffs" || what == "columns") cliffs(what == "columns"); else if (what == "mistakes") mistakes(); else if (what == "scenes") scenes(); else { std::cerr << "unknown part " << what << '\n'; return 2; }
     if (failures == 0) std::cout << "vegetation tests passed: " << what << '\n';
     return failures == 0 ? 0 : 1;

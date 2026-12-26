@@ -92,8 +92,11 @@ struct alignas(16) GpuLiveOtherLight {
     std::array<float, 12> black{};   // shaders/common/black_light.hlsli: place, way, more
     std::array<float, 4> band{};     // x 0 visible, 1 infrared, 2 heat; the rest: shaders/common/other_light.hlsli
     std::array<float, 4> bandMore{};
+    std::array<float, 64> lamps{};       // four lamps: place and strength, way and cone, colour and reach, shadow maps (shaders/common/lamp_maps.hlsli)
+    std::array<float, 4> blackShadow{};  // shadow maps of the black light
+    std::array<float, 4> shadowGrid{};   // maps across and down the atlas, nearest metres of a lamp's maps
 };
-static_assert(sizeof(GpuLiveOtherLight) == 80U);
+static_assert(sizeof(GpuLiveOtherLight) == 368U);
 inline constexpr std::size_t kLiveOtherLightOffset = kLivePointLightsOffset + sizeof(GpuLivePointLights);
 inline constexpr std::size_t kLiveFrameConstantBytes = kLiveOtherLightOffset + sizeof(GpuLiveOtherLight);
 
@@ -235,6 +238,8 @@ struct LiveEnvironmentFrameDesc {
     // Opaque geometry only, depth attachment only (colorTarget may be empty): the depth that
     // screen-space passes (AO) read before the real frame. No skybox, shadows or lighting.
     bool depthPrepassOnly{false};
+    // Nothing but the shadow maps of the plan (colorTarget may be empty).
+    bool shadowMapsOnly{false};
     // Screen-sized RGBA8 view whose .r scales the image-based ambient light; empty = no AO.
     rhi::TextureViewHandle ambientOcclusion{};
     // Screen-sized view of traced indirect diffuse light (see LiveEnvironmentRendererResources::

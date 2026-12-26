@@ -72,6 +72,16 @@ inline RenderEnvironment render_environment_settings(const EditorSettingsRegistr
     environment.shadowSamples = quality == "low" ? 1U
         : quality == "medium" ? 2U
         : quality == "ultra" ? 8U : 4U;
+    environment.shadowFilter = s.get<std::string>("render.shadow_filter") == "pcss" ? RenderEnvironment::ShadowFilter::Pcss : RenderEnvironment::ShadowFilter::Pcf;
+    environment.screenShadowMeters = s.number("render.screen_shadows");
+    environment.virtualShadows = s.get<bool>("render.virtual_shadows");
+    environment.virtualShadowDetail = s.number("render.virtual_shadow_detail");
+    environment.fieldShadowMeters = s.number("render.field_shadows");
+    environment.fieldCellMeters = s.number("render.field_shadow_cell");
+    environment.blobShadows = s.number("render.blob_shadows");
+    { const float meters = s.number("render.light_probes"); environment.lightProbeMeters = meters < 0.05F ? 0.0F : meters; }
+    environment.planarShadows = s.number("render.planar_shadows");
+    environment.planarShadowHeight = s.number("render.planar_shadow_height");
     environment.contactShadowDistanceMeters = s.number("render.contact_shadow_distance");
     const auto giMode = s.get<std::string>("render.gi_mode");
     environment.globalIlluminationMode = giMode == "off" ? GlobalIlluminationMode::Off

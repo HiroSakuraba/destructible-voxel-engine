@@ -42,3 +42,37 @@ of it everywhere, so its default is 0.910 0.510 0.350. `metal_color` takes the p
 
 Gems: light bending and doubling from the table of the International Gem Society, fire (index at 430.8 less 686.7 nm) from gemselect.com.
 Not found there, so these are common textbook values: fire of tsavorite 0.028 and almandine garnet 0.024.
+
+# Glow under ultraviolet light
+
+Linear RGB of the glow, longwave (365 nm) and shortwave (254 nm), and seconds of afterglow. The hue follows the source named; how strong each is, and every row marked
+"estimate", is a judgement of ours. Single stones differ widely, and iron puts the glow out. Sources: the luminescence chapter of the Geology LibreTexts gemology book; GIA, Gems & Gemology, Summer 2014 (star opal).
+
+| Stone | Longwave | Shortwave | Afterglow, s | Hue from |
+|---|---|---|---|---|
+| diamond | 0.10, 0.24, 0.80 | 0.04, 0.09, 0.28 | 0.3 | LibreTexts |
+| ruby | 1.00, 0.02, 0.05 | 0.35, 0.01, 0.02 | 0.0 | LibreTexts |
+| star-ruby | 0.80, 0.015, 0.04 | 0.28, 0.01, 0.015 | 0.0 | estimate |
+| pink-sapphire | 0.95, 0.07, 0.09 | 0.30, 0.02, 0.03 | 0.0 | estimate |
+| yellow-sapphire | 0.45, 0.20, 0.04 | 0.10, 0.05, 0.01 | 0.0 | estimate |
+| spinel | 0.90, 0.02, 0.03 | 0.20, 0.01, 0.01 | 0.0 | LibreTexts |
+| alexandrite | 0.40, 0.01, 0.02 | 0.35, 0.01, 0.02 | 0.0 | LibreTexts |
+| emerald | 0.14, 0.005, 0.01 | 0.04, 0.0, 0.0 | 0.0 | estimate |
+| zircon | 0.60, 0.28, 0.03 | 0.75, 0.45, 0.05 | 0.0 | LibreTexts |
+| kunzite | 0.95, 0.33, 0.10 | 0.40, 0.13, 0.05 | 0.8 | LibreTexts |
+| morganite | 0.12, 0.05, 0.16 | 0.08, 0.03, 0.10 | 0.0 | estimate |
+| topaz | 0.15, 0.13, 0.03 | 0.05, 0.05, 0.03 | 0.0 | LibreTexts |
+| white-opal | 0.45, 0.60, 0.85 | 0.35, 0.50, 0.65 | 2.0 | GIA, a star opal |
+| crystal-opal | 0.30, 0.45, 0.70 | 0.25, 0.36, 0.50 | 2.0 | GIA, a star opal |
+| fire-opal | 0.10, 0.09, 0.03 | 0.08, 0.09, 0.03 | 0.3 | estimate |
+| moonstone | 0.05, 0.09, 0.22 | 0.16, 0.07, 0.04 | 0.0 | LibreTexts |
+| calcite (`uv_color`) | 1.00, 0.16, 0.36 | 0.14, 0.34, 1.00 | 0.6 | estimate |
+| red-calcite (`uv_color`) | 0.75, 0.07, 0.05 | 1.00, 0.09, 0.04 | 0.2 | estimate |
+| dripstone (`uv_color`) | 1.00, 0.90, 0.68 | 0.62, 0.80, 1.00 | 1.5 | estimate |
+| willemite (`uv_color`) | 0.09, 1.00, 0.15 | 0.08, 1.00, 0.13 | 1.0 | estimate |
+| fluorite (`uv_color`) | 0.20, 0.13, 1.00 | 0.20, 0.13, 1.00 | 0.3 | LibreTexts |
+| scheelite (`uv_color`) | 0.02, 0.03, 0.05 | 0.24, 0.55, 1.00 | 0.0 | estimate |
+| ruby (`uv_color`) | 1.00, 0.02, 0.04 | 0.25, 0.01, 0.01 | 0.0 | estimate |
+| autunite (`uv_color`) | 0.42, 1.00, 0.05 | 0.42, 1.00, 0.05 | 0.0 | estimate |
+| adamite (`uv_color`) | 0.20, 1.00, 0.14 | 0.20, 1.00, 0.14 | 0.0 | estimate |
+| sphalerite (`uv_color`) | 1.00, 0.36, 0.03 | 0.30, 0.10, 0.01 | 0.5 | estimate |

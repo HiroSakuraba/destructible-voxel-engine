@@ -37,6 +37,10 @@ public:
                                const render::EnvironmentLightingGpuResources& lighting,
                                const render::CascadedShadowAtlasResources& atlas, std::string* error);
 
+    // Shadows into other maps than those of prepare(), for record_shadow until end_pages()
+    void select_pages(const vegetation::VegetationField& field, const render::CascadedShadowPlan& pages);
+    void end_pages();
+
     [[nodiscard]] bool record_depth(rhi::IDevice&, rhi::CommandListHandle, rhi::BindGroupHandle, std::string*) override;
     [[nodiscard]] bool record_shadow(rhi::IDevice&, rhi::CommandListHandle, rhi::BindGroupHandle, rhi::BindGroupHandle,
                                      std::uint32_t, std::string*) override;
@@ -75,6 +79,7 @@ private:
     void select(const vegetation::VegetationField& field, const FoliageView& view, const render::CascadedShadowPlan* plan);
     [[nodiscard]] bool record(rhi::CommandListHandle commands, const std::vector<Draw>& draws, rhi::GraphicsPipelineHandle pipeline,
                               rhi::BindGroupHandle frameGroup, rhi::BindGroupHandle middleGroup, std::uint64_t& triangles, std::string* error);
+    void select_shadows(const vegetation::VegetationField& field, const render::CascadedShadowPlan& plan);
     void drop_pipelines() noexcept;
     void drop_field() noexcept;
 
@@ -87,7 +92,7 @@ private:
     std::uint32_t chosenBase_{};
     std::vector<vegetation::PlantInstance> chosen_;
     std::vector<Draw> cameraDraws_;
-    std::array<std::vector<Draw>, 4> shadowDraws_;
+    std::array<std::vector<Draw>, render::kMaximumShadowMaps> shadowDraws_, keptDraws_; bool paging_{};
     rhi::SamplerHandle sampler_, clampSampler_;
     rhi::BindGroupLayoutHandle plantLayout_, materialLayout_;
     rhi::GraphicsPipelineHandle depthPipeline_, mainPipeline_, shadowPipeline_;

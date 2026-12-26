@@ -81,6 +81,25 @@ bool RenderEnvironment::validate(std::string* error) const noexcept {
         case ShadowMode::Hybrid: break;
         default: return fail("shadowMode is invalid");
     }
+    if (lightKind > LightKind::Infrared) return fail("lightKind is invalid");
+    if (vision.sight > Sight::HeatRainbow) return fail("sight is invalid");
+    const auto span = [](float v, float lo, float hi) { return v >= lo && v <= hi; };   // false for NaN
+    if (!span(lightLevel, 0.0F, 1000.0F) || !span(lightWhiteKelvin, 0.0F, 20000.0F) || !span(lightFill, 0.0F, 50.0F) || !span(nightBlue, 0.0F, 1.0F) || !span(starLight, 0.0F, 100.0F))
+        return fail("lightLevel must be in [0,1000], lightWhiteKelvin in [0,20000], lightFill in [0,50], nightBlue in [0,1], starLight in [0,100]");
+    const auto lampFits = [&](const Lamp& l) {
+        return span(l.strength, 0.0F, 1.0e6F) && finite3(l.color) && finite3(l.place) && finite3(l.beside) && std::isfinite(l.turnDegrees) && std::isfinite(l.tiltDegrees) &&
+               span(l.coneDegrees, 0.0F, 180.0F) && span(l.reachMeters, 0.0F, 1.0e4F) && span(l.radiusMeters, 0.0F, 10.0F) && span(l.kelvin, 0.0F, 20000.0F) && std::isfinite(l.infrared);
+    };
+    if (!lampFits(lamp)) return fail("lamp has a value out of range");
+    for (const MoreLamp& m : moreLamps) {
+        if (m.kind != LightKind::Scene && (m.kind < LightKind::Led || m.kind > LightKind::Candle)) return fail("a lamp besides the first is led, limelight, incandescent or candle");
+        if (!span(m.level, 0.0F, 1000.0F) || !lampFits(m.lamp)) return fail("lamp has a value out of range");
+    }
+    if (!span(blackLight.strength, 0.0F, 1.0e6F) || !finite3(blackLight.place) || !span(blackLight.coneDegrees, 0.0F, 180.0F) || !span(blackLight.reachMeters, 0.001F, 1.0e4F) || !span(blackLight.shortwave, 0.0F, 1.0F) || !span(blackLight.violet, 0.0F, 1.0F))
+        return fail("blackLight has a value out of range");
+    if (!span(vision.gain, 0.0F, 1.0e9F) || !span(vision.grain, 0.0F, 100.0F) || !span(vision.lamp, 0.0F, 1.0e6F) || !span(vision.airCelsius, -270.0F, 3000.0F) || !span(vision.sunCelsius, 0.0F, 500.0F) || !span(vision.skyCelsius, -270.0F, 3000.0F) ||
+        !span(vision.lowCelsius, -270.0F, 5000.0F) || !span(vision.highCelsius, -270.0F, 5000.0F))
+        return fail("vision has a value out of range");
     if (!finite3(sunDirection)) return fail("sunDirection must be finite");
     if (sunDirection.x == 0.0F && sunDirection.y == 0.0F && sunDirection.z == 0.0F)
         return fail("sunDirection must not be the zero vector");
@@ -143,6 +162,12 @@ bool RenderEnvironment::validate(std::string* error) const noexcept {
     if (shadowSamples == 0U || shadowSamples > 16U) return fail("shadowSamples must be in [1,16]");
     if (!std::isfinite(shadowMaxDistanceMeters) || shadowMaxDistanceMeters <= 0.0F)
         return fail("shadowMaxDistanceMeters must be finite and positive");
+    if (static_cast<std::uint32_t>(shadowFilter) > 1U || shadowTaps < 4U || shadowTaps > 64U) return fail("shadowFilter is Pcf or Pcss, shadowTaps in [4,64]");
+    if (!std::isfinite(screenShadowMeters) || screenShadowMeters < 0.0F || screenShadowMeters > 10.0F) return fail("screenShadowMeters must be in [0,10]");
+    if (!std::isfinite(fieldShadowMeters) || fieldShadowMeters < 0.0F || fieldShadowMeters > 2000.0F || !std::isfinite(fieldCellMeters) || fieldCellMeters < 0.005F || fieldCellMeters > 5.0F) return fail("fieldShadowMeters must be in [0,2000], fieldCellMeters in [0.005,5]");
+    if (!std::isfinite(virtualShadowDetail) || virtualShadowDetail < 0.25F || virtualShadowDetail > 16.0F) return fail("virtualShadowDetail must be in [0.25,16]");
+    if (!std::isfinite(lightProbeMeters) || lightProbeMeters < 0.0F || lightProbeMeters > 100.0F || (lightProbeMeters > 0.0F && lightProbeMeters < 0.05F) || lightProbeBounces < 1U || lightProbeBounces > 16U) return fail("lightProbeMeters must be 0 or in [0.05,100], lightProbeBounces in [1,16]");
+    if (!std::isfinite(blobShadows) || blobShadows < 0.0F || blobShadows > 1.0F || !std::isfinite(planarShadows) || planarShadows < 0.0F || planarShadows > 1.0F || !std::isfinite(planarShadowHeight)) return fail("blobShadows and planarShadows must be in [0,1]");
     if (!std::isfinite(contactShadowDistanceMeters) || contactShadowDistanceMeters <= 0.0F)
         return fail("contactShadowDistanceMeters must be finite and positive");
     if (!std::isfinite(shadowBiasMeters) || shadowBiasMeters < 0.0F || shadowBiasMeters > 1.0F)

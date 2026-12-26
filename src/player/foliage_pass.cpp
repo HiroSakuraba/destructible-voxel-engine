@@ -18,7 +18,7 @@ constexpr float kDripDistance = 14.0F;
 constexpr float kPicturePixels = 72.0F, kSmallestPixels = 1.6F, kFade = 1.15F;
 
 struct FrameConstants { Row view, wind, light; };
-struct LevelConstants { Row range, picture, season, colors, leaf; };
+struct LevelConstants { Row range, picture, season, colors, leaf, glowBody, glowShort, glowSeam, glowSpot; };
 struct MaterialConstants { Row material, surface; };
 
 rhi::TextureFormat format_of(vegetation::PlantMapFormat f) noexcept {
@@ -182,10 +182,12 @@ bool FoliagePass::upload(const vegetation::VegetationField& field, std::string* 
         for (std::size_t l = 0; l < plant.levels.size(); ++l) {
             Level& level = plant.levels[l];
             const bool drips = l == looks, picture = !drips && !asset.picture.color.empty() && l + 1U == looks;
+            const auto lit = [&](Float3 v, float w) { const float k = group.glow.strength; return Row{v.x * k, v.y * k, v.z * k, w}; };
             const LevelConstants c{{level.smallest, level.largest, plant.size, group.drawDistance},
                                    {asset.picture.halfWidth, asset.picture.bottom, asset.picture.top, drips ? -1.0F : picture ? static_cast<float>(asset.picture.views) : 0.0F},
                                    {asset.autumn.season, asset.autumn.spread, asset.autumn.wear, asset.autumn.curl}, {asset.autumn.yellow, asset.autumn.orange, asset.autumn.red, asset.autumn.purple},
-                                   {asset.autumn.tiles, asset.autumn.brown, asset.autumn.sized ? 1.0F : 0.0F, asset.autumn.shed}};
+                                   {asset.autumn.tiles, asset.autumn.brown, asset.autumn.sized ? 1.0F : 0.0F, asset.autumn.shed},
+                                   lit(group.glow.color, group.glow.afterSeconds), lit(group.glow.shortColor, group.glow.paleOnly ? 1.0F : 0.0F), lit(group.glow.seam, group.glow.patchMeters), lit(group.glow.spot, group.glow.share)};
             if (!(level.constants = make_buffer(std::as_bytes(std::span(&c, 1U)), rhi::BufferUsage::Constant, "plant level", error))) return false;
         }
     }

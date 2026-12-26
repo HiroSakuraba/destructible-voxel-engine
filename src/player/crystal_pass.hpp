@@ -63,6 +63,7 @@ public:
         const render::CascadedShadowAtlasResources* shadows{};
         rhi::SamplerHandle sampler;                // nearest, clamped
         rhi::BufferHandle triangle;                // indices 0, 1, 2
+        std::array<float, 12> blackLight{};        // common/black_light.hlsli
         bool guide{};                              // colours or directions for a denoiser instead of light
     };
     [[nodiscard]] bool draw(const Frame& frame, std::string* error);

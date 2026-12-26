@@ -72,7 +72,17 @@ DVE_LIVE_BIND(0,0) cbuffer LiveEnvironmentFrameConstants : register(b8) {
     float4 gPointLightCount;            // x; for the tracing pass: y strength of the sky's light, z 1: write the shade of plants
     float4 gPointLightPosition[4];      // xyz metres, w source radius
     float4 gPointLightIntensity[4];     // rgb radiant intensity
+    float4 gUvPlace, gUvWay, gUvMore;   // the black light (GpuLiveOtherLight): common/black_light.hlsli
+    float4 gBand, gBandMore;            // what the eye takes in
 };
+#include "common/black_light.hlsli"
+// Ordinary ground and things: they glow only through what grows on them, and show the violet that leaks out of the lamp
+float3 LiveBlackLight(float3 p, float3 n, float3 base, float3 V) {
+    if (gUvPlace.w <= 0.0F) return 0.0F.xxx;
+    const float e = UltravioletAt(gUvPlace, gUvWay, gUvMore, p, dot(n, V) < 0.0F ? -n : n, 0.12F) / 3.14159265F;
+    const float green = saturate((base.g - max(base.r, base.b)) / max(base.g, 0.02F) * 2.0F);
+    return e * (pow(max(lerp(base, dot(base, float3(0.30F, 0.55F, 0.15F)).xxx, 0.6F), 0.0F.xxx), 0.6F) * VioletOf(gUvMore) + (gUvMore.z < 0.0F ? green * float3(0.16F, 0.006F, 0.008F) : 0.0F.xxx));
+}
 
 // Percentage-closer sample of one cascade tile, clamped to the tile interior (the atlas has no
 // gutters). 1 = lit. Static and dynamic layers are both depth atlases of the same layout.
@@ -421,6 +431,7 @@ float4 main(float4 position : SV_Position, float3 worldPosition : TEXCOORD0,
             local += lit.diffuse + lit.specular;
         }
     }
+    local += LiveBlackLight(worldPosition, shadingNormal, baseColor, V);
     if (gEnvironmentParameters.y < -3.5F) return float4(ibl + local + emissive, carried);
 
     return float4((ibl + sun + local + emissive) * exp2(clamp(gEnvironmentParameters.z,-32.0F,32.0F)) * finiteMappingUse, alpha);

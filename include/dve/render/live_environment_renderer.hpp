@@ -87,7 +87,15 @@ struct alignas(16) GpuLivePointLights {
 };
 static_assert(sizeof(GpuLivePointLights) == 144U);
 inline constexpr std::size_t kLivePointLightsOffset = kLiveSunConstantsOffset + sizeof(GpuLiveSunConstants);
-inline constexpr std::size_t kLiveFrameConstantBytes = kLivePointLightsOffset + sizeof(GpuLivePointLights);
+// What else shines, and what the eye takes in. All zero = no black light, and an ordinary eye.
+struct alignas(16) GpuLiveOtherLight {
+    std::array<float, 12> black{};   // shaders/common/black_light.hlsli: place, way, more
+    std::array<float, 4> band{};     // x 0 visible, 1 infrared, 2 heat; the rest: shaders/common/other_light.hlsli
+    std::array<float, 4> bandMore{};
+};
+static_assert(sizeof(GpuLiveOtherLight) == 80U);
+inline constexpr std::size_t kLiveOtherLightOffset = kLivePointLightsOffset + sizeof(GpuLivePointLights);
+inline constexpr std::size_t kLiveFrameConstantBytes = kLiveOtherLightOffset + sizeof(GpuLiveOtherLight);
 
 struct CascadedShadowPlan;
 // Fills the sun block from a shadow plan (cascade geometry, splits, atlas tiles). `radianceScale`

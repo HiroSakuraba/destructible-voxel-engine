@@ -48,6 +48,12 @@ namespace dve::player {
 namespace {
 
 using Clock = std::chrono::steady_clock;
+// The black light as shaders/common/black_light.hlsli reads it.
+std::array<float, 12> black_light_rows(const RenderEnvironment::BlackLight& b, Float3 eye, Float3 forward) noexcept {
+    const float d = 0.017453293F, flat = std::sqrt(forward.x * forward.x + forward.z * forward.z), yaw = (flat > 1.0e-5F ? std::atan2(forward.x, -forward.z) : 0.0F) + b.turnDegrees * d;
+    const float pitch = std::clamp(std::atan2(forward.y, flat) + b.tiltDegrees * d, -1.5707F, 1.5707F); const Float3 at = b.atEye ? eye : b.place;
+    return {at.x, at.y, at.z, b.strength, std::sin(yaw) * std::cos(pitch), std::sin(pitch), -std::cos(yaw) * std::cos(pitch), b.coneDegrees >= 179.0F ? -1.0F : std::cos(b.coneDegrees * d), b.violet, b.shortwave, b.offSeconds, b.reachMeters};
+}
 using rhi::ResourceState;
 
 double milliseconds_since(Clock::time_point start) {
@@ -823,6 +829,12 @@ public:
                 lamps.intensity[i] = {lamp.intensity[0], lamp.intensity[1], lamp.intensity[2], 0.0F};
             }
             std::memcpy(constants.data() + render::kLivePointLightsOffset, &lamps, sizeof(lamps));
+        }
+
+        {
+            render::GpuLiveOtherLight other;
+            other.black = black_light_rows(environment.blackLight, camera.position, camera.forward);
+            std::memcpy(constants.data() + render::kLiveOtherLightOffset, &other, sizeof(other));
         }
 
         // Plants
@@ -2390,6 +2402,7 @@ private:
         frame.shadows = &atlas_;
         frame.sampler = depthSampler_;
         frame.triangle = triangleIndices_;
+        frame.blackLight = black_light_rows(view.environment.blackLight, camera.position, camera.forward);
         return crystals_->draw(frame, error);
     }
 

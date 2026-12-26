@@ -1009,6 +1009,8 @@ int run(int argc, char** argv) {
             if (light.mist > 0.0F) { view.environment.fogDensityPerMeter = light.mist; view.environment.fogStartMeters = 0.0F; view.environment.fogColor = light.mistColor; }
             if (light.studio) { view.environment.skyMode = SkyMode::Colors; view.environment.studioLamps = true; view.environment.skyColor = {0.30F, 0.31F, 0.33F}; view.environment.groundColor = {0.15F, 0.148F, 0.145F}; view.environment.sunColor = {1.0F, 0.97F, 0.93F}; }
             if (light.jewel) { view.environment.jewelLamps = true; view.environment.skyColor = {0.17F, 0.175F, 0.185F}; view.environment.groundColor = {0.20F, 0.20F, 0.205F}; if (!light.azimuthDegrees) view.environment.sunDirection = {0.26F, 0.88F, 0.40F}; }
+            view.environment.blackLight = light.uv; if (!light.uv.atEye) view.environment.blackLight.place = {light.uv.place.x, plants->height_at(light.uv.place.x, light.uv.place.z) + light.uv.place.y, light.uv.place.z};
+            if (light.dark > 0.0F) { const float left = 1.0F - light.dark; auto& e = view.environment; e.sunIntensity *= left; e.skyColor = {e.skyColor.x * left, e.skyColor.y * left, e.skyColor.z * left}; e.groundColor = {e.groundColor.x * left, e.groundColor.y * left, e.groundColor.z * left}; }
             view.vegetation = plants.get();
             view.vegetationSeconds = effectsSeconds;
             view.averageFrames = options.still;
@@ -1028,6 +1030,7 @@ int run(int argc, char** argv) {
                     crystal.transform.position = {at.x, at.y, at.z};
                     crystal.transform.rotation = {at.qx, at.qy, at.qz, at.qw};
                     crystal.collision = false;
+                    { const auto& g = group.glow; const float k = g.strength; crystal.crystalGlow = {g.crystal.x * k, g.crystal.y * k, g.crystal.z * k, g.crystalAfter, g.crystalShort.x * k, g.crystalShort.y * k, g.crystalShort.z * k, 0.0F}; }
                     if (group.crystalVoxels) {
                         crystal.kind = GameGeometryKind::Voxel; crystal.voxels = &group.crystalVoxels->object;
                         crystal.materials = group.crystalVoxels->materials; crystal.crystals = group.crystalVoxels->crystals.get();

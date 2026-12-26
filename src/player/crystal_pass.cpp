@@ -44,9 +44,9 @@ struct Affine { // columns
 [[nodiscard]] Affine from_placement(const CrystalPlacement& p) noexcept { return {p.x, p.y, p.z, p.at}; }
 
 struct DrawConstants {
-    float worldRow[3][4], specimenRow[3][4], crystal[4], picture[4];
+    float worldRow[3][4], specimenRow[3][4], crystal[4], picture[4], blackLight[12], glow[8];
 };
-static_assert(sizeof(DrawConstants) == 128U);
+static_assert(sizeof(DrawConstants) == 208U);
 void rows(float (&out)[3][4], const Affine& a) noexcept {
     const float m[3][4]{{a.x.x, a.y.x, a.z.x, a.at.x}, {a.x.y, a.y.y, a.z.y, a.at.y}, {a.x.z, a.y.z, a.z.z, a.at.z}};
     std::memcpy(out, m, sizeof(m));
@@ -145,6 +145,7 @@ struct CrystalPass::Visible {
     std::array<float, 16> objectToWorld{};
     Float3 scale{1.0F, 1.0F, 1.0F};
     float voxel{}; // metres; 0 for polygons
+    std::array<float, 8> glow{};
 };
 
 CrystalPass::CrystalPass(rhi::IDevice& device) : device_(device) {}
@@ -430,6 +431,7 @@ CrystalPass::Split* CrystalPass::split(const GameRenderObject& object, Float3 ce
     Visible seen;
     seen.entry = &entry;
     seen.objectToWorld = objectToWorld;
+    seen.glow = object.crystalGlow;
     if (object.voxels != nullptr) { seen.scale = object.voxelScale; seen.voxel = object.voxelSizeMeters; }
     if (!entry.pieces.empty()) visible_.push_back(seen);
     return &entry.split;
@@ -597,6 +599,8 @@ bool CrystalPass::draw(const Frame& f, std::string* error) {
             const float picture[4]{static_cast<float>(f.width), static_cast<float>(f.height), 0.0F, 0.0F};
             std::memcpy(const_cast<float*>(constants.crystal), crystal, sizeof(crystal));
             std::memcpy(const_cast<float*>(constants.picture), picture, sizeof(picture));
+            std::memcpy(const_cast<float*>(constants.blackLight), f.blackLight.data(), sizeof(constants.blackLight));
+            std::memcpy(const_cast<float*>(constants.glow), v.glow.data(), sizeof(constants.glow));
             items.push_back(item);
         }
     }

@@ -92,6 +92,7 @@ float3 GemEffect(Material m, Prim p, float3 x, float3 v, float3 n, float len, fl
 // Alexandrite: how much of the light is as warm as a candle's
 float GemWarmth(Material m, float3 n) { if (m.gemTint.w >= 0) return m.gemTint.w; const float3 c = SkyDiffuse(n) + gSunLight * .3F; return smoothstep(1.15F, 2.6F, c.x / max(c.z, 1e-5F)); }
 
+static float3 gGemGlow = 0; // what a black light makes the stone give back
 // One ray of the eye that meets the stone at x
 float3 GemRay(uint first, Prim c, Material m, float3 x, float3 d, float3 n, float ior, float blur) {
     const float F = ClearDielectricFresnel(saturate(-dot(d, n)), 1, ior); const float3 r = reflect(d, n); float3 L = F * (Sky(r, blur) + SunSpot(r, max(blur, .02F)));
@@ -119,7 +120,7 @@ float3 GemRay(uint first, Prim c, Material m, float3 x, float3 d, float3 n, floa
         [loop] for (int i = 0; i < steps; ++i) {
             const float tilt = 1 - dot(b, axis) * dot(b, axis); if (half_ == 1) own = ExtraordinaryIor(no, m.optic.x, dot(b, axis));
             const float3 lost = gone * (m.pleo.w > 0 ? two ? half_ == 1 ? lerp(1.0F.xxx, m.pleo.xyz, tilt) : 1.0F.xxx : lerp(1.0F.xxx, m.pleo.xyz, .5F * tilt) : 1.0F.xxx);
-            float3 bn, w; const float far_ = ExitCrystal(first, y, b, bn); const float3 stay = exp(-(lost + milk) * far_); G += P * (1 - stay) * glow; y += b * far_;
+            float3 bn, w; const float far_ = ExitCrystal(first, y, b, bn); const float3 stay = exp(-(lost + milk) * far_); G += P * (1 - stay) * glow; G += P * gGemGlow * (1 - stay) / (max(lost + milk, 1e-3F) * c.halfW); y += b * far_; // born all along the way, so that facets show
             G += P * m.glow.xyz * lit.y * (1 - exp(-lost.y * far_)); P *= stay; // chromium: green light goes in, red comes out
             const bool leaves = ClearRefract(b, -bn, own, w); const float R = leaves ? ClearDielectricFresnel(saturate(dot(b, bn)), own, 1) : 1.0F;
             if (leaves) { float t; float3 seen; const bool near_ = i < 3 && PictureHit(y + w * 1e-3F * c.halfW, w, 40.0F / gCrystal.y, 10, t, seen); G += P * (1 - R) * (near_ ? seen : GemSky(w, blur)); }

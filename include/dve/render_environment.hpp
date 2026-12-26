@@ -165,6 +165,16 @@ struct RenderEnvironment {
     // Colors mode: soft lamps in a room of skyColor over groundColor, so that metals and crystals have bright and dark
     // things to reflect. For looking at one object.
     bool studioLamps{false};
+    // One black light: ultraviolet that the eye hardly sees and that makes some matter glow (Vulkan player: plants, stone, crystals).
+    struct BlackLight {
+        float strength{};                     // 0: none
+        bool atEye{true}; Float3 place{};     // held beside the eye and pointing where it looks, or standing somewhere
+        float turnDegrees{}, tiltDegrees{};   // away from where the eye looks
+        float coneDegrees{26.0F};             // half its opening; 180: to all sides
+        float reachMeters{3.0F};              // where it has its strength
+        float violet{1.0F}, shortwave{};    // violet that leaks out; 0 longwave (365 nm) .. 1 shortwave (254 nm)
+        float offSeconds{-1.0F};              // seconds since it went out, for the afterglow; below 0 it is on
+    } blackLight;
     bool jewelLamps{false}; // with studioLamps: many small bright lamps in a dim room instead, as in a jeweler's window
     // The camera and the scene are under water (Vulkan player): light lost per metre for red, green and blue, and the
     // radiance that water itself sends to the eye where it is deep. 0 = off.

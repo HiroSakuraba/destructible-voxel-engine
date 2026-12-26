@@ -77,7 +77,7 @@ struct Taker { // takes options out, so that what is left over is a mistake
     }
 };
 
-struct PlantChoice { PlantSpec spec; float weight{1.0F}; float drawDistance{}; bool shadow{true}; std::size_t group{}; float voxel{-1.0F}; }; // voxel: -1 as the field, 0 polygons
+struct PlantChoice { PlantSpec spec; float weight{1.0F}; float drawDistance{}; bool shadow{true}; std::size_t group{}; float voxel{-1.0F}; PlantGlow glow; std::string glowText; }; // voxel: -1 as the field, 0 polygons
 struct Placed { PlantChoice choice; float x{}, z{}, turn{}, lift{}, lean{}, scale{1.0F}; int repeat{1}; };
 struct Layer { std::string name; sc::LayerParams params; std::vector<PlantChoice> plants; std::string avoid; };
 
@@ -158,6 +158,12 @@ bool take_light(Taker& take, VegetationLight& light, std::string& problem) {
         !take.number("fog", light.fog, 0.0F, 4.0F) || !take.number("fog_falloff", light.fogFalloff, 0.0F, 10.0F) || !take.number("fog_base", light.fogBase, -1000.0F, 1000.0F) || !take.number("fog_forward", light.fogForward, -0.9F, 0.9F) || !take.number("mist", light.mist, 0.0F, 4.0F)) return false;
     { std::map<std::string, std::string> own; if (const std::string c = take.text("haze_color", ""); !c.empty()) own["haze_color"] = c; if (!take_color(own, "haze_color", light.hazeColor, &problem)) return false;
       own.clear(); if (const std::string c = take.text("mist_color", ""); !c.empty()) own["mist_color"] = c; if (!take_color(own, "mist_color", light.mistColor, &problem)) return false; }
+    { // the black light
+        auto& u = light.uv; const bool stands = take.options.contains("uv_x") || take.options.contains("uv_z") || take.options.contains("uv_height"); if (stands) u.atEye = false;
+        if (!take.number("uv", u.strength, 0.0F, 100.0F) || !take.number("uv_x", u.place.x, -2000.0F, 2000.0F) || !take.number("uv_height", u.place.y, -100.0F, 2000.0F) || !take.number("uv_z", u.place.z, -2000.0F, 2000.0F) || !take.number("uv_turn", u.turnDegrees, -360.0F, 360.0F) ||
+            !take.number("uv_tilt", u.tiltDegrees, -90.0F, 90.0F) || !take.number("uv_cone", u.coneDegrees, 2.0F, 180.0F) || !take.number("uv_reach", u.reachMeters, 0.05F, 500.0F) || !take.number("uv_violet", u.violet, 0.0F, 1.0F) || !take.number("uv_short", u.shortwave, 0.0F, 1.0F) ||
+            !take.number("uv_off", u.offSeconds, -1.0F, 86400.0F) || !take.number("dark", light.dark, 0.0F, 1.0F)) return false;
+    }
     if (azimuth >= 0.0F) { light.azimuthDegrees = azimuth; light.heightDegrees = height; }
     const std::string sky = take.text("sky", light.physicalSky ? "physical" : light.jewel ? "jewel" : light.studio ? "studio" : light.cave ? "cave" : "scene");
     if (sky != "physical" && sky != "scene" && sky != "studio" && sky != "jewel" && sky != "cave") { problem = "sky is physical, scene, studio, jewel or cave"; return false; }
@@ -166,6 +172,42 @@ bool take_light(Taker& take, VegetationLight& light, std::string& problem) {
 }
 
 } // namespace
+
+// What glows how: docs/MINERAL_VALUES.md
+struct GlowMineral { const char* name; Float3 longwave, shortwave; float after; };
+constexpr GlowMineral kGlowMinerals[] = {
+    {"calcite", {1.00F, 0.16F, 0.36F}, {0.14F, 0.34F, 1.00F}, 0.6F}, {"red-calcite", {0.75F, 0.07F, 0.05F}, {1.00F, 0.09F, 0.04F}, 0.2F}, {"dripstone", {1.00F, 0.90F, 0.68F}, {0.62F, 0.80F, 1.00F}, 1.5F},
+    {"willemite", {0.09F, 1.00F, 0.15F}, {0.08F, 1.00F, 0.13F}, 1.0F}, {"fluorite", {0.20F, 0.13F, 1.00F}, {0.20F, 0.13F, 1.00F}, 0.3F}, {"scheelite", {0.02F, 0.03F, 0.05F}, {0.24F, 0.55F, 1.00F}, 0.0F},
+    {"ruby", {1.00F, 0.02F, 0.04F}, {0.25F, 0.01F, 0.01F}, 0.0F}, {"autunite", {0.42F, 1.00F, 0.05F}, {0.42F, 1.00F, 0.05F}, 0.0F}, {"adamite", {0.20F, 1.00F, 0.14F}, {0.20F, 1.00F, 0.14F}, 0.0F}, {"sphalerite", {1.00F, 0.36F, 0.03F}, {0.30F, 0.10F, 0.01F}, 0.5F}, {"none", {}, {}, 0.0F}};
+// Cut stones. The colours follow what gem books say of most stones of the kind; single stones differ, and iron puts the glow out.
+constexpr GlowMineral kGlowGems[] = {
+    {"diamond", {0.10F, 0.24F, 0.80F}, {0.04F, 0.09F, 0.28F}, 0.3F}, {"ruby", {1.00F, 0.02F, 0.05F}, {0.35F, 0.01F, 0.02F}, 0.0F}, {"star-ruby", {0.80F, 0.015F, 0.04F}, {0.28F, 0.01F, 0.015F}, 0.0F}, {"pink-sapphire", {0.95F, 0.07F, 0.09F}, {0.30F, 0.02F, 0.03F}, 0.0F},
+    {"yellow-sapphire", {0.45F, 0.20F, 0.04F}, {0.10F, 0.05F, 0.01F}, 0.0F}, {"spinel", {0.90F, 0.02F, 0.03F}, {0.20F, 0.01F, 0.01F}, 0.0F}, {"alexandrite", {0.40F, 0.01F, 0.02F}, {0.35F, 0.01F, 0.02F}, 0.0F}, {"emerald", {0.14F, 0.005F, 0.01F}, {0.04F, 0.0F, 0.0F}, 0.0F},
+    {"zircon", {0.60F, 0.28F, 0.03F}, {0.75F, 0.45F, 0.05F}, 0.0F}, {"kunzite", {0.95F, 0.33F, 0.10F}, {0.40F, 0.13F, 0.05F}, 0.8F}, {"morganite", {0.12F, 0.05F, 0.16F}, {0.08F, 0.03F, 0.10F}, 0.0F}, {"topaz", {0.15F, 0.13F, 0.03F}, {0.05F, 0.05F, 0.03F}, 0.0F},
+    {"white-opal", {0.45F, 0.60F, 0.85F}, {0.35F, 0.50F, 0.65F}, 2.0F}, {"crystal-opal", {0.30F, 0.45F, 0.70F}, {0.25F, 0.36F, 0.50F}, 2.0F}, {"fire-opal", {0.10F, 0.09F, 0.03F}, {0.08F, 0.09F, 0.03F}, 0.3F}, {"moonstone", {0.05F, 0.09F, 0.22F}, {0.16F, 0.07F, 0.04F}, 0.0F}};
+// Takes the uv_ settings out of a thing's own.
+bool take_glow(const std::string& species, std::map<std::string, std::string>& settings, PlantGlow& glow, std::string& text, std::string& problem) {
+    const auto find = [](std::string_view name) -> const GlowMineral* { for (const GlowMineral& m : kGlowMinerals) if (name == m.name) return &m; return nullptr; };
+    const auto pick = [&](const char* key, Float3& longwave, Float3* shortwave, float* after) {
+        const auto at = settings.find(key); if (at == settings.end()) return true;
+        if (const GlowMineral* m = find(at->second)) { longwave = m->longwave; if (shortwave) *shortwave = m->shortwave; if (after) *after = m->after; settings.erase(at); return true; }
+        if (!at->second.starts_with('#')) { problem = std::string(key) + " is a colour like #40ff60 or one of"; for (const GlowMineral& m : kGlowMinerals) problem += std::string(" ") + m.name; return false; }
+        std::map<std::string, std::string> own{{key, at->second}}; if (!take_color(own, key, longwave, &problem)) return false; if (shortwave) *shortwave = longwave; settings.erase(at); return true;
+    };
+    for (const auto& [k, v] : settings) if (k.starts_with("uv_")) text += k + "=" + v + " ";
+    if (species.starts_with("cave:")) { const GlowMineral& m = *find("dripstone"); glow.color = m.longwave; glow.shortColor = m.shortwave; glow.afterSeconds = m.after; glow.paleOnly = true; }
+    if (species.starts_with("gem:")) { glow.crystalAfter = 0.0F; for (const GlowMineral& m : kGlowGems) if (species.substr(4U) == m.name) { glow.crystal = m.longwave; glow.crystalShort = m.shortwave; glow.crystalAfter = m.after; } }
+    if (settings.contains("uv_crystals")) { glow.crystalAfter = 0.0F; if (!pick("uv_crystals", glow.crystal, &glow.crystalShort, &glow.crystalAfter)) return false; }
+    float pale = glow.paleOnly ? 1.0F : 0.0F, after = -1.0F;
+    if (!pick("uv_color", glow.color, &glow.shortColor, &glow.afterSeconds) || !pick("uv_short_color", glow.shortColor, nullptr, nullptr)) return false;
+    if (settings.contains("uv_seam") || settings.contains("uv_spot")) glow.patchMeters = 0.5F;
+    if (!pick("uv_seam", glow.seam, nullptr, nullptr)) return false;
+    glow.spot = glow.seam; if (!pick("uv_spot", glow.spot, nullptr, nullptr)) return false;
+    if (!take_number(settings, "uv_glow", glow.strength, 0.0F, 20.0F, &problem) || !take_number(settings, "uv_patch", glow.patchMeters, 0.01F, 50.0F, &problem) || !take_number(settings, "uv_share", glow.share, 0.0F, 1.0F, &problem) ||
+        !take_number(settings, "uv_after", after, 0.0F, 3600.0F, &problem) || !take_number(settings, "uv_pale", pale, 0.0F, 1.0F, &problem)) return false;
+    if (after >= 0.0F) { glow.afterSeconds = after; if (glow.crystalAfter >= 0.0F) glow.crystalAfter = after; }
+    glow.paleOnly = pale > 0.5F; return true;
+}
 
 float VegetationField::height_at(float worldX, float worldZ) const noexcept {
     if (gridSize < 2U) return origin.y;
@@ -238,6 +280,7 @@ std::unique_ptr<VegetationField> load_vegetation(std::string_view text, std::opt
             ok = take.number("weight", choice.weight, 0.0F, 1000.0F) && take.number("height", choice.spec.heightMeters, 0.01F, 100.0F) && take.number("variants", variants, 1.0F, 16.0F) &&
                  take.number("seed", first, 0.0F, 999999.0F) && take.number("distance", choice.drawDistance, 0.0F, 10000.0F) && take.number("voxels", choice.voxel, 0.0F, 1.0F) && take.number("shadow", shadow, 0.0F, 1.0F);
             choice.shadow = shadow > 0.5F;
+            if (ok && !take_glow(choice.spec.species, line.options, choice.glow, choice.glowText, problem)) return fail(problem);
             choice.spec.settings = line.options; line.options.clear(); // the rest are the generator's own settings
             choice.weight /= std::floor(variants);
             for (int v = 0; v < static_cast<int>(variants); ++v) { choice.spec.seed = static_cast<std::uint32_t>(first) + static_cast<std::uint32_t>(v); layers.back().plants.push_back(choice); }
@@ -247,6 +290,7 @@ std::unique_ptr<VegetationField> load_vegetation(std::string_view text, std::opt
             ok = take.number("x", one.x, -2000.0F, 2000.0F) && take.number("z", one.z, -2000.0F, 2000.0F) && take.number("turn", one.turn, -360.0F, 360.0F) && take.number("lift", one.lift, -10.0F, 100.0F) && take.number("lean", one.lean, -180.0F, 180.0F) &&
                  take.number("scale", one.scale, 0.01F, 100.0F) && take.number("height", one.choice.spec.heightMeters, 0.01F, 100.0F) && take.number("seed", first, 0.0F, 999999.0F) && take.number("distance", one.choice.drawDistance, 0.0F, 10000.0F) && take.number("voxels", one.choice.voxel, 0.0F, 1.0F) && take.number("shadow", shadow, 0.0F, 1.0F) && take.number("repeat", repeat, 1.0F, 64.0F);
             one.repeat = static_cast<int>(repeat); if (one.repeat > 1 && !line.name.starts_with("soil:") && !line.name.starts_with("bank:") && !line.name.starts_with("preset:")) return fail("only squares of soil and banks repeat");
+            if (ok && !take_glow(one.choice.spec.species, line.options, one.choice.glow, one.choice.glowText, problem)) return fail(problem);
             one.choice.shadow = shadow > 0.5F; one.choice.spec.seed = static_cast<std::uint32_t>(first); one.choice.spec.settings = line.options; line.options.clear();
             places.push_back(std::move(one));
         } else if (line.word == "view") {
@@ -298,7 +342,7 @@ std::unique_ptr<VegetationField> load_vegetation(std::string_view text, std::opt
     const auto shares = [](const std::string& species) { if (species.find(':') == std::string::npos) return true; for (const char* kind : {"orchard:", "wild:", "bush:", "flower:", "crop:", "desert:", "sea:", "grass:", "fruit:", "vegetable:", "nut:"}) if (species.starts_with(kind)) return true; return false; };
     const std::size_t scattered = choices.size();
     for (Placed& p : places) {
-        const PlantChoice& c = p.choice; std::size_t twin = choices.size(); if (shares(c.spec.species)) for (std::size_t i = scattered; i < choices.size() && twin == choices.size(); ++i) { const PlantChoice& o = *choices[i]; if (o.spec.species == c.spec.species && o.spec.seed == c.spec.seed && o.spec.heightMeters == c.spec.heightMeters && o.spec.settings == c.spec.settings && o.voxel == c.voxel && o.shadow == c.shadow && o.drawDistance == c.drawDistance) twin = i; }
+        const PlantChoice& c = p.choice; std::size_t twin = choices.size(); if (shares(c.spec.species)) for (std::size_t i = scattered; i < choices.size() && twin == choices.size(); ++i) { const PlantChoice& o = *choices[i]; if (o.spec.species == c.spec.species && o.spec.seed == c.spec.seed && o.spec.heightMeters == c.spec.heightMeters && o.spec.settings == c.spec.settings && o.glowText == c.glowText && o.voxel == c.voxel && o.shadow == c.shadow && o.drawDistance == c.drawDistance) twin = i; }
         p.choice.group = twin; if (twin == choices.size()) choices.push_back(&p.choice);
     }
     if (choices.empty()) { set_error(error, "nothing is planted: add a layer with plants, or a place"); return nullptr; }
@@ -333,7 +377,7 @@ std::unique_ptr<VegetationField> load_vegetation(std::string_view text, std::opt
             const std::scoped_lock lock(mutex);
             if (!ok) { if (growProblem.empty()) growProblem = spec.species + ": " + why; continue; }
             PlantGroup& group = field->groups[i];
-            group.plant = std::move(plant); group.voxels = std::move(cooked); group.crystalPolygons = std::move(crystalPolygons); group.crystalVoxels = std::move(crystalVoxels); group.castsShadow = choices[i]->shadow;
+            group.glow = choices[i]->glow; group.plant = std::move(plant); group.voxels = std::move(cooked); group.crystalPolygons = std::move(crystalPolygons); group.crystalVoxels = std::move(crystalVoxels); group.castsShadow = choices[i]->shadow;
             if (choices[i]->drawDistance > 0.0F) group.drawDistance = choices[i]->drawDistance;
         }
     };

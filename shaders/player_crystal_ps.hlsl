@@ -137,6 +137,7 @@ float3 PushInside(uint i, float3 x) {
 
 #ifndef DVE_DENOISER_GUIDE
 #include "crystal/player_gem.hlsli"
+#include "common/black_light.hlsli"
 #endif
 
 // ---- still water --------------------------------------------------------------------------
@@ -165,7 +166,8 @@ float4 ShadeWater(CrystalPoint p, Material m) {
     if (!PictureHit(x, v, 4.0F / metres, 40, run, bed)) { const float4 b = gBehind.Load(int3(p.clip.xy, 0)); bed = b.rgb; run = b.a > 0 ? max(b.a - gEyeFar, 0) * saturate(-normalize(ToWorld(x) - gCameraWorldPosition.xyz).y / max(-v.y, .2F)) / metres : 2.0F / metres; } // as deep as what lies straight behind, along the bent way
     const float3 y = x + v * run; const float deep = max(x.y - y.y, 0);
     const float3 gone = m.zoneA.xyz; const float murk = m.cloud.x; bed *= exp(-(gone + murk) * (run + deep) * metres);
-    const float web = pow(saturate(1 - 2.2F * abs(Noise(float3(ToWorld(y).xz * 9.0F + 1.5F * h, 2.0F), 74u))), 3.0F); bed *= 1 + m.extra.y * saturate(deep * metres * 8) * (1.6F * web - .35F); // light gathers in lines under ripples
+    const float web = pow(saturate(1 - 2.2F * abs(Noise(float3(ToWorld(y).xz * 9.0F + 1.5F * h, 2.0F), 74u))), 3.0F); if (gUvPlace.w > 0) bed *= exp(-1.6F * (run + deep) * metres); // water takes ultraviolet out on the way down
+    else bed *= 1 + m.extra.y * saturate(deep * metres * 8) * (1.6F * web - .35F); // light gathers in lines under ripples
     const float3 body = (SkyDiffuse(up) * (1 - .93F * saturate(m.cloud.w)) + gSunLight * (.12F / kPi)) * exp(-gone * .8F) * (1 - exp(-(murk + .25F) * run * metres)) * 1.3F;
     return float4(max(F * mirror + (1 - F) * (bed + body), 0), 1);
 }
@@ -199,7 +201,14 @@ float4 main(CrystalPoint p) : SV_Target0 {
 #ifdef DVE_DENOISER_GUIDE
     return Guide(lerp(1.0F, m.stain.xyz, saturate(stain)), rough, n);
 #else
-    if (m.gem.x > 0) return ShadeGem(first, c, m, x, d, n, wideX, wideY, eye, voxels_);
+    float3 uvLight = 0;
+    if (gUvPlace.w > 0) {
+        const float e = UltravioletAt(gUvPlace, gUvWay, gUvMore, ToWorld(x), ToWorldDirection(n), .6F) / kPi, slant = 1 - saturate(-dot(d, n)); // the glow comes from all through the stone, so that rims are brighter
+        const float3 back = gUvGlow.w < 0 ? m.glow.xyz : lerp(gUvGlow.xyz, gUvGlowShort.xyz, gUvMore.y);
+        uvLight = e * (back * AfterGlow(gUvMore, gUvGlow.w < 0 ? .5F : gUvGlow.w) * (.7F + .8F * slant * slant) + VioletOf(gUvMore) * .15F);
+        if (m.gem.x > 0) { gGemGlow = .45F * e * back * AfterGlow(gUvMore, gUvGlow.w < 0 ? .5F : gUvGlow.w); uvLight = e * VioletOf(gUvMore) * (.012F + .3F * pow(slant, 5.0F)); }
+    }
+    if (m.gem.x > 0) return ShadeGem(first, c, m, x, d, n, wideX, wideY, eye, voxels_) + float4(uvLight, 0);
     const float nv = saturate(-dot(d, n)), F = ClearDielectricFresnel(nv, 1, ior); const float3 r = reflect(d, n);
     float3 L = F * Sky(r, rough), T = 1 - F;
     if (stain > .02F) { L += m.stain.xyz * Lit(n) * (T * stain); T *= 1 - stain; }
@@ -268,6 +277,6 @@ float4 main(CrystalPoint p) : SV_Target0 {
         if (!fresh) { cloudy = PathScattering(m, cur, o, v, c.halfW); fresh = true; }
     }
     L += T * glow * .8F;
-    return float4(max(L, 0) + materials[prims[first].material].emit.xyz * (.55F + .45F * nv), 1);
+    return float4(max(L, 0) + materials[prims[first].material].emit.xyz * (.55F + .45F * nv) + uvLight, 1);
 #endif
 }

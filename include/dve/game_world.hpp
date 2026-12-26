@@ -319,6 +319,7 @@ struct GameRenderObject {
     // create_object()/spawn_box objects; renderers should fall back to a default palette.
     std::span<const VoxelMaterialDefinition> materials;
     const CrystalOptics* crystals{};                  // set when some materials are see-through crystals
+    std::array<float, 8> crystalGlow{0, 0, 0, -1, 0, 0, 0, 0}; // under ultraviolet: rgb by longwave, w seconds of afterglow (below 0: as its material says), then rgb by shortwave
     RigidTransform transform{};                       // current world transform (object origin)
     float voxelSizeMeters{};
     Float3 voxelScale{1,1,1};

@@ -5,25 +5,7 @@ float WeatherHash(float3 cell) {
     return frac((h.x + h.y) * h.z);
 }
 
-// Hash the four corners of one lattice face together. Unsigned arithmetic wraps
-// at the same point on either side of the world origin.
-float4 WeatherFace(uint base) {
-    uint4 n = base + uint4(0u, 1u, 157u, 158u);
-    n = n * 747796405u + 2891336453u;
-    uint4 word = ((n >> ((n >> 28u) + 4u)) ^ n) * 277803737u;
-    return float4((word >> 22u) ^ word) * (1.0 / 4294967296.0);
-}
-
-float WeatherNoise(float3 p) {
-    uint3 i = asuint(int3(floor(p)));
-    uint base = i.x + i.y*157u + i.z*11317u;
-    float3 f = frac(p);
-    f = f*f*(3.0 - 2.0*f);
-    float4 a = WeatherFace(base);
-    float4 b = WeatherFace(base+11317u);
-    float4 v = lerp(a,b,f.z);
-    return lerp(lerp(v.x,v.y,f.x), lerp(v.z,v.w,f.x), f.y);
-}
+#include "cloud_shade.hlsli"
 
 // How many steps a ray takes through a cloud: the dial, or what the sky was drawn for.
 int CloudSteps(int own) { return gClouds.x >= 1.0 ? int(gClouds.x) : own; }
@@ -43,10 +25,8 @@ float CloudBody(float3 p) {
     float h = p.y;
     p.xz += float2(16.7, 4.3);
     p.xz -= float2(1,0.32) * (CloudDrift() * 0.001) * (1.0 + 0.16*h);
-    float large = WeatherNoise(p * float3(0.75,0.92,0.75));
-    float billow = WeatherNoise(p * 2.15 + 0.72 * large);
     float edge = 1.05 * pow(abs(2.0*h - 0.84), 2.0) + 0.21 * saturate(1.0 - 8.0*h);
-    return 0.58*large + 0.42*billow + 0.42*gWeather.z + 0.095*gWeather.w*gWeather.w - 0.635 - edge + CloudMore(0.40);
+    return CloudHeap(p) + 0.42*gWeather.z + 0.095*gWeather.w*gWeather.w - 0.635 - edge + CloudMore(0.40);
 }
 
 #include "sky_layers.hlsli"

@@ -42,11 +42,31 @@ keeps the sky as it was drawn. Only the Vulkan player draws weather; the editor'
 | `wind` | WeatherWind | 0 to 8 | times the wind that moves clouds and slants the rain |
 | `haze` | WeatherHaze | 0 to 8 | above 1 the clouds sink into haze towards the horizon |
 | `rain` | WeatherRain | 0 to 1 | how hard it rains under any sky; -1, the default, is what the sky was drawn with |
+| `ground` | WeatherGround | 0 to 2 | how much the clouds dim the light of sun and sky on everything below: 0 not at all, 1 as the sky asks for, 2 twice over |
+| `shadows` | WeatherShadows | 0 to 2 | how dark the shadows of single clouds are: 0 none |
+| `shadow_size` | WeatherShadowSize | 0.01 to 4 | 1 is as large as the clouds that cast them, a kilometre or so; smaller shadows show in small scenes |
 
 The later one wins: the project's settings, then the script, then the `.veg` file, then the command line. The editor's
 settings go into `game_settings.txt` with `dve_export_scene --project-root DIR --game-settings-output FILE`.
 `world.get_environment()` gives back `weather`, `weather_cover` and the others, and saved games keep them.
 A change of wind does not make the clouds jump: they go on from where they are. A change of sky is sudden.
+
+## Light on the ground
+
+The weather lights the scene as well as the sky (`dve/weather_light.hpp`, `shaders/common/cloud_shade.hlsli`):
+
+- A closed deck takes most of the sun and greys the light of the sky: soft light and faint shadows under the white deck of
+  `coastal`, a dark scene under `storm` and `lightning`. Haze and distance fog darken with it.
+- Single clouds draw shadows over the ground. They wander with the wind and fall slanted, away from the sun. Under `calm`,
+  `breeze`, `cumulus` and `highlands` they come from the very clouds of the sky: where one covers the sun, there is shade.
+  The other skies have patches or streaks of their own that suit them. Under a low sun the shadows fade.
+- `cover`, `density` and `darkness` change both, `height` and `wind` move the shadows. `ground=0,shadows=0` lights the scene
+  as if there were no weather.
+
+It holds for polygons, voxels, plants, crystals and stones, for the beams in volumetric fog, for traced light and for light
+that bounces. Baked light probes and the flecks that a crystal throws take the dimmer sun, and only the flecks the single
+shadows. Shadows of real size are often larger than a small scene, which then lies wholly in the sun or in the shade;
+`shadow_size=0.05` shows them there. The strength of the scene's shadows (`ShadowStrength`) holds for clouds too.
 
 ## Half-resolution clouds in the Vulkan player
 

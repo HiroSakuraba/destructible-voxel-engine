@@ -295,6 +295,41 @@ int run() {
         sky.weather.reset(); (void)frame();
         sky.weather = ::rtp::atmo::WeatherPreset::Breeze;
         require(frame() != fast, "wind moves clouds");
+        // The weather lights the ground: looking down at the objects from above, only light can change.
+        const auto lit = [&](std::uint32_t kind, WeatherSettings dials, double seconds) {
+            const auto camera = sky.camera;
+            sky.camera.position = {0.5F, 6.0F, 0.5F}; sky.camera.target = {0.5F, 0.0F, 0.0F};
+            sky.weather = kind == 0U ? std::nullopt : weather_preset({.sky = kind});
+            dials.rain = 0.0F; dials.haze = 0.0F;
+            sky.environment.weather = dials; sky.weatherSeconds = seconds;
+            const auto picture = frame();
+            sky.environment.weather = {}; sky.camera = camera;
+            std::uint64_t sum = 0;
+            for (std::size_t i = 0; i < picture.size(); i += 4U) sum += static_cast<std::uint64_t>(picture[i]) + picture[i + 1U] + picture[i + 2U];
+            return sum;
+        };
+        const auto sky_named = [](const char* name) { return *find_weather_sky(name); };
+        const std::uint64_t open = lit(0U, {}, 5.0);
+        const WeatherSettings even{.shadows = 0.0F};
+        for (const char* name : {"rain", "storm", "coastal", "lightning", "asperitas", "mammatus", "nimbostratus"}) {
+            const std::uint32_t kind = sky_named(name);
+            const std::uint64_t under = lit(kind, even, 5.0);
+            require(under < open, std::string("a closed sky darkens the ground: ") + name);
+            WeatherSettings half = even, none = even, clear_ = even; half.ground = 0.5F; none.ground = 0.0F; clear_.cover = 0.0F;
+            require(lit(kind, half, 5.0) > under && lit(kind, none, 5.0) > lit(kind, half, 5.0), std::string("the dial of the ground's light: ") + name);
+            require(lit(kind, clear_, 5.0) > under, std::string("without clouds there is no shade: ") + name);
+        }
+        require(lit(sky_named("storm"), even, 5.0) < lit(sky_named("rain"), even, 5.0), "a storm is darker than rain");
+        for (const char* name : {"breeze", "cumulus", "highlands", "altocumulus", "lenticular"}) { // single clouds pass over
+            const std::uint32_t kind = sky_named(name);
+            std::uint64_t least = ~std::uint64_t{0}, most = 0;
+            WeatherSettings small; small.shadow_size = 0.05F;
+            for (int i = 0; i < 24; ++i) { const std::uint64_t now = lit(kind, small, 9.0 * i); least = std::min(least, now); most = std::max(most, now); }
+            require(most > least + least / 50U, std::string("shadows of clouds pass over the ground: ") + name);
+            require(lit(kind, even, 5.0) == lit(kind, even, 60.0), std::string("without shadows the light stays even: ") + name);
+        }
+        sky.weather.reset();
+        require(lit(0U, {}, 5.0) == open, "the light comes back with the clear sky");
         // Point below the horizon with no geometry so only precipitation can move.
         sky.objects = {};
         sky.camera.target = {2.6F, -2.0F, 0.0F};

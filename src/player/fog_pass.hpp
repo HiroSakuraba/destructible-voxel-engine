@@ -31,8 +31,9 @@ struct alignas(16) FogConstants {
     std::array<FogFloat4, 4> cascadeCenterRadius{}, cascadeRight{}, cascadeUp{}, cascadeForward{}, cascadeDepth{}, cascadeAtlasScaleOffset{};
     std::array<float, 72> lamps{};
     std::array<float, 12> blackLight{};
+    FogFloat4 cloudShade{}, cloudField{};
 };
-static_assert(sizeof(FogConstants) == 64U + 19U * 16U + 24U * 16U + 21U * 16U);
+static_assert(sizeof(FogConstants) == 64U + 19U * 16U + 24U * 16U + 23U * 16U);
 
 // Fog volumes as the shader reads them, in metres.
 class FogVolumePacker {
@@ -69,6 +70,8 @@ struct FogFrame {
     FogFloat4 gridOrigin{}, gridSize{};
     std::array<float, 72> lamps{};       // GpuLiveOtherLight: lamps, blackShadow, shadowGrid
     std::array<float, 12> blackLight{};  // GpuLiveOtherLight::black
+    FogFloat4 cloudShade{}, cloudField{}; // shadows of the clouds (dve/weather_light.hpp)
+    float sunShare{1.0F}, skyShare{1.0F}; // what clouds leave of a physical sky's light
 };
 
 class FogPass {

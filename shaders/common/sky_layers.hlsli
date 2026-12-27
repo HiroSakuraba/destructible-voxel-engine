@@ -1,16 +1,6 @@
 // WeatherPreset IDs shared with dve/rtp/weather_presets.hpp.
 static const uint kCirrus = 4, kDusk = 5, kHighlands = 6, kCoastal = 7, kCumulus = 8;
 
-// Thin layers use a continuous projected field. Successive octaves rotate so
-// their lattice axes do not line up, even in highly stretched ice filaments.
-float SkyNoise(float2 p) {
-    float2 f = frac(p);
-    f = f*f*(3.0-2.0*f);
-    uint2 i = asuint(int2(floor(p)));
-    float4 n = WeatherFace(i.x + 157u*i.y);
-    return lerp(lerp(n.x,n.y,f.x),lerp(n.z,n.w,f.x),f.y);
-}
-
 float SkyFbm(float2 p) {
     float sum = 0.0, weight = 0.49;
     [loop] for (int i=0; i<6; ++i) {
@@ -72,16 +62,6 @@ float3 MarineSky(float h, float2 p) {
     float level = 0.27*banks+0.21*rough+0.17*SkyFbm(3*p)+0.14*SkyFbm(p*0.08)+0.42*smoothstep(0.045,0.25,h);
     float3 sheet = lerp(float3(0.14,0.187,0.27),float3(0.53,0.58,0.64),saturate(level*1.46-0.47));
     return lerp(float3(0.236,0.301,0.385),lerp(OpenSky(h),sheet*gClouds.w,CloudDeck(p*1.1)),smoothstep(0.028,0.084,h));
-}
-
-// A layer of rising thermals. The wide base narrows toward the tops;
-// finer erosion is reserved for samples close to the visible surface.
-float Thermal(float3 p, float cover) {
-    float bottom = smoothstep(0,0.15,p.y);
-    float top = p.y*p.y;
-    float large = WeatherNoise(p*float3(0.74,0.68,0.74));
-    float billow = WeatherNoise(p*2.05+0.72*large);
-    return 0.61*large + 0.39*billow + cover - 0.72 - 0.38*top - 0.36*(1-bottom);
 }
 
 float3 FairSky(float3 ray, float2 p, bool hills, float2 pixel) {

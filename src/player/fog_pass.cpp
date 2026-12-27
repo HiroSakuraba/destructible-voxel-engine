@@ -278,8 +278,8 @@ bool FogPass::record(const PlayerRenderView& view, const FogFrame& frame, std::s
     if (e.volumetricFogDensityPerMeter > 0.0F) {
         Float3 ambient{};
         if (e.globalIlluminationMode != GlobalIlluminationMode::Off)
-            ambient = multiply(add(render::sky_irradiance(e, {0, 1, 0}), render::sky_irradiance(e, {0, -1, 0})), 0.5F * e.globalIlluminationIntensity);
-        c.volumetricSun = four(render::sun_irradiance(e), strength);
+            ambient = multiply(add(render::sky_irradiance(e, {0, 1, 0}), render::sky_irradiance(e, {0, -1, 0})), 0.5F * frame.skyShare * e.globalIlluminationIntensity);
+        c.volumetricSun = four(multiply(render::sun_irradiance(e), frame.sunShare), strength);
         c.volumetricAmbient = four(ambient, static_cast<float>(e.volumetricFogSamples));
         c.volumetricAlbedo = four(e.volumetricFogAlbedo, e.volumetricFogAnisotropy);
         c.volumetric = {e.volumetricFogDensityPerMeter, e.volumetricFogHeightFalloffPerMeter, e.volumetricFogBaseHeightMeters, e.volumetricFogMaxDistanceMeters};
@@ -291,9 +291,9 @@ bool FogPass::record(const PlayerRenderView& view, const FogFrame& frame, std::s
     c.local = {static_cast<float>(packer_.volumes()), static_cast<float>(s.maximumSteps), s.stepMeters, s.minimumTransmittance};
     c.localOptions = {static_cast<float>((s.scattering ? 1U : 0U) | (s.volumeShadows ? 2U : 0U) | (s.jitter ? 4U : 0U)), static_cast<float>(s.shadowSteps),
                       s.shadowDistanceMeters, static_cast<float>(s.lights.size())};
-    c.localSky = four(e.skyColor);
-    c.localSun = four(multiply(e.sunColor, e.sunIntensity));
-    c.lamps = frame.lamps; c.blackLight = frame.blackLight;
+    c.localSky = four(multiply(e.skyColor, frame.skyShare));
+    c.localSun = four(multiply(e.sunColor, e.sunIntensity * frame.sunShare));
+    c.lamps = frame.lamps; c.blackLight = frame.blackLight; c.cloudShade = frame.cloudShade; c.cloudField = frame.cloudField;
     c.gridOrigin = frame.gridOrigin; c.gridSize = frame.gridSize;
     if (shadows) {
         const render::GpuLiveSunConstants& sun = *frame.sun;

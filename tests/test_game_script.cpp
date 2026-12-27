@@ -1099,9 +1099,9 @@ void test_kinds_of_light_and_sight() {
     CHECK(saved.has_value());
     if (!saved) return;
     // Dials are saved in order and read back by place, so a new one goes at the end: the last ones
-    // in the blob are BakedShadowMeters, BakedCorners, GemLight, CloudSteps, then the seven of the weather, and a save
+    // in the blob are BakedShadowMeters, BakedCorners, GemLight, CloudSteps, then the ten of the weather, and a save
     // from before those existed still lands every value on its own dial.
-    { const float tail[11] = {0.05F, 0.5F, 2.0F, 32.0F, 0.5F, 1.0F, 2.0F, 1.0F, 1.0F, 1.0F, 0.25F}; bool found = false;
+    { const float tail[14] = {0.05F, 0.5F, 2.0F, 32.0F, 0.5F, 1.0F, 2.0F, 1.0F, 1.0F, 1.0F, 0.25F, 1.0F, 1.0F, 1.0F}; bool found = false;
       for (std::size_t i = 0; i + sizeof(tail) <= saved->size() && !found; ++i) found = std::memcmp(saved->data() + i, tail, sizeof(tail)) == 0;
       CHECK(found); }
     GameWorld nextWorld(std::make_unique<ReferenceRigidBodyWorld>());

@@ -1,3 +1,4 @@
+#include "dve/weather_light.hpp"
 #include "dve/render/light_kinds.hpp"
 #include "dve/render/image_denoiser.hpp"
 #include "dve/render/scene_lighting.hpp"
@@ -230,13 +231,15 @@ struct SkySampler {
     [[nodiscard]] Float3 canonical(Float3 d) const noexcept {
         return {d.x * cosAzimuth + d.z * sinAzimuth, d.y, -d.x * sinAzimuth + d.z * cosAzimuth};
     }
-    [[nodiscard]] Float3 radiance(Float3 d) const { return seen(render::sky_radiance(environment, physical ? canonical(d) : d)); }
-    [[nodiscard]] Float3 irradiance(Float3 d) const { return seen(render::sky_irradiance(environment, physical ? canonical(d) : d)); }
+    float sunShare{1.0F}, skyShare{1.0F}; // what clouds leave of a physical sky's light; elsewhere the scene's colours hold it already
+    [[nodiscard]] Float3 radiance(Float3 d) const { return clouded(seen(render::sky_radiance(environment, physical ? canonical(d) : d)), skyShare); }
+    [[nodiscard]] Float3 irradiance(Float3 d) const { return clouded(seen(render::sky_irradiance(environment, physical ? canonical(d) : d)), skyShare); }
+    [[nodiscard]] Float3 clouded(Float3 c, float share) const noexcept { return physical ? Float3{c.x * share, c.y * share, c.z * share} : c; }
     // In a physical sky the light turns infrared here, elsewhere the scene's colours have done so already (render)
     [[nodiscard]] Float3 seen(Float3 c) const noexcept { return physical && environment.vision.infrared() ? infrared_light(c, environment.vision.sight) : c; }
     // Colour x intensity x transmittance at the observer (colour x intensity in Colours mode).
     [[nodiscard]] Float3 sun_light() const {
-        if (physical) return seen(render::sun_irradiance(environment));
+        if (physical) return clouded(seen(render::sun_irradiance(environment)), sunShare);
         return {environment.sunColor.x * environment.sunIntensity, environment.sunColor.y * environment.sunIntensity,
                 environment.sunColor.z * environment.sunIntensity};
     }
@@ -720,9 +723,10 @@ public:
     }
 
     bool render(const PlayerRenderView& view, std::string* error) override {
-        if (view.environment.lightKind == RenderEnvironment::LightKind::Scene && view.environment.more_lamps() == 0U && view.environment.vision.sight == RenderEnvironment::Sight::Visible) return render_seen(view, error);
+        if (view.environment.lightKind == RenderEnvironment::LightKind::Scene && view.environment.more_lamps() == 0U && view.environment.vision.sight == RenderEnvironment::Sight::Visible && !view.weather) { weather_ = {}; cloudWindSky_.reset(); return render_seen(view, error); }
         PlayerRenderView other = view; RenderEnvironment& e = other.environment;
         render::use_light(e);
+        light_by_weather(view, e);
         const auto sees = e.vision;
         if (sees.sight == RenderEnvironment::Sight::Visible) return render_seen(other, error);
         if (sees.infrared()) {
@@ -735,11 +739,29 @@ public:
             if (sees.sight == RenderEnvironment::Sight::Night || sees.sight == RenderEnvironment::Sight::NightWhite) { // a tube turns itself up until it sees enough; the less light, the more it swarms
                 const auto bright = [](Float3 c) { return (c.x + c.y + c.z) / 3.0F; };
                 float lamps = e.lamp.strength * bright(e.lamp.color); for (const auto& m : e.moreLamps) lamps += m.lamp.strength * bright(m.lamp.color);
-                const float light = 0.22F * e.sunIntensity * bright(e.sunColor) + (e.skyMode == SkyMode::Physical ? 0.10F * e.sunIntensity : 0.40F * bright(e.skyColor)) + 0.10F * lamps + 0.12F * sees.lamp;
+                const float light = 0.22F * e.sunIntensity * bright(e.sunColor) + (e.skyMode == SkyMode::Physical ? 0.10F * e.sunIntensity * weather_.sky : 0.40F * bright(e.skyColor)) + 0.10F * lamps + 0.12F * sees.lamp;
                 e.vision.gain *= std::clamp(0.45F / std::max(light * options_.exposure * e.exposure, 1.0e-7F), 0.05F, 50000.0F); e.vision.grain *= std::clamp(std::pow(0.02F / std::max(light, 1.0e-7F), 0.25F), 0.5F, 2.5F);
             }
         } else { e.bloomIntensity = 0.0F; e.lights.clear(); e.pathTraceBounces = 0U; e.fogDensityPerMeter = 0.0F; e.volumetricFogDensityPerMeter = 0.0F; other.weather.reset(); }
         return render_seen(other, error);
+    }
+
+    // Clouds take light from everything below them (dve/weather_light.hpp). A physical sky takes its share in SkySampler.
+    void light_by_weather(const PlayerRenderView& view, RenderEnvironment& e) {
+        weather_ = {}; drawnSky_ = e.skyColor;
+        if (!view.weather) { cloudWindSky_.reset(); return; }
+        // Clouds stay where they are when the wind changes; another sky starts anew.
+        const float wind = ::rtp::atmo::get_weather_preset(*view.weather).wind_mps * e.weather.wind;
+        if (cloudWindSky_ != view.weather) cloudWindOffset_ = 0.0; else cloudWindOffset_ += view.weatherSeconds * (static_cast<double>(cloudWind_) - wind);
+        cloudWindSky_ = view.weather; cloudWind_ = wind;
+        weather_ = weather_light(*view.weather, e.weather, unit(e.sunDirection, {0.0F, 1.0F, 0.0F}), view.weatherSeconds * wind + cloudWindOffset_);
+        const auto dim = [&](Float3 c, float share) { const float level = 0.21F * c.x + 0.72F * c.y + 0.07F * c.z; const auto one = [&](float v, float tint) { return share * std::lerp(v, level * tint, weather_.grey); }; return Float3{one(c.x, 0.96F), one(c.y, 1.0F), one(c.z, 1.07F)}; };
+        const float all = 0.5F * (weather_.sun + weather_.sky);
+        e.fogColor = dim(e.fogColor, all);
+        if (e.skyMode == SkyMode::Physical) return;
+        e.sunIntensity *= weather_.sun;
+        if (lamplight(e)) return; // the colours stand for what the lamp lights
+        e.skyColor = dim(e.skyColor, weather_.sky); e.groundColor = dim(e.groundColor, all);
     }
 
     static bool night(const RenderEnvironment& e) noexcept { return e.lightKind == RenderEnvironment::LightKind::Moonlight || e.lightKind == RenderEnvironment::LightKind::Starlight; }
@@ -757,7 +779,7 @@ public:
         // Same display transform as the CPU resolve (resolve_polygon_render_rgba8).
         exposure_ = options_.exposure * (environment.exposure > 0.0F ? environment.exposure : 1.0F);
         tonemapOperator_ = static_cast<std::uint32_t>(environment.tonemapOperator);
-        skyColor_ = environment.skyColor;
+        skyColor_ = view.weather ? drawnSky_ : environment.skyColor; // the clouds are drawn over the sky as it is without them
         if (night(environment)) skyColor_ = {0.16F * skyColor_.x, 0.18F * skyColor_.y, 0.22F * skyColor_.z}; // eyes used to the dark see things better than a camera set for the sky
         if (lamplight(environment)) skyColor_ = {0.0035F, 0.0045F, 0.0075F}; // the sky colour stands for what a lamp lights all around; the sky itself is night
         presentSky_ = {};
@@ -782,7 +804,6 @@ public:
         }
         const Float3 loss = environment.waterExtinction;
         const bool submerged = loss.x > 0.0F || loss.y > 0.0F || loss.z > 0.0F;
-        if (!view.weather) cloudWindSky_.reset();
         if (view.weather || submerged || environment.skyMode == SkyMode::Physical || environment.vision.heat() || night(environment) || lamplight(environment)) { // lamplight too: its stars are drawn from these
             presentSky_.inverseViewProjection = invert(camera.viewProjection);
             presentSky_.cameraPosition = {camera.position.x, camera.position.y, camera.position.z, 0.0F};
@@ -795,14 +816,11 @@ public:
             const auto w = ::rtp::atmo::get_weather_preset(*view.weather);
             presentSky_.cameraPosition[3] = static_cast<float>(*view.weather);
             const WeatherSettings& dials = environment.weather; const float wind = w.wind_mps * dials.wind, rain = dials.rain < 0.0F ? w.rain_intensity : dials.rain;
-            // Clouds stay where they are when the wind changes; another sky starts anew.
             const float seconds = static_cast<float>(view.weatherSeconds);
-            if (cloudWindSky_ != view.weather) cloudWindOffset_ = 0.0; else cloudWindOffset_ += view.weatherSeconds * (static_cast<double>(cloudWind_) - wind);
-            cloudWindSky_ = view.weather; cloudWind_ = wind;
             presentSky_.weather = {seconds, wind, w.cloud_coverage, w.cloud_darkness};
             presentSky_.rain = {w.cloud_base_m * dials.height, rain, w.rain_intensity > 0.0F ? w.mist : 0.05F, w.haze * std::min(dials.haze, 1.0F)};
             presentSky_.clouds = {std::round(environment.cloudSteps), dials.cover - 1.0F, dials.density, std::exp2(1.0F - dials.darkness)};
-            presentSky_.cloudPlace = {static_cast<float>(view.weatherSeconds * wind + cloudWindOffset_), dials.height, std::max(dials.haze - 1.0F, 0.0F), 0.0F};
+            presentSky_.cloudPlace = {static_cast<float>(view.weatherSeconds * wind + cloudWindOffset_), dials.height, std::max(dials.haze - 1.0F, 0.0F), 1.0F / weather_.sky};
         }
         if (view.weather || environment.skyMode == SkyMode::Physical) {
             const Float3 sun = unit(environment.sunDirection, {0.0F, 1.0F, 0.0F});
@@ -816,7 +834,7 @@ public:
                 // The disc's radiance: sun irradiance over its solid angle, drawn as pi x radiance (CPU background_radiance).
                 const double solidAngle = 2.0 * std::numbers::pi * (1.0 - std::cos(static_cast<double>(render::kSunAngularRadius)));
                 const Float3 irradiance = sky_.sun_light();
-                const float scale = static_cast<float>(std::numbers::pi / solidAngle) * environment.sunDisc;
+                const float scale = static_cast<float>(std::numbers::pi / solidAngle) * environment.sunDisc / std::max(sky_.sunShare, 1.0e-6F);
                 presentSky_.sunDisc = {irradiance.x * scale, irradiance.y * scale, irradiance.z * scale, 0.0F};
             } else {
                 presentSky_.sunDirection[3] = 2.0F;
@@ -953,6 +971,7 @@ public:
             exactLights.lights = {ExactShadowLight{sunOn, unit(environment.sunDirection, {0.0F, 1.0F, 0.0F}), std::tan(environment.shadowSoftnessRadians)}, ExactShadowLight{lampStands, {l[0], l[1], l[2]}, environment.lamp.radiusMeters}, ExactShadowLight{blackStands, {uvRows[0], uvRows[1], uvRows[2]}, 0.02F}};
         }
         if (virtualOn || (exactOn && sunOn)) sun.cascadeDepth[1][2] = 1.0F; // the ordinary maps are left to fog
+        if (sunOn) { sun.cloudShade = weather_.shade; sun.cloudField = weather_.field; }
         std::memcpy(constants.data() + render::kLiveSunConstantsOffset, &sun, sizeof(sun));
 
         if (view.rtpVolume != nullptr && !traced_.lamps) {   // the tracing pass has them among the scene's lights
@@ -1190,6 +1209,7 @@ public:
             fog.cameraPosition = camera.position; fog.cameraForward = camera.forward;
             fog.seed = options_.temporalAntiAliasing ? static_cast<std::uint32_t>(frameIndex_) : 0U;   // grain that stands still unless frames are averaged
             fog.sun = shadowsOn ? &sun : nullptr;
+            fog.cloudShade = weather_.shade; fog.cloudField = weather_.field; if (environment.skyMode == SkyMode::Physical) { fog.sunShare = weather_.sun; fog.skyShare = weather_.sky; }
             fog.depth = depth_; fog.depthView = depthView_; fog.depthSampler = depthSampler_;
             fog.atlas = &atlas_; fog.triangleIndices = triangleIndices_;
             fog.gridCells = gridBuffer_; fog.gridCellBytes = gridCapacity_;
@@ -1331,6 +1351,7 @@ public:
         c.sky = {e.skyColor.x, e.skyColor.y, e.skyColor.z, cube ? 1.0F : 0.0F};
         c.ground = {e.groundColor.x, e.groundColor.y, e.groundColor.z, camera.farPlane};
         c.under = {e.subsurfaceMaxDistanceMeters, 16.0F, traced_.caustics ? 1.0F : 0.0F, shadows && e.shadowMode == ShadowMode::Hybrid ? e.contactShadowDistanceMeters : 0.0F};
+        c.cloudShade = weather_.shade; c.cloudField = weather_.field;
         f.target = hdr_; f.depth = depth_; f.depthView = depthView_; f.sampler = depthSampler_;
         f.skyCube = lighting_.specularPrefilterView; f.skySampler = lighting_.sampler;
         f.sceneFrame = effectsFrame_; f.sceneFrameBytes = effectsFrameBytes_; f.sceneBulk = effectsBulk_; f.sceneBulkBytes = effectsBulkBytes_;
@@ -1966,6 +1987,8 @@ public:
             static_cast<float>(environment.globalIlluminationMode)
         });
         splitFrameKey.insert(splitFrameKey.end(),skyKey_.begin(),skyKey_.end());
+        splitFrameKey.insert(splitFrameKey.end(),weather_.shade.begin(),weather_.shade.end());
+        splitFrameKey.insert(splitFrameKey.end(),weather_.field.begin(),weather_.field.end());
         const char* proxyVisibilityName=std::getenv("DVE_SPLIT_RC_PROXY_NAME");
         const bool hiddenProxy=proxyVisibilityName && *proxyVisibilityName;
         const bool reuseSplitFrame=splitExperiment && !forceDebug && !hiddenProxy && splitStaticFrameValid_ &&
@@ -2014,9 +2037,10 @@ public:
             std::array<float, 4> previousCamera;   // xyz position, w frame counter (uint bits)
             std::array<float, 4> giTemporal;       // x history blend, y 1: no history, zw half-resolution size
             std::array<float, 12> contact;         // shaders/common/contact_shadow.hlsli
+            std::array<float, 4> cloudShade, cloudField; // shaders/common/cloud_shade.hlsli
         } constants{};
-        static_assert(sizeof(constants) == 480U);   // the buffer holds 512
-        constants.contact = contact_;
+        static_assert(sizeof(constants) == 512U);   // all that the buffer holds
+        constants.contact = contact_; constants.cloudShade = weather_.shade; constants.cloudField = weather_.field;
         constants.viewProjection = camera.viewProjection;
         constants.inverseViewProjection = invert(camera.viewProjection);
         constants.cameraPosition = {camera.position.x, camera.position.y, camera.position.z, 1.0F};
@@ -2426,7 +2450,7 @@ private:
     // most every 300 ms so holding the elevation key does not rebuild the atmosphere every frame.
     void update_sky(const RenderEnvironment& environment) {
         sky_.environment = environment;
-        sky_.physical = environment.skyMode == SkyMode::Physical;
+        sky_.physical = environment.skyMode == SkyMode::Physical; sky_.sunShare = weather_.sun; sky_.skyShare = weather_.sky;
         if (!sky_.physical) return;
         const Float3 sun = unit(environment.sunDirection, {0.0F, 1.0F, 0.0F});
         const int elevation = static_cast<int>(std::lround(std::asin(std::clamp(sun.y, -1.0F, 1.0F)) * 57.29578F));
@@ -2489,9 +2513,8 @@ private:
         }
         constexpr float kPi = std::numbers::pi_v<float>;
         presentSky_.aerial = {1.0F, range, environment.aerialPerspectiveScale, sky_.cosAzimuth};
-        presentSky_.aerialSun = {environment.sunColor.x * environment.sunIntensity * kPi,
-                                 environment.sunColor.y * environment.sunIntensity * kPi,
-                                 environment.sunColor.z * environment.sunIntensity * kPi, sky_.sinAzimuth};
+        const float haze = environment.sunIntensity * weather_.sky * kPi;
+        presentSky_.aerialSun = {environment.sunColor.x * haze, environment.sunColor.y * haze, environment.sunColor.z * haze, sky_.sinAzimuth};
         return true;
     }
 
@@ -3333,6 +3356,7 @@ private:
         std::array<float, 4> clouds{0.0F, 0.0F, 1.0F, 1.0F};  // steps, 0: as many as each sky was drawn for; dials of cover, density and brightness
         std::array<float, 4> cloudPlace{0.0F, 1.0F};          // metres the wind has carried them, height, more haze
     } presentSky_;
+    WeatherLight weather_{}; Float3 drawnSky_{}; // light_by_weather
     std::optional<::rtp::atmo::WeatherPreset> cloudWindSky_{}; float cloudWind_{}; double cloudWindOffset_{};
     static constexpr std::uint32_t kAerialSlices = 9U, kAerialHeights = 16U, kAerialDistances = 24U;
     rhi::TextureHandle aerialTransmittance_{}, aerialInscatter_{};

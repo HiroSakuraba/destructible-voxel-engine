@@ -41,7 +41,7 @@ DVE_LIVE_BIND(1,0) cbuffer PlayerPresentConstants : register(b0) {
                             // y gain or lowest Celsius, z grain or highest Celsius, w changes every frame; for heat gCameraPosition.w is the sky's Celsius
     float4 gClouds;         // x steps through ray-marched clouds, 0: as many as each sky was drawn for; the dials of the weather: y cover, 0 as drawn, -1 none .. 1 more,
                             // z density, w brightness of the clouds
-    float4 gCloudPlace;     // x metres the wind has carried the clouds, y height against what was drawn, z more haze
+    float4 gCloudPlace;     // x metres the wind has carried the clouds, y height against what was drawn, z more haze, w what brings a physical sky back to its own brightness (0: 1)
 };
 #include "common/other_eyes.hlsli"
 
@@ -86,6 +86,7 @@ float3 PhysicalBackground(float2 uv) {
     const float2 skyUv = float2(atan2(direction.z, direction.x) * (0.5F / pi) + 0.5F,
                                 acos(clamp(direction.y, -1.0F, 1.0F)) / pi);
     float3 sky = gSkyBackground.SampleLevel(gSkyBackgroundSampler, skyUv, 0.0F).rgb;
+    if (gCloudPlace.w > 0.0F) sky *= gCloudPlace.w; // its picture holds the light that the clouds let through
     if (dot(direction, gSunDirection.xyz) >= gSunDirection.w) sky += gSunDisc.rgb;
     return sky;
 }

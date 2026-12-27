@@ -69,6 +69,7 @@ DVE_LIVE_BIND(0,0) cbuffer LiveEnvironmentFrameConstants : register(b8) {
     float4 gCascadeForward[4];
     float4 gCascadeDepth[4];            // x minimum, y maximum absolute light depth
     float4 gCascadeAtlasScaleOffset[4]; // xy tile scale, zw tile offset in atlas UV
+    float4 gCloudShade, gCloudField;    // shadows of the clouds (common/cloud_shade.hlsli); zero: none
     // Unshadowed point lights (GpuLivePointLights); a zero count adds nothing.
     float4 gPointLightCount;            // x; for the tracing pass: y strength of the sky's light, z 1: write the shade of plants
     float4 gPointLightPosition[4];      // xyz metres, w source radius
@@ -77,6 +78,7 @@ DVE_LIVE_BIND(0,0) cbuffer LiveEnvironmentFrameConstants : register(b8) {
     float4 gBand, gBandMore;            // what the eye takes in
     float4 gLamp[16], gUvShadow, gShadowGrid; // four lamps of four rows (place and strength, way and cone, colour and reach, shadow maps); the black light's maps; common/lamp_maps.hlsli
 };
+#include "common/cloud_shade.hlsli"
 #include "common/black_light.hlsli"
 #include "common/other_light.hlsli"
 float InfraredLamp(float3 p, float3 n, float wrap) {
@@ -147,7 +149,7 @@ float LiveSunMaps(float3 worldPosition, float3 geometricNormal) {
     return lerp(lit, LiveSunCascade(c + 1u, worldPosition, geometricNormal), w);
 }
 float LiveSunVisibility(float3 worldPosition, float3 geometricNormal) {
-    return lerp(1.0F, min(LiveSunMaps(worldPosition, geometricNormal), gScreenShade.g), saturate(gSunColorShadowStrength.w));
+    return lerp(1.0F, min(LiveSunMaps(worldPosition, geometricNormal), gScreenShade.g) * CloudShade(worldPosition, gCloudShade, gCloudField), saturate(gSunColorShadowStrength.w));
 }
 #define gLampPlace gLamp[0]
 #define gLampWay gLamp[1]

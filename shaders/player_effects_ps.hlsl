@@ -20,7 +20,10 @@ DVE_LIVE_BIND(0,0) cbuffer PlayerEffectsConstants : register(b0) {
     float4 gSky;              // rgb, w 1: from the sky cube
     float4 gGround;           // rgb, w far plane
     float4 gUnder;            // x farthest light travels under a surface, y samples, z 1: caustics, w how far contact shadows reach, on top of soft ones (0: none)
+    float4 gCloudShade, gCloudField; // shadows of the clouds: common/cloud_shade.hlsli
 };
+#include "common/cloud_shade.hlsli"
+float CloudsLeave(float3 p) { return lerp(1.0F, CloudShade(p, gCloudShade, gCloudField), saturate(gSunLight.w)); }
 DVE_LIVE_IMAGE(1,0) Texture2D<float> gSceneDepth : register(t1);
 DVE_LIVE_IMAGE(1,0) SamplerState gDepthSampler : register(s1);
 DVE_LIVE_IMAGE(2,0) Texture2D<float4> gColorRough : register(t2);
@@ -183,7 +186,7 @@ float SunBlocked(float3 p, float3 normal, float3 d, float reach) {
     // The panels of lamps let the sun through, as on the CPU
     return TraceScene(p + normal * gIndirect.z, d, reach, kNoInstance, true).instance != kNoInstance ? 1.0F : 0.0F;
 }
-float SunSeen(float3 p, float3 normal, inout Rng rng) {
+float SunPastThings(float3 p, float3 normal, inout Rng rng) {
     if (gShadow.x < 0.5F || gSunLight.w <= 0.0F) return 1.0F;
     const uint count = gShadow.x > 1.5F ? max((uint)gShadow.z, 1u) : 1u;
     float blocked = 0.0F;
@@ -198,6 +201,7 @@ float SunSeen(float3 p, float3 normal, inout Rng rng) {
     }
     return 1.0F - gSunLight.w * max(blocked / float(count), contact);
 }
+float SunSeen(float3 p, float3 normal, inout Rng rng) { return SunPastThings(p, normal, rng) * CloudsLeave(p); }
 
 // Lit side of skin or wax: the sun's share averaged over the surface around the point (Burley's profile), so that
 // light creeps into shadow edges and past where the surface turns away
@@ -219,7 +223,7 @@ float SunSpread(float3 p, float3 normal, uint instance, uint surface, float reac
         const float cosine = dot(q.normal, gSun.xyz);
         if (cosine <= 0.0F) continue;
         const float blocked = gShadow.x > 0.5F ? SunBlocked(q.position, q.normal, SunRay((float(i) + 0.5F) / float(count), rng.Next()), gShadow.w) : 0.0F;
-        sum += cosine * (1.0F - gSunLight.w * blocked);
+        sum += cosine * (1.0F - gSunLight.w * blocked) * CloudsLeave(q.position);
     }
     return valid > 0.0F ? sum / valid : 0.0F;
 }
@@ -361,7 +365,7 @@ DVE_NOINLINE float3 FollowPath(float3 origin, float3 direction, float reach, uin
         float3 lit = lamps.diffuse + lamps.specular;
         if (gSun.w > 0.5F) {
             const Scattered s = EvaluateSurface(m, n, view, gSun.xyz, ni, nt);
-            if (any(s.diffuse + s.specular > 0.0F)) lit += (s.diffuse + s.specular) * gSunLight.rgb * kPi * LightThrough(Leave(p.position, p.geometric, gSun.xyz), gSun.xyz, gIndirect.w);
+            if (any(s.diffuse + s.specular > 0.0F)) lit += (s.diffuse + s.specular) * gSunLight.rgb * kPi * LightThrough(Leave(p.position, p.geometric, gSun.xyz), gSun.xyz, gIndirect.w) * CloudsLeave(p.position);
         }
         sum += carried * lit;
         if (!goesOn) break;
@@ -464,7 +468,7 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0 {
             if (behind > 0.0F) light += m.foliage * gSunLight.rgb * (behind * saturate(m.foliageTransmittance)) * SunSeen(p, open < 0.0F ? -geometric : geometric, rng);
         }
         if (gUnder.z > 0.5F && gShadow.x > 0.5F)
-            light += m.baseColor * (1.0F - m.metallic) * gSunLight.rgb * saturate(gSunLight.w) * GatheredSun(p, geometric, FrameRow(SurfaceRow(surface) + 15u).z);
+            light += m.baseColor * (1.0F - m.metallic) * gSunLight.rgb * saturate(gSunLight.w) * GatheredSun(p, geometric, FrameRow(SurfaceRow(surface) + 15u).z) * CloudsLeave(p);
     }
     if (gViewport.z > 0.5F && gIndirect.x > 0.0F) {
         const uint paths = max((uint)gBudget.y, 1u);

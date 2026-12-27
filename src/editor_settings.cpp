@@ -870,6 +870,9 @@ EditorSettingsRegistry EditorSettingsRegistry::make_default() {
             float_setting("weather.wind","Rendering","Weather","Wind",1.0,0.0,8.0,0.1,"Times the wind that moves clouds and rain."),
             float_setting("weather.haze","Rendering","Weather","Cloud Haze",1.0,0.0,8.0,0.1,"Above 1 the clouds sink into haze towards the horizon."),
             float_setting("weather.rain","Rendering","Weather","Rain",-1.0,-1.0,1.0,0.05,"0 is none, 1 pouring; below 0 is what the sky was drawn with."),
+            float_setting("weather.ground","Rendering","Weather","Light on the Ground",1.0,0.0,2.0,0.05,"How much the clouds dim the light of sun and sky on everything below: 0 is not at all."),
+            float_setting("weather.shadows","Rendering","Weather","Cloud Shadows",1.0,0.0,2.0,0.05,"How dark the shadows are that single clouds draw over the ground: 0 is none."),
+            float_setting("weather.shadow_size","Rendering","Weather","Cloud Shadow Size",1.0,0.01,4.0,0.01,"1 is as large as the clouds that cast them, a kilometre or so; smaller shadows suit small scenes."),
             integer_setting("render.cloud_steps","Rendering","Weather","Cloud Steps",0,0,256,4,"Steps a ray takes through ray-marched clouds: fewer are faster and grainier, more are finer; 0 is what each sky was drawn for."),
         });
     }

@@ -179,7 +179,8 @@ window / rendering
                             mammatus, lenticular, nimbostratus, cirrostratus, virga
                             (or none; before what the scene, its settings or scripts ask for)
   --weather-dials LIST      change it: cover=0..2 density=0.1..4 darkness=0..3 height=0.25..4 wind=0..8
-                            haze=0..8 (1: as drawn) rain=0..1, with commas: cover=0.6,rain=0.3
+                            haze=0..8 (1: as drawn) rain=0..1, with commas: cover=0.6,rain=0.3; on the ground:
+                            ground=0..2 (how much the clouds dim its light) shadows=0..2 shadow_size=0.01..4
   --cloud-resolution full|half   Vulkan ray-marched skies (default full)
   --cloud-steps N|auto      their steps along each ray, 4..256: fewer are faster and grainier
                             (auto: 20, 48 or 76, whatever the sky was drawn for)

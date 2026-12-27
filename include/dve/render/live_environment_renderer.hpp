@@ -76,8 +76,9 @@ struct alignas(16) GpuLiveSunConstants {
     std::array<std::array<float, 4>, 4> cascadeForward{};
     std::array<std::array<float, 4>, 4> cascadeDepth{};
     std::array<std::array<float, 4>, 4> cascadeAtlasScaleOffset{};
+    std::array<float, 4> cloudShade{}, cloudField{};  // shadows of the clouds (dve/weather_light.hpp); zero: none
 };
-static_assert(sizeof(GpuLiveSunConstants) == 464U);
+static_assert(sizeof(GpuLiveSunConstants) == 496U);
 inline constexpr std::size_t kLiveSunConstantsOffset = 96U;
 // Up to four unshadowed point lights after the sun block. All zero = none.
 struct alignas(16) GpuLivePointLights {

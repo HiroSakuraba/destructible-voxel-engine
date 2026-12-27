@@ -29,6 +29,7 @@ DVE_LIVE_BIND(1,0) cbuffer PlayerSsaoConstants : register(b0) {
     float4 gContact;           // contact shadows (common/contact_shadow.hlsli): x reach m (0: off), y steps, z 1: the sun casts them
     float4 gContactLamp;       // xyz where the lamp is, w 1: it casts them
     float4 gContactBlackLight; // the same of the black light
+    float4 gCloudShade, gCloudField; // shadows of the clouds (common/cloud_shade.hlsli); zero: none
 };
 
 // One-bounce GI runs at half resolution: raw rays (gGiRaw), the accumulated history (gGiHistory),

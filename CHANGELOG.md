@@ -1,6 +1,8 @@
 # Unreleased — Weather in scenes, scripts and the editor (Vulkan)
 
 - Weather can be chosen in the editor (Rendering, Weather), in `game_settings.txt`, in scripts (`world.set_weather("storm")`) and in `.veg` files, not only with `--weather`. Saved games keep it.
+- The weather lights the ground: storms and closed clouds dim and grey the light of sun and sky, and single clouds draw shadows that wander with the wind, over polygons, voxels, plants, crystals and fog.
+  Dials `ground`, `shadows` and `shadow_size`; `ground=0,shadows=0` is the light as before. Scenes that already used a weather look different.
 - Seven dials that every sky answers to: cloud cover, density, darkness, height, wind, haze and rain (`--weather-dials cover=0.6,rain=0.3`). Left alone, the skies look as before.
 - Clouds go on from where they are when the wind changes.
 - A dial for the steps of ray-marched clouds, 4 to 256: `--cloud-steps`, Cloud Steps in the editor, `CloudSteps` in scripts, `cloud_steps` in `.veg` files. Left alone, every sky takes as many as before.

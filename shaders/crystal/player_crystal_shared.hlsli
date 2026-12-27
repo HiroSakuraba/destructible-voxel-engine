@@ -2,6 +2,7 @@
 #define DVE_PLAYER_CRYSTAL_SHARED_HLSLI
 // Set 1 of the clear-crystal pass. Same head as LiveEnvironmentFrameConstants in live_ibl_material_ps.hlsl.
 #include "../common/live_bindings.hlsli"
+#include "../common/cloud_shade.hlsli"
 
 DVE_LIVE_BIND(0,1) cbuffer CrystalFrameConstants : register(b0) {
     float4x4 gViewProjection;
@@ -18,6 +19,7 @@ DVE_LIVE_BIND(0,1) cbuffer CrystalFrameConstants : register(b0) {
     float4 gCascadeForward[4];
     float4 gCascadeDepth[4];
     float4 gCascadeAtlasScaleOffset[4];
+    float4 gCloudShade, gCloudField;    // shadows of the clouds (common/cloud_shade.hlsli); zero: none
 };
 DVE_LIVE_BIND(1,1) cbuffer CrystalDrawConstants : register(b1) {
     float4 gWorldRow[3];     // specimen -> world

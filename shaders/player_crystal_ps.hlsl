@@ -62,8 +62,7 @@ float LampVisibility(uint k, float3 world, float2 pixel) {
 float BlackLightVisibility(float3 world, float2 pixel) {
     return LampShadowMap(gStaticShadow, gStaticShadowSampler, gDynamicShadow, gDynamicShadowSampler, gUvShadow, gShadowGrid, gUvPlace.xyz, gUvWay.xyz, world, 0, gShadowAtlasTexelBias.xy, ShadowTaps(), ShadowNoise(pixel) * 6.2831853F);
 }
-float SunVisibility(float3 world, float2 pixel) {
-    if (gLampPlace.w > 0 && gSunDirectionIntensity.w <= 0) return LampVisibility(0u, world, pixel);
+float SunMaps(float3 world, float2 pixel) {
     const uint cascades = min((uint)gCameraForwardCascadeCount.w, 4u);
     if (cascades == 0u) return 1;
     const float view = max(dot(world - gCameraWorldPosition.xyz, gCameraForwardCascadeCount.xyz), 0);
@@ -83,6 +82,10 @@ float SunVisibility(float3 world, float2 pixel) {
     const float lit = min(ShadowTile(gStaticShadow, gStaticShadowSampler, at, depth, gCascadeAtlasScaleOffset[c], angle),
                           ShadowTile(gDynamicShadow, gDynamicShadowSampler, at, depth, gCascadeAtlasScaleOffset[c], angle));
     return lerp(1.0F, lit, saturate(gSunColorShadowStrength.w));
+}
+float SunVisibility(float3 world, float2 pixel) {
+    if (gLampPlace.w > 0 && gSunDirectionIntensity.w <= 0) return LampVisibility(0u, world, pixel);
+    return SunMaps(world, pixel) * lerp(1.0F, CloudShade(world, gCloudShade, gCloudField), saturate(gSunColorShadowStrength.w));
 }
 
 bool IsClear(Hit h) { return h.prim != kNoPrim && int(materials[h.material].base.w + .5F) == 1; }

@@ -86,6 +86,7 @@ inline RenderEnvironment render_environment_settings(const EditorSettingsRegistr
     environment.shadowRays = s.integer("render.shadow_rays");
     { const float meters = s.number("render.light_probes"); environment.lightProbeMeters = meters < 0.05F ? 0.0F : meters; }
     environment.gemLight = s.number("render.gem_light");
+    { const auto steps = s.integer("render.cloud_steps"); environment.cloudSteps = steps <= 0 ? 0.0F : static_cast<float>(steps < 4 ? 4 : steps); }
     { const auto texels = s.integer("render.gem_light_texels"); environment.gemLightTexels = texels <= 0 ? 0U : texels < 64 ? 64U : static_cast<std::uint32_t>(texels); }
     environment.planarShadows = s.number("render.planar_shadows");
     environment.planarShadowHeight = s.number("render.planar_shadow_height");

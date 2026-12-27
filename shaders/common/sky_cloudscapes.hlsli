@@ -103,7 +103,7 @@ float3 CloudscapeSky(float3 sky, float3 ray, float2 pixel, uint kind) {
     float phase = 0.5+0.43*(WeatherHash(float3(pixel,3))-0.5);
     float trans = 1;
     float3 light = 0;
-    const int steps = 76;
+    const int steps = CloudSteps(76);
     [loop] for (int i=0;i<steps && trans>0.012;++i) {
         float z = (i+phase)/steps;
         float2 offset = (p-0.5)*(0.13*(z-0.5));

@@ -211,6 +211,28 @@ int run() {
         require(frame() != storm, "storm should move");
         sky.weather.reset();
         require(frame() == clear, "disabling weather should restore the clear sky");
+        // The dial of steps: the number a sky was drawn for changes nothing, others do, and flat skies have no steps.
+        const auto steps = [&](const char* name, float count) {
+            sky.weather = ::rtp::atmo::parse_weather_preset_arg(name);
+            sky.weatherSeconds = 5.0;
+            sky.environment.cloudSteps = count;
+            sky.averageFrames = true;   // full resolution
+            const auto picture = frame();
+            sky.averageFrames = false;
+            return picture;
+        };
+        const auto check_steps = [&](const std::string& name, float own) {
+            const auto automatic = steps(name.c_str(), 0.0F);
+            require(automatic != clear, "clouds in sight: " + name);
+            require(steps(name.c_str(), own) == automatic, "its own number of steps: " + name);
+            require(steps(name.c_str(), 6.0F) != automatic, "fewer steps show: " + name);
+        };
+        check_steps("breeze", 20.0F);
+        check_steps("cumulus", 48.0F);
+        check_steps("cloud-sea", 76.0F);
+        require(steps("mammatus", 6.0F) == steps("mammatus", 0.0F), "a flat sky takes no steps");
+        sky.environment.cloudSteps = 0.0F;
+        sky.weather.reset();
         auto previous = clear;
         for (const std::string name : {"cirrus", "dusk", "highlands", "coastal", "cumulus",
                                        "anvil", "lightning", "altocumulus", "iridescent", "nacreous",

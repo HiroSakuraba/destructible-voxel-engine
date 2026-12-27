@@ -147,6 +147,9 @@ struct RenderEnvironment {
     // Light probes that the renderer bakes by itself around the camera: metres between them, 0 none. They carry the light
     // that surfaces throw on each other, on polygons, voxels and plants alike.
     float lightProbeMeters{}; std::uint32_t lightProbeBounces{3};
+    // Steps a ray takes through ray-marched clouds (Vulkan player): 0 what each sky was drawn for, or 4 .. 256.
+    // Fewer are faster and grainier; how thick a cloud looks stays the same.
+    float cloudSteps{};
     float blobShadows{};               // soft round spots under things: 0 none .. 1 black
     // Baked shadows of what stands still, worked out once in cells this wide (metres, 0 none) on its surfaces; whatever
     // moves takes its shade from a grid of the air. bakedCorners: how much darker corners become, 0 .. 1.

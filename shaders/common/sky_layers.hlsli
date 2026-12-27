@@ -97,7 +97,7 @@ float3 FairSky(float3 ray, float2 p, bool hills, float2 pixel) {
     float trans = 1;
     // Interleave sample depths and fade out fine erosion once the step spans
     // more than a noise cell. This removes stacked horizontal edges near the horizon.
-    const int steps = 48;
+    const int steps = CloudSteps(48);
     float jitter = 0.5 + 0.69*(WeatherHash(float3(pixel,0.75))-0.5);
     float spacing = sqrt(1.0+dot(drift,drift))/steps;
     float3 sun = normalize(float3(gSunDirection.x,0.9,gSunDirection.z));

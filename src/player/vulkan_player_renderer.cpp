@@ -795,6 +795,7 @@ public:
             presentSky_.cameraPosition[3] = static_cast<float>(*view.weather);
             presentSky_.weather = {static_cast<float>(view.weatherSeconds), w.wind_mps, w.cloud_coverage, w.cloud_darkness};
             presentSky_.rain = {w.cloud_base_m, w.rain_intensity, w.mist, w.haze};
+            presentSky_.cloudSteps = std::round(environment.cloudSteps);
         }
         if (view.weather || environment.skyMode == SkyMode::Physical) {
             const Float3 sun = unit(environment.sunDirection, {0.0F, 1.0F, 0.0F});
@@ -2748,6 +2749,7 @@ private:
         std::array<float, 4> rain;
         std::array<float, 4> night;
         std::array<float, 4> vision;
+        std::array<float, 4> clouds;
     };
     [[nodiscard]] std::array<float, 4> seen_as() const {
         using enum RenderEnvironment::Sight; const auto& v = vision_; const float turn = static_cast<float>(frameIndex_ % 997U);
@@ -2761,7 +2763,7 @@ private:
                 {skyColor_.x, skyColor_.y, skyColor_.z, cloudsReady_ ? 1.0F : 0.0F},
                 presentSky_.inverseViewProjection, presentSky_.cameraPosition, presentSky_.sunDirection,
                 presentSky_.sunDisc, presentSky_.aerial, presentSky_.aerialSun, presentSky_.waterLoss, presentSky_.waterGlow,
-                presentSky_.weather, presentSky_.rain, night_, seen_as()};
+                presentSky_.weather, presentSky_.rain, night_, seen_as(), {presentSky_.cloudSteps, 0.0F, 0.0F, 0.0F}};
     }
 
     static bool uses_volume_clouds(::rtp::atmo::WeatherPreset preset) {
@@ -3320,6 +3322,7 @@ private:
         std::array<float, 4> weather{};
         std::array<float, 4> rain{};
         std::array<float, 4> waterGlow{};
+        float cloudSteps{};                 // 0: as many as each sky was drawn for
     } presentSky_;
     static constexpr std::uint32_t kAerialSlices = 9U, kAerialHeights = 16U, kAerialDistances = 24U;
     rhi::TextureHandle aerialTransmittance_{}, aerialInscatter_{};

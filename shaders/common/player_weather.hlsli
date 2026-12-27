@@ -25,6 +25,9 @@ float WeatherNoise(float3 p) {
     return lerp(lerp(v.x,v.y,f.x), lerp(v.z,v.w,f.x), f.y);
 }
 
+// How many steps a ray takes through a cloud: the dial, or what the sky was drawn for.
+int CloudSteps(int own) { return gClouds.x >= 1.0 ? int(gClouds.x) : own; }
+
 // A flatter base and a rounded crown. Wind shear increases toward the crown.
 float CloudBody(float3 p) {
     float h = p.y;
@@ -54,13 +57,14 @@ float3 CloudSky(float3 sky, float3 ray, float2 pixel) {
     float daylight = smoothstep(-0.15,0.24,sun.y);
     float3 ambient = lerp(float3(0.22,0.30,0.43),float3(0.047,0.067,0.105),gWeather.w);
     float3 direct = float3(1.0,0.94,0.84) * (1.5 + 2.8*rim) * (1.0 - gWeather.w*0.8);
-    float stepM = (stop-start)/20.0;
+    const int steps = CloudSteps(20);
+    float stepM = (stop-start)/steps;
     // Interleave the distant ray samples to break up horizontal bands at grazing angles.
     float jitter = frac(52.982 * frac(dot(pixel, float2(0.06711,0.00584)))) - 0.5;
     float sampleOffset = 0.5 + 0.66*jitter*smoothstep(60.0,300.0,stepM);
     float trans = 1.0;
     float3 light = 0.0;
-    [loop] for (int i=0; i<20 && trans>0.015; ++i) {
+    [loop] for (int i=0; i<steps && trans>0.015; ++i) {
         float t = start + (i+sampleOffset)*stepM;
         float3 p = (gCameraPosition.xyz + ray*t) * 0.001;
         p.y = (ray.y*t - base)/thickness;

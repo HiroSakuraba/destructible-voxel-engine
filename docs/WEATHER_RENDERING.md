@@ -36,6 +36,35 @@ The full-resolution path accounts for clouds inside the tonemap scope. Since the
 reduced pass traces the whole sky buffer, measure both an open landscape and
 a scene where geometry covers much of the sky before enabling it by default.
 
+## Steps through ray-marched clouds
+
+`--cloud-steps N` sets how many steps each ray takes through the clouds, 4 to 256. Fewer are faster and grainier, more
+are finer. `auto`, the default, takes what each sky was drawn for:
+
+| Presets | Steps |
+| --- | --- |
+| `calm`, `breeze`, `rain`, `storm` | 20 |
+| `highlands`, `cumulus` | 48 |
+| `sunset-tower`, `silver-tower`, `cloud-sea`, `golden-cloud-sea` | 76 |
+
+Time of the pass that draws the sky, against `auto` (Intel Arc B580, 1280x720, sky over nearly the whole picture):
+
+| Steps | `storm` | `cumulus` | `sunset-tower` |
+| --- | --- | --- | --- |
+| 8 | 0.6 | 0.3 | 0.2 |
+| 16 | 0.9 | 0.4 | 0.3 |
+| 32 | 1.4 | 0.7 | 0.5 |
+| 64 | 2.6 | 1.3 | 0.8 |
+| 128 | 5 | 2.5 | 1.6 |
+| 256 | 9.5 | 4.7 | 3 |
+
+At 8 steps the edges of `cumulus` and `sunset-tower` are plainly grainy, at 16 a little; past `auto` they gain little.
+`storm` still looks smooth at 8, and loses its faint horizontal lines at 128.
+
+The other presets are painted in flat layers and take no steps, so the dial does nothing there. In the editor it is
+Rendering, Lighting, Cloud Steps (0 is `auto`), in scripts `world.set_environment_scalar("CloudSteps", 32)`. The command
+line goes before both. It works together with `--cloud-resolution half`.
+
 ## Further improvements
 
 | Change | What it buys | How to test it |

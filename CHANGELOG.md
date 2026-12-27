@@ -1,3 +1,7 @@
+# Unreleased — Cloud steps (Vulkan)
+
+- A dial for the steps of ray-marched clouds, 4 to 256: `--cloud-steps`, Cloud Steps in the editor, `CloudSteps` in scripts. Left alone, every sky takes as many as before.
+
 # Unreleased — Player lighting shader quality (Vulkan)
 
 - Sun shadows without soft edges: 12 samples on a disk that turns from pixel to pixel, instead of a 3x3 box; one cascade fades into the next instead of ending in a line.

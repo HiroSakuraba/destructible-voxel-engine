@@ -178,6 +178,8 @@ window / rendering
                             silver-tower, cloud-sea, golden-cloud-sea, asperitas,
                             mammatus, lenticular, nimbostratus, cirrostratus, virga
   --cloud-resolution full|half   Vulkan ray-marched skies (default full)
+  --cloud-steps N|auto      their steps along each ray, 4..256: fewer are faster and grainier
+                            (auto: 20, 48 or 76, whatever the sky was drawn for)
   --sky colors|physical     override the scene's sky model (physical: atmosphere sky, sun colour and
                             sky light from the engine's atmosphere model)
   --free-camera             Maya-style Alt+mouse orbit/pan/dolly; RMB look; WASD move
@@ -255,6 +257,7 @@ struct Options {
     std::uint32_t giRays{32};       // vulkan: rays per traced-GI texel
     std::optional<::rtp::atmo::WeatherPreset> weather;
     bool halfResolutionClouds{};
+    std::optional<float> cloudSteps;
     std::string skyOverride;        // "" (scene), colors | physical
     std::optional<RenderEnvironment::LightKind> light;
     std::optional<RenderEnvironment::Sight> sight;
@@ -403,6 +406,15 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
             if (!(v = value()) || (*v != "full" && *v != "half"))
                 return bad("--cloud-resolution must be full or half");
             options.halfResolutionClouds = *v == "half";
+        } else if (argument == "--cloud-steps") {
+            if (!(v = value())) return bad("--cloud-steps must be auto or 4..256");
+            unsigned long steps = 0;
+            if (*v != "auto") {
+                char* end = nullptr;
+                steps = std::strtoul(v->c_str(), &end, 10);
+                if (*end != '\0' || steps < 4UL || steps > 256UL) return bad("--cloud-steps must be auto or 4..256");
+            }
+            options.cloudSteps = static_cast<float>(steps);
         } else if (argument == "--sky") {
             if (!(v = value()) || (*v != "colors" && *v != "physical")) return bad("--sky must be colors or physical");
             options.skyOverride = *v;
@@ -561,6 +573,7 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
     }
     if (options.headless && options.windowScreenshot) return bad("--window-screenshot needs a window");
     if (options.halfResolutionClouds && !options.vulkan) return bad("--cloud-resolution half needs --renderer vulkan");
+    if (options.cloudSteps && !options.vulkan) return bad("--cloud-steps needs --renderer vulkan");
     if (options.weather && !options.vulkan) return bad("--weather needs --renderer vulkan");
     if (!options.denoise.empty() && !options.vulkan) return bad("--denoise needs --renderer vulkan");
     return options;
@@ -1150,6 +1163,7 @@ int run(int argc, char** argv) {
         }
         if (view.weather == ::rtp::atmo::WeatherPreset::Dusk && !options.sun)
             view.environment.sunDirection = {0.12F, 0.015F, -0.993F};
+        if (options.cloudSteps) view.environment.cloudSteps = *options.cloudSteps;
         if (chosenLight) view.environment.lightKind = *chosenLight;
         if (chosenSight) view.environment.vision.sight = *chosenSight;
         shownLight = view.environment.lightKind; shownSight = view.environment.vision.sight;

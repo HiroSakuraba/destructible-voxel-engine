@@ -420,6 +420,9 @@ For smaller ones there is `gem_voxels`: see below.
 
 ### Cutting a stone: `work=`
 
+Whole rounds of facets: `tier:-43:0/96:8:0.6:600x3` (arm angle, below 0 under the rim; first tooth / teeth; how many; height; lap x passes). Each facet keeps the scratches of its lap.
+`dop:1.5:30:0.4` moves the stone to another stick: crooked by so many degrees, towards that way, turned by so many teeth. `dop=1` (wax) or `2` (glue), below 0 underneath, shows the stick through a clear stone.
+
 `work=` sends a stone without a dome (`cut=rough` or a faceted cut) over the machines, step by step, separated by `;`. Lengths are in half widths of the uncut stone.
 
 | Step | Machine | Example |

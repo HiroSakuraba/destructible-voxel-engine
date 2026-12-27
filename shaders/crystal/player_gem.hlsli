@@ -57,6 +57,30 @@ float3 Ironstone(float3 l, float3 o) { // grey, brown and rusty, with small pits
     c *= .72F + .55F * Fbm(l * 21.0F, 3, 68u); return c * (1 - .85F * smoothstep(.30F, .42F, Noise(l * 24.0F + o + 1.6F * float3(Noise(l * 31.0F, 75u), Noise(l * 31.0F + 5, 76u), Noise(l * 31.0F + 9, 77u)), 69u) * smoothstep(-.1F, .2F, Noise(l * 3.0F, 70u) + .1F)));
 }
 
+// How rough the face at x is, 0 polished to 1 as sawn. Stones from the faceting machine have a lap mark of their own on every facet
+float FaceFrost(Prim p, Material m, float3 x) {
+    if (m.seamSand.w < .5F) return 1 - m.seamPhase.w; const float3 r = x - p.center; float best = 1e9F; uint at = 0;
+    [loop] for (uint k = 0; k < p.planeCount; ++k) { const float4 q = planes[p.planeStart + k]; const float e = abs(q.w - dot(q.xyz, r)); if (e < best) { best = e; at = k; } }
+    return planes[p.planeStart + p.planeCount + (p.dome > 0 ? 1 : 0) + at / 4][at % 4];
+}
+// A lamp held against the stone lights it from within: what lies in the way of the eye glows, near the lamp most. Bars shine in their colours, rock and
+// specks stay dark, cracks flare. Opal lets warm light through farthest
+float3 TorchGlow(Material m, Prim p, float3 x, float3 v, float len) {
+    float3 sum = 0; const float3 from = m.seamFrom.xyz;
+    [loop] for (uint k = 0u; k < 4u; ++k) {
+        const float4 place = gLamp[k * 4u]; if (place.w <= 0) continue; const float3 a = ToLocal(p, ToSpecimen(place.xyz)) / p.halfW; if (dot(a, a) > 6.0F) continue;
+        const float3 world = ToWorld(p.center); const float e = place.w * gLamp[k * 4u + 2u].w * gLamp[k * 4u + 2u].w / max(pow(p.halfW * gCrystal.y, 2), 1e-7F); // light one half width away
+        const float far = min(len / p.halfW, 2.4F), step_ = far / 14.0F; float3 T = 1; const float jitter = Unit(Pcg(asuint(x.x) ^ asuint(x.z) ^ 0x51u));
+        [loop] for (int i = 0; i < 14 + gMore; ++i) {
+            const float3 q = ToLocal(p, x) / p.halfW + float3(dot(v, p.u), dot(v, p.axis), dot(v, p.v)) * (step_ * (float(i) + jitter)), r = q - a; float2 flaw; const float3 bar = OpalSeam(m, q + from, flaw); const float d = length(r);
+            const float3 seep = exp(-d * float3(1.0F, 1.6F, 2.9F)) / (.10F + d * d); const float hue = saturate(.5F + 1.25F * Fbm((q + from) * 1.4F, 3, 84u));
+            const float3 body = m.base2.xyz * .16F + (.02F + 1.5F * bar.x) * GemSpectrum(lerp(m.opal.y, m.opal.z, hue)) * bar.y + .9F * flaw.x; const float dark = max(bar.z, flaw.y);
+            sum += T * seep * body * gLamp[k * 4u + 2u].rgb * (e * step_ * (1 - dark)); T *= exp(-step_ * (.9F + 16.0F * dark + 2.0F * flaw.x));
+        }
+    }
+    return sum;
+}
+
 // What an effect adds, and in `left` the share of light that goes on past it
 float3 GemEffect(Material m, Prim p, float3 x, float3 v, float3 n, float len, float ior, out float left) {
     const int kind = int(m.gem.y + .5F); const float strength = m.gem.z, scale = max(m.gem.w, .05F); const float3 from = m.seamFrom.xyz, l = ToLocal(p, x) / p.halfW + from; left = 1; float3 sum = 0; bool shows;
@@ -144,7 +168,7 @@ float3 GemRay(uint first, Prim c, Material m, float3 x, float3 d, float3 n, floa
     const float milk = m.cloud.x > 0 ? m.cloud.x * (.55F + .45F * saturate(.5F + Fbm(ToLocal(c, x) / c.halfW * m.cloud.y, 3, c.id))) / c.halfW : 0;
     // Light that haze spreads about inside, as a thick body and as a thin one
     const float3 lit = .5F * (SkyDiffuse(n) + SkyDiffuse(-n)) + gSunLight * (.26F + .16F * dot(n, gToSun)) / kPi, s = sqrt(gone / (gone + milk + 1e-4F)), thick = (1 - s) * (1 - .139F * s) / (1 + 1.17F * s); const float3 glow = thick * lerp(lit, Lit(n), .6F) * .6F;
-    float share = 1; float3 T = 1 - F; if (m.gem.y > .5F && m.gem.y < 5.5F) L += T * GemEffect(m, c, o, v, n, run, ior, share); T *= share;
+    float share = 1; float3 T = 1 - F; if (m.gem.y > .5F && m.gem.y < 5.5F) { if (m.gem.y < 1.5F) L += T * TorchGlow(m, c, o, v, run); L += T * GemEffect(m, c, o, v, n, run, ior, share); } T *= share;
     // The first stretch, one for all colours: feathers, needles and specks
     float at = 0; [loop] for (int j = 0; j < 6 + gMore && c.flawCount > c.chipCount; ++j) {
         float t; float3 fn; Flaw w; const float3 from = o + v * (at + 5e-5F); if (!FlawHit(c, from, v, run - at, t, fn, w)) break; at += t + 5e-5F; if (dot(fn, v) > 0) fn = -fn; const float cn = saturate(-dot(fn, v)); const float3 past = exp(-(gone + milk) * at);
@@ -163,8 +187,10 @@ float3 GemRay(uint first, Prim c, Material m, float3 x, float3 d, float3 n, floa
         [loop] for (int i = 0; i < steps; ++i) {
             const float tilt = 1 - dot(b, axis) * dot(b, axis); if (half_ == 1) own = ExtraordinaryIor(no, m.optic.x, dot(b, axis));
             const float3 lost = gone * (m.pleo.w > 0 ? two ? half_ == 1 ? lerp(1.0F.xxx, m.pleo.xyz, tilt) : 1.0F.xxx : lerp(1.0F.xxx, m.pleo.xyz, .5F * tilt) : 1.0F.xxx);
-            float3 bn, w; const float far_ = ExitCrystal(first, y, b, bn); const float3 stay = exp(-(lost + milk) * far_); G += P * (1 - stay) * glow; G += P * gGemGlow * (1 - stay) / (max(lost + milk, 1e-3F) * c.halfW); y += b * far_; // born all along the way, so that facets show
+            float3 bn, w; const float far_ = ExitCrystal(first, y, b, bn), ground = m.seamSand.w > .5F ? saturate(1.25F * FaceFrost(c, m, y + b * far_)) : 0; const float3 stay = exp(-(lost + milk) * far_); G += P * (1 - stay) * glow; G += P * gGemGlow * (1 - stay) / (max(lost + milk, 1e-3F) * c.halfW); y += b * far_; // born all along the way, so that facets show
             G += P * m.glow.xyz * lit.y * (1 - exp(-lost.y * far_)); P *= stay; // chromium: green light goes in, red comes out
+            if (ground > .02F) { G += P * ground * .55F * lit; P *= 1 - .9F * ground; } // a ground facet is a pale screen, not a mirror
+            if (m.seamFlaw.x != 0 && m.gem.y != 1) { const float up_ = dot(bn, c.axis) * sign(m.seamFlaw.x); const float3 l_ = ToLocal(c, y) / c.halfW; if (up_ > .25F && dot(l_.xz, l_.xz) < .10F) { G += P * .32F * lit * (abs(m.seamFlaw.x) < 1.5F ? float3(.42F, .030F, .022F) : float3(.34F, .30F, .22F)); P *= .45F; } } // wax and glue show through
             const bool leaves = ClearRefract(b, -bn, own, w); const float R = leaves ? ClearDielectricFresnel(saturate(dot(b, bn)), own, 1) : 1.0F;
             if (leaves) { float t; float3 seen; const bool near_ = i < 3 && PictureHit(y + w * 1e-3F * c.halfW, w, 40.0F / gCrystal.y, 10, t, seen); G += P * (1 - R) * (near_ ? seen : GemSky(w, blur)); }
             P *= R; if (max(P.x, max(P.y, P.z)) < .004F) break; b = reflect(b, bn); y -= bn * (2e-5F * c.halfW);
@@ -185,7 +211,7 @@ float4 ShadeGem(uint first, Prim c, Material m, float3 x, float3 d, float3 n, fl
         const float3 one = GemRay(first, c, m, at, w, f, ior, blur); sum += one / (1 + .08F * max(one.x, max(one.y, one.z))); // one glint must not drown the pixel
     }
     sum /= float(rays);
-    const float frost = broken ? 0 : 1 - m.seamPhase.w; if (frost > .001F) { // ground, not polished: tiny scratches spread the light, colours look as through milk
+    const float frost = broken ? 0 : FaceFrost(c, m, x); if (frost > .001F) { // ground, not polished: tiny scratches spread the light, colours look as through milk
         const float3 l = ToLocal(c, x) / c.halfW; const float grain = .85F + .30F * Noise(l * 60.0F, 35u); const float3 dust = lerp(.16F.xxx, m.base2.xyz, .55F); sum = lerp(sum, Lit(n) * dust * (.55F * grain) + sum * .60F, saturate(1.1F * frost));
     }
     return float4(max(sum, 0) / max(1 - .08F * max(sum.x, max(sum.y, sum.z)), .08F) + m.emit.xyz, 1);

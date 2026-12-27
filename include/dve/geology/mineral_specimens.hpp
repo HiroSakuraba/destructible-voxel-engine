@@ -64,6 +64,8 @@ struct OpalSeam {
     float tongues{};            // up to three fingers of rock that reach in from the skin: how thick
     Vec3  tongue_tone{0.44f, 0.345f, 0.23f}; // their colour: sand, clay or ironstone, as the rock outside
     float cracks{};             // how many, up to 4; each runs in from one side
+    int   ground{0};            // 1: the crystal tells how rough each face is
+    int   dop{0};               // a stick is stuck to it: 1 with red wax, 2 with glue, on top; below 0: underneath
     float specks{};             // five dark inclusions: how big
     [[nodiscard]] bool plain() const noexcept { return bars <= 0 && tongues <= 0.0f && cracks < 0.5f && specks <= 0.0f; }
 };
@@ -173,6 +175,7 @@ struct SpecimenCrystal {
     Vec3         lo{}, hi{};   // bounds, filled in by add_crystal
     std::vector<CrystalFlaw> flaws{}; // chips, cracks and inclusions, see mineral_controls.hpp
     bool         slice{false}; // one piece of a bent crystal: its ends lie inside the next piece
+    std::vector<float> frost{}; // for every face of `form` 0 polished to 1 as sawn; empty: as the material says
 };
 
 struct Softbox {
@@ -566,8 +569,8 @@ struct SpecimenBuffers {
     put(m.seam.dip_x, m.seam.dip_z, m.seam.shift, m.seam.rock);
     put3(m.seam.phase, m.seam.polish);
     put3(m.seam.origin, static_cast<float>(m.seam.natural));
-    put(m.seam.uneven, m.seam.tongues, m.seam.cracks, m.seam.specks);
-    put3(m.seam.tongue_tone, 0.0f);
+    if (m.effect == GemEffect::Opal) put(m.seam.uneven, m.seam.tongues, m.seam.cracks, m.seam.specks); else put(static_cast<float>(m.seam.dop), 0.0f, 0.0f, 0.0f); // only opal has such flaws
+    put3(m.seam.tongue_tone, static_cast<float>(m.seam.ground));
     return g;
 }
 
@@ -679,6 +682,7 @@ inline void build_tree(std::vector<SpecimenNodeGPU>& nodes, std::vector<std::uin
             b.planes.push_back({n.x, n.y, n.z, q.d});
         }
         if (c.dome.x > 0.0f) { g.spare = 1.0f; b.planes.push_back({c.dome.x, c.dome.y, c.dome.z, 0.0f}); } // right after the faces
+        if (!c.frost.empty()) for (std::size_t k = 0; k < c.form.size(); k += 4U) { const auto at = [&](std::size_t i) { return i < c.frost.size() ? c.frost[i] : 0.0f; }; b.planes.push_back({at(k), at(k + 1U), at(k + 2U), at(k + 3U)}); } // then how rough each face is, four to a row
         g.flaw_start = static_cast<std::uint32_t>(b.planes.size());
         g.flaw_count = static_cast<std::uint32_t>(c.flaws.size());
         for (const auto& q : c.flaws) {

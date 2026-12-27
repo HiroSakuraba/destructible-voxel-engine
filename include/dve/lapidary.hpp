@@ -1,9 +1,11 @@
 #pragma once
-// Gem cutting as a game: rough opal, four machines, a score, and opalized wood as the prize for patience.
+// Gem cutting as a game: rough opal and four machines, clear stones and the faceting machine, a torch, a score, and opalized wood as the prize for patience.
 // The rules only: no window and no drawing. The player (dve_player --lapidary) and tests use the same class.
 // docs/LAPIDARY.md
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -12,6 +14,7 @@
 #include <vector>
 
 #include "dve/geology/gem_cutting.hpp"
+#include "dve/lapidary_facets.hpp"
 
 namespace dve::lapidary {
 
@@ -23,6 +26,8 @@ struct GemOnBench {
     bool precious{true};                        // false: common opal, without play of colour
     std::array<float, 3> middle{};              // where the middle of `piece` lies in the grown stone, metres
     float unit{};                               // metres in one half width
+    float index{};                              // how much it bends light
+    std::function<float(geo::Vec3)> crust;      // above 0 where rock covers the uncut stone, in half widths; empty: bare
     struct Look { float colour{}, opal{}, volume{}, crack{}, speck{}; }; // seen from above: share of the face with play of colour, of opal, of cracks and of dark inclusions; volume in cubic half widths
     [[nodiscard]] Look look(const geo::GemWorkpiece& worked, int n = 48) const;
 };
@@ -34,16 +39,20 @@ struct Rules {
     float sizeMeters{0.030F};  // width of a rough stone; from the box they come 0.65 to 1.5 times as wide
     float caratPrice{1500.0F}; // US dollars for a carat of a face without fault; less for anything less, and far less without fire
     float rareCarats{10.0F};  // a pro cut of this weight is a rare one
+    float clearMeters{0.032F}, rareClearCarats{100.0F}, proClearScore{92.0F}; // the same for clear stones, which are found larger
+    float clearYield{0.30F};  // share of a clear rough that is full marks
+    float torchReach{1.1F};   // how far the torch shines into opal, in half widths
+    float glueTilt{0.25F}, waxTilt{3.0F}; // how crooked a stone may sit after a transfer, degrees
 };
 
-enum class Machine : std::uint8_t { Saw, Grinder, Dome, Polish };
+enum class Machine : std::uint8_t { Saw, Grinder, Dome, Polish, Facet };
 [[nodiscard]] const char* machine_name(Machine) noexcept;
 
-struct Stone { std::string name, about, make; bool wood{}; }; // `make` holds no work yet
-// Every rough of the opal presets, opalized wood last
+struct Stone { std::string name, about, make; bool wood{}; bool clear{}; }; // `make` holds no work yet
+// Every rough of the opal presets, then clear stones for the faceting machine, opalized wood last
 [[nodiscard]] std::vector<Stone> stones(std::string* error = nullptr);
 
-struct Score { float points{}, face{}, weight{}, polish{}, shape{}, left{}, clean{1.0F}, carats{}, dollars{}, colour{}; bool rare{}; bool pro{}; std::string words; }; // parts from 0 to 1; left: share of the rough that is still there; clean: 1 without a crack or speck on the face; rare: a pro cut that is large as well; colour: share of the face with fire (common opal: of opal)
+struct Score { float points{}, face{}, weight{}, polish{}, shape{}, left{}, clean{1.0F}, carats{}, dollars{}, colour{}, light{}, match{}; bool rare{}; bool pro{}; std::string words; }; // parts from 0 to 1; left: share of the rough that is still there; clean: 1 without a crack or speck on the face; rare: a pro cut that is large as well; colour: share of the face with fire (common opal: of opal); clear stones: light: against what the design can do, match: how well the facets meet
 
 class Game {
 public:
@@ -72,6 +81,32 @@ public:
     [[nodiscard]] int grit() const noexcept { return grit_; } // 0 the coarsest wheel, 7 the finest
     [[nodiscard]] geo::Vec3 way() const noexcept; // the side the machine works on
     [[nodiscard]] float blade_at() const;         // where the saw will cut, along way()
+    // The torch, held against the side of way(): what it shows, as the picture does. Lit: light got in
+    struct Glimpse { bool lit{}, crack{}, dark{}; float colour{-1.0F}, deep{}; std::string words; }; // colour: millimetres down to the first play of colour, below 0: none seen; deep: how far the light went
+    [[nodiscard]] Glimpse shine() const;
+    [[nodiscard]] geo::Vec3 touch() const; // where the torch touches, in half widths from the middle
+
+    // The faceting machine. The pavilion is cut first, then the stone goes onto another stick for the crown
+    [[nodiscard]] bool clear() const noexcept { return stone() != nullptr && stone()->clear; }
+    [[nodiscard]] const Sheet& sheet() const noexcept { return sheet_; }
+    void next_sheet();
+    [[nodiscard]] const Round& round() const noexcept { return sheet_.rounds[static_cast<std::size_t>(round_)]; }
+    [[nodiscard]] int round_at() const noexcept { return round_; }
+    void next_round(int by) noexcept { round_ = std::clamp(round_ + by, 0, static_cast<int>(sheet_.rounds.size()) - 1); arm_ = 0.0F; }
+    void next_lap(int by) noexcept { lap_ = std::clamp(lap_ + by, 0, static_cast<int>(kLaps.size()) - 1); }
+    [[nodiscard]] int lap() const noexcept { return lap_; }
+    void cheat(float teeth) noexcept { cheat_ = std::clamp(cheat_ + teeth, -6.0F, 6.0F); }      // the cheater knob: turns the stone between two teeth
+    void bend(float degrees) noexcept { arm_ = std::clamp(arm_ + degrees, -10.0F, 10.0F); }     // away from the angle on the sheet
+    [[nodiscard]] float arm() const noexcept { return std::clamp(std::abs(round().angle) + arm_, 0.0F, 90.0F); }
+    [[nodiscard]] float tooth() const noexcept { return round().start + cheat_; }
+    [[nodiscard]] geo::Vec3 facet_at(int k) const { return piece_.tier_way(arm(), tooth(), kTeeth, round().count, k, round().angle < 0.0F); }
+    [[nodiscard]] float to_go() const; // until the facets of this round meet the design, half widths
+    [[nodiscard]] const geo::GemWorkpiece& piece() const noexcept { return piece_; }
+    [[nodiscard]] bool crown_out() const noexcept { return piece_.dops() > 0; }
+    // Onto the second stick. Glue is slow and true; wax is quick, but the stone may shift in it. A crooked stone cannot be set right, a turned one can: cheat()
+    [[nodiscard]] bool transfer(bool wax, std::string* error = nullptr);
+    void soak() noexcept { loose_ = true; } // off the stick, to look at it
+
     // Runs the machine once. False, and nothing changed, when it cannot be done
     [[nodiscard]] bool work(std::string* error = nullptr);
 
@@ -98,6 +133,9 @@ private:
     Rules rules_; std::vector<Stone> stones_; std::size_t at_{static_cast<std::size_t>(-1)}; std::uint32_t seed_{1U}, taken_{};
     std::shared_ptr<const GemOnBench> gem_; geo::GemWorkpiece piece_{geo::CrystalForm{}}; float whole_{};
     std::string steps_; Machine machine_{Machine::Saw}; float turn_{0.0F}, tilt_{90.0F}, saw_{0.30F}, grind_{0.05F}, ratio_{1.3F}; int outline_{0}, grit_{0};
+    Sheet sheet_{make_sheet(0, 1.544F)}; int which_{}, round_{}, lap_{}; float cheat_{}, arm_{}; bool loose_{}, waxed_{};
+    geo::GemWorkpiece before_{geo::CrystalForm{}}; std::string lately_; // the last round and the stone before it: touches with the same lap become one step
+    [[nodiscard]] Score judge_clear() const; [[nodiscard]] bool facet(std::string* error); [[nodiscard]] const ClearStone* kind() const noexcept;
     double seconds_{}, earned_{}; int pro_{}, finished_{}, rare_{}; float best_{};
 };
 

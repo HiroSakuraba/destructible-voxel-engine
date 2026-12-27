@@ -23,7 +23,22 @@ def save(p,j,prims):
     name=os.path.basename(p)[:-4]; g={'asset':{'version':'2.0'},'scene':0,'scenes':[{'nodes':[0]}],'nodes':[{'name':name,'mesh':0}],'meshes':[{'name':name,'primitives':ps}],'materials':[j['materials'][m] for m in used],'accessors':acc,'bufferViews':views,'buffers':[{'byteLength':len(blob)}]}
     if j.get('extensionsUsed'): g['extensionsUsed']=j['extensionsUsed']
     s=json.dumps(g,separators=(',',':')).encode(); s+=b' '*(-len(s)%4); open(p,'wb').write(struct.pack('<4sIIII',b'glTF',2,28+len(s)+len(blob),len(s),0x4E4F534A)+s+struct.pack('<II',len(blob),0x004E4942)+bytes(blob))
-for f,moving in (('BenchSaw',('Shaft','Guard')),('CabbingMachine',('WheelShaft',)),('FacetingMachine',('Lap',))):
+# The mast of the faceting machine stands loose on the body: pieces of the root bone that lie wholly within its foot and post
+def mast(pos,jt,idx,root):
+    up=list(range(len(pos))); seen={}
+    def top(x):
+        while up[x]!=x: up[x]=up[up[x]]; x=up[x]
+        return x
+    for i,q in enumerate(pos):
+        k=(jt[i][0],)+tuple(round(c,5) for c in q); w=seen.setdefault(k,i)
+        if w!=i: up[top(i)]=top(w)
+    for t in range(0,len(idx),3): up[top(idx[t+1])]=top(idx[t]); up[top(idx[t+2])]=top(idx[t])
+    out=set()
+    for i in set(idx):
+        q=pos[i]
+        if not(root[jt[i][0]] and .06<q[0]<.18 and .155<q[1]<.47 and -.05<q[2]<.01): out.add(top(i))
+    return [top(i) not in out for i in range(len(pos))]
+for f,moving in (('BenchSaw',('Shaft','Guard')),('CabbingMachine',('WheelShaft',)),('FacetingMachine',('Lap','Index','Tilt','Height'))):
     j,b=load(src+'/'+f+'.glb'); sk=j['skins'][0]['joints']; name=[j['nodes'][q]['name'] for q in sk]; up={c:i for i,q in enumerate(j['nodes']) for c in q.get('children',[])}
     for m in j['materials']: # the player draws no see-through materials on ordinary meshes: small gems become solid
         if m['name'].startswith('M_Gem'): m.get('extensions',{}).pop('KHR_materials_transmission',None)
@@ -39,13 +54,15 @@ for f,moving in (('BenchSaw',('Shaft','Guard')),('CabbingMachine',('WheelShaft',
         if 'mesh' not in node: continue
         for p in j['meshes'][node['mesh']]['primitives']:
             if p.get('material') in clear: continue
-            a=p['attributes']; pos=read(j,b,a['POSITION']); nor=read(j,b,a['NORMAL']); uv=read(j,b,a['TEXCOORD_0']) if 'TEXCOORD_0' in a else None; jt=read(j,b,a['JOINTS_0']); idx=[r[0] for r in read(j,b,p['indices'])]; new={}
+            a=p['attributes']; pos=read(j,b,a['POSITION']); nor=read(j,b,a['NORMAL']); uv=read(j,b,a['TEXCOORD_0']) if 'TEXCOORD_0' in a else None; jt=read(j,b,a['JOINTS_0']); idx=[r[0] for r in read(j,b,p['indices'])]; new={}; loose=mast(pos,jt,idx,[q=='Body' for q in of]) if f=='FacetingMachine' else None
             for t in range(0,len(idx),3):
-                w=of[jt[idx[t]][0]]; e=new.setdefault(w,({},[],[],[],[]))
+                w='Mast' if loose and loose[idx[t]] else of[jt[idx[t]][0]]; e=new.setdefault(w,({},[],[],[],[]))
                 for i in idx[t:t+3]:
                     if i not in e[0]: e[0][i]=len(e[1]); e[1].append(pos[i]); e[2].append(nor[i]); uv and e[3].append(uv[i])
                     e[4].append(e[0][i])
-            for w,e in new.items(): got.setdefault(w,[]).append((p.get('material',0),e[1],e[2],e[3],e[4]))
+            for w,e in new.items():
+                if w=='Index' and j['materials'][p.get('material',0)]['name'].startswith('M_Gem'): continue # the player's own stone goes there
+                got.setdefault(w,[]).append((p.get('material',0),e[1],e[2],e[3],e[4]))
     for w,pr in got.items():
         if w=='Guard': continue # only its screw is left without the clear screen
         save(out+'/'+f+'_'+w+'.glb',j,pr); print(f,w,'triangles',sum(len(q[4])//3 for q in pr))

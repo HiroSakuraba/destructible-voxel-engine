@@ -23,6 +23,8 @@
 - Opal in its rock (`hold=`): seams, cracks, pores, gas bubbles, thunderegg stars, wood grain, tree rings, blocks, whole logs and nut shells, in any rock, rough, sawn or domed; an opal section with 83 presets. New rocks: mudstone, red-mudstone,
   claystone, ironstone, bentonite, silcrete, dacite, perlite, thunderegg, opalized-wood; tuff, sandstone, basalt and obsidian reworked after photographs; new dials `rings`, `clods`, `pearls`. A sawn crust keeps its grain.
 - Gem cutting as a game (`dve/lapidary.hpp`, docs/LAPIDARY.md): rough opals, saw, grinder, dome and polish, a score, saved progress, and opalized wood as the prize after 20 hours or 25 pro cuts. Played in the workshop: `dve_player --lapidary`, with a wet saw, a cabbing machine and a faceting machine.
+  A torch shows what lies inside a rough before the first cut, and twelve clear stones can be cut on the faceting machine: three plans, six laps, a transfer to
+  the second stick that can go wrong, and a score from the light that comes back.
 - Rough opal with `flawed=`: uneven bars, fingers of rock, cracks and dark inclusions, the same in the picture and in the rules of the game.
 - Domes cut with `work=cab:` are never taller than a real cabochon: a high stone loses from the back.
 - Opal cutting: rough opal with bars of colour, potch and ironstone inside and a crust of real rock (`crust=`), and `work=` to saw, grind, facet, dome, sand and polish it. The colour shows

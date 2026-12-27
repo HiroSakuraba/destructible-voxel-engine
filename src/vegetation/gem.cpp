@@ -99,7 +99,8 @@ bool grow_gem(const std::string& name, std::map<std::string, std::string>& setti
     if (g.effect != GemEffect::None && !take_color(settings, "effect_color", tint, error)) return false;
 
     Float3 potch = name == "black-opal" ? Float3{0.070F, 0.100F, 0.150F} : name == "boulder-opal" ? Float3{0.52F, 0.36F, 0.20F} : name == "fire-opal" ? Float3{0.62F, 0.26F, 0.07F} : Float3{0.55F, 0.55F, 0.54F}; // dull opal: blue-grey, honey, orange, milk
-    geo::OpalSeam seam; std::string work; float wet = 0.0F; if (const auto it = settings.find("work"); it != settings.end()) { work = it->second; settings.erase(it); }
+    float held = 0.0F; if (!opal && !take_number(settings, "dop", held, -2.0F, 2.0F, error)) return false; // on a stick: 1 red wax, 2 glue; below 0: underneath
+    geo::OpalSeam seam; seam.dop = static_cast<int>(held); std::string work; float wet = 0.0F; if (const auto it = settings.find("work"); it != settings.end()) { work = it->second; settings.erase(it); }
     if (opal) { // colour in bars through the stone instead of everywhere
         geo::specimen_detail::Random lie{seed * 7411U + 21U}; if (!take_color(settings, "potch", potch, error)) return false; float bars = 0.0F, dip = lie.range(0.02F, 0.22F), polish = -1.0F; const float way = lie.range(0.0F, 6.2831853F); seam.phase = {lie.range(0.0F, 6.2831853F), lie.range(0.0F, 6.2831853F), lie.range(0.0F, 6.2831853F)}; seam.shift = lie.range(-0.25F, 0.25F);
         if (!take_number(settings, "bars", bars, 0.0F, 6.0F, error) || !take_number(settings, "bar", seam.thick, 0.01F, 2.0F, error) || !take_number(settings, "bar_gap", seam.gap, 0.05F, 2.0F, error) || !take_number(settings, "bar_wave", seam.wave, 0.0F, 0.5F, error) ||
@@ -152,13 +153,13 @@ bool grow_gem(const std::string& name, std::map<std::string, std::string>& setti
     m.opal = play; m.opal_more = body; if (!work.empty()) m.roughness = 0.008F;
     geo::GemWorkpiece bench{geo::make_gem_cut(*shape, d).form}; // what the machines have done to it
     if (!work.empty()) { if (geo::make_gem_cut(*shape, d).dome.x > 0.0F) { set_error(error, "work starts from a stone without a dome: cut=rough or a faceted cut"); return false; } std::string why; if (!geo::work_gem(bench, work, why)) { set_error(error, "work: " + why); return false; } }
-    if (seam.polish < 0.0F) seam.polish = work.empty() ? 1.0F : bench.polish(); seam.polish = std::max(seam.polish, 0.9F * wet); seam.origin = bench.origin(); seam.natural = rough ? bench.natural_faces() : 0; if (seam.bars > 0) m.base2 = {potch.x, potch.y, potch.z}; const bool rocky = rough && (bench.dome().x <= 0.0F || lies.hold != OpalHost::Hold::Skin); if (bench.dome().x > 0.0F && crust == "opalized-wood") stone.insert_or_assign("wood_lift", std::to_string(bench.origin().y)); m.seam = seam; made->materials.push_back(m);
+    if (seam.polish < 0.0F) seam.polish = work.empty() ? 1.0F : bench.polish(); seam.polish = std::max(seam.polish, 0.9F * wet); seam.origin = bench.origin(); seam.natural = rough ? bench.natural_faces() : 0; if (seam.bars > 0) m.base2 = {potch.x, potch.y, potch.z}; seam.ground = bench.faceted() ? 1 : 0; const bool rocky = rough && (opal || !crust.empty() || cover > 0.0F) && (bench.dome().x <= 0.0F || lies.hold != OpalHost::Hold::Skin); if (bench.dome().x > 0.0F && crust == "opalized-wood") stone.insert_or_assign("wood_lift", std::to_string(bench.origin().y)); m.seam = seam; made->materials.push_back(m);
 
     // One stone, or a handful spilled on the table: no two of a size, a turn or a tone
     geo::specimen_detail::Random r{seed * 1664525U + 9U}; const int n = static_cast<int>(count); std::vector<std::array<float, 3>> taken;
     for (int i = 0; i < n; ++i) {
         const float w = n == 1 ? 1.0F : r.range(0.72F, 1.12F); d.seed = seed + static_cast<std::uint32_t>(i) * 31U;
-        geo::GemCut c = geo::make_gem_cut(*shape, d); if (!work.empty()) { c.form = bench.form(); c.dome = bench.dome(); } geo::CrystalForm form = c.form; for (auto& f : form) f.d *= w;
+        geo::GemCut c = geo::make_gem_cut(*shape, d); if (!work.empty()) { c.form = bench.form(); c.dome = bench.dome(); } geo::CrystalForm form = c.form; std::vector<float> frost; if (bench.faceted()) for (const auto& f : form) { const float um = bench.scratch(f.n); frost.push_back(um < 0.0F ? 0.0F : 1.0F - geo::GemWorkpiece::polish_of(um)); } for (auto& f : form) f.d *= w;
         Vec3 up{0, 1, 0}, side{1, 0, 0}; const float turn = n == 1 ? 0.0F : r.range(0.0F, 6.2831853F);
         if (pose == "down") up = {0, -1, 0};
         else if (pose == "lying" && c.dome.x <= 0.0F && !rough && std::string_view(shape->name) != "rose") { // it has rolled onto its belly: one of the lowest facets lies on the ground
@@ -174,12 +175,12 @@ bool grow_gem(const std::string& name, std::map<std::string, std::string>& setti
         const geo::CrystalFrame f = geo::specimen_detail::frame_from(about(up), about(side)); const float reach = w * std::max(1.0F, c.half_length);
         float x = 0.0F, z = 0.0F; if (n > 1) for (int tries = 0; tries < 400; ++tries) { const float far_ = std::sqrt(r.unit()) * (1.2F + 0.02F * static_cast<float>(tries)) * std::sqrt(static_cast<float>(n)), a = r.range(0.0F, 6.2831853F); x = far_ * std::cos(a); z = far_ * std::sin(a); if (std::none_of(taken.begin(), taken.end(), [&](const auto& t) { return std::hypot(t[0] - x, t[1] - z) < t[2] + reach; })) break; }
         taken.push_back({x, z, reach});
-        auto& k = geo::add_crystal(*made, std::move(form), {x, 0, z}, f, w, w * (c.dome.x > 0.0F ? c.dome.y : 0.8F), 0U, n == 1 ? 1.0F : r.range(0.85F, 1.18F)); k.dome = c.dome * w;
+        auto& k = geo::add_crystal(*made, std::move(form), {x, 0, z}, f, w, w * (c.dome.x > 0.0F ? c.dome.y : 0.8F), 0U, n == 1 ? 1.0F : r.range(0.85F, 1.18F)); k.dome = c.dome * w; k.frost = std::move(frost);
         k.id = geo::pcg_u32(seed * 7919U + static_cast<std::uint32_t>(i) * 104729U); const float lift = -k.lo.y; k.center.y += lift; k.lo.y += lift; k.hi.y += lift; // all stand on the same ground
     }
     std::shared_ptr<lapidary::GemOnBench> on_bench; if (n == 1 && geo::make_gem_cut(*shape, d).dome.x <= 0.0F) { // what a game needs to know to go on working on it
         const float reach_ = std::max(1.0F, d.ratio > 0.0F ? d.ratio : shape->ratio); OpalHost in = lies; in.long_ = reach_; in.salt = seed * 977U + 5U;
-        on_bench = std::make_shared<lapidary::GemOnBench>(lapidary::GemOnBench{bench, seam, in.hold == OpalHost::Hold::Skin ? std::function<float(Vec3)>{} : [in](Vec3 q) { return in.opal(q); }, opal && strength > 0.0F});
+        on_bench = std::make_shared<lapidary::GemOnBench>(lapidary::GemOnBench{bench, seam, in.hold == OpalHost::Hold::Skin ? std::function<float(Vec3)>{} : [in](Vec3 q) { return in.opal(q); }, opal && strength > 0.0F}); on_bench->index = g.ior;
     }
     std::function<float(Vec3)> bark;
     if (rocky) { // crumbly rock round the back and sides, broken away in front
@@ -195,6 +196,7 @@ bool grow_gem(const std::string& name, std::map<std::string, std::string>& setti
             const float gap = 0.45F * front + 1.15F * geo::fbm_3d(q * 1.6F, 4, s) + 0.55F * geo::fbm_3d(q * 5.5F, 3, s + 7U) + shrink - 0.22F, open = std::clamp(gap * 7.0F, 0.0F, 1.0F), lump = 0.5F + 1.2F * geo::fbm_3d(q * 2.3F, 3, s + 1U);
             return {std::lerp(0.045F + 0.08F * std::max(lump, 0.0F) + 0.035F * geo::fbm_3d(q * 7.0F, 3, s + 2U) + 0.026F * geo::fbm_3d(q * 19.0F, 3, s + 5U), -0.06F, open), 0.0F};
         };
+        if (on_bench) on_bench->crust = [still](Vec3 q) { return still(q)[0]; };
         const std::shared_ptr<const StillRock> known = draft > 0.5F ? StillRock::of(stone_key, still, {1.3F * long_, 1.3F, 1.3F}, 0.022F) : nullptr;
         const auto body = [=](Vec3 p, bool open_) {
             const Vec3 q = p - mid + from; float in = 1.0e9F; for (const auto& f : whole) in = std::min(in, f.d - geo::dot3(f.n, q));

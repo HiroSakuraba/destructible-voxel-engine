@@ -63,12 +63,16 @@ private:
     [[nodiscard]] Float3 spot() const;  // on the bench: what the eye looks at
     [[nodiscard]] float nearness() const;
     void say(std::string words);
+    // The arm of the faceting machine: where its pivot is, how far the quill leans from upright and how far it is turned (metres, radians)
+    struct Arm { Float3 pivot{}; float lean{}, turn{}; Pose stone{}; };
+    [[nodiscard]] Arm arm() const;
+    [[nodiscard]] float down() const noexcept; // 0 in the hand, 1 on the lap
 
     LapidaryBenchOptions options_; lapidary::Game game_; vegetation::VegetationField field_;
     std::vector<std::pair<std::string, std::shared_ptr<const CookedPolygonAsset>>> parts_;
     std::future<Grown> growing_; std::string shown_, asked_; bool shownDraft_{}, askedDraft_{};
     Pose stone_{}; Float3 look_{}; bool fresh_{true};
-    double running_{-1.0}, length_{1.0}, idle_{}, held_{-1.0}, sinceSave_{}, inspect_{}; float spin_{}, atSaw_{}, closer_{1.0F};
+    double running_{-1.0}, length_{1.0}, idle_{}, held_{-1.0}, sinceSave_{}, inspect_{}, setting_{}; float spin_{}, atSaw_{}, closer_{1.0F}, dark_{}; bool torch_{}, crown_{}; // held to the stone; seen from above
     geo::Vec3 workedSide_{0, 1, 0}; std::string words_, title_;
 };
 

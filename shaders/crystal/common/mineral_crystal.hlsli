@@ -52,8 +52,8 @@ struct Material {
     float4 seamLie;   // x, z = how steeply they lie, z = height of the middle one, w = half thickness of the opal between ironstone (0 = none)
     float4 seamPhase; // xyz = from the seed, w = polish: 0 as sawn, 1 a mirror (or wet)
     float4 seamFrom;  // xyz = where the middle of the worked stone lies in the uncut one, w = faces that are still as they broke, the first ones
-    float4 seamFlaw;  // x = bars thin out and break off, y = fingers of rock, z = number of cracks, w = size of dark inclusions
-    float4 seamSand;  // rgb = colour of those fingers
+    float4 seamFlaw;  // x = bars thin out and break off, y = fingers of rock, z = number of cracks, w = size of dark inclusions; not opal: x = stick held on by 1 red wax, 2 glue, below 0 underneath
+    float4 seamSand;  // rgb = colour of those fingers, w = 1: how rough each face is stands after the faces (and the dome), four to a row
 };
 struct Light { float4 dirTanW; float4 upTanH; float4 colorSoft; };
 struct Frame {

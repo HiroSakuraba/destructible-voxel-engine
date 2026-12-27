@@ -52,8 +52,7 @@ bool TraceSceneGrid(float3 origin, float3 dir, float maxDistance, out GridHit hi
     int entryAxis = -1;
     if (tNear > 0.0F) entryAxis = (lo.x >= lo.y && lo.x >= lo.z) ? 0 : (lo.y >= lo.z ? 1 : 2);
     const float3 start = origin + dir * (tEnter + 1.0e-4F * cell);
-    int3 c = (int3)floor((start - gmin) / cell);
-    c = clamp(c, int3(0, 0, 0), (int3)gGridSize.xyz - 1);
+    int3 c = clamp((int3)floor((start - gmin) / cell), int3(0, 0, 0), (int3)gGridSize.xyz - 1);
     const int3 stepDir = int3(dir.x >= 0.0F ? 1 : -1, dir.y >= 0.0F ? 1 : -1, dir.z >= 0.0F ? 1 : -1);
     const float3 boundary = gmin + (float3(c) + float3(stepDir.x > 0 ? 1.0F : 0.0F, stepDir.y > 0 ? 1.0F : 0.0F,
                                                         stepDir.z > 0 ? 1.0F : 0.0F)) * cell;
@@ -63,8 +62,9 @@ bool TraceSceneGrid(float3 origin, float3 dir, float maxDistance, out GridHit hi
     int axisCrossed = entryAxis;
     [loop] for (int i = 0; i < 384; ++i) {
         if (gGridSize.w > 0.0F && CoarseBlockEmpty(c)) {
-            // Empty block: jump to where the ray leaves it, then continue stepping from there.
-            const int3 blockLow = (c / kCoarseBlock) * kCoarseBlock;
+            // Empty block: advance cleanly to the exact neighbouring integer cell
+            // across the exited block face so grazing rays never stall on FP32 rounding.
+            const int3 blockLow = c & ~(kCoarseBlock - 1);
             const float3 edge = gmin + (float3(blockLow) + float3(stepDir.x > 0 ? kCoarseBlock : 0, stepDir.y > 0 ? kCoarseBlock : 0,
                                                                   stepDir.z > 0 ? kCoarseBlock : 0)) * cell;
             const float3 tBlock = (edge - origin) * inv;
@@ -75,8 +75,14 @@ bool TraceSceneGrid(float3 origin, float3 dir, float maxDistance, out GridHit hi
             if (tOut >= tExit) break;
             tEntry = tOut;
             axisCrossed = axis;
-            const float3 skipPoint = origin + dir * (tOut + 1.0e-4F * cell);
-            c = clamp((int3)floor((skipPoint - gmin) / cell), int3(0, 0, 0), (int3)gGridSize.xyz - 1);
+            const int3 limit = (int3)gGridSize.xyz - 1;
+            int3 nextCell = clamp((int3)floor((origin + dir * tOut - gmin) / cell),
+                                  blockLow, min(blockLow + (kCoarseBlock - 1), limit));
+            if (axis == 0) nextCell.x = blockLow.x + (stepDir.x > 0 ? kCoarseBlock : -1);
+            else if (axis == 1) nextCell.y = blockLow.y + (stepDir.y > 0 ? kCoarseBlock : -1);
+            else nextCell.z = blockLow.z + (stepDir.z > 0 ? kCoarseBlock : -1);
+            if (any(nextCell < 0) || any(nextCell > limit)) break;
+            c = nextCell;
             const float3 nextBoundary = gmin + (float3(c) + float3(stepDir.x > 0 ? 1.0F : 0.0F, stepDir.y > 0 ? 1.0F : 0.0F,
                                                                   stepDir.z > 0 ? 1.0F : 0.0F)) * cell;
             tMax = (nextBoundary - origin) * inv;

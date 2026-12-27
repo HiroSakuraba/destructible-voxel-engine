@@ -85,33 +85,36 @@ float InfraredLamp(float3 p, float3 n, float wrap) {
     return UltravioletAt(float4(gCameraWorldPosition.xyz, gBand.z), float4(forward, gBand.w), float4(0, 0, -1, gBandMore.x), p, n, wrap);
 }
 
+// What the screen pass found at this pixel: ambient occlusion, contact shadows of the sun, the lamp and the black light
+static float4 gScreenShade = 1.0F;
+static float gShadowTurn = 0.0F;
+static const float2 kShadowDisk[12] = {
+    float2(0.4082F, 0.0000F), float2(-0.5214F, 0.4776F), float2(0.0798F, -0.9094F), float2(0.6572F, 0.8572F),
+    float2(-1.2060F, -0.2133F), float2(1.1425F, -0.7267F), float2(-0.3821F, 1.4215F), float2(-0.7288F, -1.4032F),
+    float2(1.5811F, 0.5774F), float2(-1.6449F, 0.6790F), float2(0.7929F, -1.6945F), float2(0.5860F, 1.8681F)}; // texels
 // Percentage-closer sample of one cascade tile, clamped to the tile interior (the atlas has no
 // gutters). 1 = lit. Static and dynamic layers are both depth atlases of the same layout.
+// Twelve places on a disk, turned from pixel to pixel: no steps along the edge as with a 3x3 box.
 float LiveShadowTile(Texture2D<float> atlas, SamplerComparisonState comparison, float2 uv,
                      float depth, float4 scaleOffset, float2 texel) {
     const float2 tileMinimum = scaleOffset.zw + 0.5F * texel;
     const float2 tileMaximum = scaleOffset.zw + scaleOffset.xy - 0.5F * texel;
+    float2 turn; sincos(gShadowTurn, turn.y, turn.x); const float4 turned = float4(turn, -turn.y, turn.x) * texel.xyxy;
     float sum = 0.0F;
-    [unroll] for (int y = -1; y <= 1; ++y)
-        [unroll] for (int x = -1; x <= 1; ++x)
-            sum += atlas.SampleCmpLevelZero(comparison, clamp(uv + float2(x, y) * texel, tileMinimum, tileMaximum), depth);
-    return sum / 9.0F;
+    [unroll] for (uint i = 0u; i < 12u; ++i)
+        sum += atlas.SampleCmpLevelZero(comparison, clamp(uv + kShadowDisk[i].x * turned.xy + kShadowDisk[i].y * turned.zw, tileMinimum, tileMaximum), depth);
+    return sum / 12.0F;
 }
 
-// What the screen pass found at this pixel: ambient occlusion, contact shadows of the sun, the lamp and the black light
-static float4 gScreenShade = 1.0F;
-static float gShadowTurn = 0.0F;
 void BeginShade(float2 pixel) {
     uint width, height; gAmbientOcclusion.GetDimensions(width, height);
     gScreenShade = gAmbientOcclusion.SampleLevel(gAmbientOcclusionSampler, pixel / float2(max(width, 1u), max(height, 1u)), 0.0F);
     gShadowTurn = 6.2831853F * frac(52.9829189F * frac(dot(floor(pixel), float2(0.06711056F, 0.00583715F))));
 }
-DVE_NOINLINE float LiveSunMaps(float3 worldPosition, float3 geometricNormal) {
-    const uint cascadeCount = min((uint)gCameraForwardCascadeCount.w, 4u);
-    if (cascadeCount == 0u || gCascadeDepth[1].z > 0.5F) return 1.0F; // the second: virtual shadow maps, in gScreenShade
-    const float viewDepth = dot(worldPosition - gCameraWorldPosition.xyz, gCameraForwardCascadeCount.xyz);
-    if (viewDepth < 0.0F || viewDepth > gCascadeSplitFar[cascadeCount - 1u]) return 1.0F;
-    const uint c = min(SelectShadowCascade(viewDepth, gCascadeSplitFar), cascadeCount - 1u);
+// `covered` says whether this cascade's tile reaches the receiver at all; outside it the
+// answer is 1 (lit) for want of a map, which must not be faded towards (see LiveSunMaps).
+DVE_NOINLINE float LiveSunCascade(uint c, float3 worldPosition, float3 geometricNormal, out bool covered) {
+    covered = false;
     const float radius = max(gCascadeCenterRadius[c].w, 1.0e-5F);
     // Normal offset scales with the cascade's texel footprint so distant cascades do not acne.
     const float texelMeters = 2.0F * radius * gShadowAtlasTexelBias.x / max(gCascadeAtlasScaleOffset[c].x, 1.0e-6F);
@@ -122,6 +125,7 @@ DVE_NOINLINE float LiveSunMaps(float3 worldPosition, float3 geometricNormal) {
     const float range = max(gCascadeDepth[c].y - gCascadeDepth[c].x, 1.0e-5F);
     const float depth = (dot(p, gCascadeForward[c].xyz) - gCascadeDepth[c].x - gShadowAtlasTexelBias.z) / range;
     if (depth > 1.0F) return 1.0F;
+    covered = true;
     if (gCascadeDepth[0].z > 0.0F) {
         ShadowLens l; l.wide = radius; l.nearest = gCascadeDepth[c].x; l.farthest = gCascadeDepth[c].y; l.lamp = 0.0F; l.size = gCascadeDepth[0].z;
         return SoftShadow(gCascadedStaticShadowDepth, gCascadedShadowSampler, gCascadedDynamicShadowDepth, gDynamicShadowSampler, l, tileUv, dot(p, gCascadeForward[c].xyz) - gShadowAtlasTexelBias.z,
@@ -133,6 +137,22 @@ DVE_NOINLINE float LiveSunMaps(float3 worldPosition, float3 geometricNormal) {
         LiveShadowTile(gCascadedStaticShadowDepth, gCascadedShadowSampler, atlasUv, depth, gCascadeAtlasScaleOffset[c], texel),
         LiveShadowTile(gCascadedDynamicShadowDepth, gDynamicShadowSampler, atlasUv, depth, gCascadeAtlasScaleOffset[c], texel));
     return lit;
+}
+float LiveSunMaps(float3 worldPosition, float3 geometricNormal) {
+    const uint cascadeCount = min((uint)gCameraForwardCascadeCount.w, 4u);
+    if (cascadeCount == 0u || gCascadeDepth[1].z > 0.5F) return 1.0F; // the second: virtual shadow maps, in gScreenShade
+    const float viewDepth = dot(worldPosition - gCameraWorldPosition.xyz, gCameraForwardCascadeCount.xyz);
+    if (viewDepth < 0.0F || viewDepth > gCascadeSplitFar[cascadeCount - 1u]) return 1.0F;
+    const uint c = min(SelectShadowCascade(viewDepth, gCascadeSplitFar), cascadeCount - 1u);
+    // The last 15% of a cascade fades into the next one, so no line shows where they meet
+    const float from = c > 0u ? gCascadeSplitFar[c - 1u] : 0.0F, w = c + 1u < cascadeCount ? CascadeBlendWeight(viewDepth, lerp(from, gCascadeSplitFar[c], 0.85F), gCascadeSplitFar[c]) : 0.0F;
+    bool covered; const float lit = LiveSunCascade(c, worldPosition, geometricNormal, covered);
+    [branch] if (w <= 0.0F) return lit;
+    // Each cascade is fitted to its own slice of the view, so with a narrow view and the sun
+    // across it the next tile may not reach back into this fade at all; fading towards its
+    // "lit" would brighten a shadowed receiver, so fade only where it truly covers.
+    bool nextCovered; const float next = LiveSunCascade(c + 1u, worldPosition, geometricNormal, nextCovered);
+    return nextCovered ? lerp(lit, next, w) : lit;
 }
 float LiveSunVisibility(float3 worldPosition, float3 geometricNormal) {
     return lerp(1.0F, min(LiveSunMaps(worldPosition, geometricNormal), gScreenShade.g), saturate(gSunColorShadowStrength.w));

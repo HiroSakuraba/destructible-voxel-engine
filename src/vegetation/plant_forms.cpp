@@ -346,6 +346,7 @@ bool plant_of_voxels(const PlantAsset& plant, const CookedVoxelAsset& voxels, Pl
             cubes.emplace(key({corner.x * 8 + at.x, corner.y * 8 + at.y, corner.z * 8 + at.z}), dense[i]);
         }
     }
+    out.damp = plant.damp; out.drips = plant.drips; drips_on_cubes(out.drips, voxels.voxelSizeMeters, [&](Int3 v) { return cubes.contains(key(v)); });
     float side = voxels.voxelSizeMeters;
     for (int l = 0; l < 4 && cubes.size() > 8U; ++l) {
         out.levels.push_back(mesh_cubes(cubes, side, looks, place, key, plant.light ? 8 : 64));
@@ -385,6 +386,7 @@ bool plant_of_voxels(const PlantAsset& plant, const CookedVoxelAsset& voxels, Pl
         // The next level's cubes are still about three pixels wide when it takes over
         out.levels[l].minimumPixels = l + 1U == out.levels.size() ? 0.0F : 1.5F * out.heightMeters / cube;
     }
+    if (out.autumn.tiles >= 0.0F) wet_by_drips(out);
     return make_picture(out, 256U, out.picture);
 }
 

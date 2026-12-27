@@ -123,6 +123,14 @@ voxel 0.03
 light sky=cave azimuth=170 height=24 exposure=0.62
 view main x=1 z=4.2 eye=1.9 to_x=0 to_z=0 to_eye=1.2 fov=66
 
+preset dripping-straw-cave
+about A low wet cave: rows of straws with a drop on each end over smooth waxy stalagmites
+tags dripstone water dripping wet straws limestone
+make cave:chamber width=4.4 tall=1.5 deep=3.8 hill=0.2 straws=900 icicles=160 stalactites=14 draperies=1 stalagmites=40 columns=2 shelves=0 blades=0 curtains=5 popcorn=0 clouds=0 fringe=0 grapes=0 ridges=0 pearls=0 crust=0 pools=0 tiers=0.12 flutes=0.10 knobs=0.4 stretch=0.8 thick=1.25 wet=1 stain=0.6 white=0.35 glow=1 drips=1 drip_rate=1.5 rock_color=#a4683c rock_color2=#6e4a30
+voxel 0.02
+light sky=cave azimuth=176 height=14 exposure=0.7
+view main x=0.2 z=2.1 eye=0.95 to_x=0 to_z=0 to_eye=0.78 fov=58
+
 preset hanging-stalactites
 about Stalactites hanging from a patch of roof
 tags dripstone roof

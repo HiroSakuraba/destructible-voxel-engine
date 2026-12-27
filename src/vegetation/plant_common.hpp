@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -55,4 +56,6 @@ void shade_crown(PlantLevel& level, Float3 low, Float3 high);
 void add_wind(PlantLevel& level, float low, float height, bool keepPhase = false, bool still = false);
 void number_leaves(PlantAsset& plant);
 bool make_picture(const PlantAsset& plant, std::uint32_t size, PlantPicture& out);
+void wet_by_drips(PlantAsset& plant); // marks the points round the tips that drip and round the places where drops land
+void drips_on_cubes(std::vector<PlantDrip>& all, float side, const std::function<bool(Int3)>& full);
 } // namespace dve::vegetation

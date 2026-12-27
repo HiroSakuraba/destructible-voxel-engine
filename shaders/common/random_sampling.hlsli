@@ -18,12 +18,10 @@ float2 Hash2(uint seed) {
 
 
 // Van der Corput radical inverse in base two, used by the Hammersley sequence.
+// Keep the reversebits intrinsic: the hand-written mask-and-shift swaps returned 0 for every index on
+// an Intel Arc B580 (Windows driver 32.0.101.9261) in generate_ao_rays, so all of a pixel's rays went one way.
 float RadicalInverseBase2(uint bits) {
-    bits = (bits << 16u) | (bits >> 16u);
-    bits = ((bits & 0x55555555u) << 1u) | ((bits & 0xAAAAAAAAu) >> 1u);
-    bits = ((bits & 0x33333333u) << 2u) | ((bits & 0xCCCCCCCCu) >> 2u);
-    bits = ((bits & 0x0F0F0F0Fu) << 4u) | ((bits & 0xF0F0F0F0u) >> 4u);
-    bits = ((bits & 0x00FF00FFu) << 8u) | ((bits & 0xFF00FF00u) >> 8u);
+    bits = reversebits(bits);
     return float(bits) * 2.3283064365386963e-10F;
 }
 

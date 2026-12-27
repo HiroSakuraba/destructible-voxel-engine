@@ -1,6 +1,7 @@
 #include "foliage_pass.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -15,6 +16,15 @@ using vegetation::PlantInstance;
 using Row = std::array<float, 4>;
 constexpr std::uint32_t kChosenFrames = 3U;   // frames that may still be drawn while the next is written
 constexpr float kDripDistance = 14.0F;
+constexpr float kCaveDripDistance = 24.0F;   // of drops in caves, which fall where nothing else moves
+constexpr std::uint32_t kDroplets = 10U;     // that fly up where one lands
+// What the corners of a drip carry: x phase, y light, z size, w seconds between two drops as a power of two; then the number of
+// the droplet (0 the drop itself), 1 in water and 2 out of sight, how much it splashes, a chance of its own
+struct DripCode { std::uint32_t trait{}, shade{}; };
+std::uint32_t drip_byte(float v) { return static_cast<std::uint32_t>(std::clamp(v, 0.0F, 1.0F) * 255.0F + 0.5F); }
+DripCode drip_code(const vegetation::PlantDrip& d, std::uint32_t chance) {
+    return {chance >> 24U | drip_byte(d.light) << 8U | drip_byte(d.size / 4.0F) << 16U | drip_byte((std::log2(std::max(d.period, 0.25F)) + 2.0F) / 12.0F) << 24U, (d.pool ? 256U : 0U) | (d.hidden ? 512U : 0U) | drip_byte(d.splash * 0.5F) << 16U | (chance >> 16U & 255U) << 24U};
+}
 constexpr float kPicturePixels = 72.0F, kSmallestPixels = 1.6F, kFade = 1.15F;
 
 struct FrameConstants { Row view, wind, light; };
@@ -57,7 +67,7 @@ FoliagePass::~FoliagePass() {
 
 void FoliagePass::drop_pipelines() noexcept {
     std::string ignored;
-    for (auto* p : {&depthPipeline_, &mainPipeline_, &shadowPipeline_}) { if (*p) (void)device_->destroy_graphics_pipeline(*p, &ignored); *p = {}; }
+    for (auto* p : {&depthPipeline_, &mainPipeline_, &shadowPipeline_, &dropPipeline_}) { if (*p) (void)device_->destroy_graphics_pipeline(*p, &ignored); *p = {}; }
     for (Plant& plant : plants_) for (Material& m : plant.materials) { if (m.group) (void)device_->destroy_bind_group(m.group, &ignored); m.group = {}; }
     builtFrameLayout_ = {};
 }
@@ -165,7 +175,7 @@ bool FoliagePass::upload(const vegetation::VegetationField& field, std::string* 
                 !(level.indices = make_buffer(std::as_bytes(std::span(indices)), rhi::BufferUsage::Index, "plant picture indices", error))) return false;
         }
         const std::size_t looks = plant.levels.size();
-        if (!asset.tips.empty()) {
+        if (!asset.tips.empty() || !asset.drips.empty()) {
             // Four corners for every tip; what they carry is read by ExpandDrop in common/foliage.hlsli
             std::vector<vegetation::PlantVertex> corners; std::vector<std::uint32_t> indices;
             float wax = 0.3F; for (const auto& m : asset.materials) if (m.leaf) wax = m.wax;
@@ -178,6 +188,15 @@ bool FoliagePass::upload(const vegetation::VegetationField& field, std::string* 
                 for (std::uint32_t k = 0; k < 4U; ++k) corners.push_back({tip.x, tip.y, tip.z, 0U, k == 1U || k == 2U ? 1.0F : 0.0F, k >= 2U ? 1.0F : 0.0F, trait, static_cast<std::uint32_t>(up * up * 255.0F) << 16U});
                 indices.insert(indices.end(), {first, first + 1U, first + 2U, first, first + 2U, first + 3U});
             }
+            for (const vegetation::PlantDrip& drip : asset.drips) { // a drop, then the droplets that fly up where it lands: ExpandDrip
+                const DripCode own = drip_code(drip, code); code = code * 1664525U + 1013904223U;
+                for (std::uint32_t piece = 0; piece < (drip.splash > 0.0F ? 1U + kDroplets : 1U); ++piece) {
+                    const auto first = static_cast<std::uint32_t>(corners.size());
+                    for (std::uint32_t k = 0; k < 4U; ++k) corners.push_back({drip.tip.x, drip.tip.y, drip.tip.z, std::bit_cast<std::uint32_t>(std::max(drip.tip.y - drip.land, 0.01F)), k == 1U || k == 2U ? 1.0F : 0.0F, k >= 2U ? 1.0F : 0.0F, own.trait, own.shade | piece});
+                    indices.insert(indices.end(), {first, first + 1U, first + 2U, first, first + 2U, first + 3U});
+                }
+            }
+            plant.always = !asset.drips.empty();
             plant.drips = static_cast<std::int32_t>(looks);
             Level& level = plant.levels.emplace_back();
             level.triangles = static_cast<std::uint32_t>(indices.size() / 3U); level.draws = {{0U, static_cast<std::uint32_t>(indices.size()), 0U}};
@@ -193,7 +212,7 @@ bool FoliagePass::upload(const vegetation::VegetationField& field, std::string* 
                                    {asset.picture.halfWidth, asset.picture.bottom, asset.picture.top, drips ? -1.0F : picture ? static_cast<float>(asset.picture.views) : 0.0F},
                                    {asset.autumn.season, asset.autumn.spread, asset.autumn.wear, asset.autumn.curl}, {asset.autumn.yellow, asset.autumn.orange, asset.autumn.red, asset.autumn.purple},
                                    {asset.autumn.tiles, asset.autumn.brown, asset.autumn.sized ? 1.0F : 0.0F, asset.autumn.shed},
-                                   {group.heatCelsius, group.emissivity, group.infrared, 0.0F},
+                                   {group.heatCelsius, group.emissivity, group.infrared, (asset.drips.empty() && asset.damp <= 0.35F) || asset.autumn.tiles < 0.0F ? 0.0F : 1.0F},
                                    lit(group.glow.color, group.glow.afterSeconds), lit(group.glow.shortColor, group.glow.paleOnly ? 1.0F : 0.0F), lit(group.glow.seam, group.glow.patchMeters), lit(group.glow.spot, group.glow.share)};
             if (!(level.constants = make_buffer(std::as_bytes(std::span(&c, 1U)), rhi::BufferUsage::Constant, "plant level", error))) return false;
         }
@@ -236,16 +255,17 @@ bool FoliagePass::make_pipelines(const render::LiveEnvironmentRendererResources&
     const bool fresh = !(builtFrameLayout_ == live.frameLayout && builtLightingLayout_ == lighting.bindGroupLayout && builtAtlas_ == atlas.depthAtlasView && mainPipeline_);
     if (fresh) {
         device_->wait_idle(); drop_pipelines();
-        const auto make = [&](const char* name, std::span<const std::byte> vs, std::span<const std::byte> ps, rhi::BindGroupLayoutHandle middle, bool color) {
+        const auto make = [&](const char* name, std::span<const std::byte> vs, std::span<const std::byte> ps, rhi::BindGroupLayoutHandle middle, bool color, bool drops = false) {
             rhi::GraphicsPipelineDesc d; d.debugName = name;
             d.vertexBytecode.assign(vs.begin(), vs.end()); d.fragmentBytecode.assign(ps.begin(), ps.end());
             d.bindGroupLayouts = {live.frameLayout, plantLayout_, middle, materialLayout_};
             if (color) d.colorFormat = rhi::TextureFormat::RGBA16Float; else d.colorFormat = std::nullopt;
-            d.cullMode = rhi::CullMode::Disabled; d.depthWrite = !color; d.depthCompare = color ? rhi::CompareOp::Equal : rhi::CompareOp::LessEqual;
+            d.cullMode = rhi::CullMode::Disabled; d.depthWrite = !color || drops; d.depthCompare = color && !drops ? rhi::CompareOp::Equal : rhi::CompareOp::LessEqual;
             return device_->create_graphics_pipeline(d, error);
         };
         if (!(depthPipeline_ = make("plant depth", shader_blobs::player_foliage_vs(), shader_blobs::player_foliage_depth_ps(), lighting.bindGroupLayout, false)) ||
             !(mainPipeline_ = make("plant colour", shader_blobs::player_foliage_vs(), shader_blobs::player_foliage_ps(), lighting.bindGroupLayout, true)) ||
+            !(dropPipeline_ = make("water drops", shader_blobs::player_foliage_vs(), shader_blobs::player_foliage_ps(), lighting.bindGroupLayout, true, true)) ||
             !(shadowPipeline_ = make("plant shadow", shader_blobs::player_foliage_shadow_vs(), shader_blobs::player_foliage_depth_ps(), live.cascadeLayout, false))) return false;
         builtFrameLayout_ = live.frameLayout; builtLightingLayout_ = lighting.bindGroupLayout; builtAtlas_ = atlas.depthAtlasView;
     }
@@ -275,7 +295,7 @@ void FoliagePass::select(const vegetation::VegetationField& field, const Foliage
         const Plant& plant = plants_[p]; const auto& group = field.groups[p];
         const float measure = view.pixelsPerMeter * plant.size;
         const auto looks = static_cast<std::uint32_t>(plant.drips >= 0 ? static_cast<std::size_t>(plant.drips) : plant.levels.size());
-        const bool dripping = plant.drips >= 0 && (field.rain > 0.0F || field.wetness > 0.15F);
+        const bool dripping = plant.drips >= 0 && (plant.always || field.rain > 0.0F || field.wetness > 0.15F);
         const auto seen = [&](const Level& l, float pixels) { return pixels >= l.smallest && pixels < l.largest * kFade; };
         for (std::size_t c = 0; c < group.cells.size(); ++c) {
             const auto& cell = group.cells[c];
@@ -297,7 +317,7 @@ void FoliagePass::select(const vegetation::VegetationField& field, const Foliage
             for (std::uint32_t l = 0; l < looks; ++l) if (most >= plant.levels[l].smallest && least < plant.levels[l].largest * kFade) { only = l; ++levels; }
             if (levels == 0U) continue;
             const std::uint32_t first = plant.firstInstance + cell.first;
-            if (dripping && nearest < kDripDistance) cameraDraws_.push_back({p, static_cast<std::uint32_t>(plant.drips), first, cell.count, false, nearest});
+            if (dripping && nearest < (plant.always ? kCaveDripDistance : kDripDistance)) cameraDraws_.push_back({p, static_cast<std::uint32_t>(plant.drips), first, cell.count, false, nearest, true});
             // The whole square is at one level: its copies are drawn where they are stored
             if (levels == 1U && (nearest > 0.0F || cell.count < 8U)) {
                 if (!cameraDraws_.empty()) if (Draw& last = cameraDraws_.back(); !last.chosen && last.plant == p && last.level == only && last.first + last.count == first) { last.count += cell.count; continue; }
@@ -368,6 +388,25 @@ void FoliagePass::select_shadows(const vegetation::VegetationField& field, const
     }
 }
 
+std::array<float, 32> FoliagePass::rings(const vegetation::VegetationField& field, Float3 eye, double seconds) const {
+    std::array<float, 32> out{}; std::array<float, 8> far; far.fill(400.0F); const auto time = static_cast<float>(std::fmod(seconds, 3600.0));
+    for (const auto& group : field.groups) {
+        std::uint32_t code = 12345U; for (std::size_t i = 0; i < 3U * group.plant->tips.size(); ++i) code = code * 1664525U + 1013904223U; // as in upload()
+        for (const vegetation::PlantDrip& d : group.plant->drips) {
+            const DripCode own = drip_code(d, code); code = code * 1664525U + 1013904223U; if (!d.pool || d.splash <= 0.0F) continue;
+            for (const vegetation::PlantInstance& copy : group.instances) {
+                const float fall = (d.tip.y - d.land) * copy.scale, falling = vegetation::drip_seconds(fall), period = std::max(std::exp2(static_cast<float>(own.trait >> 24U) / 255.0F * 12.0F - 2.0F), falling + 0.4F);
+                const float turn = time / period + static_cast<float>(own.trait & 255U) / 255.0F + copy.phase, age = (turn - std::floor(turn)) * period - falling; if (age <= 0.0F || age > 3.0F) continue;
+                const float x = d.tip.x * copy.scale, z = d.tip.z * copy.scale, qx = copy.qx, qy = copy.qy, qz = copy.qz, qw = copy.qw; // about any axis, but copies of caves stand upright
+                const float wx = copy.x + (1.0F - 2.0F * (qy * qy + qz * qz)) * x + 2.0F * (qx * qz + qy * qw) * z, wz = copy.z + 2.0F * (qx * qz - qy * qw) * x + (1.0F - 2.0F * (qx * qx + qy * qy)) * z;
+                float away = (wx - eye.x) * (wx - eye.x) + (wz - eye.z) * (wz - eye.z) + 20.0F * age; std::array<float, 4> row{wx, wz, age, std::min(1.6F, (0.4F + 0.12F * fall) * std::sqrt(d.splash) * d.size)};
+                for (std::size_t k = 0; k < 8U; ++k) if (away < far[k]) { std::swap(away, far[k]); for (std::size_t c = 0; c < 4U; ++c) std::swap(row[c], out[4U * k + c]); }
+            }
+        }
+    }
+    return out;
+}
+
 bool FoliagePass::prepare(const vegetation::VegetationField& field, const FoliageView& view, const render::CascadedShadowPlan* plan,
                           const render::LiveEnvironmentRendererResources& live, const render::EnvironmentLightingGpuResources& lighting,
                           const render::CascadedShadowAtlasResources& atlas, std::string* error) {
@@ -399,11 +438,12 @@ bool FoliagePass::prepare(const vegetation::VegetationField& field, const Foliag
 }
 
 bool FoliagePass::record(rhi::CommandListHandle commands, const std::vector<Draw>& draws, rhi::GraphicsPipelineHandle pipeline,
-                         rhi::BindGroupHandle frameGroup, rhi::BindGroupHandle middleGroup, std::uint64_t& triangles, std::string* error) {
-    if (draws.empty()) return true;
+                         rhi::BindGroupHandle frameGroup, rhi::BindGroupHandle middleGroup, std::uint64_t& triangles, bool drops, std::string* error) {
+    if (std::none_of(draws.begin(), draws.end(), [&](const Draw& d) { return d.drops == drops; })) return true;
     if (!device_->bind_graphics_pipeline(commands, pipeline, error) || !device_->bind_graphics_bind_group(commands, 0U, frameGroup, error) ||
         (middleGroup && !device_->bind_graphics_bind_group(commands, 2U, middleGroup, error))) return false;
     for (const Draw& draw : draws) {
+        if (draw.drops != drops) continue;
         const Plant& plant = plants_[draw.plant]; const Level& level = plant.levels[draw.level];
         if (!device_->bind_graphics_bind_group(commands, 1U, level.groups[draw.chosen ? 1U : 0U], error) ||
             !device_->bind_index_buffer(commands, level.indices, 0U, rhi::IndexFormat::Uint32, error)) return false;
@@ -417,16 +457,17 @@ bool FoliagePass::record(rhi::CommandListHandle commands, const std::vector<Draw
 
 bool FoliagePass::record_depth(rhi::IDevice&, rhi::CommandListHandle commands, rhi::BindGroupHandle frameGroup, std::string* error) {
     std::uint64_t ignored{};
-    return record(commands, cameraDraws_, depthPipeline_, frameGroup, {}, ignored, error);
+    return record(commands, cameraDraws_, depthPipeline_, frameGroup, {}, ignored, false, error);
 }
 bool FoliagePass::record_shadow(rhi::IDevice&, rhi::CommandListHandle commands, rhi::BindGroupHandle frameGroup,
                                 rhi::BindGroupHandle cascadeGroup, std::uint32_t cascade, std::string* error) {
-    return cascade >= shadowDraws_.size() || record(commands, shadowDraws_[cascade], shadowPipeline_, frameGroup, cascadeGroup, stats_.shadowTriangles, error);
+    return cascade >= shadowDraws_.size() || record(commands, shadowDraws_[cascade], shadowPipeline_, frameGroup, cascadeGroup, stats_.shadowTriangles, false, error);
 }
 bool FoliagePass::record_main(rhi::IDevice&, rhi::CommandListHandle commands, rhi::BindGroupHandle frameGroup,
                               rhi::BindGroupHandle lightingGroup, std::string* error) {
     for (const Draw& d : cameraDraws_) { stats_.copies += d.count; ++stats_.draws; }
-    return record(commands, cameraDraws_, mainPipeline_, frameGroup, lightingGroup, stats_.triangles, error);
+    // Drops come last and bring their own depth: seen by the passes between, a flying one would throw a contact shadow as if it lay on the stone
+    return record(commands, cameraDraws_, mainPipeline_, frameGroup, lightingGroup, stats_.triangles, false, error) && record(commands, cameraDraws_, dropPipeline_, frameGroup, lightingGroup, stats_.triangles, true, error);
 }
 
 } // namespace dve::player

@@ -19,7 +19,7 @@ DVE_LIVE_BIND(7,1) cbuffer FoliageLevel : register(b13) {
     float4 gPlantSeason;    // x its own season (-1: the field's), y how far leaves differ, z wear, w curl
     float4 gPlantColors;    // how much yellow, orange, red, purple
     float4 gPlantLeaf;      // x leaves along a side of the map (0: no map), y brown, z 1: leaves know their size, w share shed
-    float4 gPlantHeat; // x Celsius above the air, y share of a black body's heat it gives (0: by kind), z near infrared it throws back (below 0: by its look)
+    float4 gPlantHeat; // x Celsius above the air, y share of a black body's heat it gives (0: by kind), z near infrared it throws back (below 0: by its look), w 1: points of solids say how wet they are
     float4 gGlowBody, gGlowShort, gGlowSeam, gGlowSpot; // what glows under ultraviolet: common/black_light.hlsli
 };
 
@@ -68,9 +68,59 @@ float3 WindOffset(float3 world, float3 origin, float3 normal, float4 shade, floa
     return offset;
 }
 
+// Water that drips in a cave. One vertex buffer holds the drop, which grows at its tip, lets go and falls, and the droplets that
+// fly up where it lands. FoliagePass::rings works out the same moments for the rings on water.
+static const float kDropSpeed = 9.0F; // that air allows, m/s
+float DripSeconds(float fall) { const float e = exp(clamp(fall, 0.0F, 200.0F) * 9.81F / (kDropSpeed * kDropSpeed)); return kDropSpeed / 9.81F * log(e + sqrt(max(e * e - 1.0F, 0.0F))); }
+FoliageVertex ExpandDrip(PlantVertex v, PlantInstance copy, float3 eye) {
+    const float4 trait = UnpackBytes(v.color), more = UnpackBytes(v.shade); // see DripCode
+    const uint piece = v.shade & 255u, kind = v.shade >> 8u & 255u;
+    const float fall = asfloat(v.normal) * copy.positionScale.w, falling = DripSeconds(fall), period = max(exp2(trait.w * 12.0F - 2.0F), falling + 0.4F);
+    const float turn = gFoliageView.y / period + trait.x + copy.tintPhase.w, t = frac(turn) * period, k = 9.81F / kDropSpeed;
+    const float3 tip = copy.positionScale.xyz + RotateByQuaternion(copy.rotation, v.position * copy.positionScale.w);
+    const float full = 0.0026F * trait.z * 4.0F;
+    float3 at = tip, up = float3(0.0F, 1.0F, 0.0F); float radius = 0.0F, high = 0.0F, neck = 0.0F;
+    if (piece == 0u) {
+        if (t < falling) { // it swings between flat and long as it falls
+            const float speed = kDropSpeed * tanh(k * t), swing = 0.16F * sin(95.0F * t) * exp(-4.0F * t);
+            radius = full * (1.0F + swing); high = full * (1.0F - 1.6F * swing) + speed / 240.0F;
+            at.y -= kDropSpeed * kDropSpeed / 9.81F * log(cosh(k * t)) + 1.3F * full;
+        } else if ((kind & 2u) == 0u) { // fills evenly, and draws out before it lets go
+            const float grown = saturate((t - falling) / (period - falling));
+            radius = 1.25F * full * pow(lerp(0.10F, 1.0F, grown), 1.0F / 3.0F); neck = smoothstep(0.60F, 1.0F, grown); high = radius * (1.0F + 0.35F * neck);
+            at.y -= high * lerp(0.10F, 0.52F, neck); // it wraps the round end of the stone, then sags off it
+        }
+    } else {
+        const float age = t - falling, hit = kDropSpeed * tanh(k * falling), splash = more.z * 2.0F * saturate(hit / 5.5F), cycle = fmod(floor(turn), 61.0F);
+        const float2 id = float2((float)piece + 13.0F * more.w * 255.0F, cycle);
+        const float a = 6.2831853F * (LeafHash(id, 3.0F) * 0.35F + 0.1F * (float)piece), steep = (kind & 1u) != 0u ? lerp(1.05F, 1.45F, LeafHash(id, 5.0F)) : lerp(0.55F, 1.20F, LeafHash(id, 5.0F));
+        const float speed = splash * lerp(0.45F, 1.55F, LeafHash(id, 7.0F)), share = LeafHash(id, 9.0F);
+        const float3 start = float3(cos(a) * cos(steep), sin(steep), sin(a) * cos(steep)) * speed, now = start - float3(0.0F, 9.81F * age, 0.0F);
+        const float3 off = start * age - float3(0.0F, 4.905F * age * age, 0.0F);
+        if (age > 0.0F && age < 0.7F && splash > 0.05F && off.y > ((kind & 1u) != 0u ? 0.0F : -0.12F)) {
+            at = tip - float3(0.0F, fall - 0.003F, 0.0F) + off + float3(cos(a), 0.0F, sin(a)) * 0.004F;
+            radius = full * lerp(0.14F, 0.36F, share * share); high = radius + length(now) / 240.0F; up = normalize(now + float3(0.0F, 1.0e-4F, 0.0F));
+        }
+    }
+    const float3 toEye = normalize(eye - at); const float far = distance(eye, at), pixel = far / max(gFoliageView.x, 1.0F);
+    up = up - toEye * dot(up, toEye); up = dot(up, up) > 1.0e-6F ? normalize(up) : float3(0.0F, 1.0F, 0.0F);
+    const float3 right = normalize(cross(up, toEye) + float3(1.0e-5F, 0.0F, 0.0F));
+    if (radius > 0.0F) { const float least = min(0.55F * pixel, 1.8F * radius); radius = max(radius, least); high = max(high, least); } // thin threads of water would flicker
+    const float2 corner = v.uv * 2.0F - 1.0F;
+    FoliageVertex o;
+    o.worldPosition = at + right * corner.x * radius + up * corner.y * high;
+    o.normal = toEye; o.color = 1.0F.xxxx; o.uvSky = float3(corner, trait.y);
+    o.fade = float4(1.0F, 0.0F, 0.0F, 0.0F); o.rotation = float4(right, 0.0F); o.leaf = float4(up, 0.0F);
+    o.position = 0.0F.xxxx; o.season = float4(neck, 0.0F, 0.0F, 0.0F); o.ice = float4(0.0F, 1.0F, 0.0F, 0.0F);
+    return o;
+}
+// Half the width of a drop at a height of -1 to 1: round, or drawn out to its tip
+float DropWidth(float y, float neck) { return 1.0F - 0.55F * neck * smoothstep(-0.25F, 1.0F, y); }
+
 // Drops hang on the tips of leaves, grow, let go and fall to the ground. A quad that faces the eye.
 FoliageVertex ExpandDrop(uint vertexId, PlantInstance copy, float3 eye) {
     const PlantVertex v = gPlantVertices[vertexId];
+    if (v.normal != 0u) return ExpandDrip(v, copy, eye);
     const float4 trait = UnpackBytes(v.color);      // x phase, y wax, z size, w chance
     const float wax = trait.y, rain = gFoliageLight.z, wetness = gFoliageLight.y;
     const float period = lerp(4.5F, 1.6F, wax) / (0.25F + rain) * (0.7F + 0.6F * trait.z);
@@ -130,6 +180,7 @@ FoliageVertex ExpandPlant(uint vertexId, uint instanceId, float3 eye, bool paral
         if (gPlantLeaf.x < -0.5F) { // ice does not bend: the bytes of the wind say how it shines
             const uint b = v.shade >> 8u & 255u; o.ice = float4(max((b >> 4u) / 15.0F, 0.01F) /* 0.01: stones and sand in such a cave */, (b & 15u) / 15.0F, shade.zw * 2.0F - 1.0F); shade.yzw = 0.0F.xxx;
         }
+        else if (gPlantHeat.w > 0.5F) { o.ice.y = shade.w; } // y how wet dripping water keeps it
         o.uvSky = float3(v.uv, shade.x);
         if (c.a > 0.0F) {
             o.season.xyz = LeafOwn(shade.w, copy.tintPhase.w, shade.x);

@@ -53,6 +53,7 @@ bool Hollow::grow(const std::string& name, std::map<std::string, std::string>& s
     if (settings.contains("rock")) { d.fringe = 0.0F; d.clumps = 0.0F; d.streaks *= 0.45F; d.white *= 0.4F; } // those belong to limestone
     for (const Number& n : numbers) if (!take_number(settings, n.name, *n.value, n.low, n.high, error)) return false;
     const Number frozen[] = {{"crack", &d.crack, 0, 1}, {"exit", &d.exit, 0.1F, 1.6F}, {"roof", &d.roof, 0.1F, 60}, {"thin", &d.thin, 0, 1}, {"cups", &d.cups, 0, 2.5F}, {"cup_size", &d.cupSize, 0.25F, 5}, {"sag", &d.sag, 0, 2.5F}, {"bubbles", &d.bubbles, 0, 1}, {"ash", &d.ash, 0, 1}, {"cracks", &d.cracks, 0, 1}, {"scratches", &d.scratches, 0, 1}, {"fractures", &d.fractures, 0, 1}, {"inclusions", &d.inclusions, 0, 1}, {"frosted", &d.frosted, 0, 1}, {"snow", &d.snow, 0, 1}, {"frozen", &d.frozen, 0, 1}, {"icicles", &d.fringe, 0, 200}, {"flutes", &d.ribs, 0, 3}, {"chunks", &d.chunks, 0, 60}, {"clear", &d.clear, 0.05F, 1}};
+    if (!take_drip_dials(d.drops, std::max(d.wet, 0.4F), [&](const char* n, float& v, float low, float high) { return take_number(settings, n, v, low, high, error); })) return false;
     if (ice != nullptr) for (const Number& n : frozen) if (!take_number(settings, n.name, *n.value, n.low, n.high, error)) return false;
     if (ice != nullptr && !take_color(settings, "ice_color", d.ice, error)) return false;
     struct Tint { const char* name; Float3* value; };

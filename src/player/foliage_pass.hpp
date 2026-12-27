@@ -51,6 +51,8 @@ public:
                                      std::uint32_t, std::string*) override;
     [[nodiscard]] bool record_main(rhi::IDevice&, rhi::CommandListHandle, rhi::BindGroupHandle, rhi::BindGroupHandle,
                                    std::string*) override;
+    // Rings that drops of caves make on still water just now: x, z, seconds since one fell, strength; the nearest eight, the rest zero
+    [[nodiscard]] std::array<float, 32> rings(const vegetation::VegetationField& field, Float3 eye, double seconds) const;
     [[nodiscard]] const FoliageStats& stats() const noexcept { return stats_; }
 
 private:
@@ -68,11 +70,12 @@ private:
         std::vector<Level> levels;
         std::vector<Material> materials;
         std::int32_t drips{-1};                      // the level that draws falling drops
+        bool always{};                               // in a cave: without rain too
         std::uint32_t firstInstance{};
         float size{1.0F}, reach{1.0F};
         std::vector<std::array<float, 2>> cellScales;  // smallest and largest copy
     };
-    struct Draw { std::uint32_t plant{}, level{}, first{}, count{}; bool chosen{}; float distance{}; };
+    struct Draw { std::uint32_t plant{}, level{}, first{}, count{}; bool chosen{}; float distance{}; bool drops{}; };
 
     [[nodiscard]] bool upload(const vegetation::VegetationField& field, std::string* error);
     [[nodiscard]] bool make_pipelines(const render::LiveEnvironmentRendererResources& live,
@@ -83,7 +86,7 @@ private:
     [[nodiscard]] rhi::BufferHandle make_buffer(std::span<const std::byte> bytes, rhi::BufferUsage usage, const char* name, std::string* error);
     void select(const vegetation::VegetationField& field, const FoliageView& view, const render::CascadedShadowPlan* plan);
     [[nodiscard]] bool record(rhi::CommandListHandle commands, const std::vector<Draw>& draws, rhi::GraphicsPipelineHandle pipeline,
-                              rhi::BindGroupHandle frameGroup, rhi::BindGroupHandle middleGroup, std::uint64_t& triangles, std::string* error);
+                              rhi::BindGroupHandle frameGroup, rhi::BindGroupHandle middleGroup, std::uint64_t& triangles, bool drops, std::string* error);
     void select_shadows(const vegetation::VegetationField& field, const render::CascadedShadowPlan& plan);
     void drop_pipelines() noexcept;
     void drop_field() noexcept;
@@ -100,7 +103,7 @@ private:
     std::array<std::vector<Draw>, render::kMaximumShadowMaps> shadowDraws_, keptDraws_; bool paging_{};
     rhi::SamplerHandle sampler_, clampSampler_;
     rhi::BindGroupLayoutHandle plantLayout_, materialLayout_;
-    rhi::GraphicsPipelineHandle depthPipeline_, mainPipeline_, shadowPipeline_;
+    rhi::GraphicsPipelineHandle dropPipeline_, depthPipeline_, mainPipeline_, shadowPipeline_;
     rhi::BindGroupLayoutHandle builtFrameLayout_, builtLightingLayout_;
     rhi::TextureViewHandle builtAtlas_;
     FoliageStats stats_;

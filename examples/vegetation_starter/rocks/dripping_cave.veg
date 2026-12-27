@@ -1,0 +1,11 @@
+DVE_VEGETATION 1
+# Water drips from the roof: on stalagmites, and into a pool that rings under it. docs/VEGETATION.md, "Dripping water".
+# dve_player examples/vegetation_starter --renderer vulkan --vegetation rocks/dripping_cave.veg --vegetation-view pool
+field size=24 spacing=0.5 seed=1 quality=game
+wind speed=0
+light sky=cave azimuth=170 height=24 exposure=0.62
+ground soil=gravel hills=0 bumps=0.05 tile=3 shade=0.3
+place cave:chamber x=0 z=0 drips=1 drip_rate=4 drop_size=1.2 splash=1.2
+view v x=1 z=4.2 eye=1.9 to_x=0 to_z=0 to_eye=1.2 fov=66
+view tip x=-1.3 z=2.5 eye=1.9 to_x=-1.56 to_z=1.825 to_eye=1.98 fov=16
+view pool x=0.2 z=3.4 eye=1.05 to_x=0.1 to_z=1.95 to_eye=0.45 fov=36

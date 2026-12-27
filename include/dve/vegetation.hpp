@@ -133,6 +133,14 @@ struct PlantCrystals {
 };
 // How a point of a place with gathered light is lit
 struct PlantLit { float all{}, sky{}; bool ice{}; Float3 glow{}; std::uint32_t code{}; }; // ice: the light that comes through it, and the whole `shade` of its vertex
+// Water that drips from the tips in a cave, rain or not. Metres of the plant.
+struct PlantDrip {
+    Float3 tip; float land{};        // where a drop hangs, and the height it falls to
+    float size{1}, period{4};        // of drops 5 mm wide; seconds from one drop to the next
+    float light{1}, splash{1};       // how much of the light around reaches it; droplets that fly up, 0 none
+    bool pool{}, hidden{};           // it lands in water; it comes from above, out of sight
+};
+[[nodiscard]] float drip_seconds(float fall) noexcept; // that a drop takes for so many metres
 } // namespace dve::vegetation
 namespace dve::lapidary { struct GemOnBench; }
 namespace dve::vegetation {
@@ -143,6 +151,8 @@ struct PlantAsset {
     PlantPicture picture;
     PlantAutumn autumn;
     std::vector<Float3> tips;            // lowest points of leaves, where drops fall from
+    float damp{};                        // 0..1, how wet the stone of a cave is where nothing drips
+    std::vector<PlantDrip> drips;        // of a cave; where there are any, the last byte of `shade` says how wet a solid point is
     std::function<PlantInside(Float3)> inside;  // empty: plain wood
     std::function<PlantLit(Float3, Float3)> light; // for materials with `gathered`: how much light a point facing that way gets, and whether it sees the sky
     bool stone{};                        // its surface is stone, not wood

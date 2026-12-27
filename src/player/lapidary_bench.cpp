@@ -6,6 +6,7 @@
 #include <fstream>
 #include <thread>
 
+#include "dve/render/blackbody.hpp"
 #include "dve/transform.hpp"
 
 namespace dve {
@@ -21,6 +22,15 @@ constexpr std::array<float, 8> kWheelAt{-0.148F, -0.193F, -0.238F, 0.148F, 0.193
 const char* const kParts[] = {"Bench", "DopSet", "Stick", "Laser", "Torch", "Dop", "DopWax", "DopGlue"};
 struct Stand { const char* name; Float3 place; }; const Stand kMachines[] = {{"BenchSaw", kSaw}, {"CabbingMachine", kCab}, {"FacetingMachine", kFacet}};
 constexpr std::array<float, 6> kLapRpm{900.0F, 900.0F, 900.0F, 700.0F, 500.0F, 250.0F}; // slower as the grit gets finer
+
+// What the workshop can be lit with. One lamp near the stone needs one shadow map for the whole bench: sharper than those of a sun, and drawn once instead of four times
+struct BenchLight { const char *name, *about; float strength, kelvin, white, radius, cone; Float3 at; float sun, sunSize, azimuth, height, room, shine, exposure, contact, uv; }; // room: how dark it is; shine: how bright what stones mirror
+constexpr BenchLight kLights[] = {
+    {"lamp", "work lamp: clear shadows, true colours", 1.15F, 5000.0F, 5000.0F, 0.016F, 40.0F, {-0.19F, 0.29F, -0.07F}, 0.0F, 0.7F, 0.0F, 45.0F, 0.60F, 0.55F, 0.62F, 0.012F, 0.0F},
+    {"window", "window: soft daylight, as buyers look at opal", 0.0F, 6500.0F, 5000.0F, 0.0F, 0.0F, {}, 1.0F, 5.0F, 300.0F, 42.0F, 0.20F, 0.80F, 0.60F, 0.012F, 0.0F},
+    {"bulb", "light bulb: warm, wakes the reds", 1.10F, 2700.0F, 3900.0F, 0.030F, 44.0F, {0.18F, 0.29F, -0.06F}, 0.0F, 0.7F, 0.0F, 45.0F, 0.60F, 0.50F, 0.66F, 0.012F, 0.0F},
+    {"spot", "spot: one small light in a dark room, for fire and sparkle", 1.90F, 4600.0F, 5000.0F, 0.0025F, 16.0F, {-0.14F, 0.33F, -0.08F}, 0.0F, 0.7F, 0.0F, 45.0F, 0.88F, 0.30F, 0.62F, 0.012F, 0.0F},
+    {"uv", "black light: some stones glow", 0.0F, 5000.0F, 5000.0F, 0.0F, 0.0F, {-0.17F, 0.28F, -0.04F}, 0.0F, 0.7F, 0.0F, 45.0F, 0.97F, 0.05F, 0.80F, 0.012F, 3.2F}};
 
 Float3 plus(Float3 a, Float3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
 Float3 minus(Float3 a, Float3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
@@ -51,6 +61,7 @@ std::unique_ptr<LapidaryBench> LapidaryBench::open(const LapidaryBenchOptions& o
         for (const char* hidden : {"FacetingMachine_AngleDigits", "FacetingMachine_SpeedDigits", "M_GemAmber"}) (void)r.model->set_part_visible(hidden, false); // live digits, and the player's own stone
         b->rigs_.push_back(std::move(r));
     }
+    if (!options.light.empty()) { while (b->light_ < std::size(kLights) && options.light != kLights[b->light_].name) ++b->light_; if (b->light_ == std::size(kLights)) return fail("lapidary: the light is one of " + lights()); }
     std::string why;
     if (!options.save.empty() && std::filesystem::exists(options.save)) {
         std::ifstream in(options.save, std::ios::binary); std::string text{std::istreambuf_iterator<char>(in), {}};
@@ -60,8 +71,10 @@ std::unique_ptr<LapidaryBench> LapidaryBench::open(const LapidaryBenchOptions& o
     if (b->game_.stone() == nullptr) b->game_.take_next();
     if (b->game_.stone() == nullptr) return fail("lapidary: there are no rough opals among the presets");
     b->grow(true); if (!b->take_grown(true)) return fail("lapidary: " + b->words_);
-    b->say("1 saw  2 grinder  3 dome  4 polish  arrows aim  5 facets  T torch  B turn over  [ ] less, more  Enter work  F finish  N next stone  V step back"); b->settle(); return b;
+    b->say("1 saw  2 grinder  3 dome  4 polish  arrows aim  5 facets  T torch  B turn over  [ ] less, more  Enter work  F finish  N next stone  V step back  L light"); b->settle(); return b;
 }
+
+std::string LapidaryBench::lights() { std::string all; for (const BenchLight& l : kLights) all += (all.empty() ? "" : ", ") + std::string(l.name); return all; }
 
 namespace { const char* kLapsWork(int lap) { return lap <= 1 ? "cutting facets" : lap + 1 < static_cast<int>(lapidary::kLaps.size()) ? "smoothing facets" : "polishing facets"; } }
 void LapidaryBench::say(std::string words) { words_ = std::move(words); title_ = game_.status() + "  -  " + words_; }
@@ -137,7 +150,7 @@ bool LapidaryBench::busy() const noexcept { return running_ >= 0.0 || setting_ >
 
 bool LapidaryBench::key(std::string_view name, bool down) {
     if (name == "return") { if (!down) { held_ = -1.0; return true; } if (held_ >= 0.0) return true; held_ = 0.0; }
-    else if (!down) return name == "1" || name == "2" || name == "3" || name == "4" || name == "5" || name == "t" || name == "left" || name == "right" || name == "up" || name == "down" || name == "[" || name == "]" || name == "f" || name == "n" || name == "b" || name == "v" || (game_.machine() == Machine::Facet && (name == "tab" || name == "p" || name == "w" || name == "h"));
+    else if (!down) return name == "1" || name == "2" || name == "3" || name == "4" || name == "5" || name == "t" || name == "left" || name == "right" || name == "up" || name == "down" || name == "[" || name == "]" || name == "f" || name == "n" || name == "b" || name == "v" || name == "l" || (game_.machine() == Machine::Facet && (name == "tab" || name == "p" || name == "w" || name == "h"));
     idle_ = 0.0; std::string why; const Machine m = game_.machine(); const bool aims = m == Machine::Saw || m == Machine::Grinder;
     if (name == "return") {
         if (running_ >= 0.0) return true;
@@ -146,6 +159,7 @@ bool LapidaryBench::key(std::string_view name, bool down) {
         running_ = 0.0; length_ = m == Machine::Facet ? 0.8 + 0.11 * game_.round().count : m == Machine::Saw ? 2.6 : m == Machine::Dome ? 2.4 : 1.1; grow(true); if (m == Machine::Facet) crown_ = game_.crown_out(); say(m == Machine::Facet ? (kLapsWork(game_.lap())) : m == Machine::Saw ? "sawing" : m == Machine::Polish ? "polishing" : m == Machine::Dome ? "shaping the dome" : "grinding"); return true;
     }
     if (name == "v") { back_ = !back_; return true; }
+    if (name == "l") { light_ = (light_ + 1U) % std::size(kLights); bright_ = 0.15F; say(kLights[light_].about); return true; }
     if (running_ >= 0.0 && (name != "left" && name != "right" && name != "up" && name != "down" && name != "[" && name != "]")) return true; // hands are full
     if (name == "1" || name == "2" || name == "3" || name == "4" || name == "5") {
         game_.choose(static_cast<Machine>(name[0] - '1')); inspect_ = 0.0; crown_ = game_.crown_out();
@@ -176,7 +190,7 @@ bool LapidaryBench::key(std::string_view name, bool down) {
 
 void LapidaryBench::update(double seconds) {
     seconds = std::clamp(seconds, 0.0, 0.25); game_.tick(seconds); idle_ += seconds; sinceSave_ += seconds; const bool works = running_ >= 0.0;
-    away_ += ((back_ && !torch_ ? 1.0F : 0.0F) - away_) * static_cast<float>(1.0 - std::exp(-5.0 * seconds)); dark_ += ((torch_ ? 1.0F : 0.0F) - dark_) * static_cast<float>(1.0 - std::exp(-7.0 * seconds)); turn_machines(seconds); atSaw_ += ((game_.machine() == Machine::Saw ? 1.0F : 0.0F) - atSaw_) * static_cast<float>(1.0 - std::exp(-5.0 * seconds));
+    bright_ += (1.0F - bright_) * static_cast<float>(1.0 - std::exp(-9.0 * seconds)); away_ += ((back_ && !torch_ ? 1.0F : 0.0F) - away_) * static_cast<float>(1.0 - std::exp(-5.0 * seconds)); dark_ += ((torch_ ? 1.0F : 0.0F) - dark_) * static_cast<float>(1.0 - std::exp(-7.0 * seconds)); turn_machines(seconds); atSaw_ += ((game_.machine() == Machine::Saw ? 1.0F : 0.0F) - atSaw_) * static_cast<float>(1.0 - std::exp(-5.0 * seconds));
     if (setting_ > 0.0) { setting_ -= seconds; if (setting_ <= 0.0) { setting_ = 0.0; say("set hard: now the crown"); } }
     if (inspect_ > 0.0) inspect_ = std::max(0.0, inspect_ - seconds);
     if (works) { running_ += seconds; if (running_ >= length_ && !growing_.valid()) { running_ = -1.0; inspect_ = game_.machine() == Machine::Saw ? 6.0 : 0.0; if (game_.machine() == Machine::Facet) { const float go = game_.to_go() * 500.0F * game_.size(); char t[96]; if (go > 0.02F) std::snprintf(t, sizeof t, "%.2f mm to go", static_cast<double>(go)); else std::snprintf(t, sizeof t, "%s", game_.judge().words.c_str()); say(t); } else say(game_.judge().words); } }
@@ -202,9 +216,14 @@ vegetation::VegetationViewpoint LapidaryBench::view() const {
         const Float3 at = plus(minus(game_.machine() == Machine::Saw ? kSaw : game_.machine() == Machine::Facet ? kFacet : kCab, look_), {0.0F, 0.20F, 0.0F}); const float k = ease(away_);
         p.position = plus(times(p.position, 1.0F - k), times(plus(at, {-0.22F, 0.26F, 0.98F}), k)); p.target = plus(times(p.target, 1.0F - k), times(at, k));
     }
+    const BenchLight& look = kLights[light_]; const float on = bright_ * std::clamp(1.0F - 2.0F * dark_, 0.0F, 1.0F); const auto aimed = [](Float3 at, float& turn, float& tilt) { const Float3 into = normalize(times(at, -1.0F)); turn = std::atan2(into.x, -into.z) / kDegrees; tilt = std::asin(std::clamp(into.y, -1.0F, 1.0F)) / kDegrees; };
+    p.light.exposure = look.exposure; p.light.sun = look.sun * on; p.light.sunSize = look.sunSize; p.light.dark = look.room; p.light.roomLamps = look.shine; p.light.contactMeters = look.contact; p.light.azimuthDegrees = look.azimuth; p.light.heightDegrees = look.height;
+    const Float3 hangs = times(look.at, 1.0F + 1.7F * ease(away_)); const float far_ = std::sqrt(dot(hangs, hangs)); // farther off when the whole machine is looked at
+    if (look.strength > 0.0F && on > 0.0F) { auto& l = p.light.lamp; l.atEye = false; l.place = hangs; l.strength = 3.1415927F * look.strength * on; const Float3 c = render::blackbody_rgb(look.kelvin, false, look.white); l.color = times(c, 1.0F / (0.2126F * c.x + 0.7152F * c.y + 0.0722F * c.z)); l.reachMeters = far_; l.radiusMeters = look.radius; l.coneDegrees = look.cone; aimed(hangs, l.turnDegrees, l.tiltDegrees); }
+    if (look.uv > 0.0F && on > 0.0F) { auto& u = p.light.uv; u.atEye = false; u.place = hangs; u.strength = look.uv * on; u.reachMeters = far_; u.coneDegrees = 42.0F; aimed(hangs, u.turnDegrees, u.tiltDegrees); }
     if (dark_ > 0.01F && !field_.groups.empty()) { // the workshop goes dim, and a warm lamp lies against the stone
-        p.light.sun *= 1.0F - 0.85F * dark_; p.light.dark = 0.80F * dark_; const auto& gem = field_.groups.front().plant->gem; const geo::Vec3 at = game_.touch(), n = side(); auto& l = p.light.lamp;
-        l.strength = (game_.shine().lit ? 0.55F : 0.06F) * dark_; l.color = {1.0F, 0.80F, 0.56F}; l.atEye = false; l.reachMeters = 0.020F; l.radiusMeters = 0.0015F; l.coneDegrees = 60.0F; const Float3 into = normalize(rotate(stone_.turn, f(n * -1.0F))); l.turnDegrees = std::atan2(into.x, -into.z) / kDegrees; l.tiltDegrees = std::asin(std::clamp(into.y, -1.0F, 1.0F)) / kDegrees; l.place = plus(minus(stone_.place, look_), rotate(stone_.turn, plus(times(f(at), gem ? gem->unit : 0.015F), times(f(n), 0.0025F))));
+        const float s = std::ceil(4.0F * dark_) * 0.25F; p.light.dark = std::max(look.room, 0.90F * s); p.light.roomLamps = std::min(look.shine, 1.0F - 0.80F * s); if (dark_ > 0.5F) { const auto& gem = field_.groups.front().plant->gem; const geo::Vec3 at = game_.touch(), n = side(); auto& l = p.light.lamp;
+        l.strength = (game_.shine().lit ? 0.55F : 0.06F) * (2.0F * dark_ - 1.0F); l.color = {1.0F, 0.80F, 0.56F}; l.atEye = false; l.reachMeters = 0.020F; l.radiusMeters = 0.0015F; l.coneDegrees = 60.0F; const Float3 into = normalize(rotate(stone_.turn, f(n * -1.0F))); l.turnDegrees = std::atan2(into.x, -into.z) / kDegrees; l.tiltDegrees = std::asin(std::clamp(into.y, -1.0F, 1.0F)) / kDegrees; l.place = plus(minus(stone_.place, look_), rotate(stone_.turn, plus(times(f(at), gem ? gem->unit : 0.015F), times(f(n), 0.0025F)))); }
     } return p;
 }
 void LapidaryBench::bend_bone(Rig& rig, std::string_view bone, float degrees, Float3 slide) {
@@ -241,7 +260,7 @@ void LapidaryBench::add_objects(std::vector<GameRenderObject>& to) const {
             const geo::Vec3 n{0.0F, game_.crown_out() ? 1.0F : -1.0F, 0.0F}; const Float3 back = f(n * (-gem->piece.reach(n * -1.0F) * gem->unit)); t = make_rigid_transform(plus(minus(stone_.place, look_), rotate(stone_.turn, back)), multiply(stone_.turn, turn_to({0.0F, 1.0F, 0.0F}, f(n)))); } else if (name == "DopSet") t.position = plus(low, plus(kDops, {0.56F, 0.0F, 0.0F}));
         else if (name == "Laser") { if (!saw || torch_ || inspect_ > 0.0 || running_ >= 0.0 || !gem) continue; t.position = plus(low, plus(kSaw, {kBlade.x, kTable + 0.027F, 0.092F})); }
         else if (name == "Stick") { if (saw || facets || torch_ || !gem) continue; const geo::Vec3 n = running_ >= 0.0 ? workedSide_ : side(); const Float3 back = f(n * (-gem->piece.reach(n * -1.0F) * gem->unit)); t = make_rigid_transform(plus(minus(stone_.place, look_), rotate(stone_.turn, back)), multiply(stone_.turn, turn_to({0.0F, 1.0F, 0.0F}, f(n)))); }
-        o.transform = t; to.push_back(o);
+        o.castsShadow = name != "Laser"; o.transform = t; to.push_back(o);
     }
 }
 

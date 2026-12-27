@@ -206,7 +206,7 @@ bool take_light(Taker& take, VegetationLight& light, std::string& problem) {
         auto& u = light.uv; const bool stands = take.options.contains("uv_x") || take.options.contains("uv_z") || take.options.contains("uv_height"); if (stands) u.atEye = false;
         if (!take.number("uv", u.strength, 0.0F, 100.0F) || !take.number("uv_x", u.place.x, -2000.0F, 2000.0F) || !take.number("uv_height", u.place.y, -100.0F, 2000.0F) || !take.number("uv_z", u.place.z, -2000.0F, 2000.0F) || !take.number("uv_turn", u.turnDegrees, -360.0F, 360.0F) ||
             !take.number("uv_tilt", u.tiltDegrees, -90.0F, 90.0F) || !take.number("uv_cone", u.coneDegrees, 2.0F, 180.0F) || !take.number("uv_reach", u.reachMeters, 0.05F, 500.0F) || !take.number("uv_violet", u.violet, 0.0F, 1.0F) || !take.number("uv_short", u.shortwave, 0.0F, 1.0F) ||
-            !take.number("uv_off", u.offSeconds, -1.0F, 86400.0F) || !take.number("dark", light.dark, 0.0F, 1.0F)) return false;
+            !take.number("uv_off", u.offSeconds, -1.0F, 86400.0F) || !take.number("dark", light.dark, 0.0F, 1.0F) || !take.number("room_lamps", light.roomLamps, 0.0F, 4.0F)) return false;
     }
     if (azimuth >= 0.0F) { light.azimuthDegrees = azimuth; light.heightDegrees = height; }
     const std::string sky = take.text("sky", light.physicalSky ? "physical" : light.jewel ? "jewel" : light.studio ? "studio" : light.cave ? "cave" : "scene");

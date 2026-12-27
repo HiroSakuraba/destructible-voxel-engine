@@ -6,6 +6,9 @@
   behind shines through and the light in tiger's eye glides. New cuts `tumbled` and `ball`, 14 more dials, a preset group `minerals`, polygons or voxels.
 - The gem cutter's workshop uses the rigged machines whole: switches, knobs, water valves, lamp, index pin and live displays follow the
   work, and `V` steps back to see them. `scripts/lapidary/cook_machines.py` makes the files.
+- The workshop has five lights (`L`, `--lapidary-light`): work lamp, window, bulb, spot and black light, with soft shadows from a single shadow map. `room_lamps=` dims the lamps of the studio and jewel rooms.
+- Fixed: things closer than about 25 cm to the camera got no contact shadows and no shade in corners. The grain in that shade goes where frames are
+  blended, and dull metal now shows the coloured light that comes through gems.
 - Rigged models: `dve_cook_rig` turns a glTF file with a skeleton and clips into a `.dverig`, whose bones a script can turn, slide, stretch and pick
   (`world.rig_turn`, `world.rig_play` and others, `bone` in `world.raycast`), with saves, live digits on screens and `mouse:x` / `mouse:y` bindings. See `docs/rigged-models.md`.
 - The Vulkan player draws scenes with glass at every `--quality` (fast and balanced used to stop with an error), and sends only what is new

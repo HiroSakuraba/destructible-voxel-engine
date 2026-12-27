@@ -849,7 +849,7 @@ public:
                 const CookedPolygonAsset* asset = mesh->bound ? mesh->bound.get() : object.polygon;
                 render::LivePolygonDraw draw{mesh->mirror.get(), asset, 1U};
                 draw.objectToWorld = rigid_matrix(object.transform); draw.heatCelsius = object.heatCelsius;
-                draw.castsShadow = true;
+                draw.castsShadow = object.castsShadow;
                 draws_.push_back(draw);
                 sceneInstances_.push_back({asset, draw.objectToWorld, nullptr, {}, object.id, true});
             } else if (object.kind == GameGeometryKind::Voxel || object.kind == GameGeometryKind::Polygon) {
@@ -1279,7 +1279,7 @@ public:
         const float plants = foliageDrawn_ && frame.drawShadowCasters ? 1.0F : 0.0F;
         std::memcpy(constants.data() + render::kLivePointLightsOffset + sizeof(float), &sky, sizeof(sky));
         std::memcpy(constants.data() + render::kLivePointLightsOffset + 2U * sizeof(float), &plants, sizeof(plants));
-        const bool casters = frame.drawShadowCasters;
+        const bool casters = frame.drawShadowCasters; std::vector<bool> cast; for (const auto& d : draws_) cast.push_back(d.castsShadow);
         for (std::size_t k = 0; k < 3U; ++k) {
             kind(-static_cast<float>(k + 1U));
             frame.frameConstants = constants;
@@ -1289,7 +1289,7 @@ public:
             render::LiveEnvironmentFrameStats unused;
             rhi::FenceHandle done;
             const bool drawn = render::record_live_environment_frame(*device_, lighting_, plan, atlas_, live_, frame, unused, &done, error);
-            for (auto& d : draws_) d.castsShadow = true;
+            for (std::size_t i = 0; i < draws_.size(); ++i) draws_[i].castsShadow = cast[i];
             if (!drawn) return false;
             device_->wait_idle();
         }
@@ -2012,7 +2012,7 @@ public:
         constants.viewProjection = camera.viewProjection;
         constants.inverseViewProjection = invert(camera.viewProjection);
         constants.cameraPosition = {camera.position.x, camera.position.y, camera.position.z, 1.0F};
-        const std::uint32_t seed = 1U;
+        const std::uint32_t seed = options_.temporalAntiAliasing ? 1U + static_cast<std::uint32_t>(frameIndex_ % 16U) : 1U; // other rays each frame where frames are blended: the grain goes
         float seedBits{};
         std::memcpy(&seedBits, &seed, sizeof(seedBits));
         constants.params = {aoOn ? static_cast<float>(std::min(environment.ambientOcclusionSamples, 64U)) : 0.0F,
@@ -2527,7 +2527,7 @@ private:
         const bool physical = sky_.physical;
         std::vector<float> key{environment.skyColor.x, environment.skyColor.y, environment.skyColor.z,
                                environment.groundColor.x, environment.groundColor.y, environment.groundColor.z,
-                               physical ? 1.0F : 0.0F, environment.studioLamps && !physical ? environment.jewelLamps ? 2.0F : 1.0F : 0.0F};
+                               physical ? 1.0F : 0.0F, environment.studioLamps && !physical ? environment.jewelLamps ? 2.0F : 1.0F : 0.0F, environment.studioLamps && !physical ? environment.studioLevel : 1.0F};
         if (physical) {
             // The physical sky depends on the sun, the atmosphere and the observer: sample it.
             static constexpr std::array<Float3, 7> kProbes{{{0.0F, 1.0F, 0.0F}, {1.0F, 0.3F, 0.0F}, {-1.0F, 0.1F, 0.4F},

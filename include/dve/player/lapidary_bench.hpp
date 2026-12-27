@@ -24,6 +24,7 @@ struct LapidaryBenchOptions {
     lapidary::Rules rules{};
     std::string stone;                                 // to begin with; empty: the saved one, or the next in the box
     std::uint32_t seed{1U};
+    std::string light;                                 // one of LapidaryBench::lights(); empty: the work lamp
     bool glass{};                                      // the clear guard and hose from close by as well: a tenfold cost
 };
 
@@ -38,6 +39,8 @@ public:
     [[nodiscard]] vegetation::VegetationField& field() noexcept { return field_; }
     [[nodiscard]] vegetation::VegetationViewpoint view() const;
     void add_objects(std::vector<GameRenderObject>& to) const; // machines, bench and stick
+
+    [[nodiscard]] static std::string lights(); // their names, separated by commas
 
     // Names as in platform events. True: the key belongs to the bench
     bool key(std::string_view name, bool down);
@@ -79,7 +82,7 @@ private:
     std::vector<Rig> rigs_; // saw, cabbing machine, faceting machine
     std::future<Grown> growing_; std::string shown_, asked_; bool shownDraft_{}, askedDraft_{};
     Pose stone_{}; Float3 look_{}; bool fresh_{true};
-    double running_{-1.0}, length_{1.0}, idle_{}, held_{-1.0}, sinceSave_{}, inspect_{}, setting_{}; float atSaw_{}, closer_{1.0F}, dark_{}; bool torch_{}, crown_{}, back_{}; float away_{}; // held to the stone; seen from above; a step back, to see the whole machine
+    double running_{-1.0}, length_{1.0}, idle_{}, held_{-1.0}, sinceSave_{}, inspect_{}, setting_{}; float atSaw_{}, closer_{1.0F}, dark_{}; bool torch_{}, crown_{}, back_{}; float away_{}, bright_{1.0F}; std::size_t light_{}; // held to the stone; seen from above; a step back, to see the whole machine
     geo::Vec3 workedSide_{0, 1, 0}; std::string words_, title_;
 };
 

@@ -21,7 +21,7 @@ dve_player examples/vegetation_starter --renderer vulkan --lapidary
 | `F` | finished: score the stone, put it away, take the next one |
 | `V` | step back to see the whole machine, and close again |
 | `N` | put the stone aside unscored and take another; at the faceting machine a clear one |
-| `L` `V` | next kind of light, next way of seeing |
+| `L` | next light: work lamp, window, bulb, spot, black light |
 | `Esc` | leave; the progress is kept |
 
 At the faceting machine:
@@ -42,6 +42,27 @@ the hours at the bench and the pro cuts; the same lines go to the console. With 
 
 After every cut the stone grows again in the background, first in a quick version (`draft=1`) and in full once nobody
 has touched it for a second and a half.
+
+## Light
+
+`L` goes through five lights, `--lapidary-light NAME` begins with one of them.
+
+| Name | What it is | Good for |
+|---|---|---|
+| `lamp` | white LED lamp (5000 K), 0.35 m from the stone, behind it and to the left | working: clear shadows, true colours, light that comes through clear stones falls towards you |
+| `window` | large, soft daylight from the side | judging opal the way buyers do |
+| `bulb` | 2700 K light bulb | the reds of opal, garnet and rubellite |
+| `spot` | one tiny, strong light in a dark room | fire and sparkle of cut stones, star and cat's-eye |
+| `uv` | black light | stones that glow: spinel red, white and crystal opal pale blue; amethyst stays dark |
+
+The torch (`T`) puts them out until it is pressed again.
+
+Shadows are kept cheap: a lamp near the stone needs **one** shadow map for the whole bench, where a sun needs several, and its
+edges soften with distance. Contact shadows reach 12 mm for grit, wax and wheel edges, the shade in corners 6 cm. Clear stones throw their
+coloured light on the lap and the table (`gem_light`). A close-up at 1600 x 900 takes 6 to 10 ms on an Intel Arc B580. Stencil, ray traced, baked and virtual
+shadows stay off here: one map is already sharp at this distance, and the stone and the machines never stand still long enough to bake.
+
+The lights are the rows of `kLights` in `src/player/lapidary_bench.cpp`: strength, colour temperature, size, cone and place of the lamp, how dark the room is, how bright the lamps are that stones mirror, exposure.
 
 ## Rules
 

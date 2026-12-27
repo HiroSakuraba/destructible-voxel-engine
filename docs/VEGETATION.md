@@ -451,7 +451,7 @@ plants, rocks and ground keep `voxels`, or stay polygons. On a `place` or `plant
 All of them together get 12 million outer faces, about 2 GB on the graphics card, shared by the copies: one round stone may be about 1700 cubes wide, each of ten about 500.
 If less than that was asked for, the cubes are the smallest that fit, and dve_player says how large they became. The rock that crystals grow on, metals and ores are solid through and stop at about 230 cubes a side.
 
-`light sky=jewel` lights them as a jeweler's window does: many small lamps in a dim room.
+`light sky=jewel` lights them as a jeweler's window does: many small lamps in a dim room. `room_lamps=0.5` halves those lamps (0 to 4); `dark=` dims the rest of the room.
 
 - Cutter: `cutter` (0 a beginner, 1 a master: how even the facets are and how close their angles come to the best ones for that stone), `facets`
   (main facets round a brilliant), `star` and `halves` (length of the small facets of the crown and below), `culet` (the flat at the bottom tip)

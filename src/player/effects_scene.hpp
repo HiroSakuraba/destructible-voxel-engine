@@ -48,6 +48,8 @@ public:
     [[nodiscard]] const std::vector<EffectsRow>& frame() const noexcept { return frame_; }
     [[nodiscard]] const std::vector<EffectsRow>& bulk() const noexcept { return bulk_; }
     [[nodiscard]] std::uint64_t bulk_revision() const noexcept { return bulkRevision_; }
+    // Rows before this one are the same as in the revision before, so only the rest needs sending.
+    [[nodiscard]] std::size_t bulk_first_new() const noexcept { return bulkFirstNew_; }
     // First surface record of instance i; add the submesh index.
     [[nodiscard]] std::uint32_t first_surface(std::size_t instance) const noexcept { return firstSurface_[instance]; }
     [[nodiscard]] std::uint32_t light_count() const noexcept { return lightCount_; }
@@ -76,9 +78,10 @@ private:
     std::map<std::uint64_t, Solid> solids_;
     std::vector<EffectsRow> frame_, bulk_;
     std::vector<std::uint32_t> firstSurface_;
-    std::vector<std::uint64_t> layout_, wanted_;   // what bulk_ holds, in order
+    std::vector<std::uint64_t> layout_, wanted_;   // what this frame wants from bulk_, in order
     std::map<std::uint64_t, std::uint32_t> placed_;
     std::uint64_t bulkRevision_{1}, call_{};
+    std::size_t bulkFirstNew_{}, bulkLimit_{};   // past the limit, rows nobody wants are cleared out
     std::uint32_t lightCount_{};
     std::vector<EffectsRow> causticRows_;
     std::uint32_t causticTriangles_{};

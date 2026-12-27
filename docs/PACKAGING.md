@@ -230,7 +230,8 @@ cores (`fast`), about 63 ms with `--threads 4`, about 56 ms with `balanced` and 
   `fieldOfViewDegrees` is the horizontal FOV.
 - Bindings: `bind.<name>=<source>[,<source>...]` with `key:<sdl key name>[/value]`,
   `gamepad:<button>[/value]`, `gamepad:<axis>[/scale]` (leftx, lefty, rightx, righty,
-  lefttrigger, righttrigger; 0.15 dead zone) and `mouse:<button>[/value]`. A binding with any
+  lefttrigger, righttrigger; 0.15 dead zone), `mouse:<button>[/value]`, and `mouse:x` / `mouse:y` (where the pointer is in the window, -1 to 1,
+  y up). A binding with any
   explicit value or a gamepad axis is an axis (a clamped sum in [-1, 1]). Otherwise it is an
   action. Scripts read them with `world.get_axis(name)` and `world.is_action_pressed(name)`.
   Escape or closing the window quits.

@@ -316,6 +316,8 @@ void PlayerApp::handle_event(const platform::PlatformEvent& event) {
     impl_->input.handle_event(event);
 }
 
+void PlayerApp::set_pointer_area(int width, int height) noexcept { impl_->input.set_pointer_area(width, height); }
+
 void PlayerApp::queue_event(const platform::PlatformEvent& event, std::uint64_t targetTick) {
     if (event.type == platform::EventType::QuitRequested) impl_->quit = true;
     impl_->input.queue_event(event, targetTick);

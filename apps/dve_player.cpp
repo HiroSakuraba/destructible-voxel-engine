@@ -188,6 +188,8 @@ deterministic runs (tests)
   --frames N                run exactly N fixed steps (one render each), then exit
   --fixed-dt s              fixed step in seconds (default 1/60)
   --hold <key>@<from>-<to>  hold a key during frames [from, to) (repeatable)
+  --click <x>,<y>@<from>-<to> hold the left mouse button there during those frames; x and y are
+                            0..1 from the top left (repeatable)
   --hash                    print framebuffer_fnv of the last frame
   --expect-hash h[,h...]    exit 4 unless the hash matches one of these ...
   --reference-image f.ppm   ... or the frame, box-downsampled to f's size, is within
@@ -198,6 +200,11 @@ deterministic runs (tests)
   --window-screenshot f.bmp write the last presented window contents (SDL renderer)
   --version
 )";
+
+struct PointerHold {
+    float x{}, y{};   // fractions of the window, from its top left
+    std::uint64_t from{}, to{};
+};
 
 struct KeyHold {
     std::string key;
@@ -253,6 +260,7 @@ struct Options {
     std::optional<std::uint64_t> frames;
     float fixedDt{1.0F / 60.0F};
     std::vector<KeyHold> holds;
+    std::vector<PointerHold> clicks;
     bool hash{};
     std::vector<std::string> expectHashes;
     std::optional<std::filesystem::path> referenceImage;
@@ -471,6 +479,16 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
             hold.to = std::strtoull(v->substr(dash + 1).c_str(), nullptr, 10);
             if (hold.to <= hold.from) return bad("--hold range must be from < to");
             options.holds.push_back(std::move(hold));
+        } else if (argument == "--click") {
+            if (!(v = value())) return bad("--click needs x,y@from-to");
+            PointerHold hold;
+            unsigned long long from = 0, to = 0;
+            if (std::sscanf(v->c_str(), "%f,%f@%llu-%llu", &hold.x, &hold.y, &from, &to) != 4 || to <= from ||
+                !(hold.x >= 0.0F && hold.x <= 1.0F && hold.y >= 0.0F && hold.y <= 1.0F))
+                return bad("--click needs x,y@from-to with x and y from 0 to 1 and from < to");
+            hold.from = from;
+            hold.to = to;
+            options.clicks.push_back(hold);
         } else if (argument == "--load") {
             if (!(v = value()) || v->empty()) return bad("--load needs a save slot or .dvesave file");
             options.load = *v;
@@ -1139,6 +1157,10 @@ int run(int argc, char** argv) {
     const auto poll = [&]() {
         if(host.has_window()&&!options.headless){const auto* hud=app->prototype_hud();bool wanted=((options.freeCamera && (leftMouse || middleMouse || rightMouse)) || (!options.freeCamera && hud && hud->phase==PrototypePhase::Playing))&&host.window_metrics().focused;if(host.relative_mouse_mode()!=wanted)(void)host.set_relative_mouse_mode(wanted);}
         platform::PlatformEvent event;
+        if (host.has_window()) {
+            const platform::WindowMetrics metrics = host.window_metrics();
+            app->set_pointer_area(metrics.logicalWidth, metrics.logicalHeight);
+        }
         while (host.has_window() && host.poll_event(event)) {
             if (options.freeCamera) {
                 if (event.type == platform::EventType::WindowFocusLost) {
@@ -1254,6 +1276,17 @@ int run(int argc, char** argv) {
                 if (frame == hold.from) event.type = platform::EventType::KeyDown;
                 else if (frame == hold.to) event.type = platform::EventType::KeyUp;
                 else continue;
+                app->handle_event(event);
+            }
+            for (const PointerHold& click : options.clicks) {
+                if (frame != click.from && frame != click.to) continue;
+                constexpr int area = 10000;
+                platform::PlatformEvent event;
+                event.type = frame == click.from ? platform::EventType::PointerButtonDown : platform::EventType::PointerButtonUp;
+                event.button = platform::PointerButton::Primary;
+                event.x = static_cast<int>(click.x * area);
+                event.y = static_cast<int>(click.y * area);
+                app->set_pointer_area(area, area);
                 app->handle_event(event);
             }
             const auto tickStart = Clock::now();

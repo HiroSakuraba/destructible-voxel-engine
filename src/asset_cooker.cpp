@@ -916,6 +916,159 @@ void update_world_transform(ImportedScene& scene, std::uint32_t nodeIndex, const
     marks[nodeIndex] = 2;
 }
 
+// JOINTS_0 / WEIGHTS_0 of one primitive, appended for its vertices. Weights are scaled to add up to 1.
+void append_vertex_skin(const GltfDocument& document, const JsonValue& attributes, std::size_t baseVertex,
+                        std::size_t vertexCount, ImportedMesh& mesh) {
+    const JsonValue* joints = attributes.find("JOINTS_0");
+    const JsonValue* weights = attributes.find("WEIGHTS_0");
+    if (joints == nullptr && weights == nullptr) {
+        if (!mesh.skin.empty()) mesh.skin.resize(baseVertex + vertexCount);
+        return;
+    }
+    if (joints == nullptr || weights == nullptr) throw std::runtime_error("JOINTS_0 and WEIGHTS_0 must come together");
+    const std::uint32_t jointIndex = json_u32(joints), weightIndex = json_u32(weights);
+    for (const std::uint32_t index : {jointIndex, weightIndex})
+        if (document.accessors.at(index).count != vertexCount || document.accessors.at(index).components != 4)
+            throw std::runtime_error("JOINTS_0 or WEIGHTS_0 does not match POSITION");
+    const std::uint32_t jointType = document.accessors.at(jointIndex).componentType;
+    if (jointType != 5121U && jointType != 5123U) throw std::runtime_error("JOINTS_0 must hold unsigned bytes or shorts");
+    const std::vector<float> j = unpack_accessor_floats(document, jointIndex);
+    const std::vector<float> w = unpack_accessor_floats(document, weightIndex);
+    mesh.skin.resize(baseVertex + vertexCount);
+    for (std::size_t i = 0; i < vertexCount; ++i) {
+        ImportedVertexSkin& out = mesh.skin[baseVertex + i];
+        float sum = 0.0F;
+        for (std::size_t k = 0; k < 4U; ++k) {
+            out.joints[k] = static_cast<std::uint16_t>(j[i * 4U + k]);
+            out.weights[k] = std::max(w[i * 4U + k], 0.0F);
+            sum += out.weights[k];
+        }
+        if (!(sum > 0.0F) || !std::isfinite(sum)) throw std::runtime_error("a skinned vertex has no weight");
+        for (float& weight : out.weights) weight /= sum;
+    }
+}
+
+void import_gltf_skins(const GltfDocument& document, ImportedScene& scene) {
+    const JsonValue* skins = document.root.find("skins");
+    if (skins == nullptr) return;
+    if (!skins->is_array()) throw std::runtime_error("skins must be an array");
+    for (std::size_t index = 0; index < skins->array().size(); ++index) {
+        const JsonValue& value = skins->array()[index];
+        if (!value.is_object()) throw std::runtime_error("skin must be an object");
+        ImportedSkin skin;
+        skin.name = json_string(value.find("name"), "Skin_" + std::to_string(index));
+        const JsonValue* joints = value.find("joints");
+        if (joints == nullptr || !joints->is_array() || joints->array().empty()) throw std::runtime_error("skin has no joints");
+        for (const JsonValue& joint : joints->array()) {
+            skin.joints.push_back(json_u32(&joint));
+            if (skin.joints.back() >= scene.nodes.size()) throw std::runtime_error("skin joint is not a node");
+        }
+        skin.inverseBinds.assign(skin.joints.size(), Matrix4::identity());
+        if (const JsonValue* binds = value.find("inverseBindMatrices")) {
+            const std::uint32_t accessor = json_u32(binds);
+            if (accessor >= document.accessors.size() || document.accessors[accessor].components != 16 ||
+                document.accessors[accessor].count < skin.joints.size())
+                throw std::runtime_error("inverseBindMatrices do not match the skin's joints");
+            const std::vector<float> values = unpack_accessor_floats(document, accessor);
+            for (std::size_t i = 0; i < skin.joints.size(); ++i)
+                std::copy_n(values.begin() + static_cast<std::ptrdiff_t>(i * 16U), 16, skin.inverseBinds[i].values.begin());
+        }
+        scene.skins.push_back(std::move(skin));
+    }
+    for (const ImportedNode& node : scene.nodes) {
+        if (!node.skin) continue;
+        if (*node.skin >= scene.skins.size() || !node.mesh) throw std::runtime_error("node skin index is invalid");
+        for (const ImportedVertexSkin& vertex : scene.meshes[*node.mesh].skin)
+            for (std::size_t k = 0; k < 4U; ++k)
+                if (vertex.weights[k] > 0.0F && vertex.joints[k] >= scene.skins[*node.skin].joints.size())
+                    throw std::runtime_error("a vertex uses a joint its skin does not have");
+    }
+}
+
+void import_gltf_animations(const GltfDocument& document, ImportedScene& scene, std::vector<ImportDiagnostic>& diagnostics) {
+    const JsonValue* animations = document.root.find("animations");
+    if (animations == nullptr) return;
+    if (!animations->is_array()) throw std::runtime_error("animations must be an array");
+    for (std::size_t index = 0; index < animations->array().size(); ++index) {
+        const JsonValue& value = animations->array()[index];
+        const JsonValue* channels = value.is_object() ? value.find("channels") : nullptr;
+        const JsonValue* samplers = value.is_object() ? value.find("samplers") : nullptr;
+        if (channels == nullptr || samplers == nullptr || !channels->is_array() || !samplers->is_array())
+            throw std::runtime_error("animation needs channels and samplers");
+        ImportedAnimation animation;
+        animation.name = json_string(value.find("name"), "Animation_" + std::to_string(index));
+        for (const JsonValue& entry : channels->array()) {
+            const JsonValue* target = entry.is_object() ? entry.find("target") : nullptr;
+            if (target == nullptr || !target->is_object()) throw std::runtime_error("animation channel has no target");
+            if (target->find("node") == nullptr) continue;
+            ImportedAnimationChannel channel;
+            channel.node = json_u32(target->find("node"));
+            if (channel.node >= scene.nodes.size()) throw std::runtime_error("animation target node is invalid");
+            const std::string path = json_string(target->find("path"));
+            if (path == "translation") channel.path = ImportedAnimationPath::Translation;
+            else if (path == "rotation") channel.path = ImportedAnimationPath::Rotation;
+            else if (path == "scale") channel.path = ImportedAnimationPath::Scale;
+            else {
+                diagnostics.push_back({ImportDiagnostic::Severity::Warning, "GLTF_ANIMATION_PATH",
+                                       "Skipped the '" + path + "' channel of animation " + animation.name + "."});
+                continue;
+            }
+            const std::uint32_t samplerIndex = json_u32(entry.find("sampler"));
+            if (samplerIndex >= samplers->array().size() || !samplers->array()[samplerIndex].is_object())
+                throw std::runtime_error("animation sampler index is invalid");
+            const JsonValue& sampler = samplers->array()[samplerIndex];
+            const std::uint32_t input = json_u32(sampler.find("input")), output = json_u32(sampler.find("output"));
+            const std::vector<float> times = unpack_accessor_floats(document, input);
+            const std::vector<float> values = unpack_accessor_floats(document, output);
+            const std::string interpolation = json_string(sampler.find("interpolation"), "LINEAR");
+            const bool cubic = interpolation == "CUBICSPLINE", step = interpolation == "STEP";
+            if (!cubic && !step && interpolation != "LINEAR") throw std::runtime_error("unsupported animation interpolation");
+            const std::size_t width = channel.path == ImportedAnimationPath::Rotation ? 4U : 3U;
+            if (document.accessors[input].components != 1 || document.accessors[output].components != width || times.empty() ||
+                values.size() != times.size() * width * (cubic ? 3U : 1U))
+                throw std::runtime_error("animation sampler data does not match its channel");
+            const auto element = [&](std::size_t i) {
+                const float* v = values.data() + i * width;
+                return Float4{v[0], v[1], v[2], width == 4U ? v[3] : 0.0F};
+            };
+            const auto key = [&](std::size_t i) { return element(cubic ? i * 3U + 1U : i); };
+            const auto push = [&](float time, Float4 v) {
+                if (channel.path == ImportedAnimationPath::Rotation) {
+                    const float norm = std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z + v.w * v.w);
+                    if (!(norm > 0.0F)) throw std::runtime_error("animation rotation has zero length");
+                    v = {v.x / norm, v.y / norm, v.z / norm, v.w / norm};
+                }
+                channel.times.push_back(time);
+                channel.values.push_back(v);
+            };
+            for (std::size_t i = 0; i < times.size(); ++i) {
+                if (!std::isfinite(times[i]) || times[i] < 0.0F || (i > 0U && times[i] <= times[i - 1U]))
+                    throw std::runtime_error("animation times must increase");
+                if (i > 0U && step) {
+                    // Hold the previous value until just before this key.
+                    const float hold = std::max(times[i] - 1.0e-4F, times[i - 1U] + (times[i] - times[i - 1U]) * 0.5F);
+                    push(hold, key(i - 1U));
+                } else if (i > 0U && cubic) {
+                    const float span = times[i] - times[i - 1U];
+                    const Float4 p0 = key(i - 1U), p1 = key(i), m0 = element((i - 1U) * 3U + 2U), m1 = element(i * 3U);
+                    const auto steps = static_cast<std::size_t>(std::clamp(std::ceil(span * 60.0F), 1.0F, 4096.0F));
+                    for (std::size_t s = 1; s < steps; ++s) {
+                        const float t = static_cast<float>(s) / static_cast<float>(steps), t2 = t * t, t3 = t2 * t;
+                        const float a = 2.0F * t3 - 3.0F * t2 + 1.0F, b = (t3 - 2.0F * t2 + t) * span;
+                        const float c = -2.0F * t3 + 3.0F * t2, d = (t3 - t2) * span;
+                        push(times[i - 1U] + span * t,
+                             {a * p0.x + b * m0.x + c * p1.x + d * m1.x, a * p0.y + b * m0.y + c * p1.y + d * m1.y,
+                              a * p0.z + b * m0.z + c * p1.z + d * m1.z, a * p0.w + b * m0.w + c * p1.w + d * m1.w});
+                    }
+                }
+                push(times[i], key(i));
+            }
+            animation.channels.push_back(std::move(channel));
+        }
+        scene.animations.push_back(std::move(animation));
+    }
+}
+
 [[nodiscard]] ImportedModelResult import_gltf(const std::filesystem::path& path, const ModelImportOptions& options) {
     ImportedModelResult result;
     try {
@@ -1205,6 +1358,7 @@ void update_world_transform(ImportedScene& scene, std::uint32_t nodeIndex, const
                         }
                         mesh.vertices.push_back(vertex);
                     }
+                    if (options.importSkinning) append_vertex_skin(document, *attributes, baseVertex, vertexCount, mesh);
 
                     std::vector<std::uint32_t> indices;
                     if (const JsonValue* accessor = primitive.find("indices")) {
@@ -1246,6 +1400,7 @@ void update_world_transform(ImportedScene& scene, std::uint32_t nodeIndex, const
                     if (meshIndex >= result.scene.meshes.size()) throw std::runtime_error("node mesh index is invalid");
                     node.mesh = meshIndex;
                 }
+                if (const JsonValue* skin = nodeValue.find("skin"); skin != nullptr && options.importSkinning) node.skin = json_u32(skin);
                 if (const JsonValue* children = nodeValue.find("children")) {
                     if (!children->is_array()) throw std::runtime_error("node children must be an array");
                     for (const JsonValue& child : children->array()) node.children.push_back(json_u32(&child));
@@ -1257,6 +1412,10 @@ void update_world_transform(ImportedScene& scene, std::uint32_t nodeIndex, const
                 }
                 result.scene.nodes.push_back(std::move(node));
             }
+        }
+        if (options.importSkinning) {
+            import_gltf_skins(document, result.scene);
+            import_gltf_animations(document, result.scene, result.diagnostics);
         }
 
         const JsonValue* scenes = root.find("scenes");

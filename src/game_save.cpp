@@ -15,6 +15,7 @@
 #include "dve/camera_runtime.hpp"
 #include "dve/dvox.hpp"
 #include "dve/polygon_asset.hpp"
+#include "dve/rigged_model.hpp"
 #include "dve/solid_graph_asset.hpp"
 #include "dve/version.hpp"
 
@@ -49,6 +50,8 @@ constexpr std::string_view kMaterialNormalMapSection = "dve.material_normal_maps
 constexpr std::string_view kMaterialTextureSection = "dve.material_textures";
 constexpr std::string_view kMaterialDisplacementSection = "dve.material_displacement";
 constexpr std::string_view kMaterialRulesSection = "dve.material_rules";
+// Rigged models (.dverig): bone offsets, running clips, material changes and hidden parts. Only in saves with rigs.
+constexpr std::string_view kRigSection = "dve.rigs";
 constexpr std::string_view kSurfaceMarksSection = "dve.surface_marks";
 constexpr std::string_view kReservedPrefix = "dve.";
 
@@ -392,6 +395,7 @@ struct DecodedSource {
     std::uint64_t hash{};
     std::optional<CookedVoxelAsset> voxel;
     std::shared_ptr<const CookedPolygonAsset> polygon;
+    std::shared_ptr<const RiggedModelAsset> rig;
 };
 
 bool is_polygon_path(std::string_view path) {
@@ -449,6 +453,14 @@ public:
                 return nullptr;
             }
             decoded.polygon = std::make_shared<const CookedPolygonAsset>(std::move(result.asset));
+        } else if (source.path.ends_with(".dverig") || source.path.ends_with(".DVERIG")) {
+            RiggedModelReadResult result = read_dverig(*bytes);
+            if (!result) {
+                fail(error, "source asset '" + source.path + "': " + result.error);
+                return nullptr;
+            }
+            decoded.rig = std::make_shared<const RiggedModelAsset>(std::move(result.asset));
+            decoded.polygon = std::make_shared<const CookedPolygonAsset>(make_rigged_rest_mesh(*decoded.rig));
         } else {
             DvoxReadResult result = read_dvox(*bytes, limits_.maximumSourceAssetBytes);
             if (!result.success) {
@@ -492,6 +504,61 @@ bool read_pose(Reader& r, LocalPose& pose, const GameSaveLimits& limits) {
     if (!r.count(count, limits.maximumRuntimeEntries, "pose bone")) return false;
     pose.resize(count);
     for (RigidTransform& bone : pose) if (!r.transform(bone)) return false;
+    return true;
+}
+
+void write_rig_state(Writer& w, const RigSaveState& state, const GameSaveLimits& limits) {
+    w.u64(state.modelHash);
+    w.count(state.offsets.size(), limits.maximumRuntimeEntries, "bone offset");
+    for (const auto& [bone, offset] : state.offsets) { w.u16(bone); w.float3(offset.translation); w.quat(offset.rotation); w.float3(offset.scale); }
+    w.count(state.layers.size(), limits.maximumRuntimeEntries, "rig clip");
+    for (const RigLayerState& layer : state.layers) {
+        w.string(layer.clip); w.f32(layer.time); w.f32(layer.speed); w.f32(layer.weight);
+        w.f32(layer.fade); w.f32(layer.fadeRate); w.boolean(layer.loop);
+    }
+    w.count(state.materials.size(), limits.maximumRuntimeEntries, "rig material");
+    for (const auto& [name, change] : state.materials) {
+        w.string(name);
+        w.boolean(change.baseColor.has_value()); w.float4(change.baseColor.value_or(Float4{}));
+        w.boolean(change.emissive.has_value()); w.float3(change.emissive.value_or(Float3{}));
+        w.boolean(change.text.has_value()); w.string(change.text.value_or(std::string{})); w.float3(change.textColor);
+    }
+    w.count(state.hiddenParts.size(), limits.maximumRuntimeEntries, "hidden rig part");
+    for (const std::string& name : state.hiddenParts) w.string(name);
+}
+
+bool read_rig_state(Reader& r, RigSaveState& state, const GameSaveLimits& limits) {
+    std::uint32_t count{};
+    if (!r.u64(state.modelHash) || !r.count(count, limits.maximumRuntimeEntries, "bone offset")) return false;
+    for (std::uint32_t i = 0; i < count; ++i) {
+        std::uint16_t bone{};
+        BoneOffset offset;
+        if (!(r.u16(bone) && r.float3(offset.translation) && r.quat(offset.rotation) && r.float3(offset.scale))) return false;
+        state.offsets.insert_or_assign(bone, offset);
+    }
+    if (!r.count(count, limits.maximumRuntimeEntries, "rig clip")) return false;
+    for (std::uint32_t i = 0; i < count; ++i) {
+        RigLayerState layer;
+        if (!(r.string(layer.clip) && r.f32(layer.time) && r.f32(layer.speed) && r.f32(layer.weight) &&
+              r.f32(layer.fade) && r.f32(layer.fadeRate) && r.boolean(layer.loop))) return false;
+        state.layers.push_back(std::move(layer));
+    }
+    if (!r.count(count, limits.maximumRuntimeEntries, "rig material")) return false;
+    for (std::uint32_t i = 0; i < count; ++i) {
+        std::string name, text;
+        RigMaterialOverride change;
+        Float4 base{};
+        Float3 emissive{};
+        bool hasBase{}, hasEmissive{}, hasText{};
+        if (!(r.string(name) && r.boolean(hasBase) && r.float4(base) && r.boolean(hasEmissive) && r.float3(emissive) &&
+              r.boolean(hasText) && r.string(text) && r.float3(change.textColor))) return false;
+        if (hasBase) change.baseColor = base;
+        if (hasEmissive) change.emissive = emissive;
+        if (hasText) change.text = std::move(text);
+        state.materials.insert_or_assign(std::move(name), std::move(change));
+    }
+    if (!r.count(count, limits.maximumRuntimeEntries, "hidden rig part")) return false;
+    for (std::uint32_t i = 0; i < count; ++i) if (!r.string(state.hiddenParts.emplace_back())) return false;
     return true;
 }
 
@@ -1211,6 +1278,17 @@ std::optional<SaveGameDocument> GameSaveCodec::to_document(
         }
     }
     {
+        std::vector<const GameWorldObjectState*> rigs;
+        for (const auto& object : world.objects) if (object.rigState) rigs.push_back(&object);
+        if (!rigs.empty()) {
+            Writer w(limits_);
+            w.count(rigs.size(), limits_.maximumObjects, "rigged object");
+            for (const GameWorldObjectState* object : rigs) { w.u64(object->id); write_rig_state(w, *object->rigState, limits_); }
+            if (w.failed()) return fail(error, w.failure()), std::nullopt;
+            document.sections.emplace(std::string(kRigSection), std::move(w.bytes()));
+        }
+    }
+    {
         // Inline materials with normal maps: each distinct image once, then the references.
         std::vector<const VoxelNormalMap*> images;
         std::vector<std::tuple<GameObjectId, std::uint32_t, std::uint32_t, const VoxelMaterialDefinition*>> uses;
@@ -1662,6 +1740,7 @@ std::optional<GameSaveData> GameSaveCodec::from_document(const SaveGameDocument&
         if (object.kind == GameGeometryKind::Polygon) {
             if (!decoded->polygon) return fail(error, label + ": source asset is not a polygon asset"), std::nullopt;
             object.polygon = decoded->polygon;
+            object.rig = decoded->rig;
         }
         if (materialsFromSource[index]) {
             if (!decoded->voxel) return fail(error, label + ": source asset is not a voxel asset"), std::nullopt;
@@ -1710,6 +1789,23 @@ std::optional<GameSaveData> GameSaveCodec::from_document(const SaveGameDocument&
             VoxelMaterialDefinition& material = world.objects[found->second].materials[materialIndex];
             material.sheenColor = sheen.sheenColor;
             material.sheenRoughness = sheen.sheenRoughness;
+        }
+        if (!r.finish()) return corrupt(r);
+    }
+
+    if (const auto* bytes = section(kRigSection)) {
+        Reader r(*bytes, kRigSection, limits_);
+        std::uint32_t count{};
+        if (!r.count(count, limits_.maximumObjects, "rigged object")) return corrupt(r);
+        for (std::uint32_t i = 0; i < count; ++i) {
+            GameObjectId id{};
+            RigSaveState state;
+            if (!r.u64(id) || !read_rig_state(r, state, limits_)) return corrupt(r);
+            const auto found = indexById.find(id);
+            if (found == indexById.end() || world.objects[found->second].kind != GameGeometryKind::Polygon ||
+                world.objects[found->second].rigState)
+                return fail(error, "invalid rigged object entry"), std::nullopt;
+            world.objects[found->second].rigState = std::make_shared<const RigSaveState>(std::move(state));
         }
         if (!r.finish()) return corrupt(r);
     }
@@ -2040,7 +2136,7 @@ std::optional<GameSaveData> GameSaveCodec::from_document(const SaveGameDocument&
                 name != kScriptSection && name != kGameplaySection && name != kCameraSection &&
                 name != kAnimationSection && name != kRagdollSection && name != kHairSection && name != kClockSection && name != kRootMotionSection && name != kAxisSection &&
                 name != kMaterialOpticsSection && name != kMaterialNormalMapSection && name != kMaterialTextureSection && name != kMaterialDisplacementSection && name != kMaterialRulesSection && name != kSurfaceMarksSection && name != kMaterialSurfaceDetailSection &&
-                name != kMaterialSheenSection && name != kMaterialIridescenceSection)
+                name != kMaterialSheenSection && name != kMaterialIridescenceSection && name != kRigSection)
                 return fail(error, "save has an unknown engine section '" + name + "'"), std::nullopt;
             continue;
         }

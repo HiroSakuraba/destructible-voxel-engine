@@ -1,5 +1,9 @@
 # Unreleased — Procedural plants, bark, rocks and ground
 
+- Rigged models: `dve_cook_rig` turns a glTF file with a skeleton and clips into a `.dverig`, whose bones a script can turn, slide, stretch and pick
+  (`world.rig_turn`, `world.rig_play` and others, `bone` in `world.raycast`), with saves, live digits on screens and `mouse:x` / `mouse:y` bindings. See `docs/rigged-models.md`.
+- The Vulkan player draws scenes with glass at every `--quality` (fast and balanced used to stop with an error), and sends only what is new
+  to the graphics card when a picture or shape changes, not the whole scene.
 - `dve_player --vegetation FILE.veg` grows and draws fields of trees, grasses, leaves, fungi, moss, lichen, bark and rocks on
   Vulkan, with levels of detail, wind, seasons, rain and shadows. `dve_grow_plant` exports any of them as `.dmesh` or `.dvox`.
 - Plants built part by part from photographs: 31 flowers (`flower:`), 32 shrubs, climbers and fruit trees (`bush:`), 8 desert plants (`desert:`),

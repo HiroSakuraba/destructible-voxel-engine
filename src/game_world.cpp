@@ -6,6 +6,7 @@
 #include "dve/collision_hull.hpp"
 #include "dve/collision_convex_set.hpp"
 #include "dve/animation.hpp"
+#include "dve/rigged_model.hpp"
 #include "dve/animation_controller.hpp"
 #include "dve/control_rig.hpp"
 #include "dve/ragdoll_runtime.hpp"
@@ -282,6 +283,7 @@ struct GameWorld::Object {
     std::unique_ptr<VoxelObject> voxels;
     std::unique_ptr<CookedPolygonAsset> polygon;
     std::unique_ptr<PolygonBvh> polygonBvh;
+    std::unique_ptr<RigInstance> rig;   // rigged models; `polygon` is then the whole rest pose
     bool dynamic{};
     bool structural{true};
     // Set only for fragments split off by damage (the debris population the
@@ -570,6 +572,15 @@ GameObjectId GameWorld::spawn_asset(
     if (extension == ".dmesh" || extension == ".DMESH") {
         return spawn_polygon_asset(path, std::move(name), transform, dynamic, structural, error);
     }
+    if (extension == ".dverig" || extension == ".DVERIG") {
+        RiggedModelReadResult rig = read_dverig(path);
+        if (!rig) {
+            if (error) *error = rig.error;
+            return kInvalidGameObjectId;
+        }
+        return spawn_rigged_asset(std::make_shared<const RiggedModelAsset>(std::move(rig.asset)),
+                                  name.empty() ? path.stem().string() : std::move(name), transform, dynamic, structural, false, error);
+    }
     if (!geometry_kind_supported(GeometryKind::Voxel)) {
         if (error) *error = "this build profile does not enable voxel gameplay objects";
         return kInvalidGameObjectId;
@@ -599,8 +610,17 @@ GameObjectId GameWorld::spawn_asset_from_bytes(
         }
         return spawn_cooked_polygon_asset(std::move(result.asset), std::move(name), transform, dynamic, structural, error);
     }
+    if (extension == ".dverig" || extension == ".DVERIG") {
+        RiggedModelReadResult rig = read_dverig(bytes);
+        if (!rig) {
+            if (error) *error = rig.error;
+            return kInvalidGameObjectId;
+        }
+        return spawn_rigged_asset(std::make_shared<const RiggedModelAsset>(std::move(rig.asset)), std::move(name),
+                                  transform, dynamic, structural, false, error);
+    }
     if (extension != ".dvox" && extension != ".DVOX") {
-        if (error) *error = "unsupported asset extension '" + std::string(extension) + "' (expected .dvox or .dmesh)";
+        if (error) *error = "unsupported asset extension '" + std::string(extension) + "' (expected .dvox, .dmesh or .dverig)";
         return kInvalidGameObjectId;
     }
     if (!geometry_kind_supported(GeometryKind::Voxel)) {
@@ -734,25 +754,38 @@ std::optional<bool> GameWorld::has_collision(GameObjectId id) const noexcept {
 
 GameObjectId GameWorld::spawn_visual_polygon_asset(
     CookedPolygonAsset asset, std::string name, const RigidTransform& transform, std::string* error) {
-    if (!geometry_kind_supported(GeometryKind::Polygon)) {
-        if (error) *error = "this build profile does not enable polygon gameplay objects";
+    return spawn_polygon_object(std::move(asset), nullptr, std::move(name), transform, false, false, true, error);
+}
+
+GameObjectId GameWorld::spawn_rigged_asset(
+    std::shared_ptr<const RiggedModelAsset> model, std::string name, const RigidTransform& transform,
+    bool dynamic, bool structural, bool visualOnly, std::string* error) {
+    const auto valid = model ? validate_rigged_model(*model) : AnimationValidationResult{false, "there is no rigged model"};
+    if (!valid) {
+        if (error) *error = valid.message;
         return kInvalidGameObjectId;
     }
-    Object object;
-    object.name = name.empty() ? std::string("asset") : std::move(name);
-    object.authoredTransform = transform;
-    object.dynamic = false;
-    object.structural = false;
-    object.visualOnly = true;
-    object.polygon = std::make_unique<CookedPolygonAsset>(std::move(asset));
-    object.polygonBvh = std::make_unique<PolygonBvh>();
-    if (!object.polygonBvh->build(*object.polygon, error)) return kInvalidGameObjectId;
-    const GameObjectId id = allocate_id();
-    object.id = id;
-    synchronize_membership_component(object);
-    objects_.emplace(id, std::move(object));
-    dispatch_lifecycle({GameLifecycleEventKind::Spawn, id});
-    return id;
+    CookedPolygonAsset rest = make_rigged_rest_mesh(*model);
+    return spawn_polygon_object(std::move(rest), std::move(model), std::move(name), transform,
+                                dynamic && !visualOnly, structural && !visualOnly, visualOnly, error);
+}
+
+bool GameWorld::bind_rig_animation(GameObjectId id, const RiggedModelAsset& model, std::string* error) {
+    if (animation_->has_instance(id)) return true;
+    SkeletonAsset skeleton = model.skeleton;
+    skeleton.contentHash = 0U;
+    if (!animation_->bind_skeleton(id, std::move(skeleton), error)) return false;
+    return std::all_of(model.clips.begin(), model.clips.end(),
+                       [&](const RiggedClip& clip) { return animation_->add_clip(id, clip.clip, error); });
+}
+
+RigInstance* GameWorld::rig(GameObjectId id) noexcept {
+    const auto it = objects_.find(id);
+    return it == objects_.end() ? nullptr : it->second.rig.get();
+}
+const RigInstance* GameWorld::rig(GameObjectId id) const noexcept {
+    const auto it = objects_.find(id);
+    return it == objects_.end() ? nullptr : it->second.rig.get();
 }
 
 GameObjectId GameWorld::spawn_polygon_asset(
@@ -774,6 +807,12 @@ GameObjectId GameWorld::spawn_polygon_asset(
 GameObjectId GameWorld::spawn_cooked_polygon_asset(
     CookedPolygonAsset asset, std::string name, const RigidTransform& transform,
     bool dynamic, bool structural, std::string* error) {
+    return spawn_polygon_object(std::move(asset), nullptr, std::move(name), transform, dynamic, structural, false, error);
+}
+
+GameObjectId GameWorld::spawn_polygon_object(
+    CookedPolygonAsset asset, std::shared_ptr<const RiggedModelAsset> rig, std::string name,
+    const RigidTransform& transform, bool dynamic, bool structural, bool visualOnly, std::string* error) {
     if (!geometry_kind_supported(GeometryKind::Polygon)) {
         if (error) *error = "this build profile does not enable polygon gameplay objects";
         return kInvalidGameObjectId;
@@ -783,10 +822,13 @@ GameObjectId GameWorld::spawn_cooked_polygon_asset(
     object.authoredTransform = transform;
     object.dynamic = dynamic;
     object.structural = structural;
+    object.visualOnly = visualOnly;
     object.polygon = std::make_unique<CookedPolygonAsset>(std::move(asset));
     object.polygonBvh = std::make_unique<PolygonBvh>();
     if (!object.polygonBvh->build(*object.polygon, error)) return kInvalidGameObjectId;
-    if (dynamic) {
+    if (visualOnly) {
+        // Drawn only: no body.
+    } else if (dynamic) {
         PolygonCollisionOptions options;
         options.densityKilogramsPerCubicMeter = polygon_density(*object.polygon);
         options.structural = structural;
@@ -805,6 +847,14 @@ GameObjectId GameWorld::spawn_cooked_polygon_asset(
     }
     const GameObjectId id = allocate_id();
     object.id = id;
+    if (rig) {
+        if (!bind_rig_animation(id, *rig, error)) {
+            if (object.hasBody) physics_->destroy_body(object.bodyHandle);
+            (void)animation_->unbind(id);
+            return kInvalidGameObjectId;
+        }
+        object.rig = std::make_unique<RigInstance>(std::move(rig));
+    }
     synchronize_membership_component(object);
     objects_.emplace(id, std::move(object));
     dispatch_lifecycle({GameLifecycleEventKind::Spawn, id});
@@ -1133,6 +1183,7 @@ bool GameWorld::attach_object(
     attachment.inheritPosition = inheritPosition;
     attachment.inheritRotation = inheritRotation;
     if (!attachment.socket.empty() && animation_ && animation_->has_instance(parentId) &&
+        !(parentIt->second.rig && find_bone(parentIt->second.rig->model().skeleton, attachment.socket)) &&
         !animation_->socket_world_transform(
             parentId, attachment.socket, resolve_transform(parentIt->second)))
         return fail("skeletal socket does not exist on the attached parent");
@@ -1302,6 +1353,18 @@ std::optional<RigidTransform> GameWorld::resolve_attachment_frame(
     const auto parent = objects_.find(attachment.parent);
     if (parent == objects_.end()) return std::nullopt;
     const RigidTransform parentWorld = resolve_transform(parent->second);
+    if (!attachment.socket.empty() && parent->second.rig) {
+        // Rigs: any bone name works as a socket, and clips, offsets and scale count.
+        const SkeletonAsset& skeleton = parent->second.rig->model().skeleton;
+        const auto socket = std::find_if(skeleton.sockets.begin(), skeleton.sockets.end(),
+                                         [&](const SkeletalSocket& s) { return s.name == attachment.socket; });
+        const auto bone = socket != skeleton.sockets.end() ? std::optional<BoneIndex>(socket->bone) : find_bone(skeleton, attachment.socket);
+        if (bone) {
+            AffineTransform frame = parent->second.rig->model_pose()[*bone];
+            if (socket != skeleton.sockets.end()) frame = compose_affine(frame, make_affine(socket->localTransform));
+            return compose_rigid_transforms(parentWorld, affine_rigid_part(frame));
+        }
+    }
     if (!attachment.socket.empty() && animation_) {
         if (const auto socket = animation_->socket_world_transform(
                 parent->second.id, attachment.socket, parentWorld)) return socket;
@@ -1425,9 +1488,22 @@ std::vector<GameRenderObject> GameWorld::render_objects(float interpolationAlpha
         item.enabled = object.enabled;
         item.dynamic = object.dynamic;
         item.collision = !object.visualOnly;
+        if (object.rig) {
+            // One entry per part, placed by its bone.
+            std::vector<RigDrawItem> parts;
+            object.rig->draw_items(std::isfinite(interpolationAlpha) ? interpolationAlpha : 1.0F, parts);
+            const RigidTransform world = item.transform;
+            item.crystals = nullptr;
+            for (const RigDrawItem& part : parts) {
+                item.polygon = part.mesh;
+                item.transform = compose_rigid_transforms(world, part.transform);
+                result.push_back(item);
+            }
+            continue;
+        }
         result.push_back(item);
     }
-    std::sort(result.begin(), result.end(),
+    std::stable_sort(result.begin(), result.end(),
               [](const GameRenderObject& a, const GameRenderObject& b) { return a.id < b.id; });
     return result;
 }
@@ -2249,6 +2325,18 @@ std::optional<GameRaycastHit> GameWorld::raycast(Float3 worldOrigin, Float3 worl
         }
 #endif
         const RigidTransform current = resolve_transform(object);
+        if (object.rig) {
+            const auto rigHit = object.rig->raycast(inverse_transform_point(current, worldOrigin),
+                                                    inverse_transform_vector(current, worldDirection), maxDistance);
+            if (rigHit && (!best || rigHit->distance < best->distance)) {
+                const auto& materials = object.polygon->materials;
+                const auto material = std::find_if(materials.begin(), materials.end(), [&](const auto& m) { return m.name == rigHit->material; });
+                best = GameRaycastHit{id, transform_point(current, rigHit->position), transform_vector(current, rigHit->normal), rigHit->distance,
+                                      static_cast<MaterialId>(std::min<std::ptrdiff_t>(material - materials.begin(), 255)),
+                                      object.rig->model().skeleton.bones[rigHit->bone].name};
+            }
+            continue;
+        }
         if (object.polygon && object.polygonBvh) {
             const Float3 localOrigin = inverse_transform_point(current, worldOrigin);
             const Float3 localDirection = normalize(inverse_transform_vector(current, worldDirection));
@@ -2594,6 +2682,7 @@ void GameWorld::tick(float fixedDeltaSeconds) {
     inTick_ = true;
     presentationPrevious_.clear();
     for (const auto& [id, object] : objects_) presentationPrevious_.emplace(id, resolve_transform(object));
+    for (auto& [id, object] : objects_) if (object.rig) object.rig->remember_pose();
     // This compiled serial schedule owns all mutations. Lua/timer/listener callbacks stay
     // exclusive; the JobSystem handles nested work without changing this phase order.
     for (const auto& phase : kWorldTickSchedule) {
@@ -2667,6 +2756,11 @@ void GameWorld::evaluate_animation(float fixedDeltaSeconds) {
         const auto world = transform(objectId);
         if (world) (void)ragdolls_->tick(objectId, fixedDeltaSeconds, *world, nullptr);
     }
+    for (auto& [id, object] : objects_) {
+        if (!object.rig) continue;
+        if (const LocalPose* pose = animation_->local_pose(id)) object.rig->set_base_pose(*pose);
+        object.rig->tick(fixedDeltaSeconds);
+    }
 }
 void GameWorld::apply_root_motion() {
     for (const std::uint64_t objectId : animation_->root_motion_objects()) {
@@ -2714,7 +2808,10 @@ std::optional<RigidTransform> GameWorld::presentation_transform(GameObjectId id,
     return previous==presentationPrevious_.end() ? current : std::optional<RigidTransform>(
         interpolate_rigid_transform(previous->second,*current,std::isfinite(alpha) ? std::clamp(alpha,0.0F,1.0F) : 1.0F));
 }
-void GameWorld::reset_presentation_history() noexcept { presentationPrevious_.clear(); }
+void GameWorld::reset_presentation_history() noexcept {
+    presentationPrevious_.clear();
+    for (auto& [id, object] : objects_) if (object.rig) object.rig->forget_previous_pose();
+}
 
 // --- Save games -----------------------------------------------------------------------------
 
@@ -2883,6 +2980,10 @@ GameWorldSaveState GameWorld::capture_save_state() const {
         item.structural = object.structural;
         item.visualOnly = object.visualOnly;
         item.source = object.source;
+        if (object.rig) {
+            item.rig = object.rig->shared_model();
+            item.rigState = std::make_shared<const RigSaveState>(object.rig->capture_state());
+        }
         if (object.voxels) {
             item.voxelObjectId = object.voxels->id();
             item.bricks.reserve(object.voxels->brick_count());
@@ -2953,6 +3054,7 @@ std::uint64_t GameWorld::state_hash() const {
             state_hash_value(hash, static_cast<std::uint64_t>(object.voxels->brick_count()));
         }
         if (object.polygon) state_hash_value(hash, object.polygon->contentHash);
+        if (object.rig) state_hash_value(hash, object.rig->state_hash());
         state_hash_value(hash, static_cast<std::uint64_t>(object.materials.size()));
         for (const VoxelMaterialDefinition& material : object.materials) state_hash_material(hash, material);
         for (int material = 0; material < 256; ++material)
@@ -3095,6 +3197,11 @@ bool GameWorld::restore_save_state(const GameWorldSaveState& state, GameWorldRes
             object.polygonBvh = std::make_unique<PolygonBvh>();
             std::string bvhError;
             if (!object.polygonBvh->build(*object.polygon, &bvhError)) return fail(label + ": " + bvhError);
+            if (item.rig) {
+                object.rig = std::make_unique<RigInstance>(item.rig);
+                std::string rigError;
+                if (item.rigState && !object.rig->restore_state(*item.rigState, &rigError)) return fail(label + ": " + rigError);
+            }
         } else if (item.kind != GameGeometryKind::Marker) {
             return fail(label + " has an unsupported geometry kind");
         }
@@ -3206,6 +3313,13 @@ bool GameWorld::restore_save_state(const GameWorldSaveState& state, GameWorldRes
             object.bodyHandle = handle;
         }
         synchronize_membership_component(object);
+        if (object.rig) {
+            // Objects spawned after boot have no skeleton bound in this session yet.
+            std::string rigError;
+            if (!bind_rig_animation(object.id, object.rig->model(), &rigError))
+                return fail("object " + std::to_string(object.id) + ": " + rigError);
+            if (const LocalPose* pose = animation_->local_pose(object.id)) object.rig->set_base_pose(*pose);
+        }
         objects_.insert_or_assign(object.id, std::move(object));
         ++local.objectsRestored;
     }

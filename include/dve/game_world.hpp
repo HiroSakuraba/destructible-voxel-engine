@@ -41,6 +41,9 @@ namespace dve {
 namespace camera { class GameCameraRuntime; }
 class GameplayRuntime;
 class SkeletalAnimationRuntime;
+class RigInstance;
+struct RiggedModelAsset;
+struct RigSaveState;
 class AnimationControllerRuntime;
 class ControlRigRuntime;
 namespace ui { class UiRuntime; }
@@ -131,6 +134,7 @@ struct GameRaycastHit {
     Float3 worldNormal{};
     float distance{};
     MaterialId material{};
+    std::string bone;   // rigged models: the bone whose geometry was hit
 };
 
 
@@ -219,6 +223,9 @@ struct GameWorldObjectState {
     double densityQuantumKilogramsPerCubicMeter{1.0};
     // Polygon objects: capture leaves this empty (saves re-read `source`); restore needs it.
     std::shared_ptr<const CookedPolygonAsset> polygon;
+    // Rigged models (.dverig): the model (saves re-read `source`) and this copy's pose and changes.
+    std::shared_ptr<const RiggedModelAsset> rig;
+    std::shared_ptr<const RigSaveState> rigState;
     // Voxel objects from solid graphs: what is needed to see into clear crystals. Files do not store it (loading
     // takes it from `source`); without it such crystals are drawn opaque.
     std::shared_ptr<const CrystalOptics> crystals;
@@ -383,6 +390,16 @@ public:
         bool dynamic, bool structural = true, std::string* error = nullptr);
     // Visual-only polygon object (DVOXSCENE generateCollision=false for a .dmesh): rendered,
     // movable like a marker, no physics body, ignored by raycasts/overlaps/capsule queries.
+    // A rigged model (dve/rigged_model.hpp, `.dverig`). Its parts are drawn and hit by raycasts where
+    // the bones are; physics, overlap and capsule queries use the rest pose. The skeleton and clips are
+    // also bound to animation(), whose pose the rig's own clips and bone offsets start from.
+    [[nodiscard]] GameObjectId spawn_rigged_asset(
+        std::shared_ptr<const RiggedModelAsset> model, std::string name, const RigidTransform& transform,
+        bool dynamic = false, bool structural = true, bool visualOnly = false, std::string* error = nullptr);
+    // Null when the object has no rig. Changes show from the next render_objects() or raycast().
+    [[nodiscard]] RigInstance* rig(GameObjectId id) noexcept;
+    [[nodiscard]] const RigInstance* rig(GameObjectId id) const noexcept;
+
     [[nodiscard]] GameObjectId spawn_visual_polygon_asset(
         CookedPolygonAsset asset, std::string name, const RigidTransform& transform,
         std::string* error = nullptr);
@@ -457,7 +474,8 @@ public:
     [[nodiscard]] std::optional<RigidTransform> transform(GameObjectId id) const;
     [[nodiscard]] std::optional<Float3> position(GameObjectId id) const;
     // Every live object (markers included, so callers can filter), sorted by id, with its
-    // current world transform and read-only geometry/material views. This is the renderer's
+    // current world transform and read-only geometry/material views. A rigged model gives one entry
+    // per part, all with its object's id. This is the renderer's
     // only window into GameWorld; it never mutates state. See GameRenderObject for lifetime.
     [[nodiscard]] std::vector<GameRenderObject> render_objects(float interpolationAlpha = 1.0F) const;
     // Markers (no body) and dynamic bodies can be moved; static voxel bodies cannot (their
@@ -716,6 +734,10 @@ private:
     std::map<GameObjectId, RigidTransform> presentationPrevious_;
 
     struct Object;
+    [[nodiscard]] GameObjectId spawn_polygon_object(
+        CookedPolygonAsset asset, std::shared_ptr<const RiggedModelAsset> rig, std::string name,
+        const RigidTransform& transform, bool dynamic, bool structural, bool visualOnly, std::string* error);
+    bool bind_rig_animation(GameObjectId id, const RiggedModelAsset& model, std::string* error);
     // Rebuilds a polygon body from the collision components it would have: an enabled
     // convex set wins, then an enabled authored hull, then the bounding box.
     bool rebuild_polygon_collision(Object&,std::span<const Component> components,std::string* error=nullptr);

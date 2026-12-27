@@ -108,6 +108,10 @@ std::optional<InputSource> parse_source(std::string_view text, std::string* erro
             return fail("unknown gamepad control '" + name + "'");
         }
     } else if (device == "mouse") {
+        if (name == "x" || name == "y") {
+            source.kind = name == "x" ? InputSourceKind::MouseX : InputSourceKind::MouseY;
+            return source;
+        }
         const auto button = mouse_button(name);
         if (!button) return fail("unknown mouse button '" + name + "'");
         source.kind = InputSourceKind::MouseButton;
@@ -136,7 +140,8 @@ std::optional<InputBindingTable> InputBindingTable::parse(
                 if (error) *error = "bind." + name + ": " + sourceError;
                 return std::nullopt;
             }
-            binding.axis = binding.axis || source->explicitValue || source->kind == InputSourceKind::GamepadAxis;
+            binding.axis = binding.axis || source->explicitValue || source->kind == InputSourceKind::GamepadAxis ||
+                           source->kind == InputSourceKind::MouseX || source->kind == InputSourceKind::MouseY;
             binding.sources.push_back(std::move(*source));
             if (comma == std::string_view::npos) break;
             rest.remove_prefix(comma + 1U);
@@ -195,6 +200,7 @@ std::string PlayerInput::replay_state() const {
     strings("keys", keys_); strings("pressed-keys", pressedKeys_);
     enums("buttons", gamepadButtons_); enums("pressed-buttons", pressedGamepadButtons_);
     enums("mouse", mouseButtons_); enums("pressed-mouse", pressedMouseButtons_);
+    if (pointerX_ != 0.0F || pointerY_ != 0.0F) out << "pointer " << pointerX_ << ' ' << pointerY_ << '\n';
     out << "axes";
     for (const auto& [axis, value] : gamepadAxes_) out << ' ' << int(axis) << ' ' << value;
     out << '\n';
@@ -234,6 +240,11 @@ std::uint32_t PlayerInput::press_count(std::string_view name) const {
 
 void PlayerInput::handle_event(const platform::PlatformEvent& event) {
     using platform::EventType;
+    if ((event.type == EventType::PointerMove || event.type == EventType::PointerButtonDown || event.type == EventType::PointerButtonUp) &&
+        !event.relativeMotion && pointerWidth_ > 0 && pointerHeight_ > 0) {
+        pointerX_ = std::clamp(2.0F * (static_cast<float>(event.x) + 0.5F) / static_cast<float>(pointerWidth_) - 1.0F, -1.0F, 1.0F);
+        pointerY_ = std::clamp(1.0F - 2.0F * (static_cast<float>(event.y) + 0.5F) / static_cast<float>(pointerHeight_), -1.0F, 1.0F);
+    }
     switch (event.type) {
         case EventType::KeyDown:
             if (!event.repeat) {
@@ -294,6 +305,8 @@ float PlayerInput::source_value(const InputSource& source, bool* held) const {
             *held = std::abs(value) >= 0.5F;
             return value;
         }
+        case InputSourceKind::MouseX: return pointerX_ * source.value;
+        case InputSourceKind::MouseY: return pointerY_ * source.value;
     }
     return *held ? source.value : 0.0F;
 }
@@ -325,7 +338,9 @@ bool PlayerInput::action(std::string_view name) const {
             case InputSourceKind::MouseButton:
                 if (pressedMouseButtons_.contains(source.mouseButton)) return true;
                 break;
-            case InputSourceKind::GamepadAxis: break;
+            case InputSourceKind::GamepadAxis:
+            case InputSourceKind::MouseX:
+            case InputSourceKind::MouseY: break;
         }
     }
     return false;

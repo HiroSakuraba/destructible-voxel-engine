@@ -144,6 +144,7 @@ public:
     [[nodiscard]] std::size_t scene_object_count() const noexcept;
 
     void handle_event(const platform::PlatformEvent& event);
+    void set_pointer_area(int width, int height) noexcept;   // see PlayerInput::set_pointer_area
     void queue_event(const platform::PlatformEvent& event, std::uint64_t targetTick);
     [[nodiscard]] const PrototypeHud* prototype_hud()const noexcept;
     [[nodiscard]] bool quit_requested() const noexcept;

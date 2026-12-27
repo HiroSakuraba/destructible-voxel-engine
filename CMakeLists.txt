@@ -116,6 +116,7 @@ add_library(dve_core
     src/query.cpp
     src/transform.cpp
     src/animation.cpp
+    src/rigged_model.cpp
     src/animation_controller.cpp
     src/ragdoll_runtime.cpp
     src/marionette_runtime.cpp
@@ -883,6 +884,7 @@ if(DVE_BUILD_ASSET_COOKER OR DVE_BUILD_BENCHMARK OR DVE_BUILD_EDITOR OR
     add_library(dve_asset_pipeline
         src/asset_cooker.cpp
         src/polygon_cooker.cpp
+        src/rig_cooker.cpp
         src/brick_palette_asset_pipeline.cpp
         src/heightmap_terrain.cpp
         src/mesh_remesh.cpp)
@@ -2268,6 +2270,8 @@ if(DVE_BUILD_ASSET_COOKER)
     target_link_libraries(dve_cook_model PRIVATE dve::asset_pipeline)
     add_executable(dve_cook_mesh apps/dve_cook_mesh.cpp)
     target_link_libraries(dve_cook_mesh PRIVATE dve::asset_pipeline)
+    add_executable(dve_cook_rig apps/dve_cook_rig.cpp)
+    target_link_libraries(dve_cook_rig PRIVATE dve::asset_pipeline)
     add_executable(dve_remesh_mesh apps/dve_remesh_mesh.cpp)
     target_link_libraries(dve_remesh_mesh PRIVATE dve::asset_pipeline)
 endif()
@@ -3229,6 +3233,10 @@ if(DVE_BUILD_TESTS)
         target_link_libraries(dve_asset_cooker_tests PRIVATE dve::asset_pipeline)
         target_compile_definitions(dve_asset_cooker_tests PRIVATE DVE_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
         add_test(NAME dve_asset_cooker_tests COMMAND dve_asset_cooker_tests)
+
+        add_executable(dve_rigged_model_tests tests/test_rigged_model.cpp)
+        target_link_libraries(dve_rigged_model_tests PRIVATE dve::asset_pipeline)
+        add_test(NAME dve_rigged_model_tests COMMAND dve_rigged_model_tests)
 
         add_executable(dve_mesh_remesh_tests tests/test_mesh_remesh.cpp)
         target_link_libraries(dve_mesh_remesh_tests PRIVATE dve::asset_pipeline)

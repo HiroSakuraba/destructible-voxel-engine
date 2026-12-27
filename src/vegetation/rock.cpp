@@ -264,6 +264,29 @@ PlantMaterial Rock::material(std::uint32_t size) const {
     PlantMaterial m = paint_material(size, 0.010F, paint, face * 3.0F, face * 2.0F); m.leaf = false; m.wax = std::max(polish_, form_ == 'c' ? 0.5F : form_ == 'o' ? 0.6F : 0.0F); m.soak = soak_; return m;
 }
 
+int Rock::side_of(Float3 d) noexcept { const float x = std::abs(d.x), y = std::abs(d.y), z = std::abs(d.z); return x >= y && x >= z ? (d.x > 0.0F ? 0 : 1) : y >= z ? (d.y > 0.0F ? 2 : 3) : (d.z > 0.0F ? 4 : 5); }
+std::array<float, 2> Rock::map_at(int side, Float3 d) noexcept { // the inverse of way()
+    const std::array<std::array<float, 3>, 6> f{{{d.x, -d.z, d.y}, {-d.x, d.z, d.y}, {d.y, d.x, -d.z}, {-d.y, d.x, d.z}, {d.z, d.x, d.y}, {-d.z, -d.x, d.y}}}; const auto& [m, a, b] = f[static_cast<std::size_t>(side)]; const float k = std::max(m, 0.05F);
+    const auto at = [&](float t) { return kInset + std::clamp(0.5F + std::atan(t / k) / 1.5707963F, -0.5F * kInset, 1.0F + 0.5F * kInset) * (1.0F - 2.0F * kInset); };
+    return {(static_cast<float>(side % 3) + at(a)) / 3.0F, (static_cast<float>(side / 3) + at(b)) / 2.0F};
+}
+
+PlantMaterial Rock::wrap(std::uint32_t size, const Wrap& w) const {
+    constexpr int kGrid = 100; std::vector<Float3> skin(6U * kGrid * kGrid); // found once in a while, and looked up between
+    { std::atomic<int> next{0}; const auto work = [&] { for (int j = next++; j < 6 * kGrid; j = next++) for (int i = 0; i < kGrid; ++i) skin[static_cast<std::size_t>(j * kGrid + i)] = w.surface(way(j / kGrid, (static_cast<float>(i) - 2.0F) / 95.0F, (static_cast<float>(j % kGrid) - 2.0F) / 95.0F)); };
+      std::vector<std::jthread> workers; for (int i = 0; i < 5; ++i) workers.emplace_back(work); work(); }
+    const auto surface = [&](int side, float u, float v) {
+        const float x = std::clamp(u * 95.0F + 2.0F, 0.0F, 98.9F), y = std::clamp(v * 95.0F + 2.0F, 0.0F, 98.9F); const auto i = static_cast<std::size_t>(x), j = static_cast<std::size_t>(y); const float a = x - static_cast<float>(i), b = y - static_cast<float>(j);
+        const Float3* g = skin.data() + (static_cast<std::size_t>(side) * kGrid + j) * kGrid + i; return mix(mix(g[0], g[1], a), mix(g[kGrid], g[kGrid + 1], a), b);
+    };
+    const float face = 1.5708F * R_; const auto paint = [&](float u, float v) {
+        const float x = u * 3.0F, y = v * 2.0F; const int i = std::min(2, static_cast<int>(x)), j = std::min(1, static_cast<int>(y)); const auto open = [](float t) { return (t - kInset) / (1.0F - 2.0F * kInset); };
+        const Float3 p = surface(j * 3 + i, open(x - static_cast<float>(i)), open(y - static_cast<float>(j))); const bool sawn = w.cut(p); Skin s; s.old = sawn ? 0.0F : 0.8F; s.fresh = sawn ? 1.0F : 0.0F; const Look l = look(p, s);
+        SurfaceTexel t; t.color = {std::max(l.color.x, 0.0F), std::max(l.color.y, 0.0F), std::max(l.color.z, 0.0F)}; t.height = l.height * (sawn ? 0.12F : 1.0F); t.roughness = sawn ? std::min(l.rough, 0.7F) : l.rough; return t;
+    };
+    PlantMaterial m = paint_material(size, 0.010F, paint, face * 3.0F, face * 2.0F); m.leaf = false; m.wax = 0.0F; m.soak = soak_; return m;
+}
+
 void Rock::build(Builder& b, std::uint32_t part, int level, bool film) const {
     const int n = film ? std::array<int, 4>{190, 90, 34, 9}[static_cast<std::size_t>(level)] : std::array<int, 4>{44, 22, 11, 5}[static_cast<std::size_t>(level)]; const Float3 lift{0.0F, up_, 0.0F};
     const auto white = [](float, float) { return pack_color({1, 1, 1}, 0.0F); };

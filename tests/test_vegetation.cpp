@@ -2,6 +2,7 @@
 // something, and mistakes are explained.
 #include "dve/vegetation.hpp"
 #include "dve/geology/gem_cuts.hpp"
+#include "dve/geology/gem_cutting.hpp"
 #include "dve/geology/mineral_specimens.hpp"
 
 #include <algorithm>
@@ -581,6 +582,32 @@ void gems() {
             }
             check(wrong == 0U && filled > 100000U && filled == cubes->object.occupied_voxel_count(), "an emerald as voxels: " + std::to_string(wrong) + " of " + std::to_string(filled) + " cubes are wrong"); }
         const auto coarse = crystals_to_voxels(*p.crystals, 1.0e-6F, 2U, 100'000U); check(coarse && coarse->voxelSizeMeters > 1.0e-5F, "a limit on faces was not kept");
+    }
+    { // the workbench: every machine takes off what it should and nothing else, and light can follow what is left
+        geo::GemCutDials rough; rough.seed = 14U; const auto find = geo::make_gem_cut(*geo::find_gem_cut("rough"), rough).form; std::string why;
+        geo::GemWorkpiece g{find}; const float top = g.reach({0, 1, 0}); const auto left = [](const geo::GemWorkpiece& w) { return w.look({}, 40).volume; }; const float all = left(g);
+        check(all > 1.0F && g.cuts().empty() && g.natural_faces() == static_cast<int>(g.form().size()), "an untouched stone is all broken faces");
+        check(g.saw({0, 2, 0}, 0.5F, 0.04F) && std::abs(g.reach({0, 1, 0}) - 0.48F) < 1.0e-3F && left(g) < all && g.polish() < 0.01F, "the saw takes its own width with it and leaves a dull face");
+        check(!g.saw({0, 1, 0}, 5.0F) && !g.saw({0, 1, 0}, -5.0F) && std::abs(g.reach({0, 1, 0}) - 0.48F) < 1.0e-3F && top > 0.5F, "a cut that misses the stone, or would leave nothing, changes nothing");
+        const auto faces = g.form().size(); check(g.grind({0, 1, 0}, 0.1F) && std::abs(g.reach({0, 1, 0}) - 0.38F) < 1.0e-3F && g.form().size() <= faces && g.cuts().size() == 1U, "grinding goes on with the same face");
+        geo::GemWorkpiece turned{find}; check(turned.facet(90.0F, 24.0F, 96, 0.5F) && std::abs(turned.reach({0, 0, 1}) - 0.5F) < 1.0e-3F, "tooth 24 of 96 is a quarter turn, and 90 degrees is the rim");
+        check(geo::length3(geo::GemWorkpiece::facet_way(0.0F, 7.0F, 72) - geo::Vec3{0, 1, 0}) < 1.0e-5F && geo::GemWorkpiece::facet_way(41.0F, 3.0F, 64, true).y < -0.7F, "the arm: 0 degrees is the table, below the rim it looks down");
+        const geo::GemWorkpiece slab = g; check(g.saw({0, -1, 0}, 0.02F) && g.cab(1.3F, 0.10F) && g.dome().x > g.dome().z && !g.cab(1.3F, 0.10F) && !g.saw({0, 1, 0}, 0.1F) && g.natural_faces() == 0, "a cabochon is made once");
+        bool inside = true; int seen = 0; for (int i = 0; i < 4000; ++i) { const float a = 0.37F * static_cast<float>(i), r = 1.5F * static_cast<float>(i) / 4000.0F, x = r * std::cos(a), z = r * std::sin(a), y = g.height(x, z); if (y < -1.0e8F) continue; ++seen; for (const auto& f : slab.form()) inside &= geo::dot3(f.n, geo::Vec3{x, y, z} + g.origin()) <= f.d + 2.0e-3F; }
+        check(inside && seen > 100, "a cabochon lies wholly inside the stone it was made of");
+        for (const char* outline : {"pear", "marquise"}) { geo::GemWorkpiece w{slab.form()}; check(w.saw({0, -1, 0}, 0.02F) && w.cab(1.6F, 0.08F, outline), std::string("a dome with points: ") + outline); bool in = w.look({}, 40).volume > 0.02F;
+            for (int i = 0; i < 4000; ++i) { const float a = 0.37F * static_cast<float>(i), r = 1.5F * static_cast<float>(i) / 4000.0F, x = r * std::cos(a), z = r * std::sin(a), y = w.height(x, z); if (y > -1.0e8F) for (const auto& f : slab.form()) in &= geo::dot3(f.n, geo::Vec3{x, y, z} + w.origin()) <= f.d + 2.0e-3F; } check(in, std::string("it lies inside its stone: ") + outline); }
+        float shine = g.polish(); bool better = true; for (const float grit : {220.0F, 600.0F, 1200.0F, 3000.0F, 14000.0F, 50000.0F}) { g.sand(grit, 5); better &= g.polish() > shine; shine = g.polish(); }
+        geo::GemWorkpiece hasty{slab.form()}; hasty.sand(50000.0F, 5); check(better && shine > 0.98F && hasty.polish() < 0.05F, "polish comes from every grit in turn; the last wheel alone does nothing to saw marks");
+        const float dome = g.dome().y; check(g.wear(0.02F) && std::abs(dome - 0.02F - g.dome().y) < 1.0e-5F && !g.wear(9.0F), "a dome wears down but not away");
+        // Colour is where the bars are: a cut through one shows it, a cut past it has lost it
+        geo::OpalSeam bar; bar.bars = 1; bar.thick = 0.2F; bar.wave = 0.0F; bar.shift = 0.2F; const auto colour = [&](float y) { geo::GemWorkpiece w{find}; check(w.saw({0, 1, 0}, y, 0.0F), "a saw cut"); return w.look(bar).colour; };
+        check(colour(0.45F) < 0.35F && colour(0.21F) > 0.4F && colour(0.21F) > 1.5F * colour(0.0F), "going through the bar loses the colour");
+        geo::GemWorkpiece w{find}; for (const char* bad : {"saw:0,1:0.4", "melt:1", "saw:0,0,0:1", "sand", "wear:0.1", "saw:0,1,0:9", "facet:42:8/96"}) { why.clear(); check(!geo::work_gem(w, bad, why) && !why.empty(), std::string("refused: ") + bad); }
+        const auto f = load_vegetation("DVE_VEGETATION 1\nfield size=6 seed=1\nplace gem:black-opal cut=rough bars=2 seed=14 size=0.1\nplace gem:black-opal cut=rough bars=2 seed=14 size=0.1 work=saw:0,1,0:0.5\nplace gem:black-opal cut=rough bars=2 seed=14 size=0.1 voxels=0.002 work=saw:0,1,0:0.5;saw:0,-1,0:0.05;cab:1.3:0.1;sand:600x3\n", std::nullopt, &why);
+        check(f != nullptr && f->instance_count() == 3U, "worked opals grow as polygons and as cubes: " + why);
+        for (const char* bad : {"crust=cheese", "crust_wings=2", "bars=99", "nuts=-1"}) { why.clear(); check(!load_vegetation(std::string("DVE_VEGETATION 1\nfield size=6\nplace gem:boulder-opal cut=rough size=0.05 ") + bad + "\n", std::nullopt, &why) && !why.empty(), std::string("refused: ") + bad); }
+        why.clear(); check(!load_vegetation("DVE_VEGETATION 1\nfield size=6\nplace gem:black-opal work=saw:0,1,0:0.2\n", std::nullopt, &why) && why.find("work") != std::string::npos, "work on a stone that has a dome is refused");
     }
     { // gem_voxels: gems alone, on the field or one line
         std::string why; const auto cube = [](const VegetationField& f, std::size_t i) { return f.groups.at(i).crystalVoxels ? f.groups[i].crystalVoxels->voxelSizeMeters : 0.0F; };

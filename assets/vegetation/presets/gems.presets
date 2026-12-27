@@ -205,6 +205,66 @@ tags gem opal clear rough matrix
 make gem:crystal-opal cut=rough seed=3
 voxel 0.002
 
+preset opal-dark
+about Grey opal with broad patches from green to red
+tags gem opal rainbow grey
+make gem:black-opal color=#5a6468 effect=2 dead=0.2 blue=520 red=700
+voxel 0.002
+
+preset opal-black-crystal
+about Dark see-through opal with scattered sparks
+tags gem opal rainbow black
+make gem:black-opal pattern=pinfire effect=2.4 patch=1.8 dead=0.55 red=720
+voxel 0.002
+
+preset opal-electric-blue
+about Bright blue opal
+tags gem opal blue
+make gem:black-opal color=#082858 effect=2 blue=430 red=540 sheen=2 ratio=1.25
+voxel 0.002
+
+preset opal-nuts
+about Ironstone nuts with thin seams of opal round each of them
+tags gem opal brown matrix rainbow
+make gem:boulder-opal cut=cabochon nuts=0.75 effect=2
+voxel 0.002
+
+preset opal-pear
+about See-through white opal, a dome with one point
+tags gem opal white rainbow
+make gem:crystal-opal cut=pear-cabochon effect=1.7 dead=0.35 haze=2 pattern=patchy
+voxel 0.002
+
+preset opal-boat
+about Milky opal, a dome with two points
+tags gem opal white rainbow
+make gem:white-opal cut=boat-cabochon effect=2.6 blue=500 red=680 patch=0.8
+voxel 0.002
+
+preset opal-find-ironstone
+about Boulder opal as found: bars of colour and honey potch in ironstone
+tags gem opal brown rough matrix
+make gem:boulder-opal cut=rough ratio=1.4 broken=0.7 bars=2 bar=0.5 bar_gap=0.9 bar_dip=0.5 bar_wave=0.14 rock=0.6 ironstone=0 seed=5
+voxel 0.002
+
+preset opal-find-tuff
+about Clear opal as found in volcanic tuff
+tags gem opal clear rough matrix
+make gem:crystal-opal cut=rough ratio=1.5 broken=0.5 rock=0.5 dead=0.6 effect=1.5 seed=11
+voxel 0.002
+
+preset opal-find-sandstone
+about Black opal as found: bars of colour in blue-grey potch under sandstone
+tags gem opal black rough matrix
+make gem:black-opal cut=rough ratio=1.3 broken=0.3 bars=2 bar=0.4 bar_gap=0.62 bar_height=0.12 bar_dip=0.08 bar_wave=0.04 effect=2.2 dead=0.25 rock=0.5 seed=14
+voxel 0.002
+
+preset opal-sawn
+about The same black opal with its top sawn off, wet, to look for colour
+tags gem opal black rough cutter
+make gem:black-opal cut=rough ratio=1.3 broken=0.3 bars=2 bar=0.4 bar_gap=0.62 bar_height=0.12 bar_dip=0.08 bar_wave=0.04 effect=2.2 dead=0.25 rock=0.5 seed=14 wet=1 work=saw:0,1,0:0.7;saw:0,-1,0:0.02;grind:0,1,0:0.2
+voxel 0.002
+
 preset opal-fire-faceted
 about Orange fire opal with facets
 tags gem opal orange clear faceted

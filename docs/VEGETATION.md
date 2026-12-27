@@ -416,6 +416,26 @@ stone sparkles and shows fire by itself. `size` is the length in metres (0.03, l
 voxels both work; as voxels a stone is made of cubes no larger than about 1/56 of its width, and light still uses the true facets.
 For smaller ones there is `gem_voxels`: see below.
 
+### Cutting a stone: `work=`
+
+`work=` sends a stone without a dome (`cut=rough` or a faceted cut) over the machines, step by step, separated by `;`. Lengths are in half widths of the uncut stone.
+
+| Step | Machine | Example |
+| --- | --- | --- |
+| `saw:x,y,z:distance` | table saw: takes off all that lies beyond, and the blade's own width | `saw:0,1,0:0.6` |
+| `grind:x,y,z:depth` | wheel: wears a layer off one side | `grind:0,1,0:0.05` |
+| `facet:angle:tooth/teeth:height` | faceting arm (0 to 90 degrees; negative: below the rim) and index wheel | `facet:42:8/96:0.6` |
+| `cab:ratio:edge:outline` | cabochon: flat back, straight edge, dome (0 oval, 1 pear, 2 boat) | `cab:1.3:0.12` |
+| `wear:depth` | dome on the wheel | `wear:0.02` |
+| `sand:grit x passes` | finer and finer grit; a wheel only reaches scratches near its own depth, so none may be left out | `sand:600x4` |
+
+```
+place gem:black-opal cut=rough bars=2 seed=14 size=0.03 work=saw:0,1,0:0.7;saw:0,-1,0:0.02;grind:0,1,0:0.2;cab:1.3:0.16;sand:220x3;sand:600x4;sand:1200x4;sand:3000x4;sand:14000x5;sand:50000x5
+```
+
+The saw goes through the crust as well. A step that misses the stone or would leave nothing is an error. In C++: `dve::geo::GemWorkpiece` (`dve/geology/gem_cutting.hpp`), whose
+`look()` tells how much of the face shows colour, how much is ironstone and how much stone is left.
+
 ### Smaller cubes for gems and minerals: `gem_voxels`
 
 `gem_voxels=0.0002` on the `field` line makes every gem and mineral (`gem:`, `crystal:`, `metal:`, `ore:`, `specimen:`) of cubes of 0.2 mm, whatever the rest of the scene is made of:
@@ -441,7 +461,12 @@ If less than that was asked for, the cubes are the smallest that fit, and dve_pl
   - Opal: `pattern` (patchy, pinfire, harlequin, flash, ribbon, flame, fleck), `blue` and `red` (range of colours in nanometres), `dead` (share of
     patches without colour), `ironstone` (share of brown rock), `mix` (0 colours drift across the stone, 1 every patch by itself), `soft` (blurred edges and a broad glow),
     `honeycomb` (amber walls between cells), `sheen` (blue glow of a clear body). Every patch is a mirror for one colour at one angle: turn the stone or walk round it and
-    the colours change, slide towards blue and go out.
+    the colours change, slide towards blue and go out. `nuts` (0 to 3, 1 is usual) fills the stone with round nuts of ironstone and leaves thin seams of opal between them.
+  - Opal as it is found holds its colour in bars: `bars` (how many, 0: colour everywhere), `bar` (thickness, in half widths of the stone), `bar_gap`, `bar_wave`, `bar_dip`,
+    `bar_height` and `bar_rock` (half thickness of the opal between ironstone). The rest is dull potch in the colour `potch`. The bars lie inside the stone: cut it and
+    they show where the cut meets them, cut past them and they are gone. For `cut=rough`: `broken` (0 a lump, 1 a splinter), `rock` (how much crust is left), `crust` (any
+    kind of `stone:`, or none; usually volcanic tuff, sandstone or ironstone, whatever that opal grows in), `rock_color` and every dial of a stone behind `crust_`, as in `crust_cracks=0.6`.
+  - `polish` (0 as sawn, 1 a mirror) and `wet` (water on a ground face shows what polish will bring).
   - Star: `rays` (4, 6 or 12). The star and the band of a cat's-eye follow the sun.
   - Alexandrite: `warm` (0 green daylight, 1 red candle light). Without it the light of the scene decides.
 

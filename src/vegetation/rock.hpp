@@ -2,6 +2,8 @@
 // Rocks as solids: grains, bands, veins and holes fill space, and the surface is wherever the rock was broken or worn.
 #include "granite.hpp"
 
+#include <functional>
+
 namespace dve::vegetation {
 class Rock {
 public:
@@ -10,6 +12,12 @@ public:
     [[nodiscard]] PlantMaterial material(std::uint32_t size) const;
     [[nodiscard]] Float3 inside(Float3 p) const { p.y -= up_; if (granite_) return granite_->at(p, unit3(p)).color; Skin s; s.old = 0.0F; const Look l = look(p, s); return {std::max(l.color.x, 0.0F), std::max(l.color.y, 0.0F), std::max(l.color.z, 0.0F)}; }
     void build(Builder& b, std::uint32_t part, int level, bool film) const;
+    // This rock as the crust of something else. `surface`: metres from the middle to where the crust ends in a direction; `cut`: a saw has been there
+    struct Wrap { std::function<Float3(Float3)> surface; std::function<bool(Float3)> cut; };
+    [[nodiscard]] PlantMaterial wrap(std::uint32_t size, const Wrap& w) const;
+    [[nodiscard]] Float3 grain_at(Float3 p) const { return inside({p.x, p.y + up_, p.z}); } // metres from the middle
+    [[nodiscard]] static int side_of(Float3 d) noexcept;
+    [[nodiscard]] static std::array<float, 2> map_at(int side, Float3 d) noexcept; // where a direction lies on the map of wrap()
 private:
     struct Phase { Float3 color; float share{}, rough{}; };
     struct Cut { Float3 n; float h{}; bool old{}; };             // a joint or a break; `old` ones have stood in the weather

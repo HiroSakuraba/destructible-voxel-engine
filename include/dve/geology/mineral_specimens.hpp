@@ -45,6 +45,36 @@ enum class ZoneMode : std::uint8_t { None = 0, AlongAxis, RimToCore, Patches };
 inline constexpr std::array<const char*, 7> kOpalPatterns{"patchy", "pinfire", "harlequin", "flash", "ribbon", "flame", "fleck"};
 enum class GemEffect : std::uint8_t { None = 0, Opal, Star, CatsEye, Moon, Labrador, Change };
 
+// Colour in opal lies in bars: thin, wavy sheets in dull opal ("potch"), often in brown ironstone. Shaders
+// (player_gem.hlsli, OpalSeam) work it out in the same way, from sines alone so that picture and rules agree.
+struct OpalSeam {
+    int   bars{0};              // 0: colour everywhere, as in a finished stone
+    float thick{0.10f};         // of a bar, half widths of the stone
+    float gap{0.34f};           // from bar to bar
+    float wave{0.06f};          // how far they swell up and down
+    float dip_x{0.0f}, dip_z{0.0f}; // how steeply they lie
+    float shift{0.0f};          // height of the middle one
+    float rock{0.0f};           // half thickness of the opal between the ironstone; 0: no ironstone
+    Vec3  phase{};              // from the seed
+    float polish{1.0f};         // 0 as sawn, 1 a mirror
+    int   natural{0};           // faces that are still as they broke, first in the form: glassy, not ground
+    Vec3  origin{};             // where the middle of the worked stone lies in the uncut one
+};
+struct OpalSpot { float colour{1.0f}, rock{0.0f}; }; // 0 to 1: play of colour, ironstone
+[[nodiscard]] inline OpalSpot opal_seam_at(const OpalSeam& s, Vec3 q) noexcept {
+    if (s.bars <= 0) return {};
+    const auto smooth = [](float a, float b, float x) { const float t = std::clamp((x - a) / (b - a), 0.0f, 1.0f); return t * t * (3.0f - 2.0f * t); };
+    const float swell = s.wave * (std::sin(1.7f * q.x + s.phase.x) + 0.6f * std::sin(2.3f * q.z + s.phase.y) + 0.35f * std::sin(3.9f * (q.x + q.z) + s.phase.z));
+    const float y = q.y - s.shift - s.dip_x * q.x - s.dip_z * q.z - swell; OpalSpot out{0.0f, 0.0f};
+    for (int k = 0; k < s.bars; ++k) { // bars swell and pinch out, and not every one is bright
+        const float n = static_cast<float>(k), middle = (n - 0.5f * static_cast<float>(s.bars - 1)) * s.gap;
+        const float half = 0.5f * s.thick * std::max(0.0f, 0.85f + 0.55f * std::sin(1.3f * q.x + s.phase.y + 2.1f * n) + 0.40f * std::sin(1.9f * q.z + s.phase.z + 1.3f * n));
+        out.colour = std::max(out.colour, (0.80f + 0.20f * std::sin(5.0f * s.phase.x + 2.4f * n)) * (1.0f - smooth(0.75f, 1.15f, std::abs(y - middle) / std::max(half, 1.0e-4f))));
+    }
+    if (s.rock > 0.0f) out.rock = smooth(-0.02f, 0.02f, std::abs(y) - s.rock * (1.0f + 0.25f * std::sin(2.9f * q.x + s.phase.z) * std::sin(2.2f * q.z + s.phase.x)));
+    out.colour *= 1.0f - out.rock; return out;
+}
+
 struct SpecimenMaterial {
     std::string name{};
     OpticKind kind{OpticKind::Opaque};
@@ -91,6 +121,7 @@ struct SpecimenMaterial {
     GemEffect effect{GemEffect::None};
     float effect_strength{0.0f}, effect_scale{1.0f}, effect_more{0.0f};
     std::array<float, 4> opal{0.0f, 450.0f, 700.0f, 0.0f}; // pattern (kOpalPatterns), bluest and reddest colour in nm, share of ironstone
+    OpalSeam seam{}; // rough opal: where in it the colour lies, and how far it has been polished
     std::array<float, 4> opal_more{0.0f, 0.0f, 0.0f, 0.0f}; // how freely neighbours differ in colour, softness, honeycomb walls, blue scattering
     Vec3  effect_color{1.0f, 1.0f, 1.0f};                 // for Change: absorption per unit in warm light
 };
@@ -461,8 +492,8 @@ struct SpecimenPrimGPU {
     std::uint32_t flaw_start, chip_count, flaw_count; float spare; // two entries of `planes` for each flaw: place and radius, then direction and kind
 };
 struct SpecimenTriGPU { float v[6][4]; };
-struct SpecimenMaterialGPU { float v[29][4]; };
-static_assert(sizeof(SpecimenNodeGPU) == 32 && sizeof(SpecimenPrimGPU) == 96 && sizeof(SpecimenTriGPU) == 96 && sizeof(SpecimenMaterialGPU) == 464);
+struct SpecimenMaterialGPU { float v[33][4]; };
+static_assert(sizeof(SpecimenNodeGPU) == 32 && sizeof(SpecimenPrimGPU) == 96 && sizeof(SpecimenTriGPU) == 96 && sizeof(SpecimenMaterialGPU) == 528);
 
 struct SpecimenBuffers {
     std::vector<SpecimenNodeGPU>      nodes{};
@@ -507,6 +538,10 @@ struct SpecimenBuffers {
     put3(m.effect_color, m.effect_more);
     put(m.opal[0], m.opal[1], m.opal[2], m.opal[3]);
     put(m.opal_more[0], m.opal_more[1], m.opal_more[2], m.opal_more[3]);
+    put(static_cast<float>(m.seam.bars), m.seam.thick, m.seam.gap, m.seam.wave);
+    put(m.seam.dip_x, m.seam.dip_z, m.seam.shift, m.seam.rock);
+    put3(m.seam.phase, m.seam.polish);
+    put3(m.seam.origin, static_cast<float>(m.seam.natural));
     return g;
 }
 

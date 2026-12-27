@@ -47,7 +47,11 @@ struct Material {
     float4 gem;       // cut stones: x = reflections followed (0 = not a gem), y = effect: 1 opal, 2 star, 3 cat's-eye, 4 moonstone, 5 labradorite, 6 colour change, z = its strength, w = its scale
     float4 gemTint;   // rgb effect colour, w = rays of a star, share of warm light, dead patches
     float4 opal;      // x = pattern: 0 patchy, 1 pinfire, 2 harlequin, 3 flash, 4 ribbon, 5 flame, 6 fleck; y, z = bluest and reddest colour in nm, w = share of ironstone
-    float4 opalMore;  // x = how freely neighbouring patches differ in colour, y = softness, z = amber honeycomb walls, w = blue scattering of a clear body
+    float4 opalMore;  // x = how freely neighbouring patches differ in colour, y = softness, z = amber honeycomb walls (below 0: round nuts of ironstone with opal between them), w = blue scattering of a clear body
+    float4 seam;      // rough opal: x = bars of colour (0 = colour everywhere), y = their thickness, z = from one to the next, w = how far they swell
+    float4 seamLie;   // x, z = how steeply they lie, z = height of the middle one, w = half thickness of the opal between ironstone (0 = none)
+    float4 seamPhase; // xyz = from the seed, w = polish: 0 as sawn, 1 a mirror (or wet)
+    float4 seamFrom;  // xyz = where the middle of the worked stone lies in the uncut one, w = faces that are still as they broke, the first ones
 };
 struct Light { float4 dirTanW; float4 upTanH; float4 colorSoft; };
 struct Frame {

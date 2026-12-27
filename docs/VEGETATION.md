@@ -257,7 +257,8 @@ stalagmite, its drops come from the roof. Tips and landing places stay wet, dark
 
 Places are worked out when the cave grows, for polygons and for voxels alike (there the drops leave the lowest cube and land on the highest). They are drawn by the Vulkan
 player within 24 m, whether it rains or not, and catch the light of the sky, the sun and the lamps. `dve_player --still --at SECONDS` shows a chosen moment, and
-`dve_grow_plant --species cave:chamber --drips FILE.csv` writes down where every drop falls, for sounds. Example: `rocks/dripping_cave.veg`.
+`dve_grow_plant --species cave:chamber --drips FILE.csv` writes down where every drop falls, for sounds. Example: `rocks/dripping_cave.veg`;
+preset `dripping-straw-cave` is a low room full of dripping straws over smooth stalagmites.
 
 ### Places in rock: `cave:mouth` and others
 

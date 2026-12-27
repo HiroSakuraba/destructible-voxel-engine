@@ -605,6 +605,9 @@ BindGroupHandle NullDevice::create_bind_group(const BindGroupDesc& desc, std::st
             }
             break;
         }
+        case BindingType::RayScene:
+            set_error(error, "ray-scene binding needs ray hardware, which this device has not");
+            return {};
         case BindingType::Sampler:
             if (entry.buffer || entry.textureView || !sampler(entry.sampler, error)) {
                 set_error(error, "sampler binding must contain only a sampler");

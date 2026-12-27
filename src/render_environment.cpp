@@ -95,9 +95,11 @@ bool RenderEnvironment::validate(std::string* error) const noexcept {
         if (m.kind != LightKind::Scene && (m.kind < LightKind::Led || m.kind > LightKind::Candle)) return fail("a lamp besides the first is led, limelight, incandescent or candle");
         if (!span(m.level, 0.0F, 1000.0F) || !lampFits(m.lamp)) return fail("lamp has a value out of range");
     }
-    if (!span(blackLight.strength, 0.0F, 1.0e6F) || !finite3(blackLight.place) || !span(blackLight.coneDegrees, 0.0F, 180.0F) || !span(blackLight.reachMeters, 0.001F, 1.0e4F) || !span(blackLight.shortwave, 0.0F, 1.0F) || !span(blackLight.violet, 0.0F, 1.0F))
+    if (!span(blackLight.strength, 0.0F, 1.0e6F) || !finite3(blackLight.place) || !std::isfinite(blackLight.turnDegrees) || !std::isfinite(blackLight.tiltDegrees) ||
+        !span(blackLight.coneDegrees, 0.0F, 180.0F) || !span(blackLight.reachMeters, 0.001F, 1.0e4F) || !span(blackLight.shortwave, 0.0F, 1.0F) || !span(blackLight.violet, 0.0F, 1.0F) ||
+        !span(blackLight.offSeconds, -1.0e9F, 1.0e9F))
         return fail("blackLight has a value out of range");
-    if (!span(vision.gain, 0.0F, 1.0e9F) || !span(vision.grain, 0.0F, 100.0F) || !span(vision.lamp, 0.0F, 1.0e6F) || !span(vision.airCelsius, -270.0F, 3000.0F) || !span(vision.sunCelsius, 0.0F, 500.0F) || !span(vision.skyCelsius, -270.0F, 3000.0F) ||
+    if (!span(vision.gain, 0.0F, 1.0e9F) || !span(vision.grain, 0.0F, 100.0F) || !span(vision.lamp, 0.0F, 1.0e6F) || !span(vision.lampConeDegrees, 0.0F, 180.0F) || !span(vision.lampReachMeters, 0.0F, 1.0e4F) || !span(vision.airCelsius, -270.0F, 3000.0F) || !span(vision.sunCelsius, 0.0F, 500.0F) || !span(vision.skyCelsius, -270.0F, 3000.0F) ||
         !span(vision.lowCelsius, -270.0F, 5000.0F) || !span(vision.highCelsius, -270.0F, 5000.0F))
         return fail("vision has a value out of range");
     if (!finite3(sunDirection)) return fail("sunDirection must be finite");

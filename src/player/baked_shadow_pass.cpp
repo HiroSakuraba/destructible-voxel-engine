@@ -22,6 +22,7 @@ void tidy(const std::filesystem::path& folder) {
 BakedShadowPass::~BakedShadowPass() {
     if (stop_) stop_->store(true);
     if (next_.valid()) next_.wait();
+    if (cells_ || air_) device_->wait_idle(); // the last frame submitted may still read them
     std::string ignored; for (const rhi::BufferHandle b : {cells_, air_}) if (b) (void)device_->destroy_buffer(b, &ignored);
 }
 

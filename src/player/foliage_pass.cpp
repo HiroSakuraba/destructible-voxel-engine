@@ -346,6 +346,7 @@ void FoliagePass::select_shadows(const vegetation::VegetationField& field, const
             const float pixels = (field.quality == vegetation::PlantQuality::Film || plan.keepOtherMaps ? 0.55F : 0.30F) * plant.size / std::max(cascade.texelSizeMeters, 1.0e-5F);
             if (pixels < 2.0F) continue;
             const auto looks = static_cast<std::uint32_t>(plant.drips >= 0 ? static_cast<std::size_t>(plant.drips) : plant.levels.size());
+            if (looks == 0U) continue;
             std::uint32_t level = looks - 1U;
             for (std::uint32_t l = 0; l < looks; ++l) if (pixels >= plant.levels[l].smallest) { level = l; break; }
             // Larger cubes stand out in front of the small ones and would shade them in bands

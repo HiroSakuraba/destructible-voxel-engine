@@ -79,7 +79,11 @@ DVE_LIVE_BIND(0,0) cbuffer LiveEnvironmentFrameConstants : register(b8) {
 };
 #include "common/black_light.hlsli"
 #include "common/other_light.hlsli"
-float InfraredLamp(float3 p, float3 n, float wrap) { return UltravioletAt(float4(gCameraWorldPosition.xyz, gBand.z), float4(normalize(gCameraForwardCascadeCount.xyz), gBand.w), float4(0, 0, -1, gBandMore.x), p, n, wrap); }
+float InfraredLamp(float3 p, float3 n, float wrap) {
+    // With shadow maps off the camera forward is not written; the lamp still shines where the eye looks, so fall back rather than normalize zero.
+    const float3 forward = dot(gCameraForwardCascadeCount.xyz, gCameraForwardCascadeCount.xyz) > 0.0F ? normalize(gCameraForwardCascadeCount.xyz) : float3(0, 0, -1);
+    return UltravioletAt(float4(gCameraWorldPosition.xyz, gBand.z), float4(forward, gBand.w), float4(0, 0, -1, gBandMore.x), p, n, wrap);
+}
 
 // Percentage-closer sample of one cascade tile, clamped to the tile interior (the atlas has no
 // gutters). 1 = lit. Static and dynamic layers are both depth atlases of the same layout.

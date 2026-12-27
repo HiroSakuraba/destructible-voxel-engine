@@ -44,7 +44,7 @@ IrradianceProbeGrid place_light_probes(const LightProbeSettings& s, Float3 focus
 }
 
 IrradianceProbeGrid bake_light_probes(const DistanceField& field, const LightProbeScene& scene, const LightProbeSettings& settings, Float3 focus) {
-    IrradianceProbeGrid grid = place_light_probes(settings, focus); if (grid.probes.empty() || field.empty() || field.paint.size() != field.distance.size() || scene.sky.size() != settings.rays) return {};
+    IrradianceProbeGrid grid = place_light_probes(settings, focus); if (grid.probes.empty() || field.empty() || field.paint.size() != field.distance.size() || field.facing.size() != field.distance.size() || scene.sky.size() != settings.rays) return {};
     const std::size_t count = grid.probes.size(), rays = settings.rays; const auto dims = grid.dimensions;
     std::vector<Float3> ways(rays); const std::vector<Float3>& sky = scene.sky; std::vector<std::array<float, 9>> basis(rays); constexpr std::array<float, 9> kernel{kPi, 2.0F * kPi / 3.0F, 2.0F * kPi / 3.0F, 2.0F * kPi / 3.0F, kPi / 4.0F, kPi / 4.0F, kPi / 4.0F, kPi / 4.0F, kPi / 4.0F};
     for (std::size_t r = 0; r < rays; ++r) { ways[r] = probe_direction(static_cast<std::uint32_t>(r), settings.rays); basis[r] = irradiance_sh9_basis(ways[r]); }

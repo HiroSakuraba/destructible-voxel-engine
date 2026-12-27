@@ -1784,14 +1784,17 @@ struct VulkanDevice::Impl {
     bool create_native_view(const TextureSlot& textureSlot, std::uint32_t baseMip,
                             std::uint32_t mipCount, std::uint32_t baseLayer,
                             std::uint32_t layerCount, TextureViewDimension dimension,
-                            vk::ImageView& output, std::string* error) {
+                            vk::ImageView& output, std::string* error, bool attachment = false) {
         const vk::ImageViewCreateInfo info{
             vk::StructureTypeImageViewCreateInfo, nullptr, 0U, textureSlot.image,
             vulkan_view_type(textureSlot.desc, dimension),
             vulkan_format(textureSlot.desc.format),
             {vk::ComponentSwizzleIdentity, vk::ComponentSwizzleIdentity,
              vk::ComponentSwizzleIdentity, vk::ComponentSwizzleIdentity},
-            {image_aspect(textureSlot.desc.format), baseMip, mipCount, baseLayer, layerCount}};
+            {// A framebuffer attachment view of a depth-and-stencil image must carry both aspects;
+             // a sampled view carries the depth alone.
+             attachment ? barrier_aspect(textureSlot.desc.format) : image_aspect(textureSlot.desc.format),
+             baseMip, mipCount, baseLayer, layerCount}};
         return check(fn.createImageView(device, &info, nullptr, &output),
                      "vkCreateImageView", error);
     }
@@ -3707,7 +3710,7 @@ FenceHandle VulkanDevice::submit(CommandListHandle commands, std::string* error)
                 if (depth) {
                     if (!impl_->create_native_view(*depth, 0U, 1U, 0U, 1U,
                                                    TextureViewDimension::Texture2D,
-                                                   pass.views[viewIndex], error)) {
+                                                   pass.views[viewIndex], error, true)) {
                         for (auto view : pass.views) if (view)
                             impl_->fn.destroyImageView(impl_->device, view, nullptr);
                         return false;

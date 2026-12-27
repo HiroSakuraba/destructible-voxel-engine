@@ -61,7 +61,7 @@ std::array<float, 12> undone(const std::array<float, 12>& m) noexcept {
 } // namespace
 
 bool ShadowPicture::solid(float u, float v) const noexcept {
-    if (cover.empty()) return true;
+    if (cover.empty() || width == 0U || height == 0U || cover.size() < static_cast<std::size_t>(width) * height || !std::isfinite(u + v)) return true;
     const auto x = std::min(static_cast<std::uint32_t>((u - std::floor(u)) * static_cast<float>(width)), width - 1U), y = std::min(static_cast<std::uint32_t>((v - std::floor(v)) * static_cast<float>(height)), height - 1U);
     return cover[static_cast<std::size_t>(y) * width + x] >= 128U;
 }
@@ -70,13 +70,14 @@ bool finish_shadow_shape(ShadowShape& s) {
     const std::size_t n = s.triangles(); s.nodes.clear(); s.sides.clear(); if (n == 0U || s.corners.empty() || s.indices.size() % 3U != 0U || (!s.cut.empty() && (s.cut.size() != n || s.uvs.size() != s.corners.size()))) return false;
     for (const auto i : s.indices) if (i >= s.corners.size()) return false;
     for (const auto c : s.cut) if (c > s.pictures.size()) return false;
+    for (const auto& p : s.pictures) if (!p.cover.empty() && (p.width == 0U || p.height == 0U || p.cover.size() != static_cast<std::size_t>(p.width) * p.height)) return false;
     std::vector<Box> boxes(n); Box all; std::uint64_t stamp = mix(n, s.thin ? 1U : 0U);
     for (std::size_t t = 0; t < n; ++t) {
         for (std::size_t k = 0; k < 3U; ++k) { const Float3 p = s.corners[s.indices[3U * t + k]]; if (!std::isfinite(p.x + p.y + p.z)) return false; boxes[t].add({p, p}); stamp = mix(stamp, static_cast<std::uint64_t>(std::bit_cast<std::uint32_t>(p.x)) << 32U | std::bit_cast<std::uint32_t>(p.y)); stamp = mix(stamp, std::bit_cast<std::uint32_t>(p.z)); }
-        if (!s.cut.empty()) stamp = mix(stamp, s.cut[t]);
+        if (!s.cut.empty()) { stamp = mix(stamp, s.cut[t]); for (std::size_t k = 0; k < 3U; ++k) { const auto& uv = s.uvs[s.indices[3U * t + k]]; stamp = mix(stamp, static_cast<std::uint64_t>(std::bit_cast<std::uint32_t>(uv[0])) << 32U | std::bit_cast<std::uint32_t>(uv[1])); } }
         all.add(boxes[t]);
     }
-    for (const auto& p : s.pictures) { stamp = mix(stamp, static_cast<std::uint64_t>(p.width) << 32U | p.height); for (std::size_t i = 0; i < p.cover.size(); i += 7U) stamp = mix(stamp, p.cover[i]); }
+    for (const auto& p : s.pictures) { stamp = mix(stamp, static_cast<std::uint64_t>(p.width) << 32U | p.height); std::uint64_t word = 0U; for (std::size_t i = 0; i < p.cover.size(); ++i) { word = word << 8U | p.cover[i]; if (i % 8U == 7U) stamp = mix(stamp, word); } stamp = mix(stamp, word ^ p.cover.size()); }
     s.low = all.low; s.high = all.high; s.stamp = stamp;
     std::vector<std::uint32_t> order; grow_tree(s.nodes, order, boxes, 4U); s.sides.resize(n);
     for (std::size_t i = 0; i < n; ++i) { const std::uint32_t t = order[i]; const Float3 a = s.corners[s.indices[3U * t]]; s.sides[i] = {a, minus(s.corners[s.indices[3U * t + 1U]], a), minus(s.corners[s.indices[3U * t + 2U]], a), t}; }

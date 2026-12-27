@@ -89,8 +89,11 @@ std::array<float, 4> aim_lamp_maps(render::CascadedShadowPlan& plan, Float3 at, 
 }
 // The black light as shaders/common/black_light.hlsli reads it.
 std::array<float, 12> black_light_rows(const RenderEnvironment::BlackLight& b, Float3 eye, Float3 forward) noexcept {
-    const float d = 0.017453293F, flat = std::sqrt(forward.x * forward.x + forward.z * forward.z), yaw = (flat > 1.0e-5F ? std::atan2(forward.x, -forward.z) : 0.0F) + b.turnDegrees * d;
-    const float pitch = std::clamp(std::atan2(forward.y, flat) + b.tiltDegrees * d, -1.5707F, 1.5707F); const Float3 at = b.atEye ? eye : b.place;
+    const float d = 0.017453293F, flat = std::sqrt(forward.x * forward.x + forward.z * forward.z);
+    // Held: turn and tilt are away from where the eye looks. Standing: they are its own, and
+    // turning the camera must not swing a fixture that has not moved.
+    const float yaw = (b.atEye && flat > 1.0e-5F ? std::atan2(forward.x, -forward.z) : 0.0F) + b.turnDegrees * d;
+    const float pitch = std::clamp((b.atEye ? std::atan2(forward.y, flat) : 0.0F) + b.tiltDegrees * d, -1.5707F, 1.5707F); const Float3 at = b.atEye ? eye : b.place;
     return {at.x, at.y, at.z, b.strength, std::sin(yaw) * std::cos(pitch), std::sin(pitch), -std::cos(yaw) * std::cos(pitch), b.coneDegrees >= 179.0F ? -1.0F : std::cos(b.coneDegrees * d), b.violet, b.shortwave, b.offSeconds, b.reachMeters};
 }
 using rhi::ResourceState;
@@ -779,7 +782,7 @@ public:
         }
         const Float3 loss = environment.waterExtinction;
         const bool submerged = loss.x > 0.0F || loss.y > 0.0F || loss.z > 0.0F;
-        if (view.weather || submerged || environment.skyMode == SkyMode::Physical || environment.vision.heat() || night(environment)) {
+        if (view.weather || submerged || environment.skyMode == SkyMode::Physical || environment.vision.heat() || night(environment) || lamplight(environment)) { // lamplight too: its stars are drawn from these
             presentSky_.inverseViewProjection = invert(camera.viewProjection);
             presentSky_.cameraPosition = {camera.position.x, camera.position.y, camera.position.z, 0.0F};
         }

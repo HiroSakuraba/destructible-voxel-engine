@@ -170,6 +170,9 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0 {
         const float4 over = gRtpVolume.SampleLevel(gRtpVolumeSampler, uv, 0.0F);
         shown = shown * over.a + over.rgb;
     }
-    return float4(shown, 1.0F);
+    // Half a step of noise hides the bands that 8 bits leave in skies and on walls
+    const float n0 = frac(52.9829189F * frac(dot(position.xy, float2(0.06711056F, 0.00583715F))));
+    const float n1 = frac(52.9829189F * frac(dot(position.xy + float2(5.588238F, 1.318309F), float2(0.06711056F, 0.00583715F))));
+    return float4(saturate(shown + (n0 + n1 - 1.0F) * (0.5F / 255.0F)), 1.0F);
 }
 #endif

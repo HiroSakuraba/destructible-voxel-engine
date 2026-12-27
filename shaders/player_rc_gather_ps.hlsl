@@ -4,25 +4,6 @@
 // player_traced_gi_ps.
 #include "common/player_rc.hlsli"
 
-float3 GatherProbe(int2 probe, float3 normal, RcProbe info) {
-    const int dirRes = (int)gRcLevel.y;
-    float3 sum = 0.0F.xxx;
-    float total = 0.0F;
-    for (int y = 0; y < dirRes; ++y) {
-        for (int x = 0; x < dirRes; ++x) {
-            const float2 dirUv = (float2(int2(x, y)) + 0.5F) / float(dirRes);
-            const float3 d = OctahedralDirection(dirUv);
-            if (dot(d, info.normal) <= 0.0F) continue;   // not traced from this probe
-            const float weight = OctahedralTexelWeight(dirUv, float(dirRes));
-            const float4 radiance = gRcUpper.Load(int3(probe * dirRes + int2(x, y), 0));
-            const float cosine = max(dot(d, normal), 0.0F);
-            sum += radiance.rgb * (cosine * weight);
-            total += cosine * weight;
-        }
-    }
-    return total > 1.0e-5F ? sum / total : 0.0F.xxx;
-}
-
 float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0 {
     const int2 pixel = int2(position.xy);
     float3 centre, normal;
@@ -32,23 +13,62 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0 {
     const int2 base = int2(floor(probeUv));
     const float2 frac = probeUv - float2(base);
     const float sigma = 2.0F * spacing * PixelFootprint(centre);
+    const int dirRes = (int)gRcLevel.y;
+    const float invDirRes = 1.0F / float(max(dirRes, 1));
+
+    int2 probeCoords[4];
+    RcProbe probeInfo[4];
+    float probeBilinear[4];
+    float probeBilateral[4];
+    bool probeActive[4];
+    bool anyActive = false;
+    [unroll] for (int k = 0; k < 4; ++k) {
+        const int2 offset = int2(k & 1, k >> 1);
+        const int2 probe = base + offset;
+        probeCoords[k] = probe;
+        probeBilinear[k] = (offset.x != 0 ? frac.x : 1.0F - frac.x) * (offset.y != 0 ? frac.y : 1.0F - frac.y);
+        probeActive[k] = false;
+        probeBilateral[k] = 0.0F;
+        if (any(probe < 0) || any(probe >= int2(gRcProbes.xy))) continue;
+        probeInfo[k] = LoadProbe(probe, spacing);
+        if (!probeInfo[k].valid) continue;
+        probeActive[k] = true;
+        probeBilateral[k] = probeBilinear[k] * ProbeCompatibility(centre, normal, probeInfo[k], sigma);
+        anyActive = true;
+    }
+    if (!anyActive) return float4(SkyBlend(normal), 1.0F);
+
+    // Compute each octahedral direction and cosine solid-angle weight once across all four probes
+    // instead of repeating 4x inside a per-probe inner loop.
+    float3 probeSum[4] = { 0.0F.xxx, 0.0F.xxx, 0.0F.xxx, 0.0F.xxx };
+    float probeWeight[4] = { 0.0F, 0.0F, 0.0F, 0.0F };
+    for (int y = 0; y < dirRes; ++y) {
+        for (int x = 0; x < dirRes; ++x) {
+            const float2 dirUv = (float2(int2(x, y)) + 0.5F) * invDirRes;
+            const float3 d = OctahedralDirection(dirUv);
+            const float cosine = max(dot(d, normal), 0.0F);
+            if (cosine <= 0.0F) continue;
+            const float cw = cosine * OctahedralTexelWeight(dirUv, float(dirRes));
+            [unroll] for (int k = 0; k < 4; ++k) {
+                if (!probeActive[k] || dot(d, probeInfo[k].normal) <= 0.0F) continue;
+                const float3 radiance = gRcUpper.Load(int3(probeCoords[k] * dirRes + int2(x, y), 0)).rgb;
+                probeSum[k] += radiance * cw;
+                probeWeight[k] += cw;
+            }
+        }
+    }
+
     float3 sum = 0.0F.xxx;
     float totalWeight = 0.0F;
     float3 plainSum = 0.0F.xxx;
     float plainWeight = 0.0F;
     [unroll] for (int k = 0; k < 4; ++k) {
-        const int2 offset = int2(k & 1, k >> 1);
-        const int2 probe = base + offset;
-        if (any(probe < 0) || any(probe >= int2(gRcProbes.xy))) continue;
-        const float bilinear = (offset.x != 0 ? frac.x : 1.0F - frac.x) * (offset.y != 0 ? frac.y : 1.0F - frac.y);
-        const RcProbe info = LoadProbe(probe, spacing);
-        if (!info.valid) continue;
-        const float3 radiance = GatherProbe(probe, normal, info);
-        const float w = bilinear * ProbeCompatibility(centre, normal, info, sigma);
-        sum += radiance * w;
-        totalWeight += w;
-        plainSum += radiance * bilinear;
-        plainWeight += bilinear;
+        if (!probeActive[k]) continue;
+        const float3 radiance = probeWeight[k] > 1.0e-5F ? probeSum[k] / probeWeight[k] : 0.0F.xxx;
+        sum += radiance * probeBilateral[k];
+        totalWeight += probeBilateral[k];
+        plainSum += radiance * probeBilinear[k];
+        plainWeight += probeBilinear[k];
     }
     if (totalWeight > 1.0e-4F) return float4(sum / totalWeight, 1.0F);
     if (plainWeight > 1.0e-4F) return float4(plainSum / plainWeight, 1.0F);

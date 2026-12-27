@@ -31,16 +31,27 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0 {
     const float lift = max(max(1.0e-3F, gParams.z), 1.1F * gGridOrigin.w);
     const float3 origin = centre + normal * lift;
     const uint pixelIndex = (uint)position.y * (uint)gGiTemporal.z + (uint)position.x;
-    const uint seed = asuint(gPreviousCamera.w) * 2654435761u;
+    const uint frameIndex = asuint(gPreviousCamera.w);
+    // Low-discrepancy R2 temporal offset combined with per-pixel spatial decorrelation.
+    const float2 spatialRot = Hash2(PcgHash(pixelIndex ^ 0x9e3779b9u));
+    const float2 frameRot = frac(float2(0.7548776662F, 0.5698402910F) * float(frameIndex & 1023u));
+    const float2 rotation = frac(spatialRot + frameRot);
+    float3 tangent, bitangent;
+    BuildOrthonormalBasis(normal, tangent, bitangent);
+    const float traceDistance = max(maxDistance - lift, 0.0F);
+    const float invSamples = 1.0F / float(sampleCount);
     float3 accumulated = 0.0F.xxx;
     for (uint i = 0u; i < sampleCount; ++i) {
-        const float3 direction = CosineWeightedHemisphereSample(
-            normal, RotatedHammersley2D(i, sampleCount, PcgHash(pixelIndex ^ seed)));
+        const float2 u2 = frac(float2((float(i) + 0.5F) * invSamples, RadicalInverseBase2(i)) + rotation);
+        const float r = sqrt(u2.x);
+        const float theta = 6.283185307179586F * u2.y;
+        const float3 direction = tangent * (r * cos(theta)) + bitangent * (r * sin(theta)) +
+                                 normal * sqrt(max(0.0F, 1.0F - u2.x));
         GridHit hit;
-        if (TraceSceneGrid(origin, direction, max(maxDistance - lift, 0.0F), hit))
+        if (TraceSceneGrid(origin, direction, traceDistance, hit))
             accumulated += BounceRadiance(origin + direction * hit.t, hit, lift);
         else
             accumulated += SkyBlend(direction);
     }
-    return float4(accumulated / float(sampleCount), 1.0F);
+    return float4(accumulated * invSamples, 1.0F);
 }

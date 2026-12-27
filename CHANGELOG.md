@@ -1,7 +1,16 @@
+# Unreleased — Player lighting shader quality (Vulkan)
+
+- Sun shadows without soft edges: 12 samples on a disk that turns from pixel to pixel, instead of a 3x3 box; one cascade fades into the next instead of ending in a line.
+- Present pass: a trace of noise against bands in smooth gradients.
+- Ambient occlusion and the gathering of radiance cascades repeat less work per pixel; occlusion looks more closely near the surface.
+- Voxel ray march: steps across empty blocks by whole cells, so grazing rays cannot stall.
+- Vulkan only; the CPU renderer, which draws the ocean, is unchanged.
+
 # Unreleased — Procedural plants, bark, rocks and ground
 
 - Ocean jasper (`gem:ocean-jasper`): ringed orbs, moss, agate, iron streaks and hollows lined with quartz, in nine colour styles, no two stones alike.
 - Rough jade, ocean jasper and other solid stones have a real broken surface (`chips`, `hackly`, `wet`) instead of flat faces, for polygons and voxels.
+- `count` works for rough jade, ocean jasper and other bare solid stones (`cut=rough count=3`), each with a broken surface of its own.
 - Stones that light goes into (`gem:jade`, `malachite`, `rhodochrosite`, `tigers-eye`, `olivine`): the ray of the eye is followed through clouds, bands, silk and grains, so thin edges glow, a lamp
   behind shines through and the light in tiger's eye glides. New cuts `tumbled` and `ball`, 14 more dials, a preset group `minerals`, polygons or voxels.
 - The gem cutter's workshop uses the rigged machines whole: switches, knobs, water valves, lamp, index pin and live displays follow the

@@ -5,6 +5,7 @@
 - Ambient occlusion and the gathering of radiance cascades repeat less work per pixel; occlusion looks more closely near the surface.
 - Voxel ray march: steps across empty blocks by whole cells, so grazing rays cannot stall.
 - Vulkan only; the CPU renderer, which draws the ocean, is unchanged.
+- Fixed: the solid stones' shader passes `scripts/validate_shaders.sh` again, which failed on Linux.
 
 # Unreleased — Procedural plants, bark, rocks and ground
 

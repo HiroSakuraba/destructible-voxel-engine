@@ -39,7 +39,7 @@ Soils: pebbles, gravel, sand, dirt, mud (made here); loam, litter and others fro
 
 ## Rocks: `stone:NAME`
 
-granite, white-granite, red-granite, amazonite-granite, pegmatite, diorite, gabbro, syenite, anorthosite, peridotite, basalt, scoria, pumice, andesite, rhyolite, porphyry, blue-tuff, obsidian, snowflake-obsidian, sandstone, red-sandstone, limestone, shale, chert, flint, jasper, conglomerate, breccia, dolomite, gypsum, gneiss, pink-gneiss, schist, slate, marble, quartzite, serpentinite, soapstone, hematite, limonite, bauxite, agate, rhodochrosite, malachite, azurite, jade, rose-quartz, bornite, tuff, chalk, coal, hornfels, amphibolite, epidote, sulphur, onyx, sunstone, copper-ore, meteorite, river
+granite, white-granite, red-granite, amazonite-granite, pegmatite, diorite, gabbro, syenite, anorthosite, peridotite, basalt, scoria, pumice, andesite, rhyolite, porphyry, blue-tuff, obsidian, snowflake-obsidian, sandstone, red-sandstone, limestone, shale, chert, flint, jasper, conglomerate, breccia, dolomite, gypsum, gneiss, pink-gneiss, schist, slate, marble, quartzite, serpentinite, soapstone, hematite, limonite, bauxite, agate, rhodochrosite, malachite, azurite, jade, rose-quartz, bornite, tuff, chalk, coal, hornfels, amphibolite, epidote, sulphur, onyx, sunstone, copper-ore, meteorite, river, mudstone, red-mudstone, claystone, ironstone, bentonite, silcrete, dacite, perlite, thunderegg, opalized-wood
 
 A rock is a solid: grains, bands, veins and gas bubbles fill space, and its surface is a cut through them.
 
@@ -49,6 +49,8 @@ A rock is a solid: grains, bands, veins and gas bubbles fill space, and its surf
   `vein_width`, `vein_color`.
 - Minerals: `mineral_size`, `mineral_relief`, `band_strength`, `band_spacing`, `band_fold`, `holes`, `soak` (light that spreads
   below the surface), `stain`, `stain_color`, `rock_light`, `rock_color`, `rock_dark`.
+- Only some rocks have these, but any can be given them: `rings` 0 to 1 with `ring_spacing` and `ring_color` (iron that crept in from the joints), `clods` (clay that swelled and shrank, knobs), `pearls` (the onion
+  cracks of perlite).
 - Shape: `radius`, `length`, `flat`, `lumps`, `sunk`.
 - `moss=`, `lichen=` and `fungus=` grow on it, with their own dials.
 
@@ -414,6 +416,40 @@ How strongly each bends light, its fire and its doubling come from published tab
 Real facets at a cutter's angles. Light is followed through many reflections, in film quality each colour on its own path, so that the
 stone sparkles and shows fire by itself. `size` is the length in metres (0.03, larger than life so that it can be seen). Polygons and
 voxels both work; as voxels a stone is made of cubes no larger than about 1/56 of its width, and light still uses the true facets.
+For smaller ones there is `gem_voxels`: see below.
+
+### Cutting a stone: `work=`
+
+Whole rounds of facets: `tier:-43:0/96:8:0.6:600x3` (arm angle, below 0 under the rim; first tooth / teeth; how many; height; lap x passes). Each facet keeps the scratches of its lap.
+`dop:1.5:30:0.4` moves the stone to another stick: crooked by so many degrees, towards that way, turned by so many teeth. `dop=1` (wax) or `2` (glue), below 0 underneath, shows the stick through a clear stone.
+
+`work=` sends a stone without a dome (`cut=rough` or a faceted cut) over the machines, step by step, separated by `;`. Lengths are in half widths of the uncut stone.
+
+| Step | Machine | Example |
+| --- | --- | --- |
+| `saw:x,y,z:distance` | table saw: takes off all that lies beyond, and the blade's own width | `saw:0,1,0:0.6` |
+| `grind:x,y,z:depth` | wheel: wears a layer off one side | `grind:0,1,0:0.05` |
+| `facet:angle:tooth/teeth:height` | faceting arm (0 to 90 degrees; negative: below the rim) and index wheel | `facet:42:8/96:0.6` |
+| `cab:ratio:edge:outline` | cabochon: flat back, straight edge, dome (0 oval, 1 pear, 2 boat); a stone too tall loses from the back | `cab:1.3:0.12` |
+| `wear:depth` | dome on the wheel | `wear:0.02` |
+| `sand:grit x passes` | finer and finer grit; a wheel only reaches scratches near its own depth, so none may be left out | `sand:600x4` |
+
+```
+place gem:black-opal cut=rough bars=2 seed=14 size=0.03 work=saw:0,1,0:0.7;saw:0,-1,0:0.02;grind:0,1,0:0.2;cab:1.3:0.16;sand:220x3;sand:600x4;sand:1200x4;sand:3000x4;sand:14000x5;sand:50000x5
+```
+
+`draft=1` grows a stone quickly while it is being cut: coarser rock, a smaller texture, no far levels. The gem and its colour stay the same. The workshop
+(`docs/LAPIDARY.md`) uses it between two cuts.
+
+The saw goes through the crust as well. A step that misses the stone or would leave nothing is an error. In C++: `dve::geo::GemWorkpiece` (`dve/geology/gem_cutting.hpp`), whose
+`look()` tells how much of the face shows colour, how much is ironstone and how much stone is left.
+
+### Smaller cubes for gems and minerals: `gem_voxels`
+
+`gem_voxels=0.0002` on the `field` line makes every gem and mineral (`gem:`, `crystal:`, `metal:`, `ore:`, `specimen:`) of cubes of 0.2 mm, whatever the rest of the scene is made of:
+plants, rocks and ground keep `voxels`, or stay polygons. On a `place` or `plant` line it does so for that one alone, and `voxels=` on such a line goes before the `gem_voxels` of the field.
+All of them together get 12 million outer faces, about 2 GB on the graphics card, shared by the copies: one round stone may be about 1700 cubes wide, each of ten about 500.
+If less than that was asked for, the cubes are the smallest that fit, and dve_player says how large they became. The rock that crystals grow on, metals and ores are solid through and stop at about 230 cubes a side.
 
 `light sky=jewel` lights them as a jeweler's window does: many small lamps in a dim room.
 
@@ -433,7 +469,20 @@ voxels both work; as voxels a stone is made of cubes no larger than about 1/56 o
   - Opal: `pattern` (patchy, pinfire, harlequin, flash, ribbon, flame, fleck), `blue` and `red` (range of colours in nanometres), `dead` (share of
     patches without colour), `ironstone` (share of brown rock), `mix` (0 colours drift across the stone, 1 every patch by itself), `soft` (blurred edges and a broad glow),
     `honeycomb` (amber walls between cells), `sheen` (blue glow of a clear body). Every patch is a mirror for one colour at one angle: turn the stone or walk round it and
-    the colours change, slide towards blue and go out.
+    the colours change, slide towards blue and go out. `nuts` (0 to 3, 1 is usual) fills the stone with round nuts of ironstone and leaves thin seams of opal between them.
+  - How opal lies in its rock: `hold=skin|seam|veins|pores|bubbles|egg|wood|rings|blocks|log|shell` with `cut=rough`. `skin`: a nodule with rock left on it; `seam`: level bands between beds; `veins`: cracks between
+    blocks; `pores`: specks in place of the grains (matrix opal); `bubbles`: filled gas bubbles and pockets; `egg`: the star of a thunderegg; `wood`: along the grain of opalized wood; `rings`: in the
+    cracks between the rings of a tree; `blocks`: between short blocks of wood; `log`: nearly all of it, with scraps of wood left; `shell`: round a kernel, as in
+    Yowah nuts. `opal_share` 0 to 1, `opal_size`, `opal_wander`, `opal_dip` shape it, `crust=` names the rock (any of `stone:`), `crust_...` passes that rock its own dials, and `work=saw:...` opens it.
+    Opalized wood (`crust=opalized-wood`) follows one tree inside and out: `heart` (how far its middle lies from the middle of the stone), `heart_turn`, `wood_ring` (width of a ring), `wood_wave`,
+    `across` (1: cut across the trunk, so that rings show), and a rim of `bark` (width) in `bark_color` with a stained `bark_edge`. `crust_streaks` and `crust_streak_color` stain the wood.
+    `--presets opal` lists the opal section: ironstone, claystone, tuff, rhyolite, basalt, andesite, perlite, wood and the rest, rough, sawn and polished.
+  - Opal as it is found holds its colour in bars: `bars` (how many, 0: colour everywhere), `bar` (thickness, in half widths of the stone), `bar_gap`, `bar_wave`, `bar_dip`,
+    `bar_height` and `bar_rock` (half thickness of the opal between ironstone). The rest is dull potch in the colour `potch`. The bars lie inside the stone: cut it and
+    they show where the cut meets them, cut past them and they are gone. `flawed` 0 to 1 spoils the stone as nature does: bars thin out and break off, fingers of the
+    host rock reach in, cracks run in from one side and dark specks sit inside, no two seeds alike. For `cut=rough`: `broken` (0 a lump, 1 a splinter), `rock` (how much crust is left), `crust` (any
+    kind of `stone:`, or none; usually volcanic tuff, sandstone or ironstone, whatever that opal grows in), `rock_color` and every dial of a stone behind `crust_`, as in `crust_cracks=0.6`.
+  - `polish` (0 as sawn, 1 a mirror) and `wet` (water on a ground face shows what polish will bring).
   - Star: `rays` (4, 6 or 12). The star and the band of a cat's-eye follow the sun.
   - Alexandrite: `warm` (0 green daylight, 1 red candle light). Without it the light of the scene decides.
 
@@ -673,10 +722,18 @@ A black light at the eye needs none, and starlight comes from everywhere.
 | `field_cell` | FieldShadowCellMeters | metres of the finest cells around the camera, 0.1; three wider grids lie around them, each 2.5 times as coarse |
 | `light_probes`, `probe_bounces` | LightProbeMeters | metres between automatic light probes, 0 none, and how often light goes on from surface to surface |
 | `blob_shadows` | BlobShadows | darkness of a soft round spot under each thing, 0 to 1 |
+| `gem_light`, `gem_light_texels` | GemLight | strength of the light that gems throw into their shadows: 0 none, 1 as in nature, up to 8; and texels a side of the square each one throws it in, 0 takes 512, or 768 for `quality=film` |
 | `planar_shadows`, `planar_height` | PlanarShadows, PlanarShadowHeight | darkness, 0 to 1, of sharp flat sun shadows on one level floor, and its height in metres |
 
 `.veg` files have `pcss` and `contact_shadows=0.12` unless they say otherwise; other scenes start with `pcf` and none, and have both in the editor under Rendering, Lighting.
 Contact shadows are found for the sun, the first lamp and a standing black light. They come from what the camera sees, so things outside the picture cast none.
+
+Cut gems and rough stones (`gem:`) and mineral specimens (`crystal:`) cast shadows that are not black. Light of the sun and of up to four lamps is followed through their true faces: it is bent, coloured, mirrored
+inside and split by the dispersion of the stone, and what comes out below lies in the shadow as bright spots, lines and small rainbows. Polygons, voxels, plants and rocks all receive it.
+It is worked out on the card once for each stone and light and kept until one of them moves. Every stone throws its light on the level it stands on; steps and slopes nearby get it as if they were a little
+higher or lower. Up to 64 pairs of stone and light count, those that look largest. Light that comes in flatter than about 4 degrees throws none, and a black light throws none.
+`shadow=0` on a `place` or `plant` line takes shadow and light away. Water, ice and the crystals of `rock:` pockets, veins and caves let light pass without a shadow, as before. Without shadow maps (`shadow_maps=off`,
+stencil or ray-traced shadows) a gem that stands in the shade of something else still throws light.
 
 Virtual shadow maps replace the sun's cascades. Twelve levels of 16384 texels to a side lie around the camera, but only the pages of 256 texels that the picture looks at are drawn,
 into a pool that grows from 256 to 1024 pages (up to 512 MB). Shadows are then as fine as the picture from a few centimetres to a kilometre away, with either `shadow_filter`.

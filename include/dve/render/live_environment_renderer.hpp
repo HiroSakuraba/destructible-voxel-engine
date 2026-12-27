@@ -259,6 +259,11 @@ struct LiveEnvironmentFrameDesc {
     rhi::BufferHandle surfaceBulk{};
     std::size_t surfaceDataBytes{};
     std::size_t surfaceBulkBytes{};
+    // Light that came through clear crystals, as shaders/common/crystal_light.hlsli reads it. Both or neither.
+    rhi::BufferHandle crystalSquares{};
+    rhi::BufferHandle crystalLight{};
+    std::size_t crystalSquareBytes{};
+    std::size_t crystalLightBytes{};
     // True when another pass replaces what lies behind glass afterwards: clear materials are then drawn like others.
     bool glassReplacedLater{false};
     bool measureGpuTimestamps{false};

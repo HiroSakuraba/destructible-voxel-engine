@@ -809,10 +809,11 @@ std::optional<DvoxSceneManifest> parse_dvoxscene_manifest(
                          relative, object.metadata().id);
                 }
                 const bool solidGraph = relative.extension() == ".graph"; // made while loading, as either geometry
-                if (!solidGraph && relative.extension() != expected_asset_extension(object.metadata())) {
+                const bool rigged = relative.extension() == ".dverig" && object.metadata().geometry == RuntimeSceneGeometry::Polygon;
+                if (!solidGraph && !rigged && relative.extension() != expected_asset_extension(object.metadata())) {
                     fail(RuntimeSceneErrorCode::InvalidManifest,
                          object.metadata().geometry == RuntimeSceneGeometry::Polygon
-                             ? "polygon object asset file must use the .dmesh or .graph extension"
+                             ? "polygon object asset file must use the .dmesh, .dverig or .graph extension"
                              : "object asset file must use the .dvox or .graph extension",
                          relative, object.metadata().id);
                 }

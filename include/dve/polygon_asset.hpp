@@ -189,6 +189,9 @@ struct PolygonAssetReadResult {
     const PolygonCookOptions& polygonOptions = {},
     std::vector<ImportDiagnostic>* diagnostics = nullptr);
 
+// The bytes write_dmesh() would store, for formats that embed meshes.
+[[nodiscard]] std::optional<std::vector<std::byte>> encode_dmesh(
+    const CookedPolygonAsset& asset, std::string* error = nullptr);
 [[nodiscard]] bool write_dmesh(
     const std::filesystem::path& path,
     const CookedPolygonAsset& asset,

@@ -298,7 +298,7 @@ int run() {
     scene.objects[1].materials = {};
 
     // Shared material fixtures: save both renderers' images and report differences. These are
-    // observations, not parity claims: glass transmission is not implemented by this GPU path.
+    // observations, not parity claims.
     struct MaterialCase { const char* name; VoxelMaterialDefinition material; };
     std::vector<MaterialCase> cases;
     auto baseMaterial = default_voxel_material(9);
@@ -338,16 +338,6 @@ int run() {
         scene.objects[1].materials = editedMaterials;
         error.clear();
         const bool gpuMaterialOk = gpu->render(view, &error) && gpu->present(&error);
-        if (std::string_view(fixture.name) == "glass") {
-            require(!gpuMaterialOk && error.find("GPU transmission requires") != std::string::npos,
-                    "glass must report unsupported GPU transmission: " + error);
-            const bool cpuGlassOk = cpu->render(view, &error) && cpu->present(&error);
-            require(cpuGlassOk, "glass CPU: " + error);
-            std::cout << "material glass: GPU transmission unsupported; CPU reference rendered\n";
-            if (const char* dir = std::getenv("DVE_PLAYER_GPU_DIFF_DIR"))
-                save_ppm(std::filesystem::path(dir) / "glass_cpu.ppm", *cpu->readback());
-            continue;
-        }
         require(gpuMaterialOk, std::string(fixture.name) + " GPU: " + error);
         const Rgba8Image gpuMaterial = *gpu->readback();
         if (std::string_view(fixture.name) == "textured" || std::string_view(fixture.name) == "normal_map") {
@@ -360,6 +350,18 @@ int run() {
             for (std::size_t i = 0; i < plain->pixels.size(); i += 4U)
                 if (plain->pixels[i] != gpuMaterial.pixels[i] || plain->pixels[i + 1U] != gpuMaterial.pixels[i + 1U]) ++changed;
             require(changed > 100U, "voxel map did not change the Vulkan image");
+            editedMaterials[9] = fixture.material;
+        }
+        if (std::string_view(fixture.name) == "glass") {
+            // Glass is followed at every quality, and must not come out as the opaque material.
+            editedMaterials[9].transmission = 0.0F;
+            const bool opaqueOk = gpu->render(view, &error) && gpu->present(&error);
+            require(opaqueOk, "opaque control GPU: " + error);
+            const auto* opaque = gpu->readback();
+            std::size_t changed = 0;
+            for (std::size_t i = 0; i < opaque->pixels.size(); i += 4U)
+                if (std::abs(int(opaque->pixels[i]) - int(gpuMaterial.pixels[i])) > 8) ++changed;
+            require(changed > 1000U, "glass looks like the opaque material on the GPU");
             editedMaterials[9] = fixture.material;
         }
         const bool cpuMaterialOk = cpu->render(view, &error) && cpu->present(&error);

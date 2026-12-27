@@ -73,54 +73,6 @@ tags gem green beryl faceted
 make gem:emerald pose=up
 voxel 0.002
 
-preset opal-harlequin
-about Black opal with broad square patches in every colour
-tags gem opal rainbow black
-make gem:black-opal pattern=harlequin
-voxel 0.002
-
-preset opal-pinfire
-about White opal full of tiny points of colour
-tags gem opal rainbow white
-make gem:white-opal pattern=pinfire dead=0.45
-voxel 0.002
-
-preset opal-milky
-about Milky opal with soft patches of colour
-tags gem opal rainbow white
-make gem:white-opal
-voxel 0.002
-
-preset opal-red-flash
-about Black opal that flashes red and orange in one sheet
-tags gem opal red black
-make gem:black-opal pattern=flash blue=560 red=730
-voxel 0.002
-
-preset opal-blue-green
-about Dark opal that plays only from blue to green
-tags gem opal blue green
-make gem:black-opal pattern=patchy blue=450 red=590
-voxel 0.002
-
-preset opal-ribbon
-about Dark opal with rolling ribbons of colour
-tags gem opal rainbow black
-make gem:black-opal pattern=ribbon
-voxel 0.002
-
-preset opal-flame
-about White opal with tongues of colour
-tags gem opal rainbow white
-make gem:white-opal pattern=flame
-voxel 0.002
-
-preset opal-fire
-about Orange see-through fire opal
-tags gem opal orange clear
-make gem:fire-opal
-voxel 0.002
-
 preset star-sapphire
 about Blue dome with a white star of six rays
 tags gem blue corundum star
@@ -161,54 +113,6 @@ preset alexandrite-candle
 about The same alexandrite by candle light, purple red
 tags gem red purple chrysoberyl change
 make gem:alexandrite pose=up warm=1
-voxel 0.002
-
-preset opal-boulder
-about Seams of opal in brown ironstone, a polished slab
-tags gem opal rainbow brown matrix
-make gem:boulder-opal
-voxel 0.002
-
-preset opal-boulder-blue
-about Boulder opal slab from blue to violet with green sparks
-tags gem opal blue violet brown matrix
-make gem:boulder-opal blue=420 red=540 ironstone=0.25 seed=5
-voxel 0.002
-
-preset opal-crystal-faceted
-about See-through opal with a blue glow, faceted, full of floating sparks
-tags gem opal rainbow clear blue faceted
-make gem:crystal-opal pose=up
-voxel 0.002
-
-preset opal-honeycomb
-about See-through opal with amber walls between its cells
-tags gem opal rainbow clear amber
-make gem:crystal-opal cut=freeform honeycomb=0.9 pattern=flame
-voxel 0.002
-
-preset opal-rough-black
-about Black opal as found, still in crumbly tan rock
-tags gem opal rainbow black rough matrix
-make gem:black-opal cut=rough
-voxel 0.002
-
-preset opal-rough-honeycomb
-about Blue opal with amber seams, still in its rock
-tags gem opal blue amber rough matrix
-make gem:black-opal cut=rough honeycomb=0.9 pattern=flash sheen=1.2 blue=440 seed=2
-voxel 0.002
-
-preset opal-rough-crystal
-about See-through opal as found, still in its rock
-tags gem opal clear rough matrix
-make gem:crystal-opal cut=rough seed=3
-voxel 0.002
-
-preset opal-fire-faceted
-about Orange fire opal with facets
-tags gem opal orange clear faceted
-make gem:fire-opal cut=oval pose=up
 voxel 0.002
 
 preset pink-sapphire

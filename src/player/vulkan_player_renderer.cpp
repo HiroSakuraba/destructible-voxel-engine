@@ -302,7 +302,7 @@ public:
         if (!device_) return;
         device_->wait_idle();
         std::string ignored;
-        crystals_.reset();
+        crystals_.reset(); crystalLight_.reset();
         voxelMeshes_.clear();
         polygonMeshes_.clear();
         foliage_.reset();
@@ -1092,6 +1092,22 @@ public:
             frame.surfaceData = effectsFrame_; frame.surfaceDataBytes = effectsFrameBytes_;
             frame.surfaceBulk = effectsBulk_; frame.surfaceBulkBytes = effectsBulkBytes_;
         }
+        // Light through gems and other clear crystals that cast shadows
+        if (crystals_ && environment.gemLight > 0.0F && shadowsOn && !environment.vision.heat() && CrystalLightPass::supported()) {
+            const std::vector<CrystalLightSource> sources = crystals_->light_sources();
+            if (!sources.empty()) {
+                if (!crystalLight_) crystalLight_ = std::make_unique<CrystalLightPass>(*device_);
+                CrystalLightFrame c; c.sources = sources; c.camera = camera.position; c.strength = environment.gemLight;
+                c.texels = environment.gemLightTexels > 0U ? environment.gemLightTexels : options_.quality == CpuRenderQuality::Reference ? 768U : 512U;
+                c.lights[0] = {sunOn, unit(environment.sunDirection, {0.0F, 1.0F, 0.0F}), std::tan(std::min(environment.shadowSoftnessRadians, 0.0047F))}; // never larger than the real sun, or the flecks wash out
+                for (std::size_t i = 0; i < lamps.size(); ++i) { const std::array<float, 12> row = lamp_rows(*lamps[i], camera.position, camera.forward); c.lights[i + 1U] = {lamps[i]->strength > 0.0F, {row[0], row[1], row[2]}, lamps[i]->radiusMeters}; }
+                if (!crystalLight_->record(c, error)) return stage_failed("light through crystals", error);
+                if (crystalLight_->lit() > 0U) {
+                    frame.crystalSquares = crystalLight_->squares(); frame.crystalSquareBytes = CrystalLightPass::kTableBytes;
+                    frame.crystalLight = crystalLight_->light(); frame.crystalLightBytes = crystalLight_->light_bytes();
+                }
+            }
+        }
         frame.localProbeWords = localProbeWords_;
         frame.localProbeRevision = localProbeGeneration_;
         for(std::size_t p=0;p<2;++p)
@@ -1229,13 +1245,14 @@ public:
         e = apply_cpu_render_quality(view.environment, options_.quality);
         const bool reference = options_.quality == CpuRenderQuality::Reference;
         const bool sun = e.sunIntensity > 0.0F, shadows = sun && e.shadowMode != ShadowMode::Off && e.shadowStrength > 0.0F;
-        bool under = false, clear = false, followed = false;
+        bool under = false, clear = false, followed = false, glass = false;
         for (const EffectsInstance& in : sceneInstances_) {
             for (const PolygonSubmesh& s : in.asset->submeshes) {
                 const VoxelMaterialDefinition& m = in.asset->materials[s.materialIndex];
                 under = under || (m.shadingModel == MaterialShadingModel::Subsurface && m.subsurfaceScatterDistanceMeters > 0.0F);
                 clear = clear || material_is_refractive(m);
                 followed = followed || render::material_uses_camera_transport(m);
+                glass = glass || m.transmission > 0.0F;   // no other pass can draw it, so it is followed at every quality
             }
         }
         traced_.glows = traced_.glows || followed;
@@ -1244,7 +1261,7 @@ public:
         const bool soft = reference && shadows && e.shadowMode != ShadowMode::Hard;
         traced_.caustics = reference && clear && shadows && options_.causticResolution > 0U;
         traced_.lamps = !e.lights.empty() || e.pathTraceBounces > 0U || flames > render::GpuLivePointLights{}.intensity.size();
-        traced_.on = traced_.lamps || soft || traced_.caustics || (reference && followed) || (under && sun && e.subsurfaceMaxDistanceMeters > 0.0F);
+        traced_.on = traced_.lamps || soft || traced_.caustics || ((reference || glass) && followed) || (under && sun && e.subsurfaceMaxDistanceMeters > 0.0F);
         if (!traced_.on) return;
         traced_.lamps = traced_.lamps || flames > 0U;
         if (flames > 0U) append_flame_lights(*view.rtpVolume, e.lights);
@@ -1337,7 +1354,11 @@ public:
         device_->wait_idle();
         if (!effects_buffer(effectsFrame_, effectsFrameBytes_, effectsScene_.frame(), "player surface records", error)) return false;
         if (effectsBulkRevision_ != effectsScene_.bulk_revision()) {
-            if (!effects_buffer(effectsBulk_, effectsBulkBytes_, effectsScene_.bulk(), "player surface pictures", error)) return false;
+            const std::span<const EffectsRow> rows = effectsScene_.bulk();
+            const std::size_t first = effectsScene_.bulk_first_new();
+            if (first > 0U && effectsBulk_ && rows.size_bytes() <= effectsBulkBytes_ && effectsBulkRevision_ + 1U == effectsScene_.bulk_revision()) {
+                if (!device_->write_buffer(effectsBulk_, first * sizeof(EffectsRow), std::as_bytes(rows.subspan(first)), error)) return false;
+            } else if (!effects_buffer(effectsBulk_, effectsBulkBytes_, rows, "player surface pictures", error)) return false;
             effectsBulkRevision_ = effectsScene_.bulk_revision();
         }
         return true;
@@ -3248,6 +3269,7 @@ private:
     rhi::TextureHandle giTexture_{};
     rhi::TextureViewHandle giView_{};
     rhi::BufferHandle gridBuffer_{};
+    std::unique_ptr<CrystalLightPass> crystalLight_;
     std::unique_ptr<CrystalPass> crystals_; // made when the first see-through crystal appears
     bool crystalsFailed_{};
     std::size_t gridCapacity_{};

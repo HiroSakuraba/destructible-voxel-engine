@@ -33,7 +33,7 @@ bool grow_crystal(const std::string& name, std::map<std::string, std::string>& s
     return place_specimen(std::make_shared<geo::SpecimenScene>(geo::make_specimen(*found, c)), size, height, true, out, error);
 }
 
-bool place_specimen(std::shared_ptr<geo::SpecimenScene> made, float size, float height, bool rooted, PlantAsset& out, std::string* error) {
+bool place_specimen(std::shared_ptr<geo::SpecimenScene> made, float size, float height, bool rooted, PlantAsset& out, std::string* error, const SpecimenCrust* crust) {
     const auto [lo, hi] = geo::specimen_bounds(*made); const geo::Vec3 wide = hi - lo;
     if (!(wide.x > 0.0F)) { set_error(error, "nothing is left of the specimen; raise growth"); return false; }
     const float unit = height > 0.0F ? height / wide.y : rooted ? size / std::max({wide.x, wide.y, wide.z}) : size; const geo::Vec3 shift{0.5F * (lo.x + hi.x), lo.y + (rooted ? 0.03F : 0.002F) * wide.y, 0.5F * (lo.z + hi.z)}; // its foot goes a little into the ground
@@ -45,24 +45,41 @@ bool place_specimen(std::shared_ptr<geo::SpecimenScene> made, float size, float 
         const auto& m = made->materials[i]; if (clear_kind(m)) continue;
         PlantMaterial p; p.roughness = std::clamp(m.roughness, 0.12F, 1.0F); p.metal = metal_kind(m); p.wax = p.metal ? 0.0F : std::clamp(0.7F - m.roughness, 0.0F, 0.6F); p.ages = false; part[i] = static_cast<std::uint32_t>(out.materials.size()); out.materials.push_back(std::move(p));
     }
+    const auto metres = [&](geo::Vec3 q) { return f((q - crust->mid) * unit); };
+    if (crust != nullptr) { // the outermost point of the host in each direction
+        Rock::Wrap w; w.half = f(crust->half * unit); w.surface = [&](Float3 from, Float3 way) { const geo::Vec3 p = v(from) * (1.0F / unit), d = v(way); const float end = 2.0F * std::max({crust->half.x, crust->half.y, crust->half.z}); float t = 0.0F; for (int i = 0; i < 120 && t < end; ++i) { const float gap = crust->skin ? crust->skin(crust->mid + p + d * t) : made->host(crust->mid + p + d * t); if (gap < 0.003F) break; t += std::max(0.8F * gap, 0.004F); } return (from + way * (t * unit)); };
+        w.polish = crust->polish; w.tone = crust->tone; w.edge = crust->edge; if (crust->bark) w.bark = [&](Float3 p) { return crust->bark(crust->mid + v(p) * (1.0F / unit)); };
+        w.cut = [&](Float3 p) { return crust->cut(crust->mid + v(p) * (1.0F / unit)); }; const std::size_t to = part[made->host_material]; const bool ages = out.materials[to].ages; out.materials[to] = crust->rock->wrap(crust->texels, w); out.materials[to].ages = ages;
+    }
     if (out.materials.empty()) { PlantMaterial p; p.ages = false; out.materials.push_back(std::move(p)); }
 
     // The clear crystals alone, moved so that they stand where the rest does
     auto see = std::make_shared<geo::SpecimenScene>(); see->name = made->name; see->materials = made->materials;
     for (const auto& k : made->crystals) if (clear_kind(made->materials[k.material])) { auto q = k; q.center = q.center - shift; q.lo = q.lo - shift; q.hi = q.hi - shift; see->crystals.push_back(std::move(q)); }
-    if (!see->crystals.empty()) { auto to = std::make_shared<PlantCrystals>(); to->scene = std::move(see); to->unit = unit; if (!rooted && !made->host) to->fine = unit / 28.0F; out.crystals = std::move(to); }
+    if (!see->crystals.empty()) { auto to = std::make_shared<PlantCrystals>();
+        if (made->host || see->crystals.size() < made->crystals.size()) { // light stops at these
+            auto all = std::make_shared<geo::SpecimenScene>(*see); all->host_material = made->host_material; all->host_mesh = made->host_mesh; all->host_min = made->host_min - shift; all->host_max = made->host_max - shift; all->host_cell = made->host_cell;
+            for (auto& p : all->host_mesh.positions) p = p - shift;
+            if (made->host) all->host = [made, shift](geo::Vec3 p) { return made->host(p + shift); };
+            if (made->host_paint) all->host_paint = [made, shift](geo::Vec3 p) { return made->host_paint(p + shift); };
+            for (const auto& k : made->crystals) if (!clear_kind(made->materials[k.material])) { auto q = k; q.center = q.center - shift; q.lo = q.lo - shift; q.hi = q.hi - shift; all->crystals.push_back(std::move(q)); }
+            to->whole = std::move(all);
+        }
+        to->scene = std::move(see); to->unit = unit; if (!rooted && !made->host) to->fine = unit / 28.0F; to->casts = true; out.crystals = std::move(to); }
 
     // The solid part: exact faces near the eye; farther away the rock is coarser and the smallest crystals are left out
     const float longest = std::max({wide.x, wide.y, wide.z});
-    for (int level = 0; level < 4; ++level) {
+    for (int level = 0; level < (crust != nullptr && crust->near_only ? 1 : 4); ++level) {
         geo::SpecimenScene solid = *made; std::erase_if(solid.crystals, [&](const geo::SpecimenCrystal& k) { return clear_kind(made->materials[k.material]) || (level > 0 && std::max({k.hi.x - k.lo.x, k.hi.y - k.lo.y, k.hi.z - k.lo.z}) < longest * std::array<float, 4>{0.0F, 0.012F, 0.03F, 0.07F}[static_cast<std::size_t>(level)]); });
         if (level > 0 && solid.host) geo::set_host(solid, solid.host, solid.host_min, solid.host_max, solid.host_cell * static_cast<float>(1 << level), solid.host_material);
-        const geo::PolygonMesh mesh = geo::specimen_facet_mesh(solid); Builder b{out.materials.size()}; std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t> known;
+        const geo::PolygonMesh mesh = geo::specimen_facet_mesh(solid); Builder b{out.materials.size()}; std::map<std::array<std::uint32_t, 3>, std::uint32_t> known;
         for (std::size_t t = 0; t + 2U < mesh.triangles.size(); t += 3U) {
-            const std::uint32_t to = part[mesh.looks[mesh.triangles[t]].tag - 1U]; auto& p = b.parts[to];
+            const std::uint32_t to = part[mesh.looks[mesh.triangles[t]].tag - 1U]; auto& p = b.parts[to]; const bool rock = crust != nullptr && mesh.looks[mesh.triangles[t]].tag - 1U == made->host_material;
+            const auto turn = [&] { const geo::Vec3 o = mesh.positions[mesh.triangles[t]]; return f(geo::cross3(mesh.positions[mesh.triangles[t + 1U]] - o, mesh.positions[mesh.triangles[t + 2U]] - o)); }; int side = 0; if (rock) { const Float3 lit = f(mesh.normals[mesh.triangles[t]]); Float3 n = turn(); if (dot3(n, lit) < 0.0F) n = n * -1.0F; side = Rock::side_of(n); }
             for (std::size_t e = 0; e < 3U; ++e) {
-                const std::uint32_t i = mesh.triangles[t + e]; const auto [it, fresh] = known.try_emplace({to, i}, static_cast<std::uint32_t>(p.vertices.size()));
-                if (fresh) { const Float3 at = place(mesh.positions[i]); p.vertices.push_back({at.x, at.y, at.z, pack_normal(f(mesh.normals[i])), at.x, at.z, pack_color(f(mesh.looks[i].color), 0.0F), 255U}); }
+                const std::uint32_t i = mesh.triangles[t + e]; const auto [it, fresh] = known.try_emplace({to, i, static_cast<std::uint32_t>(side)}, static_cast<std::uint32_t>(p.vertices.size()));
+                if (fresh && rock) { const Float3 at = place(mesh.positions[i]); const auto uv = Rock::map_at(side, metres(mesh.positions[i]), f(crust->half * unit)); p.vertices.push_back({at.x, at.y, at.z, pack_normal(f(mesh.normals[i])), uv[0], uv[1], pack_color({1, 1, 1}, 0.0F), 255U}); }
+                else if (fresh) { const Float3 at = place(mesh.positions[i]); p.vertices.push_back({at.x, at.y, at.z, pack_normal(f(mesh.normals[i])), at.x, at.z, pack_color(f(mesh.looks[i].color), 0.0F), 255U}); }
                 p.indices.push_back(it->second);
             }
         }
@@ -76,8 +93,9 @@ bool place_specimen(std::shared_ptr<geo::SpecimenScene> made, float size, float 
         out.levels.push_back(b.take());
     }
     out.stone = true;
-    out.inside = [made, unit, shift](Float3 p) {
-        const geo::Vec3 q = v(p) * (1.0F / unit) + shift; const geo::HostPaint paint = made->host_paint ? made->host_paint(q) : geo::HostPaint{made->host_material};
+    out.inside = [made, unit, shift, rock = crust != nullptr ? crust->rock : nullptr, mid = crust != nullptr ? crust->mid : geo::Vec3{}](Float3 p) {
+        const geo::Vec3 q = v(p) * (1.0F / unit) + shift; if (rock) return PlantInside{rock->grain_at(f((q - mid) * unit)), true, false};
+        const geo::HostPaint paint = made->host_paint ? made->host_paint(q) : geo::HostPaint{made->host_material};
         const auto& m = made->materials[std::min<std::size_t>(paint.material, made->materials.size() - 1U)]; return PlantInside{f(geo::specimen_color(m, nullptr, q, paint.mix)), true, metal_kind(m)};
     };
     return true;

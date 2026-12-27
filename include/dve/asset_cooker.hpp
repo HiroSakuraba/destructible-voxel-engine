@@ -134,10 +134,17 @@ struct ImportedMaterial {
     float attenuationDistance{0.0F};
 };
 
+// Up to four joints of the mesh's skin (indices into ImportedSkin::joints) and their weights.
+struct ImportedVertexSkin {
+    std::array<std::uint16_t, 4> joints{};
+    std::array<float, 4> weights{};
+};
+
 struct ImportedMesh {
     std::string name;
     std::vector<ImportedVertex> vertices;
     std::vector<ImportedTriangle> triangles;
+    std::vector<ImportedVertexSkin> skin;   // one per vertex, or empty (ModelImportOptions::importSkinning)
 };
 
 struct ImportedNode {
@@ -149,6 +156,28 @@ struct ImportedNode {
     std::optional<std::uint32_t> mesh;
     // Canonical JSON for the node's extras value. Empty when extras are absent.
     std::string extrasJson;
+    std::optional<std::uint32_t> skin;      // with ModelImportOptions::importSkinning
+};
+
+struct ImportedSkin {
+    std::string name;
+    std::vector<std::uint32_t> joints;      // node indices
+    std::vector<Matrix4> inverseBinds;      // one per joint
+};
+
+enum class ImportedAnimationPath : std::uint8_t { Translation, Rotation, Scale };
+
+// Keys are linear: stepped and cubic glTF samplers are converted while importing.
+struct ImportedAnimationChannel {
+    std::uint32_t node{};
+    ImportedAnimationPath path{ImportedAnimationPath::Translation};
+    std::vector<float> times;
+    std::vector<Float4> values;             // xyz, or a quaternion
+};
+
+struct ImportedAnimation {
+    std::string name;
+    std::vector<ImportedAnimationChannel> channels;
 };
 
 struct ImportedScene {
@@ -160,6 +189,8 @@ struct ImportedScene {
     std::vector<ImportedMesh> meshes;
     std::vector<ImportedNode> nodes;
     std::vector<std::uint32_t> roots;
+    std::vector<ImportedSkin> skins;            // with ModelImportOptions::importSkinning
+    std::vector<ImportedAnimation> animations;  // likewise
 };
 
 enum class VoxelizationMode : std::uint8_t {
@@ -377,6 +408,8 @@ struct ModelImportOptions {
     std::uint32_t maximumMaterials{255};
     std::uint32_t maximumImageDimension{16384};
     std::uint64_t maximumDecodedImageBytes{512ULL * 1024ULL * 1024ULL};
+    // glTF skins, vertex weights and animations (dve/rig_cooker.hpp needs them; other cooks do not).
+    bool importSkinning{};
 };
 
 struct VoxelizeSettings {

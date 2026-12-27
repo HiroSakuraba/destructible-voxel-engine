@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -1076,6 +1077,7 @@ void test_kinds_of_light_and_sight() {
         assert(world.set_environment_vector("LampPosition",1,2,3))
         assert(world.set_shadow_filter("pcss",24) and not world.set_shadow_filter("vsm") and not world.set_shadow_filter("pcf",2))
         assert(world.set_environment_scalar("ScreenShadowMeters",0.2))
+        assert(world.set_environment_scalar("GemLight",2))
         world.set_shadow_maps(false)
         world.set_virtual_shadows(true)
         world.set_stencil_shadows(true)
@@ -1091,6 +1093,12 @@ void test_kinds_of_light_and_sight() {
     const auto saved = host.save_state(&error);
     CHECK(saved.has_value());
     if (!saved) return;
+    // Dials are saved in order and read back by place, so a new one goes at the end: the last three
+    // in the blob are BakedShadowMeters, BakedCorners, then GemLight, and a save from before GemLight
+    // existed (56 dials) still lands every value on its own dial.
+    { const float tail[3] = {0.05F, 0.5F, 2.0F}; bool found = false;
+      for (std::size_t i = 0; i + sizeof(tail) <= saved->size() && !found; ++i) found = std::memcmp(saved->data() + i, tail, sizeof(tail)) == 0;
+      CHECK(found); }
     GameWorld nextWorld(std::make_unique<ReferenceRigidBodyWorld>());
     GameScriptHost next(nextWorld);
     CHECK(next.load_state(*saved, &error));
@@ -1098,6 +1106,7 @@ void test_kinds_of_light_and_sight() {
     CHECK(e.lightKind == RenderEnvironment::LightKind::Candle && e.vision.sight == RenderEnvironment::Sight::HeatIron);
     CHECK(e.lamp.kelvin == 2100.0F && e.blackLight.strength == 3.0F && e.nightBlue == 0.8F && !e.lamp.atEye && e.lamp.place.y == 2.0F);
     CHECK(e.shadowFilter == RenderEnvironment::ShadowFilter::Pcss && e.shadowTaps == 24U && e.screenShadowMeters == 0.2F);
+    CHECK(e.gemLight == 2.0F);
     CHECK(e.stencilShadows && e.rayTracedShadows && e.shadowRays == 8U && e.bakedShadowMeters == 0.05F && e.bakedCorners == 0.5F);
     CHECK(e.virtualShadows && e.virtualShadowDetail == 2.0F && !e.shadowMaps && e.fieldShadowMeters == 80.0F && e.blobShadows == 0.5F);
     CHECK(e.more_lamps() == 1U && e.moreLamps[1].kind == RenderEnvironment::LightKind::Limelight && !e.moreLamps[1].lamp.atEye && e.moreLamps[1].lamp.place.z == 6.0F && e.moreLamps[1].lamp.turnDegrees == 90.0F);

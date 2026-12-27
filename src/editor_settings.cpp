@@ -697,6 +697,8 @@ EditorSettingsRegistry EditorSettingsRegistry::make_default() {
         boolean_setting("render.stencil_shadows","Rendering","Lighting","Stencil Shadows",false,"Perfectly sharp shadows cut from the triangles themselves."),
         boolean_setting("render.ray_traced_shadows","Rendering","Lighting","Ray-Traced Shadows",false,"Exact soft shadows from rays on the graphics card; needs ray-tracing hardware."),
         integer_setting("render.shadow_rays","Rendering","Lighting","Shadow Rays",4,1,64,1,"Rays for each pixel and light in a frame of ray-traced shadows."),
+        float_setting("render.gem_light","Rendering","Lighting","Light Through Gems",1.0,0.0,8.0,0.05,"Strength of the light that gems and clear crystals throw into their shadows; 0 is none."),
+        integer_setting("render.gem_light_texels","Rendering","Lighting","Light Through Gems Detail",0,0,1024,64,"Texels a side of the light that each gem throws; 0 chooses by quality."),
         float_setting("render.blob_shadows","Rendering","Lighting","Blob Shadows",0.0,0.0,1.0,0.05,"Darkness of soft round spots under things; 0 is none."),
         float_setting("render.planar_shadows","Rendering","Lighting","Planar Shadows",0.0,0.0,1.0,0.05,"Darkness of flat sun shadows on one level floor; 0 is none."),
         float_setting("render.planar_shadow_height","Rendering","Lighting","Planar Shadow Height",0.0,-10000.0,10000.0,0.1,"Height in metres of the floor that planar shadows fall on."),

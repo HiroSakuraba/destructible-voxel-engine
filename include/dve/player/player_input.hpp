@@ -35,7 +35,8 @@ class GameWorld;
 
 namespace dve::player {
 
-enum class InputSourceKind : std::uint8_t { Key, GamepadButton, GamepadAxis, MouseButton };
+// MouseX / MouseY: where the pointer is, -1 (left, bottom) to 1 (right, top) of the window.
+enum class InputSourceKind : std::uint8_t { Key, GamepadButton, GamepadAxis, MouseButton, MouseX, MouseY };
 
 struct InputSource {
     InputSourceKind kind{InputSourceKind::Key};
@@ -93,6 +94,8 @@ public:
 
     // Tracks key / gamepad / mouse state. Key repeats are ignored; focus loss releases all.
     void handle_event(const platform::PlatformEvent& event);
+    // The size pointer events are measured in (WindowMetrics::logicalWidth / Height), for mouse:x / mouse:y.
+    void set_pointer_area(int width, int height) noexcept { pointerWidth_ = width; pointerHeight_ = height; }
     void queue_event(const platform::PlatformEvent& event, std::uint64_t targetTick);
     void begin_tick(std::uint64_t tick);
     [[nodiscard]] std::span<const TickInputEvent> tick_events() const noexcept { return tickEvents_; }
@@ -127,6 +130,8 @@ private:
     std::set<platform::GamepadButton> gamepadButtons_;
     std::map<platform::GamepadAxis, float> gamepadAxes_;
     std::set<platform::PointerButton> mouseButtons_;
+    int pointerWidth_{}, pointerHeight_{};
+    float pointerX_{}, pointerY_{};
     // Pressed since the last end_tick(), whether or not still held.
     std::set<std::string> pressedKeys_;
     std::set<platform::GamepadButton> pressedGamepadButtons_;

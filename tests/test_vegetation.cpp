@@ -1,16 +1,22 @@
 // Every maker grows, the same seed gives the same plant, both forms (polygons, voxels) hold together, dials do
 // something, and mistakes are explained.
+#include "../src/vegetation/opal_host.hpp"
 #include "dve/vegetation.hpp"
 #include "dve/geology/gem_cuts.hpp"
+#include "dve/geology/gem_cutting.hpp"
 #include "dve/geology/mineral_specimens.hpp"
+#include "dve/lapidary.hpp"
 
 #include <algorithm>
+#include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
 #include <span>
 #include <set>
+#include <sstream>
 #include <string>
 
 using namespace dve;
@@ -572,7 +578,60 @@ void gemCuts() {
 }
 void gems() {
     for (const auto& s : plant_species()) if (s.name.starts_with("gem:")) { const PlantAsset p = grow(s.name); sound(p, s.name); check(p.crystals != nullptr, s.name + " lets no light through"); }
-        for (const char* name : {"gem:sapphire", "gem:black-opal"}) { const PlantAsset p = grow(name); if (!p.crystals) continue; const auto cubes = crystals_to_voxels(*p.crystals, 0.001F, 2U); check(cubes && cubes->object.occupied_voxel_count() > 1000U && cubes->crystals, std::string(name) + " as voxels"); }
+        for (const char* name : {"gem:sapphire", "gem:black-opal"}) { const PlantAsset p = grow(name); if (!p.crystals) continue; const auto cubes = crystals_to_voxels(*p.crystals, 0.001F, 2U); check(cubes && cubes->object.occupied_voxel_count() > 1000U && cubes->crystals, std::string(name) + " as voxels"); check(cubes && cubes->crystals && cubes->crystals->shadow, std::string(name) + " casts no shadow as voxels"); const auto faces = crystals_to_polygons(*p.crystals, 2U); check(faces && faces->crystals && faces->crystals->shadow, std::string(name) + " casts no shadow"); }
+    { // cubes filled brick by brick are the same as when each one is asked
+        const std::map<std::string, std::string> turned{{"wobble", "1"}}; const PlantAsset p = grow("gem:emerald", turned); const auto cubes = crystals_to_voxels(*p.crystals, 0.0003F, 2U); std::size_t wrong = 0U, filled = 0U;
+        if (check(cubes != nullptr, "an emerald as voxels"); cubes) { const float k = cubes->voxelSizeMeters / p.crystals->unit; const auto& q = p.crystals->scene->crystals.front(); const auto cell = [&](float x) { return static_cast<std::int32_t>(std::floor(x / k)); };
+            for (std::int32_t z = cell(q.lo.z) - 9; z <= cell(q.hi.z) + 9; ++z) for (std::int32_t y = cell(q.lo.y) - 9; y <= cell(q.hi.y) + 9; ++y) for (std::int32_t x = cell(q.lo.x) - 9; x <= cell(q.hi.x) + 9; ++x) {
+                const float d = geo::crystal_distance(q, {(static_cast<float>(x) + 0.5F) * k, (static_cast<float>(y) + 0.5F) * k, (static_cast<float>(z) + 0.5F) * k}); const bool there = cubes->object.occupied_at({x, y, z}); filled += there ? 1U : 0U; if (std::abs(d) > 1.0e-4F * k && there != (d <= 0.0F)) ++wrong;
+            }
+            check(wrong == 0U && filled > 100000U && filled == cubes->object.occupied_voxel_count(), "an emerald as voxels: " + std::to_string(wrong) + " of " + std::to_string(filled) + " cubes are wrong"); }
+        const auto coarse = crystals_to_voxels(*p.crystals, 1.0e-6F, 2U, 100'000U); check(coarse && coarse->voxelSizeMeters > 1.0e-5F, "a limit on faces was not kept");
+    }
+    { // the workbench: every machine takes off what it should and nothing else, and light can follow what is left
+        geo::GemCutDials rough; rough.seed = 14U; const auto find = geo::make_gem_cut(*geo::find_gem_cut("rough"), rough).form; std::string why;
+        geo::GemWorkpiece g{find}; const float top = g.reach({0, 1, 0}); const auto left = [](const geo::GemWorkpiece& w) { return w.look({}, 40).volume; }; const float all = left(g);
+        check(all > 1.0F && g.cuts().empty() && g.natural_faces() == static_cast<int>(g.form().size()), "an untouched stone is all broken faces");
+        check(g.saw({0, 2, 0}, 0.5F, 0.04F) && std::abs(g.reach({0, 1, 0}) - 0.48F) < 1.0e-3F && left(g) < all && g.polish() < 0.01F, "the saw takes its own width with it and leaves a dull face");
+        check(!g.saw({0, 1, 0}, 5.0F) && !g.saw({0, 1, 0}, -5.0F) && std::abs(g.reach({0, 1, 0}) - 0.48F) < 1.0e-3F && top > 0.5F, "a cut that misses the stone, or would leave nothing, changes nothing");
+        const auto faces = g.form().size(); check(g.grind({0, 1, 0}, 0.1F) && std::abs(g.reach({0, 1, 0}) - 0.38F) < 1.0e-3F && g.form().size() <= faces && g.cuts().size() == 1U, "grinding goes on with the same face");
+        geo::GemWorkpiece turned{find}; check(turned.facet(90.0F, 24.0F, 96, 0.5F) && std::abs(turned.reach({0, 0, 1}) - 0.5F) < 1.0e-3F, "tooth 24 of 96 is a quarter turn, and 90 degrees is the rim");
+        check(geo::length3(geo::GemWorkpiece::facet_way(0.0F, 7.0F, 72) - geo::Vec3{0, 1, 0}) < 1.0e-5F && geo::GemWorkpiece::facet_way(41.0F, 3.0F, 64, true).y < -0.7F, "the arm: 0 degrees is the table, below the rim it looks down");
+        const geo::GemWorkpiece slab = g; check(g.saw({0, -1, 0}, 0.02F) && g.cab(1.3F, 0.10F) && g.dome().x > g.dome().z && !g.cab(1.3F, 0.10F) && !g.saw({0, 1, 0}, 0.1F) && g.natural_faces() == 0, "a cabochon is made once");
+        bool inside = true; int seen = 0; for (int i = 0; i < 4000; ++i) { const float a = 0.37F * static_cast<float>(i), r = 1.5F * static_cast<float>(i) / 4000.0F, x = r * std::cos(a), z = r * std::sin(a), y = g.height(x, z); if (y < -1.0e8F) continue; ++seen; for (const auto& f : slab.form()) inside &= geo::dot3(f.n, geo::Vec3{x, y, z} + g.origin()) <= f.d + 2.0e-3F; }
+        check(inside && seen > 100, "a cabochon lies wholly inside the stone it was made of");
+        for (const char* outline : {"pear", "marquise"}) { geo::GemWorkpiece w{slab.form()}; check(w.saw({0, -1, 0}, 0.02F) && w.cab(1.6F, 0.08F, outline), std::string("a dome with points: ") + outline); bool in = w.look({}, 40).volume > 0.02F;
+            for (int i = 0; i < 4000; ++i) { const float a = 0.37F * static_cast<float>(i), r = 1.5F * static_cast<float>(i) / 4000.0F, x = r * std::cos(a), z = r * std::sin(a), y = w.height(x, z); if (y > -1.0e8F) for (const auto& f : slab.form()) in &= geo::dot3(f.n, geo::Vec3{x, y, z} + w.origin()) <= f.d + 2.0e-3F; } check(in, std::string("it lies inside its stone: ") + outline); }
+        float shine = g.polish(); bool better = true; for (const float grit : {220.0F, 600.0F, 1200.0F, 3000.0F, 14000.0F, 50000.0F}) { g.sand(grit, 5); better &= g.polish() > shine; shine = g.polish(); }
+        geo::GemWorkpiece hasty{slab.form()}; hasty.sand(50000.0F, 5); check(better && shine > 0.98F && hasty.polish() < 0.05F, "polish comes from every grit in turn; the last wheel alone does nothing to saw marks");
+        const float dome = g.dome().y; check(g.wear(0.02F) && std::abs(dome - 0.02F - g.dome().y) < 1.0e-5F && !g.wear(9.0F), "a dome wears down but not away");
+        // Colour is where the bars are: a cut through one shows it, a cut past it has lost it
+        geo::OpalSeam bar; bar.bars = 1; bar.thick = 0.2F; bar.wave = 0.0F; bar.shift = 0.2F; const auto colour = [&](float y) { geo::GemWorkpiece w{find}; check(w.saw({0, 1, 0}, y, 0.0F), "a saw cut"); return w.look(bar).colour; };
+        check(colour(0.45F) < 0.35F && colour(0.21F) > 0.4F && colour(0.21F) > 1.5F * colour(0.0F), "going through the bar loses the colour");
+        geo::GemWorkpiece w{find}; for (const char* bad : {"saw:0,1:0.4", "melt:1", "saw:0,0,0:1", "sand", "wear:0.1", "saw:0,1,0:9", "facet:42:8/96"}) { why.clear(); check(!geo::work_gem(w, bad, why) && !why.empty(), std::string("refused: ") + bad); }
+        const auto f = load_vegetation("DVE_VEGETATION 1\nfield size=6 seed=1\nplace gem:black-opal cut=rough bars=2 seed=14 size=0.1\nplace gem:black-opal cut=rough bars=2 seed=14 size=0.1 work=saw:0,1,0:0.5\nplace gem:black-opal cut=rough bars=2 seed=14 size=0.1 voxels=0.002 work=saw:0,1,0:0.5;saw:0,-1,0:0.05;cab:1.3:0.1;sand:600x3\n", std::nullopt, &why);
+        check(f != nullptr && f->instance_count() == 3U, "worked opals grow as polygons and as cubes: " + why);
+        for (const char* bad : {"hold=string", "hold=veins crust=none", "opal_share=0.4", "hold=seam opal_share=7", "crust=cheese", "crust_wings=2", "bars=99", "nuts=-1"}) { why.clear(); check(!load_vegetation(std::string("DVE_VEGETATION 1\nfield size=6\nplace gem:boulder-opal cut=rough size=0.05 ") + bad + "\n", std::nullopt, &why) && !why.empty(), std::string("refused: ") + bad); }
+        why.clear(); check(!load_vegetation("DVE_VEGETATION 1\nfield size=6\nplace gem:black-opal work=saw:0,1,0:0.2\n", std::nullopt, &why) && why.find("work") != std::string::npos, "work on a stone that has a dome is refused");
+    }
+    { // opal in its rock: every way leaves room for both, and more of `opal_share` shows more opal
+        for (std::size_t h = 1; h < OpalHost::kNames.size(); ++h) {
+            const std::string name = OpalHost::kNames[h]; const auto share = [&](float much) { OpalHost o; o.hold = static_cast<OpalHost::Hold>(h); o.share = much; o.salt = 40U; int in = 0, all = 0; for (float x = -0.9F; x < 0.91F; x += 0.09F) for (float y = -0.9F; y < 0.91F; y += 0.09F) for (float z = -0.9F; z < 0.91F; z += 0.09F) if (x * x + y * y + z * z < 0.81F) { ++all; in += o.opal({x, y, z}) > 0.0F ? 1 : 0; } return static_cast<float>(in) / static_cast<float>(all); };
+            const float some = share(0.4F), more = share(0.8F); check(some > 0.004F && some < 0.75F && more > some, "opal held as " + name + " fills " + std::to_string(some) + ", then " + std::to_string(more));
+        }
+        std::string why; const auto f = load_vegetation("DVE_VEGETATION 1\nfield size=6 seed=1\nplace gem:boulder-opal cut=rough hold=veins size=0.05\nplace gem:crystal-opal cut=rough hold=egg crust=thunderegg work=saw:0,0,1:0.1 size=0.05\nplace gem:black-opal cut=rough hold=wood crust=opalized-wood voxels=0.002 size=0.05\n", std::nullopt, &why);
+        check(f != nullptr && f->instance_count() == 3U, "opal in rock grows as polygons and as cubes: " + why);
+    }
+    { // gem_voxels: gems alone, on the field or one line
+        std::string why; const auto cube = [](const VegetationField& f, std::size_t i) { return f.groups.at(i).crystalVoxels ? f.groups[i].crystalVoxels->voxelSizeMeters : 0.0F; };
+        const auto f = load_vegetation("DVE_VEGETATION 1\nfield size=6 seed=1 gem_voxels=0.0004\nplace gem:ruby size=0.05\nplace gem:ruby size=0.05 gem_voxels=0\nplace gem:ruby size=0.05 voxels=0.0006\nplace gem:ruby size=0.05 gem_voxels=0.0005\nplace stone:river map=128\n", std::nullopt, &why);
+        check(f != nullptr, "gem_voxels: " + why); if (f) { check(std::abs(cube(*f, 0) - 0.0004F) < 1.0e-6F && cube(*f, 1) == 0.0F && std::abs(cube(*f, 2) - 0.0006F) < 1.0e-6F && std::abs(cube(*f, 3) - 0.0005F) < 1.0e-6F, "gem_voxels gave other cubes: " + std::to_string(1000.0F * cube(*f, 0)) + ", " + std::to_string(1000.0F * cube(*f, 1)) + ", " + std::to_string(1000.0F * cube(*f, 2)) + ", " + std::to_string(1000.0F * cube(*f, 3)) + " mm"); check(!f->groups.at(4).voxels, "gem_voxels turned a stone into cubes"); }
+        for (const char* bad : {"place stone:river gem_voxels=0.001", "place gem:ruby gem_voxels=2"}) { why.clear(); check(load_vegetation(std::string("DVE_VEGETATION 1\nfield size=6\n") + bad + "\n", std::nullopt, &why) == nullptr && why.find("gem_voxels") != std::string::npos, std::string("accepted: ") + bad); }
+    }
+    for (const bool on : {true, false}) { // shadow=0 takes the shadow away
+        std::string why; const auto f = load_vegetation(std::string("DVE_VEGETATION 1\nfield size=6 seed=1\nplace gem:ruby size=0.1 shadow=") + (on ? "1" : "0") + "\n", std::nullopt, &why);
+        check(f && f->groups.at(0).crystalPolygons && f->groups.at(0).crystalPolygons->crystals->shadow == on, "shadow=0 of a gem");
+    }
     { const std::map<std::string, std::string> parcel{{"count", "9"}}; const PlantAsset a = grow("gem:diamond", parcel, 5U), b = grow("gem:diamond", parcel, 5U), c = grow("gem:diamond", parcel, 6U); check(a.crystals && a.crystals->scene->crystals.size() == 9U, "count=9 did not give nine stones"); check(same(a, b), "one seed gave two handfuls"); check(!same(a, c), "two seeds gave one handful"); }
     // Dials change the shape or the matter
     const auto matter = [](const PlantAsset& p) { std::vector<float> v; if (!p.crystals) return v; for (const auto& m : p.crystals->scene->materials) { const auto g = geo::pack_specimen_material(m); v.insert(v.end(), &g.v[0][0], &g.v[0][0] + sizeof(g) / sizeof(float)); } for (const auto& c : p.crystals->scene->crystals) { for (const auto& f : c.form) v.insert(v.end(), {f.n.x, f.n.y, f.n.z, f.d}); const auto u = c.frame.to_world({0, 1, 0}); v.insert(v.end(), {c.dome.x, c.dome.y, c.dome.z, c.half_width, u.x, u.y, u.z, static_cast<float>(c.flaws.size())}); } v.push_back(p.crystals->unit); return v; };
@@ -591,11 +650,13 @@ void gems() {
 void lights() {
     std::string why;
     const auto load = [&](const std::string& light, const std::string& thing) { return load_vegetation("DVE_VEGETATION 1\nfield size=6 seed=1\nlight " + light + "\nplace gem:ruby size=0.1 " + thing + "\nview far x=0 z=2 see=heat-iron kind=moonlight air=5\n", std::nullopt, &why); };
-    if (const auto f = load("kind=sunlight lamp2=candle lamp2_x=1 lamp2_height=0.5 lamp2_z=-1 lamp4=led lamp4_cone=30 lamp4_level=2 shadow_filter=pcf shadow_taps=24 contact_shadows=0.3 sun_size=2 shadow_maps=off virtual_shadows=on virtual_detail=0.5 stencil_shadows=on ray_traced_shadows=on shadow_rays=8 baked_shadows=0.03 baked_corners=0.4 field_shadows=60 field_cell=0.05 blob_shadows=0.5 planar_shadows=0.7 planar_height=0.2", "")) {
+    check(!load("gem_light=9", "") && !load("gem_light_texels=20", ""), "wrong dials of the light through gems were taken");
+    if (const auto f = load("kind=sunlight lamp2=candle lamp2_x=1 lamp2_height=0.5 lamp2_z=-1 lamp4=led lamp4_cone=30 lamp4_level=2 shadow_filter=pcf shadow_taps=24 contact_shadows=0.3 sun_size=2 shadow_maps=off virtual_shadows=on virtual_detail=0.5 stencil_shadows=on ray_traced_shadows=on shadow_rays=8 baked_shadows=0.03 baked_corners=0.4 field_shadows=60 field_cell=0.05 blob_shadows=0.5 planar_shadows=0.7 planar_height=0.2 gem_light=2.5 gem_light_texels=512", "")) {
         const auto& l = f->light;
         check(l.moreLamps[0].kind == RenderEnvironment::LightKind::Candle && l.moreLamps[0].lamp.place.x == 1.0F && !l.moreLamps[0].lamp.atEye && l.moreLamps[1].kind == RenderEnvironment::LightKind::Scene && l.moreLamps[2].level == 2.0F && l.moreLamps[2].lamp.coneDegrees == 30.0F, "more lamps and their dials");
         check(l.shadowFilter == RenderEnvironment::ShadowFilter::Pcf && l.shadowTaps == 24U && l.contactMeters == 0.3F && l.sunSize == 2.0F, "dials of shadows");
         check(l.virtualShadows && l.virtualDetail == 0.5F && !l.shadowMaps && l.fieldMeters == 60.0F && l.fieldCell == 0.05F && l.blobs == 0.5F && l.planar == 0.7F && l.planarHeight == 0.2F, "dials of shadows without maps");
+        check(l.gemLight == 2.5F && l.gemTexels == 512.0F, "dials of the light through gems");
         check(l.stencilShadows && l.rayShadows && l.shadowRays == 8.0F && l.bakedCell == 0.03F && l.bakedCorners == 0.4F, "dials of baked, stencil and ray-traced shadows");
         const auto& v = f->viewpoints.at(0).light; check(v.stencilShadows && v.bakedCell == 0.03F && v.shadowFilter == RenderEnvironment::ShadowFilter::Pcf && !v.shadowMaps && v.fieldMeters == 60.0F && v.blobs == 0.5F, "a view keeps the shadows of the light line");
     } else check(false, "more lamps");
@@ -613,11 +674,78 @@ void lights() {
 }
 } // namespace
 
+// Gem cutting as a game: the rules, the score, the lock on opalized wood, and progress that survives a restart
+void lapidaryGame() {
+    using namespace dve::lapidary; std::string error; const auto all = stones(&error); std::size_t wood = 0; for (const auto& s : all) { wood += s.wood ? 1U : 0U; check(s.make.find(" work=") == std::string::npos && s.make.find(" size=") == std::string::npos, s.name + " is still rough"); }
+    check(all.size() > 40U && wood >= 10U, "a box full of roughs, wood among them: " + std::to_string(all.size()) + ", " + std::to_string(wood) + " " + error); check(!all.front().wood && all.back().wood, "wood lies at the bottom of the box");
+    const auto grown = [&](const Game& g, bool draft = false) { PlantSpec spec; PlantAsset out; std::string e; const std::string make = g.make() + (draft ? " draft=1" : ""); std::istringstream in(make); in >> spec.species; for (std::string w; in >> w;) { const auto at = w.find('='); if (w.substr(0, at) == "seed") spec.seed = static_cast<std::uint32_t>(std::stoul(w.substr(at + 1U))); else spec.settings[w.substr(0, at)] = w.substr(at + 1U); }
+        check(grow_plant(spec, out, &e), make + ": " + e); check(out.gem != nullptr, "the stone knows itself"); return out; };
+    Rules rules; rules.unlockHours = 0.001; rules.unlockProCuts = 2; Game g(rules, all, 5U); check(!g.work(&error) && !g.ready(), "no work on an empty bench"); check(g.finish().points == 0.0F && g.finished() == 0, "nothing finished");
+    const std::string first_wood = std::find_if(all.begin(), all.end(), [](const Stone& s) { return s.wood; })->name; check(!g.take(first_wood, &error) && error.find("pro cuts") != std::string::npos, "wood is locked: " + error); check(!g.take("no-such-stone", &error), "unknown stone");
+    for (int i = 0; i < 60; ++i) { g.take_next(); check(g.stone() != nullptr && !g.stone()->wood, "the box gives no wood yet"); }
+    g.tick(100.0); check(g.hours() == 0.0, "time does not run without a stone");
+
+    // One stone from rough to finished: the game and the grown stone have to agree after every machine
+    check(g.take("crystal-opal", &error) || g.take(all.front().name, &error), error); { auto a = grown(g); g.lay_down(a.gem); } check(g.ready(), "on the bench"); const Score rough = g.judge(); check(rough.points == 0.0F && rough.words == "still rough", "no points for doing nothing");
+    g.choose(Machine::Saw); check(g.way().y == 1.0F, "the saw starts from above"); const float before = g.blade_at(); g.more(0.2F); check(g.blade_at() < before, "deeper"); check(g.work(&error), "saw: " + error); g.aim(0.0F, -180.0F); check(g.way().y == -1.0F, "from below"); g.more(-0.3F); check(g.work(&error), "back: " + error); const float sawn = g.judge().polish;
+    { Game flat(rules, all, 5U); check(flat.take(g.stone()->name, &error), error); auto a = grown(flat); flat.lay_down(a.gem); flat.choose(Machine::Saw); check(flat.work(&error), error); flat.choose(Machine::Polish); for (int i = 0; i < 8; ++i) { for (int k = 0; k < 4; ++k) check(flat.work(&error), error); flat.next_grit(); } check(!flat.judge().pro, "no pro cut with one flat side: " + std::to_string(flat.judge().points)); flat.choose(Machine::Dome); check(!flat.work(&error) && error.find("flat back") != std::string::npos, "a dome needs a back: " + error); }
+    g.choose(Machine::Dome); check(g.work(&error), "dome: " + error); check(g.judge().shape == 1.0F, "a dome"); const std::string held = g.steps(); g.choose(Machine::Saw); check(!g.work(&error) && g.steps() == held, "no saw on a dome, and nothing changed"); g.choose(Machine::Grinder); check(g.work(&error), "wear: " + error);
+    g.choose(Machine::Polish); for (int i = 0; i < 8; ++i) { for (int k = 0; k < 4; ++k) check(g.work(&error), "sand: " + error); g.next_grit(); } const Score s = g.judge(); check(s.polish > 0.95F && sawn < 0.2F, "polished: " + std::to_string(s.polish)); check(s.points > 0.0F && s.points <= 100.0F, "points");
+    { auto a = grown(g); const Game was = g; g.lay_down(a.gem); const Score again = g.judge(); check(std::abs(again.points - s.points) < 1.5F, "the grown stone is worth what the game said: " + std::to_string(again.points) + " and " + std::to_string(s.points)); check(g.steps() == was.steps(), "same steps"); }
+
+    // While it is being cut the stone comes back coarser and far quicker, and is the same stone
+    { Game live(rules, all, 5U); check(live.take("opal-boulder-seam", &error), error); std::array<double, 3> took{}; std::size_t full = 0; for (int i = 0; i < 3; ++i) {
+        PlantSpec spec; std::istringstream in(live.make() + (i > 0 ? " draft=1" : "")); in >> spec.species; for (std::string w; in >> w;) { const auto at = w.find('='); if (w.substr(0, at) == "seed") spec.seed = static_cast<std::uint32_t>(std::stoul(w.substr(at + 1U))); else spec.settings[w.substr(0, at)] = w.substr(at + 1U); }
+        const auto start = std::chrono::steady_clock::now(); PlantAsset out; check(grow_plant(spec, out, &error), error); took[static_cast<std::size_t>(i)] = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(); check(out.gem && !out.levels.empty() && !out.levels.front().indices.empty(), "a stone");
+        if (i == 0) { full = out.levels.front().indices.size(); live.lay_down(out.gem); } else { check(out.levels.size() == 1U && out.levels.front().indices.size() < full, "a coarser one, for near only"); const auto a = out.gem->look(out.gem->piece), b = live.judge().words == "still rough" ? a : out.gem->look(out.gem->piece); check(a.colour == b.colour, "same colour"); check(std::abs(out.maximum.x - out.minimum.x) > 0.02F, "as large as before"); }
+        if (i == 1) { live.choose(Machine::Saw); check(live.work(&error), error); } }
+      std::cout << "regrowing after a cut: " << took[2] << " ms, picked up: " << took[1] << " ms, in full: " << took[0] << " ms\n"; check(took[2] < took[0], "a cut is quicker than a new stone"); }
+
+    // Progress as text, there and back; damaged texts change nothing
+    for (int i = 0; i < 3; ++i) g.tick(0.5); const std::string text = g.save(); Game h(rules, all, 1U); check(h.load(text, &error), error); check(h.save() == text && h.make() == g.make(), "the same bench after a restart, seed and all");
+    for (const std::string bad : {std::string("nonsense"), std::string("dve-lapidary 1\nseed -4\n"), std::string("dve-lapidary 1\nseed 4294967296\n"), std::string("dve-lapidary 1\nseconds -4\n"), std::string("dve-lapidary 1\nseconds nan\n"), std::string("dve-lapidary 1\npro 5\nfinished 1\n"), std::string("dve-lapidary 1\nstone nothing\n"), std::string("dve-lapidary 1\nwork saw:0,1,0:1\n"), "dve-lapidary 1\nstone " + first_wood + "\n", std::string(70000U, 'x')}) { check(!h.load(bad, &error) && !error.empty(), "refused: " + bad.substr(0, 40)); check(h.save() == text, "nothing changed"); }
+
+    // What spoils a rough: nothing without the dial, and with it every kind of flaw somewhere, colour never where rock is
+    { dve::geo::OpalSeam seam; seam.phase = {1.1F, 2.3F, 4.0F}; const auto sum = [&] { std::array<float, 4> all_{}; for (int x = -20; x <= 20; ++x) for (int y = -20; y <= 20; ++y) for (int z = -20; z <= 20; ++z) { const auto s = dve::geo::opal_seam_at(seam, {static_cast<float>(x) * 0.05F, static_cast<float>(y) * 0.05F, static_cast<float>(z) * 0.05F}); all_[0] += s.colour; all_[1] += s.rock; all_[2] += s.crack; all_[3] += s.speck; check(s.colour <= 1.001F - s.rock && s.colour >= 0.0F, "no colour in rock"); } return all_; };
+      const auto clean = sum(); check(clean[1] == 0.0F && clean[2] == 0.0F && clean[3] == 0.0F, "a sound stone has no flaws"); seam.tongues = 1.0F; seam.cracks = 3.0F; seam.specks = 1.0F; const auto bad = sum(); check(bad[0] < clean[0] && bad[1] > 0.0F && bad[2] > 0.0F && bad[3] > 0.0F, "rock, cracks and specks"); seam = {}; seam.phase = {1.1F, 2.3F, 4.0F}; seam.bars = 2; seam.thick = 0.3F; seam.gap = 0.6F; const float even = sum()[0]; seam.uneven = 1.0F; const float broken = sum()[0]; check(broken < 0.95F * even && broken > 0.2F * even, "bars thin out but do not vanish"); }
+    // No two roughs out of the box are alike, all of them grow, and a restart brings back the very one
+    { Rules open = rules; open.unlockHours = 0.0; Game box(open, all, 9U); std::set<std::string> seen; for (int i = 0; i < 4; ++i) { check(box.take(first_wood, &error), error); check(seen.insert(box.make()).second, "another piece"); check(box.size() > 0.6F * open.sizeMeters && box.size() < 1.55F * open.sizeMeters, "a likely size"); PlantSpec spec; std::istringstream in(box.make() + " draft=1"); in >> spec.species; for (std::string w; in >> w;) { const auto at = w.find('='); if (w.substr(0, at) == "seed") spec.seed = static_cast<std::uint32_t>(std::stoul(w.substr(at + 1U))); else spec.settings[w.substr(0, at)] = w.substr(at + 1U); } PlantAsset out; check(grow_plant(spec, out, &error), box.make() + ": " + error); }
+      Game again(open, all, 1U); check(again.load(box.save(), &error), error); check(again.make() == box.make() && again.size() == box.size(), "the same rough after a restart: " + again.make() + " and " + box.make()); check(!again.load("dve-lapidary 1\nrare 3\npro 1\nfinished 4\n", &error), "more rare cuts than pro cuts");
+      std::string old = box.save(); const auto seed_line = old.find("seed "); old.erase(seed_line, old.find('\n', seed_line) - seed_line + 1U); Game before(open, all, 9U); check(before.load(old, &error) && before.make() == box.make(), "a save written before the seed was kept still opens: " + error); }
+
+    // Wood opens after the hours, or after the cuts
+    { Game slow(rules, all, 1U); check(slow.take(all.front().name, &error), error); auto a = grown(slow); slow.lay_down(a.gem); slow.tick(3600.0); check(!slow.wood_open(), "a slept machine is not an hour of work"); for (int i = 0; i < 5; ++i) slow.tick(1.0); check(slow.wood_open() && slow.take(first_wood, &error), "opened by time: " + error); }
+    { Rules easy = rules; easy.unlockHours = 1000.0; easy.proScore = 1.0F; Game quick(easy, all, 1U); const auto a = [&] { check(quick.take(all.front().name, &error), error); return grown(quick); }(); for (int i = 0; i < 2; ++i) { check(!quick.wood_open(), "still locked"); check(quick.take(all.front().name, &error), error); quick.lay_down(a.gem); quick.choose(Machine::Grinder); quick.choose(Machine::Saw); quick.aim(0.0F, -180.0F); check(quick.work(&error), error); quick.choose(Machine::Dome); check(quick.work(&error), error); check(quick.finish().pro, "a pro cut by easy rules"); } check(quick.wood_open() && quick.pro_cuts() == 2 && quick.stone() == nullptr, "opened by cuts"); }
+}
+
+// Torch and faceting machine
+void facetGame() {
+    using namespace dve::lapidary; std::string error; const auto all = stones(&error); Rules rules; rules.unlockHours = 0.001; rules.unlockProCuts = 2;
+    const auto grown = [&](const Game& g, bool draft = false) { PlantSpec spec; PlantAsset out; std::string e; const std::string make = g.make() + (draft ? " draft=1" : ""); std::istringstream in(make); in >> spec.species; for (std::string w; in >> w;) { const auto at = w.find('='); if (w.substr(0, at) == "seed") spec.seed = static_cast<std::uint32_t>(std::stoul(w.substr(at + 1U))); else spec.settings[w.substr(0, at)] = w.substr(at + 1U); }
+        check(grow_plant(spec, out, &e), make + ": " + e); check(out.gem != nullptr, "the stone knows itself"); return out; };
+    // The torch says what the stone holds: colour where the first grey cut finds it, dark rock, nothing through a crust
+    { Rules open = rules; open.unlockHours = 0.0; Game look(open, all, 3U); check(look.take("opal-boulder-seam", &error), error); check(!look.shine().lit, "no stone, no light"); auto a = grown(look, true); look.lay_down(a.gem); look.choose(Machine::Saw); int blocked = 0, lit = 0; for (int i = 0; i < 24; ++i) { const auto g = look.shine(); check(!g.words.empty(), "it says something"); blocked += g.lit ? 0 : 1; look.aim(15.0F, 0.0F); }
+      look.aim(0.0F, 0.0F); for (int i = 0; i < 6 && look.work(&error); ++i) { const auto g = look.shine(); lit += g.lit ? 1 : 0; if (g.lit && g.colour >= 0.0F) check(g.colour <= g.deep + 0.6F, "colour lies within the light"); } check(lit > 0, "light goes into a sawn face"); check(blocked > 0, "rock keeps it out");
+      dve::geo::OpalSeam seam; seam.bars = 1; seam.thick = 0.3F; auto made = std::make_shared<GemOnBench>(*a.gem); made->seam = seam; made->opal = {}; made->crust = {}; made->precious = true; Game known(open, all, 3U); check(known.take("opal-boulder-seam", &error), error); known.lay_down(made); known.choose(Machine::Saw); const auto g = known.shine(); const auto n = known.way(), top = known.touch(); float truth = -1.0F; for (float s = 0.0F; s < open.torchReach && truth < 0.0F; s += 0.005F) if (dve::geo::opal_seam_at(seam, top - n * s + made->piece.origin()).colour > 0.35F) truth = s * 500.0F * known.size();
+      check((g.colour < 0.0F) == (truth < 0.0F) && std::abs(g.colour - truth) < 2.0F, "the torch finds the bar where it is: " + std::to_string(g.colour) + " and " + std::to_string(truth)); }
+
+    // Faceting: every sheet closes with the facets it asks for, sends light back, and a flat or glassy one does not
+    for (const float index : {1.544F, 1.77F}) for (int s = 0; s < kSheets; ++s) { const Sheet sheet = make_sheet(s, index); int want = 0; for (const auto& r : sheet.rounds) want += r.count; check(static_cast<int>(sheet.gem.form().size()) == want, std::string(sheet.name) + ": " + std::to_string(sheet.gem.form().size()) + " facets of " + std::to_string(want)); check(sheet.light > 0.35F, std::string(sheet.name) + " is bright: " + std::to_string(sheet.light)); }
+    { dve::geo::GemWorkpiece deep = make_sheet(0, 1.544F).gem; dve::geo::GemWorkpiece flat = deep; for (int k = 0; k < 16; ++k) (void)flat.tier(20.0F, static_cast<float>(k) * 6.0F, 96, 1, 0.34F, 50000.0F, 1000, true); check(light_return(flat, 1.544F).leaks > light_return(deep, 1.544F).leaks + 0.1F, "a shallow pavilion is a window"); }
+    { // One amethyst, cut well, and once each with one mistake
+      const auto rough_one = [&] { Game q(rules, all, 1U); check(q.take("rough-amethyst", &error), error); return grown(q, true); }(); check(rough_one.gem && !rough_one.gem->opal && rough_one.gem->index > 1.5F, "a clear stone");
+      const auto cut = [&](bool wax, bool put_right, bool fine) { Game q(rules, all, 1U); check(q.take("rough-amethyst", &error), error); q.lay_down(rough_one.gem); check(q.clear() && q.machine() == Machine::Facet, "ready for the lap"); q.choose(Machine::Dome); check(!q.work(&error), "no dome on a clear stone"); q.choose(Machine::Facet); check(!q.transfer(false, &error), "the pavilion comes first: " + error);
+        const auto side_ = [&](bool crown) { for (int lap = 0; lap < static_cast<int>(kLaps.size()); ++lap) { if (!fine && (lap == 3 || lap == 4)) continue; q.next_lap(lap - q.lap()); for (int again = 0; again < 2; ++again) for (int r = 0; r < static_cast<int>(q.sheet().rounds.size()); ++r) { q.next_round(r - q.round_at()); if (q.round().below() == crown) continue; for (int k = 0; k < (lap < 2 ? 60 : lap == 5 ? 3 : 1); ++k) { if (lap < 2 && q.to_go() < kLaps[static_cast<std::size_t>(lap)].bite) break; if (!q.work(&error)) { check(lap < 2, "a fine lap always works: " + error); break; } } } } };
+        side_(false); check(!q.judge().pro, "half a gem"); q.next_round(99); check(!q.work(&error) && error.find("turn the stone over") != std::string::npos, "the crown is under the stick"); check(q.transfer(wax, &error), error); check(!q.transfer(wax, &error), "only once"); q.next_round(-99); check(!q.work(&error), "the pavilion is in the glue"); if (put_right) q.cheat(-q.piece().turned()); side_(true); return q; };
+      Game good = cut(false, true, true); const Score a = good.judge(); check(a.pro && a.polish > 0.95F && a.match > 0.9F && a.light > 0.85F && a.left > 0.15F && a.left < 0.45F, "a pro cut: " + good.status()); const Score b = cut(false, false, true).judge(), c = cut(false, true, false).judge(); check(b.match < a.match - 0.1F && b.points < a.points, "a turned crown shows: " + b.words); check(c.polish < 0.7F && !c.pro, "a lap left out leaves its scratches: " + c.words);
+      const auto out = grown(good, true); check(out.gem && std::abs(out.gem->piece.reach({1, 0, 0}) - good.piece().reach({1, 0, 0})) < 0.002F && out.gem->piece.form().size() == good.piece().form().size(), "the grown gem is the one that was cut"); Game back(rules, all, 1U); check(back.load(good.save(), &error), error); check(back.save() == good.save() && back.make() == good.make(), "the same after a restart"); back.lay_down(out.gem); check(std::abs(back.judge().points - a.points) < 1.0F, "and worth the same: " + std::to_string(back.judge().points)); check(good.finish().pro && good.pro_cuts() == 1, "it counts towards the wood"); }
+}
+
 int main(int argc, char** argv) {
     const std::string what = argc > 1 ? argv[1] : "forms";
     if (what == "kinds") every_kind(argc > 2 ? static_cast<std::size_t>(std::atoi(argv[2])) : 0U, argc > 3 ? static_cast<std::size_t>(std::atoi(argv[3])) : 1U);
     else if (what == "produce" || what == "produce-dials") produce(what == "produce-dials", argc > 2 ? static_cast<std::size_t>(std::atoi(argv[2])) : 0U, argc > 3 ? static_cast<std::size_t>(std::atoi(argv[3])) : 1U); else if (what == "orchards") orchards(argc > 2 ? static_cast<std::size_t>(std::atoi(argv[2])) : 0U, argc > 3 ? static_cast<std::size_t>(std::atoi(argv[3])) : 1U); else if (what == "bends") bends(argc > 2 ? static_cast<std::size_t>(std::atoi(argv[2])) : 0U, argc > 3 ? static_cast<std::size_t>(std::atoi(argv[3])) : 1U); else if (what == "garden" || what == "garden-dials") garden(what == "garden-dials", argc > 2 ? static_cast<std::size_t>(std::atoi(argv[2])) : 0U, argc > 3 ? static_cast<std::size_t>(std::atoi(argv[3])) : 1U); else if (what == "marbles" || what == "marble-dials") marbles(what == "marble-dials");
-    else if (what == "lights") lights(); else if (what == "gem-cuts") gemCuts(); else if (what == "gems") gems();
+    else if (what == "lights") lights(); else if (what == "gem-cuts") gemCuts(); else if (what == "lapidary") lapidaryGame(); else if (what == "facets") facetGame(); else if (what == "gems") gems();
     else if (what == "forms") { forms(); solids(); } else if (what == "quarries" || what == "quarry-dials" || what == "quarry-looks") quarries(what); else if (what == "banks" || what == "bank-dials") banks(what == "bank-dials", argc > 2 ? static_cast<std::size_t>(std::atoi(argv[2])) : 0U, argc > 3 ? static_cast<std::size_t>(std::atoi(argv[3])) : 1U); else if (what == "roots") roots(); else if (what == "burls") burls(); else if (what == "tree-bark") treeBark(); else if (what == "closed") closed_and_still(); else if (what == "repeats") repeats(); else if (what == "dials") dials(); else if (what == "caves") caves(false); else if (what == "ice") ice(false); else if (what == "ice-dials") ice(true); else if (what == "soil") soil(false); else if (what == "soil-dials") soil(true); else if (what == "cave-dials") caves(true); else if (what == "presets") presets(); else if (what == "every-slab") every_slab(argc > 2 ? static_cast<std::size_t>(std::atoi(argv[2])) : 0U, argc > 3 ? static_cast<std::size_t>(std::atoi(argv[3])) : 1U); else if (what == "slabs") slabs(false); else if (what == "walls" || what == "wall-dials" || what == "wall-looks") walls(what); else if (what == "slab-dials") slabs(true); else if (what == "cave-rocks") caveRocks(false); else if (what == "cave-rock-dials") caveRocks(true); else if (what == "hollows") hollows(false); else if (what == "hollow-dials") hollows(true); else if (what == "lodes") lodes(false); else if (what == "lode-dials") lodes(true); else if (what == "crystals") crystals(); else if (what == "pockets") pockets(); else if (what == "metals") metals(); else if (what == "ores") ores(); else if (what == "ore-dials") ore_dials(); else if (what == "cliffs" || what == "columns") cliffs(what == "columns"); else if (what == "mistakes") mistakes(); else if (what == "scenes") scenes(); else { std::cerr << "unknown part " << what << '\n'; return 2; }
     if (failures == 0) std::cout << "vegetation tests passed: " << what << '\n';
     return failures == 0 ? 0 : 1;

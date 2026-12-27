@@ -30,6 +30,7 @@ struct GemCutDials {
     float index{0.0f};      // refractive index the angles are chosen for; 0 = those of a diamond
     float skill{1.0f};      // 1 angles that suit the stone .. 0 cut for weight: too flat, so that the middle turns into a window
     float wobble{0.0f};     // 0 machine cut .. 1 old hand cut: facets a little off their angle and place
+    float broken{0.0f};         // rough stones: 0 a roundish lump, 1 a splinter with a few large faces
     std::uint32_t seed{1U};
 };
 // A diamond's angles leak in a stone that bends light less. These are the ones cutters use for the main facets, by index
@@ -115,6 +116,16 @@ inline void brilliant(CrystalForm& f, const Outline& o, int mains, float angle, 
 }
 inline void rim(CrystalForm& f, const Outline& o, int count) { for (int i = 0; i < count; ++i) { const RimPoint p = o.at((static_cast<float>(i) + 0.5f) / static_cast<float>(count)); f.push_back({{p.nx, 0.0f, p.nz}, o.reach(p.nx, p.nz)}); } }
 
+// A dome over an outline: back, a lid that is never reached and narrow upright sides. `outline`: oval, pear or marquise
+inline constexpr float kDomeOver = 1.02f; // how much wider the dome is than the outline that cuts it
+struct DomedOutline { CrystalForm form; Vec3 dome; };
+inline DomedOutline domed_outline(std::string_view outline, float ratio, float wide, float back, float high) {
+    const Outline o{outline, ratio}; float over = 1.0f; for (int i = 0; i < 72; ++i) { const RimPoint p = o.at(static_cast<float>(i) / 72.0f); over = std::max(over, std::hypot(p.x / ratio, p.z)); }
+    DomedOutline out{{{{0, -1, 0}, back}, {{0, 1, 0}, high * 1.001f}}, {wide * ratio * over * kDomeOver, high, wide * over * kDomeOver}};
+    for (int i = 0; i < 72; ++i) { const RimPoint p = o.at((static_cast<float>(i) + 0.5f) / 72.0f); out.form.push_back({{p.nx, 0.0f, p.nz}, wide * (p.x * p.nx + p.z * p.nz)}); }
+    return out;
+}
+
 struct Side { float nx, nz, out; };
 // Steps parallel to straight sides. Each step: angle in degrees and how far in it starts
 inline void steps(CrystalForm& f, const std::vector<Side>& sides, const std::vector<std::array<float, 2>>& list, float girdle, float side, Wobble& w) {
@@ -127,13 +138,13 @@ inline void steps(CrystalForm& f, const std::vector<Side>& sides, const std::vec
 } // namespace gem_detail
 
 struct GemCutInfo { const char* name; float ratio, table, crown, pavilion; const char* about; };
-inline constexpr std::array<GemCutInfo, 14> kGemCuts{{
+inline constexpr std::array<GemCutInfo, 16> kGemCuts{{
     {"round", 1.0f, 0.57f, 34.5f, 40.8f, "round brilliant, 57 facets"}, {"oval", 1.35f, 0.57f, 34.5f, 41.0f, "oval brilliant"},
     {"cushion", 1.12f, 0.58f, 35.0f, 41.5f, "rounded square brilliant"}, {"pear", 1.45f, 0.57f, 34.5f, 41.0f, "drop with one point"},
     {"marquise", 1.95f, 0.56f, 34.5f, 41.0f, "boat with two points"}, {"trilliant", 1.0f, 0.55f, 34.0f, 41.0f, "rounded triangle"},
     {"emerald", 1.40f, 0.62f, 42.0f, 48.0f, "step cut with cut corners"}, {"asscher", 1.0f, 0.60f, 44.0f, 48.0f, "square step cut"},
     {"baguette", 2.60f, 0.66f, 40.0f, 46.0f, "long step cut, sharp corners"}, {"princess", 1.0f, 0.68f, 36.0f, 41.5f, "square with fans of facets below"},
-    {"rose", 1.0f, 0.0f, 24.0f, 0.0f, "old cut: flat below, a low faceted dome above"}, {"cabochon", 1.30f, 0.0f, 0.0f, 0.0f, "smooth dome with a flat back"},
+    {"rose", 1.0f, 0.0f, 24.0f, 0.0f, "old cut: flat below, a low faceted dome above"}, {"cabochon", 1.30f, 0.0f, 0.0f, 0.0f, "smooth dome with a flat back"}, {"pear-cabochon", 1.55f, 0.0f, 0.0f, 0.0f, "smooth dome with one point"}, {"boat-cabochon", 1.75f, 0.0f, 0.0f, 0.0f, "smooth dome with two points"},
     {"freeform", 1.55f, 0.0f, 0.0f, 0.0f, "a polished slab that keeps the outline of the find"}, {"rough", 1.1f, 0.0f, 0.0f, 0.0f, "as it was found: a broken piece still in its rock"}}};
 
 [[nodiscard]] inline const GemCutInfo* find_gem_cut(std::string_view name) noexcept { for (const auto& c : kGemCuts) if (name == c.name) return &c; return nullptr; }
@@ -153,6 +164,7 @@ inline constexpr std::array<GemCutInfo, 14> kGemCuts{{
         f = {{{0, -1, 0}, low}, {{0, 1, 0}, high * 1.001f}, {{1, 0, 0}, ratio * 1.001f}, {{-1, 0, 0}, ratio * 1.001f}, {{0, 0, 1}, 1.001f}, {{0, 0, -1}, 1.001f}};
         return g;
     }
+    if (name == "pear-cabochon" || name == "boat-cabochon") { auto made = domed_outline(name.front() == 'p' ? "pear" : "marquise", ratio, 1.0f, 0.10f, pick(d.dome, 0.60f)); f = std::move(made.form); g.dome = made.dome; return g; }
     if (name == "freeform") { // a wavy outline under a hardly curved top; every side is one narrow plane, so it stays convex
         const float high = pick(d.dome, 0.36f); g.dome = {2.6f * ratio, high, 2.6f}; specimen_detail::Random q{d.seed * 6151U + 5U}; const float a2 = q.range(0.0f, 6.2831853f), a3 = q.range(0.0f, 6.2831853f), w3 = q.range(0.05f, 0.14f), w2 = q.range(0.02f, 0.05f);
         f.push_back({{0, -1, 0}, 0.24f}); f.push_back({{0, 1, 0}, high * 1.001f}); constexpr int n = 72;
@@ -161,7 +173,7 @@ inline constexpr std::array<GemCutInfo, 14> kGemCuts{{
     }
     if (name == "rough") { // broken faces in all directions; the hollows of the breaks are flaws and the rock is the host
         specimen_detail::Random q{d.seed * 9173U + 3U}; constexpr int n = 30;
-        for (int i = 0; i < n; ++i) { const float y = 1.0f - 2.0f * (static_cast<float>(i) + 0.5f) / static_cast<float>(n), a = 2.3999632f * static_cast<float>(i) + q.range(-0.4f, 0.4f), r_ = std::sqrt(1.0f - y * y); const Vec3 k = normalize3({r_ * std::cos(a), y + q.range(-0.15f, 0.15f), r_ * std::sin(a)}); f.push_back({k, std::sqrt(k.x * k.x * ratio * ratio + k.y * k.y * 0.92f + k.z * k.z) * q.range(0.86f, 1.02f)}); }
+        for (int i = 0; i < n; ++i) { const float y = 1.0f - 2.0f * (static_cast<float>(i) + 0.5f) / static_cast<float>(n), a = 2.3999632f * static_cast<float>(i) + q.range(-0.4f, 0.4f), r_ = std::sqrt(1.0f - y * y); const Vec3 k = normalize3({r_ * std::cos(a), y + q.range(-0.15f, 0.15f), r_ * std::sin(a)}); f.push_back({k, std::sqrt(k.x * k.x * ratio * ratio + k.y * k.y * 0.92f + k.z * k.z) * q.range(0.86f - 0.42f * d.broken, 1.02f)}); }
         return g;
     }
     if (name == "emerald" || name == "asscher" || name == "baguette" || name == "princess") {

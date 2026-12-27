@@ -45,6 +45,62 @@ enum class ZoneMode : std::uint8_t { None = 0, AlongAxis, RimToCore, Patches };
 inline constexpr std::array<const char*, 7> kOpalPatterns{"patchy", "pinfire", "harlequin", "flash", "ribbon", "flame", "fleck"};
 enum class GemEffect : std::uint8_t { None = 0, Opal, Star, CatsEye, Moon, Labrador, Change };
 
+// Colour in opal lies in bars: thin, wavy sheets in dull opal ("potch"), often in brown ironstone. Shaders
+// (player_gem.hlsli, OpalSeam) work it out in the same way, from sines alone so that picture and rules agree.
+struct OpalSeam {
+    int   bars{0};              // 0: colour everywhere, as in a finished stone
+    float thick{0.10f};         // of a bar, half widths of the stone
+    float gap{0.34f};           // from bar to bar
+    float wave{0.06f};          // how far they swell up and down
+    float dip_x{0.0f}, dip_z{0.0f}; // how steeply they lie
+    float shift{0.0f};          // height of the middle one
+    float rock{0.0f};           // half thickness of the opal between the ironstone; 0: no ironstone
+    Vec3  phase{};              // from the seed
+    float polish{1.0f};         // 0 as sawn, 1 a mirror
+    int   natural{0};           // faces that are still as they broke, first in the form: glassy, not ground
+    Vec3  origin{};             // where the middle of the worked stone lies in the uncut one
+    // What spoils most rough opal, each from 0 (none)
+    float uneven{};             // bars thin out, break off and wander
+    float tongues{};            // up to three fingers of rock that reach in from the skin: how thick
+    Vec3  tongue_tone{0.44f, 0.345f, 0.23f}; // their colour: sand, clay or ironstone, as the rock outside
+    float cracks{};             // how many, up to 4; each runs in from one side
+    int   ground{0};            // 1: the crystal tells how rough each face is
+    int   dop{0};               // a stick is stuck to it: 1 with red wax, 2 with glue, on top; below 0: underneath
+    float specks{};             // five dark inclusions: how big
+    [[nodiscard]] bool plain() const noexcept { return bars <= 0 && tongues <= 0.0f && cracks < 0.5f && specks <= 0.0f; }
+};
+struct OpalSpot { float colour{1.0f}, rock{0.0f}, crack{0.0f}, speck{0.0f}; }; // 0 to 1: play of colour, ironstone, a crack, a dark inclusion
+[[nodiscard]] inline OpalSpot opal_seam_at(const OpalSeam& s, Vec3 q) noexcept {
+    if (s.plain()) return {};
+    const auto smooth = [](float a, float b, float x) { const float t = std::clamp((x - a) / (b - a), 0.0f, 1.0f); return t * t * (3.0f - 2.0f * t); };
+    const float swell = s.wave * (std::sin(1.7f * q.x + s.phase.x) + 0.6f * std::sin(2.3f * q.z + s.phase.y) + 0.35f * std::sin(3.9f * (q.x + q.z) + s.phase.z)) + 0.07f * s.uneven * std::sin(4.6f * q.x + s.phase.y) * std::sin(5.1f * q.z + s.phase.x);
+    const float y = q.y - s.shift - s.dip_x * q.x - s.dip_z * q.z - swell; OpalSpot out{s.bars > 0 ? 0.0f : 1.0f, 0.0f, 0.0f, 0.0f};
+    for (int k = 0; k < s.bars; ++k) { // bars swell and pinch out, and not every one is bright
+        const float n = static_cast<float>(k), middle = (n - 0.5f * static_cast<float>(s.bars - 1)) * s.gap;
+        const float patch = std::sin(4.1f * q.x + s.phase.z + 1.7f * n) * std::sin(3.7f * q.z + s.phase.x + 2.9f * n) + 0.5f * std::sin(6.3f * (q.x - q.z) + s.phase.y + n);
+        const float half = 0.5f * s.thick * (1.0f - s.uneven * smooth(0.0f, 0.7f, patch)) * std::max(0.0f, 0.85f + 0.55f * std::sin(1.3f * q.x + s.phase.y + 2.1f * n) + 0.40f * std::sin(1.9f * q.z + s.phase.z + 1.3f * n));
+        out.colour = std::max(out.colour, (0.80f + 0.20f * std::sin(5.0f * s.phase.x + 2.4f * n)) * (1.0f - smooth(0.75f, 1.15f, std::abs(y - middle) / std::max(half, 1.0e-4f))));
+    }
+    if (s.rock > 0.0f) out.rock = smooth(-0.02f, 0.02f, std::abs(y) - s.rock * (1.0f + 0.25f * std::sin(2.9f * q.x + s.phase.z) * std::sin(2.2f * q.z + s.phase.x)));
+    const Vec3 f = s.phase;
+    if (s.tongues > 0.0f) for (int k = 0; k < 3; ++k) {
+        const float n = static_cast<float>(k), a = 3.0f * f.x + 2.1f * n, b = 2.0f * f.y + 4.4f * n, c = 3.0f * f.z + 1.3f * n; const Vec3 way{std::sin(a), 0.7f * std::sin(b), std::sin(c)}, from = way * (1.15f / std::max(length3(way), 0.05f)), run = Vec3{0.35f * std::sin(b + 1.0f), 0.18f * std::sin(c + 2.0f), 0.35f * std::sin(a + 3.0f)} - from;
+        const float along = std::clamp(dot3(q - from, run) / std::max(dot3(run, run), 1.0e-3f), 0.0f, 1.0f), wide = s.tongues * (0.21f - 0.15f * along) * (1.0f + 0.34f * std::sin(9.0f * q.x + f.x) * std::sin(8.0f * q.z + f.y) + 0.20f * std::sin(11.0f * q.y + f.z) + 0.24f * std::sin(17.0f * q.x - 13.0f * q.z + f.y) + 0.20f * std::sin(29.0f * q.z + 23.0f * q.x + 19.0f * q.y) + 0.22f * std::sin(47.0f * q.x + f.z) * std::sin(43.0f * q.z + f.x));
+        out.rock = std::max(out.rock, 1.0f - smooth(-0.012f, 0.012f, length3(q - from - run * along) - wide));
+    }
+    for (int k = 0; k < static_cast<int>(s.cracks + 0.5f); ++k) {
+        const float n = static_cast<float>(k); Vec3 way{std::sin(2.0f * f.y + 1.9f * n), 0.45f * std::sin(3.0f * f.z + 2.7f * n), std::sin(2.0f * f.x + 3.3f * n + 1.0f)}; way = way * (1.0f / std::max(length3(way), 0.05f));
+        const float off = dot3(way, q) - 0.38f * std::sin(5.0f * f.z + 2.2f * n) + 0.035f * std::sin(5.3f * q.y + f.x + n) + 0.020f * std::sin(9.7f * (q.x + q.z) + f.y), in = way.z * q.x + 0.6f * q.y - way.x * q.z + 0.5f * std::sin(4.0f * f.x + n);
+        // counted wider than it is drawn, so that no sample of the face can miss it
+        out.crack = std::max(out.crack, smooth(-0.15f, 0.05f, in) * (1.0f - smooth(0.004f, 0.012f, std::abs(off))));
+    }
+    if (s.specks > 0.0f) for (int k = 0; k < 5; ++k) {
+        const float n = static_cast<float>(k); const Vec3 at{0.75f * std::sin(5.0f * f.x + 1.7f * n), 0.45f * std::sin(4.0f * f.y + 2.3f * n), 0.75f * std::sin(5.0f * f.z + 3.1f * n)};
+        out.speck = std::max(out.speck, 1.0f - smooth(-0.010f, 0.010f, length3(q - at) * (1.0f + 0.22f * std::sin(23.0f * q.x + n) * std::sin(19.0f * q.z)) - s.specks * (0.035f + 0.015f * (1.0f + std::sin(f.x + 4.0f * n)))));
+    }
+    out.colour *= (1.0f - out.rock) * (1.0f - out.speck); return out;
+}
+
 struct SpecimenMaterial {
     std::string name{};
     OpticKind kind{OpticKind::Opaque};
@@ -91,6 +147,7 @@ struct SpecimenMaterial {
     GemEffect effect{GemEffect::None};
     float effect_strength{0.0f}, effect_scale{1.0f}, effect_more{0.0f};
     std::array<float, 4> opal{0.0f, 450.0f, 700.0f, 0.0f}; // pattern (kOpalPatterns), bluest and reddest colour in nm, share of ironstone
+    OpalSeam seam{}; // rough opal: where in it the colour lies, and how far it has been polished
     std::array<float, 4> opal_more{0.0f, 0.0f, 0.0f, 0.0f}; // how freely neighbours differ in colour, softness, honeycomb walls, blue scattering
     Vec3  effect_color{1.0f, 1.0f, 1.0f};                 // for Change: absorption per unit in warm light
 };
@@ -118,6 +175,7 @@ struct SpecimenCrystal {
     Vec3         lo{}, hi{};   // bounds, filled in by add_crystal
     std::vector<CrystalFlaw> flaws{}; // chips, cracks and inclusions, see mineral_controls.hpp
     bool         slice{false}; // one piece of a bent crystal: its ends lie inside the next piece
+    std::vector<float> frost{}; // for every face of `form` 0 polished to 1 as sawn; empty: as the material says
 };
 
 struct Softbox {
@@ -461,8 +519,8 @@ struct SpecimenPrimGPU {
     std::uint32_t flaw_start, chip_count, flaw_count; float spare; // two entries of `planes` for each flaw: place and radius, then direction and kind
 };
 struct SpecimenTriGPU { float v[6][4]; };
-struct SpecimenMaterialGPU { float v[29][4]; };
-static_assert(sizeof(SpecimenNodeGPU) == 32 && sizeof(SpecimenPrimGPU) == 96 && sizeof(SpecimenTriGPU) == 96 && sizeof(SpecimenMaterialGPU) == 464);
+struct SpecimenMaterialGPU { float v[35][4]; };
+static_assert(sizeof(SpecimenNodeGPU) == 32 && sizeof(SpecimenPrimGPU) == 96 && sizeof(SpecimenTriGPU) == 96 && sizeof(SpecimenMaterialGPU) == 560);
 
 struct SpecimenBuffers {
     std::vector<SpecimenNodeGPU>      nodes{};
@@ -507,6 +565,12 @@ struct SpecimenBuffers {
     put3(m.effect_color, m.effect_more);
     put(m.opal[0], m.opal[1], m.opal[2], m.opal[3]);
     put(m.opal_more[0], m.opal_more[1], m.opal_more[2], m.opal_more[3]);
+    put(static_cast<float>(m.seam.bars), m.seam.thick, m.seam.gap, m.seam.wave);
+    put(m.seam.dip_x, m.seam.dip_z, m.seam.shift, m.seam.rock);
+    put3(m.seam.phase, m.seam.polish);
+    put3(m.seam.origin, static_cast<float>(m.seam.natural));
+    if (m.effect == GemEffect::Opal) put(m.seam.uneven, m.seam.tongues, m.seam.cracks, m.seam.specks); else put(static_cast<float>(m.seam.dop), 0.0f, 0.0f, 0.0f); // only opal has such flaws
+    put3(m.seam.tongue_tone, static_cast<float>(m.seam.ground));
     return g;
 }
 
@@ -618,6 +682,7 @@ inline void build_tree(std::vector<SpecimenNodeGPU>& nodes, std::vector<std::uin
             b.planes.push_back({n.x, n.y, n.z, q.d});
         }
         if (c.dome.x > 0.0f) { g.spare = 1.0f; b.planes.push_back({c.dome.x, c.dome.y, c.dome.z, 0.0f}); } // right after the faces
+        if (!c.frost.empty()) for (std::size_t k = 0; k < c.form.size(); k += 4U) { const auto at = [&](std::size_t i) { return i < c.frost.size() ? c.frost[i] : 0.0f; }; b.planes.push_back({at(k), at(k + 1U), at(k + 2U), at(k + 3U)}); } // then how rough each face is, four to a row
         g.flaw_start = static_cast<std::uint32_t>(b.planes.size());
         g.flaw_count = static_cast<std::uint32_t>(c.flaws.size());
         for (const auto& q : c.flaws) {

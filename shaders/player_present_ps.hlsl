@@ -20,12 +20,16 @@ DVE_LIVE_IMAGE(7,0) Texture2D<float4> gFog : register(t7);
 DVE_LIVE_IMAGE(7,0) SamplerState gFogSampler : register(s7);
 DVE_LIVE_IMAGE(8,0) Texture2D<float4> gCloudSky : register(t8);
 DVE_LIVE_IMAGE(8,0) SamplerState gCloudSkySampler : register(s8);
+DVE_LIVE_IMAGE(9,0) Texture2D<float> gRainStill : register(t9);
+DVE_LIVE_IMAGE(9,0) SamplerState gRainStillSampler : register(s9);
+DVE_LIVE_IMAGE(10,0) Texture2D<float> gRainMoving : register(t10);
+DVE_LIVE_IMAGE(10,0) SamplerState gRainMovingSampler : register(s10);
 DVE_LIVE_BIND(1,0) cbuffer PlayerPresentConstants : register(b0) {
     float4 gTintExposure;   // rgb global tint, w linear exposure multiplier
     uint4 gPresentOptions;  // x tonemap operator (255: none, write the light itself), y background: 0 none, 1 flat sky, 2 sky gradient, 3 physical sky,
                             // z 1: composite the RealTimeParticle volume, 2: lay gRtpVolume over the finished picture instead,
                             // w 1: composite the fog
-    float4 gSkyColor;       // xyz scene sky radiance, w use the half-resolution sky
+    float4 gSkyColor;       // xyz scene sky radiance, w use the sky drawn beforehand; in the pass that draws it: how much of it is laid over the sky before
     float4x4 gInverseViewProjection;
     float4 gCameraPosition;  // xyz metres, w WeatherPreset id
     float4 gSunDirection;   // xyz toward the sun, w cos of the sun disc's angular radius
@@ -42,6 +46,10 @@ DVE_LIVE_BIND(1,0) cbuffer PlayerPresentConstants : register(b0) {
     float4 gClouds;         // x steps through ray-marched clouds, 0: as many as each sky was drawn for; the dials of the weather: y cover, 0 as drawn, -1 none .. 1 more,
                             // z density, w brightness of the clouds
     float4 gCloudPlace;     // x metres the wind has carried the clouds, y height against what was drawn, z more haze, w what brings a physical sky back to its own brightness (0: 1)
+    float4 gHigh;           // clouds above the clouds (common/sky_high.hlsli)
+    float4 gRainPlace, gRainFall, gRainGrid; // common/rain_shelter.hlsli; the last: xy maps across and down the atlas
+    float4 gReuse;          // for the pass that draws the sky beforehand: x 1 take what an earlier picture has, 2 only copy it; y which quarter is new, z pixels to a pixel of its own, w metres of wind since
+    float4x4 gPreviousViewProjection;
 };
 #include "common/other_eyes.hlsli"
 
@@ -116,10 +124,37 @@ float3 Background(float2 uv) {
 }
 
 #ifdef DVE_CLOUD_PASS
+// Alpha 0 marks what was not drawn because something stands before it.
+bool SkyShows(float2 pixel) {
+    if (gReuse.z < 1.5) return gSceneDepth.Load(int3(pixel, 0)) >= 1.0;
+    uint width, height; gSceneDepth.GetDimensions(width, height);
+    const int2 first = int2(pixel) * 2 - 1; float most = 0.0; // its own four pixels and those round them, which blend with it
+    [unroll] for (int y = 0; y < 4; ++y) [unroll] for (int x = 0; x < 4; ++x) most = max(most, gSceneDepth.Load(int3(clamp(first + int2(x, y), 0, int2(width, height) - 1), 0)));
+    return most >= 1.0;
+}
+
 float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0 {
+    [branch] if (gReuse.x > 1.5) return gCloudSky.Load(int3(position.xy, 0));
+    [branch] if (!SkyShows(floor(position.xy))) return 0.0;
     float4 world = mul(gInverseViewProjection, float4(uv*2.0-1.0,0.99999,1.0));
     float3 ray = normalize(world.xyz/world.w-gCameraPosition.xyz);
-    return float4(CloudSky(Background(uv),ray,position.xy*2.0),1.0);
+    [branch] if (gReuse.x > 0.5) {
+        // One tile of four is new in each frame, each at every fourth. The others are looked up where this piece of cloud was in the picture before.
+        const uint2 tile = uint2(position.xy) / 32u;
+        if ((tile.x & 1u) + 2u * ((tile.x ^ tile.y) & 1u) != uint(gReuse.y)) {
+            const float rise = gRain.x - gCameraPosition.y, far = clamp(rise / (abs(ray.y) < 0.03 ? 0.03 : ray.y), 500.0, 40000.0);
+            const float4 before = mul(gPreviousViewProjection, float4(gCameraPosition.xyz + ray*far - float3(1,0,0.32)*gReuse.w, 1.0));
+            const float2 at = before.xy / max(before.w, 1.0e-4) * 0.5 + 0.5;
+            uint width, height; gCloudSky.GetDimensions(width, height); const float2 margin = 0.5 / float2(width, height);
+            if (before.w > 0.0 && all(at >= margin) && all(at <= 1.0 - margin)) {
+                const float4 old = gCloudSky.SampleLevel(gCloudSkySampler, at, 0.0);
+                if (old.a > 0.995) return old;
+            }
+        }
+    }
+    float3 sky = Background(uv);
+    if (gWeather.z > 0.0) sky = CloudSky(sky,ray,position.xy*gReuse.z);
+    return float4(sky,gSkyColor.w);
 }
 #else
 static const uint kPresentTonemapACES = 0u;
@@ -138,12 +173,16 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0 {
         radiance = gVision.x > 3.5F ? radiance : ApplyAerialPerspective(radiance, uv, depth);
     if (gVision.x > 3.5F && skyPixel) { const float4 w = mul(gInverseViewProjection, float4(uv.x * 2.0F - 1.0F, uv.y * 2.0F - 1.0F, 1.0F, 1.0F)); radiance = HeatSky(normalize(w.xyz / w.w - gCameraPosition.xyz)); }
     // Background is zero on the second pass after finishing. Apply weather only once.
-    if (gVision.x < 3.5F && gWeather.z > 0.0 && gPresentOptions.y != 0u && gWaterLoss.w < 0.5 && (gRain.y > 0.0 || (skyPixel && !reducedSky))) {
+    if (gVision.x < 3.5F && gWeather.z > 0.0 && gPresentOptions.y != 0u && gWaterLoss.w < 0.5) {
         float4 pointWS = mul(gInverseViewProjection, float4(uv*2.0-1.0,min(depth,0.99999),1.0));
         float3 delta = pointWS.xyz / pointWS.w - gCameraPosition.xyz;
         float3 ray = normalize(delta);
-        if (skyPixel && !reducedSky) radiance = CloudSky(radiance,ray,position.xy);
-        if (gRain.y > 0.0) radiance = RainView(radiance,ray,depth >= 1.0 ? 18000.0 : length(delta));
+        [branch] if (skyPixel && !reducedSky) radiance = CloudSky(radiance,ray,position.xy);
+        if (gRain.y > 0.0) {
+            const float3 face = cross(ddy(delta), ddx(delta)); // which way the ground looks here
+            radiance = RainView(radiance,ray,depth >= 1.0 ? 18000.0 : length(delta));
+            [branch] if (depth < 1.0) radiance = RainSplashes(radiance,gCameraPosition.xyz + delta,length(delta),abs(face.y) * rsqrt(max(dot(face,face),1.0e-20)));
+        }
     }
     if (gPresentOptions.w != 0u) {
         const float4 fog = gFog.SampleLevel(gFogSampler, uv, 0.0F);   // light, transmittance

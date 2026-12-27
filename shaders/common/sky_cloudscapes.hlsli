@@ -57,6 +57,7 @@ float3 WaveCeiling(float2 p, float wind) {
     float raggedBase = 0.82-0.15*p.x+0.08*(SkyFbm(q*8.2)-0.5);
     float cloud = (1-smoothstep(raggedBase-0.02,raggedBase+0.014,p.y))*CloudDeck(p*4.0+wind);
     float3 blue = lerp(float3(0.16,0.32,0.61),float3(0.41,0.58,0.79),p.y);
+    blue = HighClouds(blue);
     float3 dark = lerp(float3(0.019,0.017,0.019),float3(0.22,0.139,0.13),saturate(depth-0.29+0.49*p.y));
     float rim = 0.12+0.78*smoothstep(0.08,0.82,p.y)+0.25*p.x;
     dark += float3(1.39,0.53,0.24)*rim*(0.42*ridges+0.65*pow(ripples,3));
@@ -71,6 +72,7 @@ float3 CloudscapeSky(float3 sky, float3 ray, float2 pixel, uint kind) {
     float tilt = kind==kSunsetTower ? 0.30 : silver ? 0.49 : sea ? -0.06 : 0.40;
     float2 axis = normalize(float2(tilt,-1));
     float facing = dot(ray.yz,axis);
+    [branch] if (facing<0.78) sky = HighClouds(sky);
     if (facing<0.40) return sky;
     float aspect = kind==kSunsetTower ? 0.56 : silver ? 1.0 : sea ? 1.78 : 0.75;
     float2 p = 0.5+float2(ray.x,-dot(ray.yz,float2(-axis.y,axis.x)))/(1.38*facing*float2(1,aspect));
@@ -96,6 +98,8 @@ float3 CloudscapeSky(float3 sky, float3 ray, float2 pixel, uint kind) {
         float ice = exp(-trail*trail)*smoothstep(0.46,0.94,p.x)*SkyFbm(p*float2(5,27)+wind);
         air += ice*float3(0.65,0.23,0.19)*CloudLeft();
     }
+
+    air = HighClouds(air);
 
     float3 sun = normalize(float3(gold ? -0.67 : 0.74,-0.53,sea || !silver ? 0.71 : -0.16));
     float3 key = silver ? float3(1.54,1.62,1.72) : (gold ? float3(3.6,1.94,0.68) : float3(2.99,1.09,0.65));

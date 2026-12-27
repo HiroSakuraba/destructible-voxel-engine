@@ -11,13 +11,19 @@ float SkyFbm(float2 p) {
     return sum;
 }
 
+#include "sky_high.hlsli"
+
 // Where a closed deck still covers the sky; with less cover it breaks open, with less density the sky shines through.
 float CloudDeck(float2 p) {
     float solid = min(gClouds.z, 1.0);
     if (gClouds.y >= 0.0) return solid;
     return solid * smoothstep(-0.05, 0.05, SkyFbm(p + 31.7) - lerp(0.20, 0.80, -gClouds.y)) * CloudLeft();
 }
-float3 OpenSky(float h) { return lerp(float3(0.40,0.52,0.66), float3(0.07,0.17,0.38), smoothstep(0.0,0.6,h)); }
+float3 OpenSky(float h) {
+    float3 sky = lerp(float3(0.40,0.52,0.66), float3(0.07,0.17,0.38), smoothstep(0.0,0.6,h));
+    [branch] if (gClouds.y < 0.0 || gClouds.z < 1.0) sky = HighClouds(sky); // a deck that is closed hides them
+    return sky;
+}
 
 float3 IceSky(float2 p) {
     float2 warp = float2(SkyFbm(2.8*p),SkyFbm(3.1*p+5.4))-0.5;
@@ -33,6 +39,7 @@ float3 IceSky(float2 p) {
     blue += ice*(0.041*veil*streak + 0.46*plume*(0.44+0.63*streak))*float3(1,1.06,1.1);
     float silk = SkyFbm(q*float2(6,53));
     blue += ice*0.19*max(0.0,silk-0.28)*smoothstep(0.35,0.82,-p.x)*smoothstep(0.34,0.68,-p.y);
+    blue = HighClouds(blue);
     float body = SkyFbm(q*4.3+12.8)+0.15*SkyFbm(q*38)+0.32*(p.y+0.46);
     float3 white = lerp(float3(0.19,0.23,0.29),float3(0.62,0.75,0.81),saturate(veil*1.46-0.21+0.65*warp.y));
     return lerp(blue,white*gClouds.w,CloudMask(smoothstep(0.60,0.895,body+CloudMore(0.30))));
@@ -47,6 +54,7 @@ float3 EveningSky(float3 ray, float2 p) {
     sky += float3(1.12,0.72,0.24)*glow + float3(3.2,0.26,0.00)*exp(-47*d*d-20*h);
     sky.gb *= 1.0 - float2(0.59,0.98)*exp(-18*d*d-14*h);
     sky += float3(0.42,0.41,0.37)*exp(-10*d*d-80*(h-0.19)*(h-0.19));
+    sky = HighClouds(sky);
     float high = SkyFbm(p*float2(1.15,0.73)+6)+0.29*(SkyFbm(p*4.1)-0.5);
     float3 middle = lerp(float3(0.102,0.145,0.24),float3(0.23,0.19,0.21),glow);
     sky = lerp(sky,middle*gClouds.w,CloudMask(smoothstep(0.435,0.64,high+CloudMore(0.22))*0.85));
@@ -72,6 +80,7 @@ float3 FairSky(float3 ray, float2 p, bool hills, float2 pixel) {
     float veil = SkyFbm(p*0.65+22.4);
     sky += smoothstep(0.50,0.74,veil)*0.083*CloudLeft();
     if (h<0.012) return sky;
+    sky = HighClouds(sky);
     // Fragments of a higher deck show through gaps in the nearer layer.
     float high = SkyFbm(p*0.57+2.44) + 0.25*SkyFbm(p*2.7);
     float3 upper = lerp(float3(0.46,0.54,0.63),float3(1.26,1.24,1.19),veil);

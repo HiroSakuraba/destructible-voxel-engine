@@ -29,6 +29,11 @@ struct WeatherSettings {
     float ground{1.0F};      // how much the clouds dim sun and sky light on the ground (dve/weather_light.hpp): 0 not at all, 2 twice over
     float shadows{1.0F};     // how dark the shadows of single clouds are: 0 none
     float shadow_size{1.0F}; // 1: as large as the clouds that cast them, a kilometre or so; smaller ones suit small scenes
+    float high{1.0F};        // ice clouds high above the others: 0 none, 2 twice as many
+    float middle{1.0F};      // fields of small cloudlets at middle height
+    float fade{5.0F};        // seconds in which one sky turns into another; 0 at once
+    float wet{-1.0F};        // how wet the ground is, 0 dry .. 1; below 0 it follows the rain and dries afterwards
+    float puddles{1.0F};     // how much water stands in hollows
 
     bool operator==(const WeatherSettings&) const = default;
 };
@@ -41,7 +46,7 @@ struct WeatherDial {
 };
 
 // Script saves keep the dials in this order: add new ones at the end.
-inline constexpr std::array<WeatherDial, 10> kWeatherDials{{
+inline constexpr std::array<WeatherDial, 15> kWeatherDials{{
     {"cover", "WeatherCover", &WeatherSettings::cover, 0.0F, 2.0F},
     {"density", "WeatherDensity", &WeatherSettings::density, 0.1F, 4.0F},
     {"darkness", "WeatherDarkness", &WeatherSettings::darkness, 0.0F, 3.0F},
@@ -52,6 +57,11 @@ inline constexpr std::array<WeatherDial, 10> kWeatherDials{{
     {"ground", "WeatherGround", &WeatherSettings::ground, 0.0F, 2.0F},
     {"shadows", "WeatherShadows", &WeatherSettings::shadows, 0.0F, 2.0F},
     {"shadow_size", "WeatherShadowSize", &WeatherSettings::shadow_size, 0.01F, 4.0F},
+    {"high", "WeatherHigh", &WeatherSettings::high, 0.0F, 2.0F},
+    {"middle", "WeatherMiddle", &WeatherSettings::middle, 0.0F, 2.0F},
+    {"fade", "WeatherFade", &WeatherSettings::fade, 0.0F, 120.0F},
+    {"wet", "WeatherWet", &WeatherSettings::wet, -1.0F, 1.0F},
+    {"puddles", "WeatherPuddles", &WeatherSettings::puddles, 0.0F, 2.0F},
 }};
 
 inline constexpr std::uint32_t kWeatherSkies = static_cast<std::uint32_t>(::rtp::atmo::WeatherPreset::Virga) + 1U;
@@ -97,7 +107,7 @@ inline constexpr std::uint32_t kWeatherSkies = static_cast<std::uint32_t>(::rtp:
         char* stop = nullptr;
         const float value = std::strtof(number.c_str(), &stop);
         if (dial == kWeatherDials.end() || number.empty() || *stop != '\0') {
-            if (error) *error = "weather dials are written as cover=0.6,rain=0.3; there are cover, density, darkness, height, wind, haze, rain, ground, shadows and shadow_size";
+            if (error) *error = "weather dials are written as cover=0.6,rain=0.3; there are cover, density, darkness, height, wind, haze, rain, ground, shadows, shadow_size, high, middle, fade, wet and puddles";
             return false;
         }
         next.*(dial->value) = value;

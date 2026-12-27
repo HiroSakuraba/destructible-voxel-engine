@@ -45,11 +45,44 @@ keeps the sky as it was drawn. Only the Vulkan player draws weather; the editor'
 | `ground` | WeatherGround | 0 to 2 | how much the clouds dim the light of sun and sky on everything below: 0 not at all, 1 as the sky asks for, 2 twice over |
 | `shadows` | WeatherShadows | 0 to 2 | how dark the shadows of single clouds are: 0 none |
 | `shadow_size` | WeatherShadowSize | 0.01 to 4 | 1 is as large as the clouds that cast them, a kilometre or so; smaller shadows show in small scenes |
+| `high` | WeatherHigh | 0 to 2 | ice clouds high above the others: 0 none, 1 as suits the sky |
+| `middle` | WeatherMiddle | 0 to 2 | fields of small cloudlets between the high clouds and the low ones: 0 none |
+| `fade` | WeatherFade | 0 to 120 | seconds in which one sky turns into another, 5 by default; 0 at once |
+| `wet` | WeatherWet | 0 to 1 | how wet the ground is; -1, the default, follows the rain: soaked in 12 seconds, dry a minute after it |
+| `puddles` | WeatherPuddles | 0 to 2 | how much water stands in the hollows of wet, level ground: 0 none |
 
 The later one wins: the project's settings, then the script, then the `.veg` file, then the command line. The editor's
 settings go into `game_settings.txt` with `dve_export_scene --project-root DIR --game-settings-output FILE`.
 `world.get_environment()` gives back `weather`, `weather_cover` and the others, and saved games keep them.
-A change of wind does not make the clouds jump: they go on from where they are. A change of sky is sudden.
+A change of wind does not make the clouds jump: they go on from where they are.
+
+## One sky turns into another
+
+A new sky is laid over the old one within `fade` seconds; the light on the ground, rain, mist and wind go along. The shadows
+of the old clouds are gone before those of the new ones come. It goes by the clock of the weather: where that stands still,
+the change does too. In stills, in averaged frames, under water, in heat vision and where a frame is longer than `fade` the new sky
+is there at once. While two skies are seen both are drawn, which costs both. A third sky asked for in the first half of a change
+takes the place of the second.
+
+## Clouds above the clouds
+
+Real skies are seldom of one kind. Behind the clouds that give a sky its name lie ice clouds, combed into long fibres 9 km up,
+and fields of cloudlets 5 km up (`shaders/common/sky_high.hlsli`). Each drifts in its own direction, faster than the clouds
+below, and they are lit a little longer after sunset. How much of both a sky has stands in the table `kAbove` in
+`dve/weather_light.hpp`; decks that close the sky show them only where they are torn open. `nacreous` has none, for
+nothing is higher. `high=0,middle=0` is the sky as it was before, and they go with the other clouds when `cover` nears 0.
+
+## Rain on the ground
+
+- One shadow map more looks down along the rain, 64 m wide around the camera (`common/rain_shelter.hlsli`). Under roofs,
+  overhangs and trees no streak falls, no drop bursts and nothing gets wet; a hole that is broken into a roof lets the rain in.
+  Further away everything lies open. There is no such map where the scene has no shadow maps.
+- What lies open gets wet (`common/wet_ground.hlsli`): porous materials darken, all of them get smoother, and water stands in
+  puddles on level ground, with the rings of the drops while it rains. Polygons, voxels, plants and bark take part; crystals and
+  the solid stones do not. Undersides stay dry. The wetness belongs to the weather, not to a place: what was under a roof while it
+  rained is wet as soon as the roof is gone, and dry again below a new one.
+- Drops burst on level ground within about 10 m of the camera.
+- The flash of `lightning`, and fainter that of `anvil`, lights the ground too, in time with the sky (dial `ground`).
 
 ## Light on the ground
 
@@ -68,6 +101,14 @@ that bounces. Baked light probes and the flecks that a crystal throws take the d
 shadows. Shadows of real size are often larger than a small scene, which then lies wholly in the sun or in the shade;
 `shadow_size=0.05` shows them there. The strength of the scene's shadows (`ShadowStrength`) holds for clouds too.
 
+## A quarter of the sky in each frame
+
+The player draws ray-marched skies into a picture of their own. In each frame it draws a quarter of it anew, in tiles of 32 x 32
+pixels, and finds the rest in the picture before, moved with the wind and the camera. What the scene covers is left out, and
+drawn when it comes into view. A change of the sky, a dial, the sun or the time by more than a quarter of a second draws everything anew,
+and so do stills. `--cloud-reuse off` always draws everything. On an Arc B580 at 1280x720 the sky
+takes about half the time with it.
+
 ## Half-resolution clouds in the Vulkan player
 
 Use `--cloud-resolution half` with a ray-marched preset, such as
@@ -75,14 +116,11 @@ Use `--cloud-resolution half` with a ray-marched preset, such as
 The reduced pass stores the combined sky and clouds in a linear RGBA16F target
 at half width and height, rounded up. Presentation samples it only at pixels
 where the full-resolution depth buffer shows sky. Rain streaks, thin cloud
-layers, and lightning use the normal path. `--still` uses full resolution. The reduced
-pass uses bilinear filtering without its own temporal history.
+layers, and lightning use the normal path. `--still` uses full resolution.
 
 Set `DVE_GPU_TIMESTAMPS=1` and compare the sum of `clouds` and `tonemap` for a
 scene without the water and bloom finishing pass or temporal anti-aliasing.
-The full-resolution path accounts for clouds inside the tonemap scope. Since the
-reduced pass traces the whole sky buffer, measure both an open landscape and
-a scene where geometry covers much of the sky before enabling it by default.
+With `--cloud-reuse off` and `--cloud-resolution full` the clouds are drawn inside the tonemap scope.
 
 ## Steps through ray-marched clouds
 
@@ -117,24 +155,23 @@ files `cloud_steps=32`. The command line goes before all of them. It works toget
 
 | Change | What it buys | How to test it |
 | --- | --- | --- |
-| Reproject cloud radiance and transmittance using wind and camera motion | Allows fewer ray samples per frame while keeping distant cloud edges stable. | Track a cloud edge during a steady pan and a fast turn. Invalidate history on cuts, preset changes, lightning, disocclusions and large time jumps. |
-| Add rain occlusion before adding more streaks | A destructible roof should stop rain and let it in where it breaks. Surface impacts and wetness make light rain visible in bright scenes. | Stand under a dry roof, punch a hole, and confirm drops, splashes and wetting stay confined to exposed surfaces. Repeat while looking sideways in wind. |
-| Couple cloud and rain lighting to the scene | Sunset color, the scene sun, and weather can agree across the sky, ground and reflections. | Sweep sun elevation past the horizon, compare scene and cloud exposure, and check that distant lightning fades with the same timing in the sky and nearby mist. |
+| Keep wetness per place | Ground that was sheltered while it rained stays dry when the shelter goes. | Break a roof after the rain and look at the floor below it. |
+| Let every sky be seen from all sides | The composed skies face one way. | Turn once around under each of them. |
+| Clouds that one can fly through | The clouds are a backdrop. | Rise through a deck. |
 
 ## Cloud cost and fidelity
 
-DVE currently evaluates clouds in the present shader. The original volumetric slab
+The original volumetric slab
 uses up to 20 view steps. The two fair-weather decks use 48 and the newer
 cloudscapes use up to 76, with up to four extra density evaluations per occupied
 cloudscape step for self-shadowing. Flat or wispy layers are cheaper and can
 stay on the current path. These are shader limits, not timing measurements.
 
-1. **Extend the half-resolution cloud pass for temporal reconstruction.** Store
+1. **Refine the reuse of frames.** Store
    premultiplied linear HDR radiance, transmittance and representative cloud distance.
    Reproject in cloud space using the wind at that height, then composite with
-   scene depth before exposure and tone mapping. DVE's existing history and
-   timestamp infrastructure provide examples, but geometry TAA has no cloud
-   motion. Keep a full-resolution mode for stills and regression comparisons.
+   scene depth before exposure and tone mapping. DVE takes the height of the clouds'
+   base for the distance, which fits layers better than towers.
    Horizon's 2015 talk demonstrates sparse updates and history reprojection.
    Its reported timings apply to Decima's hardware and configuration.
    [Schneider and Vos, Horizon Zero Dawn, SIGGRAPH 2015](https://www.guerrilla-games.com/read/the-real-time-volumetric-cloudscapes-of-horizon-zero-dawn)
@@ -158,17 +195,12 @@ stay on the current path. These are shader limits, not timing measurements.
 
 ## Rain cost and fidelity
 
-DVE currently draws procedural streaks in three distance bands and fades
-them against the scene depth buffer. That handles visible occlusion from the
-camera but cannot tell whether a surface is exposed to rain.
+DVE draws procedural streaks in three distance bands, fades them against the
+scene depth buffer and tests each against a map of what the rain meets first.
 
-1. **Render a local rain-direction depth map.** Use an orthographic volume
-   around the player, aligned with gravity and wind. Reuse voxel meshes and
-   the depth-only rendering path. Update exposed tiles when destruction
-   changes a blocker, including roof openings. Test a streak's world position
-   against the map and use the same exposure test for splashes and accumulation,
-   without requiring a GPU readback. A single depth layer captures first roof
-   impact. Multi-level runoff and dripping need their own logic.
+1. **Runoff and dripping.** The map of the rain has a single depth layer, which
+   captures the first roof that the rain meets. Water that runs off and drips
+   from edges needs its own logic.
    [Lagarde, Dynamic Rain and Its Effects](https://seblagarde.wordpress.com/2012/12/27/water-drop-2a-dynamic-rain-and-its-effects/)
 
 2. **Split rain by viewing distance.** Use a capped camera-local pool of GPU
@@ -180,10 +212,7 @@ camera but cannot tell whether a surface is exposed to rain.
    overdraw as well as simulation cost.
    [Lagarde, Observe Rainy World](https://seblagarde.wordpress.com/2012/12/10/observe-rainy-world/) · [Lagarde, Dynamic Rain and Its Effects](https://seblagarde.wordpress.com/2012/12/27/water-drop-2a-dynamic-rain-and-its-effects/)
 
-3. **Make wetness material-dependent.** Let porous materials darken as they
-   absorb water. Give smooth exposed surfaces a water film with a stronger
-   Fresnel response and lower roughness. Treat standing water and ripple
-   normals separately. Persist wetness in world or surface space with a drying
+3. **Remember wetness.** Persist wetness in world or surface space with a drying
    time and clear invalid samples when voxels are removed. Use a small pooled
    wetness texture or sparse tiles before adding per-voxel state.
    [Lagarde, Physically Based Wet Surfaces](https://seblagarde.wordpress.com/2013/03/19/water-drop-3a-physically-based-wet-surfaces/)

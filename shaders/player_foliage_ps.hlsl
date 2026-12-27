@@ -259,7 +259,8 @@ float4 main(FoliageVertex i) : SV_Target0 {
         [unroll] for (int k = 0; k < 12; ++k) { const float turn = 2.3999632F * (float)k, far = 1.6F * sqrt((float)k + 0.6F); sum += gAmbientOcclusion.SampleLevel(gAmbientOcclusionSampler, here + float2(cos(turn), sin(turn)) * far * texel, 0.0F).r; }
         near = 0.16F + 0.84F * sum / 13.0F;
     }
-    const float open = saturate(sky * occlusion * lerp(1.0F, near, leaf ? 0.5F : 1.0F));
+    float open = saturate(sky * occlusion * lerp(1.0F, near, leaf ? 0.5F : 1.0F));
+    if (gRainFall.w > 0.0F) open = pow(open, 1.0F - 0.5F * gRainFall.w); // under a closed sky light comes from all sides and finds its way in
     // Inside a crown the light has already been coloured by other leaves
     // Between pale fruits it goes to and fro many times, so that hollows are coloured, not grey
     const float3 bounced = skin ? 1.0F / (1.0F - 0.9F * saturate(base) * (1.0F - open)) : lerp(1.0F.xxx, float3(0.9F, 1.08F, 0.62F), leaf ? 0.6F * (1.0F - open) : 0.0F);

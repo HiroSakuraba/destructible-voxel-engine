@@ -115,6 +115,7 @@ float3 AnvilSky(float2 p, float2 drift, float flash, float seed) {
     float bubbles = 0.52*clump+0.27*buds+0.21*billows;
     float3 sky = float3(0.088,0.131,0.177)*(0.87+0.53*warp.y);
     sky += float3(0.103,0.12,0.106)*SkyGlow(p,float2(0.01,0.36),float2(0.37,0.27));
+    sky = HighClouds(sky);
     float body = max(SkyLobe(q,float2(0.53,0.207),float2(0.37,0.14)),
                      SkyLobe(q,float2(0.75,0.3),float2(0.58,0.157)));
     body = max(body,SkyLobe(q,float2(0.413,0.32),float2(0.21,0.164)));
@@ -150,6 +151,7 @@ float3 MackerelSky(float3 ray, float2 p) {
     float shade = CloudMask(smoothstep(0.318,0.69,field+CloudMore(0.26)));
     float h = saturate(ray.y);
     float3 sky = lerp(float3(0.086,0.17,0.377),float3(0.012,0.031,0.09),h*h);
+    sky = HighClouds(sky);
     float light = SkyGlow(ray.xy,float2(-0.36,0.91),float2(0.29,0.19));
     float3 cloud = lerp(float3(0.17,0.278,0.51),float3(0.062,0.105,0.212),h*h);
     cloud += float3(0.48,0.52,0.64)*light*shade + 0.09*tuft;
@@ -168,7 +170,7 @@ float3 IridescentSky(float2 p, float2 drift) {
     float2 q = p+0.086*warp+0.016*SkyWarp(v*35);
     float fog = SkyFbm(v*3.5);
     float3 sky = lerp(float3(0.032,0.06,0.102),float3(0.193,0.236,0.295),pow(saturate(p.y),3.5));
-    sky *= 0.73+0.51*fog;
+    sky = HighClouds(sky*(0.73+0.51*fog));
     float high = SkyFbm(q*4.0+9.1);
     sky += float3(0.108,0.134,0.178)*CloudMask(smoothstep(0.54,0.77,high+CloudMore(0.2)));
     sky += float3(0.72,0.51,0.245)*CloudLeft()*smoothstep(0.45,0.71,SkyFbm(q*float2(4.3,18.0)))*
@@ -242,6 +244,7 @@ float3 FormationSky(float3 ray, float2 layer, uint kind) {
     float2 drift = float2(-1,0.22)*CloudDrift()/CloudUnit()*0.072;
     float3 ambient = float3(0.048,0.076,0.12)*(1.2-0.57*ray.y+0.36*SkyFbm(layer));
     float weight = smoothstep(0.40,0.74,facing);
+    [branch] if (weight<1.0 && kind!=kNacreous) ambient = HighClouds(ambient);
     if (weight<=0.0) return ambient;
     float3 result;
     if (kind==kIridescent) result = IridescentSky(p,drift);

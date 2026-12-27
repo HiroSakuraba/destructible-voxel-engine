@@ -6,6 +6,7 @@ float WeatherHash(float3 cell) {
 }
 
 #include "cloud_shade.hlsli"
+#include "rain_shelter.hlsli"
 
 // How many steps a ray takes through a cloud: the dial, or what the sky was drawn for.
 int CloudSteps(int own) { return gClouds.x >= 1.0 ? int(gClouds.x) : own; }
@@ -34,6 +35,7 @@ float CloudBody(float3 p) {
 float3 DrawnSky(float3 sky, float3 ray, float2 pixel) {
     if (gCameraPosition.w >= 4.0) return LayeredSky(sky, ray, pixel);
     sky = lerp(sky, dot(sky,float3(0.21,0.72,0.07))*float3(0.38,0.46,0.58), gWeather.w);
+    sky = HighClouds(sky);
     float base = gRain.x - gCameraPosition.y;
     float thickness = 740.0 + 360.0*gWeather.w;
     float dy = (ray.y < 0 ? -1.0 : 1.0) * max(abs(ray.y), 0.0001);
@@ -93,10 +95,37 @@ float3 CloudSky(float3 sky, float3 ray, float2 pixel) {
     uint kind = uint(gCameraPosition.w);
     bool composed = kind>=kAnvil && kind!=kAltocumulus && kind!=kMammatus && kind!=kNimbostratus && kind!=kCirrostratus;
     float3 seen = composed && gCloudPlace.y != 1.0 ? normalize(float3(ray.x, ray.y * rsqrt(gCloudPlace.y), ray.z)) : ray;
+    LookAbove(seen);
     float3 color = DrawnSky(sky, seen, pixel);
     // More haze swallows the clouds from the horizon up.
     if (gCloudPlace.z > 0.0) color = lerp(HazeColor(sky), color, exp(-0.05 * gCloudPlace.z / (abs(ray.y) + 0.03)));
     return color;
+}
+
+// Does rain fall through this place, or does something hang over it?
+float RainFalls(float3 p) {
+    float2 at; float depth, edge; float4 tile;
+    if (!RainSpot(p, gRainPlace, gRainFall, gRainGrid.xy, at, depth, tile, edge)) return 1.0;
+    return depth <= min(gRainStill.SampleLevel(gRainStillSampler, at, 0.0), gRainMoving.SampleLevel(gRainMovingSampler, at, 0.0)) + 0.0006 ? 1.0 : 0.0;
+}
+
+// Drops burst on what they hit: a little crown that jumps up and is gone. Only close by, and on ground that lies open.
+float3 RainSplashes(float3 color, float3 p, float distanceM, float up) {
+    const float near = 1.0 - smoothstep(5.0, 13.0, distanceM);
+    [branch] if (near <= 0.0 || up < 0.72) return color;
+    float bright = 0.0;
+    [unroll] for (int i=0; i<2; ++i) {
+        const float2 q = p.xz/0.13 + 0.37*i, cell = floor(q); const uint2 key = asuint(int2(cell));
+        const float turn = gWeather.x*(2.3+0.5*i) + WeatherFace(key.x*31u + key.y*1777u + 97u*i).x, age = frac(turn)*3.6;
+        if (age > 1.0) continue;
+        const float4 r = WeatherFace(key.x*13u + key.y*911u + uint(floor(turn))*57u + 7u*i); if (r.z > gRain.y) continue;
+        const float2 d = (q - cell - 0.25 - 0.5*r.xy)*0.13; const float far = length(d), ring = 0.004 + 0.017*age, wide = 0.0022 + 0.0011*distanceM*0.35;
+        const float spokes = 0.55 + 0.45*sin(atan2(d.y,d.x)*7.0 + 20.0*r.w), x = (far-ring)/wide;
+        bright += (exp(-x*x)*spokes + 0.8*exp(-far*far/(wide*wide))*saturate(1.0-3.0*age))*(1.0-age)*(1.0-age);
+    }
+    [branch] if (bright < 0.01) return color;
+    const float daylight = lerp(0.08,1.0,smoothstep(-0.15,0.24,gSunDirection.y));
+    return lerp(color, float3(0.62,0.70,0.80)*(1.0-0.55*gWeather.w)*daylight, saturate(0.55*bright)*near*RainFalls(p + float3(0,0.05,0)));
 }
 
 // Three depth bands. In each, project onto a plane perpendicular to the dominant view
@@ -128,8 +157,10 @@ float3 RainView(float3 color, float3 ray, float distanceM) {
         float wind = gWeather.y*(0.28+0.04*i);
         float width = 0.047 + 0.059*i;
         float x = RainBand(p,fall,wind,width,i);
+        [branch] if (x*visible.x > 0.0) x *= RainFalls(p);
         float3 side = gCameraPosition.xyz + range.y*ray;
         float z = RainBand(side.zyx,fall,wind*0.32,width,i+5);
+        [branch] if (z*visible.y > 0.0) z *= RainFalls(side);
         drops += lerp(x*visible.x,z*visible.y,smoothstep(0.32,0.82,abs(ray.x)))/(1.0+i);
     }
     return lerp(color,veil*2.4+0.12*daylight,saturate(drops*0.82));

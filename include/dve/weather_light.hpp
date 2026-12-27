@@ -94,4 +94,57 @@ struct WeatherLight {
     return light;
 }
 
+// Between two skies: `t` 0 the first .. 1 the second. Shadows of the first go before those of the second come.
+[[nodiscard]] inline WeatherLight between(const WeatherLight& a, const WeatherLight& b, float t) noexcept {
+    const auto step = [](float v) { return std::round(v * 32.0F) / 32.0F; }; // the sky's light is built anew at every step
+    WeatherLight mixed = t < 0.5F ? a : b;
+    mixed.shade[3] *= std::abs(2.0F * t - 1.0F);
+    mixed.sun = std::lerp(a.sun, b.sun, t); mixed.sky = std::max(step(std::lerp(a.sky, b.sky, t)), 1.0F / 32.0F); mixed.grey = step(std::lerp(a.grey, b.grey, t));
+    return mixed;
+}
+
+// The clouds above the clouds of each sky, for shaders/common/sky_high.hlsli: how much ice, how many cloudlets,
+// how far their wind has carried them, how bright they stand in this sky.
+[[nodiscard]] inline std::array<float, 4> high_clouds(::rtp::atmo::WeatherPreset preset, const WeatherSettings& dials, double driftMeters) noexcept {
+    struct Above { float ice, middle, bright; };
+    static constexpr std::array<Above, kWeatherSkies> kAbove{{
+        {0.80F, 0.30F, 0.78F},  // calm
+        {0.95F, 0.55F, 0.80F},  // breeze
+        {0.50F, 0.70F, 0.45F},  // rain
+        {0.40F, 0.60F, 0.35F},  // storm
+        {0.00F, 0.45F, 0.62F},  // cirrus: is ice itself
+        {0.85F, 0.30F, 0.42F},  // dusk
+        {0.70F, 0.75F, 0.85F},  // highlands
+        {0.60F, 0.50F, 0.70F},  // coastal
+        {1.05F, 0.60F, 0.92F},  // cumulus
+        {0.60F, 0.35F, 0.26F},  // anvil
+        {0.30F, 0.30F, 0.12F},  // lightning
+        {0.85F, 0.00F, 0.42F},  // altocumulus: is of cloudlets itself
+        {0.60F, 0.00F, 0.35F},  // iridescent
+        {0.00F, 0.00F, 0.00F},  // nacreous: higher than all others
+        {0.90F, 0.40F, 0.42F},  // sunset-tower
+        {0.80F, 0.35F, 0.11F},  // silver-tower
+        {0.90F, 0.35F, 0.40F},  // cloud-sea
+        {0.90F, 0.35F, 0.45F},  // golden-cloud-sea
+        {0.40F, 0.40F, 0.60F},  // asperitas
+        {0.40F, 0.40F, 0.50F},  // mammatus
+        {0.85F, 0.25F, 0.62F},  // lenticular
+        {0.40F, 0.50F, 0.40F},  // nimbostratus
+        {0.00F, 0.45F, 0.72F},  // cirrostratus
+        {0.80F, 0.40F, 0.40F},  // virga
+    }};
+    const auto index = static_cast<std::size_t>(preset);
+    if (index >= kAbove.size()) return {};
+    const Above& a = kAbove[index]; const float wind = std::max(::rtp::atmo::get_weather_preset(preset).wind_mps, 1.0F);
+    return {a.ice * dials.high, a.middle * dials.middle, static_cast<float>(driftMeters * std::clamp(17.0F / wind, 1.0F, 5.0F)), a.bright};
+}
+
+// How bright a bolt lights what lies below it, against the light of the sky; the timing is that of the sky's shader.
+[[nodiscard]] inline float lightning_flash(::rtp::atmo::WeatherPreset preset, const WeatherSettings& dials, double seconds) noexcept {
+    const bool far = preset == ::rtp::atmo::WeatherPreset::Anvil;
+    if (!far && preset != ::rtp::atmo::WeatherPreset::Lightning) return 0.0F;
+    const double period = far ? 8.0 : 6.0, since = seconds - period * std::floor(seconds / period);
+    return static_cast<float>(std::exp(-6.5 * since)) * (far ? 0.4F : 1.8F) * dials.ground;
+}
+
 } // namespace dve

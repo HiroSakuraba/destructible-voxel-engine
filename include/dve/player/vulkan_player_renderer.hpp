@@ -74,6 +74,9 @@ struct VulkanPlayerRendererOptions {
     bool skyGradient{true};
     // Render the ray-marched sky presets at half width and height.
     bool halfResolutionClouds{false};
+    // Draw a quarter of a ray-marched sky anew in every frame and find the rest in the picture before, moved with the wind
+    // and the camera. Stills and averaged frames never do.
+    bool reuseClouds{true};
     // Cascaded sun shadows. cascadeCount 0 disables the shadow pass (sun stays unshadowed).
     std::uint32_t shadowCascades{3};
     std::uint32_t shadowCascadeResolution{1024};

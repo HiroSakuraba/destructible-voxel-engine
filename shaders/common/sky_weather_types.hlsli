@@ -52,7 +52,7 @@ float3 LenticularSky(float3 ray, float2 wind) {
     float2 warp = SkyWarp(p * float2(3.0, 8.4));
     float daylight = smoothstep(-0.13, 0.25, gSunDirection.y);
     float sunHeight = smoothstep(0.03, 0.62, gSunDirection.y);
-    sky *= lerp(0.24, 1.0, daylight);
+    sky = HighClouds(sky * lerp(0.24, 1.0, daylight));
     const float4 lenses[4] = {
         float4(0.07, 0.16, 0.72, 0.063),
         float4(-0.055, 0.235, 0.59, 0.097),
@@ -98,7 +98,7 @@ float3 NimbostratusSky(float2 p, float2 wind, float elevation) {
 float3 CirrostratusSky(float3 ray, float2 p) {
     float veil = CloudMask(smoothstep(0.21, 0.77, SkyFbm(p * 2.8 + 0.19 * SkyWarp(5 * p)) + CloudMore(0.35)));
     float3 sky = lerp(float3(0.54, 0.65, 0.77), float3(0.12, 0.27, 0.49), smoothstep(0, 0.68, ray.y));
-    float3 color = lerp(sky, float3(0.62, 0.68, 0.73) * gClouds.w, 0.76 * veil);
+    float3 color = HighClouds(lerp(sky, float3(0.62, 0.68, 0.73) * gClouds.w, 0.76 * veil));
     // Inner edge is red at 22 degrees. The other wavelengths overlap outside it.
     float angle = acos(clamp(dot(ray, gSunDirection.xyz), -1.0, 1.0));
     float3 ring = (angle - radians(float3(22.0,22.47,22.95))) / radians(float3(0.50,0.63,0.89));
@@ -111,6 +111,7 @@ float3 VirgaSky(float3 ray, float2 wind) {
     float facing = -ray.z;
     float2 p = ray.xy / max(facing, 0.35);
     float3 clear = lerp(float3(0.52, 0.32, 0.21), float3(0.047, 0.12, 0.24), smoothstep(0.015, 0.44, ray.y));
+    clear = HighClouds(clear);
     float2 q = p + SkyWarp(p * 7.4 + wind * 3.0) * float2(0.105, 0.045);
     float source = SkyLobe(q, float2(-0.13, 0.429), float2(0.52, 0.082));
     source = max(source, SkyLobe(q, float2(0.22, 0.385), float2(0.37, 0.055)));

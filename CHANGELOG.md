@@ -5,6 +5,12 @@
   Dials `ground`, `shadows` and `shadow_size`; `ground=0,shadows=0` is the light as before. Scenes that already used a weather look different.
 - Seven dials that every sky answers to: cloud cover, density, darkness, height, wind, haze and rain (`--weather-dials cover=0.6,rain=0.3`). Left alone, the skies look as before.
 - Clouds go on from where they are when the wind changes.
+- Every sky has clouds above its clouds: ice clouds high up and fields of small cloudlets, each with a wind of its own. Dials `high` and `middle`; `high=0,middle=0` is as before.
+- One sky fades into the next, with its light, rain and wind, instead of changing at once: dial `fade`, in seconds.
+- Rain stops under roofs, overhangs and trees, and falls through a hole that is broken into them.
+- Rain wets the ground: it darkens, shines, and has puddles with rings, and drops burst on it; afterwards it dries. Dials `wet` and `puddles`; `wet=0` is as before.
+- Under closed skies plants shade less, and lightning lights the ground.
+- Ray-marched skies draw a quarter of their pixels anew in each frame and take the rest from the frame before, moved with wind and camera (`--cloud-reuse off`: all of them).
 - A dial for the steps of ray-marched clouds, 4 to 256: `--cloud-steps`, Cloud Steps in the editor, `CloudSteps` in scripts, `cloud_steps` in `.veg` files. Left alone, every sky takes as many as before.
 
 # Unreleased — Player lighting shader quality (Vulkan)

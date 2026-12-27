@@ -3734,6 +3734,18 @@
           "register": "s8"
         },
         {
+          "name": "gRainStillSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s9"
+        },
+        {
+          "name": "gRainMovingSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s10"
+        },
+        {
           "name": "gSceneColor",
           "kind": "sampled_texture",
           "access": "read",
@@ -3780,6 +3792,18 @@
           "kind": "sampled_texture",
           "access": "read",
           "register": "t8"
+        },
+        {
+          "name": "gRainStill",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t9"
+        },
+        {
+          "name": "gRainMoving",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t10"
         }
       ]
     },
@@ -3845,6 +3869,18 @@
           "register": "s8"
         },
         {
+          "name": "gRainStillSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s9"
+        },
+        {
+          "name": "gRainMovingSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s10"
+        },
+        {
           "name": "gSceneColor",
           "kind": "sampled_texture",
           "access": "read",
@@ -3891,6 +3927,18 @@
           "kind": "sampled_texture",
           "access": "read",
           "register": "t8"
+        },
+        {
+          "name": "gRainStill",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t9"
+        },
+        {
+          "name": "gRainMoving",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t10"
         }
       ]
     },

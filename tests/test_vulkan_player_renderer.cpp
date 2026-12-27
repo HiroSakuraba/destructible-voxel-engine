@@ -341,6 +341,42 @@ int run() {
         const auto dry = frame();
         sky.weatherSeconds += 0.05;
         require(frame() == dry, "calm skies should have no precipitation");
+        // Clouds above the clouds, behind every sky that is not of the highest kind itself.
+        sky.camera.target = originalTarget; sky.weatherSeconds = 200.0;
+        for (const char* name : {"calm", "rain", "cumulus", "dusk", "anvil", "sunset-tower", "cloud-sea", "lenticular", "virga"}) {
+            sky.weather = weather_preset({.sky = sky_named(name)});
+            sky.environment.weather = {}; const auto many = frame();
+            sky.environment.weather.high = sky.environment.weather.middle = 0.0F;
+            require(frame() != many, std::string("there are clouds above the clouds: ") + name);
+        }
+        // One sky turns into the next, and ends as if it had always been there.
+        const auto apart = [](const std::vector<std::uint8_t>& a, const std::vector<std::uint8_t>& b) { double sum = 0.0; for (std::size_t i = 0; i < a.size(); ++i) sum += std::abs(int(a[i]) - int(b[i])); return sum / static_cast<double>(a.size()); };
+        sky.environment.weather = {}; sky.environment.weather.wet = 0.0F; sky.environment.weather.fade = 4.0F; sky.environment.weather.rain = 0.0F;
+        const auto at = [&](const char* name, double seconds) { sky.weather = name ? weather_preset({.sky = sky_named(name)}) : std::nullopt; sky.weatherSeconds = seconds; return frame(); };
+        (void)at("cumulus", 300.0);
+        (void)at("storm", 301.0); const auto half = at("storm", 302.0), done = at("storm", 306.0);
+        (void)at("storm", 100.0); const auto storm306 = at("storm", 306.0);
+        (void)at("cumulus", 100.0); const auto cumulus302 = at("cumulus", 302.0);
+        require(done == storm306, "a change of sky comes to its end");
+        const double way = apart(cumulus302, storm306);
+        require(apart(half, cumulus302) > 0.1 * way && apart(half, storm306) > 0.1 * way, "half way there are two skies");
+        (void)at("cumulus", 400.0); (void)at(nullptr, 401.0); const auto going = at(nullptr, 402.0), gone = at(nullptr, 100.0);
+        require(going != gone, "clouds go away gradually");
+        // Most of a sky is taken from the frame before it, and looks like one that was drawn anew.
+        for (const char* name : {"breeze", "cumulus", "cloud-sea"}) {
+            (void)at(name, 500.0); for (int i = 1; i < 8; ++i) { sky.camera.target.x += 0.02F; (void)at(name, 500.0 + 0.03 * i); }
+            const auto helped = at(name, 500.24); (void)at(name, 100.0); const auto whole = at(name, 500.24);
+            require(apart(helped, whole) < 2.5, std::string("a sky from the frames before is off by ") + std::to_string(apart(helped, whole)) + ": " + name);
+            sky.camera.target = originalTarget;
+        }
+        // The ground gets wet where rain can reach it, and stays dry under a roof.
+        sky.objects = objects; sky.camera.position = {0.6F, 2.4F, 0.9F}; sky.camera.target = {0.0F, 0.0F, 0.0F};
+        auto roofed = std::vector<GameRenderObject>(objects.begin(), objects.end()); roofed.push_back(roofed.front());
+        roofed.back().id = 99; roofed.back().transform.position.y += 3.5F;
+        const auto ground = [&](bool roof, float wet) { sky.objects = roof ? std::span<const GameRenderObject>(roofed) : objects; sky.environment.weather.wet = wet; return at("calm", 100.0); };
+        require(ground(false, 1.0F) != ground(false, 0.0F), "rain wets the ground");
+        const double open_ = apart(ground(false, 1.0F), ground(false, 0.0F)), covered = apart(ground(true, 1.0F), ground(true, 0.0F));
+        require(covered < 0.1 * open_, "it stays dry under a roof: " + std::to_string(covered) + " of " + std::to_string(open_));
     }
 
     CpuPlayerRendererOptions cpuOptions;

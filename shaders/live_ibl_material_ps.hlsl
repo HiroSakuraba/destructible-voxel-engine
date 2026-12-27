@@ -77,8 +77,10 @@ DVE_LIVE_BIND(0,0) cbuffer LiveEnvironmentFrameConstants : register(b8) {
     float4 gUvPlace, gUvWay, gUvMore;   // the black light (GpuLiveOtherLight): common/black_light.hlsli
     float4 gBand, gBandMore;            // what the eye takes in
     float4 gLamp[16], gUvShadow, gShadowGrid; // four lamps of four rows (place and strength, way and cone, colour and reach, shadow maps); the black light's maps; common/lamp_maps.hlsli
+    float4 gWet, gRainPlace, gRainFall; // rain on the ground: common/wet_ground.hlsli
 };
 #include "common/cloud_shade.hlsli"
+#include "common/wet_ground.hlsli"
 #include "common/black_light.hlsli"
 #include "common/other_light.hlsli"
 float InfraredLamp(float3 p, float3 n, float wrap) {
@@ -380,6 +382,7 @@ float4 main(float4 position : SV_Position, float3 worldPosition : TEXCOORD0,
         }
         baseColor = s.baseColor; alpha = s.opacity; shadingNormal = s.normal; metallic = s.metallic; roughness = s.roughness; specular = s.specular; emissive = s.emissive;
     }
+    [branch] if (gWet.x > 0.0F) WetGround(baseColor, roughness, shadingNormal, specular, metallic, worldPosition, faceNormal, distance(gCameraWorldPosition.xyz, worldPosition));
     float infrared = 0.0F;
     if (gBand.x > 0.5F && gBand.x < 1.5F) { infrared = InfraredOf(baseColor, 0.0F, -1.0F); baseColor = InfraredChannels(infrared, baseColor); emissive = InfraredChannels(max(emissive.r, max(emissive.g, emissive.b)), emissive); }
     // For the pass that traces light (player_effects_ps): which surface this is, and the way its triangle faces

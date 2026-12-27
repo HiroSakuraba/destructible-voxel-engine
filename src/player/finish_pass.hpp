@@ -31,6 +31,7 @@ struct FinishFrame {
     const RenderEnvironment* light{};   // bloom's settings; null: no bloom
     bool volume{};                      // the RealTimeParticle volume was drawn
     rhi::TextureHandle hdr, depth;      // rest in RenderTarget and DepthWrite
+    std::array<rhi::TextureHandle, 2> shadowMaps{};  // that the composing shader looks for shelter in; rest in DepthWrite
     rhi::TextureViewHandle depthView, volumeView;
     rhi::SamplerHandle colorSampler, depthSampler;
     rhi::BufferHandle triangleIndices;

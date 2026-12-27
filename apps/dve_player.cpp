@@ -181,7 +181,10 @@ window / rendering
   --weather-dials LIST      change it: cover=0..2 density=0.1..4 darkness=0..3 height=0.25..4 wind=0..8
                             haze=0..8 (1: as drawn) rain=0..1, with commas: cover=0.6,rain=0.3; on the ground:
                             ground=0..2 (how much the clouds dim its light) shadows=0..2 shadow_size=0.01..4
+                            wet=0..1 (-1: as it rains) puddles=0..2; higher clouds: high=0..2 middle=0..2;
+                            fade=0..120 (seconds from one sky to another)
   --cloud-resolution full|half   Vulkan ray-marched skies (default full)
+  --cloud-reuse on|off      draw a quarter of a ray-marched sky anew per frame (default on)
   --cloud-steps N|auto      their steps along each ray, 4..256: fewer are faster and grainier
                             (auto: 20, 48 or 76, whatever the sky was drawn for)
   --sky colors|physical     override the scene's sky model (physical: atmosphere sky, sun colour and
@@ -262,6 +265,7 @@ struct Options {
     std::optional<std::uint32_t> weather;   // WeatherSettings::sky
     std::string weatherDials;
     bool halfResolutionClouds{};
+    bool reuseClouds{true};
     std::optional<float> cloudSteps;
     std::string skyOverride;        // "" (scene), colors | physical
     std::optional<RenderEnvironment::LightKind> light;
@@ -416,6 +420,9 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
             if (!(v = value()) || (*v != "full" && *v != "half"))
                 return bad("--cloud-resolution must be full or half");
             options.halfResolutionClouds = *v == "half";
+        } else if (argument == "--cloud-reuse") {
+            if (!(v = value()) || (*v != "on" && *v != "off")) return bad("--cloud-reuse must be on or off");
+            options.reuseClouds = *v == "on";
         } else if (argument == "--cloud-steps") {
             if (!(v = value())) return bad("--cloud-steps must be auto or 4..256");
             unsigned long steps = 0;
@@ -950,6 +957,7 @@ int run(int argc, char** argv) {
     if (options.vulkan) {
         VulkanPlayerRendererOptions vulkanOptions;
         vulkanOptions.halfResolutionClouds = options.halfResolutionClouds && !options.still;
+        vulkanOptions.reuseClouds = options.reuseClouds;
         vulkanOptions.quality = options.quality;
         vulkanOptions.globalIlluminationRays = options.giRays;
         vulkanOptions.sheGlossyReflections = options.sheGlossyReflections;

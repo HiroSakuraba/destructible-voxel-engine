@@ -111,6 +111,7 @@ struct CrystalPass::Scene {
     std::vector<geo::SpecimenPrimGPU> primData;
     rhi::BufferHandle nodes, refs, prims, planes, tris, materials;
     std::size_t bytes[6]{};
+    bool solid{}; // light goes into its stones and spreads there: player_stone_ps
 };
 
 // The clear crystals of one specimen in one object
@@ -185,7 +186,7 @@ CrystalPass::~CrystalPass() {
     destroy_targets();
     for (auto& [id, entry] : entries_) release(*entry);
     entries_.clear();
-    for (const rhi::GraphicsPipelineHandle p : {depthPipeline_, shadePipeline_, copyPipeline_, guidePipeline_}) if (p) (void)device_.destroy_graphics_pipeline(p, &ignored);
+    for (const rhi::GraphicsPipelineHandle p : {depthPipeline_, shadePipeline_, stonePipeline_, copyPipeline_, guidePipeline_}) if (p) (void)device_.destroy_graphics_pipeline(p, &ignored);
     for (const rhi::BindGroupLayoutHandle l : {sceneLayout_, drawLayout_, copyLayout_}) if (l) (void)device_.destroy_bind_group_layout(l, &ignored);
     for (const rhi::BufferHandle b : {frameConstants_, drawConstants_, copyConstants_}) if (b) (void)device_.destroy_buffer(b, &ignored);
 }
@@ -201,10 +202,14 @@ rhi::BufferHandle CrystalPass::store(const void* data, std::size_t bytes, rhi::B
     return {};
 }
 
+namespace {
+bool solid_stones(const geo::SpecimenScene& s) { return std::any_of(s.materials.begin(), s.materials.end(), [](const geo::SpecimenMaterial& m) { return m.effect == geo::GemEffect::Body; }); }
+} // namespace
+
 std::shared_ptr<CrystalPass::Scene> CrystalPass::scene_for(const std::shared_ptr<const geo::SpecimenScene>& scene, std::string* error) {
     if (auto known = scenes_[scene.get()].lock()) return known;
     auto out = std::make_shared<Scene>(device_);
-    out->source = scene;
+    out->source = scene; out->solid = solid_stones(*scene);
     geo::SpecimenBuffers b = geo::pack_specimen(*scene);
     const std::vector<std::uint32_t> parents = geo::specimen_parents(*scene);
     for (std::size_t i = 0; i < parents.size() && i < b.prims.size(); ++i) b.prims[i].pad = std::bit_cast<float>(parents[i]);
@@ -529,12 +534,37 @@ std::vector<std::uint64_t> CrystalPass::prune() {
     return std::exchange(forgotten_, {});
 }
 
-rhi::PipelineBuildState CrystalPass::prepare(bool wait, std::string* error) {
+rhi::PipelineBuildState CrystalPass::prepare(bool wait, const CrystalOptics& optics, std::string* error) {
     if (!sceneLayout_ && !create(error)) return rhi::PipelineBuildState::Failed;
-    auto state = rhi::PipelineBuildState::Building;
-    while ((state = device_.graphics_pipeline_state(shadePipeline_, error)) == rhi::PipelineBuildState::Building && wait)
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    return state;
+    // Drivers need long for either shader, so only what is there is made ready
+    const std::array<rhi::GraphicsPipelineHandle*, 2> all{&shadePipeline_, &stonePipeline_}; std::array<bool, 2> needed{};
+    for (const auto& p : optics.placements) if (p.scene) needed[solid_stones(*p.scene) ? 1U : 0U] = true;
+    for (std::size_t i = 0; i < 2U; ++i) {
+        if (!needed[i] || *all[i]) continue;
+        rhi::GraphicsPipelineDesc desc;
+        desc.debugName = i == 1U ? "solid stones" : "clear crystals";
+        desc.vertexBytecode = code(shader_blobs::player_crystal_vs());
+        desc.fragmentBytecode = code(i == 1U ? shader_blobs::player_stone_ps() : shader_blobs::player_crystal_ps());
+        desc.bindGroupLayouts = {sceneLayout_, drawLayout_};
+        desc.vertexBuffer = rhi::VertexBufferLayoutDesc{32U, false};
+        desc.vertexAttributes = {{0U, rhi::VertexFormat::Float4, 0U}, {1U, rhi::VertexFormat::Float4, 16U}};
+        desc.colorFormat = rhi::TextureFormat::RGBA16Float;
+        desc.depthFormat = rhi::TextureFormat::D32Float;
+        desc.cullMode = rhi::CullMode::Disabled;
+        desc.depthTest = true;
+        desc.depthWrite = false;
+        if (!(*all[i] = device_.create_graphics_pipeline_async(desc, error))) return rhi::PipelineBuildState::Failed;
+    }
+    auto result = rhi::PipelineBuildState::Ready;
+    for (std::size_t i = 0; i < 2U; ++i) {
+        if (!needed[i]) continue;
+        auto state = rhi::PipelineBuildState::Building;
+        while ((state = device_.graphics_pipeline_state(*all[i], error)) == rhi::PipelineBuildState::Building && wait)
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        if (state == rhi::PipelineBuildState::Failed) return state;
+        if (state == rhi::PipelineBuildState::Building) result = state;
+    }
+    return result;
 }
 
 bool CrystalPass::create(std::string* error) {
@@ -570,21 +600,18 @@ bool CrystalPass::create(std::string* error) {
     if (!copyPipeline_) return false;
     const rhi::BindGroupLayoutHandle sceneLayout = device_.create_bind_group_layout(scene, error);
     if (!sceneLayout) return false;
-    desc.debugName = "clear crystals";
     desc.vertexBytecode = code(shader_blobs::player_crystal_vs());
-    desc.fragmentBytecode = code(shader_blobs::player_crystal_ps());
     desc.bindGroupLayouts = {sceneLayout, drawLayout_};
     desc.vertexBuffer = rhi::VertexBufferLayoutDesc{32U, false};
     desc.vertexAttributes = {{0U, rhi::VertexFormat::Float4, 0U}, {1U, rhi::VertexFormat::Float4, 16U}};
     desc.depthFormat = rhi::TextureFormat::D32Float;
     desc.depthTest = true;
-    shadePipeline_ = device_.create_graphics_pipeline_async(desc, error);
     desc.debugName = "clear crystals depth";
     desc.fragmentBytecode = code(shader_blobs::player_crystal_depth_ps());
     desc.colorFormat = std::nullopt;
     desc.depthWrite = true;
     depthPipeline_ = device_.create_graphics_pipeline(desc, error);
-    if (!shadePipeline_ || !depthPipeline_) { (void)device_.destroy_bind_group_layout(sceneLayout); return false; }
+    if (!depthPipeline_) { (void)device_.destroy_bind_group_layout(sceneLayout); return false; }
     sceneLayout_ = sceneLayout; // last: marks the pass as usable
     return true;
 }
@@ -729,6 +756,7 @@ bool CrystalPass::draw(const Frame& f, std::string* error) {
         desc.cullMode = rhi::CullMode::Disabled; desc.depthTest = true; desc.depthWrite = false;
         if (!(guidePipeline_ = device_.create_graphics_pipeline(desc, error))) return false;
     }
+    const auto first = [&](const Piece& p) { return p.scene->solid ? stonePipeline_ : shadePipeline_; };
     const rhi::CommandListHandle commands = device_.begin_commands(rhi::QueueKind::Graphics, "clear crystals", error);
     if (!commands) return false;
     const auto change = [&](rhi::TextureHandle t, ResourceState from, ResourceState to) { return !t || device_.transition_texture(commands, t, from, to, error); };
@@ -758,9 +786,11 @@ bool CrystalPass::draw(const Frame& f, std::string* error) {
             pass.debugName = shade ? "clear crystals" : "clear crystals depth";
             if (shade) pass.colors.push_back({f.color, false, 0.0F, 0.0F, 0.0F, 1.0F});
             pass.depth = rhi::RenderPassDepthAttachment{f.depth, false, 1.0F};
-            if (!device_.begin_render_pass(commands, pass, error) || !device_.bind_graphics_pipeline(commands, !shade ? depthPipeline_ : f.guide ? guidePipeline_ : shadePipeline_, error) || !view()) return false;
+            if (!device_.begin_render_pass(commands, pass, error) || !device_.bind_graphics_pipeline(commands, !shade ? depthPipeline_ : f.guide ? guidePipeline_ : first(*items[from].piece), error) || !view()) return false;
+            rhi::GraphicsPipelineHandle bound = first(*items[from].piece);
             for (std::size_t i = from; i < to; ++i) {
                 const Piece& p = *items[i].piece;
+                if (shade && !f.guide && first(p) != bound) { bound = first(p); if (!device_.bind_graphics_pipeline(commands, bound, error)) return false; }
                 if (!device_.bind_graphics_bind_group(commands, 0U, p.group, error) || !device_.bind_graphics_bind_group(commands, 1U, groups[i], error) ||
                     !device_.bind_vertex_buffer(commands, 0U, p.vertices, 0U, 32U, error) ||
                     !device_.bind_index_buffer(commands, p.indices, 0U, rhi::IndexFormat::Uint32, error) ||

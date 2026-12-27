@@ -43,7 +43,7 @@ enum class ZoneMode : std::uint8_t { None = 0, AlongAxis, RimToCore, Patches };
 
 // Light effects of gems. more: Star = rays (4, 6, 12), Change = share of warm light (-1 = that of the scene), Opal = share of dead patches
 inline constexpr std::array<const char*, 7> kOpalPatterns{"patchy", "pinfire", "harlequin", "flash", "ribbon", "flame", "fleck"};
-enum class GemEffect : std::uint8_t { None = 0, Opal, Star, CatsEye, Moon, Labrador, Change };
+enum class GemEffect : std::uint8_t { None = 0, Opal, Star, CatsEye, Moon, Labrador, Change, Body }; // Body: a stone that is not clear; light spreads about inside it (player_stone.hlsli)
 
 // Colour in opal lies in bars: thin, wavy sheets in dull opal ("potch"), often in brown ironstone. Shaders
 // (player_gem.hlsli, OpalSeam) work it out in the same way, from sines alone so that picture and rules agree.
@@ -175,7 +175,22 @@ struct SpecimenCrystal {
     Vec3         lo{}, hi{};   // bounds, filled in by add_crystal
     std::vector<CrystalFlaw> flaws{}; // chips, cracks and inclusions, see mineral_controls.hpp
     bool         slice{false}; // one piece of a bent crystal: its ends lie inside the next piece
+    float        dome_round{0.0f}; // 0: the dome is an ellipsoid; above 2: rounder in the corners, like a tumbled stone
+    Vec3         dome_taper{};     // makes such a stone narrower towards one side
     std::vector<float> frost{}; // for every face of `form` 0 polished to 1 as sawn; empty: as the material says
+};
+
+// A tumbled stone: the points where |x/a|^e + |y/b|^e + |z/c|^e = (1 + taper . p)^e. Straight lines meet it twice at most, so rays follow it like a dome
+struct Pebble {
+    Vec3 axes{1, 1, 1}; float round{2.5f}; Vec3 taper{};
+    [[nodiscard]] float norm(Vec3 q) const noexcept { return std::pow(std::pow(std::abs(q.x / axes.x), round) + std::pow(std::abs(q.y / axes.y), round) + std::pow(std::abs(q.z / axes.z), round), 1.0f / round); }
+    [[nodiscard]] Vec3 at(Vec3 way) const noexcept { return way * (1.0f / std::max(norm(way) - dot3(way, taper), 1.0e-4f)); } // on the skin in this direction
+    [[nodiscard]] Vec3 normal(Vec3 p) const noexcept {
+        const float n = std::max(norm(p), 1.0e-6f); const auto g = [&](float x, float a) { return std::pow(std::abs(x / a) / n, round - 1.0f) * (x < 0.0f ? -1.0f : 1.0f) / a; };
+        return normalize3(Vec3{g(p.x, axes.x), g(p.y, axes.y), g(p.z, axes.z)} - taper);
+    }
+    // Never too large outside
+    [[nodiscard]] float distance(Vec3 p) const noexcept { const float least = std::min({axes.x, axes.y, axes.z}); return (norm(p) - 1.0f - dot3(p, taper)) * least / (1.0f + length3(taper) * least); }
 };
 
 struct Softbox {
@@ -681,7 +696,7 @@ inline void build_tree(std::vector<SpecimenNodeGPU>& nodes, std::vector<std::uin
             const Vec3 n = c.frame.to_world(q.n);
             b.planes.push_back({n.x, n.y, n.z, q.d});
         }
-        if (c.dome.x > 0.0f) { g.spare = 1.0f; b.planes.push_back({c.dome.x, c.dome.y, c.dome.z, 0.0f}); } // right after the faces
+        if (c.dome.x > 0.0f) { g.spare = 1.0f; b.planes.push_back({c.dome.x, c.dome.y, c.dome.z, c.dome_round}); if (c.dome_round > 0.0f) b.planes.push_back({c.dome_taper.x, c.dome_taper.y, c.dome_taper.z, 0.0f}); } // right after the faces
         if (!c.frost.empty()) for (std::size_t k = 0; k < c.form.size(); k += 4U) { const auto at = [&](std::size_t i) { return i < c.frost.size() ? c.frost[i] : 0.0f; }; b.planes.push_back({at(k), at(k + 1U), at(k + 2U), at(k + 3U)}); } // then how rough each face is, four to a row
         g.flaw_start = static_cast<std::uint32_t>(b.planes.size());
         g.flaw_count = static_cast<std::uint32_t>(c.flaws.size());
@@ -738,7 +753,7 @@ inline void build_tree(std::vector<SpecimenNodeGPU>& nodes, std::vector<std::uin
     const Vec3 q = c.frame.to_local(p - c.center);
     float d = -1.0e9f;
     for (const auto& f : c.form) d = std::max(d, dot3(f.n, q) - f.d);
-    if (c.dome.x > 0.0f) d = std::max(d, (length3({q.x / c.dome.x, q.y / c.dome.y, q.z / c.dome.z}) - 1.0f) * std::min({c.dome.x, c.dome.y, c.dome.z}));
+    if (c.dome_round > 0.0f) d = std::max(d, Pebble{c.dome, c.dome_round, c.dome_taper}.distance(q)); else if (c.dome.x > 0.0f) d = std::max(d, (length3({q.x / c.dome.x, q.y / c.dome.y, q.z / c.dome.z}) - 1.0f) * std::min({c.dome.x, c.dome.y, c.dome.z}));
     for (const auto& f : c.flaws) {
         if (f.kind != FlawKind::Chip) break;
         d = std::max(d, f.r - length3(q - f.p));
@@ -973,7 +988,15 @@ inline void carve_chips(PolygonMesh& m, const SpecimenCrystal& c, ChipDetail det
                 form.push_back({crystal_forms::around(2.3999632f * static_cast<float>(i), y), c.half_width});
             }
         const CrystalFrame f = c.form.empty() ? CrystalFrame{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}} : c.frame;
-        if (c.dome.x > 0.0f && form.size() > 6U) { // a dome over straight sides: back, sides and top meet in sharp rims
+        if (c.dome_round > 0.0f) { // a tumbled stone, smooth all round
+            constexpr std::uint32_t kRound = 192U, kUp = 96U; const Pebble pebble{c.dome, c.dome_round, c.dome_taper}; const bool mirrored = dot3(cross3(f.u, f.axis), f.v) < 0.0f;
+            const auto add = [&](Vec3 way) { const Vec3 p = pebble.at(way); one.positions.push_back(c.center + f.to_world(p)); one.normals.push_back(f.to_world(pebble.normal(p))); return static_cast<std::uint32_t>(one.positions.size()) - 1U; };
+            const auto put = [&](std::uint32_t x, std::uint32_t y, std::uint32_t z) { if (mirrored) std::swap(y, z); one.triangles.insert(one.triangles.end(), {x, y, z}); };
+            const std::uint32_t foot = add({0, -1, 0}), top = add({0, 1, 0}), first = top + 1U;
+            for (std::uint32_t j = 1; j < kUp; ++j) for (std::uint32_t i = 0; i < kRound; ++i) { const float a = 3.1415927f * (static_cast<float>(j) / static_cast<float>(kUp) - 0.5f), b = 6.2831853f * static_cast<float>(i) / static_cast<float>(kRound); add({std::cos(a) * std::cos(b), std::sin(a), std::cos(a) * std::sin(b)}); }
+            for (std::uint32_t i = 0; i < kRound; ++i) { const std::uint32_t n = (i + 1U) % kRound, last = first + (kUp - 2U) * kRound; put(foot, first + i, first + n); put(top, last + n, last + i); for (std::uint32_t j = 0; j + 2U < kUp; ++j) { const std::uint32_t p = first + j * kRound; put(p + i, p + kRound + i, p + kRound + n); put(p + i, p + kRound + n, p + n); } }
+            form.clear();
+        } else if (c.dome.x > 0.0f && form.size() > 6U) { // a dome over straight sides: back, sides and top meet in sharp rims
             constexpr std::uint32_t kRound = 288U, kRings = 24U; const float low = -form.front().d; const bool mirrored = dot3(cross3(f.u, f.axis), f.v) < 0.0f;
             struct Rim { float x, z, foot, edge, y; Vec3 n; }; std::vector<Rim> rim(kRound);
             for (std::uint32_t i = 0; i < kRound; ++i) {

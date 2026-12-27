@@ -19,7 +19,7 @@ float3 GemMirror(float3 b, float3 n, float ior, float spread, out bool shows) {
     const float s = spread * spread; return Sky(w, saturate(.25F + spread)) + gSunLight * (exp(-(1 - dot(w, gToSun)) / s) / (2 * kPi * s));
 }
 // Cells of a solid: nearest one, and how near its border is
-uint GemCell(float3 q, uint s, out float edge, out float3 mid) {
+DVE_KEPT uint GemCell(float3 q, uint s, out float edge, out float3 mid) {
     int3 ip = int3(floor(q)); float a = 1e9F, b = 1e9F; uint id = 0; mid = q;
     [loop] for (int k = 0; k < 27 + gMore; ++k) { int3 c = ip + int3(k % 3, (k / 3) % 3, k / 9) - 1; uint h = Hash3(c, s); float3 p = float3(c) + float3(Unit(h), Unit(Pcg(h ^ 0xA5u)), Unit(Pcg(h ^ 0x3Cu))); float d = dot(p - q, p - q); if (d < a) { b = a; a = d; id = h; mid = p; } else b = min(b, d); }
     edge = sqrt(b) - sqrt(a); return id;

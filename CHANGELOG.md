@@ -1,5 +1,7 @@
 # Unreleased — Procedural plants, bark, rocks and ground
 
+- Stones that light goes into (`gem:jade`, `malachite`, `rhodochrosite`, `tigers-eye`, `olivine`): the ray of the eye is followed through clouds, bands, silk and grains, so thin edges glow, a lamp
+  behind shines through and the light in tiger's eye glides. New cuts `tumbled` and `ball`, 14 more dials, a preset group `minerals`, polygons or voxels.
 - The gem cutter's workshop uses the rigged machines whole: switches, knobs, water valves, lamp, index pin and live displays follow the
   work, and `V` steps back to see them. `scripts/lapidary/cook_machines.py` makes the files.
 - Rigged models: `dve_cook_rig` turns a glTF file with a skeleton and clips into a `.dverig`, whose bones a script can turn, slide, stretch and pick

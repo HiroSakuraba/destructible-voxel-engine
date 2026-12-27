@@ -560,7 +560,7 @@ void scenes() {
 void gemCuts() {
     for (const auto& cut : geo::kGemCuts) for (const float wobble : {0.0F, 1.0F}) {
         const std::string name = std::string("cut ") + cut.name + (wobble > 0.0F ? ", by hand" : ""); geo::GemCutDials d; d.wobble = wobble; const geo::GemCut g = geo::make_gem_cut(cut, d); check(g.form.size() < 200U, name + " has too many facets");
-        geo::SpecimenScene s; s.materials.resize(1U); auto& c = geo::add_crystal(s, g.form, {}, geo::specimen_detail::frame_from({0, 1, 0}, {1, 0, 0}), 1.0F, 1.0F, 0U); c.dome = g.dome;
+        geo::SpecimenScene s; s.materials.resize(1U); auto& c = geo::add_crystal(s, g.form, {}, geo::specimen_detail::frame_from({0, 1, 0}, {1, 0, 0}), 1.0F, 1.0F, 0U); c.dome = g.dome; c.dome_round = g.round; c.dome_taper = g.taper;
         const geo::PolygonMesh m = geo::specimen_facet_mesh(s); check(!m.triangles.empty(), name + " has no faces"); double volume = 0.0, tilt[3]{}; geo::Vec3 lo{9, 9, 9}, hi{-9, -9, -9}; std::set<std::array<int, 3>> faces;
         for (std::size_t i = 0; i + 2U < m.triangles.size(); i += 3U) {
             const geo::Vec3 p = m.positions[m.triangles[i]], q = m.positions[m.triangles[i + 1U]], r = m.positions[m.triangles[i + 2U]], n = geo::cross3(q - p, r - p); volume += geo::dot3(p, geo::cross3(q, r)) / 6.0; tilt[0] += n.x; tilt[1] += n.y; tilt[2] += n.z;

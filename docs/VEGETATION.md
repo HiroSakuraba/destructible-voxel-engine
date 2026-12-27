@@ -409,7 +409,7 @@ Whole specimens of the crystal library, with exact faces and clear crystals that
 
 ## Cut gems: `gem:NAME`
 
-diamond, ruby, sapphire, pink-sapphire, yellow-sapphire, emerald, aquamarine, morganite, heliodor, amethyst, citrine, smoky-quartz, rose-quartz, garnet, tsavorite, mandarin-garnet, demantoid, topaz, blue-topaz, peridot, rubellite, chrome-tourmaline, indicolite, paraiba, spinel, tanzanite, zircon, iolite, kunzite, white-opal, black-opal, fire-opal, boulder-opal, crystal-opal, star-sapphire, star-ruby, cats-eye, moonstone, labradorite, alexandrite
+diamond, ruby, sapphire, pink-sapphire, yellow-sapphire, emerald, aquamarine, morganite, heliodor, amethyst, citrine, smoky-quartz, rose-quartz, garnet, tsavorite, mandarin-garnet, demantoid, topaz, blue-topaz, peridot, rubellite, chrome-tourmaline, indicolite, paraiba, spinel, tanzanite, zircon, iolite, kunzite, white-opal, black-opal, fire-opal, boulder-opal, crystal-opal, star-sapphire, star-ruby, cats-eye, moonstone, labradorite, alexandrite, jade, malachite, rhodochrosite, tigers-eye, olivine.
 
 How strongly each bends light, its fire and its doubling come from published tables: [MINERAL_VALUES.md](MINERAL_VALUES.md). Body colours are matched to photographs.
 
@@ -458,7 +458,7 @@ If less than that was asked for, the cubes are the smallest that fit, and dve_pl
 - Light: `doubling` (back edges seen twice, as in peridot and zircon; film quality), `two_color` (a different colour along the stone, as in tanzanite and
   iolite), `red_glow` (red light that ruby and spinel give back)
 
-- Cut: `cut` (round, oval, cushion, pear, marquise, trilliant, emerald, asscher, baguette, princess, rose, cabochon, freeform, rough), `ratio` (length to width),
+- Cut: `cut` (round, oval, cushion, pear, marquise, trilliant, emerald, asscher, baguette, princess, rose, cabochon, freeform, tumbled, ball, rough), `ratio` (length to width),
   `table` (size of the flat top), `crown` and `pavilion` (angles in degrees above and below the rim), `girdle` (thickness of the rim), `dome` (height of a
   cabochon), `wobble` (0 machine cut, 1 old hand cut). `freeform` is a polished slab with an outline of its own. `rough` is a broken piece
   still in its rock, with `rock` (how much of it is covered) and `rock_color`. There is no heart: only shapes that bulge everywhere can be cut this way.
@@ -485,6 +485,23 @@ If less than that was asked for, the cubes are the smallest that fit, and dve_pl
   - `polish` (0 as sawn, 1 a mirror) and `wet` (water on a ground face shows what polish will bring).
   - Star: `rays` (4, 6 or 12). The star and the band of a cat's-eye follow the sun.
   - Alexandrite: `warm` (0 green daylight, 1 red candle light). Without it the light of the scene decides.
+
+### Stones that light goes into: jade, malachite, rhodochrosite, tigers-eye, olivine
+
+These are not clear, and they are not paint either. The ray of the eye goes into the stone and is followed step by step; at every step the mineral says how much
+light it swallows and how much it turns aside, and how much light has seeped there is worked out from the skin all round. So a thin edge glows, a lamp behind the
+stone shines through, clouds and veins lie at their own depth and thick places are deeper in colour. Any cut works, polygons and voxels, game and film quality.
+
+- Shape: also `cut=tumbled` (rolled smooth, no two alike; `roundness` 2 an egg .. 8 a box with soft corners, `uneven` 0 to 1) and `cut=ball` (`ratio` makes an egg of it).
+- `translucence` (0.1 to 10, 1 is usual): how far light gets before it is turned aside. `depth`: how much it swallows on the way.
+- `color`: a thick piece in white light. `second_color` and `third_color` with their shares `second` and `third` (0 to 1): pale clouds and rich wisps of jade, pale and dark
+  layers of malachite and rhodochrosite, blue and dark stripes of tiger's eye, chrome diopside and black spinel between the grains of olivine.
+- `patch`: size of the pattern. `veins` (white in jade, dark seams between the bands, share of bronze pyroxene in olivine), `specks` (black chromite), `cells` (how much each healed
+  piece or grain differs), `skin` with `skin_color` (iron that crept in from outside), `layers` (malachite and rhodochrosite: how fine the bands are), `bend` (how strongly they wave), `silk` with `silk_color` (the band of light in
+  tiger's eye; it glides when the stone, the light or the eye moves).
+- In tiger's eye `veins` is the share of ironstone, steel-grey hematite and red jasper, between the layers, and `cells` is how sharply the threads are kinked.
+- `cut=rough` takes a crust like the opals: `crust=claystone rock_color=#7a4a22 rock=0.35` is jade in its brown weathered rind.
+- `olivine` is `cut=rough` in `crust=basalt`; `rock` says how much basalt is left.
 
 ## Metals as they are found: `metal:NAME`
 

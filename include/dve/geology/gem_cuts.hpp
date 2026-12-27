@@ -30,6 +30,8 @@ struct GemCutDials {
     float index{0.0f};      // refractive index the angles are chosen for; 0 = those of a diamond
     float skill{1.0f};      // 1 angles that suit the stone .. 0 cut for weight: too flat, so that the middle turns into a window
     float wobble{0.0f};     // 0 machine cut .. 1 old hand cut: facets a little off their angle and place
+    float round{0.0f};          // tumbled stones: 2 an egg, 4 nearly a box with soft corners; 0 = usual
+    float uneven{0.5f};         // tumbled stones: how far they are from the same all round, 0..1
     float broken{0.0f};         // rough stones: 0 a roundish lump, 1 a splinter with a few large faces
     std::uint32_t seed{1U};
 };
@@ -43,6 +45,8 @@ struct GemCut {
     CrystalForm form{};
     Vec3  dome{};           // half axes of the smooth dome, 0 = none; the planes then only close it below
     float half_length{1.0f};
+    float round{0.0f};      // above 0: the dome goes all round, as Pebble
+    Vec3  taper{};
 };
 
 namespace gem_detail {
@@ -138,13 +142,14 @@ inline void steps(CrystalForm& f, const std::vector<Side>& sides, const std::vec
 } // namespace gem_detail
 
 struct GemCutInfo { const char* name; float ratio, table, crown, pavilion; const char* about; };
-inline constexpr std::array<GemCutInfo, 16> kGemCuts{{
+inline constexpr std::array<GemCutInfo, 18> kGemCuts{{
     {"round", 1.0f, 0.57f, 34.5f, 40.8f, "round brilliant, 57 facets"}, {"oval", 1.35f, 0.57f, 34.5f, 41.0f, "oval brilliant"},
     {"cushion", 1.12f, 0.58f, 35.0f, 41.5f, "rounded square brilliant"}, {"pear", 1.45f, 0.57f, 34.5f, 41.0f, "drop with one point"},
     {"marquise", 1.95f, 0.56f, 34.5f, 41.0f, "boat with two points"}, {"trilliant", 1.0f, 0.55f, 34.0f, 41.0f, "rounded triangle"},
     {"emerald", 1.40f, 0.62f, 42.0f, 48.0f, "step cut with cut corners"}, {"asscher", 1.0f, 0.60f, 44.0f, 48.0f, "square step cut"},
     {"baguette", 2.60f, 0.66f, 40.0f, 46.0f, "long step cut, sharp corners"}, {"princess", 1.0f, 0.68f, 36.0f, 41.5f, "square with fans of facets below"},
     {"rose", 1.0f, 0.0f, 24.0f, 0.0f, "old cut: flat below, a low faceted dome above"}, {"cabochon", 1.30f, 0.0f, 0.0f, 0.0f, "smooth dome with a flat back"}, {"pear-cabochon", 1.55f, 0.0f, 0.0f, 0.0f, "smooth dome with one point"}, {"boat-cabochon", 1.75f, 0.0f, 0.0f, 0.0f, "smooth dome with two points"},
+    {"tumbled", 1.30f, 0.0f, 0.0f, 0.0f, "rolled smooth in a drum, no two alike"}, {"ball", 1.0f, 0.0f, 0.0f, 0.0f, "a polished ball or egg"},
     {"freeform", 1.55f, 0.0f, 0.0f, 0.0f, "a polished slab that keeps the outline of the find"}, {"rough", 1.1f, 0.0f, 0.0f, 0.0f, "as it was found: a broken piece still in its rock"}}};
 
 [[nodiscard]] inline const GemCutInfo* find_gem_cut(std::string_view name) noexcept { for (const auto& c : kGemCuts) if (name == c.name) return &c; return nullptr; }
@@ -165,6 +170,15 @@ inline constexpr std::array<GemCutInfo, 16> kGemCuts{{
         return g;
     }
     if (name == "pear-cabochon" || name == "boat-cabochon") { auto made = domed_outline(name.front() == 'p' ? "pear" : "marquise", ratio, 1.0f, 0.10f, pick(d.dome, 0.60f)); f = std::move(made.form); g.dome = made.dome; return g; }
+    if (name == "tumbled" || name == "ball") {
+        const bool ball = name == "ball"; specimen_detail::Random q{d.seed * 4111U + 11U}; const float odd = ball ? 0.0f : d.uneven; Pebble p; p.axes = {ratio, pick(d.dome, ball ? 1.0f : 0.62f * q.range(0.85f, 1.2f)), 1.0f}; p.round = std::clamp(pick(d.round, ball ? 2.0f : q.range(2.3f, 3.3f)), 2.0f, 8.0f);
+        const float way = q.range(0.0f, 6.2831853f), much = odd * q.range(0.15f, 0.75f); p.taper = {much * std::cos(way) / p.axes.x, odd * q.range(-0.18f, 0.18f) / p.axes.y, much * std::sin(way) / p.axes.z};
+        Vec3 lo{}, hi{}; const auto measure = [&] { lo = hi = {}; for (int j = 0; j <= 48; ++j) for (int i = 0; i < 96; ++i) { const float a = 3.1415927f * (static_cast<float>(j) / 48.0f - 0.5f), b = 6.2831853f * static_cast<float>(i) / 96.0f; const Vec3 k = p.at({std::cos(a) * std::cos(b), std::sin(a), std::cos(a) * std::sin(b)}); lo = {std::min(lo.x, k.x), std::min(lo.y, k.y), std::min(lo.z, k.z)}; hi = {std::max(hi.x, k.x), std::max(hi.y, k.y), std::max(hi.z, k.z)}; } };
+        measure(); const Vec3 fit{2.0f * ratio / (hi.x - lo.x), 2.0f * p.axes.y / (hi.y - lo.y), 2.0f / (hi.z - lo.z)}; p.axes = {p.axes.x * fit.x, p.axes.y * fit.y, p.axes.z * fit.z}; p.taper = {p.taper.x / fit.x, p.taper.y / fit.y, p.taper.z / fit.z}; measure();
+        g.dome = p.axes; g.round = p.round; g.taper = p.taper; constexpr float k = 1.001f; // the box round it is never reached, it only bounds the stone
+        f = {{{0, -1, 0}, -lo.y * k}, {{0, 1, 0}, hi.y * k}, {{1, 0, 0}, hi.x * k}, {{-1, 0, 0}, -lo.x * k}, {{0, 0, 1}, hi.z * k}, {{0, 0, -1}, -lo.z * k}};
+        return g;
+    }
     if (name == "freeform") { // a wavy outline under a hardly curved top; every side is one narrow plane, so it stays convex
         const float high = pick(d.dome, 0.36f); g.dome = {2.6f * ratio, high, 2.6f}; specimen_detail::Random q{d.seed * 6151U + 5U}; const float a2 = q.range(0.0f, 6.2831853f), a3 = q.range(0.0f, 6.2831853f), w3 = q.range(0.05f, 0.14f), w2 = q.range(0.02f, 0.05f);
         f.push_back({{0, -1, 0}, 0.24f}); f.push_back({{0, 1, 0}, high * 1.001f}); constexpr int n = 72;

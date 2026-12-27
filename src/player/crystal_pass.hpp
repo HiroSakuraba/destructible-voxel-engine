@@ -40,7 +40,7 @@ public:
     explicit CrystalPass(rhi::IDevice& device);
     // The crystal shader takes graphics drivers several seconds the first time it is used on a computer, so it is
     // compiled beside the game; until it is Ready the objects are drawn opaque. `wait` holds the caller until then.
-    [[nodiscard]] rhi::PipelineBuildState prepare(bool wait, std::string* error);
+    [[nodiscard]] rhi::PipelineBuildState prepare(bool wait, const CrystalOptics& optics, std::string* error); // the shaders that these crystals need
     ~CrystalPass();
     CrystalPass(const CrystalPass&) = delete;
     CrystalPass& operator=(const CrystalPass&) = delete;
@@ -104,7 +104,7 @@ private:
     std::vector<std::uint64_t> forgotten_;
 
     rhi::BindGroupLayoutHandle sceneLayout_, drawLayout_, copyLayout_;
-    rhi::GraphicsPipelineHandle depthPipeline_, shadePipeline_, copyPipeline_, guidePipeline_;
+    rhi::GraphicsPipelineHandle depthPipeline_, shadePipeline_, stonePipeline_, copyPipeline_, guidePipeline_;
     rhi::BufferHandle frameConstants_, drawConstants_, copyConstants_;
     rhi::TextureHandle behind_;
     rhi::TextureViewHandle behindView_;

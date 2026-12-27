@@ -88,12 +88,15 @@ float SunVisibility(float3 world, float2 pixel) {
 bool IsClear(Hit h) { return h.prim != kNoPrim && int(materials[h.material].base.w + .5F) == 1; }
 // Sunlight that reaches x: its own specimen by rays, everything else by the shadow maps. The shadow maps also hold the
 // clear crystals, so they are read beyond the specimen.
+static uint gOwn = kNoPrim; // a stone that is not clear works out itself how much of the light gets into it
+float LeaveSpecimen(float3 x, float3 way) { const float3 inv = 1 / way, a = (nodes[0].lo - x) * inv, b = (nodes[0].hi - x) * inv, m = max(a, b); return max(min(m.x, min(m.y, m.z)), 0); }
 float3 SunAt(float3 x, float2 pixel) {
     if (gSunDirectionIntensity.w <= 0 && gLampPlace.w <= 0) return 0;
     float3 light = LightHere(x), inv = 1 / gToSun, a = (nodes[0].lo - x) * inv, b = (nodes[0].hi - x) * inv, m = max(a, b);
     float leave = max(min(m.x, min(m.y, m.z)), 0), from = 2e-3F;
     [loop] for (int i = 0; i < 4 && gCrystal.x <= 0; ++i) {
         Hit h; if (!SceneTrace(x + gToSun * from, gToSun, leave, -1, h)) break;
+        if (h.prim == gOwn && gOwn != kNoPrim) { from += h.t + 1e-4F; float3 e_; from += ExitCrystal(h.prim, x + gToSun * from, gToSun, e_) + 1e-4F; continue; }
         if (!IsClear(h)) return light * .04F;
         light *= .80F * exp(-materials[h.material].zoneA.xyz * prims[h.prim].tone * prims[h.prim].halfW * .5F);
         float3 en; from += h.t + 1e-4F; from += ExitCrystal(h.prim, x + gToSun * from, gToSun, en) + 1e-4F;
@@ -106,7 +109,7 @@ void FindOtherLamps(float3 x, float2 pixel) {
     [loop] for (uint k = 0u; k < 4u; ++k) {
         gOtherLight[k] = 0; gToOther[k] = float3(0, 1, 0); const float4 place = gLamp[k * 4u]; if (place.w <= 0 || (k == 0u && !sun)) continue;
         const float3 way = normalize(place.xyz - world); const float e = UltravioletAt(place, gLamp[k * 4u + 1u], float4(0, 0, -1, gLamp[k * 4u + 2u].w), world, way, 0); if (e <= 1e-5F) continue;
-        gToOther[k] = ToSpecimenDirection(way); gOtherLight[k] = gLamp[k * 4u + 2u].rgb * (e * LampVisibility(k, world + way * (.004F + 2.5F * gCrystal.x * gCrystal.y), pixel));
+        gToOther[k] = ToSpecimenDirection(way); gOtherLight[k] = gLamp[k * 4u + 2u].rgb * (e * LampVisibility(k, world + way * (.004F + 2.5F * gCrystal.x * gCrystal.y + (gOwn == kNoPrim ? 0 : min(LeaveSpecimen(x, gToOther[k]) * gCrystal.y, .8F * length(place.xyz - world)))), pixel));
     }
 }
 float3 Lit(float3 n) { float3 l = SkyDiffuse(n) + gSunLight * (saturate(dot(n, gToSun)) / kPi); [unroll] for (uint k = 0u; k < 4u; ++k) l += gOtherLight[k] * (saturate(dot(n, gToOther[k])) / kPi); return l; }
@@ -150,7 +153,7 @@ float3 PathAbsorption(Material m, uint i, float3 o, float3 v, float len) {
     float3 s = 0; [loop] for (int k = 0; k < 4 + gMore; ++k) s += Absorption(m, c, o + v * (len * (float(k) + .5F) / 4.0F)); return s * .25F * two;
 }
 float PathScattering(Material m, uint i, float3 o, float3 v, float len) { if (m.cloud.x <= 0) return 0; len = min(len, 1.5F / m.cloud.x); return .5F * (Scattering(m, prims[i], o + v * (len * .18F)) + Scattering(m, prims[i], o + v * (len * .78F))); }
-bool Within(uint i, float3 x) { Prim p = prims[i]; float3 r = x - p.center; for (uint k = 0; k < p.planeCount; ++k) { float4 q = planes[p.planeStart + k]; if (dot(q.xyz, r) > q.w - 2e-4F) return false; } if (p.dome > 0) { float3 q = DomeSpace(p, r); if (dot(q, q) > .9996F) return false; } return p.planeCount > 0 && !Chipped(p, r); }
+bool Within(uint i, float3 x) { Prim p = prims[i]; float3 r = x - p.center; for (uint k = 0; k < p.planeCount; ++k) { float4 q = planes[p.planeStart + k]; if (dot(q.xyz, r) > q.w - 2e-4F) return false; } if (p.dome > 0 && DomeGauge(p, r) > -2e-4F) return false; return p.planeCount > 0 && !Chipped(p, r); }
 // Light that reaches y from direction b inside the crystal, after up to two inner reflections
 float3 InnerLight(Material m, uint cur, float ior, float3 y, float3 b, float3 a, float3 rest, float cloudy) {
     float3 L = 0, T = 1; const float3 gone = a + cloudy * .55F;
@@ -165,12 +168,15 @@ float3 InnerLight(Material m, uint cur, float ior, float3 y, float3 b, float3 a,
 float3 PushInside(uint i, float3 x) {
     Prim p = prims[i]; if (p.planeCount == 0) { float3 r = x - p.center; float l = length(r); return l < p.halfW * .999F ? x : p.center + r * (p.halfW * .999F / l); }
     [unroll] for (int pass = 0; pass < 2; ++pass) for (uint k = 0; k < p.planeCount; ++k) { float4 q = planes[p.planeStart + k]; float e = q.w - dot(q.xyz, x - p.center); if (e < 1e-4F) x += q.xyz * (e - 1.5e-4F); }
-    if (p.dome > 0) { const float3 r = x - p.center; const float l = length(DomeSpace(p, r)); if (l > .9998F) x = p.center + r * (.9997F / l); }
+    if (p.dome > 0) { const float3 r = x - p.center; const float l = 1 + DomeGauge(p, r); if (l > .9998F) x = p.center + r * (.9997F / l); }
     return x;
 }
 
 #ifndef DVE_DENOISER_GUIDE
 #include "crystal/player_gem.hlsli"
+#endif
+#ifdef DVE_SOLID_STONES
+#include "crystal/player_stone.hlsli"
 #endif
 
 // ---- still water --------------------------------------------------------------------------
@@ -231,7 +237,11 @@ float4 main(CrystalPoint p) : SV_Target0 {
     const float3 x = p.x, eye = ToSpecimen(gCameraWorldPosition.xyz), d = normalize(x - eye); float3 g = normalize(p.n);
     if (dot(g, d) > -.01F) g = normalize(g - d * (dot(g, d) + .01F)); // the rounded wall of a hollow seen at its rim: skipping it would leave a hole
 
-    gEyeFar = distance(ToWorld(x), gCameraWorldPosition.xyz); gPixel = distance(x, eye) * gCrystal.z; gToSun = ToSpecimenDirection(ToLight(x)); gSunLight = SunAt(x + g * 1e-3F, p.clip.xy); FindOtherLamps(x, p.clip.xy);
+    gEyeFar = distance(ToWorld(x), gCameraWorldPosition.xyz); gPixel = distance(x, eye) * gCrystal.z; gToSun = ToSpecimenDirection(ToLight(x));
+#ifdef DVE_SOLID_STONES
+    gOwn = first;
+#endif
+    gSunLight = SunAt(x + g * 1e-3F, p.clip.xy); FindOtherLamps(x, p.clip.xy);
     const bool voxels_ = gCrystal.x > 0; const float3 lp = ToLocal(c, x) + Unit(c.id) * 9.0F; float3 sm = g, onFace = x;
     if (voxels_) { if (abs(FaceDistances(c, x).x) < 1.3F * gCrystal.x) sm = FaceNormal(first, x); if (dot(sm, d) >= -.02F) sm = g; onFace = PushInside(first, x); }
     if (m.edge.w > 0) sm = RoundEdges(first, onFace, sm, m.edge.w);
@@ -248,6 +258,9 @@ float4 main(CrystalPoint p) : SV_Target0 {
         uvLight = e * (back * AfterGlow(gUvMore, gUvGlow.w < 0 ? .5F : gUvGlow.w) * (.7F + .8F * slant * slant) + VioletOf(gUvMore) * .15F);
         if (m.gem.x > 0) { gGemGlow = .45F * e * back * AfterGlow(gUvMore, gUvGlow.w < 0 ? .5F : gUvGlow.w); uvLight = e * VioletOf(gUvMore) * (.012F + .3F * pow(slant, 5.0F)); }
     }
+#ifdef DVE_SOLID_STONES
+    return ShadeStone(first, c, m, x, d, n, wideX, wideY, eye, voxels_) + float4(uvLight + .6F * gGemGlow, 0);
+#else
     if (m.gem.x > 0) return ShadeGem(first, c, m, x, d, n, wideX, wideY, eye, voxels_) + float4(uvLight, 0);
     const float nv = saturate(-dot(d, n)), F = ClearDielectricFresnel(nv, 1, ior); const float3 r = reflect(d, n);
     float3 L = F * Sky(r, rough), T = 1 - F;
@@ -318,5 +331,6 @@ float4 main(CrystalPoint p) : SV_Target0 {
     }
     L += T * glow * .8F;
     return float4(max(L, 0) + materials[prims[first].material].emit.xyz * (.55F + .45F * nv) + uvLight, 1);
+#endif
 #endif
 }

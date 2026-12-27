@@ -59,7 +59,26 @@ constexpr std::array kGems{
     Gem{"cats-eye", "cabochon", 1.746F, 0.0F, 0.0F, {0.50F, 0.20F, 0.004F}, 0.50F, 0.0F, GemEffect::CatsEye, 1.0F, 1.0F, {1.0F, 0.96F, 0.80F}, 2.0F},
     Gem{"moonstone", "cabochon", 1.52F, 0.0F, 0.0F, {0.93F, 0.94F, 0.95F}, 0.28F, 0.0F, GemEffect::Moon, 1.0F, 1.0F, {0.20F, 0.45F, 1.0F}, 0},
     Gem{"labradorite", "cabochon", 1.565F, 0.0F, 0.0F, {0.004F, 0.006F, 0.007F}, 0.22F, 0.0F, GemEffect::Labrador, 1.0F, 1.0F, {1, 1, 1}, 0},
-    Gem{"alexandrite", "cushion", 1.746F, 0.015F, 0.009F, {0.055F, 0.50F, 0.30F}, 0.03F, 0.08F, GemEffect::Change, 1.0F, 1.0F, {0.58F, 0.045F, 0.20F}, -1.0F}};
+    Gem{"alexandrite", "cushion", 1.746F, 0.015F, 0.009F, {0.055F, 0.50F, 0.30F}, 0.03F, 0.08F, GemEffect::Change, 1.0F, 1.0F, {0.58F, 0.045F, 0.20F}, -1.0F},
+    // Stones that are not clear (kBodies): here `through` is the colour of a thick piece in white light
+    Gem{"jade", "cabochon", 1.66F, 0.0F, 0.0F, {0.155F, 0.32F, 0.145F}, 0.0F, 0.0F, GemEffect::Body, 1.0F, 1.0F, {1, 1, 1}, 0},
+    Gem{"malachite", "cabochon", 1.85F, 0.0F, 0.0F, {0.036F, 0.26F, 0.115F}, 0.0F, 0.0F, GemEffect::Body, 1.0F, 1.0F, {1, 1, 1}, 0},
+    Gem{"rhodochrosite", "cabochon", 1.75F, 0.0F, 0.0F, {0.68F, 0.26F, 0.26F}, 0.0F, 0.0F, GemEffect::Body, 1.0F, 1.0F, {1, 1, 1}, 0},
+    Gem{"tigers-eye", "cabochon", 1.55F, 0.0F, 0.0F, {0.30F, 0.130F, 0.026F}, 0.0F, 0.0F, GemEffect::Body, 1.0F, 1.0F, {1, 1, 1}, 0},
+    Gem{"olivine", "rough", 1.672F, 0.0F, 0.0F, {0.25F, 0.31F, 0.055F}, 0.0F, 0.0F, GemEffect::Body, 1.0F, 1.0F, {1, 1, 1}, 0}};
+// What such a stone is made of (player_stone.hlsli). dense: light turned aside per half width, 2 as jelly .. 60 as paint; more: how much more the second part does
+struct Body { const char* name; float mineral, dense, more, size; Vec3 second, third; float shareSecond, shareThird, veins, specks, skin, cells, silk, bend; Vec3 other; const char* crust; float broken; };
+constexpr std::array kBodies{
+    Body{"jade", 0, 5.0F, 1.7F, 1.0F, {0.44F, 0.55F, 0.38F}, {0.030F, 0.175F, 0.050F}, 0.30F, 0.35F, 0.10F, 0.0F, 0.0F, 0.45F, 0.0F, 1.0F, {0.27F, 0.115F, 0.038F}, "", 0.16F},
+    Body{"malachite", 1, 55.0F, 1.0F, 1.0F, {0.20F, 0.55F, 0.33F}, {0.006F, 0.060F, 0.026F}, 0.32F, 0.30F, 0.05F, 0.0F, 0.0F, 1.4F, 0.6F, 1.6F, {0.10F, 0.05F, 0.02F}, "", 0.30F},
+    Body{"rhodochrosite", 1, 9.0F, 3.5F, 0.8F, {0.88F, 0.66F, 0.58F}, {0.54F, 0.095F, 0.100F}, 0.34F, 0.30F, 0.0F, 0.0F, 0.0F, 1.2F, 0.15F, 1.4F, {0.10F, 0.05F, 0.03F}, "", 0.16F},
+    Body{"tigers-eye", 2, 20.0F, 1.0F, 1.7F, {0.030F, 0.050F, 0.075F}, {0.050F, 0.016F, 0.006F}, 0.06F, 0.36F, 0.16F, 0.0F, 0.0F, 1.0F, 1.0F, 1.0F, {1.0F, 0.50F, 0.095F}, "", 0.25F},
+    Body{"olivine", 3, 2.6F, 2.0F, 10.0F, {0.045F, 0.27F, 0.050F}, {0.012F, 0.011F, 0.011F}, 0.05F, 0.035F, 0.09F, 0.0F, 0.0F, 1.2F, 1.4F, 1.0F, {0.20F, 0.13F, 0.050F}, "basalt", 0.05F}};
+// Light swallowed per unit so that a thick piece throws back `tone` when `aside` turns light about: of the share a that lives on at every turn, a / (1 + sqrt(3 (1 - a))) comes back
+Vec3 swallowed(Vec3 tone, float aside) {
+    const auto one = [&](float r) { r = std::clamp(r, 0.002F, 0.97F); float lo = 0.0F, hi = 1.0F; for (int i = 0; i < 40; ++i) { const float a = 0.5F * (lo + hi); (a / (1.0F + std::sqrt(3.0F * (1.0F - a))) < r ? lo : hi) = a; } return aside * (1.0F - lo) / std::max(lo, 1.0e-4F); };
+    return {one(tone.x), one(tone.y), one(tone.z)};
+}
 const char* const kPoses[] = {"lying", "up", "down"};
 } // namespace
 
@@ -78,13 +97,21 @@ bool grow_gem(const std::string& name, std::map<std::string, std::string>& setti
     if (std::find(std::begin(kPoses), std::end(kPoses), pose) == std::end(kPoses)) { set_error(error, "pose is lying, up (table to the sky) or down (table on the ground)"); return false; }
 
     geo::GemCutDials d; float size = 0.03F, count = 1.0F, reflections = film ? 14.0F : 8.0F, fire = 1.0F, depth = 1.0F, haze = 1.0F, strength = 1.0F, patch = 1.0F, more = g.more, clarity = 1.0F, doubling = 1.0F, pleo = 1.0F, glow = 1.0F, mains = 0.0F; d.index = g.ior; Float3 tint{g.tint.x, g.tint.y, g.tint.z};
-    Float3 through{g.through.x, g.through.y, g.through.z}; const bool star = g.effect == GemEffect::Star, change = g.effect == GemEffect::Change, opal = g.effect == GemEffect::Opal;
+    Float3 through{g.through.x, g.through.y, g.through.z}; const bool star = g.effect == GemEffect::Star, change = g.effect == GemEffect::Change, opal = g.effect == GemEffect::Opal, solid = g.effect == GemEffect::Body;
+    Body b{}; if (solid) b = *std::find_if(kBodies.begin(), kBodies.end(), [&](const Body& k) { return name == k.name; }); float translucence = 1.0F;
     if (!take_number(settings, "size", size, 0.002F, 10.0F, error) || !take_number(settings, "count", count, 1.0F, 40.0F, error) || !take_number(settings, "ratio", d.ratio, 1.0F, 4.0F, error) || !take_number(settings, "table", d.table, 0.2F, 0.9F, error) ||
         !take_number(settings, "crown", d.crown, 10.0F, 55.0F, error) || !take_number(settings, "pavilion", d.pavilion, 20.0F, 60.0F, error) || !take_number(settings, "girdle", d.girdle, 0.005F, 0.3F, error) || !take_number(settings, "dome", d.dome, 0.15F, 1.5F, error) ||
         !take_number(settings, "cutter", d.skill, 0.0F, 1.0F, error) || !take_number(settings, "facets", mains, 5.0F, 16.0F, error) || !take_number(settings, "star", d.star, 0.2F, 0.8F, error) || !take_number(settings, "halves", d.halves, 0.4F, 0.92F, error) || !take_number(settings, "culet", d.culet, 0.0F, 0.3F, error) ||
         !take_number(settings, "doubling", doubling, 0.0F, 3.0F, error) || !take_number(settings, "two_color", pleo, 0.0F, 1.5F, error) || !take_number(settings, "red_glow", glow, 0.0F, 15.0F, error) || !take_number(settings, "wobble", d.wobble, 0.0F, 1.0F, error) || !take_number(settings, "reflections", reflections, 2.0F, 24.0F, error) || !take_number(settings, "fire", fire, 0.0F, 4.0F, error) || !take_number(settings, "depth", depth, 0.0F, 4.0F, error) ||
         !take_number(settings, "haze", haze, 0.0F, 4.0F, error) || !take_number(settings, "clarity", clarity, 0.0F, 1.0F, error) || !take_color(settings, "color", through, error)) return false;
-    if (g.effect != GemEffect::None && !change && (!take_number(settings, "effect", strength, 0.0F, 4.0F, error) || !take_number(settings, "patch", patch, 0.2F, 5.0F, error))) return false;
+    if (solid) { // what it is made of
+        const auto tone = [&](const char* key, Vec3& v) { Float3 c{v.x, v.y, v.z}; const bool good = take_color(settings, key, c, error); v = {c.x, c.y, c.z}; return good; };
+        if (!tone("second_color", b.second) || !tone("third_color", b.third) || !tone(b.mineral == 2.0F ? "silk_color" : b.mineral == 3.0F ? "bronze_color" : "skin_color", b.other) || !take_number(settings, "second", b.shareSecond, 0.0F, 1.0F, error) || !take_number(settings, "third", b.shareThird, 0.0F, 1.0F, error) ||
+            !take_number(settings, "translucence", translucence, 0.1F, 10.0F, error) || !take_number(settings, "patch", patch, 0.2F, 5.0F, error) || !take_number(settings, "veins", b.veins, 0.0F, 1.0F, error) || !take_number(settings, "specks", b.specks, 0.0F, 1.0F, error) || !take_number(settings, "skin", b.skin, 0.0F, 1.5F, error) ||
+            !take_number(settings, b.mineral == 1.0F ? "layers" : "cells", b.cells, 0.0F, 3.0F, error) || !take_number(settings, "silk", b.silk, 0.0F, 3.0F, error) || !take_number(settings, "bend", b.bend, 0.0F, 4.0F, error)) return false;
+    }
+    if (!take_number(settings, "roundness", d.round, 0.0F, 8.0F, error) || !take_number(settings, "uneven", d.uneven, 0.0F, 1.0F, error)) return false;
+    if (g.effect != GemEffect::None && !change && !solid && (!take_number(settings, "effect", strength, 0.0F, 4.0F, error) || !take_number(settings, "patch", patch, 0.2F, 5.0F, error))) return false;
     if (star && !take_number(settings, "rays", more, 4.0F, 12.0F, error)) return false;
     std::array<float, 4> play{0.0F, 455.0F, 700.0F, name == "boulder-opal" ? 0.36F : 0.0F}, body{0.40F, 0.18F, 0.0F, 0.0F}; if (opal) {
         std::string pattern = name == "white-opal" ? "fleck" : name == "boulder-opal" || name == "crystal-opal" ? "pinfire" : "patchy"; if (name == "boulder-opal") { body = {0.10F, 0.8F, 0.0F, 0.15F}; play[1] = 435.0F; play[2] = 610.0F; } if (name == "crystal-opal") body = {0.35F, 0.6F, 0.0F, 1.0F}; if (name == "white-opal") body = {0.55F, 0.35F, 0.0F, 0.5F}; if (const auto it = settings.find("pattern"); it != settings.end()) { pattern = it->second; settings.erase(it); }
@@ -96,7 +123,7 @@ bool grow_gem(const std::string& name, std::map<std::string, std::string>& setti
         if (play[2] < play[1]) std::swap(play[1], play[2]);
     }
     if (change && !take_number(settings, "warm", more, 0.0F, 1.0F, error)) return false;
-    if (g.effect != GemEffect::None && !take_color(settings, "effect_color", tint, error)) return false;
+    if (g.effect != GemEffect::None && !solid && !take_color(settings, "effect_color", tint, error)) return false;
 
     Float3 potch = name == "black-opal" ? Float3{0.070F, 0.100F, 0.150F} : name == "boulder-opal" ? Float3{0.52F, 0.36F, 0.20F} : name == "fire-opal" ? Float3{0.62F, 0.26F, 0.07F} : Float3{0.55F, 0.55F, 0.54F}; // dull opal: blue-grey, honey, orange, milk
     float held = 0.0F; if (!opal && !take_number(settings, "dop", held, -2.0F, 2.0F, error)) return false; // on a stick: 1 red wax, 2 glue; below 0: underneath
@@ -110,7 +137,7 @@ bool grow_gem(const std::string& name, std::map<std::string, std::string>& setti
         { const float u = lie.range(0.55F, 1.0F), t = lie.range(-0.35F, 1.0F), c = lie.range(0.0F, 3.6F), k = lie.range(-0.45F, 1.0F); seam.uneven = flawed * u; seam.tongues = flawed * std::max(0.0F, t); seam.cracks = std::floor(flawed * c); seam.specks = flawed * std::max(0.0F, k); }
     }
     d.mains = static_cast<int>(mains); const bool rough = cut == "rough"; if (rough && !take_number(settings, "broken", d.broken, 0.0F, 1.0F, error)) return false; Float3 rock{0.20F, 0.135F, 0.070F}; float cover = 0.45F;
-    OpalHost lies; float bark_wide = 0.0F; Float3 bark_tone{0.62F, 0.52F, 0.38F}, bark_edge{0.50F, 0.22F, 0.05F}; std::map<std::string, std::string> stone; std::string crust = name == "boulder-opal" ? "ironstone" : name == "black-opal" ? "claystone" : name == "crystal-opal" || name == "fire-opal" ? "tuff" : opal ? "sandstone" : "";
+    OpalHost lies; float bark_wide = 0.0F; Float3 bark_tone{0.62F, 0.52F, 0.38F}, bark_edge{0.50F, 0.22F, 0.05F}; std::map<std::string, std::string> stone; std::string crust = name == "boulder-opal" ? "ironstone" : name == "black-opal" ? "claystone" : name == "crystal-opal" || name == "fire-opal" ? "tuff" : opal ? "sandstone" : solid ? b.crust : ""; if (solid && crust.empty()) cover = 0.0F;
     if (rough) { // the rock it was found in: opal of Ethiopia and Mexico in volcanic tuff, that of Australia in sandstone or ironstone
         if (const auto it = settings.find("crust"); it != settings.end()) { crust = it->second == "none" ? "" : it->second; settings.erase(it); }
         for (auto it = settings.begin(); it != settings.end();) if (it->first.starts_with("crust_")) { stone.emplace(it->first.substr(6), it->second); it = settings.erase(it); } else ++it;
@@ -145,7 +172,12 @@ bool grow_gem(const std::string& name, std::map<std::string, std::string>& setti
     auto made = std::make_shared<geo::SpecimenScene>(); made->name = std::string("gem ") + g.name;
     geo::SpecimenMaterial m; m.name = g.name; m.kind = geo::OpticKind::Clear; m.ior = g.ior; m.abbe = g.fire > 0.0F && fire > 0.0F ? (g.ior - 1.0F) / (0.5847F * g.fire * fire) : 0.0F; m.pleochroism = {1.0F + (g.other.x - 1.0F) * pleo, 1.0F + (g.other.y - 1.0F) * pleo, 1.0F + (g.other.z - 1.0F) * pleo}; m.zones = {g.axis.x, g.axis.y, g.axis.z, 0.0F}; m.glow = {g.glow * glow, 0.02F * g.glow * glow, 0.05F * g.glow * glow}; m.birefringence = g.twice * doubling;
     m.base = m.base2 = {std::pow(through.x, 0.4F), std::pow(through.y, 0.4F), std::pow(through.z, 0.4F)};
-    m.absorb_a = m.absorb_b = m.absorb_c = gone(through); m.roughness = rough ? 0.03F : 0.008F; m.edge_round = 0.0F; m.cloud = {g.cloud * haze, 1.4F, 0.75F, 0.0F};
+    m.absorb_a = m.absorb_b = m.absorb_c = gone(through); m.roughness = rough ? solid ? 0.16F : 0.03F : 0.008F; m.edge_round = 0.0F; m.cloud = {g.cloud * haze, 1.4F, 0.75F, 0.0F};
+    if (solid) {
+        const float aside = b.dense * haze / translucence; const Vec3 main{through.x, through.y, through.z}; m.base = main; m.base2 = b.second; m.cloud = {aside, b.size / patch, b.more, 0.0F}; m.roughness = rough ? b.broken : 0.02F;
+        m.absorb_a = swallowed(main, aside) * depth; m.absorb_b = swallowed(b.second, aside * (b.mineral == 3.0F ? 1.0F : b.more)) * depth; m.absorb_c = swallowed(b.third, aside) * depth;
+        play = {b.mineral, b.shareSecond, b.shareThird, b.veins}; body = {b.specks, b.skin, b.cells, b.silk}; more = b.bend; const Vec3 o = b.mineral == 2.0F ? b.other : swallowed(b.other, aside * (b.mineral == 0.0F ? 2.6F : 1.0F)); tint = {o.x, o.y, o.z};
+    }
     // Natural stones keep healed cracks: feathery sheets that catch the light
     const float garden = std::clamp(0.35F * g.inside + (g.inside > 0.0F ? 2.0F * g.inside : 0.5F) * (1.0F - clarity), 0.0F, 1.0F);
     if (garden > 0.02F) m.veils = {1.0F + std::floor(4.0F * garden), 0.45F, 0.10F + 0.30F * garden, 0.0F};
@@ -175,7 +207,7 @@ bool grow_gem(const std::string& name, std::map<std::string, std::string>& setti
         const geo::CrystalFrame f = geo::specimen_detail::frame_from(about(up), about(side)); const float reach = w * std::max(1.0F, c.half_length);
         float x = 0.0F, z = 0.0F; if (n > 1) for (int tries = 0; tries < 400; ++tries) { const float far_ = std::sqrt(r.unit()) * (1.2F + 0.02F * static_cast<float>(tries)) * std::sqrt(static_cast<float>(n)), a = r.range(0.0F, 6.2831853F); x = far_ * std::cos(a); z = far_ * std::sin(a); if (std::none_of(taken.begin(), taken.end(), [&](const auto& t) { return std::hypot(t[0] - x, t[1] - z) < t[2] + reach; })) break; }
         taken.push_back({x, z, reach});
-        auto& k = geo::add_crystal(*made, std::move(form), {x, 0, z}, f, w, w * (c.dome.x > 0.0F ? c.dome.y : 0.8F), 0U, n == 1 ? 1.0F : r.range(0.85F, 1.18F)); k.dome = c.dome * w; k.frost = std::move(frost);
+        auto& k = geo::add_crystal(*made, std::move(form), {x, 0, z}, f, w, w * (c.dome.x > 0.0F ? c.dome.y : 0.8F), 0U, n == 1 ? 1.0F : r.range(0.85F, 1.18F)); k.dome = c.dome * w; k.dome_round = c.round; k.dome_taper = c.taper * (1.0F / w); k.frost = std::move(frost);
         k.id = geo::pcg_u32(seed * 7919U + static_cast<std::uint32_t>(i) * 104729U); const float lift = -k.lo.y; k.center.y += lift; k.lo.y += lift; k.hi.y += lift; // all stand on the same ground
     }
     std::shared_ptr<lapidary::GemOnBench> on_bench; if (n == 1 && geo::make_gem_cut(*shape, d).dome.x <= 0.0F) { // what a game needs to know to go on working on it

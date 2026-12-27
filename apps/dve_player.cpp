@@ -905,7 +905,7 @@ int run(int argc, char** argv) {
 
     if (options.lapidary) {
         if (!options.vulkan || plants != nullptr) { std::cerr << "dve_player: --lapidary needs --renderer vulkan and goes without --vegetation and --preset\n"; return kExitUsage; }
-        LapidaryBenchOptions bo; bo.machines = options.lapidaryMachines; bo.stone = options.lapidaryStone;
+        LapidaryBenchOptions bo; bo.machines = options.lapidaryMachines; bo.stone = options.lapidaryStone; bo.glass = options.quality != CpuRenderQuality::Fast;
         if (options.lapidarySave) bo.save = *options.lapidarySave; else if (!options.headless && !app->save_directory().empty()) bo.save = app->save_directory() / "lapidary.txt";
         if (bo.save.empty() || !std::filesystem::exists(bo.save)) bo.seed = options.headless ? 1U : static_cast<std::uint32_t>(std::chrono::system_clock::now().time_since_epoch().count() >> 8U);
         if (!(bench = LapidaryBench::open(bo, &error)) || (!options.lapidaryKeys.empty() && !bench->play(options.lapidaryKeys, &error))) { std::cerr << "dve_player: " << error << '\n'; return kExitContentError; }

@@ -18,7 +18,9 @@ constexpr Float3 kBlade{0.105F, 0.112F, 0.0F}, kShaft{0.0F, 0.167F, 0.0F}, kLap{
 constexpr Float3 kPivot{0.084F, 0.3714F, -0.02F}; constexpr float kLapTop = 0.220F, kQuill = 0.211F; // of the faceting machine, its arm at 45 degrees: where the quill hangs, and from there to the end of its pin
 constexpr float kTable = 0.1255F, kWheel = 0.0752F, kBelow = 24.0F * kDegrees; // saw table; radius of a wheel; how far below its middle a stone is held against it
 constexpr std::array<float, 8> kWheelAt{-0.148F, -0.193F, -0.238F, 0.148F, 0.193F, 0.238F, -0.281F, 0.281F}; // from coarse to the finest polish
-const char* const kParts[] = {"Bench", "BenchSaw_Body", "BenchSaw_Shaft", "CabbingMachine_Body", "CabbingMachine_WheelShaft", "FacetingMachine_Body", "FacetingMachine_Lap", "FacetingMachine_Mast", "FacetingMachine_Height", "FacetingMachine_Tilt", "FacetingMachine_Index", "DopSet", "Stick", "Laser", "Torch", "Dop", "DopWax", "DopGlue"};
+const char* const kParts[] = {"Bench", "DopSet", "Stick", "Laser", "Torch", "Dop", "DopWax", "DopGlue"};
+struct Stand { const char* name; Float3 place; }; const Stand kMachines[] = {{"BenchSaw", kSaw}, {"CabbingMachine", kCab}, {"FacetingMachine", kFacet}};
+constexpr std::array<float, 6> kLapRpm{900.0F, 900.0F, 900.0F, 700.0F, 500.0F, 250.0F}; // slower as the grit gets finer
 
 Float3 plus(Float3 a, Float3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
 Float3 minus(Float3 a, Float3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
@@ -32,7 +34,6 @@ Quaternion turn_to(Float3 a, Float3 b) {
     a = normalize(a); b = normalize(b); const float d = dot(a, b); if (d < -0.9999F) return quaternion_from_axis_angle(std::abs(a.x) < 0.9F ? normalize(Float3{0.0F, a.z, -a.y}) : normalize(Float3{-a.z, 0.0F, a.x}), 3.1415927F);
     return normalize(Quaternion{a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x, 1.0F + d});
 }
-RigidTransform about(Float3 pivot, Float3 axis, float radians, Float3 at) { const Quaternion q = quaternion_from_axis_angle(axis, radians); return make_rigid_transform(plus(at, minus(pivot, rotate(q, pivot))), q); }
 }
 
 LapidaryBench::LapidaryBench(const LapidaryBenchOptions& options) : options_(options), game_(options.rules, {}, options.seed) {}
@@ -44,6 +45,12 @@ std::unique_ptr<LapidaryBench> LapidaryBench::open(const LapidaryBenchOptions& o
         auto read = read_dmesh(options.machines / (std::string(name) + ".dmesh")); if (!read) return fail("lapidary: " + (options.machines / (std::string(name) + ".dmesh")).string() + ": " + read.error);
         b->parts_.emplace_back(name, std::make_shared<const CookedPolygonAsset>(std::move(read.asset)));
     }
+    for (const Stand& m : kMachines) {
+        const auto file = options.machines / (std::string(m.name) + ".dverig"); auto read = read_dverig(file); if (!read) return fail("lapidary: " + file.string() + ": " + read.error + " (docs/LAPIDARY.md says how the machines are made)");
+        Rig r; r.name = m.name; r.place = m.place; r.model = std::make_unique<RigInstance>(std::make_shared<const RiggedModelAsset>(std::move(read.asset)));
+        for (const char* hidden : {"FacetingMachine_AngleDigits", "FacetingMachine_SpeedDigits", "M_GemAmber"}) (void)r.model->set_part_visible(hidden, false); // live digits, and the player's own stone
+        b->rigs_.push_back(std::move(r));
+    }
     std::string why;
     if (!options.save.empty() && std::filesystem::exists(options.save)) {
         std::ifstream in(options.save, std::ios::binary); std::string text{std::istreambuf_iterator<char>(in), {}};
@@ -53,7 +60,7 @@ std::unique_ptr<LapidaryBench> LapidaryBench::open(const LapidaryBenchOptions& o
     if (b->game_.stone() == nullptr) b->game_.take_next();
     if (b->game_.stone() == nullptr) return fail("lapidary: there are no rough opals among the presets");
     b->grow(true); if (!b->take_grown(true)) return fail("lapidary: " + b->words_);
-    b->say("1 saw  2 grinder  3 dome  4 polish  arrows aim  5 facets  T torch  B turn over  [ ] less, more  Enter work  F finish  N next stone"); b->settle(); return b;
+    b->say("1 saw  2 grinder  3 dome  4 polish  arrows aim  5 facets  T torch  B turn over  [ ] less, more  Enter work  F finish  N next stone  V step back"); b->settle(); return b;
 }
 
 namespace { const char* kLapsWork(int lap) { return lap <= 1 ? "cutting facets" : lap + 1 < static_cast<int>(lapidary::kLaps.size()) ? "smoothing facets" : "polishing facets"; } }
@@ -130,7 +137,7 @@ bool LapidaryBench::busy() const noexcept { return running_ >= 0.0 || setting_ >
 
 bool LapidaryBench::key(std::string_view name, bool down) {
     if (name == "return") { if (!down) { held_ = -1.0; return true; } if (held_ >= 0.0) return true; held_ = 0.0; }
-    else if (!down) return name == "1" || name == "2" || name == "3" || name == "4" || name == "5" || name == "t" || name == "left" || name == "right" || name == "up" || name == "down" || name == "[" || name == "]" || name == "f" || name == "n" || name == "b" || (game_.machine() == Machine::Facet && (name == "tab" || name == "p" || name == "w" || name == "h"));
+    else if (!down) return name == "1" || name == "2" || name == "3" || name == "4" || name == "5" || name == "t" || name == "left" || name == "right" || name == "up" || name == "down" || name == "[" || name == "]" || name == "f" || name == "n" || name == "b" || name == "v" || (game_.machine() == Machine::Facet && (name == "tab" || name == "p" || name == "w" || name == "h"));
     idle_ = 0.0; std::string why; const Machine m = game_.machine(); const bool aims = m == Machine::Saw || m == Machine::Grinder;
     if (name == "return") {
         if (running_ >= 0.0) return true;
@@ -138,6 +145,7 @@ bool LapidaryBench::key(std::string_view name, bool down) {
         workedSide_ = side(); inspect_ = 0.0; torch_ = false; if (!game_.work(&why)) { held_ = -1.0; say(why); return true; }
         running_ = 0.0; length_ = m == Machine::Facet ? 0.8 + 0.11 * game_.round().count : m == Machine::Saw ? 2.6 : m == Machine::Dome ? 2.4 : 1.1; grow(true); if (m == Machine::Facet) crown_ = game_.crown_out(); say(m == Machine::Facet ? (kLapsWork(game_.lap())) : m == Machine::Saw ? "sawing" : m == Machine::Polish ? "polishing" : m == Machine::Dome ? "shaping the dome" : "grinding"); return true;
     }
+    if (name == "v") { back_ = !back_; return true; }
     if (running_ >= 0.0 && (name != "left" && name != "right" && name != "up" && name != "down" && name != "[" && name != "]")) return true; // hands are full
     if (name == "1" || name == "2" || name == "3" || name == "4" || name == "5") {
         game_.choose(static_cast<Machine>(name[0] - '1')); inspect_ = 0.0; crown_ = game_.crown_out();
@@ -168,7 +176,7 @@ bool LapidaryBench::key(std::string_view name, bool down) {
 
 void LapidaryBench::update(double seconds) {
     seconds = std::clamp(seconds, 0.0, 0.25); game_.tick(seconds); idle_ += seconds; sinceSave_ += seconds; const bool works = running_ >= 0.0;
-    dark_ += ((torch_ ? 1.0F : 0.0F) - dark_) * static_cast<float>(1.0 - std::exp(-7.0 * seconds)); spin_ = std::fmod(spin_ + static_cast<float>(seconds) * (works ? 47.0F : 9.0F), 6.2831853F); atSaw_ += ((game_.machine() == Machine::Saw ? 1.0F : 0.0F) - atSaw_) * static_cast<float>(1.0 - std::exp(-5.0 * seconds));
+    away_ += ((back_ && !torch_ ? 1.0F : 0.0F) - away_) * static_cast<float>(1.0 - std::exp(-5.0 * seconds)); dark_ += ((torch_ ? 1.0F : 0.0F) - dark_) * static_cast<float>(1.0 - std::exp(-7.0 * seconds)); turn_machines(seconds); atSaw_ += ((game_.machine() == Machine::Saw ? 1.0F : 0.0F) - atSaw_) * static_cast<float>(1.0 - std::exp(-5.0 * seconds));
     if (setting_ > 0.0) { setting_ -= seconds; if (setting_ <= 0.0) { setting_ = 0.0; say("set hard: now the crown"); } }
     if (inspect_ > 0.0) inspect_ = std::max(0.0, inspect_ - seconds);
     if (works) { running_ += seconds; if (running_ >= length_ && !growing_.valid()) { running_ = -1.0; inspect_ = game_.machine() == Machine::Saw ? 6.0 : 0.0; if (game_.machine() == Machine::Facet) { const float go = game_.to_go() * 500.0F * game_.size(); char t[96]; if (go > 0.02F) std::snprintf(t, sizeof t, "%.2f mm to go", static_cast<double>(go)); else std::snprintf(t, sizeof t, "%s", game_.judge().words.c_str()); say(t); } else say(game_.judge().words); } }
@@ -184,28 +192,49 @@ void LapidaryBench::update(double seconds) {
     look_ = plus(times(look_, 1.0F - near_), times(spot(), near_)); closer_ += (nearness() - closer_) * 0.35F * near_; settle();
 }
 void LapidaryBench::settle() {
-    if (fresh_ && look_.x == 0.0F && look_.y == 0.0F) { look_ = spot(); stone_ = rest(); closer_ = nearness(); } fresh_ = false; if (field_.groups.empty()) return;
+    if (fresh_ && look_.x == 0.0F && look_.y == 0.0F) { look_ = spot(); stone_ = rest(); closer_ = nearness(); } fresh_ = false; pose_machines(); if (field_.groups.empty()) return;
     const auto& gem = field_.groups.front().plant->gem; const Float3 middle = gem ? Float3{gem->middle[0], gem->middle[1], gem->middle[2]} : Float3{}; const Float3 at = minus(minus(stone_.place, look_), rotate(stone_.turn, middle));
     for (auto& g : field_.groups) for (auto& i : g.instances) { i.x = at.x; i.y = at.y; i.z = at.z; i.qx = stone_.turn.x; i.qy = stone_.turn.y; i.qz = stone_.turn.z; i.qw = stone_.turn.w; }
 }
 vegetation::VegetationViewpoint LapidaryBench::view() const {
     vegetation::VegetationViewpoint p; p.name = "bench"; const float saw = atSaw_; p.position = times(Float3{0.03F + 0.19F * saw, 0.115F + 0.045F * saw, 0.26F - 0.04F * saw}, closer_); p.target = {0.0F, 0.004F, 0.0F}; p.verticalFieldOfViewRadians = 0.62F; p.light = field_.light;
+    if (away_ > 0.001F) { // the whole machine
+        const Float3 at = plus(minus(game_.machine() == Machine::Saw ? kSaw : game_.machine() == Machine::Facet ? kFacet : kCab, look_), {0.0F, 0.20F, 0.0F}); const float k = ease(away_);
+        p.position = plus(times(p.position, 1.0F - k), times(plus(at, {-0.22F, 0.26F, 0.98F}), k)); p.target = plus(times(p.target, 1.0F - k), times(at, k));
+    }
     if (dark_ > 0.01F && !field_.groups.empty()) { // the workshop goes dim, and a warm lamp lies against the stone
         p.light.sun *= 1.0F - 0.85F * dark_; p.light.dark = 0.80F * dark_; const auto& gem = field_.groups.front().plant->gem; const geo::Vec3 at = game_.touch(), n = side(); auto& l = p.light.lamp;
         l.strength = (game_.shine().lit ? 0.55F : 0.06F) * dark_; l.color = {1.0F, 0.80F, 0.56F}; l.atEye = false; l.reachMeters = 0.020F; l.radiusMeters = 0.0015F; l.coneDegrees = 60.0F; const Float3 into = normalize(rotate(stone_.turn, f(n * -1.0F))); l.turnDegrees = std::atan2(into.x, -into.z) / kDegrees; l.tiltDegrees = std::asin(std::clamp(into.y, -1.0F, 1.0F)) / kDegrees; l.place = plus(minus(stone_.place, look_), rotate(stone_.turn, plus(times(f(at), gem ? gem->unit : 0.015F), times(f(n), 0.0025F))));
     } return p;
 }
+void LapidaryBench::bend_bone(Rig& rig, std::string_view bone, float degrees, Float3 slide) {
+    if (const auto b = find_bone(rig.model->model().skeleton, bone)) (void)rig.model->set_bone_offset(*b, {slide, quaternion_from_axis_angle({0.0F, 1.0F, 0.0F}, degrees * kDegrees)});
+}
+void LapidaryBench::turn_machines(double seconds) {
+    const bool works = running_ >= 0.0; const auto wanted = [&](std::size_t i) { const Machine m = game_.machine(); if (i == 0U) return m == Machine::Saw ? (works ? 4400.0F : 1200.0F) : 0.0F; if (i == 1U) return m != Machine::Saw && m != Machine::Facet ? 1725.0F : 0.0F; return m == Machine::Facet && game_.clear() ? kLapRpm[std::min(static_cast<std::size_t>(game_.lap()), kLapRpm.size() - 1U)] : 0.0F; };
+    for (std::size_t i = 0; i < rigs_.size(); ++i) { Rig& r = rigs_[i]; r.rpm += (wanted(i) - r.rpm) * static_cast<float>(1.0 - std::exp(-3.0 * seconds)); if (r.rpm < 1.0F) r.rpm = 0.0F; r.turned = std::fmod(r.turned + r.rpm * 6.0F * static_cast<float>(seconds), 360.0F); }
+}
+// Switches, valves, arm and displays follow the work
+void LapidaryBench::pose_machines() {
+    const Machine m = game_.machine(); const bool works = running_ >= 0.0, glass = options_.glass || (back_ && !torch_); (void)rigs_[0].model->set_part_visible("M_ClearGuard", glass && m == Machine::Saw); (void)rigs_[1].model->set_part_visible("M_ClearTube", glass && m != Machine::Saw && m != Machine::Facet); // glass costs time even out of sight
+    Rig &saw = rigs_[0], &cab = rigs_[1], &facet = rigs_[2]; const auto is_on = [](const Rig& r) { return r.rpm > 0.0F; };
+    bend_bone(saw, "Shaft", saw.turned); bend_bone(saw, "PowerRocker", is_on(saw) ? 7.0F : 0.0F); bend_bone(saw, "SpeedKnob", -270.0F * saw.rpm / 10000.0F);
+    const bool grinds = m != Machine::Saw && m != Machine::Facet; const std::size_t wheel = m == Machine::Grinder ? 0U : m == Machine::Dome ? 1U : static_cast<std::size_t>(game_.grit());
+    bend_bone(cab, "WheelShaft", cab.turned); bend_bone(cab, "PowerRocker", is_on(cab) ? 8.0F : 0.0F); bend_bone(cab, "LampSwitch", 0.0F, {0.0F, grinds ? -0.0018F : 0.0F, 0.0F}); (void)cab.model->set_material("M_LED", {std::nullopt, grinds ? Float3{6.0F, 5.6F, 4.8F} : Float3{}, std::nullopt, {}});
+    constexpr std::array<const char*, 6> valves{"Valve_L0", "Valve_L1", "Valve_L2", "Valve_R0", "Valve_R1", "Valve_R2"}; for (std::size_t i = 0; i < valves.size(); ++i) bend_bone(cab, valves[i], grinds && i == wheel ? 200.0F : 0.0F); // water on the wheel in use
+    const bool cuts = m == Machine::Facet && game_.clear() && !field_.groups.empty() && field_.groups.front().plant->gem; const Arm a = cuts ? arm() : Arm{plus(kFacet, kPivot), 45.0F * kDegrees, 0.0F, {}}; const Float3 over = minus(minus(a.pivot, kFacet), kPivot);
+    bend_bone(facet, "Lap", facet.turned); bend_bone(facet, "Mast", 0.0F, {over.x, 0.0F, over.z}); bend_bone(facet, "Height", 0.0F, {0.0F, over.y, 0.0F}); bend_bone(facet, "Tilt", a.lean / kDegrees - 45.0F); bend_bone(facet, "Index", -a.turn / kDegrees);
+    bend_bone(facet, "SpeedKnob", -270.0F * facet.rpm / 2800.0F); bend_bone(facet, "WaterValve", cuts && works ? 90.0F : 0.0F); bend_bone(facet, "IndexPin", 0.0F, {0.0F, cuts && works && std::abs(std::remainder(a.turn / kDegrees, 3.75F)) > 0.2F ? -0.0025F : 0.0F, 0.0F}); // drawn while the wheel turns
+    char t[16]; std::snprintf(t, sizeof t, "%.2f", static_cast<double>(a.lean / kDegrees)); (void)facet.model->set_material("M_Display_Angle", {std::nullopt, std::nullopt, std::string(t), {0.02F, 0.03F, 0.02F}});
+    std::snprintf(t, sizeof t, "%.0f", 10.0 * std::round(static_cast<double>(facet.rpm) / 10.0)); (void)facet.model->set_material("M_Display_Speed", {std::nullopt, std::nullopt, std::string(t), {1.0F, 1.0F, 1.0F}});
+}
 void LapidaryBench::add_objects(std::vector<GameRenderObject>& to) const {
     const Float3 low = times(look_, -1.0F); const auto& gem = field_.groups.empty() ? nullptr : field_.groups.front().plant->gem; const bool saw = game_.machine() == Machine::Saw, facets = game_.machine() == Machine::Facet;
-    const Arm arm_ = facets && gem && game_.clear() ? arm() : Arm{plus(kFacet, kPivot), 45.0F * kDegrees, 0.0F, {}}; const Float3 over = minus(minus(arm_.pivot, kFacet), kPivot); const float lean = 45.0F * kDegrees - arm_.lean;
-    for (std::size_t i = 0; i < parts_.size(); ++i) {
-        const auto& [name, mesh] = parts_[i]; GameRenderObject o; o.id = 0x7FE00000U + i; o.kind = GameGeometryKind::Polygon; o.polygon = mesh.get(); o.collision = false; RigidTransform t = make_rigid_transform({}, {});
+    GameRenderObject o; o.id = 0x7FE00000U; o.kind = GameGeometryKind::Polygon; o.collision = false; std::vector<RigDrawItem> items;
+    for (const Rig& r : rigs_) { items.clear(); r.model->draw_items(1.0F, items); for (const RigDrawItem& i : items) { ++o.id; o.polygon = i.mesh; o.transform = i.transform; o.transform.position = plus(plus(low, r.place), i.transform.position); to.push_back(o); } }
+    for (const auto& [name, mesh] : parts_) {
+        ++o.id; o.polygon = mesh.get(); RigidTransform t = make_rigid_transform({}, {});
         if (name == "Bench") t.position = plus(low, {0.12F, 0.0F, 0.0F});
-        else if (name == "BenchSaw_Body") t.position = plus(low, kSaw); else if (name == "BenchSaw_Shaft") t = about(kBlade, {1.0F, 0.0F, 0.0F}, spin_, plus(low, kSaw)); else if (name == "CabbingMachine_Body") t.position = plus(low, kCab); else if (name == "CabbingMachine_WheelShaft") t = about(kShaft, {1.0F, 0.0F, 0.0F}, spin_, plus(low, kCab));
-        else if (name == "FacetingMachine_Body") t.position = plus(low, kFacet); else if (name == "FacetingMachine_Lap") t = about(kLap, {0.0F, 1.0F, 0.0F}, facets ? spin_ : 0.0F, plus(low, kFacet));
-        else if (name == "FacetingMachine_Mast") t.position = plus(low, plus(kFacet, {over.x, 0.0F, 0.0F})); else if (name == "FacetingMachine_Height") t.position = plus(low, plus(kFacet, over));
-        else if (name == "FacetingMachine_Tilt") t = about(kPivot, {0.0F, 0.0F, 1.0F}, lean, plus(low, plus(kFacet, over)));
-        else if (name == "FacetingMachine_Index") { const Quaternion q = multiply(quaternion_from_axis_angle({0.0F, 0.0F, 1.0F}, lean), quaternion_from_axis_angle({-0.70710678F, -0.70710678F, 0.0F}, arm_.turn)); t = make_rigid_transform(plus(plus(low, plus(kFacet, over)), minus(kPivot, rotate(q, kPivot))), q); }
         else if (name == "Torch") { if (!torch_ || !gem) continue; const geo::Vec3 n = side(); t = make_rigid_transform(plus(minus(stone_.place, look_), rotate(stone_.turn, plus(times(f(game_.touch()), gem->unit), times(f(n), 0.001F)))), multiply(stone_.turn, turn_to({0.0F, 1.0F, 0.0F}, f(n * -1.0F)))); }
         else if (name == "Dop" || name == "DopWax" || name == "DopGlue") {
             const std::string& made = game_.make(); const bool wax = made.find(" dop=1") != std::string::npos || made.find(" dop=-1") != std::string::npos; if (!facets || !gem || made.find(" dop=") == std::string::npos || (name == "Dop" ? down() > 0.4F : (name == "DopWax") != wax)) continue; // on the machine its own pin holds the stone

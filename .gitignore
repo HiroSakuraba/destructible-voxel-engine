@@ -12,8 +12,6 @@ out/
 compile_commands.json
 **/.dve/user/workspace.txt
 
-# Lapidary machines split from the rigged models, 22 MB; made by scripts/lapidary/split_machines.py (docs/LAPIDARY.md)
-/assets/lapidary/BenchSaw_*.dmesh
-/assets/lapidary/CabbingMachine_*.dmesh
-/assets/lapidary/FacetingMachine_*.dmesh
+# Lapidary machines and dops, 23 MB; made by scripts/lapidary/cook_machines.py (docs/LAPIDARY.md)
+/assets/lapidary/*.dverig
 /assets/lapidary/DopSet.dmesh

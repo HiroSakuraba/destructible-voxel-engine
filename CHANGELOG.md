@@ -1,5 +1,7 @@
 # Unreleased — Procedural plants, bark, rocks and ground
 
+- The gem cutter's workshop uses the rigged machines whole: switches, knobs, water valves, lamp, index pin and live displays follow the
+  work, and `V` steps back to see them. `scripts/lapidary/cook_machines.py` makes the files.
 - Rigged models: `dve_cook_rig` turns a glTF file with a skeleton and clips into a `.dverig`, whose bones a script can turn, slide, stretch and pick
   (`world.rig_turn`, `world.rig_play` and others, `bone` in `world.raycast`), with saves, live digits on screens and `mouse:x` / `mouse:y` bindings. See `docs/rigged-models.md`.
 - The Vulkan player draws scenes with glass at every `--quality` (fast and balanced used to stop with an error), and sends only what is new

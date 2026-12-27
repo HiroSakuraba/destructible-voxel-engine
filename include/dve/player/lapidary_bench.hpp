@@ -13,16 +13,18 @@
 #include "dve/game_world.hpp"
 #include "dve/lapidary.hpp"
 #include "dve/polygon_asset.hpp"
+#include "dve/rigged_model.hpp"
 #include "dve/vegetation.hpp"
 
 namespace dve {
 
 struct LapidaryBenchOptions {
-    std::filesystem::path machines{"assets/lapidary"}; // .dmesh parts
+    std::filesystem::path machines{"assets/lapidary"}; // .dverig machines and .dmesh parts
     std::filesystem::path save;                        // progress; empty: nothing is kept
     lapidary::Rules rules{};
     std::string stone;                                 // to begin with; empty: the saved one, or the next in the box
     std::uint32_t seed{1U};
+    bool glass{};                                      // the clear guard and hose from close by as well: a tenfold cost
 };
 
 class LapidaryBench {
@@ -66,13 +68,18 @@ private:
     // The arm of the faceting machine: where its pivot is, how far the quill leans from upright and how far it is turned (metres, radians)
     struct Arm { Float3 pivot{}; float lean{}, turn{}; Pose stone{}; };
     [[nodiscard]] Arm arm() const;
+    // A machine with its bones: docs/rigged-models.md. rpm is what its shaft does now
+    struct Rig { std::string name; Float3 place{}; std::unique_ptr<RigInstance> model; float turned{}, rpm{}; };
+    static void bend_bone(Rig& rig, std::string_view bone, float degrees, Float3 slide = {}); // about its own y axis; metres
+    void turn_machines(double seconds); void pose_machines();
     [[nodiscard]] float down() const noexcept; // 0 in the hand, 1 on the lap
 
     LapidaryBenchOptions options_; lapidary::Game game_; vegetation::VegetationField field_;
     std::vector<std::pair<std::string, std::shared_ptr<const CookedPolygonAsset>>> parts_;
+    std::vector<Rig> rigs_; // saw, cabbing machine, faceting machine
     std::future<Grown> growing_; std::string shown_, asked_; bool shownDraft_{}, askedDraft_{};
     Pose stone_{}; Float3 look_{}; bool fresh_{true};
-    double running_{-1.0}, length_{1.0}, idle_{}, held_{-1.0}, sinceSave_{}, inspect_{}, setting_{}; float spin_{}, atSaw_{}, closer_{1.0F}, dark_{}; bool torch_{}, crown_{}; // held to the stone; seen from above
+    double running_{-1.0}, length_{1.0}, idle_{}, held_{-1.0}, sinceSave_{}, inspect_{}, setting_{}; float atSaw_{}, closer_{1.0F}, dark_{}; bool torch_{}, crown_{}, back_{}; float away_{}; // held to the stone; seen from above; a step back, to see the whole machine
     geo::Vec3 workedSide_{0, 1, 0}; std::string words_, title_;
 };
 

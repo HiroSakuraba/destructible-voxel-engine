@@ -19,6 +19,7 @@ dve_player examples/vegetation_starter --renderer vulkan --lapidary
 | `[` `]` | take off less or more (dome: shorter or longer) |
 | `Enter` | run the machine once; held down, the grinder and the polishing wheels keep going |
 | `F` | finished: score the stone, put it away, take the next one |
+| `V` | step back to see the whole machine, and close again |
 | `N` | put the stone aside unscored and take another; at the faceting machine a clear one |
 | `L` `V` | next kind of light, next way of seeing |
 | `Esc` | leave; the progress is kept |
@@ -99,27 +100,30 @@ Twelve clear roughs lie in the box, amethyst first. The order is that of real fa
 
 ## Machines
 
-The parts are in `assets/lapidary`: one `.dmesh` for each piece that moves by itself. The bench, the dop stick and
-the red frame, the torch and the brass stick with its wax and glue (`scripts/lapidary/small_parts.py`) are in the repository; the machines are not (22 MB, and soon to be replaced), so make them once as below. The saw, cabbing machine, faceting
-machine and dops come from the project owner's rigged Blender models. **These split parts are a stand-in** until the
-engine can load the rigged models whole, with their switches, valves and clips; then `LapidaryBench::add_objects()` is
-the one place to change. Every vertex of the models follows exactly one bone, so `scripts/lapidary/split_machines.py`
-cuts each machine at the bones that move here (saw shaft, wheels, lap, and the mast, slide, tilt and index wheel of the faceting machine). It leaves the clear blade guard and hoses out: the
-player draws no see-through materials on ordinary meshes.
+The saw, the cabbing machine and the faceting machine are the project owner's rigged Blender models, one `.dverig` each
+([rigged models](rigged-models.md)). Switches, knobs, water valves, the lamp, the index pin and both displays follow the
+work: the arm shows the angle of the facet, the panel the speed of the lap. The bench, the dop stick, the red frame, the
+torch and the brass stick with its wax and glue (`scripts/lapidary/small_parts.py`) are plain `.dmesh` files in the
+repository. The machines and the dops are not (23 MB), so cook them once:
 
 ```
-python scripts/lapidary/split_machines.py GAME_FOLDER OUT_FOLDER
-dve_cook_mesh OUT_FOLDER/BenchSaw_Body.glb --output assets/lapidary/BenchSaw_Body.dmesh   # and so on for every file there
+python scripts/lapidary/cook_machines.py GAME_FOLDER BUILD_FOLDER    # .glb files and controls.json; dve_cook_rig and dve_cook_mesh
 ```
 
-`--lapidary-machines FOLDER` uses other parts with the same names. Where a stone meets each machine is in the constants
+The files in GAME_FOLDER are only read. The script gives the faceting machine one bone the model lacks, `Mast`, because on
+a real machine the whole mast slides towards the lap. A model that has its own `Mast` bone keeps it.
+
+`LapidaryBench::pose_machines()` moves the bones. The clear blade guard and hose are drawn after a step back, or always with
+`--quality balanced` or `reference`: following light through glass takes ten times as long as the rest of the picture.
+
+`--lapidary-machines FOLDER` uses other machines and parts with the same names. Where a stone meets each machine is in the constants
 at the top of `src/player/lapidary_bench.cpp`.
 
 ## Pictures and tests without a window
 
 ```
 dve_player examples/vegetation_starter --headless --renderer vulkan --frames 8 --still --screenshot cut.png \
-    --lapidary-stone opal-boulder-rough --lapidary-keys "1,],],return,2,return*4"
+    --lapidary-stone opal-rough-black --lapidary-keys "1,],],return,2,return*4"
 ```
 
 `--lapidary-stone rough-amethyst --lapidary-keys "5,return*6,tab,return*4"` begins an amethyst.

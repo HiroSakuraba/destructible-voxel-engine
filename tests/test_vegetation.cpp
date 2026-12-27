@@ -623,6 +623,17 @@ void jaspers() {
         const auto cubes = crystals_to_voxels(*p.crystals, 0.001F, 1U); double solid = 0.0; for (std::size_t t = 0; t + 2U < m.triangles.size(); t += 3U) solid += geo::dot3(m.positions[m.triangles[t]], geo::cross3(m.positions[m.triangles[t + 1U]], m.positions[m.triangles[t + 2U]])) / 6.0; solid = std::abs(solid) * std::pow(p.crystals->unit / 0.001, 3.0);
         check(std::abs(static_cast<double>(cubes->object.occupied_voxel_count()) / solid - 1.0) < 0.06, std::string(stone) + ": cubes and polygons are not the same stone");
     }
+    { // a handful: every piece has the surface of its own block, at its own size, and cubes fill all of them
+        const PlantAsset p = grow("gem:jade", {{"cut", "rough"}, {"count", "3"}, {"size", "0.06"}}, 8U); const auto& all = p.crystals->scene->crystals; check(all.size() == 3U, "three rough pieces"); double solid = 0.0; std::set<const geo::CrystalSkin*> skins;
+        for (std::size_t i = 0; i < all.size(); ++i) {
+            const auto& c = all[i]; if (!c.skin) { check(false, "a piece of a handful has flat faces"); continue; } skins.insert(c.skin.get()); const auto& m = c.skin->mesh; float over = -9.0F, off = 0.0F; geo::Vec3 lo{9, 9, 9}, hi{-9, -9, -9}, low{9, 9, 9}, high{-9, -9, -9};
+            for (const geo::Vec3 q : m.positions) { float e = -9.0F; for (const auto& f : c.form) e = std::max(e, geo::dot3(f.n, q) - f.d); over = std::max(over, e); off = std::max(off, std::abs(c.skin->distance(q))); lo = {std::min(lo.x, q.x), std::min(lo.y, q.y), std::min(lo.z, q.z)}; hi = {std::max(hi.x, q.x), std::max(hi.y, q.y), std::max(hi.z, q.z)}; }
+            for (const geo::Vec3 q : geo::specimen_detail::corners(c.form)) { low = {std::min(low.x, q.x), std::min(low.y, q.y), std::min(low.z, q.z)}; high = {std::max(high.x, q.x), std::max(high.y, q.y), std::max(high.z, q.z)}; }
+            check(over < 0.03F && off < 0.03F, "piece " + std::to_string(i) + " of a handful sticks out of its block by " + std::to_string(over)); check(geo::length3(hi - lo) > 0.6F * geo::length3(high - low), "piece " + std::to_string(i) + " of a handful is too small for its block");
+            double part = 0.0; for (std::size_t t = 0; t + 2U < m.triangles.size(); t += 3U) part += geo::dot3(m.positions[m.triangles[t]], geo::cross3(m.positions[m.triangles[t + 1U]], m.positions[m.triangles[t + 2U]])) / 6.0; solid += std::abs(part);
+        }
+        check(skins.size() == 3U, "a handful shares one broken surface"); const auto cubes = crystals_to_voxels(*p.crystals, 0.001F, 1U); solid *= std::pow(p.crystals->unit / 0.001, 3.0); check(cubes && std::abs(static_cast<double>(cubes->object.occupied_voxel_count()) / solid - 1.0) < 0.06, "a handful: cubes and polygons are not the same stones");
+    }
     const PlantAsset a = grow("gem:ocean-jasper", {}, 5U), b = grow("gem:ocean-jasper", {}, 5U), c = grow("gem:ocean-jasper", {}, 6U), plain = grow("gem:ocean-jasper", {{"style", "moss"}, {"variety", "0"}}, 5U), also = grow("gem:ocean-jasper", {{"style", "moss"}, {"variety", "0"}}, 6U);
     check(look(a) == look(b) && look(a) != look(c), "a seed is one stone"); check(look(plain) == look(also), "without variety only the pattern moves");
     PlantSpec wrong; wrong.species = "gem:ocean-jasper"; wrong.settings = {{"style", "plaid"}}; PlantAsset none; std::string why; check(!grow_plant(wrong, none, &why) && why.find("tidepool") != std::string::npos, "an unknown style is named, with the ones there are");

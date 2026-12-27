@@ -478,7 +478,7 @@ If less than that was asked for, the cubes are the smallest that fit, and dve_pl
   `table` (size of the flat top), `crown` and `pavilion` (angles in degrees above and below the rim), `girdle` (thickness of the rim), `dome` (height of a
   cabochon), `wobble` (0 machine cut, 1 old hand cut). `freeform` is a polished slab with an outline of its own. `rough` is a broken piece
   still in its rock, with `rock` (how much of it is covered) and `rock_color`. There is no heart: only shapes that bulge everywhere can be cut this way.
-- Place: `pose` (`lying` on its side, `up`, `down`), `count` (a spilled handful, up to 40).
+- Place: `pose` (`lying` on its side, `up`, `down`), `count` (a spilled handful, up to 40; rough stones too, unless they are still in their rock or on the bench).
 - Light: `reflections` (2 to 24; 14 for film, 8 for games), `fire` (how far colours part), `color`, `depth` (how deep the colour is), `haze`,
   `clarity` (1 clean, 0 full of healed cracks), and the flaws of mineral specimens (`scratches`, `fractures`, `inclusions` ...).
 - Effects: `effect` (strength), `patch` (size of its patches or width of its bands), `effect_color`.

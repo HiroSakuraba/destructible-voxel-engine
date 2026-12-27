@@ -181,7 +181,7 @@ bool grow_gem(const std::string& name, std::map<std::string, std::string>& setti
         const auto text = [](Float3 c) { char s[16]; std::snprintf(s, sizeof s, "#%02x%02x%02x", static_cast<unsigned>(byte_of(linear_to_srgb(std::min(c.x, 1.0F)))), static_cast<unsigned>(byte_of(linear_to_srgb(std::min(c.y, 1.0F)))), static_cast<unsigned>(byte_of(linear_to_srgb(std::min(c.z, 1.0F))))); return std::string(s); };
         if (!crust.empty() && tone.x > 0.0F) { stone.emplace("rock_light", text(tone * 1.45F)); stone.emplace("rock_color", text(tone)); stone.emplace("rock_dark", text(tone * 0.42F)); }
     }
-    if (rough && (!take_color(settings, "rock_color", rock, error) || !take_number(settings, "rock", cover, 0.0F, 1.0F, error))) return false; if (rough || !work.empty()) count = 1.0F;
+    if (rough && (!take_color(settings, "rock_color", rock, error) || !take_number(settings, "rock", cover, 0.0F, 1.0F, error))) return false; if (!work.empty() || (rough && !(d.block && crust.empty() && cover <= 0.0F))) count = 1.0F; // one on the bench, one in its rock
     if (rough && opal) { // rock that reaches into the opal is of the kind outside
         const Float3 t = settings.contains("bars") || crust.empty() || crust == "tuff" ? rock : crust == "ironstone" || crust == "hematite" || crust == "opalized-wood" || crust == "limonite" ? Float3{0.20F, 0.095F, 0.040F} : crust == "basalt" || crust == "andesite" || crust == "dacite" || crust == "obsidian" || crust == "perlite" ? Float3{0.13F, 0.12F, 0.11F} : Float3{0.60F, 0.53F, 0.42F};
         seam.tongue_tone = {t.x, t.y, t.z};
@@ -228,20 +228,22 @@ bool grow_gem(const std::string& name, std::map<std::string, std::string>& setti
     if (seam.polish < 0.0F) seam.polish = work.empty() ? 1.0F : bench.polish(); seam.polish = std::max(seam.polish, 0.9F * wet); seam.origin = bench.origin(); seam.natural = rough ? bench.natural_faces() : 0; if (seam.bars > 0) m.base2 = {potch.x, potch.y, potch.z}; seam.ground = bench.faceted() ? 1 : 0; const bool rocky = rough && (opal || !crust.empty() || cover > 0.0F) && (bench.dome().x <= 0.0F || lies.hold != OpalHost::Hold::Skin); if (bench.dome().x > 0.0F && crust == "opalized-wood") stone.insert_or_assign("wood_lift", std::to_string(bench.origin().y)); m.seam = seam; made->materials.push_back(m);
 
     // Broken stones have a real broken surface: for the polygons, the cubes and the shadows alike
-    std::shared_ptr<const geo::BrokenStone> breaks; if (d.block) breaks = std::make_shared<geo::BrokenStone>(as_found, seed, chips, hackly);
-    std::shared_ptr<geo::CrystalSkin> skin; if (breaks && !bench.faceted() && bench.dome().x <= 0.0F) {
-        skin = std::make_shared<geo::CrystalSkin>(); const geo::CrystalForm cuts = bench.cuts(); const Vec3 from = bench.origin(); const auto sawn = [cuts, from](Vec3 q) { float e = -1.0e9F; for (const auto& f : cuts) e = std::max(e, geo::dot3(f.n, q + from) - f.d); return e; };
-        skin->distance = [breaks, from, sawn](Vec3 q) { return std::max(breaks->distance(q + from), 0.7F * sawn(q)); }; if (!cuts.empty()) skin->worked = [sawn](Vec3 q) { return sawn(q) > -0.004F; };
-        geo::ProceduralShape shape_{}; Vec3 lo{9, 9, 9}, hi{-9, -9, -9}; for (const Vec3 p : geo::specimen_detail::corners(bench.form())) { lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)}; hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)}; }
+    std::shared_ptr<const geo::BrokenStone> breaks; if (d.block) breaks = std::make_shared<geo::BrokenStone>(as_found, seed, chips, hackly); // the rock round a stone follows it
+    const bool broken = d.block && !bench.faceted() && bench.dome().x <= 0.0F; if (broken) made->materials.front().broken = true;
+    const auto broken_skin = [&](const geo::CrystalForm& block, const geo::GemWorkpiece& piece, std::uint32_t salt, float size) { // `size`: a stone of a handful is a little larger or smaller
+        const auto hits = std::make_shared<const geo::BrokenStone>(block, salt, chips, hackly); auto skin = std::make_shared<geo::CrystalSkin>(); skin->size = size;
+        const geo::CrystalForm cuts = piece.cuts(); const Vec3 from = piece.origin(); const float in = 1.0F / size; const auto sawn = [cuts, from, in](Vec3 q) { float e = -1.0e9F; for (const auto& f : cuts) e = std::max(e, geo::dot3(f.n, q * in + from) - f.d); return e; };
+        skin->distance = [hits, from, sawn, size, in](Vec3 q) { return size * std::max(hits->distance(q * in + from), 0.7F * sawn(q)); }; if (!cuts.empty()) skin->worked = [sawn](Vec3 q) { return sawn(q) > -0.004F; };
+        geo::ProceduralShape shape_{}; Vec3 lo{9, 9, 9}, hi{-9, -9, -9}; for (const Vec3 corner : geo::specimen_detail::corners(piece.form())) { const Vec3 p = corner * size; lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)}; hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)}; }
         shape_.min = lo; shape_.max = hi; shape_.distance = skin->distance; const geo::CrystalSkin* k = skin.get(); shape_.look = [k](Vec3 p, Vec3) { geo::SurfaceLook l{}; l.roughness = k->code(p, k->at(p).ridge); return l; };
-        skin->mesh = geo::build_polygons(shape_, draft > 0.5F ? 0.045F : film ? 0.012F : 0.019F, 4U); made->materials.front().broken = true;
-    }
+        skin->mesh = geo::build_polygons(shape_, size * (draft > 0.5F ? 0.045F : film ? 0.012F : 0.019F), 4U); return std::shared_ptr<const geo::CrystalSkin>(std::move(skin));
+    };
 
     // One stone, or a handful spilled on the table: no two of a size, a turn or a tone
     geo::specimen_detail::Random r{seed * 1664525U + 9U}; const int n = static_cast<int>(count); std::vector<std::array<float, 3>> taken;
     for (int i = 0; i < n; ++i) {
         const float w = n == 1 ? 1.0F : r.range(0.72F, 1.12F); d.seed = seed + static_cast<std::uint32_t>(i) * 31U;
-        geo::GemCut c = geo::make_gem_cut(*shape, d); if (!work.empty()) { c.form = bench.form(); c.dome = bench.dome(); } geo::CrystalForm form = c.form; std::vector<float> frost; if (bench.faceted()) for (const auto& f : form) { const float um = bench.scratch(f.n); frost.push_back(um < 0.0F ? 0.0F : 1.0F - geo::GemWorkpiece::polish_of(um)); } for (auto& f : form) f.d *= w;
+        geo::GemCut c = geo::make_gem_cut(*shape, d); const auto skin = !broken ? std::shared_ptr<const geo::CrystalSkin>{} : work.empty() ? broken_skin(c.form, geo::GemWorkpiece{c.form}, d.seed, w) : broken_skin(as_found, bench, seed, w); if (!work.empty()) { c.form = bench.form(); c.dome = bench.dome(); } geo::CrystalForm form = c.form; std::vector<float> frost; if (bench.faceted()) for (const auto& f : form) { const float um = bench.scratch(f.n); frost.push_back(um < 0.0F ? 0.0F : 1.0F - geo::GemWorkpiece::polish_of(um)); } for (auto& f : form) f.d *= w;
         Vec3 up{0, 1, 0}, side{1, 0, 0}; const float turn = n == 1 ? 0.0F : r.range(0.0F, 6.2831853F);
         if (pose == "down") up = {0, -1, 0};
         else if (pose == "lying" && c.dome.x <= 0.0F && !rough && std::string_view(shape->name) != "rose") { // it has rolled onto its belly: one of the lowest facets lies on the ground

@@ -169,12 +169,13 @@ struct CrystalSkin {
     std::function<float(Vec3)> distance{};
     std::function<bool(Vec3)>  worked{};   // sawn or polished here; empty: nowhere
     PolygonMesh                mesh{};     // roughness: code() of the place
+    float                      size{1.0f}; // against a stone of the usual size: how far apart `at` looks
     struct Place { Vec3 n{}; float ridge{0.0f}; };
     // Direction of the surface near q, and how sharp it is there: 1 a ridge, 0 even, -1 a groove
-    [[nodiscard]] Place at(Vec3 q, float h = 0.012f) const {
-        const auto k = [&](Vec3 p) { return distance(p); };
+    [[nodiscard]] Place at(Vec3 q, float h = 0.0f) const {
+        if (h <= 0.0f) h = 0.012f * size; const auto k = [&](Vec3 p) { return distance(p); };
         const Vec3 n = normalize3(Vec3{k(q + Vec3{h, 0, 0}) - k(q - Vec3{h, 0, 0}), k(q + Vec3{0, h, 0}) - k(q - Vec3{0, h, 0}), k(q + Vec3{0, 0, h}) - k(q - Vec3{0, 0, h})} + Vec3{0, 1.0e-7f, 0});
-        const Vec3 t = normalize3(cross3(n, std::abs(n.y) < 0.8f ? Vec3{0, 1, 0} : Vec3{1, 0, 0})), b = cross3(n, t); constexpr float w = 0.05f; const float own = k(q);
+        const Vec3 t = normalize3(cross3(n, std::abs(n.y) < 0.8f ? Vec3{0, 1, 0} : Vec3{1, 0, 0})), b = cross3(n, t); const float w = 0.05f * size, own = k(q);
         return {n, std::clamp((0.25f * (k(q + t * w) + k(q - t * w) + k(q + b * w) + k(q - b * w)) - own) * 3.2f / w, -1.0f, 1.0f)};
     }
     [[nodiscard]] float code(Vec3 q, float ridge) const { return worked && worked(q) ? 1.0f : 0.45f + 0.4f * ridge; } // what the shader is told: 0.05 groove .. 0.85 ridge, 1 worked

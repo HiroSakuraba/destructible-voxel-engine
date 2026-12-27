@@ -28,6 +28,7 @@ DVE_LIVE_BIND(1,1) cbuffer CrystalDrawConstants : register(b1) {
     float4 gUvGlow, gUvGlowShort;     // what this crystal gives back: rgb, w seconds of afterglow or below 0: as its material says; then w Celsius above the air
     float4 gBand, gBandMore;          // common/other_light.hlsli
     float4 gLamp[16], gUvShadow, gShadowGrid; // four lamps of four rows (place and strength, way and cone, colour and reach, shadow maps); the black light's maps; common/lamp_maps.hlsli
+    float4 gRing[8];         // of drops that fell into the water: x, z, seconds since, strength
 };
 #define gLampPlace gLamp[0]
 #define gLampWay gLamp[1]

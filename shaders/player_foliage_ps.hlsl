@@ -32,18 +32,35 @@ float3 ThinLight(float3 c, float thin) {
     return saturate(pow(max(c, 1.0e-4F.xxx), 1.0F / (1.0F + 0.85F * thin)) * lerp(1.0F.xxx, float3(1.22F, 1.18F, 0.45F), green * min(thin, 1.0F)));
 }
 
+// What a drop in a cave gathers from the walls round it: those that face a light throw half of it back, and part of them lies in shadow.
+float3 RoomLight(float3 way, float3 toLight, float3 light) {
+    const float stone = smoothstep(-0.25F, 0.55F, sin(way.x * 6.1F + 1.3F) * sin(way.z * 5.3F + 0.4F) + 0.45F * sin(way.y * 7.0F + way.x * 4.0F)); // hollows and lit faces
+    return light * float3(1.06F, 0.97F, 0.82F) * (0.5F / kPi * lerp(0.12F, 0.60F, smoothstep(-0.6F, 0.9F, -dot(way, toLight))) * lerp(0.32F, 1.0F, stone));
+}
+
 // A hanging or falling drop shows the scene behind it upside down.
 float4 ShadeDrop(FoliageVertex i) {
-    const float2 d = i.uvSky.xy;
+    const float2 d = float2(i.uvSky.x / DropWidth(i.uvSky.y, i.season.x), i.uvSky.y);
+    const bool cave = i.ice.y > 0.5F; const float around = cave ? i.uvSky.z : 1.0F; // drops in a cave see little of the sky
     const float3 V = normalize(gCameraWorldPosition.xyz - i.worldPosition);
     const float3 N = normalize(i.rotation.xyz * d.x + i.leaf.xyz * d.y + V * sqrt(saturate(1.0F - dot(d, d))));
     const float3 L = normalize(gSunDirectionIntensity.xyz);
-    const float3 sun = gSunColorShadowStrength.rgb * gSunDirectionIntensity.w * LiveSunVisibility(i.worldPosition, L);
+    float seen = LiveSunVisibility(i.worldPosition, L); if (cave) { const float whole = saturate(gSunColorShadowStrength.w); seen = saturate((seen - 1.0F + whole) / max(whole, 0.01F)) * saturate(8.0F * around - 0.4F); }
+    if (gBand.x > 1.5F) return float4(HeatLight(N, V, 0.5F.xxx, 0.0F, 0.0F, -1.5F, 0.96F, 0.0F, around), 1.0F);
+    const float3 sun = gSunColorShadowStrength.rgb * gSunDirectionIntensity.w * seen;
     float reflected;
-    const float3 shine = WaterShine(N, V, L, sun, 1.0F, reflected);
-    const float3 through = gSpecularPrefilter.SampleLevel(gSpecularSampler, RotateEnvironmentDirectionY(normalize(-V - 1.1F * N), gEnvironmentParameters.x), 1.0F).rgb;
+    const float3 shine = WaterShine(N, V, L, sun, around, reflected);
+    const float3 way = normalize(-V - 1.1F * N), mirrored = reflect(-V, N);
+    const float3 through = gSpecularPrefilter.SampleLevel(gSpecularSampler, RotateEnvironmentDirectionY(way, gEnvironmentParameters.x), 1.0F).rgb;
     const float focus = pow(saturate(dot(normalize(-V - 0.8F * N), L)), 24.0F);
-    const float3 light = shine + (1.0F - reflected) * (0.75F * through * max(0.0F, gEnvironmentParameters.y) + sun * focus * 0.6F);
+    float3 light = shine + (1.0F - reflected) * (0.75F * through * around * max(0.0F, gEnvironmentParameters.y) + sun * focus * 0.6F);
+    if (cave) { const float3 whole = gSunColorShadowStrength.rgb * (gSunDirectionIntensity.w * saturate(1.6F * around)); light += (1.0F - reflected) * RoomLight(way, L, whole) + reflected * RoomLight(mirrored, L, whole); }
+    [loop] for (uint k = 0u; k < 4u; ++k) if (gLamp[k * 4u].w > 0.0F) { // a lamp glints on the near side and gathers on the far one
+        float3 toLamp; const float3 lamp = LampHere(k, i.worldPosition, normalize(gLamp[k * 4u].xyz - i.worldPosition), toLamp);
+        light += ShadeDirectLight(N, V, toLamp, lamp, 0.0F.xxx, 0.0F, 0.09F, 0.25F) + lamp * (0.6F * pow(saturate(dot(normalize(-V - 0.8F * N), toLamp)), 24.0F));
+        if (cave) light += (1.0F - reflected) * RoomLight(way, toLamp, lamp) + reflected * RoomLight(mirrored, toLamp, lamp);
+    }
+    if (cave) light *= lerp(1.0F, 0.40F, smoothstep(0.50F, 0.97F, dot(d, d)) * (1.0F - reflected)); // light that enters near the rim is thrown aside
     return float4(light * exp2(clamp(gEnvironmentParameters.z, -32.0F, 32.0F)), 1.0F);
 }
 
@@ -105,7 +122,8 @@ float4 main(FoliageVertex i) : SV_Target0 {
     // (-3 for the pass that traces light: this is a plant, which it does not trace; -4 and below: the usual picture)
     const float guide = gEnvironmentParameters.y < -3.5F ? 0.0F : -gEnvironmentParameters.y;
     if (guide > 2.5F) return float4(0.0F, 0.0F, -1.0F, 0.0F);
-    if (gPlantPicture.w < -0.5F) { if (guide > 0.5F) return guide > 1.5F ? float4(normalize(i.normal), 0.0F) : float4(1.0F.xxx, 0.05F); return ShadeDrop(i); }
+    if (gPlantPicture.w < -0.5F) { const float2 d = float2(i.uvSky.x / DropWidth(i.uvSky.y, i.season.x), i.uvSky.y); clip(1.0F - dot(d, d)); if (guide > 0.5F) return guide > 1.5F ? float4(normalize(i.normal), 0.0F) : float4(1.0F.xxx, 0.05F); return ShadeDrop(i); }
+    const float thinTip = i.ice.x <= 0.0F ? saturate(2.0F * i.ice.y - 1.0F) : 0.0F; if (i.ice.x <= 0.0F) i.ice.y = min(1.0F, 2.0F * i.ice.y); // see wet_by_drips
     const float noise = FoliageNoise(i.position.xy);
     const FoliageUv t = FoliagePictureUv(i, noise);
     const bool leaf = gLeafMaterial.x > 0.5F, maps = gLeafMaterial.z > 0.5F, picture = gPlantPicture.w > 0.5F;
@@ -117,7 +135,7 @@ float4 main(FoliageVertex i) : SV_Target0 {
     float3 N = normalize(i.normal), gradU = 0.0F.xxx, gradV = 0.0F.xxx;
     const float3 smoothN = N;
     const bool skin = !leaf && !picture && gLeafSurface.y > 1.5F;
-    const float relief = leaf || picture || !maps ? 0.0F : gLeafSurface.z, soak = leaf || picture ? 0.0F : gLeafSurface.y - (skin ? 2.0F : 0.0F);
+    const float relief = leaf || picture || !maps ? 0.0F : gLeafSurface.z, soak = leaf || picture ? 0.0F : (gLeafSurface.y - (skin ? 2.0F : 0.0F)) * (i.ice.x <= 0.0F ? 1.0F + 0.8F * i.ice.y : 1.0F); // water in the pores lets light through
     const float3 V = normalize(gCameraWorldPosition.xyz - i.worldPosition);
     if (maps) {
         base *= gLeafColor.SampleGrad(gLeafColorSampler, t.uv, t.dx, t.dy).rgb;
@@ -227,6 +245,11 @@ float4 main(FoliageVertex i) : SV_Target0 {
         }
     }
 
+    if (!leaf && !picture && i.ice.x <= 0.0F && i.ice.y > 0.004F) { // under dripping water: darker, and a film that fills the finest pores
+        const float film = i.ice.y; base *= lerp(1.0F, 0.62F, film); roughness = lerp(roughness, 0.16F, film);
+        waterNormal = normalize(lerp(N, smoothN, 0.55F)); water = max(water, 0.92F * smoothstep(0.15F, 0.75F, film));
+    }
+
     uint aoWidth, aoHeight;
     gAmbientOcclusion.GetDimensions(aoWidth, aoHeight);
     float near = gAmbientOcclusion.SampleLevel(gAmbientOcclusionSampler,
@@ -290,6 +313,10 @@ float4 main(FoliageVertex i) : SV_Target0 {
             const float3 inside = pow(max(base, 1.0e-3F.xxx), 0.80F.xxx) * float3(1.0F, 0.93F, 0.86F); const float wrap = saturate((dot(smoothN, L) + 0.55F) / 1.55F);
             light += soak * inside * sun * (0.65F * max(wrap * wrap - saturate(facing) * direct, 0.0F) + 0.30F * pow(1.0F - saturate(dot(N, V)), 2.0F) * wrap) / kPi;
         }
+        if (thinTip > 0.0F && soak > 0.0F) { // the end of a stalactite glows when the light stands behind it
+            const float whole = saturate(gSunColorShadowStrength.w), past = saturate((LiveSunVisibility(i.worldPosition + 0.03F * L, L) - 1.0F + whole) / max(whole, 0.01F));
+            light += pow(max(base, 1.0e-3F.xxx), 1.2F.xxx) * float3(1.0F, 0.78F, 0.52F) * gSunColorShadowStrength.rgb * (gSunDirectionIntensity.w * past * pow(thinTip, 6.0F) * min(0.7F * soak, 0.7F) * (0.25F + 0.9F * pow(saturate(dot(-V, L)), 3.0F)) * saturate(0.6F - 0.6F * dot(smoothN, L)) / kPi);
+        }
         if (through > 0.0F) {
             // Brightest when looking towards the sun through the leaf
             const float glow = 0.75F + 1.1F * pow(saturate(dot(-V, L)), 5.0F);
@@ -305,7 +332,8 @@ float4 main(FoliageVertex i) : SV_Target0 {
     }
     if (water > 0.0F) {
         float reflected;
-        const float3 shine = WaterShine(waterNormal, V, L, sun, open, reflected);
+        float3 shine = WaterShine(waterNormal, V, L, sun, open, reflected);
+        if (!leaf && !picture && i.ice.y > 0.004F) shine += reflected * RoomLight(reflect(-V, waterNormal), L, gSunColorShadowStrength.rgb * (gSunDirectionIntensity.w * saturate(1.6F * open))); // a wet film mirrors the lit walls
         light = lerp(light, light * (1.0F - reflected) + shine, water);
     }
     if (gBand.z > 0.0F && gBand.x > 0.5F) light += base * (InfraredLamp(i.worldPosition, N, leaf ? 0.4F : 0.1F) * (0.4F + 0.6F * open) / kPi);

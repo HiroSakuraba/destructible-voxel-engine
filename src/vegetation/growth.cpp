@@ -321,12 +321,12 @@ bool grow_growth(const PlantSpec& spec, std::map<std::string, std::string>& sett
         auto made = std::make_shared<Hollow>(); if (!made->grow(name, settings, film, spec.seed, error)) return false;
         if (made->icy()) { for (const char* k : {"moss", "lichen", "fungus"}) if (settings.contains(k)) { set_error(error, std::string("no ") + k + " grows on ice"); return false; } out.autumn = {}; out.autumn.season = 0.0F; out.autumn.shed = 0.0F; out.autumn.still = true; out.autumn.tiles = -1.0F; }
         for (auto& m : made->materials(film || ownMap ? size : std::max(size, 1024U))) out.materials.push_back(std::move(m));
-        out.crystals = made->clear(made); out.sunk = made->sunk();
+        out.crystals = made->clear(made); out.sunk = made->sunk(); out.drips = made->drips(); out.damp = made->icy() ? 0.0F : made->damp();
         hostParts = 3U; out.stone = true; out.light = [made](Float3 p, Float3 n) { return made->light(p, n); }; out.inside = [made](Float3 p) { return made->inside(p); }; build = [made](Builder& b, int level) { made->build(b, level); };
     } else if (form == "cave") {
         auto made = std::make_shared<Cave>(); if (!made->grow(name, settings, film, spec.seed, error)) return false;
         for (auto& m : made->materials(film || ownMap ? size : std::max(size, 1024U))) out.materials.push_back(std::move(m));
-        out.crystals = Cave::water(made); out.crevices = 0.75F;
+        out.crystals = Cave::water(made); out.crevices = 0.75F; out.drips = made->drips(); out.damp = made->damp();
         hostParts = 1U; out.stone = true; out.inside = [made](Float3 p) { return made->inside(p); }; build = [made](Builder& b, int level) { made->build(b, level); };
     }
 

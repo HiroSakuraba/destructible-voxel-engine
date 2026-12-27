@@ -20,7 +20,7 @@ std::string about(const dve::vegetation::PlantPreset& p) {
 
 int main(int argc, char** argv) {
     using namespace dve::vegetation;
-    PlantSpec spec; std::string out, find, maps; float voxel = 0.0F; std::size_t level = 0; bool list = false, presets = false, asJson = false, asTable = false;
+    PlantSpec spec; std::string out, find, maps, drips; float voxel = 0.0F; std::size_t level = 0; bool list = false, presets = false, asJson = false, asTable = false;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i]; const auto equals = a.find('=');
         const auto value = [&]() -> std::string { return i + 1 < argc ? argv[++i] : ""; };
@@ -38,6 +38,7 @@ int main(int argc, char** argv) {
         else if (a == "--level") level = std::strtoul(value().c_str(), nullptr, 10);
         else if (a == "--out") out = value();
         else if (a == "--maps") maps = value();
+        else if (a == "--drips") drips = value();
         else if (equals != std::string::npos && equals > 0U) spec.settings[a.substr(0, equals)] = a.substr(equals + 1U);
         else {
             std::cerr << "dve_grow_plant --presets [words] [--json|--markdown]     find a ready-made thing by what it is\n"
@@ -45,7 +46,8 @@ int main(int argc, char** argv) {
                          "  [--preset-folder DIR]   .presets files of your own, before --preset or --presets\n"
                          "dve_grow_plant --list [text] [--json]\ndve_grow_plant --species \"Silver Birch\" --out birch.dvox|birch.dmesh\n"
                          "  [--seed N] [--height metres] [--voxel metres] [--level 0..] [--film] [setting=value ...]\n"
-                         "  [--maps PREFIX]   write the maps of made leaves as .pam pictures\n";
+                         "  [--maps PREFIX]   write the maps of made leaves as .pam pictures\n"
+                         "  [--drips FILE.csv]   write where water drips in a cave\n";
             return 2;
         }
     }
@@ -77,6 +79,10 @@ int main(int argc, char** argv) {
     std::cout << plant.species << ": " << plant.heightMeters << " m, triangles";
     for (std::size_t l = 0; l < plant.levels.size(); ++l) std::cout << ' ' << plant.triangles(l);
     std::cout << '\n';
+    if (!drips.empty()) {
+        std::ofstream to(drips, std::ios::binary); to << "x,y,z,lands_at,seconds,size,light,in_water\n"; for (const PlantDrip& d : plant.drips) to << d.tip.x << ',' << d.tip.y << ',' << d.tip.z << ',' << d.land << ',' << d.period << ',' << d.size << ',' << d.light << ',' << (d.pool ? 1 : 0) << '\n';
+        std::cout << plant.drips.size() << " places drip -> " << drips << '\n'; if (!to) return 1;
+    }
     if (!maps.empty()) for (std::size_t m = 0; m < plant.materials.size(); ++m) {
         const PlantMaterial& from = plant.materials[m];
         const auto write = [&](const PlantMap& map, const char* what) {

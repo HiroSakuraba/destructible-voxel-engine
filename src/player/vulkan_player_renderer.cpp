@@ -2663,6 +2663,7 @@ private:
         frame.sampler = depthSampler_;
         frame.triangle = triangleIndices_;
         frame.blackLight = black_light_rows(view.environment.blackLight, camera.position, camera.forward); frame.lamps = lamps_; frame.band = band_; frame.bandMore = bandMore_;
+        if (foliage_ && view.vegetation != nullptr) frame.rings = foliage_->rings(*view.vegetation, camera.position, view.vegetationSeconds);
         return crystals_->draw(frame, error);
     }
 

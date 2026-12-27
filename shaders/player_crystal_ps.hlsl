@@ -183,6 +183,16 @@ float3 PictureEdge(float3 a, float3 d, float len) {
     float3 sum = 0; [unroll] for (int k = -3; k <= 3; ++k) { const float4 b = gBehind.Load(int3(clamp(p + int2(k * 9, 2), int2(0, 0), int2(gPicture.xy) - 1), 0)); sum += min(b.rgb, 2.0F); }
     return sum / 7.0F;
 }
+// Slope of the rings that drops make: a train of waves that runs outwards at a foot a second, longer and lower as it goes
+float2 RingSlope(float2 w, float pixel) {
+    float2 sum = 0;
+    [loop] for (uint k = 0u; k < 8u; ++k) {
+        if (gRing[k].w <= 0) continue; const float2 d = w - gRing[k].xy; const float far = max(length(d), 1e-3F), age = gRing[k].z, front = .27F * age, back = far - front;
+        if (abs(back) > .16F) continue; const float wave = .022F + .020F * age;
+        sum += d / far * (gRing[k].w * .55F * exp(-1.5F * age) * exp(-back * back / (2.6F * wave * wave)) * cos(6.2831853F * back / wave) * smoothstep(0, .02F, far) * saturate(1.5F - 2 * pixel / wave));
+    }
+    return sum;
+}
 float4 ShadeWater(CrystalPoint p, Material m) {
     const float3 x = p.x, eye = ToSpecimen(gCameraWorldPosition.xyz), d = normalize(x - eye); const float metres = gCrystal.y;
     gEyeFar = distance(ToWorld(x), gCameraWorldPosition.xyz); gToSun = ToSpecimenDirection(ToLight(x));
@@ -190,7 +200,7 @@ float4 ShadeWater(CrystalPoint p, Material m) {
     float3 up = normalize(p.n); if (gCrystal.x > 0 && up.y < .5F) up = float3(0, 1, 0); if (dot(up, d) > 0) up = -up;
     // Ripples fade where they are finer than a pixel
     const float2 w = ToWorld(x).xz; const float e = .012F, calm = m.extra.y * .05F / (1 + 6 * gEyeFar * gCrystal.z / .02F), h = RippleHeight(w);
-    float3 n = normalize(up - calm * float3(RippleHeight(w + float2(e, 0)) - h, 0, RippleHeight(w + float2(0, e)) - h) / (e * 6.0F)); if (dot(n, d) > -.01F) n = up;
+    float3 n = normalize(up - calm * float3(RippleHeight(w + float2(e, 0)) - h, 0, RippleHeight(w + float2(0, e)) - h) / (e * 6.0F)); if (up.y > .5F) { const float2 ring = RingSlope(w, gEyeFar * gCrystal.z); n = normalize(n - float3(ring.x, 0, ring.y)); } if (dot(n, d) > -.01F) n = up;
     const float F = ClearDielectricFresnel(saturate(-dot(d, n)), 1, 1.333F); const float3 r = reflect(d, n); float t; float3 mirror;
     if (!PictureHit(x + up * (.004F / metres), r, 14.0F / metres, 72, t, mirror)) { mirror = Sky(r, .02F); const float3 edge = PictureEdge(x + up * (.004F / metres), r, 14.0F / metres); const float roofed = saturate(m.cloud.w); if (r.y > 0 && any(edge > 0)) mirror = lerp(mirror, edge, lerp(.8F * saturate(1 - max(mirror.x, max(mirror.y, mirror.z)) * 2.0F), 1.0F, roofed)); } // under a roof what is not in the picture is wall, not sky
     mirror += SunSpot(r, .03F);

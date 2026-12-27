@@ -18,7 +18,9 @@ public:
     [[nodiscard]] static std::shared_ptr<const PlantCrystals> water(const std::shared_ptr<const Cave>& cave); // null without pools
     void build(Builder& b, int level) const;
     [[nodiscard]] PlantInside inside(Float3 p) const;
+    struct DripDials { float share{-1}, rate{1}, size{1}, splash{1}; }; // share of the tips that drip, below 0: as wet as the cave is
     struct Dials {
+        DripDials drip;
         float size{1}, width{3}, tall{2}, deep{2}, hill{0};
         float straws{}, icicles{}, stalactites{}, draperies{}, stalagmites{}, columns{}, flowstone{}, popcorn{}, shelves{}, blades{};
         float pools{}, poolSize{1}, poolDepth{0.35F}, murk{0.1F}, ripples{0.2F}; Float3 water{};
@@ -32,6 +34,10 @@ public:
     void hang(Float3 roof, char form, float length, float wide, Rolls& r);
     void stand(Float3 floor, char form, float high, float wide, Rolls& r);
     void drape(Float3 roof, float turn, float wide, float drop, Rolls& r, const std::function<float(Float3)>& up); // `up`: height of the roof above a point
+    struct Landing { float y{}; bool pool{}; };
+    [[nodiscard]] float damp() const noexcept { return d_.wet; }
+    [[nodiscard]] std::vector<PlantDrip> drips() const;                        // in the metres of the plant
+    [[nodiscard]] std::vector<PlantDrip> drips(const DripDials& d, const std::function<Landing(Float3)>& floor, const std::function<Float3(Float3)>& above) const; // as a guest: the floor under a point, the roof over one
     [[nodiscard]] bool empty() const noexcept { return pieces_.empty() && sheets_.empty(); }
     void draw(Builder& b, int level, const std::function<Light(Float3 top, Float3 end, float wide)>& around) const; // to the parts of `materials`
     [[nodiscard]] bool grown(Float3 p) const noexcept;                         // in one of the pieces
@@ -67,6 +73,7 @@ private:
     [[nodiscard]] Float3 skin(float turn, float k, bool high) const noexcept;  // the rock of a room as it is drawn; k 0 in the middle, 1 at the rim
     void encrust();                                                            // clouds, fringes, grapes, fingers, crusts
     [[nodiscard]] bool rock(Float3 p) const noexcept;
+    [[nodiscard]] float top_under(const Piece& p, Float3 at) const noexcept;   // height at which something that falls from there meets it; far below: never
     [[nodiscard]] Float3 on(const Piece& p, float u, float v) const noexcept;  // the surface of a piece; u round it, v from its root to its end
     [[nodiscard]] float reach(const Piece& p, float turn, float y) const noexcept; // radius `y` metres from the root
     [[nodiscard]] Float3 paint(Float3 p, float own, float fresh) const noexcept;
@@ -81,4 +88,9 @@ private:
     [[nodiscard]] float step(int level) const noexcept { return std::max(finest_, film_ ? 0.008F : 0.018F) * std::array<float, 4>{1, 2.0F, 5.0F, 13.0F}[static_cast<std::size_t>(level)] * (room_ == 'r' ? 1.35F : 1.0F); }
 };
 [[nodiscard]] std::vector<std::string> cave_names();
+[[nodiscard]] inline bool falls_down(char form) { return form == 'h' || form == 's' || form == 'g' || form == 'm'; }
+template <class Take> bool take_drip_dials(Cave::DripDials& d, float wet, const Take& take) { // `take(name, value, low, high)`
+    const bool ok = take("drips", d.share, 0.0F, 1.0F) && take("drip_rate", d.rate, 0.05F, 20.0F) && take("drop_size", d.size, 0.3F, 3.0F) && take("splash", d.splash, 0.0F, 2.0F);
+    if (d.share < 0.0F) d.share = std::clamp(0.85F * (wet - 0.12F), 0.0F, 1.0F); return ok;
+}
 } // namespace dve::vegetation

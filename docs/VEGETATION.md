@@ -233,6 +233,9 @@ are voxels too, finer than those of the rock.
 - Water: `pools` (how many; the chamber has 2, `grapes` and `bottlebrush` 1, others none), `pool_size`, `pool_depth`, `water_color` (what a metre of water leaves of white light), `murk`,
   `ripples`. The Vulkan player shows the ground bent through the water and mirrors what is in the picture. Pools need a floor: straws and other
   hanging kinds take them with `wall=1`. The ocean and other water of the engine are not involved.
+- Drops: `drips` (0 to 1, how many of the tips let drops go; left out, a wet cave drips and a dry one does not), `drip_rate` (0.05 to 20, how fast they follow each
+  other; at 1 a tip lets one go every 2 seconds to 2 minutes), `drop_size` (0.3 to 3; at 1 they are 5 mm wide) and `splash` (0 to 2, the droplets that fly up).
+  See "Dripping water" below.
 - Look: `wet`, `stain`, `white`, `glow` (light that enters and comes out beside), `calcite_color`, `calcite_color2`, `rust_color`, `rock_color`, `rock_color2`.
 
 Light and air, on a `light` or `view` line of any field:
@@ -244,6 +247,17 @@ Light and air, on a `light` or `view` line of any field:
 `light sky=cave` is one warm lamp in the dark; `azimuth` and `height` say where it stands. Without `wall=1` the pieces come with a
 patch of roof or floor, or both. Voxel caves keep the air in the room, and hollows between
 lumps come out darker. Fingers and grapes are about 3 cm wide: they need `voxels=0.01`, which takes minutes for a large room. Example: `rocks/cave.veg`.
+
+#### Dripping water
+
+Drops grow at the tips of stalactites and straws and at the lowest places of draperies, draw out, let go and fall as fast as real ones do, with the drag of the air.
+Where one lands on stone it throws up a crown of droplets; in a pool or a stream it makes rings. What stands on the floor grew under such drops: if no tip hangs over a
+stalagmite, its drops come from the roof. Tips and landing places stay wet, darker and glossy, the more the faster they drip, and the water runs a little down the sides.
+`wet` lays a film over all other stone. Thin wet ends glow when a light stands behind them.
+
+Places are worked out when the cave grows, for polygons and for voxels alike (there the drops leave the lowest cube and land on the highest). They are drawn by the Vulkan
+player within 24 m, whether it rains or not, and catch the light of the sky, the sun and the lamps. `dve_player --still --at SECONDS` shows a chosen moment, and
+`dve_grow_plant --species cave:chamber --drips FILE.csv` writes down where every drop falls, for sounds. Example: `rocks/dripping_cave.veg`.
 
 ### Places in rock: `cave:mouth` and others
 
@@ -283,6 +297,7 @@ The other rock makers reach into these places (not into those of ice):
   crystals. Not together with `stream`, `beams` or `blades`.
 - `stone=NAME` makes the boulders of any `stone:`, with its dials as `stone_wear`, `stone_cracks` ...
 - `stalactites`, `straws`, `stalagmites`, `columns`, `draperies` (how many of each), `drip_size`, `drip_color`, `drip_color2` grow dripstone where water would drip.
+  Water drips from it, and from the fringe of a mouth, with the dials `drips`, `drip_rate`, `drop_size` and `splash` of cave formations.
 
 Examples: `rocks/cave_mouths.veg`, `cave_window.veg`, `lava_tube.veg`, `great_cavern.veg`, `crystal_cave.veg`.
 

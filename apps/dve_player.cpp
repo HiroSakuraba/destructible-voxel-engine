@@ -161,6 +161,7 @@ window / rendering
                             Intel's network (docs/IMAGE_DENOISER.md; slow, for stills), or nothing
   --aa on|off               vulkan: smooth edges over frames (default: on with --vegetation)
   --still                   with --frames N: average the N frames of one moment into the screenshot
+  --at SECONDS              with --still: which moment (default 1.7)
   --shadow-distance m --shadow-resolution n   vulkan: reach and texels of the sun's shadow maps
   --ibl split-sum|she       vulkan: glossy reflection model (default split-sum;
                              SHE fits asynchronously, fallback for sharp surfaces)
@@ -225,7 +226,7 @@ struct Options {
     std::optional<float> season, wetness, rain;
     std::optional<bool> antiAliasing;
     std::string denoise;
-    bool still{};
+    bool still{}; double at{1.7}; // the moment a still picture shows, seconds
     float shadowDistance{};
     float exposure{1.0F};
     std::uint32_t shadowResolution{};
@@ -429,6 +430,8 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
             options.denoise = *v;
         } else if (argument == "--still") {
             options.still = true;
+        } else if (argument == "--at") {
+            if (!(v = value()) || !((options.at = std::strtod(v->c_str(), nullptr)) >= 0.0 && options.at <= 3600.0)) return bad("--at must be 0 to 3600 seconds");
         } else if (argument == "--exposure") {
             if (!(v = value()) || !((options.exposure = std::strtof(v->c_str(), nullptr)) > 0.0F && options.exposure <= 64.0F)) return bad("--exposure must be above 0, at most 64");
         } else if (argument == "--shadow-distance") {
@@ -975,7 +978,7 @@ int run(int argc, char** argv) {
 #endif
         PlayerRenderView view = app->render_view(objects, aspect, interpolationAlpha);
         if (!options.bakedShadows.empty()) view.bakedShadowFolder = &options.bakedShadows;
-        const double effectsSeconds = options.still ? 1.7 : deterministic ? static_cast<double>(framesRendered) * options.fixedDt
+        const double effectsSeconds = options.still ? options.at : deterministic ? static_cast<double>(framesRendered) * options.fixedDt
                                                                          : std::chrono::duration<double>(frameStart - effectsStart).count();
         view.weather = options.weather;
         // The two storm formations start at peak illumination for still captures.

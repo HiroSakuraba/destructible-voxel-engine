@@ -94,9 +94,10 @@ float Ware::outline(int i, float a, float v) const {
     const Float3 d{std::cos(a) * s, std::cos(kPi * v), std::sin(a) * s}; return r * (1.0F + f.lumps * dial_.vary * 2.8F * (0.65F * noise3(d * 1.4F, o.salt + 91U) + 0.35F * noise3(d * 3.3F, o.salt + 93U) - 0.5F));
 }
 
+// s is clamped where it is raised to a fractional power: at v=1 sin(pi) is a hair below 0, and that power would be NaN
 Spot Ware::spot(int i, float a, float v) const {
     const Form& f = kind_->form; const One& o = one(i); const float t = kPi * std::clamp(v, 0.0F, 1.0F), s = std::sin(t); Spot q; q.d = {std::cos(a) * s, std::cos(t), std::sin(a) * s}; const float r = outline(i, a, v), length = f.length * o.size * o.longer * dial_.longer;
-    q.p = {r * std::cos(a), 0.5F * length * std::cos(t), r * std::sin(a)}; q.v = v; q.a = a; q.sun = std::cos(a - o.sun) * std::pow(s, 0.6F) + 0.25F * std::cos(t); q.R = f.radius * o.size; q.one = &o; q.dial = &dial_; q.salt = o.salt; return q;
+    q.p = {r * std::cos(a), 0.5F * length * std::cos(t), r * std::sin(a)}; q.v = v; q.a = a; q.sun = std::cos(a - o.sun) * std::pow(std::max(0.0F, s), 0.6F) + 0.25F * std::cos(t); q.R = f.radius * o.size; q.one = &o; q.dial = &dial_; q.salt = o.salt; return q;
 }
 
 Float3 Ware::place(int i, float a, float v, bool swell) const {

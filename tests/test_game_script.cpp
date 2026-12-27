@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -1092,6 +1093,12 @@ void test_kinds_of_light_and_sight() {
     const auto saved = host.save_state(&error);
     CHECK(saved.has_value());
     if (!saved) return;
+    // Dials are saved in order and read back by place, so a new one goes at the end: the last three
+    // in the blob are BakedShadowMeters, BakedCorners, then GemLight, and a save from before GemLight
+    // existed (56 dials) still lands every value on its own dial.
+    { const float tail[3] = {0.05F, 0.5F, 2.0F}; bool found = false;
+      for (std::size_t i = 0; i + sizeof(tail) <= saved->size() && !found; ++i) found = std::memcmp(saved->data() + i, tail, sizeof(tail)) == 0;
+      CHECK(found); }
     GameWorld nextWorld(std::make_unique<ReferenceRigidBodyWorld>());
     GameScriptHost next(nextWorld);
     CHECK(next.load_state(*saved, &error));

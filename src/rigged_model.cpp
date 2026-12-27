@@ -405,6 +405,12 @@ AnimationValidationResult validate_rigged_model(const RiggedModelAsset& asset) {
     return {true, {}};
 }
 
+std::uint64_t rigged_model_content_hash(const RiggedModelAsset& asset) {
+    if (!validate_rigged_model(asset)) return 0U;
+    try { const std::vector<std::byte> body = encode_body(asset); return hash_bytes(kFnvOffset, body.data(), body.size()); }
+    catch (const std::exception&) { return 0U; }
+}
+
 std::optional<std::vector<std::byte>> encode_dverig(const RiggedModelAsset& asset, std::string* error) {
     if (const auto valid = validate_rigged_model(asset); !valid) { fail(error, valid.message); return std::nullopt; }
     try {

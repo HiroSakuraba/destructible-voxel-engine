@@ -125,7 +125,7 @@ std::string Game::status() const {
 }
 
 std::string Game::save() const {
-    char s[240]; std::snprintf(s, sizeof s, "dve-lapidary 1\nseconds %.3f\npro %d\nfinished %d\nbest %.3f\ntaken %u\nrare %d\nearned %.2f\n", seconds_, pro_, finished_, static_cast<double>(best_), taken_, rare_, earned_); std::string t = s;
+    char s[320]; std::snprintf(s, sizeof s, "dve-lapidary 1\nseed %u\nseconds %.3f\npro %d\nfinished %d\nbest %.3f\ntaken %u\nrare %d\nearned %.2f\n", seed_, seconds_, pro_, finished_, static_cast<double>(best_), taken_, rare_, earned_); std::string t = s;
     if (stone() != nullptr) { t += "stone " + stones_[at_].name + (clear() ? "\nsheet " + std::to_string(which_) + "\nturned " + number(cheat_) + "\nround " + std::to_string(round_) + "\nlap " + std::to_string(lap_) + "\nwax " + (waxed_ ? "1" : "0") : std::string()) + "\nwhole " + number(whole_) + "\n"; if (!steps_.empty()) t += "work " + steps_ + "\n"; } return t;
 }
 bool Game::load(std::string_view text, std::string* error) {
@@ -133,7 +133,8 @@ bool Game::load(std::string_view text, std::string* error) {
     Game next(rules_, stones_, seed_); std::string held, worked; float whole = 0.0F, cheat = 0.0F; std::array<int, 4> set{};
     while (std::getline(in, line)) {
         if (line.empty()) continue; const auto gap = line.find(' '); const std::string key = line.substr(0, gap), value = gap == std::string::npos ? "" : line.substr(gap + 1U); std::istringstream v(value); bool good = true;
-        if (key == "seconds") good = static_cast<bool>(v >> next.seconds_) && std::isfinite(next.seconds_) && next.seconds_ >= 0.0;
+        if (key == "seed") { unsigned long long seed = 0; good = !value.empty() && value.front() >= '0' && value.front() <= '9' && static_cast<bool>(v >> seed) && seed <= 0xFFFFFFFFULL; if (good) next.seed_ = static_cast<std::uint32_t>(seed); } // a save from before the seed was written keeps the seed it was opened with
+        else if (key == "seconds") good = static_cast<bool>(v >> next.seconds_) && std::isfinite(next.seconds_) && next.seconds_ >= 0.0;
         else if (key == "pro") good = static_cast<bool>(v >> next.pro_) && next.pro_ >= 0; else if (key == "finished") good = static_cast<bool>(v >> next.finished_) && next.finished_ >= 0;
         else if (key == "best") good = static_cast<bool>(v >> next.best_) && next.best_ >= 0.0F && next.best_ <= 100.0F; else if (key == "taken") good = static_cast<bool>(v >> next.taken_);
         else if (key == "earned") good = static_cast<bool>(v >> next.earned_) && std::isfinite(next.earned_) && next.earned_ >= 0.0;

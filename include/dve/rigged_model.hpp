@@ -102,6 +102,9 @@ struct RiggedModelReadResult {
 };
 
 [[nodiscard]] AnimationValidationResult validate_rigged_model(const RiggedModelAsset& asset);
+// The hash a .dverig of this model carries in its header; 0 when the model cannot be written.
+// A cooked model and the same model read back from its file have the same hash.
+[[nodiscard]] std::uint64_t rigged_model_content_hash(const RiggedModelAsset& asset);
 [[nodiscard]] std::optional<std::vector<std::byte>> encode_dverig(const RiggedModelAsset& asset, std::string* error = nullptr);
 [[nodiscard]] bool write_dverig(const std::filesystem::path& path, const RiggedModelAsset& asset, std::string* error = nullptr);
 [[nodiscard]] RiggedModelReadResult read_dverig(std::span<const std::byte> bytes,

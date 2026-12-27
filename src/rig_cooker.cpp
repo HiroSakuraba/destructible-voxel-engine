@@ -298,6 +298,7 @@ RiggedModelAsset cook_rigged_scene(const ImportedScene& scene, const RigCookOpti
         out.clips.push_back(std::move(clip));
     }
     if (const auto valid = validate_rigged_model(out); !valid) throw std::runtime_error("cooked rig is invalid: " + valid.message);
+    out.contentHash = rigged_model_content_hash(out); // as if read back from its .dverig, so saves name the same model either way
     return out;
 }
 

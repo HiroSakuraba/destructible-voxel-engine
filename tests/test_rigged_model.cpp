@@ -150,7 +150,7 @@ void test_file(const RiggedModelAsset& model) {
     CHECK(bytes.has_value());
     if (!bytes) return;
     const RiggedModelReadResult back = read_dverig(std::span<const std::byte>(*bytes));
-    CHECK(back && encode_dverig(back.asset) == *bytes && back.asset.contentHash != 0U);
+    CHECK(back && encode_dverig(back.asset) == *bytes && back.asset.contentHash != 0U && back.asset.contentHash == model.contentHash);
     // Damaged files are refused, wherever they are cut or changed.
     for (std::size_t cut = 0; cut < bytes->size(); cut += 97U) CHECK(!read_dverig(std::span<const std::byte>(bytes->data(), cut)));
     for (std::size_t at = 0; at < bytes->size(); at += 101U) {

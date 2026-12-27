@@ -79,6 +79,11 @@ inline RenderEnvironment render_environment_settings(const EditorSettingsRegistr
     environment.fieldShadowMeters = s.number("render.field_shadows");
     environment.fieldCellMeters = s.number("render.field_shadow_cell");
     environment.blobShadows = s.number("render.blob_shadows");
+    { const float meters = s.number("render.baked_shadows"); environment.bakedShadowMeters = meters < 0.002F ? 0.0F : meters; }
+    environment.bakedCorners = s.number("render.baked_corners");
+    environment.stencilShadows = s.get<bool>("render.stencil_shadows");
+    environment.rayTracedShadows = s.get<bool>("render.ray_traced_shadows");
+    environment.shadowRays = s.integer("render.shadow_rays");
     { const float meters = s.number("render.light_probes"); environment.lightProbeMeters = meters < 0.05F ? 0.0F : meters; }
     environment.planarShadows = s.number("render.planar_shadows");
     environment.planarShadowHeight = s.number("render.planar_shadow_height");

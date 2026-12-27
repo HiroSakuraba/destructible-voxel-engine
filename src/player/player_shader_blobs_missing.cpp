@@ -15,6 +15,10 @@ std::span<const std::byte> player_cloud_ps() noexcept { return {}; }
 std::span<const std::byte> player_rtp_volume_ps() noexcept { return {}; }
 std::span<const std::byte> player_fog_ps() noexcept { return {}; }
 std::span<const std::byte> player_screen_shadow_ps() noexcept { return {}; }
+std::span<const std::byte> player_ray_shadow_ps() noexcept { return {}; }
+std::span<const std::byte> player_stencil_volume_vs() noexcept { return {}; }
+std::span<const std::byte> player_stencil_depth_ps() noexcept { return {}; }
+std::span<const std::byte> player_stencil_mark_ps() noexcept { return {}; }
 std::span<const std::byte> player_virtual_shadow_pages_cs() noexcept { return {}; }
 std::span<const std::byte> player_finish_ps() noexcept { return {}; }
 std::span<const std::byte> player_effects_ps() noexcept { return {}; }

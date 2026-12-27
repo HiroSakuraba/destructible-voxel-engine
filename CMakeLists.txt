@@ -800,6 +800,9 @@ if(DVE_BUILD_RHI)
         src/render/voxel_lighting_plan.cpp
         src/render/cascaded_shadow_map.cpp
         src/render/distance_field.cpp
+        src/render/shadow_triangles.cpp
+        src/render/baked_shadows.cpp
+        src/render/shadow_volumes.cpp
         src/render/virtual_shadow_map.cpp
         src/render/light_probe_bake.cpp
         src/render/bitmask_soft_shadow.cpp
@@ -2104,7 +2107,7 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
     # build time and embedded in the library, so the player ships no loose .spv files. Without
     # a SPIR-V-capable DXC the backend still links but reports itself unavailable.
     if(TARGET dve_rhi_vulkan)
-        target_sources(dve_player_runtime PRIVATE src/player/vulkan_player_renderer.cpp src/player/crystal_pass.cpp src/player/foliage_pass.cpp src/player/fog_pass.cpp src/player/screen_shadow_pass.cpp src/player/virtual_shadow_pass.cpp src/player/effects_scene.cpp src/player/effects_pass.cpp src/player/finish_pass.cpp)
+        target_sources(dve_player_runtime PRIVATE src/player/vulkan_player_renderer.cpp src/player/crystal_pass.cpp src/player/foliage_pass.cpp src/player/fog_pass.cpp src/player/screen_shadow_pass.cpp src/player/shadow_scene.cpp src/player/stencil_shadow_pass.cpp src/player/ray_shadow_pass.cpp src/player/baked_shadow_pass.cpp src/player/virtual_shadow_pass.cpp src/player/effects_scene.cpp src/player/effects_pass.cpp src/player/finish_pass.cpp)
         target_link_libraries(dve_player_runtime PUBLIC dve::rhi_vulkan)
         target_compile_definitions(dve_player_runtime PUBLIC DVE_PLAYER_HAVE_VULKAN=1)
         find_program(DVE_DXC_EXECUTABLE NAMES dxc HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin")
@@ -2128,13 +2131,16 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
             set(_dve_player_spv)
             foreach(_shader IN ITEMS live_ibl_material_vs live_ibl_material_ps live_environment_skybox_vs
                                      live_environment_skybox_ps live_csm_caster_vs live_csm_caster_ps
-                                     player_present_vs player_present_ps player_cloud_ps player_rtp_volume_ps player_fog_ps player_screen_shadow_ps player_virtual_shadow_pages_cs player_finish_ps player_effects_ps player_crystal_vs player_crystal_ps player_crystal_guide_ps player_crystal_depth_ps player_crystal_copy_ps player_ssao_ps player_traced_ao_ps player_traced_gi_ps player_rc_cascade_ps player_rc_gather_ps player_gi_temporal_ps player_gi_upsample_ps player_split_rc_surface_cs player_split_rc_trace_cs player_split_rc_upsample_cs player_split_rc_clear_cs player_split_rc_prepare_cs player_split_rc_weighted_merge_cs split_rc_probe_assign_cs split_rc_intervals_cs split_rc_compact_offsets_cs split_rc_build_queries_cs split_rc_accumulate_cs split_rc_resolve_cs split_rc_spatial_merge_cs split_rc_scatter_cs split_rc_diffuse_gather_cs player_foliage_vs player_foliage_shadow_vs player_foliage_depth_ps player_foliage_ps player_temporal_aa_ps)
+                                     player_present_vs player_present_ps player_cloud_ps player_rtp_volume_ps player_fog_ps player_screen_shadow_ps player_ray_shadow_ps player_stencil_volume_vs player_stencil_depth_ps player_stencil_mark_ps player_virtual_shadow_pages_cs player_finish_ps player_effects_ps player_crystal_vs player_crystal_ps player_crystal_guide_ps player_crystal_depth_ps player_crystal_copy_ps player_ssao_ps player_traced_ao_ps player_traced_gi_ps player_rc_cascade_ps player_rc_gather_ps player_gi_temporal_ps player_gi_upsample_ps player_split_rc_surface_cs player_split_rc_trace_cs player_split_rc_upsample_cs player_split_rc_clear_cs player_split_rc_prepare_cs player_split_rc_weighted_merge_cs split_rc_probe_assign_cs split_rc_intervals_cs split_rc_compact_offsets_cs split_rc_build_queries_cs split_rc_accumulate_cs split_rc_resolve_cs split_rc_spatial_merge_cs split_rc_scatter_cs split_rc_diffuse_gather_cs player_foliage_vs player_foliage_shadow_vs player_foliage_depth_ps player_foliage_ps player_temporal_aa_ps)
                 if(_shader MATCHES "_vs$")
                     set(_profile vs_6_0)
                 elseif(_shader MATCHES "_cs$")
                     set(_profile cs_6_0)
                 else()
                     set(_profile ps_6_0)
+                endif()
+                if(_shader STREQUAL "player_ray_shadow_ps")
+                    set(_profile ps_6_5) # ray queries
                 endif()
                 set(_spv "${_dve_player_shader_dir}/${_shader}.spv")
                 set(_shader_defines)
@@ -4244,6 +4250,12 @@ if(DVE_BUILD_TESTS AND DVE_BUILD_RHI)
     add_executable(dve_virtual_shadow_map_tests tests/test_virtual_shadow_map.cpp)
     target_link_libraries(dve_virtual_shadow_map_tests PRIVATE dve::render_bridge)
     add_test(NAME dve_virtual_shadow_map_tests COMMAND dve_virtual_shadow_map_tests)
+    add_executable(dve_shadow_volumes_tests tests/test_shadow_volumes.cpp)
+    target_link_libraries(dve_shadow_volumes_tests PRIVATE dve::render_bridge)
+    add_test(NAME dve_shadow_volumes_tests COMMAND dve_shadow_volumes_tests)
+    add_executable(dve_baked_shadows_tests tests/test_baked_shadows.cpp)
+    target_link_libraries(dve_baked_shadows_tests PRIVATE dve::render_bridge)
+    add_test(NAME dve_baked_shadows_tests COMMAND dve_baked_shadows_tests)
     add_executable(dve_distance_field_tests tests/test_distance_field.cpp)
     target_link_libraries(dve_distance_field_tests PRIVATE dve::render_bridge)
     add_test(NAME dve_distance_field_tests COMMAND dve_distance_field_tests)

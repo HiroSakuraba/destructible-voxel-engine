@@ -14,6 +14,10 @@
   or by `world.set_light` in a game script. Lamps cast shadows and show their beams in fog; night skies have stars and a moon.
 - Shadows (Vulkan): the sun, up to four lamps and a black light cast them at the same time; edges that soften with distance (PCSS), and contact shadows
   found on the screen for grass and pebbles. `world.set_extra_lamp`, `world.set_shadow_filter`.
+  Virtual shadow maps (`virtual_shadows=on`), distance field shadows (`field_shadows=`), spots and flat shadows (`blob_shadows=`, `planar_shadows=`), and light probes that bake
+  themselves (`light_probes=`).
+  Baked shadows for what stands still (`baked_shadows=`, `--baked-shadows FOLDER`) and stencil shadows, sharp to the pixel (`stencil_shadows=on`, `world.set_stencil_shadows`).
+  Ray-traced shadows on cards with ray hardware (`ray_traced_shadows=on`, `world.set_ray_traced_shadows`).
 - Black light: minerals, dripstone, gems and leaves glow in their own colours, longwave or shortwave, with afterglow. Dials `uv...` for the lamp and for each thing.
 - Other eyes: infrared photographs (black and white, Aerochrome, false colour), night vision in green or white, and heat vision in four palettes (`see=`, `--see`, V key,
   `world.set_sight`).

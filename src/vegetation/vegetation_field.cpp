@@ -191,6 +191,12 @@ bool take_light(Taker& take, VegetationLight& light, std::string& problem) {
         const std::string pages = take.text("virtual_shadows", light.virtualShadows ? "on" : "off"); if (pages != "on" && pages != "off") { take.problem = "virtual_shadows is on or off"; return false; }
         light.virtualShadows = pages == "on"; if (!take.number("virtual_detail", light.virtualDetail, 0.25F, 16.0F)) return false;
         if (!take.number("field_shadows", light.fieldMeters, 0.0F, 2000.0F) || !take.number("field_cell", light.fieldCell, 0.005F, 5.0F) || !take.number("blob_shadows", light.blobs, 0.0F, 1.0F) || !take.number("planar_shadows", light.planar, 0.0F, 1.0F) || !take.number("planar_height", light.planarHeight, -1000.0F, 1000.0F) || !take.number("light_probes", light.probeMeters, 0.0F, 100.0F) || !take.number("probe_bounces", light.probeBounces, 1.0F, 16.0F)) return false;
+        for (const auto& [name, on] : {std::pair<const char*, bool*>{"stencil_shadows", &light.stencilShadows}, {"ray_traced_shadows", &light.rayShadows}}) {
+            const std::string word = take.text(name, *on ? "on" : "off"); if (word != "on" && word != "off") { take.problem = std::string(name) + " is on or off"; return false; }
+            *on = word == "on";
+        }
+        if (!take.number("shadow_rays", light.shadowRays, 1.0F, 64.0F) || !take.number("baked_shadows", light.bakedCell, 0.0F, 100.0F) || !take.number("baked_corners", light.bakedCorners, 0.0F, 1.0F)) return false;
+        if (light.bakedCell > 0.0F && light.bakedCell < 0.002F) { take.problem = "baked_shadows is 0 or at least 0.002"; return false; }
         light.shadowTaps = taps < 0.5F ? 0U : static_cast<std::uint32_t>(std::clamp(taps, 4.0F, 64.0F));
     }
     { // the black light

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -100,8 +101,11 @@ enum class TextureFormat : std::uint8_t {
     EACR11Unorm, EACRG11Unorm,
     ASTC4x4RGBAUnorm, ASTC4x4RGBASrgb,
     ASTC6x6RGBAUnorm, ASTC6x6RGBASrgb,
-    ASTC8x8RGBAUnorm, ASTC8x8RGBASrgb
+    ASTC8x8RGBAUnorm, ASTC8x8RGBASrgb,
+    // Depth with eight bits that count (stencil). Only as an attachment, or its depth sampled.
+    D32FloatS8Uint
 };
+[[nodiscard]] constexpr bool is_depth_format(TextureFormat format) noexcept { return format == TextureFormat::D32Float || format == TextureFormat::D32FloatS8Uint; }
 
 // ASTC is variable-block-size; callers must use the format-specific extent.
 [[nodiscard]] constexpr std::uint32_t texture_block_width(TextureFormat format) noexcept {
@@ -184,6 +188,8 @@ enum class BindingType : std::uint8_t {
     SampledImage,
     Sampler,
     StorageTexture,
+    // Triangles to shoot rays through, from create_ray_scene; needs DeviceCapabilities::rayQueries
+    RayScene,
 };
 
 template <class Tag>
@@ -215,6 +221,8 @@ using SwapchainHandle = Handle<SwapchainTag>;
 using TimestampQueryPoolHandle = Handle<TimestampQueryPoolTag>;
 using BindGroupLayoutHandle = Handle<BindGroupLayoutTag>;
 using BindGroupHandle = Handle<BindGroupTag>;
+struct RayStructureTag;
+using RayStructureHandle = Handle<RayStructureTag>;
 
 struct FenceHandle {
     std::uint64_t value{};
@@ -260,7 +268,14 @@ struct DeviceCapabilities {
     // capture (Vulkan: VK_EXT_debug_utils present and its commands loaded).
     // Devices may still accept label calls as bookkeeping when this is false.
     bool debugLabels{};
+    // Pipelines may flatten what lies outside of the depth range instead of cutting it off
+    bool depthClamp{};
+    // Shaders may shoot rays through triangles on hardware made for it
+    bool rayQueries{};
 };
+
+struct RayShapeDesc { std::span<const float> corners; std::span<const std::uint32_t> indices; bool holes{}; std::string debugName; }; // three floats a corner; holes: the shader is asked about every hit
+struct RayInstance { RayStructureHandle shape; std::array<float, 12> rows{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}; std::uint32_t index{}; }; // index: 24 bits that the shader gets
 
 struct TextureFormatCapabilities {
     bool sampled{};
@@ -346,7 +361,7 @@ struct RenderPassColorAttachment {
 
 struct RenderPassDepthAttachment {
     TextureHandle texture;
-    bool clear{true};
+    bool clear{true}; // the stencil too, to 0
     float clearDepth{1.0F};
 };
 
@@ -395,6 +410,7 @@ struct BindGroupEntry {
     std::size_t offset{};
     std::size_t bytes{};
     SamplerHandle sampler;
+    RayStructureHandle rays{};
 };
 
 struct BindGroupDesc {
@@ -424,6 +440,10 @@ struct VertexAttributeDesc {
     std::uint32_t offset{};
 };
 
+enum class StencilOp : std::uint8_t { Keep, Zero, Replace, IncrementWrap, DecrementWrap, Invert };
+struct StencilFaceDesc { StencilOp fail{StencilOp::Keep}, pass{StencilOp::Keep}, depthFail{StencilOp::Keep}; CompareOp compare{CompareOp::AlwaysPass}; };
+struct StencilDesc { StencilFaceDesc front, back; std::uint32_t reference{}, readMask{0xFFU}, writeMask{0xFFU}; };
+
 struct GraphicsPipelineDesc {
     std::string debugName;
     std::string vertexEntryPoint{"main"};
@@ -447,6 +467,8 @@ struct GraphicsPipelineDesc {
     CompareOp depthCompare{CompareOp::LessEqual};
     BlendMode blend{BlendMode::Opaque};
     std::uint32_t sampleCount{1};
+    std::optional<StencilDesc> stencil;  // needs depthFormat D32FloatS8Uint
+    bool depthClamp{};                   // needs DeviceCapabilities::depthClamp
 };
 
 [[nodiscard]] std::uint32_t vertex_format_bytes(VertexFormat format) noexcept;
@@ -520,6 +542,10 @@ public:
         const SamplerDesc& desc, std::string* error = nullptr) = 0;
     virtual bool destroy_sampler(SamplerHandle handle,
                                  std::string* error = nullptr) = 0;
+    // Both are built at once, before they return. A scene keeps nothing alive: its shapes must outlive it.
+    [[nodiscard]] virtual RayStructureHandle create_ray_shape(const RayShapeDesc&, std::string* error = nullptr) { if (error) *error = "this device has no ray hardware"; return {}; }
+    [[nodiscard]] virtual RayStructureHandle create_ray_scene(std::span<const RayInstance>, std::string* error = nullptr) { if (error) *error = "this device has no ray hardware"; return {}; }
+    virtual bool destroy_ray_structure(RayStructureHandle, std::string* error = nullptr) { if (error) *error = "this device has no ray hardware"; return false; }
 
     [[nodiscard]] virtual SwapchainHandle create_swapchain(const SwapchainDesc& desc,
                                                            std::string* error = nullptr) = 0;

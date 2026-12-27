@@ -67,6 +67,9 @@ public:
     bool destroy_texture_view(TextureViewHandle, std::string* = nullptr) override;
     [[nodiscard]] SamplerHandle create_sampler(const SamplerDesc&, std::string* = nullptr) override;
     bool destroy_sampler(SamplerHandle, std::string* = nullptr) override;
+    [[nodiscard]] RayStructureHandle create_ray_shape(const RayShapeDesc&, std::string* = nullptr) override;
+    [[nodiscard]] RayStructureHandle create_ray_scene(std::span<const RayInstance>, std::string* = nullptr) override;
+    bool destroy_ray_structure(RayStructureHandle, std::string* = nullptr) override;
 
     [[nodiscard]] SwapchainHandle create_swapchain(const SwapchainDesc&, std::string* = nullptr) override;
     bool destroy_swapchain(SwapchainHandle, std::string* = nullptr) override;

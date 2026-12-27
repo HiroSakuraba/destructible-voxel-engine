@@ -5904,6 +5904,75 @@
       ]
     },
     {
+      "name": "player_ray_shadow_ps",
+      "source": "player_ray_shadow_ps.hlsl",
+      "stage": "pixel",
+      "entry": "main",
+      "profile": "ps_6_5",
+      "bindings": [
+        {
+          "name": "PlayerSsaoConstants",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b0"
+        },
+        {
+          "name": "PlayerRayShadowConstants",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b2"
+        },
+        {
+          "name": "gDepthSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s0"
+        },
+        {
+          "name": "gGiRawSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s7"
+        },
+        {
+          "name": "gGiHistorySampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s8"
+        },
+        {
+          "name": "gDepth",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t0"
+        },
+        {
+          "name": "gScene",
+          "kind": "acceleration_structure",
+          "access": "read",
+          "register": "t2"
+        },
+        {
+          "name": "gHoles",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t3"
+        },
+        {
+          "name": "gGiRaw",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t7"
+        },
+        {
+          "name": "gGiHistory",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t8"
+        }
+      ]
+    },
+    {
       "name": "player_screen_shadow_ps",
       "source": "player_screen_shadow_ps.hlsl",
       "stage": "pixel",
@@ -5947,13 +6016,7 @@
           "register": "s5"
         },
         {
-          "name": "gVirtualStillSampler",
-          "kind": "sampler",
-          "access": "read",
-          "register": "s6"
-        },
-        {
-          "name": "gVirtualMovingSampler",
+          "name": "gGiRawSampler",
           "kind": "sampler",
           "access": "read",
           "register": "s7"
@@ -5963,6 +6026,24 @@
           "kind": "sampler",
           "access": "read",
           "register": "s8"
+        },
+        {
+          "name": "gVirtualStillSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s21"
+        },
+        {
+          "name": "gVirtualMovingSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s22"
+        },
+        {
+          "name": "gExactSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s25"
         },
         {
           "name": "gDepth",
@@ -5995,22 +6076,103 @@
           "register": "t5"
         },
         {
-          "name": "gVirtualTable",
-          "kind": "storage_buffer",
-          "access": "read",
-          "register": "t6"
-        },
-        {
-          "name": "gVirtualStill",
+          "name": "gGiRaw",
           "kind": "sampled_texture",
           "access": "read",
           "register": "t7"
         },
         {
-          "name": "gVirtualMoving",
+          "name": "gGiHistory",
           "kind": "sampled_texture",
           "access": "read",
           "register": "t8"
+        },
+        {
+          "name": "gVirtualTable",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t20"
+        },
+        {
+          "name": "gVirtualStill",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t21"
+        },
+        {
+          "name": "gVirtualMoving",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t22"
+        },
+        {
+          "name": "gBakedCells",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t23"
+        },
+        {
+          "name": "gBakedAir",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t24"
+        },
+        {
+          "name": "gExactShadows",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t25"
+        }
+      ]
+    },
+    {
+      "name": "player_stencil_depth_ps",
+      "source": "player_stencil_depth_ps.hlsl",
+      "stage": "pixel",
+      "entry": "main",
+      "profile": "ps_6_0",
+      "bindings": [
+        {
+          "name": "gDepthSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s0"
+        },
+        {
+          "name": "gDepth",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t0"
+        }
+      ]
+    },
+    {
+      "name": "player_stencil_mark_ps",
+      "source": "player_stencil_mark_ps.hlsl",
+      "stage": "pixel",
+      "entry": "main",
+      "profile": "ps_6_0",
+      "bindings": [
+        {
+          "name": "StencilMarkConstants",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b0"
+        }
+      ]
+    },
+    {
+      "name": "player_stencil_volume_vs",
+      "source": "player_stencil_volume_vs.hlsl",
+      "stage": "vertex",
+      "entry": "main",
+      "profile": "vs_6_0",
+      "bindings": [
+        {
+          "name": "StencilVolumeConstants",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b0"
         }
       ]
     },

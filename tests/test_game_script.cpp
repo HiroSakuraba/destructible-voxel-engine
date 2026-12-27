@@ -1078,6 +1078,10 @@ void test_kinds_of_light_and_sight() {
         assert(world.set_environment_scalar("ScreenShadowMeters",0.2))
         world.set_shadow_maps(false)
         world.set_virtual_shadows(true)
+        world.set_stencil_shadows(true)
+        assert(world.set_ray_traced_shadows(true,8) and not world.set_ray_traced_shadows(true,65))
+        assert(world.set_environment_scalar("BakedShadowMeters",0.05) and world.set_environment_scalar("BakedCorners",0.5))
+        assert(not world.set_environment_scalar("BakedCorners",2))
         assert(world.set_environment_scalar("VirtualShadowDetail",2))
         assert(world.set_environment_scalar("FieldShadowMeters",80) and world.set_environment_scalar("BlobShadows",0.5))
         assert(world.set_extra_lamp(3,"limelight",4,5,6) and world.set_environment_scalar("Lamp3TurnDegrees",90))
@@ -1094,6 +1098,7 @@ void test_kinds_of_light_and_sight() {
     CHECK(e.lightKind == RenderEnvironment::LightKind::Candle && e.vision.sight == RenderEnvironment::Sight::HeatIron);
     CHECK(e.lamp.kelvin == 2100.0F && e.blackLight.strength == 3.0F && e.nightBlue == 0.8F && !e.lamp.atEye && e.lamp.place.y == 2.0F);
     CHECK(e.shadowFilter == RenderEnvironment::ShadowFilter::Pcss && e.shadowTaps == 24U && e.screenShadowMeters == 0.2F);
+    CHECK(e.stencilShadows && e.rayTracedShadows && e.shadowRays == 8U && e.bakedShadowMeters == 0.05F && e.bakedCorners == 0.5F);
     CHECK(e.virtualShadows && e.virtualShadowDetail == 2.0F && !e.shadowMaps && e.fieldShadowMeters == 80.0F && e.blobShadows == 0.5F);
     CHECK(e.more_lamps() == 1U && e.moreLamps[1].kind == RenderEnvironment::LightKind::Limelight && !e.moreLamps[1].lamp.atEye && e.moreLamps[1].lamp.place.z == 6.0F && e.moreLamps[1].lamp.turnDegrees == 90.0F);
     CHECK(next.load_state(*before, &error) && next.environment().lightKind == RenderEnvironment::LightKind::Scene);

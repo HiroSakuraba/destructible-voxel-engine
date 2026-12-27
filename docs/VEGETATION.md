@@ -666,6 +666,9 @@ A black light at the eye needs none, and starlight comes from everywhere.
 | `contact_shadows` | ScreenShadowMeters | length in metres of short shadows found on the screen, for grass and pebbles too small for a shadow map; 0 none |
 | `shadow_maps=on` or `off` | `world.set_shadow_maps(false)` | without maps only the ways below and contact shadows are left |
 | `virtual_shadows=on` or `off`, `virtual_detail` | `world.set_virtual_shadows(true)`, VirtualShadowDetail | virtual shadow maps for the sun, and how many pixels one of their texels may cover: 1, less is finer |
+| `baked_shadows`, `baked_corners` | BakedShadowMeters, BakedCorners | width in metres of the cells that shadows are baked into, 0 none, 0.03 to 0.1 is usual; and how much darker they make corners, 0 to 1 |
+| `stencil_shadows=on` or `off` | `world.set_stencil_shadows(true)` | shadows cut from the triangles themselves, sharp to the pixel at every distance |
+| `ray_traced_shadows=on` or `off`, `shadow_rays` | `world.set_ray_traced_shadows(true, 8)` | shadows from rays on the card's ray hardware, and how many rays each pixel sends to each light in a frame, 1 to 64 |
 | `field_shadows` | FieldShadowMeters | metres that distance field shadows reach; 0 none |
 | `field_cell` | FieldShadowCellMeters | metres of the finest cells around the camera, 0.1; three wider grids lie around them, each 2.5 times as coarse |
 | `light_probes`, `probe_bounces` | LightProbeMeters | metres between automatic light probes, 0 none, and how often light goes on from surface to surface |
@@ -679,6 +682,20 @@ Virtual shadow maps replace the sun's cascades. Twelve levels of 16384 texels to
 into a pool that grows from 256 to 1024 pages (up to 512 MB). Shadows are then as fine as the picture from a few centimetres to a kilometre away, with either `shadow_filter`.
 Pages are kept until something changes: things that move are drawn again each frame into the pages in sight, plants in wind into a quarter of them by turns, and a sun that moves needs all of them anew.
 When the pool is full the shadows get coarser. They are for the sun or moon only; lamps keep their own maps, and beams in fog still come from the cascades.
+
+Baked shadows are worked out once, beside the running game, with rays through the exact triangles and the holes of leaves, and only looked up afterwards. They are soft where the
+light is large, and corners get their shade from the sky with them. They are kept for the sun, the first lamp and a standing black light. Whatever stands still casts them; a thing that
+moves casts its shadow into the ordinary maps and takes shade from a coarse grid of the air, and so do leaves and blades. When the sun, a lamp or something that stood still changes they
+are baked anew, and the old ones serve until then: they suit scenes whose light stays. Plants are baked at rest, without wind. `--baked-shadows FOLDER` keeps them on disk for the next start.
+
+Stencil shadows (shadow volumes) are closed bodies of darkness behind the outline of each thing, counted for each pixel. They have no texels, so their edges are never soft, blocky or shifted,
+which suits hard light, clean shapes and drawn looks. They are cast for the sun, the first lamp and a standing black light. A leaf casts the outline of its triangles, not of its holes, and
+leaves that are mostly holes cast none; plants cast at rest, without wind; round things in few polygons show the edges of those polygons where light turns to shade. The bodies hold up to four
+million triangles, nearest things first, so wide meadows keep only the shadows near the camera. The card needs a depth buffer with stencil and depth clamping; without them the maps stay.
+
+Ray-traced shadows send rays from each pixel to the light through the exact triangles and the holes of leaves, on the ray hardware of the graphics card. They touch the thing that casts them, and
+grow soft as far as the size of the light asks (`sun_size`, `lamp_size`, `uv` lamps 2 cm). They are cast for the sun, the first lamp and a standing black light; plants cast at rest, without wind.
+More rays make soft edges smoother. They replace stencil shadows when both are on. A card without ray queries uses stencil shadows if those are on, otherwise the maps, even with `shadow_maps=off`.
 
 Distance field shadows come from the distance to the nearest surface, kept on four grids of 96 cells to a side around the camera. Polygons, voxels and plants go in alike.
 They take over where the sun's maps end, or do the whole work with `shadow_maps=off`, then for the first lamp and a standing black light too. They grow softer with distance by themselves.

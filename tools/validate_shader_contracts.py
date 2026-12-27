@@ -25,7 +25,7 @@ REGISTER_BODY = r"[^)]*"
 CBUFFER = re.compile(rf"\bcbuffer\s+(\w+)\s*:\s*register\(({REGISTER_BODY})\)")
 REGISTER_VALUE = re.compile(r"^\s*([tusb])(\d+)\s*(?:,\s*space(\d+)\s*)?$")
 RESOURCE = re.compile(
-    r"\b(RWStructuredBuffer|StructuredBuffer|RWByteAddressBuffer|ByteAddressBuffer|"
+    r"\b(RaytracingAccelerationStructure|RWStructuredBuffer|StructuredBuffer|RWByteAddressBuffer|ByteAddressBuffer|"
     r"RWTexture\w*|Texture\w*|SamplerComparisonState|SamplerState)"
     rf"(?:\s*<[^;{{}}]+?>)?\s+(\w+)\s*:\s*register\(({REGISTER_BODY})\)"
 )
@@ -100,6 +100,8 @@ def include_closure(path: Path, shader_root: Path, visited: set[Path] | None = N
 
 
 def resource_kind(type_name: str) -> tuple[str, str]:
+    if type_name == "RaytracingAccelerationStructure":
+        return "acceleration_structure", "read"
     if type_name == "StructuredBuffer":
         return "storage_buffer", "read"
     if type_name == "RWStructuredBuffer":
@@ -168,6 +170,7 @@ EXPECTED_REGISTER_CLASS = {
     ("sampled_texture", "read"): "t",
     ("storage_texture", "read_write"): "u",
     ("sampler", "read"): "s",
+    ("acceleration_structure", "read"): "t",
 }
 
 

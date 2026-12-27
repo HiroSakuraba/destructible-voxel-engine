@@ -148,6 +148,13 @@ struct RenderEnvironment {
     // that surfaces throw on each other, on polygons, voxels and plants alike.
     float lightProbeMeters{}; std::uint32_t lightProbeBounces{3};
     float blobShadows{};               // soft round spots under things: 0 none .. 1 black
+    // Baked shadows of what stands still, worked out once in cells this wide (metres, 0 none) on its surfaces; whatever
+    // moves takes its shade from a grid of the air. bakedCorners: how much darker corners become, 0 .. 1.
+    float bakedShadowMeters{}, bakedCorners{1.0F};
+    // Stencil shadows (shadow volumes): perfectly sharp at every distance, cut from the triangles themselves.
+    bool stencilShadows{};
+    // Rays through the triangles on the card's own ray hardware: soft where the light is large. Rays for each pixel, light and frame.
+    bool rayTracedShadows{}; std::uint32_t shadowRays{4};
     float planarShadows{}, planarShadowHeight{}; // sharp shadows of the sun on one level floor: 0 none .. 1 black; its height
 
     // Ambient occlusion: how much of the sky a surface point sees, from cosine-weighted rays out

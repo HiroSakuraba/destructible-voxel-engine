@@ -43,16 +43,18 @@ Float3 mean_color(const vegetation::PlantMaterial& m) noexcept {
 } // namespace
 
 bool ScreenShadowPass::wanted(const RenderEnvironment& e) noexcept {
-    return e.shadowMode != ShadowMode::Off && !e.vision.heat() && (e.virtualShadows || e.fieldShadowMeters > 0.0F || e.blobShadows > 0.0F || e.planarShadows > 0.0F);
+    return e.shadowMode != ShadowMode::Off && !e.vision.heat() && (e.stencilShadows || e.rayTracedShadows || e.virtualShadows || e.bakedShadowMeters > 0.0F || e.fieldShadowMeters > 0.0F || e.blobShadows > 0.0F || e.planarShadows > 0.0F);
 }
 
 ScreenShadowPass::~ScreenShadowPass() {
     std::string ignored; if (next_.valid()) next_.wait(); release_targets();
     for (Slot& s : slots_) for (const rhi::BufferHandle b : {s.constants, s.cells, s.blobs}) if (b) (void)device_->destroy_buffer(b, &ignored);
     if (whiteView_) (void)device_->destroy_texture_view(whiteView_, &ignored);
+    if (noDepthView_) (void)device_->destroy_texture_view(noDepthView_, &ignored);
     if (none_) (void)device_->destroy_buffer(none_, &ignored);
     if (noneSampler_) (void)device_->destroy_sampler(noneSampler_, &ignored);
     if (white_) (void)device_->destroy_texture(white_, &ignored);
+    if (noDepth_) (void)device_->destroy_texture(noDepth_, &ignored);
     if (pipeline_) (void)device_->destroy_graphics_pipeline(pipeline_, &ignored);
     if (layout_) (void)device_->destroy_bind_group_layout(layout_, &ignored);
 }
@@ -182,7 +184,8 @@ bool ScreenShadowPass::record(const PlayerRenderView& view, const ScreenShadowFr
         constexpr auto fragment = rhi::ShaderStage::Fragment; rhi::BindGroupLayoutDesc layout; layout.debugName = "player screen shadow layout";
         layout.bindings = {{0U, rhi::BindingType::SampledTexture, fragment}, {1U, rhi::BindingType::UniformBuffer, fragment}, {2U, rhi::BindingType::UniformBuffer, fragment}, {3U, rhi::BindingType::StorageBufferReadOnly, fragment},
                            {4U, rhi::BindingType::StorageBufferReadOnly, fragment}, {5U, rhi::BindingType::SampledTexture, fragment}, {6U, rhi::BindingType::SampledTexture, fragment},
-                           {7U, rhi::BindingType::UniformBuffer, fragment}, {8U, rhi::BindingType::StorageBufferReadOnly, fragment}, {9U, rhi::BindingType::SampledTexture, fragment}, {10U, rhi::BindingType::SampledTexture, fragment}};
+                           {7U, rhi::BindingType::UniformBuffer, fragment}, {8U, rhi::BindingType::StorageBufferReadOnly, fragment}, {9U, rhi::BindingType::SampledTexture, fragment}, {10U, rhi::BindingType::SampledTexture, fragment},
+                           {11U, rhi::BindingType::StorageBufferReadOnly, fragment}, {12U, rhi::BindingType::StorageBufferReadOnly, fragment}, {13U, rhi::BindingType::SampledTexture, fragment}};
         if (!layout_) layout_ = device_->create_bind_group_layout(layout, error);
         if (!layout_) return false;
         rhi::GraphicsPipelineDesc desc; desc.debugName = "player screen shadows"; desc.vertexBytecode = bytes(shader_blobs::player_present_vs()); desc.fragmentBytecode = bytes(shader_blobs::player_screen_shadow_ps());
@@ -194,6 +197,9 @@ bool ScreenShadowPass::record(const PlayerRenderView& view, const ScreenShadowFr
         whiteView_ = device_->create_texture_view({white_, 0U, 1U, 0U, 1U, "player screen shadows: nothing before"}, error); if (!whiteView_) return false;
     }
     if (!none_) { // what stands for virtual shadow maps while there are none
+        rhi::TextureDesc d; d.format = rhi::TextureFormat::D32Float; d.width = d.height = 1U; d.usage = rhi::TextureUsage::DepthStencil | rhi::TextureUsage::Sampled; d.initialState = rhi::ResourceState::ShaderRead; d.debugName = "no virtual shadows";
+        if (!noDepth_ && !(noDepth_ = device_->create_texture(d, error))) return false;
+        if (!noDepthView_ && !(noDepthView_ = device_->create_texture_view({noDepth_, 0U, 1U, 0U, 1U, "no virtual shadows"}, error))) return false;
         const std::vector<std::byte> zeros(512U); none_ = device_->create_buffer({zeros.size(), rhi::BufferUsage::Constant | rhi::BufferUsage::Storage, rhi::MemoryDomain::Upload, "no virtual shadows", rhi::ResourceState::ShaderRead}, error);
         if (!none_ || !device_->write_buffer(none_, 0U, zeros, error)) return false;
         rhi::SamplerDesc s; s.addressU = s.addressV = s.addressW = rhi::AddressMode::ClampToEdge; s.debugName = "no virtual shadows"; if (!(noneSampler_ = device_->create_sampler(s, error))) return false;
@@ -213,16 +219,19 @@ bool ScreenShadowPass::record(const PlayerRenderView& view, const ScreenShadowFr
     if (!room(slot.cells, slot.cellBytes, std::max<std::size_t>(field && field_ ? field_->distance.size() : 0U, 256U), "player distance field") || !room(slot.blobs, slot.blobBytes, kMostBlobs * 32U, "player shadow spots")) return false;
     const rhi::TextureViewHandle before = frame.before ? frame.before : whiteView_, planar = frame.planarView ? frame.planarView : whiteView_;
     const render::CascadedShadowAtlasResources* pool = frame.virtualMaps != nullptr ? &frame.virtualMaps->pool() : nullptr; const rhi::BufferHandle pages = pool ? frame.virtualMaps->constants() : none_;
-    const rhi::TextureViewHandle still = pool ? pool->depthAtlasView : whiteView_;
-    if (slot.group && !(slot.before == before && slot.planar == planar && slot.depth == frame.depthView && slot.virtualStill == still && slot.virtualConstants == pages)) { device_->wait_idle(); (void)device_->destroy_bind_group(slot.group, &ignored); slot.group = {}; }
+    const rhi::TextureViewHandle still = pool ? pool->depthAtlasView : noDepthView_;
+    const bool baked = frame.baked != nullptr && frame.baked->ready(); const rhi::BufferHandle bakedCells = baked ? frame.baked->cells() : none_;
+    const rhi::TextureViewHandle exact = frame.exact ? frame.exact : whiteView_;
+    if (slot.group && !(slot.exact == exact && slot.bakedCells == bakedCells && slot.before == before && slot.planar == planar && slot.depth == frame.depthView && slot.virtualStill == still && slot.virtualConstants == pages)) { device_->wait_idle(); (void)device_->destroy_bind_group(slot.group, &ignored); slot.group = {}; }
     if (!slot.group) {
         rhi::BindGroupDesc group; group.layout = layout_; group.debugName = "player screen shadow group";
         group.entries = {{0U, {}, frame.depthView, 0U, 0U, frame.sampler}, {1U, frame.screenConstants, {}, 0U, frame.screenConstantBytes, {}}, {2U, slot.constants, {}, 0U, sizeof(ScreenShadowConstants), {}}, {3U, slot.cells, {}, 0U, slot.cellBytes, {}},
                          {4U, slot.blobs, {}, 0U, slot.blobBytes, {}}, {5U, {}, before, 0U, 0U, frame.sampler}, {6U, {}, planar, 0U, 0U, frame.sampler},
                          {7U, pages, {}, 0U, sizeof(VirtualShadowConstants), {}}, {8U, pool ? frame.virtualMaps->table() : none_, {}, 0U, pool ? render::kVirtualShadowEntries * 4U : 256U, {}},
-                         {9U, {}, still, 0U, 0U, pool ? pool->comparisonSampler : noneSampler_}, {10U, {}, pool ? pool->dynamicDepthAtlasView : whiteView_, 0U, 0U, pool ? pool->comparisonSampler : noneSampler_}};
+                         {9U, {}, still, 0U, 0U, pool ? pool->comparisonSampler : noneSampler_}, {10U, {}, pool ? pool->dynamicDepthAtlasView : noDepthView_, 0U, 0U, pool ? pool->comparisonSampler : noneSampler_},
+                         {11U, bakedCells, {}, 0U, baked ? frame.baked->cell_bytes() : 256U, {}}, {12U, baked ? frame.baked->air() : none_, {}, 0U, baked ? frame.baked->air_bytes() : 256U, {}}, {13U, {}, exact, 0U, 0U, frame.sampler}};
         slot.group = device_->create_bind_group(group, error); if (!slot.group) return false;
-        slot.before = before; slot.planar = planar; slot.depth = frame.depthView; slot.virtualStill = still; slot.virtualConstants = pages;
+        slot.before = before; slot.planar = planar; slot.depth = frame.depthView; slot.virtualStill = still; slot.virtualConstants = pages; slot.bakedCells = bakedCells; slot.exact = exact;
     }
     if (field && slot.revision != revision_ && field_) { if (!device_->write_buffer(slot.cells, 0U, std::as_bytes(std::span(field_->distance)), error)) return false; slot.revision = revision_; }
     if (!blobs.empty() && !device_->write_buffer(slot.blobs, 0U, std::as_bytes(std::span(blobs)), error)) return false;
@@ -231,6 +240,9 @@ bool ScreenShadowPass::record(const PlayerRenderView& view, const ScreenShadowFr
     if (field_) for (std::size_t l = 0; l < std::min<std::size_t>(field_->levels.size(), 8U); ++l) c.fieldPlace[l] = {field_->levels[l].origin.x, field_->levels[l].origin.y, field_->levels[l].origin.z, field_->levels[l].cell};
     c.fieldSun = {frame.sun ? 1.0F : 0.0F, std::max(frame.sunSpread, 0.004F), frame.sunMapsEnd, 0.0F}; c.fieldLamps = {frame.lamp ? 1.0F : 0.0F, frame.blackLight ? 1.0F : 0.0F, frame.lampRadius, frame.blackRadius};
     c.blobs = {static_cast<float>(blobs.size() / 2U), std::clamp(e.blobShadows, 0.0F, 1.0F), 0.0F, 0.0F}; c.planar = {frame.planarView ? 1.0F : 0.0F, std::clamp(e.planarShadows, 0.0F, 1.0F), e.planarShadowHeight, 0.0F};
+    // The materials weaken the sun's shadow by the strength dial themselves, for every way to shadow; doing it here too would let sun into the shade twice
+    if (frame.exact) c.exact = {1.0F, 1.0F, 0.0F, 0.0F};
+    if (baked) { const BakedShadowRows rows = frame.baked->rows(); c.baked = {rows.table[0], rows.table[1], std::clamp(e.bakedCorners, 0.0F, 1.0F), 1.0F}; c.bakedAirPlace = rows.airPlace; c.bakedAirStep = rows.airStep; c.bakedAirSize = rows.airSize; }
     if (!device_->write_buffer(slot.constants, 0U, std::as_bytes(std::span(&c, 1U)), error)) return false;
 
     using rhi::ResourceState; const rhi::CommandListHandle commands = device_->begin_commands(rhi::QueueKind::Graphics, "player screen shadows", error); if (!commands) return false;

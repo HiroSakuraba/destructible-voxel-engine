@@ -33,6 +33,17 @@ rhi::TextureFormat format_of(vegetation::PlantMapFormat f) noexcept {
 
 } // namespace
 
+float drawn_size(const vegetation::PlantAsset& plant) noexcept { return std::max({plant.heightMeters, 2.0F * plant.picture.halfWidth, 0.01F}); }
+std::vector<DrawnLevel> drawn_levels(const vegetation::PlantAsset& plant, bool film, float detail) {
+    std::vector<DrawnLevel> levels; const float near = std::max(detail, 0.05F), pictures = plant.picture.color.empty() ? kSmallestPixels : kPicturePixels * (film ? 0.55F : 1.0F) * near; float largest = 1.0e9F;
+    for (std::size_t l = 0; l < plant.levels.size(); ++l) {
+        const bool last = l + 1U == plant.levels.size(); const float smallest = last ? pictures : std::max(plant.levels[l].minimumPixels / near, pictures * 1.3F);
+        if (!last && smallest * kFade >= largest) continue;  // this level would never be seen alone
+        levels.push_back({l, smallest}); largest = smallest;
+    }
+    return levels;
+}
+
 FoliagePass::~FoliagePass() {
     device_->wait_idle();
     drop_field(); drop_pipelines();
@@ -104,13 +115,12 @@ bool FoliagePass::upload(const vegetation::VegetationField& field, std::string* 
     const auto wanted = rhi::BufferUsage::Storage;
     std::vector<PlantInstance> all;
     const bool film = field.quality == vegetation::PlantQuality::Film;
-    const float near = std::max(field.detail, 0.05F);
     for (const auto& group : field.groups) {
         Plant& plant = plants_.emplace_back();
         const vegetation::PlantAsset& asset = *group.plant;
         plant.firstInstance = static_cast<std::uint32_t>(all.size());
         all.insert(all.end(), group.instances.begin(), group.instances.end());
-        plant.size = std::max({asset.heightMeters, 2.0F * asset.picture.halfWidth, 0.01F});
+        plant.size = drawn_size(asset);
         plant.reach = std::sqrt(asset.heightMeters * asset.heightMeters + asset.picture.halfWidth * asset.picture.halfWidth);
         for (const auto& cell : group.cells) {
             std::array<float, 2> scales{1.0e9F, 0.0F};
@@ -137,12 +147,8 @@ bool FoliagePass::upload(const vegetation::VegetationField& field, std::string* 
             if (!(m.constants = make_buffer(std::as_bytes(std::span(&c, 1U)), rhi::BufferUsage::Constant, "plant picture material", error))) return false;
         }
         float largest = 1.0e9F;
-        const float pictures = asset.picture.color.empty() ? kSmallestPixels : kPicturePixels * (film ? 0.55F : 1.0F) * near;
-        for (std::size_t l = 0; l < asset.levels.size(); ++l) {
+        for (const auto [l, smallest] : drawn_levels(asset, film, field.detail)) {
             const auto& from = asset.levels[l];
-            const bool last = l + 1U == asset.levels.size();
-            const float smallest = last ? pictures : std::max(from.minimumPixels / near, pictures * 1.3F);
-            if (!last && smallest * kFade >= largest) continue;  // this level would never be seen alone
             Level& level = plant.levels.emplace_back();
             level.largest = largest; level.smallest = smallest; largest = smallest;
             level.draws = from.draws; level.triangles = static_cast<std::uint32_t>(from.indices.size() / 3U);

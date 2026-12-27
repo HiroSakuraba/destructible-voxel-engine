@@ -23,6 +23,11 @@ struct FoliageView {
 };
 struct FoliageStats { std::uint64_t copies{}, triangles{}, draws{}, shadowTriangles{}; double selectMilliseconds{}; };
 
+// The levels of a plant that are drawn, finest first, and how many pixels tall it must be for each. Its far picture comes after them.
+struct DrawnLevel { std::size_t level{}; float smallest{}; };
+[[nodiscard]] std::vector<DrawnLevel> drawn_levels(const vegetation::PlantAsset& plant, bool film, float detail);
+[[nodiscard]] float drawn_size(const vegetation::PlantAsset& plant) noexcept; // metres that those pixels are measured on
+
 class FoliagePass final : public render::LiveExtraGeometry {
 public:
     explicit FoliagePass(rhi::IDevice& device) noexcept : device_(&device) {}

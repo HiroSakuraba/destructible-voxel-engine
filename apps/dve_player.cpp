@@ -143,6 +143,7 @@ window / rendering
   --rtp-quality low|medium|high   smoke grid 24, 40 or 56 cells wide (default medium)
   --rtp-once                play a one-shot effect once instead of looping it
   --rtp-impacts             voxel damage inside the effect's volume sets off a burst there
+  --baked-shadows FOLDER    vulkan: keep baked shadows there, so that they are worked out only once
   --vegetation FILE.veg     vulkan: grow a field of plants (docs/VEGETATION.md)
   --preset NAME             vulkan: show one named preset, camera and light included
                             (docs/PRESETS.md; dve_grow_plant --presets lists them)
@@ -217,6 +218,7 @@ struct Options {
     bool vulkan{};
     bool vsync{true};
     std::filesystem::path vegetation{};
+    std::filesystem::path bakedShadows{}; // kept there between runs
     std::string preset{}; bool presetVoxels{};
     std::string vegetationQuality{}, vegetationView{};
     std::optional<std::pair<float, float>> sun;
@@ -390,6 +392,9 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
             options.giMode = *v;
         } else if (argument == "--free-camera") {
             options.freeCamera = true;
+        } else if (argument == "--baked-shadows") {
+            if (!(v = value())) return bad("--baked-shadows needs a folder");
+            options.bakedShadows = *v;
         } else if (argument == "--vegetation") {
             if (!(v = value())) return bad("--vegetation needs a .veg path");
             options.vegetation = *v;
@@ -969,6 +974,7 @@ int run(int argc, char** argv) {
         if(mechaAudio)mechaAudio->update(app->prototype_hud());
 #endif
         PlayerRenderView view = app->render_view(objects, aspect, interpolationAlpha);
+        if (!options.bakedShadows.empty()) view.bakedShadowFolder = &options.bakedShadows;
         const double effectsSeconds = options.still ? 1.7 : deterministic ? static_cast<double>(framesRendered) * options.fixedDt
                                                                          : std::chrono::duration<double>(frameStart - effectsStart).count();
         view.weather = options.weather;
@@ -1025,7 +1031,7 @@ int run(int argc, char** argv) {
             view.environment.vision = light.vision;
             { auto& e = view.environment; e.lamp = light.lamp; if (!light.lamp.atEye) e.lamp.place.y += plants->height_at(light.lamp.place.x, light.lamp.place.z); e.lightKind = light.kind; e.lightLevel = light.level; e.lightWhiteKelvin = light.whiteKelvin; e.lightFill = light.fill; e.nightBlue = light.nightBlue; e.starLight = light.stars; }
             view.environment.moreLamps = light.moreLamps; for (auto& m : view.environment.moreLamps) m.lamp.place.y += plants->height_at(m.lamp.place.x, m.lamp.place.z);
-            { auto& e = view.environment; e.shadowFilter = light.shadowFilter; e.shadowTaps = light.shadowTaps > 0U ? light.shadowTaps : plants->quality == vegetation::PlantQuality::Film ? 32U : 16U; e.screenShadowMeters = light.contactMeters; e.shadowMaps = light.shadowMaps; e.virtualShadows = light.virtualShadows; e.virtualShadowDetail = light.virtualDetail; e.fieldShadowMeters = light.fieldMeters; e.fieldCellMeters = light.fieldCell; e.blobShadows = light.blobs; e.planarShadows = light.planar; e.planarShadowHeight = light.planarHeight; e.lightProbeMeters = light.probeMeters; e.lightProbeBounces = static_cast<std::uint32_t>(light.probeBounces); e.shadowSoftnessRadians = light.sunSize * 0.017453293F; }
+            { auto& e = view.environment; e.shadowFilter = light.shadowFilter; e.shadowTaps = light.shadowTaps > 0U ? light.shadowTaps : plants->quality == vegetation::PlantQuality::Film ? 32U : 16U; e.screenShadowMeters = light.contactMeters; e.shadowMaps = light.shadowMaps; e.virtualShadows = light.virtualShadows; e.virtualShadowDetail = light.virtualDetail; e.fieldShadowMeters = light.fieldMeters; e.fieldCellMeters = light.fieldCell; e.blobShadows = light.blobs; e.bakedShadowMeters = light.bakedCell; e.bakedCorners = light.bakedCorners; e.stencilShadows = light.stencilShadows; e.rayTracedShadows = light.rayShadows; e.shadowRays = static_cast<std::uint32_t>(light.shadowRays); e.planarShadows = light.planar; e.planarShadowHeight = light.planarHeight; e.lightProbeMeters = light.probeMeters; e.lightProbeBounces = static_cast<std::uint32_t>(light.probeBounces); e.shadowSoftnessRadians = light.sunSize * 0.017453293F; }
             if (light.dark > 0.0F) { const float left = 1.0F - light.dark; auto& e = view.environment; e.sunIntensity *= left; e.skyColor = {e.skyColor.x * left, e.skyColor.y * left, e.skyColor.z * left}; e.groundColor = {e.groundColor.x * left, e.groundColor.y * left, e.groundColor.z * left}; }
             view.vegetation = plants.get();
             view.vegetationSeconds = effectsSeconds;

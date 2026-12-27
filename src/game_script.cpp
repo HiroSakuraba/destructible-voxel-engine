@@ -1791,7 +1791,7 @@ int l_clear_damage_marks(lua_State* L) {
 // equivalent) -------------------------------------------------------------------------------
 
 // Dials of the lights and of the eyes. docs/VEGETATION.md, "Kinds of light". Saved in this order: add new ones at the end.
-using LightDials = std::array<std::pair<const char*, float*>, 54>;
+using LightDials = std::array<std::pair<const char*, float*>, 56>;
 LightDials light_dials(RenderEnvironment& e) {
     return {{
         {"LightLevel", &e.lightLevel}, {"LightWhiteKelvin", &e.lightWhiteKelvin}, {"LightFill", &e.lightFill}, {"NightBlue", &e.nightBlue}, {"StarLight", &e.starLight},
@@ -1802,7 +1802,7 @@ LightDials light_dials(RenderEnvironment& e) {
         {"Lamp2Level", &e.moreLamps[0].level}, {"Lamp2Kelvin", &e.moreLamps[0].lamp.kelvin}, {"Lamp2ConeDegrees", &e.moreLamps[0].lamp.coneDegrees}, {"Lamp2ReachMeters", &e.moreLamps[0].lamp.reachMeters}, {"Lamp2RadiusMeters", &e.moreLamps[0].lamp.radiusMeters}, {"Lamp2TurnDegrees", &e.moreLamps[0].lamp.turnDegrees}, {"Lamp2TiltDegrees", &e.moreLamps[0].lamp.tiltDegrees},
         {"Lamp3Level", &e.moreLamps[1].level}, {"Lamp3Kelvin", &e.moreLamps[1].lamp.kelvin}, {"Lamp3ConeDegrees", &e.moreLamps[1].lamp.coneDegrees}, {"Lamp3ReachMeters", &e.moreLamps[1].lamp.reachMeters}, {"Lamp3RadiusMeters", &e.moreLamps[1].lamp.radiusMeters}, {"Lamp3TurnDegrees", &e.moreLamps[1].lamp.turnDegrees}, {"Lamp3TiltDegrees", &e.moreLamps[1].lamp.tiltDegrees},
         {"Lamp4Level", &e.moreLamps[2].level}, {"Lamp4Kelvin", &e.moreLamps[2].lamp.kelvin}, {"Lamp4ConeDegrees", &e.moreLamps[2].lamp.coneDegrees}, {"Lamp4ReachMeters", &e.moreLamps[2].lamp.reachMeters}, {"Lamp4RadiusMeters", &e.moreLamps[2].lamp.radiusMeters}, {"Lamp4TurnDegrees", &e.moreLamps[2].lamp.turnDegrees}, {"Lamp4TiltDegrees", &e.moreLamps[2].lamp.tiltDegrees},
-        {"FieldShadowMeters", &e.fieldShadowMeters}, {"FieldShadowCellMeters", &e.fieldCellMeters}, {"BlobShadows", &e.blobShadows}, {"PlanarShadows", &e.planarShadows}, {"PlanarShadowHeight", &e.planarShadowHeight}, {"LightProbeMeters", &e.lightProbeMeters}, {"VirtualShadowDetail", &e.virtualShadowDetail}}};
+        {"FieldShadowMeters", &e.fieldShadowMeters}, {"FieldShadowCellMeters", &e.fieldCellMeters}, {"BlobShadows", &e.blobShadows}, {"PlanarShadows", &e.planarShadows}, {"PlanarShadowHeight", &e.planarShadowHeight}, {"LightProbeMeters", &e.lightProbeMeters}, {"VirtualShadowDetail", &e.virtualShadowDetail}, {"BakedShadowMeters", &e.bakedShadowMeters}, {"BakedCorners", &e.bakedCorners}}};
 }
 float* light_dial(RenderEnvironment& e, const std::string& name) {
     for (const auto& [own, dial] : light_dials(e)) if (name == own) return dial;
@@ -1980,6 +1980,14 @@ int l_set_shadow_filter(lua_State* L) {
 }
 // world.set_virtual_shadows(true): the sun's shadows as fine as the picture, near and far
 int l_set_virtual_shadows(lua_State* L) { impl_from_state(L)->environment.virtualShadows = lua_toboolean(L, 1) != 0; return 0; }
+// world.set_stencil_shadows(true): perfectly sharp ones, cut from the triangles
+int l_set_stencil_shadows(lua_State* L) { impl_from_state(L)->environment.stencilShadows = lua_toboolean(L, 1) != 0; return 0; }
+// world.set_ray_traced_shadows(on, [rays]) -> false when the number of rays is not in 1..64
+int l_set_ray_traced_shadows(lua_State* L) {
+    const lua_Integer rays = luaL_optinteger(L, 2, 0); if (rays < 0 || rays > 64) { lua_pushboolean(L, 0); return 1; }
+    auto& e = impl_from_state(L)->environment; e.rayTracedShadows = lua_toboolean(L, 1) != 0; if (rays > 0) e.shadowRays = static_cast<std::uint32_t>(rays);
+    lua_pushboolean(L, 1); return 1;
+}
 // world.set_shadow_maps(false): shadows only from distance fields, spots and the flat ones
 int l_set_shadow_maps(lua_State* L) { impl_from_state(L)->environment.shadowMaps = lua_toboolean(L, 1) != 0; return 0; }
 // world.set_extra_lamp(n, "candle", x, y, z) for n from 2 to 4; "off" puts it out. Its dials: Lamp2Level, Lamp2ConeDegrees ...
@@ -2802,7 +2810,7 @@ bool read_environment_volumetric_fog(ScriptStateReader& r, RenderEnvironment& e)
 struct SavedLights { std::array<std::uint32_t, 10> choices{}; std::array<float, 18> places{}; std::vector<float> dials; bool operator==(const SavedLights&) const = default; };
 SavedLights lights_of(RenderEnvironment e) {
     SavedLights s; const auto& l = e.lamp; const auto& b = e.blackLight;
-    s.choices = {static_cast<std::uint32_t>(e.lightKind), static_cast<std::uint32_t>(e.vision.sight), l.atEye ? 1U : 0U, b.atEye ? 1U : 0U, static_cast<std::uint32_t>(e.shadowFilter), e.shadowTaps, 0U, 0U, 0U, (e.shadowMaps ? 1U : 0U) | (e.virtualShadows ? 2U : 0U)};
+    s.choices = {static_cast<std::uint32_t>(e.lightKind), static_cast<std::uint32_t>(e.vision.sight), l.atEye ? 1U : 0U, b.atEye ? 1U : 0U, static_cast<std::uint32_t>(e.shadowFilter), e.shadowTaps, 0U, 0U, 0U, (e.shadowMaps ? 1U : 0U) | (e.virtualShadows ? 2U : 0U) | (e.stencilShadows ? 4U : 0U) | (e.rayTracedShadows ? 8U : 0U) | (e.shadowRays & 0xFFU) << 8U};
     s.places = {l.place.x, l.place.y, l.place.z, l.beside.x, l.beside.y, l.beside.z, b.place.x, b.place.y, b.place.z};
     for (std::size_t i = 0; i < e.moreLamps.size(); ++i) { const auto& m = e.moreLamps[i]; s.choices[6U + i] = static_cast<std::uint32_t>(m.kind); s.places[9U + 3U * i] = m.lamp.place.x; s.places[10U + 3U * i] = m.lamp.place.y; s.places[11U + 3U * i] = m.lamp.place.z; }
     for (const auto& [name, dial] : light_dials(e)) s.dials.push_back(*dial);
@@ -2821,7 +2829,7 @@ bool read_environment_lights(ScriptStateReader& r, RenderEnvironment& e) {
     if (!r.u32(kind) || !r.u32(sight) || !r.u32(lampAtEye) || !r.u32(blackAtEye) || !r.u32(filter) || !r.u32(taps)) return false;
     for (auto& m : e.moreLamps) { std::uint32_t other{}; if (!r.u32(other)) return false; m.kind = static_cast<RenderEnvironment::LightKind>(other); m.lamp.atEye = false; }
     std::uint32_t maps{}; if (!r.u32(maps)) return false;
-    e.shadowMaps = (maps & 1U) != 0U; e.virtualShadows = (maps & 2U) != 0U;
+    e.shadowMaps = (maps & 1U) != 0U; e.virtualShadows = (maps & 2U) != 0U; e.stencilShadows = (maps & 4U) != 0U; e.rayTracedShadows = (maps & 8U) != 0U; if ((maps >> 8U) != 0U) e.shadowRays = std::min(maps >> 8U, 64U);
     if (kind > static_cast<std::uint32_t>(RenderEnvironment::LightKind::Infrared) || sight > static_cast<std::uint32_t>(RenderEnvironment::Sight::HeatRainbow)) return r.bad("script state has an invalid light or sight");
     e.lightKind = static_cast<RenderEnvironment::LightKind>(kind); e.vision.sight = static_cast<RenderEnvironment::Sight>(sight); e.lamp.atEye = lampAtEye != 0U; e.blackLight.atEye = blackAtEye != 0U; e.shadowFilter = static_cast<RenderEnvironment::ShadowFilter>(filter); e.shadowTaps = taps;
     for (Float3* place : {&e.lamp.place, &e.lamp.beside, &e.blackLight.place, &e.moreLamps[0].lamp.place, &e.moreLamps[1].lamp.place, &e.moreLamps[2].lamp.place}) for (float* v : {&place->x, &place->y, &place->z}) { if (!r.u32(raw)) return false; *v = std::bit_cast<float>(raw); }
@@ -3087,6 +3095,8 @@ constexpr luaL_Reg kWorldFunctions[] = {
     {"set_shadow_filter", l_set_shadow_filter},
     {"set_shadow_maps", l_set_shadow_maps},
     {"set_virtual_shadows", l_set_virtual_shadows},
+    {"set_stencil_shadows", l_set_stencil_shadows},
+    {"set_ray_traced_shadows", l_set_ray_traced_shadows},
     {"set_extra_lamp", l_set_extra_lamp},
     {"set_light", l_set_light},
     {"set_sight", l_set_sight},

@@ -64,6 +64,7 @@ std::size_t texture_pixel_bytes(TextureFormat format) noexcept {
     case TextureFormat::R32Uint:
     case TextureFormat::R32Sint:
     case TextureFormat::D32Float:
+    case TextureFormat::D32FloatS8Uint: // its depth
         return 4U;
     }
     return 4U;
@@ -126,7 +127,7 @@ std::vector<TextureFormat> resolved_color_formats(const GraphicsPipelineDesc& de
 }
 
 TextureFormatCapabilities NullDevice::texture_format_capabilities(TextureFormat format) const noexcept {
-    if (format == TextureFormat::D32Float) return {false, false, false, false, true};
+    if (is_depth_format(format)) return {false, false, false, false, true};
     if (is_block_compressed(format) || format == TextureFormat::RGBA8Srgb)
         return {true, false, false, false, false};
     const bool integerAtomic = format == TextureFormat::R32Uint || format == TextureFormat::R32Sint;
@@ -647,12 +648,13 @@ GraphicsPipelineHandle NullDevice::create_graphics_pipeline(const GraphicsPipeli
     const auto colorFormats = resolved_color_formats(desc);
     const bool invalidColor = colorFormats.size() > 4U ||
         std::any_of(colorFormats.begin(), colorFormats.end(),
-                    [](TextureFormat format) { return format == TextureFormat::D32Float; });
+                    [](TextureFormat format) { return is_depth_format(format); });
     if (desc.vertexEntryPoint.empty() || desc.vertexBytecode.empty() ||
         (hasFragment && (desc.fragmentEntryPoint.empty() || desc.fragmentBytecode.empty())) ||
         (colorFormats.empty() && !desc.depthFormat) || (!colorFormats.empty() && !hasFragment) ||
         invalidColor ||
-        (desc.depthFormat && *desc.depthFormat != TextureFormat::D32Float)) {
+        (desc.depthFormat && !is_depth_format(*desc.depthFormat)) ||
+        (desc.stencil && desc.depthFormat != TextureFormat::D32FloatS8Uint)) {
         set_error(error, "graphics pipeline requires valid attachment formats and shader stages");
         return {};
     }
@@ -748,7 +750,7 @@ bool NullDevice::begin_render_pass(CommandListHandle commands, const RenderPassD
         if (!has_usage(target->desc.usage, TextureUsage::RenderTarget)) {
             set_error(error, "color attachment lacks RenderTarget usage"); return false;
         }
-        if (target->desc.format == TextureFormat::D32Float) {
+        if (is_depth_format(target->desc.format)) {
             set_error(error, "depth texture cannot be a color attachment"); return false;
         }
         if (width == 0U) { width = target->desc.width; height = target->desc.height; }
@@ -757,10 +759,12 @@ bool NullDevice::begin_render_pass(CommandListHandle commands, const RenderPassD
         }
         colorFormats.push_back(target->desc.format);
     }
+    std::optional<TextureFormat> depthFormat;
     if (desc.depth) {
         const auto* depth = texture(desc.depth->texture, error); if (!depth) return false;
+        depthFormat = depth->desc.format;
         if (!has_usage(depth->desc.usage, TextureUsage::DepthStencil) ||
-            depth->desc.format != TextureFormat::D32Float) {
+            !is_depth_format(depth->desc.format)) {
             set_error(error, "depth attachment must be a D32Float DepthStencil texture"); return false;
         }
         if (width != 0U && (depth->desc.width != width || depth->desc.height != height)) {
@@ -776,8 +780,7 @@ bool NullDevice::begin_render_pass(CommandListHandle commands, const RenderPassD
     list->indexBuffer = {}; list->viewportSet = false; list->scissorSet = false;
     list->activeColorFormats = std::move(colorFormats);
     list->activeDepthTexture = desc.depth ? desc.depth->texture : TextureHandle{};
-    list->activeDepthFormat = desc.depth ? std::optional<TextureFormat>{TextureFormat::D32Float}
-                                         : std::nullopt;
+    list->activeDepthFormat = depthFormat;
     list->activePassWidth = width; list->activePassHeight = height;
     list->commands.emplace_back(BeginRenderPassCommand{desc});
     return true;
@@ -1027,7 +1030,7 @@ FenceHandle NullDevice::submit(CommandListHandle commands, std::string* error) {
                 return true;
             } else if constexpr (std::is_same_v<T, ClearDepthRegionCommand>) {
                 auto* depth = texture(command.depthTexture, error); if (!depth) return false;
-                if (depth->desc.format != TextureFormat::D32Float ||
+                if (!is_depth_format(depth->desc.format) ||
                     depth->state != ResourceState::DepthWrite) {
                     set_error(error, "depth-region clear target is invalid"); return false;
                 }

@@ -14,6 +14,7 @@
 #include "dve/render/distance_field.hpp"
 #include "dve/render/live_environment_renderer.hpp"
 #include "dve/rhi/device.hpp"
+#include "baked_shadow_pass.hpp"
 #include "virtual_shadow_pass.hpp"
 
 namespace dve::player {
@@ -22,8 +23,9 @@ struct alignas(16) ScreenShadowConstants {
     std::array<float, 4> field{};
     std::array<std::array<float, 4>, 8> fieldPlace{};
     std::array<float, 4> fieldSun{}, fieldLamps{}, blobs{}, planar{};
+    std::array<float, 4> baked{}, bakedAirPlace{}, bakedAirStep{}, bakedAirSize{}, exact{};
 };
-static_assert(sizeof(ScreenShadowConstants) == 13U * 16U);
+static_assert(sizeof(ScreenShadowConstants) == 18U * 16U);
 
 struct ScreenShadowFrame {
     Float3 cameraPosition{};
@@ -36,6 +38,8 @@ struct ScreenShadowFrame {
     bool sun{}, lamp{}, blackLight{}; float sunSpread{}, sunMapsEnd{}, lampRadius{}, blackRadius{};
     rhi::TextureHandle planar; rhi::TextureViewHandle planarView; // none: no flat shadows
     const VirtualShadowPass* virtualMaps{};            // none: no virtual shadow maps
+    rhi::TextureViewHandle exact;                     // stencil or ray-traced shadows: red, green, blue for the sun, the lamp, the black light
+    const BakedShadowPass* baked{};                    // none: no baked shadows
 };
 
 class ScreenShadowPass {
@@ -59,13 +63,13 @@ private:
     struct Strewn { std::vector<std::shared_ptr<const std::vector<render::SurfacePoint>>> levels; std::uint64_t used{}; };
     struct Scene { std::vector<render::DistanceFieldItem> items; std::vector<std::shared_ptr<const std::vector<render::SurfacePoint>>> held; std::uint64_t key{}; };
     static constexpr std::size_t kFrames = 3U;
-    struct Slot { rhi::BufferHandle virtualConstants; rhi::TextureViewHandle virtualStill; rhi::BufferHandle constants, cells, blobs; rhi::BindGroupHandle group; std::size_t cellBytes{}, blobBytes{}; std::uint64_t revision{}; rhi::TextureViewHandle before, planar, depth; };
+    struct Slot { rhi::BufferHandle virtualConstants, bakedCells; rhi::TextureViewHandle virtualStill; rhi::BufferHandle constants, cells, blobs; rhi::BindGroupHandle group; std::size_t cellBytes{}, blobBytes{}; std::uint64_t revision{}; rhi::TextureViewHandle before, planar, depth, exact; };
     [[nodiscard]] Scene gather(const PlayerRenderView& view, const ScreenShadowFrame& frame, const render::DistanceFieldSettings& settings);
     [[nodiscard]] std::vector<std::array<float, 4>> gather_blobs(const PlayerRenderView& view, const ScreenShadowFrame& frame);
 
     rhi::IDevice* device_{};
     rhi::BindGroupLayoutHandle layout_; rhi::GraphicsPipelineHandle pipeline_;
-    rhi::TextureHandle texture_, white_; rhi::TextureViewHandle view_, whiteView_; rhi::BufferHandle none_; rhi::SamplerHandle noneSampler_;
+    rhi::TextureHandle texture_, white_, noDepth_; rhi::TextureViewHandle view_, whiteView_, noDepthView_; rhi::BufferHandle none_; rhi::SamplerHandle noneSampler_;
     std::uint32_t width_{}, height_{}; std::size_t slot_{}; std::array<Slot, kFrames> slots_{};
     std::map<const void*, std::array<float, 3>> feet_; // of plants: middle and radius of what stands near the ground
     std::map<std::pair<const void*, std::uint64_t>, Strewn> strewn_; std::uint64_t frame_{};

@@ -7,6 +7,8 @@
 #include "finish_pass.hpp"
 #include "fog_pass.hpp"
 #include "screen_shadow_pass.hpp"
+#include "stencil_shadow_pass.hpp"
+#include "ray_shadow_pass.hpp"
 #include "dve/render/light_probe_bake.hpp"
 #include "foliage_pass.hpp"
 #include "rtp_volume_pass.hpp"
@@ -301,7 +303,7 @@ public:
         voxelMeshes_.clear();
         polygonMeshes_.clear();
         foliage_.reset();
-        fog_.reset(); screenShadows_.reset(); virtualShadows_.reset(); effects_.reset(); finish_.reset();
+        fog_.reset(); screenShadows_.reset(); virtualShadows_.reset(); bakedShadows_.reset(); stencilShadows_.reset(); rayShadows_.reset(); effects_.reset(); finish_.reset();
         destroy_targets();
         for (auto p : {aaPipeline_, aaCopyOffscreen_, aaCopySwapchain_}) if (p) (void)device_->destroy_graphics_pipeline(p, &ignored);
         for (auto b : aaConstants_) if (b) (void)device_->destroy_buffer(b, &ignored);
@@ -864,7 +866,9 @@ public:
         std::uint32_t mapsWanted = 0U; // of the lamps; the black light's come second, so that it keeps them when there are many lamps
         const auto maps_of = [](float cone) { return cone > kAroundDegrees ? 4U : 1U; };
         if (!environment.vision.heat()) { for (const auto* l : lamps) if (l->strength > 0.0F) mapsWanted += maps_of(l->coneDegrees); if (blackStands) mapsWanted += maps_of(environment.blackLight.coneDegrees); }
-        const bool shadowsOn = (sunOn || mapsWanted > 0U) && options_.shadowCascades > 0U && environment.shadowMaps && environment.shadowMode != ShadowMode::Off &&
+        // A card that can cast none of the exact shadows a scene asks for gets the maps, even where the scene leaves them out
+        const bool mapsStandIn = (environment.rayTracedShadows || environment.stencilShadows) && !(environment.rayTracedShadows && RayShadowPass::supported(*device_)) && !(environment.stencilShadows && StencilShadowPass::supported(*device_));
+        const bool shadowsOn = (sunOn || mapsWanted > 0U) && options_.shadowCascades > 0U && (environment.shadowMaps || mapsStandIn) && environment.shadowMode != ShadowMode::Off &&
                                environment.shadowStrength > 0.0F;
         camera::CameraPose pose;
         pose.position = view.camera.position;
@@ -929,7 +933,15 @@ public:
             environment.shadowStrength, camera.forward);
         if (environment.shadowFilter == RenderEnvironment::ShadowFilter::Pcss) { sun.cascadeDepth[0][2] = std::max(std::tan(environment.shadowSoftnessRadians), 1.0e-5F); sun.cascadeDepth[0][3] = static_cast<float>(environment.shadowTaps); }
         const bool virtualOn = environment.virtualShadows && sunOn && ScreenShadowPass::wanted(environment) && environment.shadowStrength > 0.0F && !draws_.empty() && !shader_blobs::player_virtual_shadow_pages_cs().empty();
-        if (virtualOn) sun.cascadeDepth[1][2] = 1.0F; // the ordinary maps are left to fog
+        // Exact shadows, worked out for each pixel: the materials then leave the maps of these lights to fog
+        const bool exactly = ScreenShadowPass::wanted(environment) && environment.shadowStrength > 0.0F && !draws_.empty(), rayShadowsOn = exactly && environment.rayTracedShadows && RayShadowPass::supported(*device_);
+        const bool stencilOn = exactly && !rayShadowsOn && environment.stencilShadows && StencilShadowPass::supported(*device_), exactOn = stencilOn || rayShadowsOn;
+        ExactShadowLights exactLights;
+        if (exactOn) {
+            const bool lampStands = environment.lamp.strength > 0.0F && !environment.lamp.atEye; const std::array<float, 12> l = lamp_rows(environment.lamp, camera.position, camera.forward);
+            exactLights.lights = {ExactShadowLight{sunOn, unit(environment.sunDirection, {0.0F, 1.0F, 0.0F}), std::tan(environment.shadowSoftnessRadians)}, ExactShadowLight{lampStands, {l[0], l[1], l[2]}, environment.lamp.radiusMeters}, ExactShadowLight{blackStands, {uvRows[0], uvRows[1], uvRows[2]}, 0.02F}};
+        }
+        if (virtualOn || (exactOn && sunOn)) sun.cascadeDepth[1][2] = 1.0F; // the ordinary maps are left to fog
         std::memcpy(constants.data() + render::kLiveSunConstantsOffset, &sun, sizeof(sun));
 
         if (view.rtpVolume != nullptr && !traced_.lamps) {   // the tracing pass has them among the scene's lights
@@ -953,6 +965,8 @@ public:
             }
             other.blackShadow = blackMaps; other.shadowGrid = {static_cast<float>(grid.across), static_cast<float>(grid.down), kLampNearest, 0.0F};
             std::copy(other.lamps.begin(), other.lamps.end(), lamps_.begin()); std::copy(other.blackShadow.begin(), other.blackShadow.end(), lamps_.begin() + 64); std::copy(other.shadowGrid.begin(), other.shadowGrid.end(), lamps_.begin() + 68);
+            if (exactLights.lights[1].on) std::fill_n(other.lamps.begin() + 12, 4, 0.0F);
+            if (exactLights.lights[2].on) other.blackShadow = {};
             if (const auto& v = environment.vision; v.sight != RenderEnvironment::Sight::Visible) {
                 other.band = {v.heat() ? 2.0F : 1.0F, v.sight == RenderEnvironment::Sight::Aerochrome ? 2.0F : v.sight == RenderEnvironment::Sight::FalseColor ? 3.0F : 1.0F, v.heat() ? 0.0F : v.lamp, std::cos(v.lampConeDegrees * 0.017453293F)};
                 const float shine = std::clamp((sunLight.x + sunLight.y + sunLight.z) / 3.0F * (sunOn ? 1.0F : 0.0F), 0.0F, 1.2F);
@@ -962,6 +976,18 @@ public:
             std::memcpy(constants.data() + render::kLiveOtherLightOffset, &other, sizeof(other));
         }
 
+        // Baked shadows. The maps then hold only what moves, unless fog or lamps without baked shadows need the rest too.
+        const bool bakedOn = environment.bakedShadowMeters > 0.0F && ScreenShadowPass::wanted(environment) && environment.shadowStrength > 0.0F && !shader_blobs::player_screen_shadow_ps().empty();
+        bool onlyMoving = false; movingDraws_.clear();
+        if (bakedOn) {
+            if (!bakedShadows_) bakedShadows_ = std::make_unique<BakedShadowPass>(*device_);
+            render::BakedShadowLights lights; lights.sun = sunOn; lights.sunDirection = environment.sunDirection; lights.sunSpread = std::tan(environment.shadowSoftnessRadians);
+            lights.lamp = environment.lamp.strength > 0.0F && !environment.lamp.atEye; lights.lampPlace = {lampRows[0], lampRows[1], lampRows[2]}; lights.lampRadius = environment.lamp.radiusMeters;
+            lights.black = blackStands; lights.blackPlace = {uvRows[0], uvRows[1], uvRows[2]};
+            if (!bakedShadows_->update(view, draws_, lights, error)) return stage_failed("baked shadows", error);
+            onlyMoving = shadowsOn && bakedShadows_->current() && environment.more_lamps() == 0U && !(environment.lamp.strength > 0.0F && environment.lamp.atEye) && !fog_wanted(view);
+            if (onlyMoving) { movingDraws_ = draws_; for (auto& d : movingDraws_) if (bakedShadows_->still(d)) d.castsShadow = false; }
+        } else bakedShadows_.reset();
         // Plants
         foliageDrawn_ = false;
         if (view.vegetation != nullptr && !shader_blobs::player_foliage_vs().empty()) {
@@ -970,7 +996,7 @@ public:
             plants.position = camera.position; plants.forward = camera.forward; plants.viewProjection = camera.viewProjection;
             plants.pixelsPerMeter = 0.5F * static_cast<float>(height_) / std::tan(std::clamp(view.camera.verticalFieldOfViewRadians, 1.0e-3F, 3.1F) * 0.5F);
             plants.seconds = view.vegetationSeconds; plants.frame = static_cast<std::uint32_t>(frameIndex_); plants.resolvedOverTime = options_.temporalAntiAliasing;
-            if (!foliage_->prepare(*view.vegetation, plants, shadowsOn ? &plan : nullptr, live_, lighting_, atlas_, error))
+            if (!foliage_->prepare(*view.vegetation, plants, shadowsOn && !onlyMoving ? &plan : nullptr, live_, lighting_, atlas_, error))
                 return stage_failed("plants", error);
             foliageDrawn_ = true;
         }
@@ -1021,6 +1047,7 @@ public:
                 if (!record_planar(environment, camera, constants, plan, error)) return stage_failed("planar shadows", error);
                 f.planar = planarDepth_; f.planarView = planarView_;
             }
+            if (bakedOn) f.baked = bakedShadows_.get();
             if (virtualOn) {
                 if (!virtualShadows_) virtualShadows_ = std::make_unique<VirtualShadowPass>(*device_);
                 VirtualShadowFrame v; v.cameraPosition = camera.position; v.pixelMeters = 2.0F * std::tan(std::clamp(view.camera.verticalFieldOfViewRadians, 1.0e-3F, 3.1F) * 0.5F) / static_cast<float>(height_); v.width = width_; v.height = height_;
@@ -1029,6 +1056,20 @@ public:
                 if (!virtualShadows_->record(view, v, error)) return stage_failed("virtual shadow maps", error);
                 f.virtualMaps = virtualShadows_.get(); f.sunMapsEnd = 1.0e9F; // they end nowhere
             }
+            if (stencilOn) {
+                if (!stencilShadows_) stencilShadows_ = std::make_unique<StencilShadowPass>(*device_);
+                StencilShadowFrame s; s.cameraPosition = camera.position; s.pixelsPerMeter = 0.5F * static_cast<float>(height_) / std::tan(std::clamp(view.camera.verticalFieldOfViewRadians, 1.0e-3F, 3.1F) * 0.5F);
+                s.viewProjection = camera.viewProjection; s.draws = draws_; s.depth = depth_; s.depthView = depthView_; s.sampler = depthSampler_; s.triangleIndices = triangleIndices_; s.width = width_; s.height = height_; s.lights = exactLights;
+                if (!stencilShadows_->record(view, s, error)) return stage_failed("stencil shadows", error);
+                f.exact = stencilShadows_->view();
+            } else stencilShadows_.reset();
+            if (rayShadowsOn) {
+                if (!rayShadows_) rayShadows_ = std::make_unique<RayShadowPass>(*device_);
+                RayShadowFrame s; s.cameraPosition = camera.position; s.pixelsPerMeter = 0.5F * static_cast<float>(height_) / std::tan(std::clamp(view.camera.verticalFieldOfViewRadians, 1.0e-3F, 3.1F) * 0.5F);
+                s.draws = draws_; s.depth = depth_; s.depthView = depthView_; s.sampler = depthSampler_; s.screenConstants = aoConstants_; s.screenConstantBytes = 512U; s.triangleIndices = triangleIndices_; s.width = width_; s.height = height_; s.rays = environment.shadowRays; s.lights = exactLights;
+                if (!rayShadows_->record(view, s, error)) return stage_failed("ray-traced shadows", error);
+                f.exact = rayShadows_->view();
+            } else rayShadows_.reset();
             if (!screenShadows_->record(view, f, error)) return stage_failed("screen shadows", error);
         }
 
@@ -1057,7 +1098,7 @@ public:
         frame.width = width_;
         frame.height = height_;
         frame.frameConstants = constants;
-        frame.polygonDraws = draws_;
+        frame.polygonDraws = onlyMoving ? std::span<const render::LivePolygonDraw>(movingDraws_) : std::span<const render::LivePolygonDraw>(draws_);
         frame.cameraWorldPosition = camera.position;
         // The background is drawn by the present pass (CPU-matching sky, see player_present_ps).
         frame.drawSkybox = false;
@@ -3094,6 +3135,10 @@ private:
     std::unique_ptr<FogPass> fog_;
     std::unique_ptr<ScreenShadowPass> screenShadows_;
     std::unique_ptr<VirtualShadowPass> virtualShadows_;
+    std::unique_ptr<BakedShadowPass> bakedShadows_;
+    std::unique_ptr<StencilShadowPass> stencilShadows_;
+    std::unique_ptr<RayShadowPass> rayShadows_;
+    std::vector<render::LivePolygonDraw> movingDraws_;
     rhi::TextureHandle planarDepth_; rhi::TextureViewHandle planarView_;
     std::unique_ptr<EffectsPass> effects_;
     std::unique_ptr<FinishPass> finish_;

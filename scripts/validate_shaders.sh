@@ -24,7 +24,7 @@ fi
 # a new shader.
 failures=0
 checked=0
-while IFS=$'\t' read -r file stage entry; do
+while IFS=$'\t' read -r file stage entry profile; do
     case "$stage" in
         compute) glslang_stage="comp" ;;
         vertex)  glslang_stage="vert" ;;
@@ -35,6 +35,20 @@ while IFS=$'\t' read -r file stage entry; do
             continue
             ;;
     esac
+    # glslang's HLSL front end knows no ray queries: DXC checks those, where there is one.
+    if [ "${profile##*_6_}" -ge 5 ] 2>/dev/null; then
+        if ! command -v dxc >/dev/null 2>&1; then
+            echo "SKIP: $file needs dxc ($profile)"
+        else
+            checked=$((checked + 1))
+            if ! output=$(dxc -spirv -fspv-target-env=vulkan1.2 -fvk-use-dx-layout -T "$profile" -E "$entry" -I "$SHADER_DIR" "$SHADER_DIR/$file" 2>&1 >/dev/null) || [ -n "$output" ]; then
+                echo "FAIL: $file"
+                echo "$output"
+                failures=$((failures + 1))
+            fi
+        fi
+        continue
+    fi
     checked=$((checked + 1))
     if ! output=$(glslangValidator -D -S "$glslang_stage" -e "$entry" --target-env vulkan1.2 "$SHADER_DIR/$file" 2>&1); then
         echo "FAIL: $file"
@@ -53,7 +67,7 @@ import sys
 from pathlib import Path
 manifest = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
 for record in manifest["shaders"]:
-    print(f"{record['source']}\t{record['stage']}\t{record['entry']}")
+    print(f"{record['source']}\t{record['stage']}\t{record['entry']}\t{record['profile']}")
 MANIFEST_PY
 )
 

@@ -587,14 +587,15 @@ void gems() {
 void lights() {
     std::string why;
     const auto load = [&](const std::string& light, const std::string& thing) { return load_vegetation("DVE_VEGETATION 1\nfield size=6 seed=1\nlight " + light + "\nplace gem:ruby size=0.1 " + thing + "\nview far x=0 z=2 see=heat-iron kind=moonlight air=5\n", std::nullopt, &why); };
-    if (const auto f = load("kind=sunlight lamp2=candle lamp2_x=1 lamp2_height=0.5 lamp2_z=-1 lamp4=led lamp4_cone=30 lamp4_level=2 shadow_filter=pcf shadow_taps=24 contact_shadows=0.3 sun_size=2 shadow_maps=off virtual_shadows=on virtual_detail=0.5 field_shadows=60 field_cell=0.05 blob_shadows=0.5 planar_shadows=0.7 planar_height=0.2", "")) {
+    if (const auto f = load("kind=sunlight lamp2=candle lamp2_x=1 lamp2_height=0.5 lamp2_z=-1 lamp4=led lamp4_cone=30 lamp4_level=2 shadow_filter=pcf shadow_taps=24 contact_shadows=0.3 sun_size=2 shadow_maps=off virtual_shadows=on virtual_detail=0.5 stencil_shadows=on ray_traced_shadows=on shadow_rays=8 baked_shadows=0.03 baked_corners=0.4 field_shadows=60 field_cell=0.05 blob_shadows=0.5 planar_shadows=0.7 planar_height=0.2", "")) {
         const auto& l = f->light;
         check(l.moreLamps[0].kind == RenderEnvironment::LightKind::Candle && l.moreLamps[0].lamp.place.x == 1.0F && !l.moreLamps[0].lamp.atEye && l.moreLamps[1].kind == RenderEnvironment::LightKind::Scene && l.moreLamps[2].level == 2.0F && l.moreLamps[2].lamp.coneDegrees == 30.0F, "more lamps and their dials");
         check(l.shadowFilter == RenderEnvironment::ShadowFilter::Pcf && l.shadowTaps == 24U && l.contactMeters == 0.3F && l.sunSize == 2.0F, "dials of shadows");
         check(l.virtualShadows && l.virtualDetail == 0.5F && !l.shadowMaps && l.fieldMeters == 60.0F && l.fieldCell == 0.05F && l.blobs == 0.5F && l.planar == 0.7F && l.planarHeight == 0.2F, "dials of shadows without maps");
-        const auto& v = f->viewpoints.at(0).light; check(v.shadowFilter == RenderEnvironment::ShadowFilter::Pcf && !v.shadowMaps && v.fieldMeters == 60.0F && v.blobs == 0.5F, "a view keeps the shadows of the light line");
+        check(l.stencilShadows && l.rayShadows && l.shadowRays == 8.0F && l.bakedCell == 0.03F && l.bakedCorners == 0.4F, "dials of baked, stencil and ray-traced shadows");
+        const auto& v = f->viewpoints.at(0).light; check(v.stencilShadows && v.bakedCell == 0.03F && v.shadowFilter == RenderEnvironment::ShadowFilter::Pcf && !v.shadowMaps && v.fieldMeters == 60.0F && v.blobs == 0.5F, "a view keeps the shadows of the light line");
     } else check(false, "more lamps");
-    check(!load("lamp2=moonlight", "") && !load("shadow_filter=soft", ""), "words that are no lamp and no filter");
+    check(!load("lamp2=moonlight", "") && !load("shadow_filter=soft", "") && !load("stencil_shadows=yes", "") && !load("baked_shadows=0.001", ""), "words that are no lamp and no filter");
     if (const auto f = load("kind=candle level=2 kelvin=1850 lamp_x=1 lamp_height=0.5 lamp_z=-1 lamp_size=0.02 uv=3 uv_cone=30 uv_short=0.5 see=night gain=2", "uv_color=willemite uv_after=4 heat=20 gives_heat=0.3 infrared=0.7")) {
         const auto& l = f->light;
         check(l.kind == RenderEnvironment::LightKind::Candle && l.level == 2.0F && l.lamp.kelvin == 1850.0F && !l.lamp.atEye && l.lamp.place.x == 1.0F && l.lamp.place.z == -1.0F && l.lamp.radiusMeters == 0.02F, "a lamp and its dials");

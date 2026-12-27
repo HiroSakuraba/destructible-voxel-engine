@@ -302,7 +302,7 @@ public:
         if (!device_) return;
         device_->wait_idle();
         std::string ignored;
-        crystals_.reset();
+        crystals_.reset(); crystalLight_.reset();
         voxelMeshes_.clear();
         polygonMeshes_.clear();
         foliage_.reset();
@@ -1091,6 +1091,22 @@ public:
         if (surfaceRecords_) {
             frame.surfaceData = effectsFrame_; frame.surfaceDataBytes = effectsFrameBytes_;
             frame.surfaceBulk = effectsBulk_; frame.surfaceBulkBytes = effectsBulkBytes_;
+        }
+        // Light through gems and other clear crystals that cast shadows
+        if (crystals_ && environment.gemLight > 0.0F && shadowsOn && !environment.vision.heat() && CrystalLightPass::supported()) {
+            const std::vector<CrystalLightSource> sources = crystals_->light_sources();
+            if (!sources.empty()) {
+                if (!crystalLight_) crystalLight_ = std::make_unique<CrystalLightPass>(*device_);
+                CrystalLightFrame c; c.sources = sources; c.camera = camera.position; c.strength = environment.gemLight;
+                c.texels = environment.gemLightTexels > 0U ? environment.gemLightTexels : options_.quality == CpuRenderQuality::Reference ? 768U : 512U;
+                c.lights[0] = {sunOn, unit(environment.sunDirection, {0.0F, 1.0F, 0.0F}), std::tan(std::min(environment.shadowSoftnessRadians, 0.0047F))}; // never larger than the real sun, or the flecks wash out
+                for (std::size_t i = 0; i < lamps.size(); ++i) { const std::array<float, 12> row = lamp_rows(*lamps[i], camera.position, camera.forward); c.lights[i + 1U] = {lamps[i]->strength > 0.0F, {row[0], row[1], row[2]}, lamps[i]->radiusMeters}; }
+                if (!crystalLight_->record(c, error)) return stage_failed("light through crystals", error);
+                if (crystalLight_->lit() > 0U) {
+                    frame.crystalSquares = crystalLight_->squares(); frame.crystalSquareBytes = CrystalLightPass::kTableBytes;
+                    frame.crystalLight = crystalLight_->light(); frame.crystalLightBytes = crystalLight_->light_bytes();
+                }
+            }
         }
         frame.localProbeWords = localProbeWords_;
         frame.localProbeRevision = localProbeGeneration_;
@@ -3248,6 +3264,7 @@ private:
     rhi::TextureHandle giTexture_{};
     rhi::TextureViewHandle giView_{};
     rhi::BufferHandle gridBuffer_{};
+    std::unique_ptr<CrystalLightPass> crystalLight_;
     std::unique_ptr<CrystalPass> crystals_; // made when the first see-through crystal appears
     bool crystalsFailed_{};
     std::size_t gridCapacity_{};

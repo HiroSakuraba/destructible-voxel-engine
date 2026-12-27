@@ -572,7 +572,11 @@ void gemCuts() {
 }
 void gems() {
     for (const auto& s : plant_species()) if (s.name.starts_with("gem:")) { const PlantAsset p = grow(s.name); sound(p, s.name); check(p.crystals != nullptr, s.name + " lets no light through"); }
-        for (const char* name : {"gem:sapphire", "gem:black-opal"}) { const PlantAsset p = grow(name); if (!p.crystals) continue; const auto cubes = crystals_to_voxels(*p.crystals, 0.001F, 2U); check(cubes && cubes->object.occupied_voxel_count() > 1000U && cubes->crystals, std::string(name) + " as voxels"); }
+        for (const char* name : {"gem:sapphire", "gem:black-opal"}) { const PlantAsset p = grow(name); if (!p.crystals) continue; const auto cubes = crystals_to_voxels(*p.crystals, 0.001F, 2U); check(cubes && cubes->object.occupied_voxel_count() > 1000U && cubes->crystals, std::string(name) + " as voxels"); check(cubes && cubes->crystals && cubes->crystals->shadow, std::string(name) + " casts no shadow as voxels"); const auto faces = crystals_to_polygons(*p.crystals, 2U); check(faces && faces->crystals && faces->crystals->shadow, std::string(name) + " casts no shadow"); }
+    for (const bool on : {true, false}) { // shadow=0 takes the shadow away
+        std::string why; const auto f = load_vegetation(std::string("DVE_VEGETATION 1\nfield size=6 seed=1\nplace gem:ruby size=0.1 shadow=") + (on ? "1" : "0") + "\n", std::nullopt, &why);
+        check(f && f->groups.at(0).crystalPolygons && f->groups.at(0).crystalPolygons->crystals->shadow == on, "shadow=0 of a gem");
+    }
     { const std::map<std::string, std::string> parcel{{"count", "9"}}; const PlantAsset a = grow("gem:diamond", parcel, 5U), b = grow("gem:diamond", parcel, 5U), c = grow("gem:diamond", parcel, 6U); check(a.crystals && a.crystals->scene->crystals.size() == 9U, "count=9 did not give nine stones"); check(same(a, b), "one seed gave two handfuls"); check(!same(a, c), "two seeds gave one handful"); }
     // Dials change the shape or the matter
     const auto matter = [](const PlantAsset& p) { std::vector<float> v; if (!p.crystals) return v; for (const auto& m : p.crystals->scene->materials) { const auto g = geo::pack_specimen_material(m); v.insert(v.end(), &g.v[0][0], &g.v[0][0] + sizeof(g) / sizeof(float)); } for (const auto& c : p.crystals->scene->crystals) { for (const auto& f : c.form) v.insert(v.end(), {f.n.x, f.n.y, f.n.z, f.d}); const auto u = c.frame.to_world({0, 1, 0}); v.insert(v.end(), {c.dome.x, c.dome.y, c.dome.z, c.half_width, u.x, u.y, u.z, static_cast<float>(c.flaws.size())}); } v.push_back(p.crystals->unit); return v; };
@@ -591,11 +595,13 @@ void gems() {
 void lights() {
     std::string why;
     const auto load = [&](const std::string& light, const std::string& thing) { return load_vegetation("DVE_VEGETATION 1\nfield size=6 seed=1\nlight " + light + "\nplace gem:ruby size=0.1 " + thing + "\nview far x=0 z=2 see=heat-iron kind=moonlight air=5\n", std::nullopt, &why); };
-    if (const auto f = load("kind=sunlight lamp2=candle lamp2_x=1 lamp2_height=0.5 lamp2_z=-1 lamp4=led lamp4_cone=30 lamp4_level=2 shadow_filter=pcf shadow_taps=24 contact_shadows=0.3 sun_size=2 shadow_maps=off virtual_shadows=on virtual_detail=0.5 stencil_shadows=on ray_traced_shadows=on shadow_rays=8 baked_shadows=0.03 baked_corners=0.4 field_shadows=60 field_cell=0.05 blob_shadows=0.5 planar_shadows=0.7 planar_height=0.2", "")) {
+    check(!load("gem_light=9", "") && !load("gem_light_texels=20", ""), "wrong dials of the light through gems were taken");
+    if (const auto f = load("kind=sunlight lamp2=candle lamp2_x=1 lamp2_height=0.5 lamp2_z=-1 lamp4=led lamp4_cone=30 lamp4_level=2 shadow_filter=pcf shadow_taps=24 contact_shadows=0.3 sun_size=2 shadow_maps=off virtual_shadows=on virtual_detail=0.5 stencil_shadows=on ray_traced_shadows=on shadow_rays=8 baked_shadows=0.03 baked_corners=0.4 field_shadows=60 field_cell=0.05 blob_shadows=0.5 planar_shadows=0.7 planar_height=0.2 gem_light=2.5 gem_light_texels=512", "")) {
         const auto& l = f->light;
         check(l.moreLamps[0].kind == RenderEnvironment::LightKind::Candle && l.moreLamps[0].lamp.place.x == 1.0F && !l.moreLamps[0].lamp.atEye && l.moreLamps[1].kind == RenderEnvironment::LightKind::Scene && l.moreLamps[2].level == 2.0F && l.moreLamps[2].lamp.coneDegrees == 30.0F, "more lamps and their dials");
         check(l.shadowFilter == RenderEnvironment::ShadowFilter::Pcf && l.shadowTaps == 24U && l.contactMeters == 0.3F && l.sunSize == 2.0F, "dials of shadows");
         check(l.virtualShadows && l.virtualDetail == 0.5F && !l.shadowMaps && l.fieldMeters == 60.0F && l.fieldCell == 0.05F && l.blobs == 0.5F && l.planar == 0.7F && l.planarHeight == 0.2F, "dials of shadows without maps");
+        check(l.gemLight == 2.5F && l.gemTexels == 512.0F, "dials of the light through gems");
         check(l.stencilShadows && l.rayShadows && l.shadowRays == 8.0F && l.bakedCell == 0.03F && l.bakedCorners == 0.4F, "dials of baked, stencil and ray-traced shadows");
         const auto& v = f->viewpoints.at(0).light; check(v.stencilShadows && v.bakedCell == 0.03F && v.shadowFilter == RenderEnvironment::ShadowFilter::Pcf && !v.shadowMaps && v.fieldMeters == 60.0F && v.blobs == 0.5F, "a view keeps the shadows of the light line");
     } else check(false, "more lamps");

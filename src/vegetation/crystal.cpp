@@ -50,7 +50,16 @@ bool place_specimen(std::shared_ptr<geo::SpecimenScene> made, float size, float 
     // The clear crystals alone, moved so that they stand where the rest does
     auto see = std::make_shared<geo::SpecimenScene>(); see->name = made->name; see->materials = made->materials;
     for (const auto& k : made->crystals) if (clear_kind(made->materials[k.material])) { auto q = k; q.center = q.center - shift; q.lo = q.lo - shift; q.hi = q.hi - shift; see->crystals.push_back(std::move(q)); }
-    if (!see->crystals.empty()) { auto to = std::make_shared<PlantCrystals>(); to->scene = std::move(see); to->unit = unit; if (!rooted && !made->host) to->fine = unit / 28.0F; out.crystals = std::move(to); }
+    if (!see->crystals.empty()) { auto to = std::make_shared<PlantCrystals>();
+        if (made->host || see->crystals.size() < made->crystals.size()) { // light stops at these
+            auto all = std::make_shared<geo::SpecimenScene>(*see); all->host_material = made->host_material; all->host_mesh = made->host_mesh; all->host_min = made->host_min - shift; all->host_max = made->host_max - shift; all->host_cell = made->host_cell;
+            for (auto& p : all->host_mesh.positions) p = p - shift;
+            if (made->host) all->host = [made, shift](geo::Vec3 p) { return made->host(p + shift); };
+            if (made->host_paint) all->host_paint = [made, shift](geo::Vec3 p) { return made->host_paint(p + shift); };
+            for (const auto& k : made->crystals) if (!clear_kind(made->materials[k.material])) { auto q = k; q.center = q.center - shift; q.lo = q.lo - shift; q.hi = q.hi - shift; all->crystals.push_back(std::move(q)); }
+            to->whole = std::move(all);
+        }
+        to->scene = std::move(see); to->unit = unit; if (!rooted && !made->host) to->fine = unit / 28.0F; to->casts = true; out.crystals = std::move(to); }
 
     // The solid part: exact faces near the eye; farther away the rock is coarser and the smallest crystals are left out
     const float longest = std::max({wide.x, wide.y, wide.z});

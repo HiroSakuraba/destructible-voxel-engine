@@ -414,6 +414,8 @@ How strongly each bends light, its fire and its doubling come from published tab
 Real facets at a cutter's angles. Light is followed through many reflections, in film quality each colour on its own path, so that the
 stone sparkles and shows fire by itself. `size` is the length in metres (0.03, larger than life so that it can be seen). Polygons and
 voxels both work; as voxels a stone is made of cubes no larger than about 1/56 of its width, and light still uses the true facets.
+Ask for smaller cubes with `voxels=` on the `place` line (0.001 on a stone of 0.2 m has no visible steps). About 1/400 of the width of a round
+stone is the finest: below that the cubes stay at that size, so that one stone cannot fill the memory.
 
 `light sky=jewel` lights them as a jeweler's window does: many small lamps in a dim room.
 
@@ -673,10 +675,18 @@ A black light at the eye needs none, and starlight comes from everywhere.
 | `field_cell` | FieldShadowCellMeters | metres of the finest cells around the camera, 0.1; three wider grids lie around them, each 2.5 times as coarse |
 | `light_probes`, `probe_bounces` | LightProbeMeters | metres between automatic light probes, 0 none, and how often light goes on from surface to surface |
 | `blob_shadows` | BlobShadows | darkness of a soft round spot under each thing, 0 to 1 |
+| `gem_light`, `gem_light_texels` | GemLight | strength of the light that gems throw into their shadows: 0 none, 1 as in nature, up to 8; and texels a side of the square each one throws it in, 0 takes 512, or 768 for `quality=film` |
 | `planar_shadows`, `planar_height` | PlanarShadows, PlanarShadowHeight | darkness, 0 to 1, of sharp flat sun shadows on one level floor, and its height in metres |
 
 `.veg` files have `pcss` and `contact_shadows=0.12` unless they say otherwise; other scenes start with `pcf` and none, and have both in the editor under Rendering, Lighting.
 Contact shadows are found for the sun, the first lamp and a standing black light. They come from what the camera sees, so things outside the picture cast none.
+
+Cut gems and rough stones (`gem:`) and mineral specimens (`crystal:`) cast shadows that are not black. Light of the sun and of up to four lamps is followed through their true faces: it is bent, coloured, mirrored
+inside and split by the dispersion of the stone, and what comes out below lies in the shadow as bright spots, lines and small rainbows. Polygons, voxels, plants and rocks all receive it.
+It is worked out on the card once for each stone and light and kept until one of them moves. Every stone throws its light on the level it stands on; steps and slopes nearby get it as if they were a little
+higher or lower. Up to 64 pairs of stone and light count, those that look largest. Light that comes in flatter than about 4 degrees throws none, and a black light throws none.
+`shadow=0` on a `place` or `plant` line takes shadow and light away. Water, ice and the crystals of `rock:` pockets, veins and caves let light pass without a shadow, as before. Without shadow maps (`shadow_maps=off`,
+stencil or ray-traced shadows) a gem that stands in the shade of something else still throws light.
 
 Virtual shadow maps replace the sun's cascades. Twelve levels of 16384 texels to a side lie around the camera, but only the pages of 256 texels that the picture looks at are drawn,
 into a pool that grows from 256 to 1024 pages (up to 512 MB). Shadows are then as fine as the picture from a few centimetres to a kilometre away, with either `shadow_filter`.

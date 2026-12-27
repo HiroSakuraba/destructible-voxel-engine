@@ -155,6 +155,7 @@ float3 LampHere(uint k, float3 p, float3 n, out float3 toLamp) {
     const float e = UltravioletAt(place, gLamp[k * 4u + 1u], float4(0, 0, -1, color.w), p, toLamp, 0.0F); if (e <= 1.0e-5F) return 0.0F.xxx;
     return color.rgb * (e * LampVisibility(k, p, n));
 }
+#include "common/crystal_light.hlsli"
 // Ordinary ground and things: they glow only through what grows on them, and show the violet that leaks out of the lamp
 float3 LiveBlackLight(float3 p, float3 n, float3 base, float3 V) {
     if (gUvPlace.w <= 0.0F) return 0.0F.xxx;
@@ -487,6 +488,7 @@ float4 main(float4 position : SV_Position, float3 worldPosition : TEXCOORD0,
         if (dot(facing, toLamp) > 0.0F && any(shine > 0.0F)) { const DirectLobes lit = ShadeLayeredDirect(N, V, toLamp, shine, baseColor, metallic, roughness, specular, layers); local += lit.diffuse + lit.specular; }
     }
     if (gBand.z > 0.0F && gBand.x > 0.5F && gBand.x < 1.5F) local += baseColor * (InfraredLamp(worldPosition, dot(shadingNormal, V) < 0.0F ? -shadingNormal : shadingNormal, 0.1F) / kPi);
+    if (metallic < 0.99F) local += baseColor * ((1.0F - metallic) / kPi) * LightThroughCrystals(worldPosition, dot(shadingNormal, V) < 0.0F ? -shadingNormal : shadingNormal);
     if (gEnvironmentParameters.y < -3.5F) return float4(ibl + local + emissive, carried);
 
     return float4((ibl + sun + local + emissive) * exp2(clamp(gEnvironmentParameters.z,-32.0F,32.0F)) * finiteMappingUse, alpha);

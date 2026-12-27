@@ -11,7 +11,7 @@ VoxelMaterialDefinition material_of(const geo::SpecimenMaterial& s) {
     VoxelMaterialDefinition m; m.name = s.name; m.roughness = 0.25F; m.clearCoat = 1.0F; m.clearCoatRoughness = std::clamp(s.roughness, 0.03F, 1.0F); m.indexOfRefraction = s.ior; m.baseColor = {s.base.x, s.base.y, s.base.z, 1.0F}; m.densityKilogramsPerCubicMeter = 2650.0F; m.structuralStrength = 3.0F; m.fractureResistance = 1.2F; return m;
 }
 std::shared_ptr<const CrystalOptics> optics(const PlantCrystals& c, std::vector<std::uint8_t> clear, std::vector<std::uint32_t> of) {
-    CrystalPlacement p; p.scene = c.scene; p.x = {c.unit, 0, 0}; p.y = {0, c.unit, 0}; p.z = {0, 0, c.unit}; return std::make_shared<const CrystalOptics>(CrystalOptics{{p}, std::move(clear), std::move(of), false});
+    CrystalPlacement p; p.scene = c.whole ? c.whole : c.scene; p.x = {c.unit, 0, 0}; p.y = {0, c.unit, 0}; p.z = {0, 0, c.unit}; return std::make_shared<const CrystalOptics>(CrystalOptics{{p}, std::move(clear), std::move(of), c.casts});
 }
 } // namespace
 

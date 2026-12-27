@@ -1,0 +1,17 @@
+DVE_VEGETATION 1
+# Cut gems in low sun: each throws a shadow, and into it the light that came through its facets.
+# gem_light= says how strong that light is (0: black shadows, 1: as in nature).
+field size=6 spacing=0.5 seed=1 quality=game
+wind speed=0
+light sky=physical azimuth=140 height=38 exposure=0.6 gem_light=1
+ground soil=sand hills=0 bumps=0 tile=5 shade=1.5 red=0.85 green=0.98 blue=1.35
+place gem:ruby x=-0.5 z=0 size=0.2 pose=up
+place gem:diamond x=-0.17 z=0 size=0.2 pose=up
+place gem:sapphire x=0.17 z=0 size=0.2
+place gem:emerald x=0.5 z=0 size=0.2 pose=up
+place gem:amethyst x=-0.34 z=0.34 size=0.2
+place gem:citrine x=0 z=0.34 size=0.2 pose=up
+place gem:aquamarine x=0.34 z=0.34 size=0.2
+view all x=0 z=1.25 eye=1.0 to_x=0 to_z=0.2 to_eye=0.05 fov=50
+view diamond x=-0.17 z=0.55 eye=0.42 to_x=-0.17 to_z=0.06 to_eye=0.0 fov=36
+view candle x=0 z=1.25 eye=1.0 to_x=0 to_z=0.2 to_eye=0.05 fov=50 kind=candle lamp_x=-0.1 lamp_height=0.7 lamp_z=-0.45 level=0.5

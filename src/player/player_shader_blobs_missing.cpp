@@ -24,6 +24,7 @@ std::span<const std::byte> player_finish_ps() noexcept { return {}; }
 std::span<const std::byte> player_effects_ps() noexcept { return {}; }
 std::span<const std::byte> player_crystal_vs() noexcept { return {}; }
 std::span<const std::byte> player_crystal_ps() noexcept { return {}; }
+std::span<const std::byte> player_crystal_light_cs() noexcept { return {}; }
 std::span<const std::byte> player_crystal_guide_ps() noexcept { return {}; }
 std::span<const std::byte> player_crystal_depth_ps() noexcept { return {}; }
 std::span<const std::byte> player_crystal_copy_ps() noexcept { return {}; }

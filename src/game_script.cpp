@@ -1791,7 +1791,7 @@ int l_clear_damage_marks(lua_State* L) {
 // equivalent) -------------------------------------------------------------------------------
 
 // Dials of the lights and of the eyes. docs/VEGETATION.md, "Kinds of light". Saved in this order: add new ones at the end.
-using LightDials = std::array<std::pair<const char*, float*>, 56>;
+using LightDials = std::array<std::pair<const char*, float*>, 57>;
 LightDials light_dials(RenderEnvironment& e) {
     return {{
         {"LightLevel", &e.lightLevel}, {"LightWhiteKelvin", &e.lightWhiteKelvin}, {"LightFill", &e.lightFill}, {"NightBlue", &e.nightBlue}, {"StarLight", &e.starLight},
@@ -1802,7 +1802,7 @@ LightDials light_dials(RenderEnvironment& e) {
         {"Lamp2Level", &e.moreLamps[0].level}, {"Lamp2Kelvin", &e.moreLamps[0].lamp.kelvin}, {"Lamp2ConeDegrees", &e.moreLamps[0].lamp.coneDegrees}, {"Lamp2ReachMeters", &e.moreLamps[0].lamp.reachMeters}, {"Lamp2RadiusMeters", &e.moreLamps[0].lamp.radiusMeters}, {"Lamp2TurnDegrees", &e.moreLamps[0].lamp.turnDegrees}, {"Lamp2TiltDegrees", &e.moreLamps[0].lamp.tiltDegrees},
         {"Lamp3Level", &e.moreLamps[1].level}, {"Lamp3Kelvin", &e.moreLamps[1].lamp.kelvin}, {"Lamp3ConeDegrees", &e.moreLamps[1].lamp.coneDegrees}, {"Lamp3ReachMeters", &e.moreLamps[1].lamp.reachMeters}, {"Lamp3RadiusMeters", &e.moreLamps[1].lamp.radiusMeters}, {"Lamp3TurnDegrees", &e.moreLamps[1].lamp.turnDegrees}, {"Lamp3TiltDegrees", &e.moreLamps[1].lamp.tiltDegrees},
         {"Lamp4Level", &e.moreLamps[2].level}, {"Lamp4Kelvin", &e.moreLamps[2].lamp.kelvin}, {"Lamp4ConeDegrees", &e.moreLamps[2].lamp.coneDegrees}, {"Lamp4ReachMeters", &e.moreLamps[2].lamp.reachMeters}, {"Lamp4RadiusMeters", &e.moreLamps[2].lamp.radiusMeters}, {"Lamp4TurnDegrees", &e.moreLamps[2].lamp.turnDegrees}, {"Lamp4TiltDegrees", &e.moreLamps[2].lamp.tiltDegrees},
-        {"FieldShadowMeters", &e.fieldShadowMeters}, {"FieldShadowCellMeters", &e.fieldCellMeters}, {"BlobShadows", &e.blobShadows}, {"PlanarShadows", &e.planarShadows}, {"PlanarShadowHeight", &e.planarShadowHeight}, {"LightProbeMeters", &e.lightProbeMeters}, {"VirtualShadowDetail", &e.virtualShadowDetail}, {"BakedShadowMeters", &e.bakedShadowMeters}, {"BakedCorners", &e.bakedCorners}}};
+        {"FieldShadowMeters", &e.fieldShadowMeters}, {"FieldShadowCellMeters", &e.fieldCellMeters}, {"BlobShadows", &e.blobShadows}, {"GemLight", &e.gemLight}, {"PlanarShadows", &e.planarShadows}, {"PlanarShadowHeight", &e.planarShadowHeight}, {"LightProbeMeters", &e.lightProbeMeters}, {"VirtualShadowDetail", &e.virtualShadowDetail}, {"BakedShadowMeters", &e.bakedShadowMeters}, {"BakedCorners", &e.bakedCorners}}};
 }
 float* light_dial(RenderEnvironment& e, const std::string& name) {
     for (const auto& [own, dial] : light_dials(e)) if (name == own) return dial;

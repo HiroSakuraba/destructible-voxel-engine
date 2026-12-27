@@ -14,6 +14,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "crystal_light_pass.hpp"
 #include "dve/game_world.hpp"
 #include "dve/render/cascaded_shadow_atlas.hpp"
 #include "dve/render/environment_lighting_gpu.hpp"
@@ -50,6 +51,8 @@ public:
                                std::span<const VoxelMaterialDefinition> materials, std::string* error);
     [[nodiscard]] Split* find(GameObjectId id);
     [[nodiscard]] bool anything_to_draw() const noexcept;
+    // The clear crystals of this frame that cast shadows: light goes through them
+    [[nodiscard]] std::vector<CrystalLightSource> light_sources() const;
 
     struct Frame {
         rhi::TextureHandle color, depth;           // the finished frame: RenderTarget and DepthWrite, returned so

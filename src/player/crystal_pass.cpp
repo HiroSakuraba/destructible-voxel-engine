@@ -122,6 +122,7 @@ struct CrystalPass::Piece {
     std::uint32_t indexCount{};
     Float3 lo{}, hi{};            // of the vertices, in the specimen
     rhi::BindGroupHandle group;
+    std::uint64_t stamp{};        // never used twice
 };
 
 struct CrystalPass::Entry {
@@ -152,6 +153,28 @@ CrystalPass::CrystalPass(rhi::IDevice& device) : device_(device) {}
 
 void CrystalPass::begin_frame() { visible_.clear(); ++frame_; }
 bool CrystalPass::anything_to_draw() const noexcept { return !visible_.empty(); }
+
+std::vector<CrystalLightSource> CrystalPass::light_sources() const {
+    std::vector<CrystalLightSource> out;
+    for (const Visible& v : visible_) {
+        if (v.entry->optics == nullptr || !v.entry->optics->shadow) continue;
+        const auto& m = v.objectToWorld;
+        const Affine object{{m[0] * v.scale.x, m[1] * v.scale.x, m[2] * v.scale.x}, {m[4] * v.scale.y, m[5] * v.scale.y, m[6] * v.scale.y},
+                            {m[8] * v.scale.z, m[9] * v.scale.z, m[10] * v.scale.z}, {m[12], m[13], m[14]}};
+        for (const Piece& piece : v.entry->pieces) {
+            const Affine world = chain(object, piece.place);
+            CrystalLightSource s;
+            const Scene& scene = *piece.scene;
+            s.buffers = {scene.nodes, scene.refs, piece.ownPrims ? piece.ownPrims : scene.prims, scene.planes, scene.tris, scene.materials};
+            std::copy(std::begin(scene.bytes), std::end(scene.bytes), s.bytes.begin());
+            s.specimen = piece.stamp; s.crystals = static_cast<std::uint32_t>(scene.primData.size());
+            rows(s.worldRow, world); rows(s.specimenRow, inverse(world));
+            for (std::size_t c = 0; c < 8U; ++c) s.corners[c] = apply(world, {c & 1U ? piece.hi.x : piece.lo.x, c & 2U ? piece.hi.y : piece.lo.y, c & 4U ? piece.hi.z : piece.lo.z});
+            out.push_back(s);
+        }
+    }
+    return out;
+}
 
 CrystalPass::~CrystalPass() {
     device_.wait_idle();
@@ -251,6 +274,7 @@ bool CrystalPass::upload_pieces(Entry& entry, const CrystalOptics& optics, std::
                 if (!piece.ownPrims) return false;
             }
         }
+        static std::uint64_t made = 0U; piece.stamp = ++made;
         entry.pieces.push_back(piece);
         Piece& kept = entry.pieces.back();
         kept.vertices = store(vertices[i].data(), vertices[i].size() * sizeof(float), rhi::BufferUsage::Vertex, "crystal faces", error);

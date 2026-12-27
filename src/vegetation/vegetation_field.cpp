@@ -195,6 +195,8 @@ bool take_light(Taker& take, VegetationLight& light, std::string& problem) {
             const std::string word = take.text(name, *on ? "on" : "off"); if (word != "on" && word != "off") { take.problem = std::string(name) + " is on or off"; return false; }
             *on = word == "on";
         }
+        if (!take.number("gem_light", light.gemLight, 0.0F, 8.0F) || !take.number("gem_light_texels", light.gemTexels, 0.0F, 1024.0F)) return false;
+        if (light.gemTexels > 0.0F && light.gemTexels < 64.0F) { take.problem = "gem_light_texels is 0 or at least 64"; return false; }
         if (!take.number("shadow_rays", light.shadowRays, 1.0F, 64.0F) || !take.number("baked_shadows", light.bakedCell, 0.0F, 100.0F) || !take.number("baked_corners", light.bakedCorners, 0.0F, 1.0F)) return false;
         if (light.bakedCell > 0.0F && light.bakedCell < 0.002F) { take.problem = "baked_shadows is 0 or at least 0.002"; return false; }
         light.shadowTaps = taps < 0.5F ? 0U : static_cast<std::uint32_t>(std::clamp(taps, 4.0F, 64.0F));
@@ -400,6 +402,7 @@ std::unique_ptr<VegetationField> load_vegetation(std::string_view text, std::opt
                 const std::scoped_lock lock(mutex); extents[i] = {low, high};
             }
             std::shared_ptr<CookedVoxelAsset> cooked;
+            if (ok && plant->crystals && plant->crystals->casts && !choices[i]->shadow) { auto bare = std::make_shared<PlantCrystals>(*plant->crystals); bare->casts = false; plant->crystals = std::move(bare); }
             const float cube = choices[i]->voxel >= 0.0F ? choices[i]->voxel : voxel;
             std::shared_ptr<const CookedPolygonAsset> crystalPolygons; std::shared_ptr<const CookedVoxelAsset> crystalVoxels;
             if (ok && plant->crystals) { // finer voxels than the rock, or crystals would be single cubes

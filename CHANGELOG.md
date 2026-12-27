@@ -18,6 +18,9 @@
   themselves (`light_probes=`).
   Baked shadows for what stands still (`baked_shadows=`, `--baked-shadows FOLDER`) and stencil shadows, sharp to the pixel (`stencil_shadows=on`, `world.set_stencil_shadows`).
   Ray-traced shadows on cards with ray hardware (`ray_traced_shadows=on`, `world.set_ray_traced_shadows`).
+- Gems and mineral specimens cast shadows, with the light that comes through them: focused, coloured and split into rainbows, from the sun and every lamp, on polygons, voxels and plants
+  (`gem_light=`, `GemLight` in scripts, Light Through Gems in the editor). They cast none before.
+- Fixed: bright dots in soft shadows of small things near a lamp.
 - Black light: minerals, dripstone, gems and leaves glow in their own colours, longwave or shortwave, with afterglow. Dials `uv...` for the lamp and for each thing.
 - Other eyes: infrared photographs (black and white, Aerochrome, false colour), night vision in green or white, and heat vision in four palettes (`see=`, `--see`, V key,
   `world.set_sight`).

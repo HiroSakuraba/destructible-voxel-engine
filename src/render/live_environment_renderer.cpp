@@ -357,7 +357,9 @@ bool create_live_environment_renderer(rhi::IDevice& device,
                             {4U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment},
                             {5U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment},
                             {6U, rhi::BindingType::StorageBufferReadOnly, rhi::ShaderStage::Fragment},
-                            {7U, rhi::BindingType::StorageBufferReadOnly, rhi::ShaderStage::Fragment}};
+                            {7U, rhi::BindingType::StorageBufferReadOnly, rhi::ShaderStage::Fragment},
+                            {8U, rhi::BindingType::StorageBufferReadOnly, rhi::ShaderStage::Fragment},
+                            {9U, rhi::BindingType::StorageBufferReadOnly, rhi::ShaderStage::Fragment}};
     r.frameLayout = device.create_bind_group_layout(frameLayout, &local);
     if (!r.frameLayout) return fail(local);
     rhi::BindGroupLayoutDesc objectLayout;
@@ -425,7 +427,9 @@ bool create_live_environment_renderer(rhi::IDevice& device,
                           {4U, {}, lighting.specularPrefilterView, 0U, 0U, lighting.sampler},
                           {5U, {}, lighting.specularPrefilterView, 0U, 0U, lighting.sampler},
                           {6U, r.surfaceFallback, {}, 0U, kSurfaceFallbackBytes, {}},
-                          {7U, r.surfaceFallback, {}, 0U, kSurfaceFallbackBytes, {}}};
+                          {7U, r.surfaceFallback, {}, 0U, kSurfaceFallbackBytes, {}},
+                          {8U, r.surfaceFallback, {}, 0U, kSurfaceFallbackBytes, {}},
+                          {9U, r.surfaceFallback, {}, 0U, kSurfaceFallbackBytes, {}}};
     r.frameGroup = device.create_bind_group(frameGroup, &local);
     if (!r.frameGroup) return fail(local);
 
@@ -980,7 +984,7 @@ bool record_live_environment_frame(rhi::IDevice& device,
     }
     rhi::BindGroupHandle mainFrameGroup = renderer.frameGroup;
     if (frame.ambientOcclusion || frame.indirectLight ||
-        frame.localReflectionCubes[0] || frame.localReflectionCubes[1] || frame.surfaceData) {
+        frame.localReflectionCubes[0] || frame.localReflectionCubes[1] || frame.surfaceData || frame.crystalSquares) {
         rhi::BindGroupDesc aoGroup;
         aoGroup.layout = renderer.frameLayout;
         aoGroup.debugName = "Live environment frame group (ambient occlusion)";
@@ -999,7 +1003,11 @@ bool record_live_environment_frame(rhi::IDevice& device,
                            {6U, frame.surfaceData ? frame.surfaceData : renderer.surfaceFallback, {}, 0U,
                             frame.surfaceData ? frame.surfaceDataBytes : kSurfaceFallbackBytes, {}},
                            {7U, frame.surfaceData ? frame.surfaceBulk : renderer.surfaceFallback, {}, 0U,
-                            frame.surfaceData ? frame.surfaceBulkBytes : kSurfaceFallbackBytes, {}}};
+                            frame.surfaceData ? frame.surfaceBulkBytes : kSurfaceFallbackBytes, {}},
+                           {8U, frame.crystalSquares ? frame.crystalSquares : renderer.surfaceFallback, {}, 0U,
+                            frame.crystalSquares ? frame.crystalSquareBytes : kSurfaceFallbackBytes, {}},
+                           {9U, frame.crystalSquares ? frame.crystalLight : renderer.surfaceFallback, {}, 0U,
+                            frame.crystalSquares ? frame.crystalLightBytes : kSurfaceFallbackBytes, {}}};
         mainFrameGroup = device.create_bind_group(aoGroup, error);
         if (!mainFrameGroup) return fail();
         transientGroups.push_back(mainFrameGroup);

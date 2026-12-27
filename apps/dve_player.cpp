@@ -852,6 +852,8 @@ int run(int argc, char** argv) {
         if (plantView == nullptr && !options.vegetationView.empty()) { std::cerr << "dve_player: the .veg file has no view '" << options.vegetationView << "'\n"; return kExitUsage; }
         log("grew " + std::to_string(plants->groups.size()) + " plants, placed " + std::to_string(plants->instance_count()) + " copies in " +
             format_ms(std::chrono::duration<double, std::milli>(Clock::now() - start).count()) + " ms");
+        for (const auto& group : plants->groups) if (group.crystalVoxels && group.mineralVoxel > 0.0F && group.crystalVoxels->voxelSizeMeters > 1.001F * group.mineralVoxel)
+            log("gem_voxels: " + group.plant->species + " has cubes of " + std::to_string(1000.0F * group.crystalVoxels->voxelSizeMeters) + " mm, the smallest that fit; asked for " + std::to_string(1000.0F * group.mineralVoxel) + " mm");
         if (!options.vulkan) log("plants are drawn with --renderer vulkan only; this renderer shows their ground");
     }
 

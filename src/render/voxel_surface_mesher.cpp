@@ -200,6 +200,12 @@ bool build_voxel_surface_mesh(const VoxelObject& object,
         const Brick& brick = entry.second;
         if (brick.empty()) continue;
         ++counters.bricksVisited;
+        // Full, with full bricks on every side: nothing of it can be seen
+        if (brick.occupied_count() == kBrickVoxelCount) {
+            constexpr std::array<Int3, 6> sides{{{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}}};
+            const BrickKey key = entry.first;
+            if (std::all_of(sides.begin(), sides.end(), [&](const Int3& s) { const Brick* next = object.find_brick({key.x + s.x, key.y + s.y, key.z + s.z}); return next != nullptr && next->occupied_count() == kBrickVoxelCount; })) continue;
+        }
         const Dense dense = brick.materials();
         BrickNeighborhood neighbourhood{object, entry.first, dense};
         const Int3 brickOrigin{entry.first.x * kBrickDim, entry.first.y * kBrickDim, entry.first.z * kBrickDim};

@@ -1,6 +1,9 @@
 // The quartz of a pocket as exact flat-faced crystals: for the crystal pass, as polygons and as voxels.
 #include "pocket.hpp"
 
+#include <algorithm>
+#include <cmath>
+
 #include "dve/crystal_optics.hpp"
 #include "dve/geology/mineral_controls.hpp"
 
@@ -85,13 +88,36 @@ std::shared_ptr<const CookedPolygonAsset> scaled_crystal_polygons(
     return out;
 }
 
-std::shared_ptr<const CookedVoxelAsset> crystals_to_voxels(const PlantCrystals& c, float voxel, std::uint64_t id) {
+std::shared_ptr<const CookedVoxelAsset> crystals_to_voxels(const PlantCrystals& c, float voxel, std::uint64_t id, std::uint64_t mostFaces) {
     // Crystals metres long would fill the memory: they get larger cubes than was asked for
-    if (!c.keep) { float filled = 0.0F; for (const geo::SpecimenCrystal& q : c.scene->crystals) filled += (q.hi.x - q.lo.x) * (q.hi.y - q.lo.y) * (q.hi.z - q.lo.z); voxel = std::max(voxel, c.unit * std::cbrt(filled / 4.0e7F)); }
+    if (!c.keep && mostFaces > 0U) { // a convex body of cubes never has more outer faces than the box round it
+        float area = 0.0F; for (const geo::SpecimenCrystal& q : c.scene->crystals) { const geo::Vec3 s = q.hi - q.lo; area += 2.0F * (s.x * s.y + s.y * s.z + s.z * s.x); } voxel = std::max(voxel, c.unit * std::sqrt(area / static_cast<float>(mostFaces)));
+    } else if (!c.keep) { float filled = 0.0F; for (const geo::SpecimenCrystal& q : c.scene->crystals) filled += (q.hi.x - q.lo.x) * (q.hi.y - q.lo.y) * (q.hi.z - q.lo.z); voxel = std::max(voxel, c.unit * std::cbrt(filled / 4.0e7F)); }
     auto out = std::make_shared<CookedVoxelAsset>(id); out->voxelSizeMeters = voxel; VoxelMaterialDefinition air; air.name = "Air"; out->materials.push_back(air); for (const auto& m : c.scene->materials) out->materials.push_back(material_of(m));
     const float k = voxel / c.unit; const auto cell = [&](float x) { return static_cast<std::int32_t>(std::floor(x / k)); };
-    for (const geo::SpecimenCrystal& q : c.scene->crystals) for (std::int32_t z = cell(q.lo.z); z <= cell(q.hi.z); ++z) for (std::int32_t y = cell(q.lo.y); y <= cell(q.hi.y); ++y) for (std::int32_t x = cell(q.lo.x); x <= cell(q.hi.x); ++x) {
-        const geo::Vec3 p{(static_cast<float>(x) + 0.5F) * k, (static_cast<float>(y) + 0.5F) * k, (static_cast<float>(z) + 0.5F) * k}; if (geo::crystal_distance(q, p) <= 0.0F && (!c.keep || c.keep({p.x * c.unit, p.y * c.unit, p.z * c.unit}))) (void)out->object.set_voxel({x, y, z}, static_cast<MaterialId>(q.material + 1U));
+    // Brick by brick: those outside are left out, those inside are filled at once, and near the faces only the planes close by are looked at
+    constexpr auto edge = static_cast<std::int32_t>(kBrickDim); const float reach = 0.87F * static_cast<float>(edge) * k; // from the middle of a brick to its corners
+    const auto brick_of = [](std::int32_t v) { return v >= 0 ? v / edge : -((edge - 1 - v) / edge); };
+    for (const geo::SpecimenCrystal& q : c.scene->crystals) {
+        const Int3 a{cell(q.lo.x), cell(q.lo.y), cell(q.lo.z)}, b{cell(q.hi.x), cell(q.hi.y), cell(q.hi.z)}; const auto material = static_cast<MaterialId>(q.material + 1U);
+        const bool flat = !q.form.empty() && q.dome.x <= 0.0F && std::none_of(q.flaws.begin(), q.flaws.end(), [](const auto& f) { return f.kind == geo::FlawKind::Chip; });
+        struct Plane { geo::Vec3 n; float d; }; std::vector<Plane> planes, beside;
+        if (flat) for (const auto& f : q.form) { const geo::Vec3 n = q.frame.u * f.n.x + q.frame.axis * f.n.y + q.frame.v * f.n.z; planes.push_back({n, geo::dot3(n, q.center) + f.d}); }
+        for (std::int32_t bz = brick_of(a.z); bz <= brick_of(b.z); ++bz) for (std::int32_t by = brick_of(a.y); by <= brick_of(b.y); ++by) for (std::int32_t bx = brick_of(a.x); bx <= brick_of(b.x); ++bx) {
+            const auto mid = [&](std::int32_t v) { return static_cast<float>(v * edge + edge / 2) * k; }; const geo::Vec3 m{mid(bx), mid(by), mid(bz)};
+            const float away = geo::crystal_distance(q, m); if (away > reach) continue;
+            const Int3 low{std::max(a.x, bx * edge), std::max(a.y, by * edge), std::max(a.z, bz * edge)}, high{std::min(b.x, bx * edge + edge - 1), std::min(b.y, by * edge + edge - 1), std::min(b.z, bz * edge + edge - 1)};
+            const bool whole = high.x - low.x == edge - 1 && high.y - low.y == edge - 1 && high.z - low.z == edge - 1;
+            if (away < -reach && whole && !c.keep) { out->object.fill_brick({bx, by, bz}, material); continue; }
+            beside.clear(); for (const Plane& f : planes) if (geo::dot3(f.n, m) - f.d > -reach) beside.push_back(f);
+            BrickMutation put;
+            for (std::int32_t z = low.z; z <= high.z; ++z) for (std::int32_t y = low.y; y <= high.y; ++y) for (std::int32_t x = low.x; x <= high.x; ++x) {
+                const geo::Vec3 p{(static_cast<float>(x) + 0.5F) * k, (static_cast<float>(y) + 0.5F) * k, (static_cast<float>(z) + 0.5F) * k};
+                const bool in = flat ? std::all_of(beside.begin(), beside.end(), [&](const Plane& f) { return geo::dot3(f.n, p) <= f.d; }) : geo::crystal_distance(q, p) <= 0.0F;
+                if (in && (!c.keep || c.keep({p.x * c.unit, p.y * c.unit, p.z * c.unit}))) put.writes.push_back({static_cast<std::uint16_t>(voxel_index_unchecked({x - bx * edge, y - by * edge, z - bz * edge})), material});
+            }
+            if (!put.writes.empty()) (void)out->object.apply({bx, by, bz}, put);
+        }
     }
     std::vector<std::uint8_t> clear(out->materials.size(), 1U); clear[0] = 0U; out->crystals = optics(c, std::move(clear), {}); return out;
 }

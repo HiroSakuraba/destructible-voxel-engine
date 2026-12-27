@@ -191,7 +191,8 @@ void add_preset_folder(const std::filesystem::path& folder);        // one's own
 // of a rock and its crystals stay together. A scale of 1 returns the asset itself.
 [[nodiscard]] std::shared_ptr<const CookedPolygonAsset> scaled_crystal_polygons(
     const std::shared_ptr<const CookedPolygonAsset>& asset, float scale);
-[[nodiscard]] std::shared_ptr<const CookedVoxelAsset> crystals_to_voxels(const PlantCrystals& crystals, float voxelSizeMeters, std::uint64_t objectId);
+// mostFaces: 0 keeps the cubes large enough that few fill the memory; above it only the outer faces of the cubes are counted, which allows far smaller ones
+[[nodiscard]] std::shared_ptr<const CookedVoxelAsset> crystals_to_voxels(const PlantCrystals& crystals, float voxelSizeMeters, std::uint64_t objectId, std::uint64_t mostFaces = 0U);
 
 // ---- Fields ----------------------------------------------------------------------------------------------------
 
@@ -215,6 +216,7 @@ struct PlantGroup {         // every copy of one plant, sorted into square cells
     // Clear crystals of the plant, as polygons or, when the field asks for voxels, as voxels. Every copy carries them.
     std::shared_ptr<const CookedPolygonAsset> crystalPolygons;
     std::shared_ptr<const CookedVoxelAsset> crystalVoxels;
+    float mineralVoxel{}; // gem_voxels as asked for; the cubes of crystalVoxels are larger where that would fill the memory
     std::vector<PlantInstance> instances;
     struct Cell { std::uint32_t first{}, count{}; Float3 minimum{}, maximum{}; };
     std::vector<Cell> cells;

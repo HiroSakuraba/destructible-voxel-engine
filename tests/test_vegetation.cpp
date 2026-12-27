@@ -573,6 +573,21 @@ void gemCuts() {
 void gems() {
     for (const auto& s : plant_species()) if (s.name.starts_with("gem:")) { const PlantAsset p = grow(s.name); sound(p, s.name); check(p.crystals != nullptr, s.name + " lets no light through"); }
         for (const char* name : {"gem:sapphire", "gem:black-opal"}) { const PlantAsset p = grow(name); if (!p.crystals) continue; const auto cubes = crystals_to_voxels(*p.crystals, 0.001F, 2U); check(cubes && cubes->object.occupied_voxel_count() > 1000U && cubes->crystals, std::string(name) + " as voxels"); check(cubes && cubes->crystals && cubes->crystals->shadow, std::string(name) + " casts no shadow as voxels"); const auto faces = crystals_to_polygons(*p.crystals, 2U); check(faces && faces->crystals && faces->crystals->shadow, std::string(name) + " casts no shadow"); }
+    { // cubes filled brick by brick are the same as when each one is asked
+        const std::map<std::string, std::string> turned{{"wobble", "1"}}; const PlantAsset p = grow("gem:emerald", turned); const auto cubes = crystals_to_voxels(*p.crystals, 0.0003F, 2U); std::size_t wrong = 0U, filled = 0U;
+        if (check(cubes != nullptr, "an emerald as voxels"); cubes) { const float k = cubes->voxelSizeMeters / p.crystals->unit; const auto& q = p.crystals->scene->crystals.front(); const auto cell = [&](float x) { return static_cast<std::int32_t>(std::floor(x / k)); };
+            for (std::int32_t z = cell(q.lo.z) - 9; z <= cell(q.hi.z) + 9; ++z) for (std::int32_t y = cell(q.lo.y) - 9; y <= cell(q.hi.y) + 9; ++y) for (std::int32_t x = cell(q.lo.x) - 9; x <= cell(q.hi.x) + 9; ++x) {
+                const float d = geo::crystal_distance(q, {(static_cast<float>(x) + 0.5F) * k, (static_cast<float>(y) + 0.5F) * k, (static_cast<float>(z) + 0.5F) * k}); const bool there = cubes->object.occupied_at({x, y, z}); filled += there ? 1U : 0U; if (std::abs(d) > 1.0e-4F * k && there != (d <= 0.0F)) ++wrong;
+            }
+            check(wrong == 0U && filled > 100000U && filled == cubes->object.occupied_voxel_count(), "an emerald as voxels: " + std::to_string(wrong) + " of " + std::to_string(filled) + " cubes are wrong"); }
+        const auto coarse = crystals_to_voxels(*p.crystals, 1.0e-6F, 2U, 100'000U); check(coarse && coarse->voxelSizeMeters > 1.0e-5F, "a limit on faces was not kept");
+    }
+    { // gem_voxels: gems alone, on the field or one line
+        std::string why; const auto cube = [](const VegetationField& f, std::size_t i) { return f.groups.at(i).crystalVoxels ? f.groups[i].crystalVoxels->voxelSizeMeters : 0.0F; };
+        const auto f = load_vegetation("DVE_VEGETATION 1\nfield size=6 seed=1 gem_voxels=0.0004\nplace gem:ruby size=0.05\nplace gem:ruby size=0.05 gem_voxels=0\nplace gem:ruby size=0.05 voxels=0.0006\nplace gem:ruby size=0.05 gem_voxels=0.0005\nplace stone:river map=128\n", std::nullopt, &why);
+        check(f != nullptr, "gem_voxels: " + why); if (f) { check(std::abs(cube(*f, 0) - 0.0004F) < 1.0e-6F && cube(*f, 1) == 0.0F && std::abs(cube(*f, 2) - 0.0006F) < 1.0e-6F && std::abs(cube(*f, 3) - 0.0005F) < 1.0e-6F, "gem_voxels gave other cubes: " + std::to_string(1000.0F * cube(*f, 0)) + ", " + std::to_string(1000.0F * cube(*f, 1)) + ", " + std::to_string(1000.0F * cube(*f, 2)) + ", " + std::to_string(1000.0F * cube(*f, 3)) + " mm"); check(!f->groups.at(4).voxels, "gem_voxels turned a stone into cubes"); }
+        for (const char* bad : {"place stone:river gem_voxels=0.001", "place gem:ruby gem_voxels=2"}) { why.clear(); check(load_vegetation(std::string("DVE_VEGETATION 1\nfield size=6\n") + bad + "\n", std::nullopt, &why) == nullptr && why.find("gem_voxels") != std::string::npos, std::string("accepted: ") + bad); }
+    }
     for (const bool on : {true, false}) { // shadow=0 takes the shadow away
         std::string why; const auto f = load_vegetation(std::string("DVE_VEGETATION 1\nfield size=6 seed=1\nplace gem:ruby size=0.1 shadow=") + (on ? "1" : "0") + "\n", std::nullopt, &why);
         check(f && f->groups.at(0).crystalPolygons && f->groups.at(0).crystalPolygons->crystals->shadow == on, "shadow=0 of a gem");

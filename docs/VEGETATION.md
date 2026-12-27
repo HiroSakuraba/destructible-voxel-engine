@@ -414,8 +414,14 @@ How strongly each bends light, its fire and its doubling come from published tab
 Real facets at a cutter's angles. Light is followed through many reflections, in film quality each colour on its own path, so that the
 stone sparkles and shows fire by itself. `size` is the length in metres (0.03, larger than life so that it can be seen). Polygons and
 voxels both work; as voxels a stone is made of cubes no larger than about 1/56 of its width, and light still uses the true facets.
-Ask for smaller cubes with `voxels=` on the `place` line (0.001 on a stone of 0.2 m has no visible steps). About 1/400 of the width of a round
-stone is the finest: below that the cubes stay at that size, so that one stone cannot fill the memory.
+For smaller ones there is `gem_voxels`: see below.
+
+### Smaller cubes for gems and minerals: `gem_voxels`
+
+`gem_voxels=0.0002` on the `field` line makes every gem and mineral (`gem:`, `crystal:`, `metal:`, `ore:`, `specimen:`) of cubes of 0.2 mm, whatever the rest of the scene is made of:
+plants, rocks and ground keep `voxels`, or stay polygons. On a `place` or `plant` line it does so for that one alone, and `voxels=` on such a line goes before the `gem_voxels` of the field.
+All of them together get 12 million outer faces, about 2 GB on the graphics card, shared by the copies: one round stone may be about 1700 cubes wide, each of ten about 500.
+If less than that was asked for, the cubes are the smallest that fit, and dve_player says how large they became. The rock that crystals grow on, metals and ores are solid through and stop at about 230 cubes a side.
 
 `light sky=jewel` lights them as a jeweler's window does: many small lamps in a dim room.
 

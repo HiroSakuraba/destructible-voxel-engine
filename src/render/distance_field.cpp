@@ -142,7 +142,7 @@ float DistanceField::at(Float3 p) const noexcept {
 }
 
 DistanceField::Surface DistanceField::first_surface(Float3 from, Float3 d, float reach) const noexcept {
-    Surface s; if (levels.empty() || paint.size() != distance.size()) return s;
+    Surface s; if (levels.empty() || paint.size() != distance.size() || facing.size() != distance.size()) return s;
     const std::size_t n = size; const float limit = static_cast<float>(n); float t = 0.0F;
     for (int i = 0; i < 256 && t < reach; ++i) {
         const Float3 p{from.x + d.x * t, from.y + d.y * t, from.z + d.z * t}; std::size_t l = 0, at = 0;

@@ -4579,13 +4579,6 @@ if(DVE_ENABLE_RTP_PLUGIN AND BUILD_TESTING)
              COMMAND dve_rtp_plugin_tests
              WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 
-    add_executable(dve_light_kinds_tests tests/test_light_kinds.cpp)
-    target_link_libraries(dve_light_kinds_tests PRIVATE dve_core)
-    add_test(NAME dve_light_kinds_tests COMMAND dve_light_kinds_tests)
-    add_executable(dve_blackbody_tests tests/test_blackbody.cpp)
-    target_link_libraries(dve_blackbody_tests PRIVATE dve_core)
-    add_test(NAME dve_blackbody_tests COMMAND dve_blackbody_tests)
-
     if(TARGET dve_render_bridge)
         add_executable(dve_rtp_composite_tests
             tests/test_rtp_composite.cpp
@@ -4596,6 +4589,17 @@ if(DVE_ENABLE_RTP_PLUGIN AND BUILD_TESTING)
                  COMMAND dve_rtp_composite_tests
                  WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
     endif()
+endif()
+
+# Light-kind and blackbody tests link only dve_core; keep them out of the RTP block so a
+# configure with grid fluids (and therefore RTP) off still runs them.
+if(DVE_BUILD_TESTS)
+    add_executable(dve_light_kinds_tests tests/test_light_kinds.cpp)
+    target_link_libraries(dve_light_kinds_tests PRIVATE dve_core)
+    add_test(NAME dve_light_kinds_tests COMMAND dve_light_kinds_tests)
+    add_executable(dve_blackbody_tests tests/test_blackbody.cpp)
+    target_link_libraries(dve_blackbody_tests PRIVATE dve_core)
+    add_test(NAME dve_blackbody_tests COMMAND dve_blackbody_tests)
 endif()
 
 # Vegetation tests do not depend on the RTP plugin; keep them out of its block so a

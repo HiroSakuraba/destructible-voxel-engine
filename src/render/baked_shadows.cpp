@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstring>
 #include <fstream>
+#include <numeric>
 #include <thread>
 
 namespace dve::render {
@@ -65,8 +66,9 @@ struct Light { std::uint32_t channel; bool far; Float3 at; float size; };
 // Share of a light that reaches a few places on a surface. The same rays everywhere, so that edges are smooth, not grainy.
 template <class Spots> float reaches(const ShadowTriangles& scene, const Light& light, const Spots& spots, std::uint32_t count, bool thin, std::uint32_t rays, float off) {
     std::uint32_t open = 0U, asked = 0U;
+    std::uint32_t stride = 7U; while (std::gcd(stride, rays) != 1U) ++stride; // a stride sharing a factor would revisit the same disc points
     for (std::uint32_t i = 0; i < rays; ++i) {
-        const std::uint32_t r = i * 7U % rays; const Spot& s = spots[i % count]; Float3 way = light.far ? light.at : minus(light.at, s.place); const float away = light.far ? 1.0F : std::max(length_of(way), 1.0e-4F); way = times(way, 1.0F / away);
+        const std::uint32_t r = i * stride % rays; const Spot& s = spots[i % count]; Float3 way = light.far ? light.at : minus(light.at, s.place); const float away = light.far ? 1.0F : std::max(length_of(way), 1.0e-4F); way = times(way, 1.0F / away);
         Float3 u, v; frame_of(way, u, v); const auto d = on_disc(r, rays); const float wide = light.far ? light.size : light.size / away;
         const Float3 to = unit_of(sum(way, sum(times(u, d[0] * wide), times(v, d[1] * wide)))); float facing = dotted(s.normal, to);
         ++asked; if (!thin && facing <= 0.0F) { ++open; } // shaded as such already
@@ -130,9 +132,9 @@ BakedShadows bake_shadows(const std::vector<ShadowThing>& things, const BakedSha
         if (count == 0U) return;
         kept[i] = 1U; auto& v = light[i]; v = {1.0F, 1.0F, 1.0F, 1.0F}; for (const Light& a : lights) v[a.channel] = reaches(scene, a, c.spots, count, c.thin, settings.rays, off);
         if (settings.skyRays > 0U) {
-            float open = 0.0F;
+            float open = 0.0F; std::uint32_t stride = 5U; while (std::gcd(stride, settings.skyRays) != 1U) ++stride;
             for (std::uint32_t r = 0; r < settings.skyRays; ++r) {
-                const Spot& s = c.spots[r % count]; Float3 x, y; frame_of(s.normal, x, y); const auto d = on_disc(r * 5U % settings.skyRays, settings.skyRays); const float up = std::sqrt(std::max(0.0F, 1.0F - d[0] * d[0] - d[1] * d[1]));
+                const Spot& s = c.spots[r % count]; Float3 x, y; frame_of(s.normal, x, y); const auto d = on_disc(r * stride % settings.skyRays, settings.skyRays); const float up = std::sqrt(std::max(0.0F, 1.0F - d[0] * d[0] - d[1] * d[1]));
                 ShadowHit hit; const bool wall = scene.first(sum(s.place, times(s.normal, off)), sum(times(s.normal, up), sum(times(x, d[0]), times(y, d[1]))), settings.skyMeters, hit); const float near = wall ? 1.0F - hit.distance / settings.skyMeters : 0.0F; open += 1.0F - near * near;
             }
             v[0] = open / static_cast<float>(settings.skyRays);
@@ -225,6 +227,7 @@ bool BakedShadows::load(const std::filesystem::path& path, std::uint64_t wantedK
     std::ifstream f(path, std::ios::binary); Header h{}; if (!f.read(reinterpret_cast<char*>(&h), sizeof h) || h.magic != kMagic || h.key != wantedKey) return false;
     if (h.table < 1024U || h.table > (1ULL << 28U) || !std::has_single_bit(h.table) || !(h.cell > 0.0F)) return false;
     for (const auto a : h.air) if (a < 2U || a > 256U) return false;
+    for (std::size_t k = 0; k < 3U; ++k) if (!std::isfinite(h.grid[k]) || !(h.grid[3U + k] > 0.0F) || !std::isfinite(h.grid[3U + k])) return false;
     BakedShadows b; b.table.resize(h.table); b.airLight.resize(static_cast<std::size_t>(h.air[0]) * h.air[1] * h.air[2]);
     if (!f.read(reinterpret_cast<char*>(b.table.data()), static_cast<std::streamsize>(b.table.size() * sizeof b.table[0])) || !f.read(reinterpret_cast<char*>(b.airLight.data()), static_cast<std::streamsize>(b.airLight.size() * 4U))) return false;
     if (sum_of(b.airLight, sum_of(b.table, 0xCBF29CE484222325ULL)) != h.check) return false;

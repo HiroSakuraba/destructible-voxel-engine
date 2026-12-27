@@ -262,6 +262,39 @@ int run() {
             }
             previous = first;
         }
+        // Every sky answers to its dials, and comes back as it was drawn.
+        for (std::uint32_t kind = 1U; kind <= kWeatherSkies; ++kind) {
+            const std::string name = weather_sky_name(kind);
+            sky.weather = weather_preset({.sky = kind});
+            sky.weatherSeconds = 5.0;
+            const auto drawn = frame();
+            const auto turned = [&](float WeatherSettings::*dial, float value) {
+                sky.environment.weather.*dial = value;
+                const auto picture = frame();
+                sky.environment.weather = {};
+                return picture;
+            };
+            require(turned(&WeatherSettings::cover, 0.5F) != drawn, "cover: " + name);
+            require(turned(&WeatherSettings::cover, 0.0F) != drawn, "no cover: " + name);
+            require(turned(&WeatherSettings::density, 0.4F) != drawn, "density: " + name);
+            require(turned(&WeatherSettings::darkness, 2.0F) != drawn, "darkness: " + name);
+            require(turned(&WeatherSettings::height, 2.0F) != drawn, "height: " + name);
+            require(turned(&WeatherSettings::haze, 8.0F) != drawn, "haze: " + name);
+            require(turned(&WeatherSettings::rain, 1.0F) != drawn, "rain: " + name);
+            require(frame() == drawn, "dials back: " + name);
+        }
+        // A change of wind moves clouds faster from now on, and does not make them jump.
+        sky.weather = ::rtp::atmo::WeatherPreset::Breeze;
+        sky.weatherSeconds = 40.0;
+        const auto still = frame();
+        sky.environment.weather.wind = 4.0F;
+        require(frame() == still, "clouds stay where they are when the wind changes");
+        sky.weatherSeconds = 45.0;
+        const auto fast = frame();
+        sky.environment.weather = {};
+        sky.weather.reset(); (void)frame();
+        sky.weather = ::rtp::atmo::WeatherPreset::Breeze;
+        require(frame() != fast, "wind moves clouds");
         // Point below the horizon with no geometry so only precipitation can move.
         sky.objects = {};
         sky.camera.target = {2.6F, -2.0F, 0.0F};

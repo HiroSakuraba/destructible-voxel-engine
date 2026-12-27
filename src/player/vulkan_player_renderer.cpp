@@ -782,6 +782,7 @@ public:
         }
         const Float3 loss = environment.waterExtinction;
         const bool submerged = loss.x > 0.0F || loss.y > 0.0F || loss.z > 0.0F;
+        if (!view.weather) cloudWindSky_.reset();
         if (view.weather || submerged || environment.skyMode == SkyMode::Physical || environment.vision.heat() || night(environment) || lamplight(environment)) { // lamplight too: its stars are drawn from these
             presentSky_.inverseViewProjection = invert(camera.viewProjection);
             presentSky_.cameraPosition = {camera.position.x, camera.position.y, camera.position.z, 0.0F};
@@ -793,9 +794,15 @@ public:
         } else if (view.weather) {
             const auto w = ::rtp::atmo::get_weather_preset(*view.weather);
             presentSky_.cameraPosition[3] = static_cast<float>(*view.weather);
-            presentSky_.weather = {static_cast<float>(view.weatherSeconds), w.wind_mps, w.cloud_coverage, w.cloud_darkness};
-            presentSky_.rain = {w.cloud_base_m, w.rain_intensity, w.mist, w.haze};
-            presentSky_.cloudSteps = std::round(environment.cloudSteps);
+            const WeatherSettings& dials = environment.weather; const float wind = w.wind_mps * dials.wind, rain = dials.rain < 0.0F ? w.rain_intensity : dials.rain;
+            // Clouds stay where they are when the wind changes; another sky starts anew.
+            const float seconds = static_cast<float>(view.weatherSeconds);
+            if (cloudWindSky_ != view.weather) cloudWindOffset_ = 0.0; else cloudWindOffset_ += view.weatherSeconds * (static_cast<double>(cloudWind_) - wind);
+            cloudWindSky_ = view.weather; cloudWind_ = wind;
+            presentSky_.weather = {seconds, wind, w.cloud_coverage, w.cloud_darkness};
+            presentSky_.rain = {w.cloud_base_m * dials.height, rain, w.rain_intensity > 0.0F ? w.mist : 0.05F, w.haze * std::min(dials.haze, 1.0F)};
+            presentSky_.clouds = {std::round(environment.cloudSteps), dials.cover - 1.0F, dials.density, std::exp2(1.0F - dials.darkness)};
+            presentSky_.cloudPlace = {static_cast<float>(view.weatherSeconds * wind + cloudWindOffset_), dials.height, std::max(dials.haze - 1.0F, 0.0F), 0.0F};
         }
         if (view.weather || environment.skyMode == SkyMode::Physical) {
             const Float3 sun = unit(environment.sunDirection, {0.0F, 1.0F, 0.0F});
@@ -2750,6 +2757,7 @@ private:
         std::array<float, 4> night;
         std::array<float, 4> vision;
         std::array<float, 4> clouds;
+        std::array<float, 4> cloudPlace;
     };
     [[nodiscard]] std::array<float, 4> seen_as() const {
         using enum RenderEnvironment::Sight; const auto& v = vision_; const float turn = static_cast<float>(frameIndex_ % 997U);
@@ -2763,7 +2771,7 @@ private:
                 {skyColor_.x, skyColor_.y, skyColor_.z, cloudsReady_ ? 1.0F : 0.0F},
                 presentSky_.inverseViewProjection, presentSky_.cameraPosition, presentSky_.sunDirection,
                 presentSky_.sunDisc, presentSky_.aerial, presentSky_.aerialSun, presentSky_.waterLoss, presentSky_.waterGlow,
-                presentSky_.weather, presentSky_.rain, night_, seen_as(), {presentSky_.cloudSteps, 0.0F, 0.0F, 0.0F}};
+                presentSky_.weather, presentSky_.rain, night_, seen_as(), presentSky_.clouds, presentSky_.cloudPlace};
     }
 
     static bool uses_volume_clouds(::rtp::atmo::WeatherPreset preset) {
@@ -3322,8 +3330,10 @@ private:
         std::array<float, 4> weather{};
         std::array<float, 4> rain{};
         std::array<float, 4> waterGlow{};
-        float cloudSteps{};                 // 0: as many as each sky was drawn for
+        std::array<float, 4> clouds{0.0F, 0.0F, 1.0F, 1.0F};  // steps, 0: as many as each sky was drawn for; dials of cover, density and brightness
+        std::array<float, 4> cloudPlace{0.0F, 1.0F};          // metres the wind has carried them, height, more haze
     } presentSky_;
+    std::optional<::rtp::atmo::WeatherPreset> cloudWindSky_{}; float cloudWind_{}; double cloudWindOffset_{};
     static constexpr std::uint32_t kAerialSlices = 9U, kAerialHeights = 16U, kAerialDistances = 24U;
     rhi::TextureHandle aerialTransmittance_{}, aerialInscatter_{};
     rhi::TextureViewHandle aerialTransmittanceView_{}, aerialInscatterView_{};

@@ -10,6 +10,7 @@
 
 #include "dve/render/ies_profile.hpp"
 #include "dve/types.hpp"
+#include "dve/weather_settings.hpp"
 
 namespace dve {
 
@@ -147,6 +148,7 @@ struct RenderEnvironment {
     // Light probes that the renderer bakes by itself around the camera: metres between them, 0 none. They carry the light
     // that surfaces throw on each other, on polygons, voxels and plants alike.
     float lightProbeMeters{}; std::uint32_t lightProbeBounces{3};
+    WeatherSettings weather{};         // clouds and rain (Vulkan player)
     // Steps a ray takes through ray-marched clouds (Vulkan player): 0 what each sky was drawn for, or 4 .. 256.
     // Fewer are faster and grainier; how thick a cloud looks stays the same.
     float cloudSteps{};

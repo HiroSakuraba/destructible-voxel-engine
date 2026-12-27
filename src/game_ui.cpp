@@ -87,6 +87,8 @@ bool GameSettings::validate(std::string* error) const {
     if (localPlayerCount == 0U || localPlayerCount > 4U) return fail("local player count is invalid");
     if (!std::isfinite(renderScale) || renderScale < 0.25F || renderScale > 2.0F) return fail("render scale is invalid");
     if (!std::isfinite(polygonLodBias) || polygonLodBias < -4.0F || polygonLodBias > 4.0F) return fail("polygon LOD bias is invalid");
+    if (std::string problem; !validate_weather(weather, &problem)) return fail(problem);
+    if (!std::isfinite(cloudSteps) || (cloudSteps != 0.0F && (cloudSteps < 4.0F || cloudSteps > 256.0F))) return fail("cloud steps are 0 or 4 to 256");
     auto unit = [&](float value) { return std::isfinite(value) && value >= 0.0F && value <= 1.0F; };
     if (!unit(masterVolume) || !unit(effectsVolume) || !unit(musicVolume) || !unit(screenShake)) return fail("volume or screen-shake value is invalid");
     if (!std::isfinite(fieldOfViewDegrees) || fieldOfViewDegrees < 60.0F || fieldOfViewDegrees > 130.0F) return fail("field of view is invalid");
@@ -117,6 +119,10 @@ std::string GameSettings::serialize() const {
         << "\ndisplayMode=" << displayMode << "\nresolutionProfile=" << resolutionProfile
         << "\nsplitScreenLayout=" << splitScreenLayout
         << "\npolygon.frustum_culling=" << polygonFrustumCulling << "\npolygon.lod_bias=" << polygonLodBias << "\n";
+    if (weather.sky != 0U) out << "weather.sky=" << weather_sky_name(weather.sky) << "\n";
+    for (const WeatherDial& dial : kWeatherDials)
+        if (weather.*dial.value != WeatherSettings{}.*dial.value) out << "weather." << dial.name << "=" << weather.*dial.value << "\n";
+    if (cloudSteps != 0.0F) out << "render.cloud_steps=" << cloudSteps << "\n";
     return out.str();
 }
 std::optional<GameSettings> GameSettings::parse(std::string_view text, std::string* error) {
@@ -142,7 +148,14 @@ std::optional<GameSettings> GameSettings::parse(std::string_view text, std::stri
         !boolean("invertY", result.invertY) || !boolean("subtitles", result.subtitles) ||
         !boolean("reducedMotion", result.reducedMotion) || !boolean("holdToInteract", result.holdToInteract) ||
         !boolean("polygon.frustum_culling", result.polygonFrustumCulling) ||
-        !number("polygon.lod_bias", result.polygonLodBias)) return fail("invalid game-settings value");
+        !number("polygon.lod_bias", result.polygonLodBias) || !number("render.cloud_steps", result.cloudSteps)) return fail("invalid game-settings value");
+    for (const WeatherDial& dial : kWeatherDials)
+        if (!number(std::string("weather.") + dial.name, result.weather.*dial.value)) return fail("invalid game-settings value");
+    if (const auto it = values.find("weather.sky"); it != values.end()) {
+        const auto sky = find_weather_sky(it->second);
+        if (!sky) return fail("unknown weather");
+        result.weather.sky = *sky;
+    }
     if (const auto it = values.find("colorVisionMode"); it != values.end()) result.colorVisionMode = it->second;
     if (const auto it = values.find("displayMode"); it != values.end()) result.displayMode = it->second;
     else result.displayMode = result.fullscreen ? "borderless" : "windowed";

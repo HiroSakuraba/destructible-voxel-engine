@@ -1984,9 +1984,9 @@ int l_clear_damage_marks(lua_State* L) {
 // equivalent) -------------------------------------------------------------------------------
 
 // Dials of the lights and of the eyes. docs/VEGETATION.md, "Kinds of light". Saved in this order: add new ones at the end.
-using LightDials = std::array<std::pair<const char*, float*>, 58>;
+using LightDials = std::array<std::pair<const char*, float*>, 58 + kWeatherDials.size()>;
 LightDials light_dials(RenderEnvironment& e) {
-    return {{
+    LightDials all{{
         {"LightLevel", &e.lightLevel}, {"LightWhiteKelvin", &e.lightWhiteKelvin}, {"LightFill", &e.lightFill}, {"NightBlue", &e.nightBlue}, {"StarLight", &e.starLight},
         {"LampKelvin", &e.lamp.kelvin}, {"LampConeDegrees", &e.lamp.coneDegrees}, {"LampReachMeters", &e.lamp.reachMeters}, {"LampRadiusMeters", &e.lamp.radiusMeters}, {"LampTurnDegrees", &e.lamp.turnDegrees}, {"LampTiltDegrees", &e.lamp.tiltDegrees},
         {"BlackLight", &e.blackLight.strength}, {"BlackLightShortwave", &e.blackLight.shortwave}, {"BlackLightViolet", &e.blackLight.violet}, {"BlackLightConeDegrees", &e.blackLight.coneDegrees}, {"BlackLightReachMeters", &e.blackLight.reachMeters}, {"BlackLightOffSeconds", &e.blackLight.offSeconds},
@@ -1996,6 +1996,8 @@ LightDials light_dials(RenderEnvironment& e) {
         {"Lamp3Level", &e.moreLamps[1].level}, {"Lamp3Kelvin", &e.moreLamps[1].lamp.kelvin}, {"Lamp3ConeDegrees", &e.moreLamps[1].lamp.coneDegrees}, {"Lamp3ReachMeters", &e.moreLamps[1].lamp.reachMeters}, {"Lamp3RadiusMeters", &e.moreLamps[1].lamp.radiusMeters}, {"Lamp3TurnDegrees", &e.moreLamps[1].lamp.turnDegrees}, {"Lamp3TiltDegrees", &e.moreLamps[1].lamp.tiltDegrees},
         {"Lamp4Level", &e.moreLamps[2].level}, {"Lamp4Kelvin", &e.moreLamps[2].lamp.kelvin}, {"Lamp4ConeDegrees", &e.moreLamps[2].lamp.coneDegrees}, {"Lamp4ReachMeters", &e.moreLamps[2].lamp.reachMeters}, {"Lamp4RadiusMeters", &e.moreLamps[2].lamp.radiusMeters}, {"Lamp4TurnDegrees", &e.moreLamps[2].lamp.turnDegrees}, {"Lamp4TiltDegrees", &e.moreLamps[2].lamp.tiltDegrees},
         {"FieldShadowMeters", &e.fieldShadowMeters}, {"FieldShadowCellMeters", &e.fieldCellMeters}, {"BlobShadows", &e.blobShadows}, {"PlanarShadows", &e.planarShadows}, {"PlanarShadowHeight", &e.planarShadowHeight}, {"LightProbeMeters", &e.lightProbeMeters}, {"VirtualShadowDetail", &e.virtualShadowDetail}, {"BakedShadowMeters", &e.bakedShadowMeters}, {"BakedCorners", &e.bakedCorners}, {"GemLight", &e.gemLight}, {"CloudSteps", &e.cloudSteps}}};
+    for (std::size_t i = 0; i < kWeatherDials.size(); ++i) all[58U + i] = {kWeatherDials[i].scalar, &(e.weather.*kWeatherDials[i].value)};
+    return all;
 }
 float* light_dial(RenderEnvironment& e, const std::string& name) {
     for (const auto& [own, dial] : light_dials(e)) if (name == own) return dial;
@@ -2163,6 +2165,12 @@ int l_set_environment_shadow_mode(lua_State* L) {
     return 1;
 }
 
+// world.set_weather("storm"), world.set_weather("none"): the clouds and rain of docs/WEATHER_RENDERING.md; its dials are scalars, WeatherCover and so on
+int l_set_weather(lua_State* L) {
+    const auto sky = find_weather_sky(luaL_checkstring(L, 1));
+    if (!sky) { lua_pushboolean(L, 0); lua_pushstring(L, "no weather has that name"); return 2; }
+    impl_from_state(L)->environment.weather.sky = *sky; lua_pushboolean(L, 1); return 1;
+}
 // world.set_light("candle"), world.set_light("scene"): which light shines. world.set_sight("heat"): how the picture is seen.
 // world.set_shadow_filter("pcf" | "pcss" [, taps])
 int l_set_shadow_filter(lua_State* L) {
@@ -2376,6 +2384,9 @@ int l_get_environment(lua_State* L) {
     lua_pushnumber(L, environment.fogBaseHeightMeters); lua_setfield(L, -2, "fog_base_height_meters");
     push_float3_table(L, environment.fogColor); lua_setfield(L, -2, "fog_color");
     lua_pushstring(L, environment.skyMode == SkyMode::Physical ? "physical" : "colors"); lua_setfield(L, -2, "sky_mode");
+    lua_pushstring(L, weather_sky_name(environment.weather.sky)); lua_setfield(L, -2, "weather");
+    for (const WeatherDial& dial : kWeatherDials) { lua_pushnumber(L, environment.weather.*dial.value); lua_setfield(L, -2, (std::string("weather_") + dial.name).c_str()); }
+    lua_pushnumber(L, environment.cloudSteps); lua_setfield(L, -2, "cloud_steps");
     lua_pushnumber(L, environment.atmosphereRayleighScale); lua_setfield(L, -2, "atmosphere_rayleigh_scale");
     lua_pushnumber(L, environment.atmosphereMieScale); lua_setfield(L, -2, "atmosphere_mie_scale");
     lua_pushnumber(L, environment.atmosphereOzoneScale); lua_setfield(L, -2, "atmosphere_ozone_scale");
@@ -3003,7 +3014,7 @@ bool read_environment_volumetric_fog(ScriptStateReader& r, RenderEnvironment& e)
 struct SavedLights { std::array<std::uint32_t, 10> choices{}; std::array<float, 18> places{}; std::vector<float> dials; bool operator==(const SavedLights&) const = default; };
 SavedLights lights_of(RenderEnvironment e) {
     SavedLights s; const auto& l = e.lamp; const auto& b = e.blackLight;
-    s.choices = {static_cast<std::uint32_t>(e.lightKind), static_cast<std::uint32_t>(e.vision.sight), l.atEye ? 1U : 0U, b.atEye ? 1U : 0U, static_cast<std::uint32_t>(e.shadowFilter), e.shadowTaps, 0U, 0U, 0U, (e.shadowMaps ? 1U : 0U) | (e.virtualShadows ? 2U : 0U) | (e.stencilShadows ? 4U : 0U) | (e.rayTracedShadows ? 8U : 0U) | (e.shadowRays & 0xFFU) << 8U};
+    s.choices = {static_cast<std::uint32_t>(e.lightKind), static_cast<std::uint32_t>(e.vision.sight), l.atEye ? 1U : 0U, b.atEye ? 1U : 0U, static_cast<std::uint32_t>(e.shadowFilter), e.shadowTaps, 0U, 0U, 0U, (e.shadowMaps ? 1U : 0U) | (e.virtualShadows ? 2U : 0U) | (e.stencilShadows ? 4U : 0U) | (e.rayTracedShadows ? 8U : 0U) | (e.shadowRays & 0xFFU) << 8U | (e.weather.sky & 0xFFU) << 16U};
     s.places = {l.place.x, l.place.y, l.place.z, l.beside.x, l.beside.y, l.beside.z, b.place.x, b.place.y, b.place.z};
     for (std::size_t i = 0; i < e.moreLamps.size(); ++i) { const auto& m = e.moreLamps[i]; s.choices[6U + i] = static_cast<std::uint32_t>(m.kind); s.places[9U + 3U * i] = m.lamp.place.x; s.places[10U + 3U * i] = m.lamp.place.y; s.places[11U + 3U * i] = m.lamp.place.z; }
     for (const auto& [name, dial] : light_dials(e)) s.dials.push_back(*dial);
@@ -3022,7 +3033,7 @@ bool read_environment_lights(ScriptStateReader& r, RenderEnvironment& e) {
     if (!r.u32(kind) || !r.u32(sight) || !r.u32(lampAtEye) || !r.u32(blackAtEye) || !r.u32(filter) || !r.u32(taps)) return false;
     for (auto& m : e.moreLamps) { std::uint32_t other{}; if (!r.u32(other)) return false; m.kind = static_cast<RenderEnvironment::LightKind>(other); m.lamp.atEye = false; }
     std::uint32_t maps{}; if (!r.u32(maps)) return false;
-    e.shadowMaps = (maps & 1U) != 0U; e.virtualShadows = (maps & 2U) != 0U; e.stencilShadows = (maps & 4U) != 0U; e.rayTracedShadows = (maps & 8U) != 0U; if ((maps >> 8U) != 0U) e.shadowRays = std::min(maps >> 8U, 64U);
+    e.shadowMaps = (maps & 1U) != 0U; e.virtualShadows = (maps & 2U) != 0U; e.stencilShadows = (maps & 4U) != 0U; e.rayTracedShadows = (maps & 8U) != 0U; if (const std::uint32_t rays = (maps >> 8U) & 0xFFU; rays != 0U) e.shadowRays = std::min(rays, 64U); e.weather.sky = (maps >> 16U) & 0xFFU;
     if (kind > static_cast<std::uint32_t>(RenderEnvironment::LightKind::Infrared) || sight > static_cast<std::uint32_t>(RenderEnvironment::Sight::HeatRainbow)) return r.bad("script state has an invalid light or sight");
     e.lightKind = static_cast<RenderEnvironment::LightKind>(kind); e.vision.sight = static_cast<RenderEnvironment::Sight>(sight); e.lamp.atEye = lampAtEye != 0U; e.blackLight.atEye = blackAtEye != 0U; e.shadowFilter = static_cast<RenderEnvironment::ShadowFilter>(filter); e.shadowTaps = taps;
     for (Float3* place : {&e.lamp.place, &e.lamp.beside, &e.blackLight.place, &e.moreLamps[0].lamp.place, &e.moreLamps[1].lamp.place, &e.moreLamps[2].lamp.place}) for (float* v : {&place->x, &place->y, &place->z}) { if (!r.u32(raw)) return false; *v = std::bit_cast<float>(raw); }
@@ -3296,6 +3307,7 @@ constexpr luaL_Reg kWorldFunctions[] = {
     {"set_environment_gi_mode", l_set_environment_gi_mode},
     {"set_environment_shadow_mode", l_set_environment_shadow_mode},
     {"set_environment_sky_mode", l_set_environment_sky_mode},
+    {"set_weather", l_set_weather},
     {"set_shadow_filter", l_set_shadow_filter},
     {"set_shadow_maps", l_set_shadow_maps},
     {"set_virtual_shadows", l_set_virtual_shadows},

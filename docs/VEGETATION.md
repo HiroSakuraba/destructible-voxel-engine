@@ -774,6 +774,7 @@ A black light at the eye needs none, and starlight comes from everywhere.
 | `blob_shadows` | BlobShadows | darkness of a soft round spot under each thing, 0 to 1 |
 | `gem_light`, `gem_light_texels` | GemLight | strength of the light that gems throw into their shadows: 0 none, 1 as in nature, up to 8; and texels a side of the square each one throws it in, 0 takes 512, or 768 for `quality=film` |
 | `planar_shadows`, `planar_height` | PlanarShadows, PlanarShadowHeight | darkness, 0 to 1, of sharp flat sun shadows on one level floor, and its height in metres |
+| `weather`, `weather_cover` and the other dials, `cloud_steps` | `world.set_weather("cumulus")`, WeatherCover and so on, CloudSteps | clouds and rain, see [WEATHER_RENDERING.md](WEATHER_RENDERING.md) |
 
 `.veg` files have `pcss` and `contact_shadows=0.12` unless they say otherwise; other scenes start with `pcf` and none, and have both in the editor under Rendering, Lighting.
 Contact shadows are found for the sun, the first lamp and a standing black light. They come from what the camera sees, so things outside the picture cast none.

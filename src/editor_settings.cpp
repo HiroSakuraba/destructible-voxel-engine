@@ -1,4 +1,5 @@
 #include "dve/editor_settings.hpp"
+#include "dve/weather_settings.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -697,7 +698,6 @@ EditorSettingsRegistry EditorSettingsRegistry::make_default() {
         boolean_setting("render.stencil_shadows","Rendering","Lighting","Stencil Shadows",false,"Perfectly sharp shadows cut from the triangles themselves."),
         boolean_setting("render.ray_traced_shadows","Rendering","Lighting","Ray-Traced Shadows",false,"Exact soft shadows from rays on the graphics card; needs ray-tracing hardware."),
         integer_setting("render.shadow_rays","Rendering","Lighting","Shadow Rays",4,1,64,1,"Rays for each pixel and light in a frame of ray-traced shadows."),
-        integer_setting("render.cloud_steps","Rendering","Lighting","Cloud Steps",0,0,256,4,"Steps a ray takes through ray-marched clouds: fewer are faster and grainier, more are finer; 0 is what each sky was drawn for."),
         float_setting("render.gem_light","Rendering","Lighting","Light Through Gems",1.0,0.0,8.0,0.05,"Strength of the light that gems and clear crystals throw into their shadows; 0 is none."),
         integer_setting("render.gem_light_texels","Rendering","Lighting","Light Through Gems Detail",0,0,1024,64,"Texels a side of the light that each gem throws; 0 chooses by quality."),
         float_setting("render.blob_shadows","Rendering","Lighting","Blob Shadows",0.0,0.0,1.0,0.05,"Darkness of soft round spots under things; 0 is none."),
@@ -854,6 +854,25 @@ EditorSettingsRegistry EditorSettingsRegistry::make_default() {
         boolean_setting("plugins.ffmpeg_import","Plugins","Media","FFmpeg Import",true,"Use FFmpeg for broad authoring-time media import.",SettingCapabilityAudio),
         boolean_setting("plugins.reload_on_change","Plugins","Development","Reload Changed Plugins",false,"Rescan compatible plugins during development.",SettingCapabilityNone,true),
     });
+    { // the weather of the exported game (dve/weather_settings.hpp); the editor's own view does not draw it
+        std::vector<SettingChoice> skies{{"none", "None"}};
+        for (std::uint32_t sky = 1U; sky <= kWeatherSkies; ++sky) {
+            std::string label = weather_sky_name(sky); bool first = true;
+            for (char& c : label) { if (c == '-') { c = ' '; first = true; } else { if (first) c = static_cast<char>(c - 'a' + 'A'); first = false; } }
+            skies.push_back({weather_sky_name(sky), label});
+        }
+        add_all(result, {
+            enum_setting("weather.sky","Rendering","Weather","Sky","none",std::move(skies),"Clouds and rain that the exported game begins with (Vulkan player). The editor view does not show them."),
+            float_setting("weather.cover","Rendering","Weather","Cloud Cover",1.0,0.0,2.0,0.05,"How much of the sky is cloud: 0 is none, 1 as the sky was drawn, 2 much more."),
+            float_setting("weather.density","Rendering","Weather","Cloud Density",1.0,0.1,4.0,0.05,"How solid the clouds are: below 1 they are thin and see-through."),
+            float_setting("weather.darkness","Rendering","Weather","Cloud Darkness",1.0,0.0,3.0,0.05,"0 is twice as bright, 1 as the sky was drawn, 2 half as bright."),
+            float_setting("weather.height","Rendering","Weather","Cloud Height",1.0,0.25,4.0,0.05,"Times the height of the clouds; higher ones look smaller."),
+            float_setting("weather.wind","Rendering","Weather","Wind",1.0,0.0,8.0,0.1,"Times the wind that moves clouds and rain."),
+            float_setting("weather.haze","Rendering","Weather","Cloud Haze",1.0,0.0,8.0,0.1,"Above 1 the clouds sink into haze towards the horizon."),
+            float_setting("weather.rain","Rendering","Weather","Rain",-1.0,-1.0,1.0,0.05,"0 is none, 1 pouring; below 0 is what the sky was drawn with."),
+            integer_setting("render.cloud_steps","Rendering","Weather","Cloud Steps",0,0,256,4,"Steps a ray takes through ray-marched clouds: fewer are faster and grainier, more are finer; 0 is what each sky was drawn for."),
+        });
+    }
     const std::vector<std::string> physicalDependents{"camera.focal_length_mm","camera.sensor_preset","camera.gate_fit","camera.aperture","camera.focus_distance","camera.depth_of_field","camera.show_focus_planes"};
     for(const std::string& id:physicalDependents) (void)result.set_dependencies(id,{{"camera.physical_lens",true,"Enable Use Physical Lens to edit this option."}});
     // World creation and script-host lifecycle controls apply to the next Play/Simulate.

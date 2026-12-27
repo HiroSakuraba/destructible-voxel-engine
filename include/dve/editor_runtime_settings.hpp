@@ -29,6 +29,24 @@ private:
     const EditorSettingsRegistry& registry_;
 };
 
+inline WeatherSettings weather_settings(const EditorSettingsRegistry& registry) {
+    const RuntimeSettingsReader s(registry);
+    WeatherSettings w;
+    w.sky = find_weather_sky(s.get<std::string>("weather.sky")).value_or(0U);
+    w.cover = s.number("weather.cover");
+    w.density = s.number("weather.density");
+    w.darkness = s.number("weather.darkness");
+    w.height = s.number("weather.height");
+    w.wind = s.number("weather.wind");
+    w.haze = s.number("weather.haze");
+    w.rain = s.number("weather.rain");
+    return w;
+}
+inline float cloud_steps_setting(const EditorSettingsRegistry& registry) {
+    const auto steps = RuntimeSettingsReader(registry).integer("render.cloud_steps");
+    return steps <= 0 ? 0.0F : static_cast<float>(steps < 4 ? 4 : steps);
+}
+
 // Project policy is exported into the game's existing settings file; the CPU
 // player resolves it into PolygonRenderOptions each frame, without editor linkage.
 inline ui::GameSettings polygon_game_settings(const EditorSettingsRegistry& registry,
@@ -36,6 +54,8 @@ inline ui::GameSettings polygon_game_settings(const EditorSettingsRegistry& regi
     const RuntimeSettingsReader s(registry);
     settings.polygonFrustumCulling=s.get<bool>("polygon.frustum_culling");
     settings.polygonLodBias=s.number("polygon.lod_bias");
+    settings.weather=weather_settings(registry);
+    settings.cloudSteps=cloud_steps_setting(registry);
     return settings;
 }
 
@@ -86,7 +106,8 @@ inline RenderEnvironment render_environment_settings(const EditorSettingsRegistr
     environment.shadowRays = s.integer("render.shadow_rays");
     { const float meters = s.number("render.light_probes"); environment.lightProbeMeters = meters < 0.05F ? 0.0F : meters; }
     environment.gemLight = s.number("render.gem_light");
-    { const auto steps = s.integer("render.cloud_steps"); environment.cloudSteps = steps <= 0 ? 0.0F : static_cast<float>(steps < 4 ? 4 : steps); }
+    environment.weather = weather_settings(registry);
+    environment.cloudSteps = cloud_steps_setting(registry);
     { const auto texels = s.integer("render.gem_light_texels"); environment.gemLightTexels = texels <= 0 ? 0U : texels < 64 ? 64U : static_cast<std::uint32_t>(texels); }
     environment.planarShadows = s.number("render.planar_shadows");
     environment.planarShadowHeight = s.number("render.planar_shadow_height");

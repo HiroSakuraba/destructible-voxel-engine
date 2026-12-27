@@ -39,7 +39,9 @@ DVE_LIVE_BIND(1,0) cbuffer PlayerPresentConstants : register(b0) {
     float4 gNight;          // xyz towards the moon (0: none), w brightness of the stars
     float4 gVision;         // x 0 an ordinary eye, 1 black and white, 2 green phosphor, 3 white phosphor, 4 heat white-hot, 5 black-hot, 6 ironbow, 7 rainbow;
                             // y gain or lowest Celsius, z grain or highest Celsius, w changes every frame; for heat gCameraPosition.w is the sky's Celsius
-    float4 gClouds;         // x steps through ray-marched clouds, 0: as many as each sky was drawn for
+    float4 gClouds;         // x steps through ray-marched clouds, 0: as many as each sky was drawn for; the dials of the weather: y cover, 0 as drawn, -1 none .. 1 more,
+                            // z density, w brightness of the clouds
+    float4 gCloudPlace;     // x metres the wind has carried the clouds, y height against what was drawn, z more haze
 };
 #include "common/other_eyes.hlsli"
 

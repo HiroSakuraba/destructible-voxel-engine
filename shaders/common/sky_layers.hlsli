@@ -21,6 +21,14 @@ float SkyFbm(float2 p) {
     return sum;
 }
 
+// Where a closed deck still covers the sky; with less cover it breaks open, with less density the sky shines through.
+float CloudDeck(float2 p) {
+    float solid = min(gClouds.z, 1.0);
+    if (gClouds.y >= 0.0) return solid;
+    return solid * smoothstep(-0.05, 0.05, SkyFbm(p + 31.7) - lerp(0.20, 0.80, -gClouds.y)) * CloudLeft();
+}
+float3 OpenSky(float h) { return lerp(float3(0.40,0.52,0.66), float3(0.07,0.17,0.38), smoothstep(0.0,0.6,h)); }
+
 float3 IceSky(float2 p) {
     float2 warp = float2(SkyFbm(2.8*p),SkyFbm(3.1*p+5.4))-0.5;
     float2 q = p + warp*0.16;
@@ -31,12 +39,13 @@ float3 IceSky(float2 p) {
     float streak = saturate((fine-0.37)*2.4 + 0.26*plume);
     float veil = SkyFbm(q*float2(3,7));
     float3 blue = lerp(float3(0.091,0.14,0.24),float3(0.157,0.214,0.298),saturate(veil+warp.y));
-    blue += (0.041*veil*streak + 0.46*plume*(0.44+0.63*streak))*float3(1,1.06,1.1);
+    float ice = (1.0+gClouds.y)*gClouds.w*pow(gClouds.z,0.6);
+    blue += ice*(0.041*veil*streak + 0.46*plume*(0.44+0.63*streak))*float3(1,1.06,1.1);
     float silk = SkyFbm(q*float2(6,53));
-    blue += 0.19*max(0.0,silk-0.28)*smoothstep(0.35,0.82,-p.x)*smoothstep(0.34,0.68,-p.y);
+    blue += ice*0.19*max(0.0,silk-0.28)*smoothstep(0.35,0.82,-p.x)*smoothstep(0.34,0.68,-p.y);
     float body = SkyFbm(q*4.3+12.8)+0.15*SkyFbm(q*38)+0.32*(p.y+0.46);
     float3 white = lerp(float3(0.19,0.23,0.29),float3(0.62,0.75,0.81),saturate(veil*1.46-0.21+0.65*warp.y));
-    return lerp(blue,white,smoothstep(0.60,0.895,body));
+    return lerp(blue,white*gClouds.w,CloudMask(smoothstep(0.60,0.895,body+CloudMore(0.30))));
 }
 
 float3 EveningSky(float3 ray, float2 p) {
@@ -50,11 +59,11 @@ float3 EveningSky(float3 ray, float2 p) {
     sky += float3(0.42,0.41,0.37)*exp(-10*d*d-80*(h-0.19)*(h-0.19));
     float high = SkyFbm(p*float2(1.15,0.73)+6)+0.29*(SkyFbm(p*4.1)-0.5);
     float3 middle = lerp(float3(0.102,0.145,0.24),float3(0.23,0.19,0.21),glow);
-    sky = lerp(sky,middle,smoothstep(0.435,0.64,high)*0.85);
+    sky = lerp(sky,middle*gClouds.w,CloudMask(smoothstep(0.435,0.64,high+CloudMore(0.22))*0.85));
     float low = SkyFbm(p*0.53+12.7);
     float cover = low + 0.76*h - 0.30*exp(-20*d*d-2.0*h);
     float3 base = lerp(float3(0.026,0.044,0.090),float3(0.14,0.2,0.33),saturate(1.29-1.65*low));
-    return lerp(sky,base,smoothstep(0.54,0.66,cover)*smoothstep(0.04,0.21,h));
+    return lerp(sky,base*gClouds.w,CloudMask(smoothstep(0.54,0.66,cover+CloudMore(0.28))*smoothstep(0.04,0.21,h)));
 }
 
 float3 MarineSky(float h, float2 p) {
@@ -62,7 +71,7 @@ float3 MarineSky(float h, float2 p) {
     float rough = SkyFbm(p*float2(0.61,1.3));
     float level = 0.27*banks+0.21*rough+0.17*SkyFbm(3*p)+0.14*SkyFbm(p*0.08)+0.42*smoothstep(0.045,0.25,h);
     float3 sheet = lerp(float3(0.14,0.187,0.27),float3(0.53,0.58,0.64),saturate(level*1.46-0.47));
-    return lerp(float3(0.236,0.301,0.385),sheet,smoothstep(0.028,0.084,h));
+    return lerp(float3(0.236,0.301,0.385),lerp(OpenSky(h),sheet*gClouds.w,CloudDeck(p*1.1)),smoothstep(0.028,0.084,h));
 }
 
 // A layer of rising thermals. The wide base narrows toward the tops;
@@ -81,17 +90,17 @@ float3 FairSky(float3 ray, float2 p, bool hills, float2 pixel) {
     float3 zenith = hills ? float3(0.12,0.21,0.41) : float3(0.018,0.103,0.357);
     float3 sky = lerp(horizon,zenith,1.0-exp(-9.8*h));
     float veil = SkyFbm(p*0.65+22.4);
-    sky += smoothstep(0.50,0.74,veil)*0.083;
+    sky += smoothstep(0.50,0.74,veil)*0.083*CloudLeft();
     if (h<0.012) return sky;
     // Fragments of a higher deck show through gaps in the nearer layer.
     float high = SkyFbm(p*0.57+2.44) + 0.25*SkyFbm(p*2.7);
     float3 upper = lerp(float3(0.46,0.54,0.63),float3(1.26,1.24,1.19),veil);
-    sky = lerp(sky,upper,smoothstep(0.70,0.85,high)*smoothstep(0.014,0.105,h)*(hills ? 0.7 : 0.48));
+    sky = lerp(sky,upper*gClouds.w,CloudLeft()*smoothstep(0.70,0.85,high+CloudMore(0.20))*smoothstep(0.014,0.105,h)*(hills ? 0.7 : 0.48));
     float scale = hills ? 0.64 : 1.12;
     float2 anchor = hills ? float2(35.55,23.5) : float2(90.28,42.2);
     float2 dir = ray.xz * rsqrt(h*h+0.003);
     float2 drift = dir * scale * (hills ? 0.34 : 0.55);
-    float cover = 0.011 + 0.44*gWeather.z + (hills ? 0.046 : -0.008);
+    float cover = 0.011 + 0.44*gWeather.z + (hills ? 0.046 : -0.008) + CloudMore(0.26);
     float3 base = hills ? float3(0.213,0.298,0.476) : float3(0.225,0.278,0.425);
     float3 transLight = 0;
     float trans = 1;
@@ -110,16 +119,16 @@ float3 FairSky(float3 ray, float2 p, bool hills, float2 pixel) {
         float fine = 0.155*WeatherNoise(q*6.12)
                    + 0.09*lerp(WeatherNoise(q*14.76),0.5,smoothstep(0.75,2.0,spacing*14.76))
                    + 0.043*lerp(WeatherNoise(q*39.9),0.5,smoothstep(1.0,3.0,spacing*39.9));
-        float density = smoothstep(0.0,0.135,d+0.131-fine);
+        float density = smoothstep(0.0,0.135,d+0.131-fine)*CloudLeft();
         if (density < 0.001) continue;
         float shadow = max(0.0,Thermal(q+sun*0.18,cover)) + max(0.0,Thermal(q+sun*0.39,cover));
         float3 light = base*(0.72+altitude+2.3*(fine-0.14)) + float3(2.9,2.84,2.72)*exp(-12*shadow-1.76*density+3.0*(fine-0.14));
-        float opacity = 1-exp(-density*9.0/(steps*max(h,0.19)));
+        float opacity = 1-exp(-density*9.0*gClouds.z/(steps*max(h,0.19)));
         transLight += trans*opacity*light;
         trans *= 1-opacity;
     }
     float rim = smoothstep(0.35,0.76,veil);
-    transLight *= (0.81 + 0.43*rim);
+    transLight *= (0.81 + 0.43*rim)*gClouds.w;
     return lerp(sky,sky*trans+transLight,smoothstep(0.012,0.125,h));
 }
 
@@ -136,7 +145,7 @@ float3 LayeredSky(float3 sky, float3 ray, float2 pixel) {
     // Approximate curvature keeps the horizon finite and filters distant noise.
     float slope = 0.5*(abs(ray.y)+sqrt(ray.y*ray.y+0.004));
     float2 p = (gCameraPosition.xz + ray.xz*(height/slope)
-               - float2(1,0.32)*gWeather.x*gWeather.y)/gRain.x;
+               - float2(1,0.32)*CloudDrift())/CloudUnit();
     float3 result;
     if (kind==kCirrus) result = IceSky(p);
     else if (kind==kDusk) result = EveningSky(ray,p);

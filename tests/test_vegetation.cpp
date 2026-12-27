@@ -722,6 +722,11 @@ void lights() {
         check(l.stencilShadows && l.rayShadows && l.shadowRays == 8.0F && l.bakedCell == 0.03F && l.bakedCorners == 0.4F, "dials of baked, stencil and ray-traced shadows");
         const auto& v = f->viewpoints.at(0).light; check(v.stencilShadows && v.bakedCell == 0.03F && v.shadowFilter == RenderEnvironment::ShadowFilter::Pcf && !v.shadowMaps && v.fieldMeters == 60.0F && v.blobs == 0.5F, "a view keeps the shadows of the light line");
     } else check(false, "more lamps");
+    if (const auto f = load("weather=cumulus weather_cover=0.5 weather_rain=0.2 cloud_steps=24", "")) {
+        const auto& l = f->light; const auto& v = f->viewpoints.at(0).light;
+        check(l.weather.sky == *find_weather_sky("cumulus") && l.weather.cover == 0.5F && l.weather.rain == 0.2F && l.weather.wind == 1.0F && l.cloudSteps == 24.0F && v.weather == l.weather, "weather and its dials");
+    } else check(false, "weather: " + why);
+    check(!load("weather=frogs", "") && !load("weather=storm weather_cover=3", "") && !load("cloud_steps=2", ""), "wrong weather was taken");
     check(!load("lamp2=moonlight", "") && !load("shadow_filter=soft", "") && !load("stencil_shadows=yes", "") && !load("baked_shadows=0.001", ""), "words that are no lamp and no filter");
     if (const auto f = load("kind=candle level=2 kelvin=1850 lamp_x=1 lamp_height=0.5 lamp_z=-1 lamp_size=0.02 uv=3 uv_cone=30 uv_short=0.5 see=night gain=2", "uv_color=willemite uv_after=4 heat=20 gives_heat=0.3 infrared=0.7")) {
         const auto& l = f->light;

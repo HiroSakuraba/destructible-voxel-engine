@@ -177,6 +177,9 @@ window / rendering
                             lightning, altocumulus, iridescent, nacreous, sunset-tower,
                             silver-tower, cloud-sea, golden-cloud-sea, asperitas,
                             mammatus, lenticular, nimbostratus, cirrostratus, virga
+                            (or none; before what the scene, its settings or scripts ask for)
+  --weather-dials LIST      change it: cover=0..2 density=0.1..4 darkness=0..3 height=0.25..4 wind=0..8
+                            haze=0..8 (1: as drawn) rain=0..1, with commas: cover=0.6,rain=0.3
   --cloud-resolution full|half   Vulkan ray-marched skies (default full)
   --cloud-steps N|auto      their steps along each ray, 4..256: fewer are faster and grainier
                             (auto: 20, 48 or 76, whatever the sky was drawn for)
@@ -255,7 +258,8 @@ struct Options {
     bool rtpImpacts{};
     std::string giMode{"ambient"};  // vulkan: ambient | bounce | cascades
     std::uint32_t giRays{32};       // vulkan: rays per traced-GI texel
-    std::optional<::rtp::atmo::WeatherPreset> weather;
+    std::optional<std::uint32_t> weather;   // WeatherSettings::sky
+    std::string weatherDials;
     bool halfResolutionClouds{};
     std::optional<float> cloudSteps;
     std::string skyOverride;        // "" (scene), colors | physical
@@ -400,8 +404,13 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
                 return bad("--ibl must be split-sum or she");
             options.sheGlossyReflections = *v == "she";
         } else if (argument == "--weather") {
-            if (!(v = value()) || !(options.weather = ::rtp::atmo::parse_weather_preset_arg(*v)))
+            if (!(v = value()) || !(options.weather = find_weather_sky(*v)))
                 return bad("--weather needs a preset name (see --help)");
+        } else if (argument == "--weather-dials") {
+            WeatherSettings tried; std::string problem;
+            if (!(v = value())) return bad("--weather-dials needs a list such as cover=0.6,rain=0.3");
+            if (!set_weather_dials(tried, *v, &problem)) return bad("--weather-dials: " + problem);
+            options.weatherDials = *v;
         } else if (argument == "--cloud-resolution") {
             if (!(v = value()) || (*v != "full" && *v != "half"))
                 return bad("--cloud-resolution must be full or half");
@@ -574,7 +583,7 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
     if (options.headless && options.windowScreenshot) return bad("--window-screenshot needs a window");
     if (options.halfResolutionClouds && !options.vulkan) return bad("--cloud-resolution half needs --renderer vulkan");
     if (options.cloudSteps && !options.vulkan) return bad("--cloud-steps needs --renderer vulkan");
-    if (options.weather && !options.vulkan) return bad("--weather needs --renderer vulkan");
+    if ((options.weather.value_or(0U) != 0U || !options.weatherDials.empty()) && !options.vulkan) return bad("--weather needs --renderer vulkan");
     if (!options.denoise.empty() && !options.vulkan) return bad("--denoise needs --renderer vulkan");
     return options;
 }
@@ -1056,11 +1065,6 @@ int run(int argc, char** argv) {
         if (!options.bakedShadows.empty()) view.bakedShadowFolder = &options.bakedShadows;
         const double effectsSeconds = options.still ? options.at : deterministic ? static_cast<double>(framesRendered) * options.fixedDt
                                                                          : std::chrono::duration<double>(frameStart - effectsStart).count();
-        view.weather = options.weather;
-        // The two storm formations start at peak illumination for still captures.
-        const bool bolt = view.weather == ::rtp::atmo::WeatherPreset::Anvil ||
-                          view.weather == ::rtp::atmo::WeatherPreset::Lightning;
-        view.weatherSeconds = options.still && bolt ? 0.0 : effectsSeconds;
         if (options.freeCamera && !options.headless) {
             if (!cameraReady) {
                 cameraPosition = view.camera.position;
@@ -1111,6 +1115,8 @@ int run(int argc, char** argv) {
             if (light.mist > 0.0F) { view.environment.fogDensityPerMeter = light.mist; view.environment.fogStartMeters = 0.0F; view.environment.fogColor = light.mistColor; }
             if (light.studio) { view.environment.skyMode = SkyMode::Colors; view.environment.studioLamps = true; view.environment.skyColor = {0.30F, 0.31F, 0.33F}; view.environment.groundColor = {0.15F, 0.148F, 0.145F}; view.environment.sunColor = {1.0F, 0.97F, 0.93F}; }
             view.environment.studioLevel = light.roomLamps;
+            if (light.weather != WeatherSettings{}) view.environment.weather = light.weather;
+            if (light.cloudSteps > 0.0F) view.environment.cloudSteps = light.cloudSteps;
             if (light.jewel) { view.environment.jewelLamps = true; view.environment.skyColor = {0.17F, 0.175F, 0.185F}; view.environment.groundColor = {0.20F, 0.20F, 0.205F}; if (!light.azimuthDegrees) view.environment.sunDirection = {0.26F, 0.88F, 0.40F}; }
             view.environment.blackLight = light.uv; if (!light.uv.atEye) view.environment.blackLight.place = {light.uv.place.x, plants->height_at(light.uv.place.x, light.uv.place.z) + light.uv.place.y, light.uv.place.z};
             view.environment.vision = light.vision;
@@ -1161,6 +1167,12 @@ int run(int argc, char** argv) {
                 view.camera.nearPlane = 0.02F; view.camera.farPlane = 1500.0F;
             }
         }
+        if (options.weather) view.environment.weather.sky = *options.weather;
+        if (!options.weatherDials.empty()) (void)set_weather_dials(view.environment.weather, options.weatherDials);
+        view.weather = weather_preset(view.environment.weather);
+        // The two storm formations start at peak illumination for still captures.
+        const bool bolt = view.weather == ::rtp::atmo::WeatherPreset::Anvil || view.weather == ::rtp::atmo::WeatherPreset::Lightning;
+        view.weatherSeconds = options.still && bolt ? 0.0 : effectsSeconds;
         if (view.weather == ::rtp::atmo::WeatherPreset::Dusk && !options.sun)
             view.environment.sunDirection = {0.12F, 0.015F, -0.993F};
         if (options.cloudSteps) view.environment.cloudSteps = *options.cloudSteps;

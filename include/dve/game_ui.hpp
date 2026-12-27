@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "dve/transform.hpp"
+#include "dve/weather_settings.hpp"
 
 namespace dve::ui {
 
@@ -46,6 +47,9 @@ struct GameSettings {
     std::string splitScreenLayout{"auto"};
     bool polygonFrustumCulling{true};
     float polygonLodBias{};
+    // The weather a game begins with, and the steps through its clouds; scripts may change both.
+    WeatherSettings weather{};
+    float cloudSteps{};
 
     [[nodiscard]] bool validate(std::string* error = nullptr) const;
     [[nodiscard]] std::string serialize() const;

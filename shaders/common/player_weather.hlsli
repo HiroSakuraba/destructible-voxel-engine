@@ -28,20 +28,30 @@ float WeatherNoise(float3 p) {
 // How many steps a ray takes through a cloud: the dial, or what the sky was drawn for.
 int CloudSteps(int own) { return gClouds.x >= 1.0 ? int(gClouds.x) : own; }
 
+// Dials of the weather (dve/weather_settings.hpp). At their defaults they change nothing.
+float CloudDrift() { return gCloudPlace.x; }                      // metres
+float CloudUnit() { return gRain.x / gCloudPlace.y; }             // the height a sky was drawn for: clouds higher than that look smaller
+float CloudMore(float share) { return gClouds.y * share; }        // added to the shape of a cloud
+float CloudLeft() { return saturate(5.0 + 5.0 * gClouds.y); }     // the last clouds fade away
+float CloudMask(float mask) {                                     // of clouds that are painted, not marched
+    if (gClouds.z != 1.0) mask = 1.0 - pow(1.0 - saturate(mask), gClouds.z);
+    return mask * CloudLeft();
+}
+
 // A flatter base and a rounded crown. Wind shear increases toward the crown.
 float CloudBody(float3 p) {
     float h = p.y;
     p.xz += float2(16.7, 4.3);
-    p.xz -= float2(1,0.32) * (gWeather.x * gWeather.y * 0.001) * (1.0 + 0.16*h);
+    p.xz -= float2(1,0.32) * (CloudDrift() * 0.001) * (1.0 + 0.16*h);
     float large = WeatherNoise(p * float3(0.75,0.92,0.75));
     float billow = WeatherNoise(p * 2.15 + 0.72 * large);
     float edge = 1.05 * pow(abs(2.0*h - 0.84), 2.0) + 0.21 * saturate(1.0 - 8.0*h);
-    return 0.58*large + 0.42*billow + 0.42*gWeather.z + 0.095*gWeather.w*gWeather.w - 0.635 - edge;
+    return 0.58*large + 0.42*billow + 0.42*gWeather.z + 0.095*gWeather.w*gWeather.w - 0.635 - edge + CloudMore(0.40);
 }
 
 #include "sky_layers.hlsli"
 
-float3 CloudSky(float3 sky, float3 ray, float2 pixel) {
+float3 DrawnSky(float3 sky, float3 ray, float2 pixel) {
     if (gCameraPosition.w >= 4.0) return LayeredSky(sky, ray, pixel);
     sky = lerp(sky, dot(sky,float3(0.21,0.72,0.07))*float3(0.38,0.46,0.58), gWeather.w);
     float base = gRain.x - gCameraPosition.y;
@@ -70,19 +80,43 @@ float3 CloudSky(float3 sky, float3 ray, float2 pixel) {
         p.y = (ray.y*t - base)/thickness;
         float body = CloudBody(p);
         if (body < -0.17) continue;
-        float3 detail = p*6.2 - gWeather.x*gWeather.y*float3(0.006,0.0004,0.002);
+        float3 detail = p*6.2 - CloudDrift()*float3(0.006,0.0004,0.002);
         float erosion = WeatherNoise(detail)*0.18 + WeatherNoise(detail*2.71)*0.105 + WeatherNoise(detail*6.83)*0.055;
-        float density = smoothstep(0.0,0.21,body+0.17-erosion);
+        float density = smoothstep(0.0,0.21,body+0.17-erosion)*CloudLeft();
         if (density <= 0.0) continue;
         float3 towardSun = sun * float3(1,1000.0/thickness,1);
         float shadow = max(0.0,CloudBody(p+towardSun*0.16)) + max(0.0,CloudBody(p+towardSun*0.47));
         float3 lit = ambient*(0.35+p.y) + direct*exp(-6.4*shadow-1.65*density);
-        float opacity = 1.0-exp(-density*stepM*0.009);
+        float opacity = 1.0-exp(-density*stepM*0.009*gClouds.z);
         light += trans*opacity*lit;
         trans *= 1.0-opacity;
     }
     float haze = exp(-start*0.000071*gRain.w);
-    return lerp(sky, sky*trans + light*(0.035+0.965*daylight), haze);
+    return lerp(sky, sky*trans + light*(gClouds.w*(0.035+0.965*daylight)), haze);
+}
+
+// The colour of the air near the horizon, sky by sky in the order of WeatherPreset; the first four take the scene's own.
+float3 HazeColor(float3 sky) {
+    static const float3 air[20] = {
+        float3(0.30,0.40,0.52), float3(0.62,0.46,0.34), float3(0.65,0.78,0.83), float3(0.45,0.50,0.54), float3(0.52,0.68,0.88),
+        float3(0.16,0.20,0.23), float3(0.10,0.105,0.14), float3(0.22,0.33,0.50), float3(0.21,0.25,0.31), float3(0.22,0.15,0.09),
+        float3(0.50,0.30,0.21), float3(0.02,0.045,0.07), float3(0.55,0.36,0.24), float3(0.60,0.42,0.20), float3(0.45,0.55,0.68),
+        float3(0.33,0.37,0.41), float3(0.50,0.60,0.66), float3(0.22,0.25,0.28), float3(0.58,0.64,0.69), float3(0.50,0.34,0.24)
+    };
+    if (gCameraPosition.w < 4.0) return lerp(sky, dot(sky,float3(0.21,0.72,0.07))*float3(0.38,0.46,0.58), gWeather.w);
+    float3 color = air[min(int(gCameraPosition.w) - 4, 19)];
+    return gCameraPosition.w < kMammatus ? color : color * lerp(0.24, 1.0, smoothstep(-0.13, 0.25, gSunDirection.y));
+}
+
+float3 CloudSky(float3 sky, float3 ray, float2 pixel) {
+    // Skies composed as one picture have no layer to lift: the picture itself rises.
+    uint kind = uint(gCameraPosition.w);
+    bool composed = kind>=kAnvil && kind!=kAltocumulus && kind!=kMammatus && kind!=kNimbostratus && kind!=kCirrostratus;
+    float3 seen = composed && gCloudPlace.y != 1.0 ? normalize(float3(ray.x, ray.y * rsqrt(gCloudPlace.y), ray.z)) : ray;
+    float3 color = DrawnSky(sky, seen, pixel);
+    // More haze swallows the clouds from the horizon up.
+    if (gCloudPlace.z > 0.0) color = lerp(HazeColor(sky), color, exp(-0.05 * gCloudPlace.z / (abs(ray.y) + 0.03)));
+    return color;
 }
 
 // Three depth bands. In each, project onto a plane perpendicular to the dominant view

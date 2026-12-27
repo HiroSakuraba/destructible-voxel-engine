@@ -20,6 +20,34 @@ The foregrounds from the references are outside the sky presets.
 | `cirrostratus` | A high ice veil with a 22° halo centered on the scene sun |
 | `virga` | Wind-sheared precipitation beneath a distant cloud, fading before the surface |
 
+## Choosing the weather, and its dials
+
+A scene, a script, the editor or the command line can choose any of the skies above and change it. A dial left alone
+keeps the sky as it was drawn. Only the Vulkan player draws weather; the editor's own view and the CPU renderer do not.
+
+| Where | Sky | Dials |
+| --- | --- | --- |
+| Command line | `--weather cumulus`, `--weather none` | `--weather-dials cover=0.6,rain=0.3` |
+| Lua | `world.set_weather("cumulus")`, `world.set_weather("none")` | `world.set_environment_scalar("WeatherCover", 0.6)` |
+| Editor | Rendering, Weather, Sky | Rendering, Weather |
+| `game_settings.txt` | `weather.sky=cumulus` | `weather.cover=0.6` |
+| `.veg` files, on the `light` or a `view` line | `weather=cumulus` | `weather_cover=0.6` |
+
+| Dial | Lua | Range | What it does |
+| --- | --- | --- | --- |
+| `cover` | WeatherCover | 0 to 2 | how much of the sky is cloud: 0 none, 1 as drawn, 2 much more |
+| `density` | WeatherDensity | 0.1 to 4 | how solid the clouds are; below 1 thin and see-through. Decks that close the whole sky (`coastal`, `mammatus`, `nimbostratus`, `asperitas`) get no more solid above 1 |
+| `darkness` | WeatherDarkness | 0 to 3 | 0 is twice as bright, 1 as drawn, 2 half as bright |
+| `height` | WeatherHeight | 0.25 to 4 | times the height of the clouds; higher ones look smaller. Skies composed as one picture, such as the towers and `lenticular`, rise and stretch instead |
+| `wind` | WeatherWind | 0 to 8 | times the wind that moves clouds and slants the rain |
+| `haze` | WeatherHaze | 0 to 8 | above 1 the clouds sink into haze towards the horizon |
+| `rain` | WeatherRain | 0 to 1 | how hard it rains under any sky; -1, the default, is what the sky was drawn with |
+
+The later one wins: the project's settings, then the script, then the `.veg` file, then the command line. The editor's
+settings go into `game_settings.txt` with `dve_export_scene --project-root DIR --game-settings-output FILE`.
+`world.get_environment()` gives back `weather`, `weather_cover` and the others, and saved games keep them.
+A change of wind does not make the clouds jump: they go on from where they are. A change of sky is sudden.
+
 ## Half-resolution clouds in the Vulkan player
 
 Use `--cloud-resolution half` with a ray-marched preset, such as
@@ -62,8 +90,8 @@ At 8 steps the edges of `cumulus` and `sunset-tower` are plainly grainy, at 16 a
 `storm` still looks smooth at 8, and loses its faint horizontal lines at 128.
 
 The other presets are painted in flat layers and take no steps, so the dial does nothing there. In the editor it is
-Rendering, Lighting, Cloud Steps (0 is `auto`), in scripts `world.set_environment_scalar("CloudSteps", 32)`. The command
-line goes before both. It works together with `--cloud-resolution half`.
+Rendering, Weather, Cloud Steps (0 is `auto`), in scripts `world.set_environment_scalar("CloudSteps", 32)`, in `.veg`
+files `cloud_steps=32`. The command line goes before all of them. It works together with `--cloud-resolution half`.
 
 ## Further improvements
 

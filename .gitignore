@@ -11,3 +11,9 @@ out/
 *.log
 compile_commands.json
 **/.dve/user/workspace.txt
+
+# Lapidary machines split from the rigged models, 22 MB; made by scripts/lapidary/split_machines.py (docs/LAPIDARY.md)
+/assets/lapidary/BenchSaw_*.dmesh
+/assets/lapidary/CabbingMachine_*.dmesh
+/assets/lapidary/FacetingMachine_*.dmesh
+/assets/lapidary/DopSet.dmesh

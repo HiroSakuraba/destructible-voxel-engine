@@ -26,16 +26,31 @@ uint GemCell(float3 q, uint s, out float edge, out float3 mid) {
 }
 float3 FromLocal(Prim p, float3 v) { return p.u * v.x + p.axis * v.y + p.v * v.z; }
 
-// Rough opal: x play of colour, y how much of it is a bar at all, z ironstone. The same sums as opal_seam_at in mineral_specimens.hpp
-float3 OpalSeam(Material m, float3 q) {
-    if (m.seam.x < .5F) return float3(1, 1, 0);
-    const float3 f = m.seamPhase.xyz; const float swell = m.seam.w * (sin(1.7F * q.x + f.x) + .6F * sin(2.3F * q.z + f.y) + .35F * sin(3.9F * (q.x + q.z) + f.z)), y = q.y - m.seamLie.z - m.seamLie.x * q.x - m.seamLie.y * q.z - swell; float3 o = 0;
+// Rough opal: x play of colour, y how much of it is a bar at all, z ironstone; flaw: x crack, y dark inclusion. The same sums as opal_seam_at in mineral_specimens.hpp
+float3 OpalSeam(Material m, float3 q, out float2 flaw) {
+    flaw = 0; if (m.seam.x < .5F && dot(m.seamFlaw.yzw, 1) <= 0) return float3(1, 1, 0);
+    const float3 f = m.seamPhase.xyz; const float swell = m.seam.w * (sin(1.7F * q.x + f.x) + .6F * sin(2.3F * q.z + f.y) + .35F * sin(3.9F * (q.x + q.z) + f.z)) + .07F * m.seamFlaw.x * sin(4.6F * q.x + f.y) * sin(5.1F * q.z + f.x), y = q.y - m.seamLie.z - m.seamLie.x * q.x - m.seamLie.y * q.z - swell; float3 o = m.seam.x < .5F ? float3(1, 1, 0) : float3(0, 0, 0);
     [loop] for (int k = 0; k < int(m.seam.x + .5F); ++k) {
-        const float n = float(k), middle = (n - .5F * (m.seam.x - 1)) * m.seam.z, half_ = .5F * m.seam.y * max(0, .85F + .55F * sin(1.3F * q.x + f.y + 2.1F * n) + .40F * sin(1.9F * q.z + f.z + 1.3F * n));
+        const float n = float(k), middle = (n - .5F * (m.seam.x - 1)) * m.seam.z, patch_ = sin(4.1F * q.x + f.z + 1.7F * n) * sin(3.7F * q.z + f.x + 2.9F * n) + .5F * sin(6.3F * (q.x - q.z) + f.y + n);
+        const float half_ = .5F * m.seam.y * (1 - m.seamFlaw.x * smoothstep(0.0F, .7F, patch_)) * max(0, .85F + .55F * sin(1.3F * q.x + f.y + 2.1F * n) + .40F * sin(1.9F * q.z + f.z + 1.3F * n));
         const float is = 1 - smoothstep(.75F, 1.15F, abs(y - middle) / max(half_, 1e-4F)); o.xy = max(o.xy, float2((.80F + .20F * sin(5.0F * f.x + 2.4F * n)) * is, is));
     }
     if (m.seamLie.w > 0) o.z = smoothstep(-.02F, .02F, abs(y) - m.seamLie.w * (1 + .25F * sin(2.9F * q.x + f.z) * sin(2.2F * q.z + f.x)));
-    o.xy *= 1 - o.z; return o;
+    if (m.seamFlaw.y > 0) { [loop] for (int t = 0; t < 3; ++t) { // fingers of rock from the skin inwards
+        const float n = float(t), a = 3 * f.x + 2.1F * n, b = 2 * f.y + 4.4F * n, c = 3 * f.z + 1.3F * n; const float3 way = float3(sin(a), .7F * sin(b), sin(c)), start = way * (1.15F / max(length(way), .05F)), run = float3(.35F * sin(b + 1), .18F * sin(c + 2), .35F * sin(a + 3)) - start;
+        const float along = saturate(dot(q - start, run) / max(dot(run, run), 1e-3F)), wide = m.seamFlaw.y * (.21F - .15F * along) * (1 + .34F * sin(9 * q.x + f.x) * sin(8 * q.z + f.y) + .20F * sin(11 * q.y + f.z) + .24F * sin(17 * q.x - 13 * q.z + f.y) + .20F * sin(29 * q.z + 23 * q.x + 19 * q.y) + .22F * sin(47 * q.x + f.z) * sin(43 * q.z + f.x));
+        o.z = max(o.z, 1 - smoothstep(-.012F, .012F, length(q - start - run * along) - wide));
+    } }
+    [loop] for (int r = 0; r < int(m.seamFlaw.z + .5F); ++r) { // cracks, each from one side
+        const float n = float(r); float3 way = float3(sin(2 * f.y + 1.9F * n), .45F * sin(3 * f.z + 2.7F * n), sin(2 * f.x + 3.3F * n + 1)); way /= max(length(way), .05F);
+        const float off = dot(way, q) - .38F * sin(5 * f.z + 2.2F * n) + .035F * sin(5.3F * q.y + f.x + n) + .020F * sin(9.7F * (q.x + q.z) + f.y), in_ = way.z * q.x + .6F * q.y - way.x * q.z + .5F * sin(4 * f.x + n);
+        flaw.x = max(flaw.x, smoothstep(-.15F, .05F, in_) * (1 - smoothstep(.0010F, .0042F, abs(off) * (1 + .7F * sin(13 * in_ + f.x) + .25F * sin(41 * in_)))) * (.65F + .35F * sin(7 * in_ + f.z)));
+    }
+    if (m.seamFlaw.w > 0) { [loop] for (int s = 0; s < 5; ++s) {
+        const float n = float(s); const float3 at = float3(.75F * sin(5 * f.x + 1.7F * n), .45F * sin(4 * f.y + 2.3F * n), .75F * sin(5 * f.z + 3.1F * n));
+        flaw.y = max(flaw.y, 1 - smoothstep(-.010F, .010F, length(q - at) * (1 + .22F * sin(23 * q.x + n) * sin(19 * q.z)) - m.seamFlaw.w * (.035F + .015F * (1 + sin(f.x + 4 * n)))));
+    } }
+    o.xy *= (1 - o.z) * (1 - flaw.y); return o;
 }
 float3 Ironstone(float3 l, float3 o) { // grey, brown and rusty, with small pits
     float3 c = lerp(float3(.075F, .036F, .020F), float3(.23F, .185F, .175F), smoothstep(-.22F, .28F, Fbm(l * 3.6F + o, 5, 65u))); c = lerp(c, float3(.36F, .125F, .020F), .85F * smoothstep(.04F, .26F, Fbm(l * 2.7F + o + 5, 5, 66u)));
@@ -60,7 +75,9 @@ float3 GemEffect(Material m, Prim p, float3 x, float3 v, float3 n, float len, fl
             float3 c = lerp(float3(.30F, .165F, .050F), float3(.52F, .34F, .13F), Unit(Pcg(h ^ 9u))); c = lerp(c, float3(.36F, .27F, .22F), .7F * smoothstep(.05F, .35F, Fbm(l * 5.0F, 4, 49u))); c *= .80F + .28F * ring * smoothstep(.1F, .4F, edge); c *= lerp(.16F, 1, smoothstep(wide, wide + .13F, edge)) * (.85F + .4F * Fbm(l * 26.0F, 3, 50u));
             sum += rock * c * lit * .75F; left = 1 - rock; if (left < .02F) return sum;
         }
-        const float3 here = OpalSeam(m, l); if (here.z > 0) { sum += left * here.z * Ironstone(l, Unit(p.id) * 23.0F) * lit * .7F; left *= 1 - here.z; if (left < .02F) return sum; }
+        float2 flaw, deep; const float3 here = OpalSeam(m, l, flaw); if (here.z > 0) { sum += left * here.z * (m.seamLie.w > 0 ? Ironstone(l, Unit(p.id) * 23.0F) : m.seamSand.xyz * (.62F + .34F * Noise(l * 9.0F, 64u) + .42F * saturate(.5F + Noise(l * 46.0F, 63u)))) * lit * .7F; left *= 1 - here.z; if (left < .02F) return sum; }
+        if (flaw.y > 0) { sum += left * flaw.y * lerp(float3(.010F, .008F, .007F), float3(.075F, .040F, .018F), saturate(.5F + Fbm(l * 24.0F, 3, 80u))) * lit; left *= 1 - flaw.y; } // sand and iron that were shut in
+        if (flaw.x > 0) { sum += left * flaw.x * .42F * lit * float3(.80F, .79F, .74F); left *= 1 - .85F * flaw.x; } // a crack holds air: a pale hair line
         // size of the patches along the stone's own axes, how ragged they are, how far their mirrors tilt
         const float3 fine = kind_ == 1 ? float3(13, 13, 13) : kind_ == 2 ? float3(3.1F, 2.0F, 3.1F) : kind_ == 3 ? float3(1.15F, .8F, 1.15F) : kind_ == 4 ? float3(5.2F, 1.2F, .95F) : kind_ == 5 ? float3(4.4F, 1.5F, 1.25F) : kind_ == 6 ? float3(13, 9, 5.5F) : float3(4.4F, 4.4F, 4.4F);
         const float ragged = kind_ == 2 ? .02F : kind_ == 3 ? .24F : kind_ == 5 ? .20F : kind_ == 1 || kind_ == 6 ? .035F : .13F, tilt = kind_ == 3 ? .50F : .95F;
@@ -69,7 +86,7 @@ float3 GemEffect(Material m, Prim p, float3 x, float3 v, float3 n, float len, fl
         if (soft_ > 0) sum += left * lit * GemSpectrum(lerp(m.opal.y, m.opal.z, region) * (.78F + .22F * slant)) * m.gemTint.xyz * (here.x * soft_ * strength * .20F * (.25F + .75F * clump) * smoothstep(.1F, .8F, .5F + Fbm(place * 2.6F, 4, 86u)));
         [loop] for (int i = 0; i < 5 + gMore; ++i) {
             const float depth = (.015F + .10F * float(i) * scale) * p.halfW; if (depth > len) break; const bool fleck = (i & 1) == 1; // every other layer holds splinters
-            float3 q = ToLocal(p, x + v * depth) / p.halfW + from; const float3 bar = OpalSeam(m, q); if (bar.x < .004F) continue; float3 warp = float3(Noise(q * 5.0F, 81u), Noise(q * 5.0F + 9, 82u), Noise(q * 5.0F + 17, 83u)) * ragged + float3(Noise(q * 17.0F, 87u), Noise(q * 17.0F + 5, 88u), Noise(q * 17.0F + 9, 89u)) * ragged * .35F, mid; float edge;
+            float3 q = ToLocal(p, x + v * depth) / p.halfW + from; const float3 bar = OpalSeam(m, q, deep); if (bar.x < .004F) continue; float3 warp = float3(Noise(q * 5.0F, 81u), Noise(q * 5.0F + 9, 82u), Noise(q * 5.0F + 17, 83u)) * ragged + float3(Noise(q * 17.0F, 87u), Noise(q * 17.0F + 5, 88u), Noise(q * 17.0F + 9, 89u)) * ragged * .35F, mid; float edge;
             const uint h = GemCell((q + warp) * (fine / scale) * (fleck ? 2.7F : 1.0F) + Unit(p.id) * 31.0F + float(i) * 3.7F, p.id ^ 0x0FA1u, edge, mid); if (Unit(Pcg(h ^ 3u)) < lerp(1.0F, m.gemTint.w, .35F + .65F * clump)) continue;
             float3 g = FromLocal(p, normalize(float3(0, 1.0F, 0) + HashDir(h ^ 7u) * tilt)); if (dot(g, v) > 0) g = -g;
             // Patches gather light from all around; how they lie to the eye decides which are lit, so they come and go as it moves

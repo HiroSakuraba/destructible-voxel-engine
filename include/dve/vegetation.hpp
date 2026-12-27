@@ -133,6 +133,9 @@ struct PlantCrystals {
 };
 // How a point of a place with gathered light is lit
 struct PlantLit { float all{}, sky{}; bool ice{}; Float3 glow{}; std::uint32_t code{}; }; // ice: the light that comes through it, and the whole `shade` of its vertex
+} // namespace dve::vegetation
+namespace dve::lapidary { struct GemOnBench; }
+namespace dve::vegetation {
 struct PlantAsset {
     std::string species;
     std::vector<PlantMaterial> materials;
@@ -148,6 +151,7 @@ struct PlantAsset {
     bool drawn{};                        // points whose phase is 255 are thin lines drawn on a surface: voxels leave out those narrower than half a cube
     float crevices{};                    // 0..1: voxels in narrow places are painted darker, so that small round things show
     std::shared_ptr<const PlantCrystals> crystals; // null: none
+    std::shared_ptr<const lapidary::GemOnBench> gem; // a single gem that can be worked on (dve/lapidary.hpp)
     Float3 minimum{}, maximum{};
     float heightMeters{};
     [[nodiscard]] std::size_t triangles(std::size_t level) const noexcept {

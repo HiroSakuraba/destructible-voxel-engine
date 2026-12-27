@@ -1,6 +1,8 @@
 // `gem:NAME`: cut and polished stones. The cutter is dve/geology/gem_cuts.hpp; the light in them is player_gem.hlsli.
 #include "crystal.hpp"
+#include "dve/lapidary.hpp"
 #include "opal_host.hpp"
+#include "still_rock.hpp"
 #include "plant_builder.hpp"
 #include "plant_common.hpp"
 #include "dve/geology/gem_cutting.hpp"
@@ -67,6 +69,8 @@ bool grow_gem(const std::string& name, std::map<std::string, std::string>& setti
     const auto found = std::find_if(kGems.begin(), kGems.end(), [&](const Gem& g) { return name == g.name; });
     if (found == kGems.end()) { std::string known; for (const auto& g : kGems) known += std::string(known.empty() ? "" : ", ") + g.name; set_error(error, "no gem is called '" + name + "'; there are " + known); return false; }
     const Gem& g = *found; std::string cut = g.cut, pose = "lying";
+    float draft = 0.0F; if (!take_number(settings, "draft", draft, 0.0F, 1.0F, error)) return false; // 1: while it is being cut, from what is known of the stone; coarser rock, no far levels
+    std::string stone_key = name + " " + std::to_string(seed); for (const auto& [key, value] : settings) if (key != "work") stone_key += " " + key + "=" + value;
     if (const auto it = settings.find("cut"); it != settings.end()) { cut = it->second; settings.erase(it); }
     if (const auto it = settings.find("pose"); it != settings.end()) { pose = it->second; settings.erase(it); }
     const geo::GemCutInfo* shape = geo::find_gem_cut(cut);
@@ -101,9 +105,11 @@ bool grow_gem(const std::string& name, std::map<std::string, std::string>& setti
         if (!take_number(settings, "bars", bars, 0.0F, 6.0F, error) || !take_number(settings, "bar", seam.thick, 0.01F, 2.0F, error) || !take_number(settings, "bar_gap", seam.gap, 0.05F, 2.0F, error) || !take_number(settings, "bar_wave", seam.wave, 0.0F, 0.5F, error) ||
             !take_number(settings, "bar_dip", dip, 0.0F, 1.0F, error) || !take_number(settings, "bar_height", seam.shift, -1.0F, 1.0F, error) || !take_number(settings, "bar_rock", seam.rock, 0.0F, 2.0F, error) || !take_number(settings, "polish", polish, 0.0F, 1.0F, error) || !take_number(settings, "wet", wet, 0.0F, 1.0F, error)) return false;
         seam.bars = static_cast<int>(bars); seam.dip_x = dip * std::cos(way); seam.dip_z = dip * std::sin(way); seam.polish = polish;
+        float flawed = 0.0F; if (!take_number(settings, "flawed", flawed, 0.0F, 1.0F, error)) return false; // most rough opal is spoilt somewhere, no two alike
+        { const float u = lie.range(0.55F, 1.0F), t = lie.range(-0.35F, 1.0F), c = lie.range(0.0F, 3.6F), k = lie.range(-0.45F, 1.0F); seam.uneven = flawed * u; seam.tongues = flawed * std::max(0.0F, t); seam.cracks = std::floor(flawed * c); seam.specks = flawed * std::max(0.0F, k); }
     }
     d.mains = static_cast<int>(mains); const bool rough = cut == "rough"; if (rough && !take_number(settings, "broken", d.broken, 0.0F, 1.0F, error)) return false; Float3 rock{0.20F, 0.135F, 0.070F}; float cover = 0.45F;
-    OpalHost lies; std::map<std::string, std::string> stone; std::string crust = name == "boulder-opal" ? "ironstone" : name == "black-opal" ? "claystone" : name == "crystal-opal" || name == "fire-opal" ? "tuff" : opal ? "sandstone" : "";
+    OpalHost lies; float bark_wide = 0.0F; Float3 bark_tone{0.62F, 0.52F, 0.38F}, bark_edge{0.50F, 0.22F, 0.05F}; std::map<std::string, std::string> stone; std::string crust = name == "boulder-opal" ? "ironstone" : name == "black-opal" ? "claystone" : name == "crystal-opal" || name == "fire-opal" ? "tuff" : opal ? "sandstone" : "";
     if (rough) { // the rock it was found in: opal of Ethiopia and Mexico in volcanic tuff, that of Australia in sandstone or ironstone
         if (const auto it = settings.find("crust"); it != settings.end()) { crust = it->second == "none" ? "" : it->second; settings.erase(it); }
         for (auto it = settings.begin(); it != settings.end();) if (it->first.starts_with("crust_")) { stone.emplace(it->first.substr(6), it->second); it = settings.erase(it); } else ++it;
@@ -114,9 +120,18 @@ bool grow_gem(const std::string& name, std::map<std::string, std::string>& setti
         if (!crust.empty() && tone.x > 0.0F) { stone.emplace("rock_light", text(tone * 1.45F)); stone.emplace("rock_color", text(tone)); stone.emplace("rock_dark", text(tone * 0.42F)); }
     }
     if (rough && (!take_color(settings, "rock_color", rock, error) || !take_number(settings, "rock", cover, 0.0F, 1.0F, error))) return false; if (rough || !work.empty()) count = 1.0F;
+    if (rough && opal) { // rock that reaches into the opal is of the kind outside
+        const Float3 t = settings.contains("bars") || crust.empty() || crust == "tuff" ? rock : crust == "ironstone" || crust == "hematite" || crust == "opalized-wood" || crust == "limonite" ? Float3{0.20F, 0.095F, 0.040F} : crust == "basalt" || crust == "andesite" || crust == "dacite" || crust == "obsidian" || crust == "perlite" ? Float3{0.13F, 0.12F, 0.11F} : Float3{0.60F, 0.53F, 0.42F};
+        seam.tongue_tone = {t.x, t.y, t.z};
+    }
     if (rough && opal) { // where the rock leaves room for it
         if (const auto it = settings.find("hold"); it != settings.end()) { const auto at_ = std::find_if(OpalHost::kNames.begin(), OpalHost::kNames.end(), [&](const char* p) { return it->second == p; }); if (at_ == OpalHost::kNames.end()) { std::string known; for (const char* p : OpalHost::kNames) known += std::string(known.empty() ? "" : ", ") + p; set_error(error, "hold is " + known); return false; } lies.hold = static_cast<OpalHost::Hold>(at_ - OpalHost::kNames.begin()); settings.erase(it); }
-        if (lies.hold != OpalHost::Hold::Skin && (!take_number(settings, "opal_share", lies.share, 0.0F, 1.0F, error) || !take_number(settings, "opal_size", lies.size, 0.3F, 4.0F, error) || !take_number(settings, "opal_wander", lies.wave, 0.0F, 3.0F, error) || !take_number(settings, "opal_dip", lies.dip, -2.0F, 2.0F, error))) return false;
+        if (lies.hold != OpalHost::Hold::Skin && (!take_number(settings, "opal_share", lies.share, 0.0F, 1.0F, error) || !take_number(settings, "opal_size", lies.size, 0.3F, 4.0F, error) || !take_number(settings, "opal_wander", lies.wave, 0.0F, 3.0F, error) || !take_number(settings, "opal_dip", lies.dip, -2.0F, 2.0F, error) || !take_number(settings, "bark", bark_wide, 0.0F, 0.6F, error) || !take_color(settings, "bark_color", bark_tone, error) || !take_color(settings, "bark_edge", bark_edge, error))) return false;
+        if (crust == "opalized-wood") { // wood and opal follow the same rings
+            float across = 0.0F; geo::specimen_detail::Random tree{seed * 5303U + 9U}; lies.wood.turn = tree.range(-0.8F, 0.8F); lies.wood.salt = (seed * 31U + 7U) % 9973U;
+            if (!take_number(settings, "heart", lies.wood.heart, 0.0F, 4.0F, error) || !take_number(settings, "heart_turn", lies.wood.turn, -7.0F, 7.0F, error) || !take_number(settings, "wood_ring", lies.wood.ring, 0.02F, 1.0F, error) || !take_number(settings, "wood_wave", lies.wood.wave, 0.0F, 4.0F, error) || !take_number(settings, "across", across, 0.0F, 1.0F, error)) return false; lies.wood.across = across > 0.5F;
+            for (const auto& [key, value] : {std::pair{"heart", lies.wood.heart}, {"heart_turn", lies.wood.turn}, {"wood_ring", lies.wood.ring}, {"wood_wave", lies.wood.wave}, {"across", across}, {"wood_seed", static_cast<float>(lies.wood.salt)}}) stone.insert_or_assign(key, std::to_string(value));
+        }
         if (lies.hold != OpalHost::Hold::Skin && crust.empty()) { set_error(error, "hold=" + std::string(OpalHost::kNames[static_cast<std::size_t>(lies.hold)]) + " needs a rock: crust=none leaves nothing to hold the opal"); return false; }
     }
     geo::SpecimenControls flaws; flaws.seed = seed; if (rough) { flaws.fractures = 0.2F; }
@@ -137,7 +152,7 @@ bool grow_gem(const std::string& name, std::map<std::string, std::string>& setti
     m.opal = play; m.opal_more = body; if (!work.empty()) m.roughness = 0.008F;
     geo::GemWorkpiece bench{geo::make_gem_cut(*shape, d).form}; // what the machines have done to it
     if (!work.empty()) { if (geo::make_gem_cut(*shape, d).dome.x > 0.0F) { set_error(error, "work starts from a stone without a dome: cut=rough or a faceted cut"); return false; } std::string why; if (!geo::work_gem(bench, work, why)) { set_error(error, "work: " + why); return false; } }
-    if (seam.polish < 0.0F) seam.polish = work.empty() ? 1.0F : bench.polish(); seam.polish = std::max(seam.polish, 0.9F * wet); seam.origin = bench.origin(); seam.natural = rough ? bench.natural_faces() : 0; if (seam.bars > 0) m.base2 = {potch.x, potch.y, potch.z}; const bool rocky = rough && bench.dome().x <= 0.0F; m.seam = seam; made->materials.push_back(m);
+    if (seam.polish < 0.0F) seam.polish = work.empty() ? 1.0F : bench.polish(); seam.polish = std::max(seam.polish, 0.9F * wet); seam.origin = bench.origin(); seam.natural = rough ? bench.natural_faces() : 0; if (seam.bars > 0) m.base2 = {potch.x, potch.y, potch.z}; const bool rocky = rough && (bench.dome().x <= 0.0F || lies.hold != OpalHost::Hold::Skin); if (bench.dome().x > 0.0F && crust == "opalized-wood") stone.insert_or_assign("wood_lift", std::to_string(bench.origin().y)); m.seam = seam; made->materials.push_back(m);
 
     // One stone, or a handful spilled on the table: no two of a size, a turn or a tone
     geo::specimen_detail::Random r{seed * 1664525U + 9U}; const int n = static_cast<int>(count); std::vector<std::array<float, 3>> taken;
@@ -162,35 +177,55 @@ bool grow_gem(const std::string& name, std::map<std::string, std::string>& setti
         auto& k = geo::add_crystal(*made, std::move(form), {x, 0, z}, f, w, w * (c.dome.x > 0.0F ? c.dome.y : 0.8F), 0U, n == 1 ? 1.0F : r.range(0.85F, 1.18F)); k.dome = c.dome * w;
         k.id = geo::pcg_u32(seed * 7919U + static_cast<std::uint32_t>(i) * 104729U); const float lift = -k.lo.y; k.center.y += lift; k.lo.y += lift; k.hi.y += lift; // all stand on the same ground
     }
+    std::shared_ptr<lapidary::GemOnBench> on_bench; if (n == 1 && geo::make_gem_cut(*shape, d).dome.x <= 0.0F) { // what a game needs to know to go on working on it
+        const float reach_ = std::max(1.0F, d.ratio > 0.0F ? d.ratio : shape->ratio); OpalHost in = lies; in.long_ = reach_; in.salt = seed * 977U + 5U;
+        on_bench = std::make_shared<lapidary::GemOnBench>(lapidary::GemOnBench{bench, seam, in.hold == OpalHost::Hold::Skin ? std::function<float(Vec3)>{} : [in](Vec3 q) { return in.opal(q); }, opal && strength > 0.0F});
+    }
     std::function<float(Vec3)> bark;
     if (rocky) { // crumbly rock round the back and sides, broken away in front
         geo::SpecimenMaterial h; h.name = "host rock"; h.kind = geo::OpticKind::Opaque; h.base = {rock.x, rock.y, rock.z}; h.base2 = {rock.x * 0.42F, rock.y * 0.33F, rock.z * 0.27F}; h.roughness = 0.92F; h.patch_freq = 5.0F; made->materials.push_back(h);
         const Vec3 mid = made->crystals.front().center; const float long_ = std::max(1.0F, d.ratio > 0.0F ? d.ratio : shape->ratio), shrink = 0.62F - 1.15F * cover; const std::uint32_t s = seed * 13U + 7U;
-        const geo::CrystalForm cuts = bench.cuts(), whole = geo::make_gem_cut(*shape, d).form; // saw and wheels go through rock and opal alike
+        const geo::CrystalForm cuts = bench.cuts(), worked = bench.form(); const Vec3 dome = bench.dome(), from = bench.origin(); const geo::CrystalForm whole = geo::make_gem_cut(*shape, d).form; // saw and wheels go through rock and opal alike
         lies.long_ = long_; lies.salt = seed * 977U + 5U; const bool filled = lies.hold != OpalHost::Hold::Skin, egg = lies.hold == OpalHost::Hold::Egg;
+        // What no cut changes: skin and room for opal; without `hold` the thickness of the crust
+        const auto still = [=](Vec3 q) -> StillRock::Two {
+            if (filled) { float in = 1.0e9F; if (bark_wide > 0.0F) for (const auto& f : whole) in = std::min(in, f.d - geo::dot3(f.n, q));
+                const float skin_ = std::max(0.034F + 0.045F * geo::fbm_3d(q * 2.3F, 3, s) + 0.020F * geo::fbm_3d(q * 7.0F, 3, s + 2U), bark_wide > 0.0F ? 0.022F : -1.0F); float room = lies.opal(q); if (bark_wide > 0.0F) room = std::min(room, in - bark_wide * (0.85F + 2.2F * geo::fbm_3d(q * 2.6F, 4, s + 9U))); return {skin_, room}; }
+            const float l = std::max(geo::length3(q), 1.0e-4F), front = (0.18F * q.x + 0.42F * q.y + 0.89F * q.z) / l;
+            const float gap = 0.45F * front + 1.15F * geo::fbm_3d(q * 1.6F, 4, s) + 0.55F * geo::fbm_3d(q * 5.5F, 3, s + 7U) + shrink - 0.22F, open = std::clamp(gap * 7.0F, 0.0F, 1.0F), lump = 0.5F + 1.2F * geo::fbm_3d(q * 2.3F, 3, s + 1U);
+            return {std::lerp(0.045F + 0.08F * std::max(lump, 0.0F) + 0.035F * geo::fbm_3d(q * 7.0F, 3, s + 2U) + 0.026F * geo::fbm_3d(q * 19.0F, 3, s + 5U), -0.06F, open), 0.0F};
+        };
+        const std::shared_ptr<const StillRock> known = draft > 0.5F ? StillRock::of(stone_key, still, {1.3F * long_, 1.3F, 1.3F}, 0.022F) : nullptr;
         const auto body = [=](Vec3 p, bool open_) {
-            const Vec3 q = p - mid; const float l = std::max(geo::length3(q), 1.0e-4F), front = (0.18F * q.x + 0.42F * q.y + 0.89F * q.z) / l; float in = 1.0e9F; for (const auto& f : whole) in = std::min(in, f.d - geo::dot3(f.n, q));
+            const Vec3 q = p - mid + from; float in = 1.0e9F; for (const auto& f : whole) in = std::min(in, f.d - geo::dot3(f.n, q));
             float off = -1.0e9F; for (const auto& f : cuts) off = std::max(off, geo::dot3(f.n, q) - f.d);
+            if (dome.x > 0.0F) { const Vec3 t = q - from; for (const auto& f : worked) off = std::max(off, geo::dot3(f.n, t) - f.d); off = std::max(off, (geo::length3({t.x / dome.x, t.y / dome.y, t.z / dome.z}) - 1.0F) * std::min({dome.x, dome.y, dome.z})); }
             if (filled) { // rock outside and in; saw and wheels leave rock and opal flush
-                const float skin_ = 0.034F + 0.045F * geo::fbm_3d(q * 2.3F, 3, s) + 0.020F * geo::fbm_3d(q * 7.0F, 3, s + 2U), ball = egg ? 0.9F * (geo::length3({q.x / long_, q.y, q.z}) - 1.05F - 0.05F * geo::fbm_3d(q * 3.0F, 3, s + 8U)) : 1.0e9F, outer = std::min(0.7F * (-in - skin_), ball); off -= 0.008F;
-                if (outer > 0.12F || off > 0.12F) return std::max(outer, off); if (in > 0.35F && off < -0.35F) return -0.2F; return open_ ? std::max({outer, off, lies.opal(q)}) : std::max(outer, off);
+                if (known) { const auto k = (*known)(q); const float ball = egg ? 0.9F * (geo::length3({q.x / long_, q.y, q.z}) - 1.05F - 0.05F * geo::fbm_3d(q * 3.0F, 3, s + 8U)) : 1.0e9F, outer = std::min(0.7F * (-in - k[0]), ball); off -= 0.008F; return open_ && in <= 0.35F ? std::max({outer, off, k[1]}) : in > 0.35F && off < -0.35F ? -0.2F : open_ ? std::max({outer, off, k[1]}) : std::max(outer, off); }
+                const float skin_ = std::max(0.034F + 0.045F * geo::fbm_3d(q * 2.3F, 3, s) + 0.020F * geo::fbm_3d(q * 7.0F, 3, s + 2U), bark_wide > 0.0F ? 0.022F : -1.0F), ball = egg ? 0.9F * (geo::length3({q.x / long_, q.y, q.z}) - 1.05F - 0.05F * geo::fbm_3d(q * 3.0F, 3, s + 8U)) : 1.0e9F, outer = std::min(0.7F * (-in - skin_), ball); off -= 0.008F;
+                if (outer > 0.12F || off > 0.12F) return std::max(outer, off); if (in > 0.35F && off < -0.35F) return -0.2F; if (!open_) return std::max(outer, off); float room = lies.opal(q); if (bark_wide > 0.0F) room = std::min(room, in - bark_wide * (0.85F + 2.2F * geo::fbm_3d(q * 2.6F, 4, s + 9U))); return std::max({outer, off, room});
             }
             if (!cuts.empty()) off += 0.05F * std::clamp(in / 0.02F, 0.0F, 1.0F); // where the cut meets opal, the opal shows
             if (in > 0.30F) return std::max(-0.2F, off); if (in < -0.45F) return std::max(-0.5F * in, off);
             // A skin that follows the stone, thick in some places and gone in others, where the opal looks out
-            const float gap = 0.45F * front + 1.15F * geo::fbm_3d(q * 1.6F, 4, s) + 0.55F * geo::fbm_3d(q * 5.5F, 3, s + 7U) + shrink - 0.22F, open = std::clamp(gap * 7.0F, 0.0F, 1.0F), lump = 0.5F + 1.2F * geo::fbm_3d(q * 2.3F, 3, s + 1U);
-            const float thick = std::lerp(0.045F + 0.08F * std::max(lump, 0.0F) + 0.035F * geo::fbm_3d(q * 7.0F, 3, s + 2U) + 0.026F * geo::fbm_3d(q * 19.0F, 3, s + 5U), -0.06F, open), own = 0.7F * (-in - thick); return std::max(own, off);
+            const float thick = known ? (*known)(q)[0] : still(q)[0], own = 0.7F * (-in - thick); return std::max(own, off);
         };
         if (filled) bark = [body](Vec3 p) { return body(p, false); };
-        geo::set_host(*made, [body](Vec3 p) { return body(p, true); }, mid - Vec3{1.5F * long_, 1.5F, 1.5F}, mid + Vec3{1.5F * long_, 1.5F, 1.5F}, film ? (filled ? 0.011F : 0.014F) : (filled ? 0.016F : 0.020F), 1U);
+        geo::set_host(*made, [body](Vec3 p) { return body(p, true); }, mid - Vec3{1.5F * long_, 1.5F, 1.5F}, mid + Vec3{1.5F * long_, 1.5F, 1.5F}, draft > 0.5F ? 0.022F : film ? (filled ? 0.011F : 0.014F) : (filled ? 0.016F : 0.020F), 1U);
         made->host_paint = [s](Vec3 p) { const float grain = geo::fbm_3d(p * 27.0F, 2, s + 6U), rust = std::clamp(4.0F * (0.10F - std::abs(geo::fbm_3d(p * 1.9F, 4, s + 3U))), 0.0F, 1.0F), dirt = std::max(0.0F, geo::fbm_3d(p * 9.0F, 3, s + 4U) - 0.12F); return geo::HostPaint{1U, std::clamp(0.12F + 1.1F * grain + 0.55F * rust + 2.2F * dirt, 0.0F, 1.0F)}; }; // grains, dirt in the hollows and rusty veins
     }
     geo::apply_controls(*made, flaws); const float half = size * 0.5F / std::max(1.0F, geo::make_gem_cut(*shape, d).half_length); SpecimenCrust around;
     if (rocky && !crust.empty()) {
         auto of = std::make_shared<Rock>(); if (!of->grow(crust, stone, half, -1.0F, 1.0F, 0.0F, film, seed + 77U, error)) return false; if (!stone.empty()) { set_error(error, "the crust has no setting called '" + stone.begin()->first + "'"); return false; }
-        around.rock = std::move(of); around.mid = made->crystals.front().center; { const auto& core = made->crystals.front(); around.half = (core.hi - core.lo) * 0.5F + Vec3{0.17F, 0.17F, 0.17F}; } around.skin = bark; around.texels = film ? 2048U : 1024U;
-        around.cut = [cuts = bench.cuts(), mid = around.mid](Vec3 p) { return std::any_of(cuts.begin(), cuts.end(), [&](const auto& f) { return geo::dot3(f.n, p - mid) > f.d - 0.012F; }); };
+        around.rock = std::move(of); around.mid = made->crystals.front().center; { const auto& core = made->crystals.front(); const Vec3 a = core.hi - core.center, c = core.center - core.lo; around.half = Vec3{std::max(a.x, c.x), std::max(a.y, c.y), std::max(a.z, c.z)} + Vec3{0.17F, 0.17F, 0.17F}; } around.polish = seam.polish; around.skin = bark; around.texels = draft > 0.5F ? 512U : film ? 2048U : 1024U; around.near_only = draft > 0.5F;
+        if (bark_wide > 0.0F) { around.tone = bark_tone; around.edge = bark_edge; around.bark = [whole = geo::make_gem_cut(*shape, d).form, mid = around.mid, from = bench.origin(), wide = bark_wide, s = seed * 13U + 7U](Vec3 p) { const Vec3 q = p - mid + from; float in = 1.0e9F; for (const auto& f : whole) in = std::min(in, f.d - geo::dot3(f.n, q)); return std::clamp(1.0F - 0.7F * in / std::max(0.01F, wide * (0.85F + 2.2F * geo::fbm_3d(q * 2.6F, 4, s + 9U))), 0.0F, 1.0F); }; }
+        around.cut = [cuts = bench.cuts(), dome = bench.dome(), mid = around.mid](Vec3 p) { if (dome.x > 0.0F) return true; return std::any_of(cuts.begin(), cuts.end(), [&](const auto& f) { return geo::dot3(f.n, p - mid) > f.d - 0.012F; }); };
     }
-    return place_specimen(std::move(made), size * 0.5F * (n > 1 ? 1.0F : 1.0F / std::max(1.0F, geo::make_gem_cut(*shape, d).half_length)), height, false, out, error, around.rock ? &around : nullptr);
+    if (on_bench) { // the same steps as place_specimen()
+        const auto [lo, hi] = geo::specimen_bounds(*made); const float unit = height > 0.0F ? height / (hi.y - lo.y) : size * 0.5F / std::max(1.0F, geo::make_gem_cut(*shape, d).half_length); const Vec3 at = (made->crystals.front().center - Vec3{0.5F * (lo.x + hi.x), lo.y + 0.002F * (hi.y - lo.y), 0.5F * (lo.z + hi.z)}) * unit;
+        on_bench->unit = unit; on_bench->middle = {at.x, at.y, at.z};
+    }
+    if (!place_specimen(std::move(made), size * 0.5F * (n > 1 ? 1.0F : 1.0F / std::max(1.0F, geo::make_gem_cut(*shape, d).half_length)), height, false, out, error, around.rock ? &around : nullptr)) return false;
+    out.gem = std::move(on_bench); return true;
 }
 } // namespace dve::vegetation

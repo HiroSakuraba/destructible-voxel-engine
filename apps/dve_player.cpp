@@ -35,6 +35,7 @@
 #include "dve/content_source.hpp"
 #include "dve/platform/sdl_application_host.hpp"
 #include "dve/player/frame_image.hpp"
+#include "dve/player/lapidary_bench.hpp"
 #include "dve/player/player_app.hpp"
 #include "dve/render/light_kinds.hpp"
 #include "dve/render/image_denoiser.hpp"
@@ -148,6 +149,11 @@ window / rendering
   --preset NAME             vulkan: show one named preset, camera and light included
                             (docs/PRESETS.md; dve_grow_plant --presets lists them)
   --preset-voxels           the same preset built of voxels
+  --lapidary                vulkan: the gem cutter's workshop: saw, grind and polish rough opal (docs/LAPIDARY.md)
+  --lapidary-stone NAME     begin with this opal preset
+  --lapidary-keys KEYS      press these keys first, separated by commas (1,],return*3)
+  --lapidary-save FILE      keep the progress there (default: lapidary.txt in the save folder; nothing without a window)
+  --lapidary-machines FOLDER   .dmesh parts of the machines (default assets/lapidary)
   --vegetation-quality game|film   override the file's preset
   --vegetation-view NAME    look from a view of the file
   --season 0..1             override the file's season: 0 summer, 0.45 full colour, 1 dry
@@ -246,6 +252,10 @@ struct Options {
     bool sheGlossyReflections{};
     bool fullscreen{};
     bool freeCamera{};
+    bool lapidary{};                         // the gem cutter's workshop, docs/LAPIDARY.md
+    std::string lapidaryStone, lapidaryKeys;
+    std::filesystem::path lapidaryMachines{"assets/lapidary"};
+    std::optional<std::filesystem::path> lapidarySave;
     bool headless{};
     bool noAudio{};
     bool noScript{};
@@ -398,6 +408,19 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
         } else if (argument == "--vegetation") {
             if (!(v = value())) return bad("--vegetation needs a .veg path");
             options.vegetation = *v;
+        } else if (argument == "--lapidary") { options.lapidary = true;
+        } else if (argument == "--lapidary-stone") {
+            if (!(v = value())) return bad("--lapidary-stone needs the name of an opal preset");
+            options.lapidary = true; options.lapidaryStone = *v;
+        } else if (argument == "--lapidary-keys") {
+            if (!(v = value())) return bad("--lapidary-keys needs keys, as in 1,],return");
+            options.lapidary = true; options.lapidaryKeys = *v;
+        } else if (argument == "--lapidary-machines") {
+            if (!(v = value())) return bad("--lapidary-machines needs a folder of .dmesh parts");
+            options.lapidaryMachines = *v;
+        } else if (argument == "--lapidary-save") {
+            if (!(v = value())) return bad("--lapidary-save needs a file");
+            options.lapidarySave = *v;
         } else if (argument == "--preset") {
             if (!(v = value())) return bad("--preset needs a name; dve_grow_plant --presets lists them");
             options.preset = *v;
@@ -648,6 +671,7 @@ std::pair<std::uint32_t, std::uint32_t> internal_size(const Options& options, co
         return {std::max(1U, static_cast<std::uint32_t>(static_cast<float>(windowWidth) * *options.renderScale)),
                 std::max(1U, static_cast<std::uint32_t>(static_cast<float>(windowHeight) * *options.renderScale))};
     }
+    if (options.lapidary) return {static_cast<std::uint32_t>(std::max(16, windowWidth)), static_cast<std::uint32_t>(std::max(9, windowHeight))}; // jewels need every pixel
     // Decision D5: 480x270 internal (scaled by the game's renderScale), upscaled to the window.
     const float scale = std::clamp(settings.renderScale, 0.25F, 2.0F);
     return {std::max(16U, static_cast<std::uint32_t>(480.0F * scale)),
@@ -827,7 +851,10 @@ int run(int argc, char** argv) {
 #endif
 
     // --- Plants -----------------------------------------------------------------------------
-    std::unique_ptr<vegetation::VegetationField> plants;
+    std::unique_ptr<vegetation::VegetationField> grownPlants;
+    std::unique_ptr<LapidaryBench> bench; // holds its own field
+    vegetation::VegetationField* plants = nullptr;
+    vegetation::VegetationViewpoint benchView; std::uint64_t benchRevision{};
     const vegetation::VegetationViewpoint* plantView = nullptr;
     if (!options.vegetation.empty() || !options.preset.empty()) {
         const auto start = Clock::now();
@@ -843,7 +870,8 @@ int run(int argc, char** argv) {
         }
         std::optional<vegetation::PlantQuality> quality;
         if (!options.vegetationQuality.empty()) quality = options.vegetationQuality == "film" ? vegetation::PlantQuality::Film : vegetation::PlantQuality::Game;
-        if (!(plants = vegetation::load_vegetation(text, quality, &error))) { std::cerr << "dve_player: " << (options.preset.empty() ? options.vegetation.string() : "preset " + options.preset) << ": " << error << '\n'; return kExitContentError; }
+        plants = (grownPlants = vegetation::load_vegetation(text, quality, &error)).get();
+        if (plants == nullptr) { std::cerr << "dve_player: " << (options.preset.empty() ? options.vegetation.string() : "preset " + options.preset) << ": " << error << '\n'; return kExitContentError; }
         if (options.season) plants->season = *options.season;
         if (options.wetness) plants->wetness = *options.wetness;
         if (options.rain) plants->rain = *options.rain;
@@ -855,6 +883,16 @@ int run(int argc, char** argv) {
         for (const auto& group : plants->groups) if (group.crystalVoxels && group.mineralVoxel > 0.0F && group.crystalVoxels->voxelSizeMeters > 1.001F * group.mineralVoxel)
             log("gem_voxels: " + group.plant->species + " has cubes of " + std::to_string(1000.0F * group.crystalVoxels->voxelSizeMeters) + " mm, the smallest that fit; asked for " + std::to_string(1000.0F * group.mineralVoxel) + " mm");
         if (!options.vulkan) log("plants are drawn with --renderer vulkan only; this renderer shows their ground");
+    }
+
+    if (options.lapidary) {
+        if (!options.vulkan || plants != nullptr) { std::cerr << "dve_player: --lapidary needs --renderer vulkan and goes without --vegetation and --preset\n"; return kExitUsage; }
+        LapidaryBenchOptions bo; bo.machines = options.lapidaryMachines; bo.stone = options.lapidaryStone;
+        if (options.lapidarySave) bo.save = *options.lapidarySave; else if (!options.headless && !app->save_directory().empty()) bo.save = app->save_directory() / "lapidary.txt";
+        if (bo.save.empty() || !std::filesystem::exists(bo.save)) bo.seed = options.headless ? 1U : static_cast<std::uint32_t>(std::chrono::system_clock::now().time_since_epoch().count() >> 8U);
+        if (!(bench = LapidaryBench::open(bo, &error)) || (!options.lapidaryKeys.empty() && !bench->play(options.lapidaryKeys, &error))) { std::cerr << "dve_player: " << error << '\n'; return kExitContentError; }
+        plants = &bench->field(); benchView = bench->view(); plantView = &benchView; benchRevision = plants->revision;
+        std::cout << "lapidary: " << bench->title() << std::endl;
     }
 
     // --- Renderer ---------------------------------------------------------------------------
@@ -899,6 +937,7 @@ int run(int argc, char** argv) {
             const float side = plants->gridSpacing * static_cast<float>(plants->gridSize);
             if (plants->ground) vulkanOptions.shadowDistanceMeters = std::min(vulkanOptions.shadowDistanceMeters, side * 0.75F + (plantView != nullptr ? std::hypot(plantView->position.x, plantView->position.z) : side));
         }
+        if (bench) vulkanOptions.shadowDistanceMeters = 1.2F;
         if (options.shadowDistance > 0.0F) vulkanOptions.shadowDistanceMeters = options.shadowDistance;
         if (options.shadowResolution > 0U) vulkanOptions.shadowCascadeResolution = options.shadowResolution;
         // Windowed play keeps the compiled shaders in the save folder; runs without a window write nothing extra.
@@ -1014,6 +1053,11 @@ int run(int argc, char** argv) {
             const float azimuth = options.sun->first * 0.017453293F, elevation = options.sun->second * 0.017453293F;
             view.environment.sunDirection = {std::sin(azimuth) * std::cos(elevation), std::sin(elevation), -std::cos(azimuth) * std::cos(elevation)};
         }
+        if (bench) {
+            if (benchRevision != plants->revision) { benchRevision = plants->revision; scaledCrystals.clear(); } // another stone may lie at the same address
+            benchView = bench->view(); bench->add_objects(objects); view.objects = objects;
+            view.camera.position = benchView.position; view.camera.target = benchView.target; view.camera.verticalFieldOfViewRadians = benchView.verticalFieldOfViewRadians; view.camera.nearPlane = 0.01F; view.camera.farPlane = 50.0F;
+        }
         if (plants) {
             const vegetation::VegetationLight& light = plantView != nullptr ? plantView->light : plants->light;
             if (light.azimuthDegrees && !options.sun) {
@@ -1035,7 +1079,7 @@ int run(int argc, char** argv) {
             view.environment.moreLamps = light.moreLamps; for (auto& m : view.environment.moreLamps) m.lamp.place.y += plants->height_at(m.lamp.place.x, m.lamp.place.z);
             { auto& e = view.environment; e.shadowFilter = light.shadowFilter; e.shadowTaps = light.shadowTaps > 0U ? light.shadowTaps : plants->quality == vegetation::PlantQuality::Film ? 32U : 16U; e.screenShadowMeters = light.contactMeters; e.shadowMaps = light.shadowMaps; e.virtualShadows = light.virtualShadows; e.virtualShadowDetail = light.virtualDetail; e.fieldShadowMeters = light.fieldMeters; e.fieldCellMeters = light.fieldCell; e.blobShadows = light.blobs; e.bakedShadowMeters = light.bakedCell; e.bakedCorners = light.bakedCorners; e.stencilShadows = light.stencilShadows; e.rayTracedShadows = light.rayShadows; e.shadowRays = static_cast<std::uint32_t>(light.shadowRays); e.gemLight = light.gemLight; e.gemLightTexels = light.gemTexels > 0.0F ? static_cast<std::uint32_t>(light.gemTexels) : plants->quality == vegetation::PlantQuality::Film ? 768U : 512U; e.planarShadows = light.planar; e.planarShadowHeight = light.planarHeight; e.lightProbeMeters = light.probeMeters; e.lightProbeBounces = static_cast<std::uint32_t>(light.probeBounces); e.shadowSoftnessRadians = light.sunSize * 0.017453293F; }
             if (light.dark > 0.0F) { const float left = 1.0F - light.dark; auto& e = view.environment; e.sunIntensity *= left; e.skyColor = {e.skyColor.x * left, e.skyColor.y * left, e.skyColor.z * left}; e.groundColor = {e.groundColor.x * left, e.groundColor.y * left, e.groundColor.z * left}; }
-            view.vegetation = plants.get();
+            view.vegetation = plants;
             view.vegetationSeconds = effectsSeconds;
             view.averageFrames = options.still;
             if (plants->ground) {
@@ -1194,6 +1238,7 @@ int run(int argc, char** argv) {
                 if (event.key == "l") { chosenLight = render::next_light_kind(shownLight); std::cout << "light: " << render::light_kind_name(*chosenLight) << std::endl; }
                 else { chosenSight = render::next_sight(shownSight); std::cout << "seeing: " << render::sight_name(*chosenSight) << std::endl; }
             }
+            if (bench && (event.type == platform::EventType::KeyDown || event.type == platform::EventType::KeyUp) && bench->key(event.key, event.type == platform::EventType::KeyDown)) continue;
             if (options.headless) app->handle_event(event);
             else pendingHostEvents.push_back(event);
             if (event.type == platform::EventType::KeyDown && event.key == "escape") app->request_quit();
@@ -1202,7 +1247,7 @@ int run(int argc, char** argv) {
                 renderer->window_resized(static_cast<std::uint32_t>(std::max(0, metrics.drawableWidth)),
                                          static_cast<std::uint32_t>(std::max(0, metrics.drawableHeight)));
             }
-            if (event.type == platform::EventType::WindowResized && options.renderScale) {
+            if (event.type == platform::EventType::WindowResized && (options.renderScale || (bench && !options.renderSize))) {
                 const auto [w, h] = internal_size(options, settings, event.width, event.height);
                 if (renderer->resize(w, h, &error)) {
                     renderWidth = w;
@@ -1274,13 +1319,14 @@ int run(int argc, char** argv) {
         const double minimumFrameSeconds = 1.0 / static_cast<double>(std::max(30U, settings.frameRateLimit));
         auto previous = Clock::now();
         auto previousInputNs = host.monotonic_nanoseconds();
-        auto lastReport = previous;
+        auto lastReport = previous; std::string benchTitle;
         while (!app->quit_requested()) {
             poll();
             const auto now = Clock::now();
             const double elapsed = std::chrono::duration<double>(now - previous).count();
             previous = now;
             cameraDt = static_cast<float>(elapsed);
+            if (bench) { bench->update(elapsed); if (benchTitle != bench->title()) { benchTitle = bench->title(); host.set_window_title(benchTitle); std::cout << benchTitle << std::endl; } }
             const auto inputNow = host.monotonic_nanoseconds();
             const auto tickBefore = app->tick_count();
             const auto phaseBefore = clock.accumulator;

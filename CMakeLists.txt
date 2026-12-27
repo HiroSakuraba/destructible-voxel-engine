@@ -2017,6 +2017,7 @@ add_library(dve_vegetation
     src/vegetation/granite.cpp
     src/vegetation/marble.cpp
     src/vegetation/slab.cpp
+    src/vegetation/lapidary.cpp
     src/vegetation/wall.cpp
     src/vegetation/quarry.cpp
     src/vegetation/quarry_paint.cpp
@@ -2090,6 +2091,7 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
     add_library(dve_player_runtime
         src/player/frame_image.cpp
         src/player/player_input.cpp
+        src/player/lapidary_bench.cpp
         src/player/cpu_player_renderer.cpp
         src/player/rtp_volume_pass.cpp
         src/player/player_app.cpp)
@@ -4606,7 +4608,7 @@ endif()
 if(DVE_BUILD_TESTS)
     add_executable(dve_vegetation_tests tests/test_vegetation.cpp)
     target_link_libraries(dve_vegetation_tests PRIVATE dve::vegetation)
-    foreach(part forms closed repeats dials lights gem-cuts gems cliffs columns crystals pockets metals ores ore-dials lodes lode-dials walls wall-dials wall-looks quarries quarry-dials quarry-looks caves cave-dials hollows hollow-dials cave-rocks cave-rock-dials slabs slab-dials marbles marble-dials ice ice-dials soil soil-dials roots burls tree-bark presets mistakes scenes)
+    foreach(part forms closed repeats dials lights gem-cuts lapidary gems cliffs columns crystals pockets metals ores ore-dials lodes lode-dials walls wall-dials wall-looks quarries quarry-dials quarry-looks caves cave-dials hollows hollow-dials cave-rocks cave-rock-dials slabs slab-dials marbles marble-dials ice ice-dials soil soil-dials roots burls tree-bark presets mistakes scenes)
         add_test(NAME dve_vegetation_${part}_tests COMMAND dve_vegetation_tests ${part})
     endforeach()
     foreach(part RANGE 3)

@@ -47,8 +47,10 @@ public:
     // False when what is left is too thin.
     bool cab(float ratio, float edge, std::string_view outline = "oval") {
         if (dome_.x > 0.0f) return false;
-        const float back = -reach({0, -1, 0}), line = back + std::max(edge, 0.01f), top = reach({0, 1, 0}); if (top - line < 0.05f) return false;
-        ratio = std::clamp(ratio, 1.0f, 3.0f); float wide = 1.0e9f, high = top - line;
+        const float top = reach({0, 1, 0}); float back = -reach({0, -1, 0}), line = back + std::max(edge, 0.01f); if (top - line < 0.05f) return false;
+        ratio = std::clamp(ratio, 1.0f, 3.0f); float wide = 0.0f, high = 0.0f;
+        for (int lift = 0; lift < 12; ++lift) { // a stone too tall for its width loses from the back, never from the face
+        wide = 1.0e9f;
         for (const auto& f : form_) { const float across = std::hypot(f.n.x * ratio, f.n.z); if (across > 0.05f) for (const float y : {back, line}) wide = std::min(wide, (f.d - f.n.y * y) / across); }
         // The dome has to lie inside every face that leans over it. Where they leave little room the outline becomes smaller instead of the dome flat
         for (int tries = 0; tries < 40; ++tries) {
@@ -56,6 +58,9 @@ public:
             for (const auto& f : form_) if (f.n.y > 0.05f) { const float room = f.d - f.n.y * line, side = 1.08f * wide * std::hypot(f.n.x * ratio, f.n.z), left = room * room - side * side; high = std::min(high, room <= 0.0f || left <= 0.0f ? 0.0f : std::sqrt(left) / f.n.y); }
             if (high > 0.45f * wide || high > 0.9f * (top - line)) break;
             wide *= 0.96f;
+        }
+        if (high <= kTallest * wide * 1.02f) break;
+        const float up = 0.7f * (high - kTallest * wide); back += up; line += up;
         }
         if (wide < 0.08f || high < 0.05f) return false;
         auto made = gem_detail::domed_outline(outline, ratio, wide * 0.99f, line - back, high); origin_ = origin_ + Vec3{0, line, 0}; form_ = std::move(made.form); dome_ = made.dome; return true;
@@ -101,6 +106,7 @@ public:
     }
 
 private:
+    static constexpr float kTallest = 0.72f; // height of a dome over half its width
     static constexpr float kSawn = 250.0f; // scratches of the saw
     bool face(Vec3 n, float d) {
         if (dome_.x > 0.0f) return false; // a dome is worn or sanded, not sawn

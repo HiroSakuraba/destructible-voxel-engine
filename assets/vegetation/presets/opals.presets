@@ -249,7 +249,7 @@ voxel 0.002
 
 preset opal-matrix-cut
 about Polished matrix opal: colour in the pores of dark quartzite
-tags gem opal black matrix polished pinfire rough matrix
+tags gem opal black matrix polished pinfire
 make gem:black-opal cut=rough crust=silcrete crust_rock_light=#6b5b4b crust_rock_color=#46392f crust_rock_dark=#231b15 hold=pores opal_share=0.5 effect=2.8 pattern=pinfire dead=0.05 wet=1 work=saw:0,1,0:0.35;saw:0,-1,0:0.35;grind:0,1,0:0.03 seed=23
 voxel 0.002
 
@@ -413,4 +413,88 @@ preset opal-fire-faceted
 about Orange fire opal with facets
 tags gem opal orange clear faceted
 make gem:fire-opal cut=oval pose=up
+voxel 0.002
+
+preset opal-wood-ring-slab
+about Slice of opalized wood: rings round the heart, blue and green opal in their cracks
+tags gem opal wood fossil brown blue green rings polished
+make gem:boulder-opal cut=rough ratio=1.25 crust=opalized-wood hold=rings opal_share=0.3 across=1 heart=0.25 wood_ring=0.13 crust_rock_light=#a88060 crust_rock_color=#74553f crust_rock_dark=#3c2a20 ironstone=0 effect=2.4 blue=440 red=560 work=saw:0,1,0:0.35;saw:0,-1,0:0.15;cab:1.25:0.1:0;sand:220x3;sand:600x4;sand:1200x4;sand:3000x4;sand:14000x5;sand:50000x5 seed=3
+voxel 0.002
+
+preset opal-wood-dark-rings
+about Dark opalized wood with a thin line of sparks in every growth ring
+tags gem opal wood fossil black green red rings polished
+make gem:black-opal cut=rough ratio=1.2 crust=opalized-wood hold=rings opal_share=0.12 opal_wander=0.6 across=1 heart=1.9 heart_turn=0 wood_ring=0.2 wood_wave=0.5 crust_rock_light=#4a4038 crust_rock_color=#302a26 crust_rock_dark=#171413 effect=3 pattern=pinfire dead=0.1 red=700 work=saw:0,1,0:0.2;saw:0,-1,0:0.2;sand:220x3;sand:600x4;sand:1200x4;sand:3000x4;sand:14000x5;sand:50000x5 seed=5
+voxel 0.002
+
+preset opal-wood-grain-violet
+about Golden wood grain with violet and blue opal running along it
+tags gem opal wood fossil brown violet blue polished
+make gem:boulder-opal cut=rough ratio=1.6 crust=opalized-wood hold=wood opal_share=0.32 heart=1.3 wood_ring=0.12 crust_rock_light=#b8935c crust_rock_color=#765a3c crust_rock_dark=#3a2a20 ironstone=0 effect=2.4 blue=410 red=540 work=saw:0,1,0:0.4;saw:0,-1,0:0.2;cab:1.6:0.14:0;sand:220x3;sand:600x4;sand:1200x4;sand:3000x4;sand:14000x5;sand:50000x5 seed=8
+voxel 0.002
+
+preset opal-wood-crystal-side
+about Dark wood with fine grain and clear opal along one side
+tags gem opal wood fossil brown clear rainbow polished
+make gem:crystal-opal cut=rough ratio=1.7 crust=opalized-wood hold=wood opal_share=0.36 opal_size=2.2 heart=1.6 wood_ring=0.09 wood_wave=0.5 crust_rock_light=#7c6048 crust_rock_color=#453428 crust_rock_dark=#1c1512 effect=2.2 haze=1.5 work=saw:0,1,0:0.45;saw:0,-1,0:0.2;cab:1.7:0.12:1;sand:220x3;sand:600x4;sand:1200x4;sand:3000x4;sand:14000x5;sand:50000x5 seed=12
+voxel 0.002
+
+preset opal-wood-bright
+about Bright blue and green opal with a few scraps of the old wood left in it
+tags gem opal wood fossil blue green rainbow polished
+make gem:crystal-opal cut=rough ratio=1.5 crust=opalized-wood hold=log opal_share=0.6 heart=1.5 crust_rock_light=#806448 crust_rock_color=#54402f crust_rock_dark=#2c1a12 color=#a8c0d8 haze=1.6 effect=2.8 blue=430 red=610 work=saw:0,1,0:0.45;saw:0,-1,0:0.15;cab:1.5:0.12:0;sand:220x3;sand:600x4;sand:1200x4;sand:3000x4;sand:14000x5;sand:50000x5 seed=15
+voxel 0.002
+
+preset opal-wood-blocks
+about Rough opalized wood broken along and across its grain, violet and blue opal between the blocks
+tags gem opal wood fossil brown violet blue rough rough matrix
+make gem:boulder-opal cut=rough ratio=1.7 broken=0.6 crust=opalized-wood hold=blocks opal_share=0.55 heart=1.5 crust_rock_light=#7d5f46 crust_rock_color=#4e3a2c crust_rock_dark=#251b16 ironstone=0 effect=2.4 blue=415 red=560 wet=0.8 seed=18
+voxel 0.002
+
+preset opal-wood-teal-slice
+about Log slice of turquoise opal with black rings and rays, a pale bark round it
+tags gem opal wood fossil turquoise black common slice polished
+make gem:white-opal cut=rough ratio=1.6 crust=opalized-wood hold=log opal_share=0.47 across=1 heart=0.35 wood_ring=0.12 crust_rock_light=#23302f crust_rock_color=#131a1b crust_rock_dark=#070909 bark=0.12 bark_color=#b8a588 bark_edge=#b06a24 color=#22b8ba depth=2.1 haze=1.6 effect=0 work=saw:0,1,0:0.12;saw:0,-1,0:0.12;sand:220x3;sand:600x4;sand:1200x4;sand:3000x4;sand:14000x5;sand:50000x5 seed=21
+voxel 0.002
+
+preset opal-wood-teal-leaf
+about Polished boat of teal opal with scraps of brown and black wood
+tags gem opal wood fossil turquoise green common polished
+make gem:white-opal cut=rough ratio=1.8 crust=opalized-wood hold=log opal_share=0.52 heart=1.4 crust_rock_light=#94714c crust_rock_color=#4a3a2e crust_rock_dark=#141414 color=#12a8ac depth=2.2 haze=1.2 effect=0 work=saw:0,1,0:0.35;saw:0,-1,0:0.1;cab:1.75:0.12:2;sand:220x3;sand:600x4;sand:1200x4;sand:3000x4;sand:14000x5;sand:50000x5 seed=24
+voxel 0.002
+
+preset opal-wood-teal-rough
+about Wet chunk of a log: turquoise layers between black and cream wood under brown bark
+tags gem opal wood fossil turquoise common rough rough matrix
+make gem:white-opal cut=rough ratio=1.5 broken=0.8 crust=opalized-wood hold=wood opal_share=0.34 heart=1.4 crust_rock_light=#c9b48c crust_rock_color=#5f4a36 crust_rock_dark=#15120f crust_streaks=0.3 crust_streak_color=#8a4326 color=#16acb2 depth=2.2 haze=1.2 effect=0 wet=1 seed=27
+voxel 0.002
+
+preset opal-wood-teal-split
+about Split log: a band of green and turquoise opal in cream wood under orange bark
+tags gem opal wood fossil turquoise green common rough rough matrix
+make gem:white-opal cut=rough ratio=1.5 broken=0.3 crust=opalized-wood hold=log opal_share=0.52 opal_size=1.6 heart=1.7 bark=0.13 bark_color=#a4683c bark_edge=#d08a34 crust_rock_light=#e0cba4 crust_rock_color=#a98a66 crust_rock_dark=#1d1a18 color=#20b096 depth=2.2 haze=1.2 effect=0 wet=1 work=saw:0,0.5,0.86:0.15 seed=30
+voxel 0.002
+
+preset opal-wood-red
+about Slice of a log turned red and orange, teal opal in its cracks, still in gravelly rock
+tags gem opal wood fossil red orange teal common slice polished
+make gem:white-opal cut=rough ratio=1.2 crust=opalized-wood hold=rings opal_share=0.16 across=1 heart=0.5 wood_ring=0.2 bark=0.2 bark_color=#c9b89a bark_edge=#1f6a66 crust_rock_light=#e08a24 crust_rock_color=#c4491a crust_rock_dark=#4e120c crust_streaks=0.4 crust_streak_color=#8c1010 color=#30a89c depth=2 haze=2 effect=0 work=saw:0,1,0:0.1;saw:0,-1,0:0.2;sand:220x3;sand:600x4;sand:1200x4;sand:3000x4;sand:14000x5;sand:50000x5 seed=33
+voxel 0.002
+
+preset opal-wood-petrified
+about Broken petrified wood in grey and tan with red streaks and glassy common opal
+tags gem opal wood fossil grey red common rough rough matrix
+make gem:white-opal cut=rough ratio=1.5 broken=0.8 crust=opalized-wood hold=wood opal_share=0.34 heart=1.5 crust_rock_light=#d8b98a crust_rock_color=#96704c crust_rock_dark=#3d342f crust_streaks=0.6 crust_streak_color=#a83018 color=#7c8084 depth=1.6 effect=0 wet=0.5 seed=36
+voxel 0.002
+
+preset opal-pipe-ironstone
+about Polished ironstone with a pipe of blue opal cracked crosswise
+tags gem opal ironstone brown blue polished
+make gem:boulder-opal cut=rough ratio=1.8 crust=ironstone hold=seam opal_share=0.22 opal_size=1.6 opal_wander=0.4 opal_dip=1.6 ironstone=0 effect=2.6 blue=430 red=540 fractures=0.6 work=saw:0,1,0:0.4;saw:0,-1,0:0.2;cab:1.8:0.14:0;sand:220x3;sand:600x4;sand:1200x4;sand:3000x4;sand:14000x5;sand:50000x5 seed=39
+voxel 0.002
+
+preset opal-boulder-violet
+about Polished boulder opal: violet and blue between islands of ironstone
+tags gem opal ironstone brown violet blue polished
+make gem:boulder-opal cut=rough ratio=1.5 crust=ironstone hold=veins opal_share=0.95 opal_size=1.1 ironstone=0 effect=2.6 blue=405 red=520 work=saw:0,1,0:0.45;saw:0,-1,0:0.2;cab:1.5:0.14:1;sand:220x3;sand:600x4;sand:1200x4;sand:3000x4;sand:14000x5;sand:50000x5 seed=42
 voxel 0.002

@@ -1,7 +1,7 @@
 #pragma once
 // How opal lies in the rock it grew in. A stone is opal through and through; the rock covers and fills it except where
 // one of these patterns leaves an opening: seams, a net of cracks, pores, gas bubbles, a star in a thunderegg, wood.
-#include "dve/geology/geology_math.hpp"
+#include "wood_grain.hpp"
 
 #include <algorithm>
 #include <array>
@@ -11,11 +11,11 @@
 
 namespace dve::vegetation {
 struct OpalHost {
-    enum class Hold : std::uint8_t { Skin, Seam, Veins, Pores, Bubbles, Egg, Wood, Shell };
-    static constexpr std::array<const char*, 8> kNames{"skin", "seam", "veins", "pores", "bubbles", "egg", "wood", "shell"};
+    enum class Hold : std::uint8_t { Skin, Seam, Veins, Pores, Bubbles, Egg, Wood, Shell, Rings, Blocks, Log };
+    static constexpr std::array<const char*, 11> kNames{"skin", "seam", "veins", "pores", "bubbles", "egg", "wood", "shell", "rings", "blocks", "log"};
     Hold hold{Hold::Skin};
     float share{0.4F}, size{1.0F}, wave{1.0F}, dip{0.2F}, long_{1.0F}; // how much opal shows, how large its pieces, how much they wander, how steep they lie, length of the stone
-    std::uint32_t salt{};
+    std::uint32_t salt{}; WoodGrain wood{};
 
     // Above 0 inside the opal, in units of the stone's half height; below 0 in the rock
     [[nodiscard]] float opal(geo::Vec3 q) const noexcept {
@@ -35,11 +35,23 @@ struct OpalHost {
             float best = -1.0F; for (int o = 0; o < 3; ++o) { const float f = (o == 0 ? 2.1F : o == 1 ? 4.2F : 8.5F) / size; const geo::Vec3 w{q.x * f * 0.72F, q.y * f * (1.0F + dip), q.z * f}; const Cell c = cell(w + geo::Vec3{0.12F * cloud(q * 4.0F, 2, 41U), 0.12F * cloud(q * 4.0F, 2, 42U), 0} * wave, 43U + static_cast<std::uint32_t>(o)); if (c.code < share * 1.5F) best = std::max(best, (0.18F + 0.27F * c.other - c.first) / f); } return best;
         }
         case Hold::Egg: { // the hollow of a thunderegg: pressed open, so its walls bulge inwards and it ends in points
-            const geo::Vec3 p{q.x / long_, q.y, q.z}; const float l = std::max(geo::length3(p), 1.0e-4F); const geo::Vec3 d = p * (1.0F / l); float point = -1.0F; for (int i = 0; i < 11; ++i) { const float y = 1.0F - 2.0F * (static_cast<float>(i) + 0.5F) / 11.0F, a = 2.3999632F * static_cast<float>(i) + 2.0F * part(static_cast<float>(i), 1.0F, 0.0F, 51U), r = std::sqrt(1.0F - y * y); point = std::max(point, geo::dot3(d, geo::normalize3({r * std::cos(a), y, r * std::sin(a)})) + 0.05F * (part(static_cast<float>(i), 2.0F, 0.0F, 52U) - 0.5F)); }
-            const float away = std::acos(std::clamp(point, -1.0F, 1.0F)), tip = 0.17F + 0.75F * std::exp(-3.4F * away); return 0.55F * (tip * (0.62F + 0.95F * share) * size - l + 0.05F * wave * cloud(q * 3.0F, 3, 53U));
+            const geo::Vec3 p{q.x / long_, q.y, q.z}; const float l = std::max(geo::length3(p), 1.0e-4F); const geo::Vec3 d = p * (1.0F / l); float point = -1.0F; for (int i = 0; i < 16; ++i) { const float y = 1.0F - 2.0F * (static_cast<float>(i) + 0.5F) / 16.0F, a = 2.3999632F * static_cast<float>(i) + 0.7F * part(static_cast<float>(i), 1.0F, 0.0F, 51U), r = std::sqrt(1.0F - y * y); point = std::max(point, geo::dot3(d, geo::normalize3({r * std::cos(a), y, r * std::sin(a)})) + 0.05F * (part(static_cast<float>(i), 2.0F, 0.0F, 52U) - 0.5F)); }
+            const float away = std::acos(std::clamp(point, -1.0F, 1.0F)), tip = 0.27F + 0.55F * std::exp(-3.6F * away); return 0.55F * (tip * (0.62F + 0.95F * share) * size - l + 0.05F * wave * cloud(q * 3.0F, 3, 53U));
         }
-        case Hold::Wood: { // along the grain: rays and rings where the wood was gone before the opal came
-            const float rings = std::sqrt((q.y + 1.5F) * (q.y + 1.5F) + q.z * q.z) + 0.05F * wave * cloud(q * 1.5F, 3, 61U), n = geo::fbm_3d({q.x * 0.9F, rings * 7.0F / size, std::atan2(q.z, q.y + 1.5F) * 5.0F / size}, 3, salt + 62U), big = cloud({q.x * 0.7F, q.y * 1.8F, q.z * 1.8F}, 3, 63U); return 0.075F * size * (n + 1.1F * big + 1.6F * (share - 0.42F)) * 2.0F;
+        case Hold::Wood: { // along the grain, where the wood was gone before the opal came
+            const auto w = wood.at(q); const float n = cloud({w.x * 0.9F, w.ring * 0.85F / size, w.angle * w.radius * 3.0F / size}, 3, 62U), big = cloud({w.x * 0.6F, w.ring * 0.22F, w.angle * w.radius}, 3, 63U); return 0.12F * size * (n + 1.2F * big + 1.6F * (share - 0.42F));
+        }
+        case Hold::Rings: { // the tree dried and parted between its rings; short cracks run from one to the next
+            const auto w = wood.at(q); const float k = std::round(w.ring / size), from = std::abs(w.ring / size - k) * wood.ring * size, wide = 1.0F + 2.6F * wave * cloud({w.x * 0.9F, k * 3.7F, w.angle * (1.2F + 0.8F * w.radius)}, 3, 81U), here = 0.55F + 0.9F * part(k, 0.0F, 0.0F, 82U);
+            const float between = std::floor(w.ring / size), rays = std::floor(4.0F + 1.7F * between * size), t = w.angle * rays / 6.2831853F + part(between, 0.0F, 0.0F, 83U) + 0.12F * cloud(q * 6.0F, 2, 84U), side = std::abs(t - std::round(t)) * 6.2831853F / rays * w.radius, open = 1.0F + 3.2F * cloud({w.x * 1.2F, between * 1.3F, std::round(t) * 2.3F}, 2, 85U) - 0.7F;
+            return std::max(wood.ring * size * (0.015F + 0.30F * share) * wide * here - from, wood.ring * size * 0.16F * share * open - side);
+        }
+        case Hold::Blocks: { // broken along and across the grain into short blocks
+            const auto w = wood.at(q); const float group = 2.6F * size, k = std::round(w.ring / group), from = std::abs(w.ring / group - k) * group * wood.ring, inner = std::floor(w.ring / group), step = 0.46F * size, t = w.x / step + 3.0F * part(inner, 0.0F, 0.0F, 91U) + 0.10F * cloud(q * 5.0F, 2, 92U), across = std::abs(t - std::round(t)) * step;
+            const float a = share * (0.10F + 0.26F * wave * cloud(q * 1.9F, 3, 93U)) * size, b = share * (0.07F + 0.30F * wave * cloud({q.x * 1.3F, inner * 2.1F, std::round(t) * 1.7F}, 2, 94U)) * size; return std::max(a - from, b - across);
+        }
+        case Hold::Log: { // nearly all of it is opal; black wood stays in rings, rays and scraps
+            const auto w = wood.at(q); const float year = 0.24F * std::sin(6.2831853F * w.ring / size), left = 0.75F * cloud({w.x * 0.7F, w.ring * 0.5F / size, w.angle * 2.2F}, 3, 95U) + 0.55F * cloud({w.x * 0.9F, w.ring * 0.13F, w.angle * 13.0F}, 3, 96U); return 0.10F * size * (1.9F * share - 0.66F - year - wave * left);
         }
         case Hold::Shell: { // a skin of opal round a core of rock, cracked through to the middle
             const geo::Vec3 p{q.x / long_, q.y, q.z}; const float l = geo::length3(p), ring = 0.5F * share * (0.5F + 1.2F * cloud(q * 1.3F, 3, 71U)) - std::abs(l - 0.74F - 0.10F * wave * cloud(q * 1.7F, 3, 72U)); const float f = 1.5F / size; const Cell c = cell(q * f + geo::Vec3{cloud(q * 2.0F, 3, 73U), cloud(q * 2.0F, 3, 74U), 0} * 0.4F, 75U); const float crack = l < 0.8F ? (0.09F * share * (1.0F + 2.0F * cloud(q * 1.9F, 2, 76U)) - 0.5F * (c.second - c.first)) / f : -1.0F; return std::max(ring, crack);

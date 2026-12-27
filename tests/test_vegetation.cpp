@@ -5,14 +5,18 @@
 #include "dve/geology/gem_cuts.hpp"
 #include "dve/geology/gem_cutting.hpp"
 #include "dve/geology/mineral_specimens.hpp"
+#include "dve/lapidary.hpp"
 
 #include <algorithm>
+#include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
 #include <span>
 #include <set>
+#include <sstream>
 #include <string>
 
 using namespace dve;
@@ -670,11 +674,54 @@ void lights() {
 }
 } // namespace
 
+// Gem cutting as a game: the rules, the score, the lock on opalized wood, and progress that survives a restart
+void lapidaryGame() {
+    using namespace dve::lapidary; std::string error; const auto all = stones(&error); std::size_t wood = 0; for (const auto& s : all) { wood += s.wood ? 1U : 0U; check(s.make.find(" work=") == std::string::npos && s.make.find(" size=") == std::string::npos, s.name + " is still rough"); }
+    check(all.size() > 40U && wood >= 10U, "a box full of roughs, wood among them: " + std::to_string(all.size()) + ", " + std::to_string(wood) + " " + error); check(!all.front().wood && all.back().wood, "wood lies at the bottom of the box");
+    const auto grown = [&](const Game& g) { PlantSpec spec; PlantAsset out; std::string e; const std::string make = g.make(); std::istringstream in(make); in >> spec.species; for (std::string w; in >> w;) { const auto at = w.find('='); if (w.substr(0, at) == "seed") spec.seed = static_cast<std::uint32_t>(std::stoul(w.substr(at + 1U))); else spec.settings[w.substr(0, at)] = w.substr(at + 1U); }
+        check(grow_plant(spec, out, &e), make + ": " + e); check(out.gem != nullptr, "the stone knows itself"); return out; };
+    Rules rules; rules.unlockHours = 0.001; rules.unlockProCuts = 2; Game g(rules, all, 5U); check(!g.work(&error) && !g.ready(), "no work on an empty bench"); check(g.finish().points == 0.0F && g.finished() == 0, "nothing finished");
+    const std::string first_wood = std::find_if(all.begin(), all.end(), [](const Stone& s) { return s.wood; })->name; check(!g.take(first_wood, &error) && error.find("pro cuts") != std::string::npos, "wood is locked: " + error); check(!g.take("no-such-stone", &error), "unknown stone");
+    for (int i = 0; i < 60; ++i) { g.take_next(); check(g.stone() != nullptr && !g.stone()->wood, "the box gives no wood yet"); }
+    g.tick(100.0); check(g.hours() == 0.0, "time does not run without a stone");
+
+    // One stone from rough to finished: the game and the grown stone have to agree after every machine
+    check(g.take("crystal-opal", &error) || g.take(all.front().name, &error), error); { auto a = grown(g); g.lay_down(a.gem); } check(g.ready(), "on the bench"); const Score rough = g.judge(); check(rough.points == 0.0F && rough.words == "still rough", "no points for doing nothing");
+    g.choose(Machine::Saw); check(g.way().y == 1.0F, "the saw starts from above"); const float before = g.blade_at(); g.more(0.2F); check(g.blade_at() < before, "deeper"); check(g.work(&error), "saw: " + error); g.aim(0.0F, -180.0F); check(g.way().y == -1.0F, "from below"); g.more(-0.3F); check(g.work(&error), "back: " + error); const float sawn = g.judge().polish;
+    { Game flat(rules, all, 5U); check(flat.take(g.stone()->name, &error), error); auto a = grown(flat); flat.lay_down(a.gem); flat.choose(Machine::Saw); check(flat.work(&error), error); flat.choose(Machine::Polish); for (int i = 0; i < 8; ++i) { for (int k = 0; k < 4; ++k) check(flat.work(&error), error); flat.next_grit(); } check(!flat.judge().pro, "no pro cut with one flat side: " + std::to_string(flat.judge().points)); flat.choose(Machine::Dome); check(!flat.work(&error) && error.find("flat back") != std::string::npos, "a dome needs a back: " + error); }
+    g.choose(Machine::Dome); check(g.work(&error), "dome: " + error); check(g.judge().shape == 1.0F, "a dome"); const std::string held = g.steps(); g.choose(Machine::Saw); check(!g.work(&error) && g.steps() == held, "no saw on a dome, and nothing changed"); g.choose(Machine::Grinder); check(g.work(&error), "wear: " + error);
+    g.choose(Machine::Polish); for (int i = 0; i < 8; ++i) { for (int k = 0; k < 4; ++k) check(g.work(&error), "sand: " + error); g.next_grit(); } const Score s = g.judge(); check(s.polish > 0.95F && sawn < 0.2F, "polished: " + std::to_string(s.polish)); check(s.points > 0.0F && s.points <= 100.0F, "points");
+    { auto a = grown(g); const Game was = g; g.lay_down(a.gem); const Score again = g.judge(); check(std::abs(again.points - s.points) < 1.5F, "the grown stone is worth what the game said: " + std::to_string(again.points) + " and " + std::to_string(s.points)); check(g.steps() == was.steps(), "same steps"); }
+
+    // While it is being cut the stone comes back coarser and far quicker, and is the same stone
+    { Game live(rules, all, 5U); check(live.take("opal-boulder-seam", &error), error); std::array<double, 3> took{}; std::size_t full = 0; for (int i = 0; i < 3; ++i) {
+        PlantSpec spec; std::istringstream in(live.make() + (i > 0 ? " draft=1" : "")); in >> spec.species; for (std::string w; in >> w;) { const auto at = w.find('='); if (w.substr(0, at) == "seed") spec.seed = static_cast<std::uint32_t>(std::stoul(w.substr(at + 1U))); else spec.settings[w.substr(0, at)] = w.substr(at + 1U); }
+        const auto start = std::chrono::steady_clock::now(); PlantAsset out; check(grow_plant(spec, out, &error), error); took[static_cast<std::size_t>(i)] = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(); check(out.gem && !out.levels.empty() && !out.levels.front().indices.empty(), "a stone");
+        if (i == 0) { full = out.levels.front().indices.size(); live.lay_down(out.gem); } else { check(out.levels.size() == 1U && out.levels.front().indices.size() < full, "a coarser one, for near only"); const auto a = out.gem->look(out.gem->piece), b = live.judge().words == "still rough" ? a : out.gem->look(out.gem->piece); check(a.colour == b.colour, "same colour"); check(std::abs(out.maximum.x - out.minimum.x) > 0.02F, "as large as before"); }
+        if (i == 1) { live.choose(Machine::Saw); check(live.work(&error), error); } }
+      std::cout << "regrowing after a cut: " << took[2] << " ms, picked up: " << took[1] << " ms, in full: " << took[0] << " ms\n"; check(took[2] < took[0], "a cut is quicker than a new stone"); }
+
+    // Progress as text, there and back; damaged texts change nothing
+    for (int i = 0; i < 3; ++i) g.tick(0.5); const std::string text = g.save(); Game h(rules, all, 5U); check(h.load(text, &error), error); check(h.save() == text && h.make() == g.make(), "the same bench after a restart");
+    for (const std::string bad : {std::string("nonsense"), std::string("dve-lapidary 1\nseconds -4\n"), std::string("dve-lapidary 1\nseconds nan\n"), std::string("dve-lapidary 1\npro 5\nfinished 1\n"), std::string("dve-lapidary 1\nstone nothing\n"), std::string("dve-lapidary 1\nwork saw:0,1,0:1\n"), "dve-lapidary 1\nstone " + first_wood + "\n", std::string(70000U, 'x')}) { check(!h.load(bad, &error) && !error.empty(), "refused: " + bad.substr(0, 40)); check(h.save() == text, "nothing changed"); }
+
+    // What spoils a rough: nothing without the dial, and with it every kind of flaw somewhere, colour never where rock is
+    { dve::geo::OpalSeam seam; seam.phase = {1.1F, 2.3F, 4.0F}; const auto sum = [&] { std::array<float, 4> all_{}; for (int x = -20; x <= 20; ++x) for (int y = -20; y <= 20; ++y) for (int z = -20; z <= 20; ++z) { const auto s = dve::geo::opal_seam_at(seam, {static_cast<float>(x) * 0.05F, static_cast<float>(y) * 0.05F, static_cast<float>(z) * 0.05F}); all_[0] += s.colour; all_[1] += s.rock; all_[2] += s.crack; all_[3] += s.speck; check(s.colour <= 1.001F - s.rock && s.colour >= 0.0F, "no colour in rock"); } return all_; };
+      const auto clean = sum(); check(clean[1] == 0.0F && clean[2] == 0.0F && clean[3] == 0.0F, "a sound stone has no flaws"); seam.tongues = 1.0F; seam.cracks = 3.0F; seam.specks = 1.0F; const auto bad = sum(); check(bad[0] < clean[0] && bad[1] > 0.0F && bad[2] > 0.0F && bad[3] > 0.0F, "rock, cracks and specks"); seam = {}; seam.phase = {1.1F, 2.3F, 4.0F}; seam.bars = 2; seam.thick = 0.3F; seam.gap = 0.6F; const float even = sum()[0]; seam.uneven = 1.0F; const float broken = sum()[0]; check(broken < 0.95F * even && broken > 0.2F * even, "bars thin out but do not vanish"); }
+    // No two roughs out of the box are alike, all of them grow, and a restart brings back the very one
+    { Rules open = rules; open.unlockHours = 0.0; Game box(open, all, 9U); std::set<std::string> seen; for (int i = 0; i < 4; ++i) { check(box.take(first_wood, &error), error); check(seen.insert(box.make()).second, "another piece"); check(box.size() > 0.6F * open.sizeMeters && box.size() < 1.55F * open.sizeMeters, "a likely size"); PlantSpec spec; std::istringstream in(box.make() + " draft=1"); in >> spec.species; for (std::string w; in >> w;) { const auto at = w.find('='); if (w.substr(0, at) == "seed") spec.seed = static_cast<std::uint32_t>(std::stoul(w.substr(at + 1U))); else spec.settings[w.substr(0, at)] = w.substr(at + 1U); } PlantAsset out; check(grow_plant(spec, out, &error), box.make() + ": " + error); }
+      Game again(open, all, 9U); check(again.load(box.save(), &error), error); check(again.make() == box.make(), "the same rough after a restart: " + again.make() + " and " + box.make()); check(!again.load("dve-lapidary 1\nrare 3\npro 1\nfinished 4\n", &error), "more rare cuts than pro cuts"); }
+
+    // Wood opens after the hours, or after the cuts
+    { Game slow(rules, all, 1U); check(slow.take(all.front().name, &error), error); auto a = grown(slow); slow.lay_down(a.gem); slow.tick(3600.0); check(!slow.wood_open(), "a slept machine is not an hour of work"); for (int i = 0; i < 5; ++i) slow.tick(1.0); check(slow.wood_open() && slow.take(first_wood, &error), "opened by time: " + error); }
+    { Rules easy = rules; easy.unlockHours = 1000.0; easy.proScore = 1.0F; Game quick(easy, all, 1U); const auto a = [&] { check(quick.take(all.front().name, &error), error); return grown(quick); }(); for (int i = 0; i < 2; ++i) { check(!quick.wood_open(), "still locked"); check(quick.take(all.front().name, &error), error); quick.lay_down(a.gem); quick.choose(Machine::Grinder); quick.choose(Machine::Saw); quick.aim(0.0F, -180.0F); check(quick.work(&error), error); quick.choose(Machine::Dome); check(quick.work(&error), error); check(quick.finish().pro, "a pro cut by easy rules"); } check(quick.wood_open() && quick.pro_cuts() == 2 && quick.stone() == nullptr, "opened by cuts"); }
+}
+
 int main(int argc, char** argv) {
     const std::string what = argc > 1 ? argv[1] : "forms";
     if (what == "kinds") every_kind(argc > 2 ? static_cast<std::size_t>(std::atoi(argv[2])) : 0U, argc > 3 ? static_cast<std::size_t>(std::atoi(argv[3])) : 1U);
     else if (what == "produce" || what == "produce-dials") produce(what == "produce-dials", argc > 2 ? static_cast<std::size_t>(std::atoi(argv[2])) : 0U, argc > 3 ? static_cast<std::size_t>(std::atoi(argv[3])) : 1U); else if (what == "orchards") orchards(argc > 2 ? static_cast<std::size_t>(std::atoi(argv[2])) : 0U, argc > 3 ? static_cast<std::size_t>(std::atoi(argv[3])) : 1U); else if (what == "bends") bends(argc > 2 ? static_cast<std::size_t>(std::atoi(argv[2])) : 0U, argc > 3 ? static_cast<std::size_t>(std::atoi(argv[3])) : 1U); else if (what == "garden" || what == "garden-dials") garden(what == "garden-dials", argc > 2 ? static_cast<std::size_t>(std::atoi(argv[2])) : 0U, argc > 3 ? static_cast<std::size_t>(std::atoi(argv[3])) : 1U); else if (what == "marbles" || what == "marble-dials") marbles(what == "marble-dials");
-    else if (what == "lights") lights(); else if (what == "gem-cuts") gemCuts(); else if (what == "gems") gems();
+    else if (what == "lights") lights(); else if (what == "gem-cuts") gemCuts(); else if (what == "lapidary") lapidaryGame(); else if (what == "gems") gems();
     else if (what == "forms") { forms(); solids(); } else if (what == "quarries" || what == "quarry-dials" || what == "quarry-looks") quarries(what); else if (what == "banks" || what == "bank-dials") banks(what == "bank-dials", argc > 2 ? static_cast<std::size_t>(std::atoi(argv[2])) : 0U, argc > 3 ? static_cast<std::size_t>(std::atoi(argv[3])) : 1U); else if (what == "roots") roots(); else if (what == "burls") burls(); else if (what == "tree-bark") treeBark(); else if (what == "closed") closed_and_still(); else if (what == "repeats") repeats(); else if (what == "dials") dials(); else if (what == "caves") caves(false); else if (what == "ice") ice(false); else if (what == "ice-dials") ice(true); else if (what == "soil") soil(false); else if (what == "soil-dials") soil(true); else if (what == "cave-dials") caves(true); else if (what == "presets") presets(); else if (what == "every-slab") every_slab(argc > 2 ? static_cast<std::size_t>(std::atoi(argv[2])) : 0U, argc > 3 ? static_cast<std::size_t>(std::atoi(argv[3])) : 1U); else if (what == "slabs") slabs(false); else if (what == "walls" || what == "wall-dials" || what == "wall-looks") walls(what); else if (what == "slab-dials") slabs(true); else if (what == "cave-rocks") caveRocks(false); else if (what == "cave-rock-dials") caveRocks(true); else if (what == "hollows") hollows(false); else if (what == "hollow-dials") hollows(true); else if (what == "lodes") lodes(false); else if (what == "lode-dials") lodes(true); else if (what == "crystals") crystals(); else if (what == "pockets") pockets(); else if (what == "metals") metals(); else if (what == "ores") ores(); else if (what == "ore-dials") ore_dials(); else if (what == "cliffs" || what == "columns") cliffs(what == "columns"); else if (what == "mistakes") mistakes(); else if (what == "scenes") scenes(); else { std::cerr << "unknown part " << what << '\n'; return 2; }
     if (failures == 0) std::cout << "vegetation tests passed: " << what << '\n';
     return failures == 0 ? 0 : 1;

@@ -48,6 +48,7 @@ bool place_specimen(std::shared_ptr<geo::SpecimenScene> made, float size, float 
     const auto metres = [&](geo::Vec3 q) { return f((q - crust->mid) * unit); };
     if (crust != nullptr) { // the outermost point of the host in each direction
         Rock::Wrap w; w.half = f(crust->half * unit); w.surface = [&](Float3 from, Float3 way) { const geo::Vec3 p = v(from) * (1.0F / unit), d = v(way); const float end = 2.0F * std::max({crust->half.x, crust->half.y, crust->half.z}); float t = 0.0F; for (int i = 0; i < 120 && t < end; ++i) { const float gap = crust->skin ? crust->skin(crust->mid + p + d * t) : made->host(crust->mid + p + d * t); if (gap < 0.003F) break; t += std::max(0.8F * gap, 0.004F); } return (from + way * (t * unit)); };
+        w.polish = crust->polish; w.tone = crust->tone; w.edge = crust->edge; if (crust->bark) w.bark = [&](Float3 p) { return crust->bark(crust->mid + v(p) * (1.0F / unit)); };
         w.cut = [&](Float3 p) { return crust->cut(crust->mid + v(p) * (1.0F / unit)); }; const std::size_t to = part[made->host_material]; const bool ages = out.materials[to].ages; out.materials[to] = crust->rock->wrap(crust->texels, w); out.materials[to].ages = ages;
     }
     if (out.materials.empty()) { PlantMaterial p; p.ages = false; out.materials.push_back(std::move(p)); }
@@ -68,7 +69,7 @@ bool place_specimen(std::shared_ptr<geo::SpecimenScene> made, float size, float 
 
     // The solid part: exact faces near the eye; farther away the rock is coarser and the smallest crystals are left out
     const float longest = std::max({wide.x, wide.y, wide.z});
-    for (int level = 0; level < 4; ++level) {
+    for (int level = 0; level < (crust != nullptr && crust->near_only ? 1 : 4); ++level) {
         geo::SpecimenScene solid = *made; std::erase_if(solid.crystals, [&](const geo::SpecimenCrystal& k) { return clear_kind(made->materials[k.material]) || (level > 0 && std::max({k.hi.x - k.lo.x, k.hi.y - k.lo.y, k.hi.z - k.lo.z}) < longest * std::array<float, 4>{0.0F, 0.012F, 0.03F, 0.07F}[static_cast<std::size_t>(level)]); });
         if (level > 0 && solid.host) geo::set_host(solid, solid.host, solid.host_min, solid.host_max, solid.host_cell * static_cast<float>(1 << level), solid.host_material);
         const geo::PolygonMesh mesh = geo::specimen_facet_mesh(solid); Builder b{out.materials.size()}; std::map<std::array<std::uint32_t, 3>, std::uint32_t> known;

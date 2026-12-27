@@ -59,20 +59,44 @@ struct OpalSeam {
     float polish{1.0f};         // 0 as sawn, 1 a mirror
     int   natural{0};           // faces that are still as they broke, first in the form: glassy, not ground
     Vec3  origin{};             // where the middle of the worked stone lies in the uncut one
+    // What spoils most rough opal, each from 0 (none)
+    float uneven{};             // bars thin out, break off and wander
+    float tongues{};            // up to three fingers of rock that reach in from the skin: how thick
+    Vec3  tongue_tone{0.44f, 0.345f, 0.23f}; // their colour: sand, clay or ironstone, as the rock outside
+    float cracks{};             // how many, up to 4; each runs in from one side
+    float specks{};             // five dark inclusions: how big
+    [[nodiscard]] bool plain() const noexcept { return bars <= 0 && tongues <= 0.0f && cracks < 0.5f && specks <= 0.0f; }
 };
-struct OpalSpot { float colour{1.0f}, rock{0.0f}; }; // 0 to 1: play of colour, ironstone
+struct OpalSpot { float colour{1.0f}, rock{0.0f}, crack{0.0f}, speck{0.0f}; }; // 0 to 1: play of colour, ironstone, a crack, a dark inclusion
 [[nodiscard]] inline OpalSpot opal_seam_at(const OpalSeam& s, Vec3 q) noexcept {
-    if (s.bars <= 0) return {};
+    if (s.plain()) return {};
     const auto smooth = [](float a, float b, float x) { const float t = std::clamp((x - a) / (b - a), 0.0f, 1.0f); return t * t * (3.0f - 2.0f * t); };
-    const float swell = s.wave * (std::sin(1.7f * q.x + s.phase.x) + 0.6f * std::sin(2.3f * q.z + s.phase.y) + 0.35f * std::sin(3.9f * (q.x + q.z) + s.phase.z));
-    const float y = q.y - s.shift - s.dip_x * q.x - s.dip_z * q.z - swell; OpalSpot out{0.0f, 0.0f};
+    const float swell = s.wave * (std::sin(1.7f * q.x + s.phase.x) + 0.6f * std::sin(2.3f * q.z + s.phase.y) + 0.35f * std::sin(3.9f * (q.x + q.z) + s.phase.z)) + 0.07f * s.uneven * std::sin(4.6f * q.x + s.phase.y) * std::sin(5.1f * q.z + s.phase.x);
+    const float y = q.y - s.shift - s.dip_x * q.x - s.dip_z * q.z - swell; OpalSpot out{s.bars > 0 ? 0.0f : 1.0f, 0.0f, 0.0f, 0.0f};
     for (int k = 0; k < s.bars; ++k) { // bars swell and pinch out, and not every one is bright
         const float n = static_cast<float>(k), middle = (n - 0.5f * static_cast<float>(s.bars - 1)) * s.gap;
-        const float half = 0.5f * s.thick * std::max(0.0f, 0.85f + 0.55f * std::sin(1.3f * q.x + s.phase.y + 2.1f * n) + 0.40f * std::sin(1.9f * q.z + s.phase.z + 1.3f * n));
+        const float patch = std::sin(4.1f * q.x + s.phase.z + 1.7f * n) * std::sin(3.7f * q.z + s.phase.x + 2.9f * n) + 0.5f * std::sin(6.3f * (q.x - q.z) + s.phase.y + n);
+        const float half = 0.5f * s.thick * (1.0f - s.uneven * smooth(0.0f, 0.7f, patch)) * std::max(0.0f, 0.85f + 0.55f * std::sin(1.3f * q.x + s.phase.y + 2.1f * n) + 0.40f * std::sin(1.9f * q.z + s.phase.z + 1.3f * n));
         out.colour = std::max(out.colour, (0.80f + 0.20f * std::sin(5.0f * s.phase.x + 2.4f * n)) * (1.0f - smooth(0.75f, 1.15f, std::abs(y - middle) / std::max(half, 1.0e-4f))));
     }
     if (s.rock > 0.0f) out.rock = smooth(-0.02f, 0.02f, std::abs(y) - s.rock * (1.0f + 0.25f * std::sin(2.9f * q.x + s.phase.z) * std::sin(2.2f * q.z + s.phase.x)));
-    out.colour *= 1.0f - out.rock; return out;
+    const Vec3 f = s.phase;
+    if (s.tongues > 0.0f) for (int k = 0; k < 3; ++k) {
+        const float n = static_cast<float>(k), a = 3.0f * f.x + 2.1f * n, b = 2.0f * f.y + 4.4f * n, c = 3.0f * f.z + 1.3f * n; const Vec3 way{std::sin(a), 0.7f * std::sin(b), std::sin(c)}, from = way * (1.15f / std::max(length3(way), 0.05f)), run = Vec3{0.35f * std::sin(b + 1.0f), 0.18f * std::sin(c + 2.0f), 0.35f * std::sin(a + 3.0f)} - from;
+        const float along = std::clamp(dot3(q - from, run) / std::max(dot3(run, run), 1.0e-3f), 0.0f, 1.0f), wide = s.tongues * (0.21f - 0.15f * along) * (1.0f + 0.34f * std::sin(9.0f * q.x + f.x) * std::sin(8.0f * q.z + f.y) + 0.20f * std::sin(11.0f * q.y + f.z) + 0.24f * std::sin(17.0f * q.x - 13.0f * q.z + f.y) + 0.20f * std::sin(29.0f * q.z + 23.0f * q.x + 19.0f * q.y) + 0.22f * std::sin(47.0f * q.x + f.z) * std::sin(43.0f * q.z + f.x));
+        out.rock = std::max(out.rock, 1.0f - smooth(-0.012f, 0.012f, length3(q - from - run * along) - wide));
+    }
+    for (int k = 0; k < static_cast<int>(s.cracks + 0.5f); ++k) {
+        const float n = static_cast<float>(k); Vec3 way{std::sin(2.0f * f.y + 1.9f * n), 0.45f * std::sin(3.0f * f.z + 2.7f * n), std::sin(2.0f * f.x + 3.3f * n + 1.0f)}; way = way * (1.0f / std::max(length3(way), 0.05f));
+        const float off = dot3(way, q) - 0.38f * std::sin(5.0f * f.z + 2.2f * n) + 0.035f * std::sin(5.3f * q.y + f.x + n) + 0.020f * std::sin(9.7f * (q.x + q.z) + f.y), in = way.z * q.x + 0.6f * q.y - way.x * q.z + 0.5f * std::sin(4.0f * f.x + n);
+        // counted wider than it is drawn, so that no sample of the face can miss it
+        out.crack = std::max(out.crack, smooth(-0.15f, 0.05f, in) * (1.0f - smooth(0.004f, 0.012f, std::abs(off))));
+    }
+    if (s.specks > 0.0f) for (int k = 0; k < 5; ++k) {
+        const float n = static_cast<float>(k); const Vec3 at{0.75f * std::sin(5.0f * f.x + 1.7f * n), 0.45f * std::sin(4.0f * f.y + 2.3f * n), 0.75f * std::sin(5.0f * f.z + 3.1f * n)};
+        out.speck = std::max(out.speck, 1.0f - smooth(-0.010f, 0.010f, length3(q - at) * (1.0f + 0.22f * std::sin(23.0f * q.x + n) * std::sin(19.0f * q.z)) - s.specks * (0.035f + 0.015f * (1.0f + std::sin(f.x + 4.0f * n)))));
+    }
+    out.colour *= (1.0f - out.rock) * (1.0f - out.speck); return out;
 }
 
 struct SpecimenMaterial {
@@ -492,8 +516,8 @@ struct SpecimenPrimGPU {
     std::uint32_t flaw_start, chip_count, flaw_count; float spare; // two entries of `planes` for each flaw: place and radius, then direction and kind
 };
 struct SpecimenTriGPU { float v[6][4]; };
-struct SpecimenMaterialGPU { float v[33][4]; };
-static_assert(sizeof(SpecimenNodeGPU) == 32 && sizeof(SpecimenPrimGPU) == 96 && sizeof(SpecimenTriGPU) == 96 && sizeof(SpecimenMaterialGPU) == 528);
+struct SpecimenMaterialGPU { float v[35][4]; };
+static_assert(sizeof(SpecimenNodeGPU) == 32 && sizeof(SpecimenPrimGPU) == 96 && sizeof(SpecimenTriGPU) == 96 && sizeof(SpecimenMaterialGPU) == 560);
 
 struct SpecimenBuffers {
     std::vector<SpecimenNodeGPU>      nodes{};
@@ -542,6 +566,8 @@ struct SpecimenBuffers {
     put(m.seam.dip_x, m.seam.dip_z, m.seam.shift, m.seam.rock);
     put3(m.seam.phase, m.seam.polish);
     put3(m.seam.origin, static_cast<float>(m.seam.natural));
+    put(m.seam.uneven, m.seam.tongues, m.seam.cracks, m.seam.specks);
+    put3(m.seam.tongue_tone, 0.0f);
     return g;
 }
 

@@ -18,7 +18,7 @@ constexpr float kDripDistance = 14.0F;
 constexpr float kPicturePixels = 72.0F, kSmallestPixels = 1.6F, kFade = 1.15F;
 
 struct FrameConstants { Row view, wind, light; };
-struct LevelConstants { Row range, picture, season, colors, leaf; };
+struct LevelConstants { Row range, picture, season, colors, leaf, heat, glowBody, glowShort, glowSeam, glowSpot; };
 struct MaterialConstants { Row material, surface; };
 
 rhi::TextureFormat format_of(vegetation::PlantMapFormat f) noexcept {
@@ -32,6 +32,17 @@ rhi::TextureFormat format_of(vegetation::PlantMapFormat f) noexcept {
 }
 
 } // namespace
+
+float drawn_size(const vegetation::PlantAsset& plant) noexcept { return std::max({plant.heightMeters, 2.0F * plant.picture.halfWidth, 0.01F}); }
+std::vector<DrawnLevel> drawn_levels(const vegetation::PlantAsset& plant, bool film, float detail) {
+    std::vector<DrawnLevel> levels; const float near = std::max(detail, 0.05F), pictures = plant.picture.color.empty() ? kSmallestPixels : kPicturePixels * (film ? 0.55F : 1.0F) * near; float largest = 1.0e9F;
+    for (std::size_t l = 0; l < plant.levels.size(); ++l) {
+        const bool last = l + 1U == plant.levels.size(); const float smallest = last ? pictures : std::max(plant.levels[l].minimumPixels / near, pictures * 1.3F);
+        if (!last && smallest * kFade >= largest) continue;  // this level would never be seen alone
+        levels.push_back({l, smallest}); largest = smallest;
+    }
+    return levels;
+}
 
 FoliagePass::~FoliagePass() {
     device_->wait_idle();
@@ -104,13 +115,12 @@ bool FoliagePass::upload(const vegetation::VegetationField& field, std::string* 
     const auto wanted = rhi::BufferUsage::Storage;
     std::vector<PlantInstance> all;
     const bool film = field.quality == vegetation::PlantQuality::Film;
-    const float near = std::max(field.detail, 0.05F);
     for (const auto& group : field.groups) {
         Plant& plant = plants_.emplace_back();
         const vegetation::PlantAsset& asset = *group.plant;
         plant.firstInstance = static_cast<std::uint32_t>(all.size());
         all.insert(all.end(), group.instances.begin(), group.instances.end());
-        plant.size = std::max({asset.heightMeters, 2.0F * asset.picture.halfWidth, 0.01F});
+        plant.size = drawn_size(asset);
         plant.reach = std::sqrt(asset.heightMeters * asset.heightMeters + asset.picture.halfWidth * asset.picture.halfWidth);
         for (const auto& cell : group.cells) {
             std::array<float, 2> scales{1.0e9F, 0.0F};
@@ -137,12 +147,8 @@ bool FoliagePass::upload(const vegetation::VegetationField& field, std::string* 
             if (!(m.constants = make_buffer(std::as_bytes(std::span(&c, 1U)), rhi::BufferUsage::Constant, "plant picture material", error))) return false;
         }
         float largest = 1.0e9F;
-        const float pictures = asset.picture.color.empty() ? kSmallestPixels : kPicturePixels * (film ? 0.55F : 1.0F) * near;
-        for (std::size_t l = 0; l < asset.levels.size(); ++l) {
+        for (const auto [l, smallest] : drawn_levels(asset, film, field.detail)) {
             const auto& from = asset.levels[l];
-            const bool last = l + 1U == asset.levels.size();
-            const float smallest = last ? pictures : std::max(from.minimumPixels / near, pictures * 1.3F);
-            if (!last && smallest * kFade >= largest) continue;  // this level would never be seen alone
             Level& level = plant.levels.emplace_back();
             level.largest = largest; level.smallest = smallest; largest = smallest;
             level.draws = from.draws; level.triangles = static_cast<std::uint32_t>(from.indices.size() / 3U);
@@ -182,10 +188,13 @@ bool FoliagePass::upload(const vegetation::VegetationField& field, std::string* 
         for (std::size_t l = 0; l < plant.levels.size(); ++l) {
             Level& level = plant.levels[l];
             const bool drips = l == looks, picture = !drips && !asset.picture.color.empty() && l + 1U == looks;
+            const auto lit = [&](Float3 v, float w) { const float k = group.glow.strength; return Row{v.x * k, v.y * k, v.z * k, w}; };
             const LevelConstants c{{level.smallest, level.largest, plant.size, group.drawDistance},
                                    {asset.picture.halfWidth, asset.picture.bottom, asset.picture.top, drips ? -1.0F : picture ? static_cast<float>(asset.picture.views) : 0.0F},
                                    {asset.autumn.season, asset.autumn.spread, asset.autumn.wear, asset.autumn.curl}, {asset.autumn.yellow, asset.autumn.orange, asset.autumn.red, asset.autumn.purple},
-                                   {asset.autumn.tiles, asset.autumn.brown, asset.autumn.sized ? 1.0F : 0.0F, asset.autumn.shed}};
+                                   {asset.autumn.tiles, asset.autumn.brown, asset.autumn.sized ? 1.0F : 0.0F, asset.autumn.shed},
+                                   {group.heatCelsius, group.emissivity, group.infrared, 0.0F},
+                                   lit(group.glow.color, group.glow.afterSeconds), lit(group.glow.shortColor, group.glow.paleOnly ? 1.0F : 0.0F), lit(group.glow.seam, group.glow.patchMeters), lit(group.glow.spot, group.glow.share)};
             if (!(level.constants = make_buffer(std::as_bytes(std::span(&c, 1U)), rhi::BufferUsage::Constant, "plant level", error))) return false;
         }
     }
@@ -313,10 +322,20 @@ void FoliagePass::select(const vegetation::VegetationField& field, const Foliage
     // Near plants first: they hide what is behind them
     std::stable_sort(cameraDraws_.begin(), cameraDraws_.end(), [](const Draw& a, const Draw& b) { return a.distance < b.distance; });
 
-    if (plan == nullptr) return;
+    if (plan != nullptr) select_shadows(field, *plan);
+}
+
+void FoliagePass::select_pages(const vegetation::VegetationField& field, const render::CascadedShadowPlan& pages) {
+    if (!paging_) { std::swap(keptDraws_, shadowDraws_); paging_ = true; }
+    for (auto& d : shadowDraws_) d.clear();
+    select_shadows(field, pages);
+}
+void FoliagePass::end_pages() { if (paging_) std::swap(keptDraws_, shadowDraws_); paging_ = false; }
+
+void FoliagePass::select_shadows(const vegetation::VegetationField& field, const render::CascadedShadowPlan& plan) {
     std::vector<std::uint32_t> finest(plants_.size(), ~0U);  // that the camera sees
     for (const Draw& d : cameraDraws_) finest[d.plant] = std::min(finest[d.plant], d.level);
-    for (const auto& cascade : plan->cascades) {
+    for (const auto& cascade : plan.cascades) {
         if (cascade.index >= shadowDraws_.size()) continue;
         auto& draws = shadowDraws_[cascade.index];
         const Float3 center = cascade.snappedCenter;
@@ -324,13 +343,16 @@ void FoliagePass::select(const vegetation::VegetationField& field, const Foliage
             const Plant& plant = plants_[p]; const auto& group = field.groups[p];
             if (!group.castsShadow) continue;
             // Shadows are softened, so a coarser level does
-            const float pixels = (field.quality == vegetation::PlantQuality::Film ? 0.55F : 0.30F) * plant.size / std::max(cascade.texelSizeMeters, 1.0e-5F);
+            const float pixels = (field.quality == vegetation::PlantQuality::Film || plan.keepOtherMaps ? 0.55F : 0.30F) * plant.size / std::max(cascade.texelSizeMeters, 1.0e-5F);
             if (pixels < 2.0F) continue;
             const auto looks = static_cast<std::uint32_t>(plant.drips >= 0 ? static_cast<std::size_t>(plant.drips) : plant.levels.size());
+            if (looks == 0U) continue;
             std::uint32_t level = looks - 1U;
             for (std::uint32_t l = 0; l < looks; ++l) if (pixels >= plant.levels[l].smallest) { level = l; break; }
             // Larger cubes stand out in front of the small ones and would shade them in bands
             if (group.voxels != nullptr) level = std::min(level, finest[p]);
+            // Another shape than the one that is seen stands out in front of it in places: near a lamp both are the same, and none is finer
+            else if (finest[p] < looks) level = cascade.lampTangent > 0.0F ? finest[p] : std::max(level, finest[p]);
             for (const auto& cell : group.cells) {
                 const Float3 middle{0.5F * (cell.minimum.x + cell.maximum.x) - center.x, 0.5F * (cell.minimum.y + cell.maximum.y) - center.y, 0.5F * (cell.minimum.z + cell.maximum.z) - center.z};
                 const Float3 half{0.5F * (cell.maximum.x - cell.minimum.x), 0.5F * (cell.maximum.y - cell.minimum.y), 0.5F * (cell.maximum.z - cell.minimum.z)};

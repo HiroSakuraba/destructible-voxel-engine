@@ -26,6 +26,7 @@
 
 #include "dve/asset_cooker.hpp"
 #include "dve/polygon_asset.hpp"
+#include "dve/render_environment.hpp"
 #include "dve/types.hpp"
 
 namespace dve::geo { struct SpecimenScene; }
@@ -126,6 +127,7 @@ struct PlantInside { Float3 color{0.35F, 0.22F, 0.12F}; bool stone{}, metal{}; b
 struct PlantCrystals {
     std::shared_ptr<const geo::SpecimenScene> scene; float unit{0.1F};
     std::function<bool(Float3)> keep; // for water: where in its body a voxel of it belongs, in the metres of the plant
+    float fine{}; // cut stones: their largest voxel, metres; larger ones would lose the facets
 };
 // How a point of a place with gathered light is lit
 struct PlantLit { float all{}, sky{}; bool ice{}; Float3 glow{}; std::uint32_t code{}; }; // ice: the light that comes through it, and the whole `shade` of its vertex
@@ -198,6 +200,13 @@ struct PlantInstance {      // 48 bytes, read by the vertex shader
 };
 static_assert(sizeof(PlantInstance) == 48U);
 
+// What a thing gives back under ultraviolet. docs/VEGETATION.md, "Black light".
+struct PlantGlow {
+    Float3 color{}, shortColor{}, seam{}, spot{};  // by longwave, by shortwave, and two more minerals in patches
+    float strength{1.0F}, patchMeters{}, share{0.35F}, afterSeconds{};
+    Float3 crystal{}, crystalShort{}; float crystalAfter{-1.0F}; // its see-through crystals; after below 0: as their material says
+    bool paleOnly{};                               // only what is pale glows: dripstone, not the rock behind it
+};
 struct PlantGroup {         // every copy of one plant, sorted into square cells
     std::shared_ptr<const PlantAsset> plant;
     std::shared_ptr<const CookedVoxelAsset> voxels;  // when the field asks for voxels
@@ -210,6 +219,8 @@ struct PlantGroup {         // every copy of one plant, sorted into square cells
     float drawDistance{1.0e9F};
     bool castsShadow{true};
     std::string layer;
+    PlantGlow glow;
+    float heatCelsius{}, emissivity{}, infrared{-1.0F}; // for other eyes: warmer than the air by; 0 by kind; below 0 by its look
 };
 
 struct VegetationWind { float speed{2.0F}, gust{0.5F}, directionRadians{0.6F}; };
@@ -226,6 +237,11 @@ struct VegetationLight {
     Float3 hazeColor{0.028F, 0.115F, 0.190F}; // linear; what is left of light that came a long way
     float fog{}, fogFalloff{0.05F}, fogBase{}, fogForward{0.6F}; // air that shows the sun's rays: density a metre, how fast it thins above its base height, share thrown forward
     float mist{}; Float3 mistColor{0.55F, 0.62F, 0.70F}; // plain distance fog: density a metre, linear colour
+    RenderEnvironment::BlackLight uv; float dark{}; RenderEnvironment::Vision vision; RenderEnvironment::Lamp lamp; RenderEnvironment::LightKind kind{}; float level{1.0F}, whiteKelvin{}, fill{1.0F}, nightBlue{0.8F}, stars{1.0F}; // a black light, the share of all other light that is gone, and who looks
+    std::array<RenderEnvironment::MoreLamp, 3> moreLamps{};
+    RenderEnvironment::ShadowFilter shadowFilter{RenderEnvironment::ShadowFilter::Pcss}; std::uint32_t shadowTaps{}; float contactMeters{0.12F}, sunSize{0.7F}; // edges of shadows; 0 taps: by the quality; degrees
+    bool shadowMaps{true}, virtualShadows{}; bool stencilShadows{}, rayShadows{}; float shadowRays{4.0F}, bakedCell{}, bakedCorners{1.0F}; float virtualDetail{1.0F}, fieldMeters{}, fieldCell{0.1F}, blobs{}, planar{}, planarHeight{}, probeMeters{}, probeBounces{3.0F}; // other ways to shadow, as in RenderEnvironment
+    bool jewel{};                        // with studio: many small lamps in a dim room, for cut stones
     bool studio{};                       // soft white light from above, dark below: for looking at one piece
 };
 // A place to look from, for stills that can be repeated.

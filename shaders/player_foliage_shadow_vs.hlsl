@@ -11,5 +11,9 @@ FoliageVertex main(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
     const float range = max(gCascadeDepthAndIndex.y - gCascadeDepthAndIndex.x, 1.0e-5F);
     const float depth = (dot(o.worldPosition, gCascadeForward.xyz) - gCascadeDepthAndIndex.x) / range;
     o.position = float4(dot(relative, gCascadeRight.xyz) / radius, -dot(relative, gCascadeUp.xyz) / radius, max(depth, 0.0F), 1.0F);
+    if (gCascadeDepthAndIndex.w > 0.0F) { // seen from a lamp
+        const float away = dot(o.worldPosition - gCascadeCenterRadius.xyz, gCascadeForward.xyz), n = gCascadeDepthAndIndex.x, f = gCascadeDepthAndIndex.y;
+        o.position = float4(dot(relative, gCascadeRight.xyz) / gCascadeDepthAndIndex.w, -dot(relative, gCascadeUp.xyz) / gCascadeDepthAndIndex.w, f / (f - n) * (away - n), away);
+    }
     return o;
 }

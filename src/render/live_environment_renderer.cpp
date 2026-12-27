@@ -46,6 +46,7 @@ GpuLiveObjectConstants make_object_constants(const LivePolygonDraw& draw,
                                              const PolygonSubmesh& submesh) {
     GpuLiveObjectConstants result;
     result.objectToWorld = draw.objectToWorld;
+    result.heatCelsius = draw.heatCelsius;
     const std::uint64_t objectId = draw.asset->objectId;
     result.objectIdLow = static_cast<std::uint32_t>(objectId & 0xFFFFFFFFULL);
     result.objectIdHigh = static_cast<std::uint32_t>(objectId >> 32U);
@@ -65,7 +66,6 @@ GpuLiveObjectConstants make_object_constants(const LivePolygonDraw& draw,
         result.flags |= kLiveObjectFlagMaskUsesUv1;
     result.alphaCutoff = binding.alphaCutoff;
     result.baseAlpha = material.baseColor.w;
-    result.normalScale = binding.normalScale;
     if (draw.firstSurfaceRecord != 0U)
         result.surfaceRecord = static_cast<float>(draw.firstSurfaceRecord + static_cast<std::uint32_t>(&submesh - draw.asset->submeshes.data()));
     return result;
@@ -81,7 +81,7 @@ GpuLiveCascadeConstants make_cascade_constants(const CascadedShadowPlan& plan,
     result.lightForward = {cascade.lightForward.x, cascade.lightForward.y,
                            cascade.lightForward.z, 0.0F};
     result.depthAndAtlas = {cascade.minimumLightDepth, cascade.maximumLightDepth,
-                            static_cast<float>(cascade.index), 0.0F};
+                            static_cast<float>(cascade.index), cascade.lampTangent};
     const float atlasWidth = static_cast<float>(std::max(plan.atlasWidth, 1U));
     const float atlasHeight = static_cast<float>(std::max(plan.atlasHeight, 1U));
     result.atlasScaleOffset = {
@@ -100,18 +100,21 @@ GpuLiveSunConstants make_live_sun_constants(
     GpuLiveSunConstants result;
     const float length = std::sqrt(sunDirection.x * sunDirection.x + sunDirection.y * sunDirection.y +
                                    sunDirection.z * sunDirection.z);
-    if (!(length > 0.0F) || !(radianceScale > 0.0F)) return result;
+    // Without a sun the maps may still hold what a lamp sees
+    const bool lamp = plan != nullptr && plan->lampMaps > 0U;
+    if (!(length > 0.0F) || (!(radianceScale > 0.0F) && !lamp)) return result;
     result.sunDirectionIntensity = {sunDirection.x / length, sunDirection.y / length,
-                                    sunDirection.z / length, radianceScale};
+                                    sunDirection.z / length, std::max(radianceScale, 0.0F)};
     result.sunColorShadowStrength = {sunColor.x, sunColor.y, sunColor.z, std::clamp(shadowStrength, 0.0F, 1.0F)};
     if (plan == nullptr || plan->cascades.empty() || plan->atlasWidth == 0U || plan->atlasHeight == 0U)
         return result;
-    const std::size_t count = std::min<std::size_t>(plan->cascades.size(), 4U);
+    const std::size_t count = std::min<std::size_t>(plan->cascades.size() - plan->lampMaps, 4U);
     result.cameraForwardCascadeCount = {cameraForward.x, cameraForward.y, cameraForward.z,
                                         static_cast<float>(count)};
     result.shadowAtlasTexelBias = {1.0F / static_cast<float>(plan->atlasWidth),
                                    1.0F / static_cast<float>(plan->atlasHeight),
                                    plan->settings.receiverBiasMeters, plan->settings.normalBiasMeters};
+    if (count == 0U) return result;
     for (std::size_t index = 0U; index < 4U; ++index) {
         const auto& cascade = plan->cascades[std::min(index, count - 1U)];
         result.cascadeSplitFar[index] = cascade.splitFarMeters;
@@ -315,7 +318,7 @@ bool create_live_environment_renderer(rhi::IDevice& device,
     r.objectConstantStride = align_up(sizeof(GpuLiveObjectConstants), uniformAlignment);
     r.cascadeConstantStride = align_up(sizeof(GpuLiveCascadeConstants), uniformAlignment);
     r.objectConstantCapacity = align_up(kDefaultObjectConstantCapacity, r.objectConstantStride);
-    r.cascadeConstantCapacity = align_up(kDefaultCascadeConstantCapacity, r.cascadeConstantStride);
+    r.cascadeConstantCapacity = align_up(std::max<std::size_t>(kDefaultCascadeConstantCapacity, kMaximumShadowMaps * r.cascadeConstantStride), r.cascadeConstantStride);
 
     auto create_constant_buffer = [&](std::size_t bytes, std::string name) {
         rhi::BufferDesc desc;
@@ -550,7 +553,7 @@ bool record_live_environment_frame(rhi::IDevice& device,
                                    std::string* error) {
     stats = {};
     if (!lighting.valid() || !shadowPlan.validate(error) || !shadowAtlas.valid() ||
-        !renderer.valid() || (!frame.colorTarget && !frame.depthPrepassOnly) || !frame.depthTarget ||
+        !renderer.valid() || (!frame.colorTarget && !frame.depthPrepassOnly && !frame.shadowMapsOnly) || !frame.depthTarget ||
         frame.width == 0U || frame.height == 0U || frame.frameConstants.empty() ||
         frame.frameConstants.size() > renderer.frameConstantCapacity) {
         set_error(error, "live environment frame description is invalid");
@@ -936,6 +939,15 @@ bool record_live_environment_frame(rhi::IDevice& device,
     }
 
     if (frame.drawShadowCasters && !end_label()) return fail();
+    if (frame.shadowMapsOnly) {
+        const auto submitted = device.submit(commands, error);
+        if (!submitted) return fail();
+        renderer.retiredGroups.push_back({submitted, std::move(transientGroups)});
+        if (!dashrShadowGroups.empty())
+            frame.dashrRenderer->retiredBindGroups.push_back({submitted, std::move(dashrShadowGroups)});
+        if (fence) *fence = submitted;
+        return true;
+    }
     if (!begin_label("Live environment main pass")) return fail();
 
     // The material pass samples both depth atlases (sun visibility). Their resting state is

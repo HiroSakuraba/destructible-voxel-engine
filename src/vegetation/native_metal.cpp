@@ -9,19 +9,19 @@
 
 namespace dve::vegetation {
 namespace {
-struct Kind { const char* name; char form; float size, grain, polish, tarnish, rock, flat; Float3 color; std::uint32_t tarnished, stone; }; // colour: light sent back head-on
+struct Kind { const char* name; char form; float size, grain, polish, tarnish, rock, flat; Float3 color; std::uint32_t tarnished, stone; float hardness; }; // colour: light sent back head-on, and Mohs hardness: docs/MINERAL_VALUES.md
 constexpr Kind K[] = {
     //                form size  grain  polish tarn  rock  flat  reflection               tarnish   rock
-    {"gold",          'b', .12F, 1.00F, .72F, .12F, 1.0F, .55F, {1.00F, .710F, .230F}, 0xB07820, 0xE6E2DC},
-    {"gold_crystals", 'h', .05F, 1.00F, .85F, .10F, 0.0F, .50F, {1.00F, .700F, .220F}, 0xB07820, 0xE6E2DC},
-    {"gold_leaf",     'l', .10F, 1.00F, .74F, .22F, 0.0F, .40F, {1.00F, .700F, .225F}, 0xA87020, 0xC8B8A0},
-    {"copper",        'b', .14F, 0.90F, .56F, .30F, 0.45F, .35F, {.955F, .520F, .360F}, 0x7A3420, 0x8C9088},
-    {"silver",        'b', .12F, 1.15F, .60F, .45F, 0.5F, .45F, {.950F, .930F, .880F}, 0x3A342E, 0xCFC8BC},
-    {"osmium",        'm', .06F, 1.00F, .92F, .05F, 0.0F, .50F, {.560F, .640F, .700F}, 0x2A4258, 0x808080},
-    {"osmium_spikes", 's', .06F, 0.80F, .95F, .04F, 0.0F, .50F, {.560F, .630F, .690F}, 0x2A4258, 0x808080},
-    {"osmium_beads",  'd', .05F, 1.00F, .88F, .00F, 0.0F, .50F, {.600F, .620F, .640F}, 0x404448, 0x808080},
-    {"platinum",      'n', .05F, 1.00F, .66F, .30F, 0.0F, .50F, {.720F, .690F, .640F}, 0x6A5A44, 0x8A7050},
-    {"meteorite",     'w', .10F, 1.00F, .70F, .12F, 0.0F, .50F, {.440F, .445F, .450F}, 0x4A3A2A, 0x33281F},
+    {"gold",          'b', .12F, 1.00F, .72F, .12F, 1.0F, .55F, {1.000F, 0.710F, 0.315F}, 0xB07820, 0xE6E2DC, 2.75F},
+    {"gold_crystals", 'h', .05F, 1.00F, .85F, .10F, 0.0F, .50F, {1.000F, 0.710F, 0.315F}, 0xB07820, 0xE6E2DC, 2.75F},
+    {"gold_leaf",     'l', .10F, 1.00F, .74F, .22F, 0.0F, .40F, {1.000F, 0.710F, 0.315F}, 0xA87020, 0xC8B8A0, 2.75F},
+    {"copper",        'b', .14F, 0.90F, .56F, .50F, 0.45F, .35F, {0.910F, 0.510F, 0.350F}, 0xC4663C, 0x8C9088, 2.75F},
+    {"silver",        'b', .12F, 1.15F, .60F, .45F, 0.5F, .45F, {0.987F, 0.983F, 0.967F}, 0x3A342E, 0xCFC8BC, 2.75F},
+    {"osmium",        'm', .06F, 1.00F, .92F, .45F, 0.0F, .50F, {0.638F, 0.653F, 0.645F}, 0x6F8FAE, 0x808080, 6.5F},
+    {"osmium_spikes", 's', .06F, 0.80F, .95F, .45F, 0.0F, .50F, {0.638F, 0.653F, 0.645F}, 0x6F8FAE, 0x808080, 6.5F},
+    {"osmium_beads",  'd', .05F, 1.00F, .88F, .00F, 0.0F, .50F, {0.638F, 0.653F, 0.645F}, 0x404448, 0x808080, 6.5F},
+    {"platinum",      'n', .05F, 1.00F, .66F, .30F, 0.0F, .50F, {0.765F, 0.730F, 0.676F}, 0x6A5A44, 0x8A7050, 4.25F},
+    {"meteorite",     'w', .10F, 1.00F, .70F, .12F, 0.0F, .50F, {0.595F, 0.569F, 0.532F}, 0x4A3A2A, 0x33281F, 4.5F},
 };
 geo::Vec3 v(Float3 p) { return {p.x, p.y, p.z}; }
 Float3 f(geo::Vec3 p) { return {p.x, p.y, p.z}; }
@@ -34,9 +34,9 @@ bool NativeMetal::grow(const std::string& name, std::map<std::string, std::strin
     const auto it = std::find_if(std::begin(K), std::end(K), [&](const Kind& k) { return name == k.name; });
     if (it == std::end(K)) { std::string known; for (const Kind& k : K) known += std::string(known.empty() ? "" : ", ") + k.name; set_error(error, "no metal is called '" + name + "'; there are " + known); return false; }
     const Kind& k = *it; Dials& d = d_; form_ = k.form; film_ = film; salt_ = (seed * 1291U + 77U) & 0xFFFFFU; for (const char c : name) salt_ = (salt_ * 31U + static_cast<std::uint32_t>(c)) & 0xFFFFFU;
-    d.size = k.size; d.grain = k.grain; d.polish = k.polish; d.tarnish = k.tarnish; d.rock = k.rock; d.flat = k.flat; d.color = k.color; d.tarnished = hex(k.tarnished); d.stone = hex(k.stone);
+    d.size = k.size; d.grain = k.grain; d.polish = k.polish; d.tarnish = k.tarnish; d.rock = k.rock; d.flat = k.flat; d.color = k.color; d.tarnished = hex(k.tarnished); d.stone = hex(k.stone); d.hardness = k.hardness;
     if (!take_number(settings, "size", d.size, 0.01F, 3, error) || !take_number(settings, "amount", d.amount, 0.1F, 3, error) || !take_number(settings, "grain", d.grain, 0.3F, 3, error) || !take_number(settings, "polish", d.polish, 0, 1, error) || !take_number(settings, "tarnish", d.tarnish, 0, 1, error) || !take_number(settings, "rock", d.rock, 0, 2, error) ||
-        !take_number(settings, "steps", d.steps, 0, 2, error) || !take_number(settings, "pits", d.pits, 0, 2, error) || !take_number(settings, "flat", d.flat, 0, 1, error) || !take_color(settings, "metal_color", d.color, error) || !take_color(settings, "tarnish_color", d.tarnished, error) || !take_color(settings, "rock_color", d.stone, error)) return false;
+        !take_number(settings, "steps", d.steps, 0, 2, error) || !take_number(settings, "pits", d.pits, 0, 2, error) || !take_number(settings, "flat", d.flat, 0, 1, error) || !take_number(settings, "hardness", d.hardness, 1, 10, error) || !take_color(settings, "metal_color", d.color, error) || !take_color(settings, "tarnish_color", d.tarnished, error) || !take_color(settings, "rock_color", d.stone, error)) return false;
     R_ = 0.5F * d.size; switch (form_) { case 'b': case 'l': branches(); break; case 'h': crystals(); break; case 'm': case 's': mass(); break; case 'd': drops(); break; default: break; } return true;
 }
 
@@ -182,12 +182,12 @@ void NativeMetal::slab(Builder& b, int level) const {
 }
 
 std::vector<PlantMaterial> NativeMetal::materials(std::uint32_t size) const {
-    std::vector<PlantMaterial> out; const std::uint32_t s = salt_ + 501U; const float T = 0.7F * R_, dull = 1.0F - d_.polish;
+    std::vector<PlantMaterial> out; const std::uint32_t s = salt_ + 501U; const float T = 0.7F * R_, dull = 1.0F - d_.polish; const float soft_metal = std::clamp((7.0F - d_.hardness) / 6.0F, 0.0F, 1.0F); // quartz dust, Mohs 7, scratches all that is softer
     { // Bare metal: fine scratches, dents, growth lines
         const bool worn = form_ == 'n', smooth = form_ == 'd'; PlantMaterial m = paint_material(size, 0.02F * R_, [&](float u, float w) {
             SurfaceTexel t; const float a = tile_clouds(u, w, 7, 7, s), b = tile_clouds(u, w, 26, 26, s + 3U), dot = tile_noise(u * 220.0F, w * 220.0F, 220, 220, s + 5U); const Cells k = tile_cells(u * 34.0F + 0.8F * (a - 0.5F), w * 34.0F, 34, 34, s + 7U, 0.95F); const float line = tile_noise(u * 6.0F, w * 190.0F, 6, 190, s + 9U);
             t.color = {1, 1, 1}; const float shade = smooth ? 1.0F : 0.93F + 0.10F * (b - 0.5F) + 0.06F * (dot - 0.5F); t.color = Float3{shade, shade, shade}; t.height = R_ * (smooth ? 0.0004F * a : worn ? 0.0045F * a + 0.0016F * b + 0.0004F * dot - 0.004F * (k.code < 0.10F ? soft(0.30F, 0.05F, k.first) : 0.0F) : (form_ == 'h' ? 0.14F : form_ == 'b' || form_ == 'l' ? 0.6F : 0.0F) * (0.010F * a + 0.006F * b) + (form_ == 'h' ? 0.0002F : 0.0006F) * line + 0.0004F * dot);
-            t.roughness = std::clamp((smooth ? 0.03F : 0.10F) + 0.55F * dull + 0.10F * (b - 0.5F) + 0.06F * (dot - 0.5F) + (worn ? 0.05F : 0.0F), 0.04F, 0.9F); t.metal = 1.0F; return t;
+            t.roughness = std::clamp((smooth ? 0.03F : 0.10F) + 0.55F * dull + 0.10F * (b - 0.5F) + 0.06F * (dot - 0.5F) + (worn ? 0.05F : 0.0F) + 0.13F * soft_metal * soft(0.55F, 0.9F, line), 0.04F, 0.9F); t.metal = 1.0F; return t;
         }, T, T); m.leaf = false; m.wax = 0.0F; m.metal = true; m.ages = false; out.push_back(std::move(m));
     }
     if (form_ == 'w') { // Etched iron: long bands that cross at the angles of an octahedron, fields of fine grain between

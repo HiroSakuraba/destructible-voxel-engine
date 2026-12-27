@@ -36,7 +36,11 @@ DVE_LIVE_BIND(1,0) cbuffer PlayerPresentConstants : register(b0) {
     float4 gWaterGlow;      // rgb radiance of deep water
     float4 gWeather;        // seconds, wind m/s, coverage (0 disables weather), darkness
     float4 gRain;           // cloud base m, rain intensity, mist, haze
+    float4 gNight;          // xyz towards the moon (0: none), w brightness of the stars
+    float4 gVision;         // x 0 an ordinary eye, 1 black and white, 2 green phosphor, 3 white phosphor, 4 heat white-hot, 5 black-hot, 6 ironbow, 7 rainbow;
+                            // y gain or lowest Celsius, z grain or highest Celsius, w changes every frame; for heat gCameraPosition.w is the sky's Celsius
 };
+#include "common/other_eyes.hlsli"
 
 #include "common/player_weather.hlsli"
 
@@ -83,13 +87,28 @@ float3 PhysicalBackground(float2 uv) {
     return sky;
 }
 
+// Stars and the moon over a night sky
+float3 Stars(float3 d, float cells, float salt) {
+    const float3 a = abs(d); const float face = salt + (a.x > a.y && a.x > a.z ? (d.x > 0.0F ? 0.0F : 1.0F) : a.y > a.z ? (d.y > 0.0F ? 2.0F : 3.0F) : (d.z > 0.0F ? 4.0F : 5.0F));
+    const float2 q = (a.x > a.y && a.x > a.z ? d.yz / a.x : a.y > a.z ? d.xz / a.y : d.xy / a.z) * cells, cell = floor(q); const float pixel = max(length(ddx(d)), length(ddy(d))) * cells;
+    const float3 h = frac(sin(float3(dot(cell, float2(127.1F, 311.7F)) + face * 17.3F, dot(cell, float2(269.5F, 183.3F)) + face * 31.7F, dot(cell, float2(419.2F, 371.9F)) + face * 7.9F)) * 43758.5453F);
+    const float size = clamp(0.62F * pixel, 0.004F, 0.10F), r = length(q - cell - 0.12F - 0.76F * h.xy), bright = h.z > 0.30F ? pow((h.z - 0.30F) / 0.70F, 14.0F) * 4.0F + 0.05F : 0.0F; // a few bright ones, many faint
+    return bright * exp(-r * r / (size * size)) * lerp(float3(1.0F, 0.82F, 0.62F), float3(0.72F, 0.84F, 1.0F), frac(h.z * 37.0F));
+}
+float3 NightLights(float2 uv) {
+    const float4 w = mul(gInverseViewProjection, float4(uv.x * 2.0F - 1.0F, uv.y * 2.0F - 1.0F, 1.0F, 1.0F)); const float3 d = normalize(w.xyz / w.w - gCameraPosition.xyz); if (d.y < -0.02F) return 0.0F.xxx;
+    const float3 turned = float3(0.36F * d.x + 0.48F * d.y - 0.80F * d.z, -0.80F * d.x + 0.60F * d.y, 0.48F * d.x + 0.64F * d.y + 0.60F * d.z); // the grids do not line up with each other
+    float3 light = gNight.w * (Stars(d, 31.0F, 0.0F) + 0.6F * Stars(turned, 53.0F, 9.0F)) * saturate(d.y * 5.0F + 0.1F);
+    if (any(gNight.xyz != 0.0F)) { const float c = dot(d, gNight.xyz); light += float3(1.0F, 0.96F, 0.88F) * (1.6F * smoothstep(0.999985F, 0.999991F, c)) + float3(0.6F, 0.75F, 1.0F) * 0.035F * pow(saturate(c), 900.0F); }
+    return light;
+}
 float3 Background(float2 uv) {
     if (gPresentOptions.y == 3u) return PhysicalBackground(uv);
     if (gPresentOptions.y == 2u) {
         const float zenith = 1.6F - 0.9F * uv.y;
-        return float3(gSkyColor.r * zenith, gSkyColor.g * zenith, gSkyColor.b * (zenith + 0.15F));
+        return float3(gSkyColor.r * zenith, gSkyColor.g * zenith, gSkyColor.b * (zenith + 0.15F)) + (gNight.w > 0.0F ? NightLights(uv) : 0.0F.xxx);
     }
-    return gSkyColor.rgb;
+    return gSkyColor.rgb + (gNight.w > 0.0F ? NightLights(uv) : 0.0F.xxx);
 }
 
 #ifdef DVE_CLOUD_PASS
@@ -112,9 +131,10 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0 {
     if (skyPixel)
         radiance = reducedSky ? gCloudSky.SampleLevel(gCloudSkySampler, uv, 0.0F).rgb : Background(uv);
     else if (gAerial.x > 0.5F && depth < 1.0F)
-        radiance = ApplyAerialPerspective(radiance, uv, depth);
+        radiance = gVision.x > 3.5F ? radiance : ApplyAerialPerspective(radiance, uv, depth);
+    if (gVision.x > 3.5F && skyPixel) { const float4 w = mul(gInverseViewProjection, float4(uv.x * 2.0F - 1.0F, uv.y * 2.0F - 1.0F, 1.0F, 1.0F)); radiance = HeatSky(normalize(w.xyz / w.w - gCameraPosition.xyz)); }
     // Background is zero on the second pass after finishing. Apply weather only once.
-    if (gWeather.z > 0.0 && gPresentOptions.y != 0u && gWaterLoss.w < 0.5 && (gRain.y > 0.0 || (skyPixel && !reducedSky))) {
+    if (gVision.x < 3.5F && gWeather.z > 0.0 && gPresentOptions.y != 0u && gWaterLoss.w < 0.5 && (gRain.y > 0.0 || (skyPixel && !reducedSky))) {
         float4 pointWS = mul(gInverseViewProjection, float4(uv*2.0-1.0,min(depth,0.99999),1.0));
         float3 delta = pointWS.xyz / pointWS.w - gCameraPosition.xyz;
         float3 ray = normalize(delta);
@@ -135,6 +155,9 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0 {
         radiance = radiance * volume.a + volume.rgb;
     }
     if (gPresentOptions.x == 255u) return float4(radiance, 1.0F);   // for the passes of player_finish_ps
+    if (gVision.x > 3.5F) return float4(HeatPicture(radiance.g, uv, position.xy), 1.0F);
+    if (gVision.x > 1.5F) return float4(PhosphorPicture(max(radiance, 0.0F.xxx) * gTintExposure.w, uv, position.xy), 1.0F);
+    if (gVision.x > 0.5F) radiance = dot(radiance, float3(0.34F, 0.33F, 0.33F)).xxx;
     const float3 color = max(radiance, 0.0F.xxx) * gTintExposure.rgb * gTintExposure.w;
     float3 mapped;
     if (gPresentOptions.x == kPresentTonemapACES) mapped = TonemapACES(color);

@@ -36,7 +36,11 @@ DVE_LIVE_BIND(1,0) cbuffer PlayerFogConstants : register(b0) {
     float4 gCascadeForward[4];
     float4 gCascadeDepth[4];
     float4 gCascadeAtlasScaleOffset[4];
+    float4 gLamp[16], gUvShadow, gShadowGrid; // four lamps of four rows (place and strength, way and cone, colour and reach, shadow maps); the black light's maps; common/lamp_maps.hlsli
+    float4 gUvPlace, gUvWay, gUvMore;                     // the black light: common/black_light.hlsli
 };
+#include "common/black_light.hlsli"
+#include "common/lamp_maps.hlsli"
 #include "common/scene_voxel_trace.hlsli"
 // Volumes (8 each), lights (2 each), then trees and primitives; see pack_fog_volumes in fog_pass.cpp.
 DVE_LIVE_BIND(4,0) StructuredBuffer<float4> gFogData : register(t4);
@@ -102,6 +106,31 @@ float FogOpticalDepth(float from, float to, float height0, float slope, float de
     const float cross = clamp(-a / slope, 0.0F, span);   // from `from` to the base height
     if (slope > 0.0F) return density * (cross + (span - cross) * MeanFalloff(falloff * slope * (span - cross)));
     return density * (exp(-falloff * a) * cross * MeanFalloff(falloff * slope * cross) + span - cross);
+}
+
+// ---- beams of a lamp and of the black light
+
+// What fog throws from a lamp towards the eye. Samples lie at equal angles as the lamp sees them, so they crowd where the ray passes it.
+float3 LampBeam(float3 origin, float3 direction, float reach, bool surface, float jitter, float4 place, float4 way, float4 more, float3 color, float4 shadow) {
+    if (place.w <= 0.0F || all(color <= 0.0F)) return 0.0F.xxx;
+    const float middle = dot(place.xyz - origin, direction), beside = max(length(place.xyz - origin - direction * middle), 0.02F);
+    const float a = atan2(-middle, beside), b = atan2(reach - middle, beside);
+    const uint steps = clamp((uint)gVolumetricAmbient.w, 32u, 96u);
+    const bool mist = surface && gDistance.x > 0.0F; // it lies in front of things only, as in main
+    float3 light = 0.0F.xxx;
+    [loop] for (uint i = 0u; i < steps; ++i) {
+        const float off = beside * tan(lerp(a, b, (float(i) + jitter) / float(steps))), t = clamp(middle + off, 0.0F, reach), stride = (b - a) * (beside * beside + off * off) / (beside * float(steps));
+        const float3 p = origin + direction * t, toward = normalize(place.xyz - p);
+        const float e = UltravioletAt(place, way, more, p, toward, 0.0F); if (e <= 1.0e-5F) continue;
+        const float thick = gVolumetric.x > 0.0F && t <= gVolumetric.w ? gVolumetric.x * exp(-gVolumetric.y * max(p.y - gVolumetric.z, 0.0F)) : 0.0F;
+        const float thin = mist && t >= gDistance.y ? gDistance.x * exp(-gDistance.z * max(p.y - gDistance.w, 0.0F)) : 0.0F; if (thick + thin <= 0.0F) continue;
+        float lost = 0.0F;
+        if (gVolumetric.x > 0.0F) lost += FogOpticalDepth(0.0F, min(t, gVolumetric.w), origin.y, direction.y, gVolumetric.x, gVolumetric.y, gVolumetric.z);
+        if (mist) lost += gDistance.z > 0.0F ? FogOpticalDepth(gDistance.y, t, origin.y, direction.y, gDistance.x, gDistance.z, gDistance.w) : gDistance.x * max(0.0F, t - gDistance.y);
+        const float g = gVolumetric.x > 0.0F ? gVolumetricAlbedo.w : 0.3F;
+        light += (gVolumetricAlbedo.rgb * thick + 0.9F * thin) * (e * exp(-lost) * stride * HenyeyGreenstein(dot(direction, toward), g) * LampShadowMap(gStaticShadowDepth, gStaticShadowSampler, gDynamicShadowDepth, gDynamicShadowSampler, shadow, gShadowGrid, place.xyz, way.xyz, p, 0.0F.xxx, gShadowAtlasTexelBias.xy, 1u, 0.0F));
+    }
+    return light * color;
 }
 
 float4 VolumetricFog(float3 origin, float3 direction, float reach, uint pixel) {
@@ -193,6 +222,12 @@ float ThroughVolumes(float3 p, float3 toward, float reach) {
 
 float3 LocalLight(float3 p, float3 ray, float g, float sunShare) {
     float3 light = gLocalSky.rgb + gLocalSun.rgb * (HenyeyGreenstein(dot(ray, gSunDirection.xyz), clamp(g, -0.95F, 0.95F)) * sunShare);
+    [loop] for (uint k = 0u; k < 4u; ++k) if (gLamp[k * 4u].w > 0.0F) {
+        const float4 place = gLamp[k * 4u], way = gLamp[k * 4u + 1u], color = gLamp[k * 4u + 2u];
+        const float3 off = place.xyz - p; const float away = max(length(off), 1.0e-3F); const float e = UltravioletAt(place, way, float4(0.0F, 0.0F, -1.0F, color.w), p, off / away, 0.0F);
+        if (e > 1.0e-4F) light += color.rgb * (e * HenyeyGreenstein(dot(ray, off / away), clamp(g, -0.95F, 0.95F)) * ThroughVolumes(p, off / away, away) *
+            LampShadowMap(gStaticShadowDepth, gStaticShadowSampler, gDynamicShadowDepth, gDynamicShadowSampler, gLamp[k * 4u + 3u], gShadowGrid, place.xyz, way.xyz, p, 0.0F.xxx, gShadowAtlasTexelBias.xy, 1u, 0.0F));
+    }
     const uint lamps = (uint)gLocalOptions.w, first = (uint)gLocal.x * 8u;
     [loop] for (uint i = 0u; i < lamps; ++i) {
         const float4 place = gFogData[first + i * 2u], color = gFogData[first + i * 2u + 1u];   // xyz, range; rgb x intensity
@@ -316,6 +351,11 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0 {
             ? FogOpticalDepth(gDistance.y, reach, origin.y, direction.y, gDistance.x, gDistance.z, gDistance.w)
             : gDistance.x * max(0.0F, reach - gDistance.y)));
         fog = float4(fog.rgb * keep + gDistanceColor.rgb * (1.0F - keep), fog.a * keep);
+    }
+    if (gUvPlace.w > 0.0F || max(max(gLamp[0].w, gLamp[4].w), max(gLamp[8].w, gLamp[12].w)) > 0.0F) {
+        const float jitter = float(Hash32((pixel.y * (uint)gViewport.x + pixel.x) ^ (asuint(gCameraPosition.w) * 0x9E3779B9u) ^ 0x51u) >> 8u) / 16777216.0F, farthest = surface ? reach : min(reach, 200.0F);
+        [loop] for (uint k = 0u; k < 4u; ++k) fog.rgb += LampBeam(origin, direction, farthest, surface, jitter, gLamp[k * 4u], gLamp[k * 4u + 1u], float4(0.0F, 0.0F, -1.0F, gLamp[k * 4u + 2u].w), gLamp[k * 4u + 2u].rgb, gLamp[k * 4u + 3u]);
+        fog.rgb += LampBeam(origin, direction, farthest, surface, jitter, gUvPlace, gUvWay, gUvMore, VioletOf(gUvMore), gUvShadow);
     }
     return fog;
 }

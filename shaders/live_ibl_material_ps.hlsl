@@ -4,6 +4,7 @@
 #include "common/environment_ibl.hlsli"
 #include "common/spherical_harmonic_exponentials.hlsli"
 #include "common/cascaded_shadow_map.hlsli"
+#include "common/lamp_maps.hlsli"
 #include "common/local_light_probes.hlsli"
 
 #include "common/live_bindings.hlsli"
@@ -72,7 +73,17 @@ DVE_LIVE_BIND(0,0) cbuffer LiveEnvironmentFrameConstants : register(b8) {
     float4 gPointLightCount;            // x; for the tracing pass: y strength of the sky's light, z 1: write the shade of plants
     float4 gPointLightPosition[4];      // xyz metres, w source radius
     float4 gPointLightIntensity[4];     // rgb radiant intensity
+    float4 gUvPlace, gUvWay, gUvMore;   // the black light (GpuLiveOtherLight): common/black_light.hlsli
+    float4 gBand, gBandMore;            // what the eye takes in
+    float4 gLamp[16], gUvShadow, gShadowGrid; // four lamps of four rows (place and strength, way and cone, colour and reach, shadow maps); the black light's maps; common/lamp_maps.hlsli
 };
+#include "common/black_light.hlsli"
+#include "common/other_light.hlsli"
+float InfraredLamp(float3 p, float3 n, float wrap) {
+    // With shadow maps off the camera forward is not written; the lamp still shines where the eye looks, so fall back rather than normalize zero.
+    const float3 forward = dot(gCameraForwardCascadeCount.xyz, gCameraForwardCascadeCount.xyz) > 0.0F ? normalize(gCameraForwardCascadeCount.xyz) : float3(0, 0, -1);
+    return UltravioletAt(float4(gCameraWorldPosition.xyz, gBand.z), float4(forward, gBand.w), float4(0, 0, -1, gBandMore.x), p, n, wrap);
+}
 
 // Percentage-closer sample of one cascade tile, clamped to the tile interior (the atlas has no
 // gutters). 1 = lit. Static and dynamic layers are both depth atlases of the same layout.
@@ -87,9 +98,17 @@ float LiveShadowTile(Texture2D<float> atlas, SamplerComparisonState comparison, 
     return sum / 9.0F;
 }
 
-DVE_NOINLINE float LiveSunVisibility(float3 worldPosition, float3 geometricNormal) {
+// What the screen pass found at this pixel: ambient occlusion, contact shadows of the sun, the lamp and the black light
+static float4 gScreenShade = 1.0F;
+static float gShadowTurn = 0.0F;
+void BeginShade(float2 pixel) {
+    uint width, height; gAmbientOcclusion.GetDimensions(width, height);
+    gScreenShade = gAmbientOcclusion.SampleLevel(gAmbientOcclusionSampler, pixel / float2(max(width, 1u), max(height, 1u)), 0.0F);
+    gShadowTurn = 6.2831853F * frac(52.9829189F * frac(dot(floor(pixel), float2(0.06711056F, 0.00583715F))));
+}
+DVE_NOINLINE float LiveSunMaps(float3 worldPosition, float3 geometricNormal) {
     const uint cascadeCount = min((uint)gCameraForwardCascadeCount.w, 4u);
-    if (cascadeCount == 0u) return 1.0F;
+    if (cascadeCount == 0u || gCascadeDepth[1].z > 0.5F) return 1.0F; // the second: virtual shadow maps, in gScreenShade
     const float viewDepth = dot(worldPosition - gCameraWorldPosition.xyz, gCameraForwardCascadeCount.xyz);
     if (viewDepth < 0.0F || viewDepth > gCascadeSplitFar[cascadeCount - 1u]) return 1.0F;
     const uint c = min(SelectShadowCascade(viewDepth, gCascadeSplitFar), cascadeCount - 1u);
@@ -103,12 +122,45 @@ DVE_NOINLINE float LiveSunVisibility(float3 worldPosition, float3 geometricNorma
     const float range = max(gCascadeDepth[c].y - gCascadeDepth[c].x, 1.0e-5F);
     const float depth = (dot(p, gCascadeForward[c].xyz) - gCascadeDepth[c].x - gShadowAtlasTexelBias.z) / range;
     if (depth > 1.0F) return 1.0F;
+    if (gCascadeDepth[0].z > 0.0F) {
+        ShadowLens l; l.wide = radius; l.nearest = gCascadeDepth[c].x; l.farthest = gCascadeDepth[c].y; l.lamp = 0.0F; l.size = gCascadeDepth[0].z;
+        return SoftShadow(gCascadedStaticShadowDepth, gCascadedShadowSampler, gCascadedDynamicShadowDepth, gDynamicShadowSampler, l, tileUv, dot(p, gCascadeForward[c].xyz) - gShadowAtlasTexelBias.z,
+                          float3(dot(geometricNormal, gCascadeRight[c].xyz), dot(geometricNormal, gCascadeUp[c].xyz), dot(geometricNormal, gCascadeForward[c].xyz)), gCascadeAtlasScaleOffset[c], gShadowAtlasTexelBias.xy, (uint)gCascadeDepth[0].w, gShadowTurn);
+    }
     const float2 atlasUv = tileUv * gCascadeAtlasScaleOffset[c].xy + gCascadeAtlasScaleOffset[c].zw;
     const float2 texel = gShadowAtlasTexelBias.xy;
     const float lit = min(
         LiveShadowTile(gCascadedStaticShadowDepth, gCascadedShadowSampler, atlasUv, depth, gCascadeAtlasScaleOffset[c], texel),
         LiveShadowTile(gCascadedDynamicShadowDepth, gDynamicShadowSampler, atlasUv, depth, gCascadeAtlasScaleOffset[c], texel));
-    return lerp(1.0F, lit, saturate(gSunColorShadowStrength.w));
+    return lit;
+}
+float LiveSunVisibility(float3 worldPosition, float3 geometricNormal) {
+    return lerp(1.0F, min(LiveSunMaps(worldPosition, geometricNormal), gScreenShade.g), saturate(gSunColorShadowStrength.w));
+}
+#define gLampPlace gLamp[0]
+#define gLampWay gLamp[1]
+#define gLampColor gLamp[2]
+#define gLampShadow gLamp[3]
+// Shadows of lamp k; of the black light
+DVE_NOINLINE float LampVisibility(uint k, float3 p, float3 n) {
+    const float lit = LampShadowMap(gCascadedStaticShadowDepth, gCascadedShadowSampler, gCascadedDynamicShadowDepth, gDynamicShadowSampler, gLamp[k * 4u + 3u], gShadowGrid, gLamp[k * 4u].xyz, gLamp[k * 4u + 1u].xyz, p, n, gShadowAtlasTexelBias.xy, (uint)gCascadeDepth[0].w, gShadowTurn);
+    return k == 0u ? min(lit, gScreenShade.b) : lit;
+}
+DVE_NOINLINE float BlackLightVisibility(float3 p, float3 n) {
+    return min(gScreenShade.a, LampShadowMap(gCascadedStaticShadowDepth, gCascadedShadowSampler, gCascadedDynamicShadowDepth, gDynamicShadowSampler, gUvShadow, gShadowGrid, gUvPlace.xyz, gUvWay.xyz, p, n, gShadowAtlasTexelBias.xy, (uint)gCascadeDepth[0].w, gShadowTurn));
+}
+// Light of lamp k on a surface that faces it, with its shadow
+float3 LampHere(uint k, float3 p, float3 n, out float3 toLamp) {
+    const float4 place = gLamp[k * 4u], color = gLamp[k * 4u + 2u]; toLamp = normalize(place.xyz - p); if (place.w <= 0.0F) return 0.0F.xxx;
+    const float e = UltravioletAt(place, gLamp[k * 4u + 1u], float4(0, 0, -1, color.w), p, toLamp, 0.0F); if (e <= 1.0e-5F) return 0.0F.xxx;
+    return color.rgb * (e * LampVisibility(k, p, n));
+}
+// Ordinary ground and things: they glow only through what grows on them, and show the violet that leaks out of the lamp
+float3 LiveBlackLight(float3 p, float3 n, float3 base, float3 V) {
+    if (gUvPlace.w <= 0.0F) return 0.0F.xxx;
+    const float e = UltravioletAt(gUvPlace, gUvWay, gUvMore, p, dot(n, V) < 0.0F ? -n : n, 0.12F) * BlackLightVisibility(p, dot(n, V) < 0.0F ? -n : n) / 3.14159265F;
+    const float green = saturate((base.g - max(base.r, base.b)) / max(base.g, 0.02F) * 2.0F);
+    return e * (pow(max(lerp(base, dot(base, float3(0.30F, 0.55F, 0.15F)).xxx, 0.6F), 0.0F.xxx), 0.6F) * VioletOf(gUvMore) + (gUvMore.z < 0.0F ? green * float3(0.16F, 0.006F, 0.008F) : 0.0F.xxx));
 }
 DVE_LIVE_BIND(0,1) cbuffer LiveObjectConstants : register(b9) {
     float4x4 gObjectToWorld;uint4 gObjectIdentityAndFlags;float4 gObjectMaterialParameters;
@@ -199,6 +251,7 @@ float4 main(float4 position : SV_Position, float3 worldPosition : TEXCOORD0,
             float3 normal : TEXCOORD1, float2 uv : TEXCOORD2,
             float4 color : COLOR0, float3 objectPosition : TEXCOORD3,
             float2 uv1 : TEXCOORD4, float4 worldTangent : TEXCOORD5) : SV_Target0 {
+    BeginShade(position.xy);
     const MaterialRecord material = gLiveMaterialRecords[0];
     const PolygonMaterialMappingRecord mapping = gLiveMaterialMappings[0];
     const float2 mappedUv = TransformMaterialUV(
@@ -312,6 +365,8 @@ float4 main(float4 position : SV_Position, float3 worldPosition : TEXCOORD0,
         }
         baseColor = s.baseColor; alpha = s.opacity; shadingNormal = s.normal; metallic = s.metallic; roughness = s.roughness; specular = s.specular; emissive = s.emissive;
     }
+    float infrared = 0.0F;
+    if (gBand.x > 0.5F && gBand.x < 1.5F) { infrared = InfraredOf(baseColor, 0.0F, -1.0F); baseColor = InfraredChannels(infrared, baseColor); emissive = InfraredChannels(max(emissive.r, max(emissive.g, emissive.b)), emissive); }
     // For the pass that traces light (player_effects_ps): which surface this is, and the way its triangle faces
     if (gEnvironmentParameters.y < -2.5F && gEnvironmentParameters.y > -3.5F) {
         float3 n = dot(faceNormal, gCameraWorldPosition.xyz - worldPosition) < 0.0F ? -faceNormal : faceNormal;
@@ -337,6 +392,11 @@ float4 main(float4 position : SV_Position, float3 worldPosition : TEXCOORD0,
 #ifdef DVE_SURFACE_DEBUG_NORMAL
     return float4(shadingNormal*.5F+.5F,roughness);
 #endif
+    if (gBand.x > 1.5F) { // what is lit from within is taken for hot
+        const float3 eye = normalize(gCameraWorldPosition.xyz - worldPosition), m = dot(shadingNormal, eye) < 0.0F ? -shadingNormal : shadingNormal, toSun = gSunDirectionIntensity.xyz;
+        const float shines = max(emissive.r, max(emissive.g, emissive.b)), sunny = gSunDirectionIntensity.w > 0.0F ? saturate(dot(m, toSun)) * LiveSunVisibility(worldPosition, faceNormal) : 0.0F;
+        return float4(HeatLight(m, eye, baseColor, metallic, saturate((baseColor.g - max(baseColor.r, baseColor.b)) / max(baseColor.g, 0.02F) * 5.0F), gObjectMaterialParameters.z + (shines > 0.0F ? 60.0F * log2(1.0F + 8.0F * shines) : 0.0F), 0.0F, sunny, 1.0F), alpha);
+    }
     // Kinds that ignore light
     if (material.shadingModel == kShadingModelUnlit) emissive = baseColor;
     else if (material.shadingModel == kShadingModelEmissive) emissive += baseColor;
@@ -421,6 +481,12 @@ float4 main(float4 position : SV_Position, float3 worldPosition : TEXCOORD0,
             local += lit.diffuse + lit.specular;
         }
     }
+    local += LiveBlackLight(worldPosition, shadingNormal, baseColor, V);
+    [loop] for (uint k = 0u; k < 4u; ++k) if (gLamp[k * 4u].w > 0.0F) {
+        const float3 facing = dot(faceNormal, V) < 0.0F ? -faceNormal : faceNormal, N = dot(shadingNormal, facing) < 0.0F ? -shadingNormal : shadingNormal; float3 toLamp; const float3 shine = LampHere(k, worldPosition, facing, toLamp);
+        if (dot(facing, toLamp) > 0.0F && any(shine > 0.0F)) { const DirectLobes lit = ShadeLayeredDirect(N, V, toLamp, shine, baseColor, metallic, roughness, specular, layers); local += lit.diffuse + lit.specular; }
+    }
+    if (gBand.z > 0.0F && gBand.x > 0.5F && gBand.x < 1.5F) local += baseColor * (InfraredLamp(worldPosition, dot(shadingNormal, V) < 0.0F ? -shadingNormal : shadingNormal, 0.1F) / kPi);
     if (gEnvironmentParameters.y < -3.5F) return float4(ibl + local + emissive, carried);
 
     return float4((ibl + sun + local + emissive) * exp2(clamp(gEnvironmentParameters.z,-32.0F,32.0F)) * finiteMappingUse, alpha);

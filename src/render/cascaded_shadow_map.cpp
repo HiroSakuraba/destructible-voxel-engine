@@ -109,14 +109,15 @@ bool CascadedShadowPlan::validate(std::string* error) const noexcept {
         if (error) *error = message;
         return false;
     };
-    if (cascades.size() != settings.cascadeCount) return fail("cascade plan count mismatch");
+    if (cascades.size() > kMaximumShadowMaps || lampMaps > cascades.size() || (cascades.size() - lampMaps != settings.cascadeCount && (lampMaps == 0U || cascades.size() != lampMaps)))
+        return fail("cascade plan count mismatch");
     if (atlasWidth == 0U || atlasHeight == 0U)
         return fail("shadow atlas dimensions must be nonzero");
     float previousFar = 0.0F;
     for (std::size_t index = 0; index < cascades.size(); ++index) {
         const auto& cascade = cascades[index];
         if (cascade.index != index || !std::isfinite(cascade.splitNearMeters) ||
-            !std::isfinite(cascade.splitFarMeters) || cascade.splitNearMeters < previousFar ||
+            !std::isfinite(cascade.splitFarMeters) || (index + lampMaps < cascades.size() && cascade.splitNearMeters < previousFar) ||
             cascade.splitFarMeters <= cascade.splitNearMeters || !finite3(cascade.center) ||
             !finite3(cascade.snappedCenter) || !finite3(cascade.lightRight) ||
             !finite3(cascade.lightUp) || !finite3(cascade.lightForward) ||

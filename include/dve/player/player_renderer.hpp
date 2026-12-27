@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <filesystem>
 #include <span>
 #include <string>
 #include <string_view>
@@ -71,6 +72,8 @@ struct PlayerRenderView {
     // Optional grown plants (dve/vegetation.hpp). Vulkan renderer only; must outlive the renderer or be cleared first.
     const dve::vegetation::VegetationField* vegetation{};
     double vegetationSeconds{};   // moves wind and water on leaves
+    // Where baked shadows are kept between runs; null: they are baked anew each time. Must outlive the renderer.
+    const std::filesystem::path* bakedShadowFolder{};
     // Stills: this and the frames before it since it was set show the same moment, and are averaged. Needs
     // VulkanPlayerRendererOptions::temporalAntiAliasing.
     bool averageFrames{};

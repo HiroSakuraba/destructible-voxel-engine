@@ -1,6 +1,7 @@
 #include "dve/rhi/vulkan_device.hpp"
 
 #include "vulkan_loader_api.hpp"
+#include "vulkan_ray_api.hpp"
 #include "dve/rhi/pipeline_cache_file.hpp"
 
 #include <algorithm>
@@ -197,6 +198,7 @@ vk::Format vulkan_format(TextureFormat format) noexcept {
     case TextureFormat::ASTC8x8RGBAUnorm: return vk::FormatAstc8x8UnormBlock;
     case TextureFormat::ASTC8x8RGBASrgb: return vk::FormatAstc8x8SrgbBlock;
     case TextureFormat::D32Float: return vk::FormatD32Sfloat;
+    case TextureFormat::D32FloatS8Uint: return vk::FormatD32SfloatS8Uint;
     }
     return vk::FormatR8G8B8A8Unorm;
 }
@@ -237,7 +239,23 @@ vk::ImageLayout vulkan_image_layout(ResourceState state) noexcept {
 }
 
 vk::ImageAspectFlags image_aspect(TextureFormat format) noexcept {
-    return format == TextureFormat::D32Float ? vk::ImageAspectDepthBit : vk::ImageAspectColorBit;
+    return is_depth_format(format) ? vk::ImageAspectDepthBit : vk::ImageAspectColorBit; // of a depth and stencil image: the depth
+}
+
+vk::ImageAspectFlags barrier_aspect(TextureFormat format) noexcept {
+    return format == TextureFormat::D32FloatS8Uint ? vk::ImageAspectDepthBit | vk::ImageAspectStencilBit : image_aspect(format);
+}
+
+std::int32_t vulkan_stencil(StencilOp op) noexcept {
+    switch (op) {
+    case StencilOp::Keep: return 0;
+    case StencilOp::Zero: return 1;
+    case StencilOp::Replace: return 2;
+    case StencilOp::Invert: return 5;
+    case StencilOp::IncrementWrap: return 6;
+    case StencilOp::DecrementWrap: return 7;
+    }
+    return 0;
 }
 
 std::size_t texture_pixel_bytes(TextureFormat format) noexcept {
@@ -274,6 +292,7 @@ std::size_t texture_pixel_bytes(TextureFormat format) noexcept {
     case TextureFormat::R32Uint:
     case TextureFormat::R32Sint:
     case TextureFormat::D32Float:
+    case TextureFormat::D32FloatS8Uint:
         return 4U;
     }
     return 4U;
@@ -384,6 +403,7 @@ vk::DescriptorType vulkan_descriptor_type(BindingType type) noexcept {
     case BindingType::SampledImage: return vk::DescriptorTypeSampledImage;
     case BindingType::Sampler: return vk::DescriptorTypeSampler;
     case BindingType::StorageTexture: return vk::DescriptorTypeStorageImage;
+    case BindingType::RayScene: return vk::DescriptorTypeAccelerationStructure;
     }
     return vk::DescriptorTypeStorageBuffer;
 }
@@ -658,6 +678,13 @@ struct VulkanDevice::Impl {
         vk::DeviceSize bytes{};
         vk::MemoryPropertyFlags properties{};
     };
+
+    struct RaySlot { std::uint32_t generation{1}; bool alive{}, scene{}; vk::AccelerationStructure structure{}; RawBuffer memory; vk::DeviceAddress address{}; };
+    struct RayFunctions {
+        vk::PFN_GetBufferDeviceAddress address{}; vk::PFN_CreateAccelerationStructure create{}; vk::PFN_DestroyAccelerationStructure destroy{};
+        vk::PFN_GetAccelerationStructureBuildSizes sizes{}; vk::PFN_GetAccelerationStructureDeviceAddress structureAddress{}; vk::PFN_CmdBuildAccelerationStructures build{};
+    } rays;
+    std::vector<RaySlot> rayStructures; vk::DeviceSize rayScratchAlignment{256U};
 
     void* loader{};
     vk::Instance instance{};
@@ -1019,6 +1046,7 @@ struct VulkanDevice::Impl {
         samplerAnisotropyEnabled = supportedFeatures.samplerAnisotropy != 0U &&
             capabilities.maxSamplerAnisotropy > 1.0F;
         if (samplerAnisotropyEnabled) enabledFeatures.samplerAnisotropy = 1U;
+        capabilities.depthClamp = supportedFeatures.depthClamp != 0U; enabledFeatures.depthClamp = capabilities.depthClamp ? 1U : 0U;
         bcCompressionEnabled = supportedFeatures.textureCompressionBC != 0U;
         etcCompressionEnabled = supportedFeatures.textureCompressionETC2 != 0U;
         astcCompressionEnabled = supportedFeatures.textureCompressionASTC_LDR != 0U;
@@ -1048,13 +1076,39 @@ struct VulkanDevice::Impl {
             }
             if (swapchainExtension) deviceExtensions.push_back("VK_KHR_swapchain");
         }
+        // Ray hardware, when the card has all of it. DVE_RAY_QUERIES=0 leaves it alone.
+        vk::RayQueryFeatures rayFeature{vk::StructureTypeRayQueryFeatures, nullptr, 0U};
+        vk::AccelerationFeatures structureFeature{vk::StructureTypeAccelerationFeatures, &rayFeature, 0U, 0U, 0U, 0U, 0U};
+        vk::BufferDeviceAddressFeatures addressFeature{vk::StructureTypeBufferDeviceAddressFeatures, &structureFeature, 0U, 0U, 0U};
+        const char* rayWish = std::getenv("DVE_RAY_QUERIES");
+        if (requestedApiVersion >= vk::ApiVersion12 && capabilities.apiVersion >= vk::ApiVersion12 && !(rayWish != nullptr && std::strcmp(rayWish, "0") == 0)) {
+            const auto list = function_pointer<vk::PFN_EnumerateDeviceExtensionProperties>(fn.getInstanceProcAddr(instance, "vkEnumerateDeviceExtensionProperties"));
+            const auto features2 = function_pointer<vk::PFN_GetPhysicalDeviceFeatures2>(fn.getInstanceProcAddr(instance, "vkGetPhysicalDeviceFeatures2"));
+            const auto properties2 = function_pointer<vk::PFN_GetPhysicalDeviceProperties2>(fn.getInstanceProcAddr(instance, "vkGetPhysicalDeviceProperties2"));
+            constexpr std::array<const char*, 3> wants{"VK_KHR_acceleration_structure", "VK_KHR_ray_query", "VK_KHR_deferred_host_operations"}; std::uint32_t count = 0U, matched = 0U;
+            if (list && features2 && properties2 && list(physicalDevice, nullptr, &count, nullptr) == vk::Success && count > 0U) {
+                std::vector<vk::ExtensionProperties> has(count);
+                if (list(physicalDevice, nullptr, &count, has.data()) == vk::Success) for (const char* want : wants) if (std::any_of(has.begin(), has.end(), [&](const vk::ExtensionProperties& e) { return std::strcmp(e.extensionName, want) == 0; })) ++matched;
+            }
+            if (matched == wants.size()) {
+                vk::PhysicalDeviceFeatures2 asked{vk::StructureTypePhysicalDeviceFeatures2, &addressFeature, {}}; features2(physicalDevice, &asked);
+                capabilities.rayQueries = rayFeature.rayQuery != 0U && structureFeature.accelerationStructure != 0U && addressFeature.bufferDeviceAddress != 0U;
+                rayFeature.rayQuery = structureFeature.accelerationStructure = addressFeature.bufferDeviceAddress = 1U; addressFeature.captureReplay = addressFeature.multiDevice = structureFeature.captureReplay = structureFeature.indirectBuild = structureFeature.hostCommands = structureFeature.updateAfterBind = 0U;
+            }
+            if (capabilities.rayQueries) {
+                deviceExtensions.insert(deviceExtensions.end(), wants.begin(), wants.end()); vk::AccelerationProperties limits{}; limits.sType = vk::StructureTypeAccelerationProperties;
+                vk::PhysicalDeviceProperties2 all{}; all.sType = vk::StructureTypePhysicalDeviceProperties2; all.pNext = &limits; properties2(physicalDevice, &all); rayScratchAlignment = std::max<vk::DeviceSize>(limits.scratchAlignment, 1U);
+            }
+        }
         const vk::DeviceCreateInfo deviceInfo{
-            vk::StructureTypeDeviceCreateInfo, nullptr, 0U, 1U, &queueInfo,
+            vk::StructureTypeDeviceCreateInfo, capabilities.rayQueries ? &addressFeature : nullptr, 0U, 1U, &queueInfo,
             0U, nullptr, static_cast<std::uint32_t>(deviceExtensions.size()),
             deviceExtensions.empty() ? nullptr : deviceExtensions.data(), &enabledFeatures};
         if (!check(fn.createDevice(physicalDevice, &deviceInfo, nullptr, &device),
                    "vkCreateDevice")) return;
 
+        if (capabilities.rayQueries && !(load_device(rays.address, "vkGetBufferDeviceAddress") && load_device(rays.create, "vkCreateAccelerationStructureKHR") && load_device(rays.destroy, "vkDestroyAccelerationStructureKHR") &&
+            load_device(rays.sizes, "vkGetAccelerationStructureBuildSizesKHR") && load_device(rays.structureAddress, "vkGetAccelerationStructureDeviceAddressKHR") && load_device(rays.build, "vkCmdBuildAccelerationStructuresKHR"))) return;
         if (!load_device(fn.destroyDevice, "vkDestroyDevice") ||
             !load_device(fn.getDeviceQueue, "vkGetDeviceQueue") ||
             !load_device(fn.createCommandPool, "vkCreateCommandPool") ||
@@ -1266,6 +1320,7 @@ struct VulkanDevice::Impl {
                     slot.alive = false;
                 }
             }
+            for (auto& slot : rayStructures) if (slot.alive) { rays.destroy(device, slot.structure, nullptr); destroy_raw_buffer(slot.memory); slot.alive = false; }
             if (fn.destroySampler) {
                 for (auto& slot : samplers) {
                     if (slot.alive && slot.sampler) fn.destroySampler(device, slot.sampler, nullptr);
@@ -1512,7 +1567,7 @@ struct VulkanDevice::Impl {
     bool create_raw_buffer(vk::DeviceSize bytes, vk::BufferUsageFlags usage,
                            vk::MemoryPropertyFlags required,
                            vk::MemoryPropertyFlags preferred,
-                           RawBuffer& output, std::string* error) {
+                           RawBuffer& output, std::string* error, bool addressed = false) {
         const vk::BufferCreateInfo bufferInfo{
             vk::StructureTypeBufferCreateInfo, nullptr, 0U, bytes, usage,
             vk::SharingModeExclusive, 0U, nullptr};
@@ -1527,8 +1582,9 @@ struct VulkanDevice::Impl {
             set_error(error, "Vulkan device has no compatible memory type");
             return false;
         }
+        const vk::MemoryAllocateFlagsInfo withAddress{vk::StructureTypeMemoryAllocateFlagsInfo, nullptr, 2U, 0U};
         const vk::MemoryAllocateInfo allocation{
-            vk::StructureTypeMemoryAllocateInfo, nullptr, requirements.size, memoryType};
+            vk::StructureTypeMemoryAllocateInfo, addressed ? &withAddress : nullptr, requirements.size, memoryType};
         if (!check(fn.allocateMemory(device, &allocation, nullptr, &output.memory),
                    "vkAllocateMemory", error)) {
             fn.destroyBuffer(device, output.buffer, nullptr);
@@ -1551,6 +1607,35 @@ struct VulkanDevice::Impl {
         if (buffer.buffer) fn.destroyBuffer(device, buffer.buffer, nullptr);
         if (buffer.memory) fn.freeMemory(device, buffer.memory, nullptr);
         buffer = {};
+    }
+
+    [[nodiscard]] vk::DeviceAddress address_of(const RawBuffer& buffer) const { const vk::BufferDeviceAddressInfo info{vk::StructureTypeBufferDeviceAddressInfo, nullptr, buffer.buffer}; return rays.address(device, &info); }
+    bool ray_input(std::span<const std::byte> bytes, RawBuffer& output, std::string* error) {
+        constexpr auto host = vk::MemoryPropertyHostVisibleBit | vk::MemoryPropertyHostCoherentBit;
+        return create_raw_buffer(bytes.size(), vk::BufferUsageAccelerationInputBit | vk::BufferUsageDeviceAddressBit, host, host | vk::MemoryPropertyDeviceLocalBit, output, error, true) && map_copy(output.memory, 0U, bytes, error);
+    }
+    RayStructureHandle build_rays(const vk::AccelerationGeometry& geometry, std::uint32_t count, bool scene, const std::string& name, std::string* error) {
+        const std::int32_t type = scene ? 0 : 1; vk::AccelerationBuild build{vk::StructureTypeAccelerationBuild, nullptr, type, 4U, 0, 0U, 0U, 1U, &geometry, nullptr, 0U}; // traced faster than built
+        vk::AccelerationSizes sizes{vk::StructureTypeAccelerationSizes, nullptr, 0U, 0U, 0U}; rays.sizes(device, 1, &build, &count, &sizes);
+        RaySlot made; made.scene = scene; RawBuffer scratch; constexpr auto local = vk::MemoryPropertyDeviceLocalBit;
+        const auto fail = [&] { if (made.structure) rays.destroy(device, made.structure, nullptr); destroy_raw_buffer(made.memory); destroy_raw_buffer(scratch); return RayStructureHandle{}; };
+        if (!create_raw_buffer(sizes.structure, vk::BufferUsageAccelerationStorageBit | vk::BufferUsageDeviceAddressBit, local, local, made.memory, error, true) ||
+            !create_raw_buffer(sizes.buildScratch + rayScratchAlignment, vk::BufferUsageStorageBufferBit | vk::BufferUsageDeviceAddressBit, local, local, scratch, error, true)) return fail();
+        const vk::AccelerationCreate create{vk::StructureTypeAccelerationCreate, nullptr, 0U, made.memory.buffer, 0U, sizes.structure, type, 0U};
+        if (!check(rays.create(device, &create, nullptr, &made.structure), "vkCreateAccelerationStructureKHR", error)) return fail();
+        build.destination = made.structure; build.scratch = (address_of(scratch) + rayScratchAlignment - 1U) / rayScratchAlignment * rayScratchAlignment;
+        const vk::AccelerationRange range{count, 0U, 0U, 0U}; const vk::AccelerationRange* ranges = &range;
+        if (!record_immediate([&](vk::CommandBuffer commands) {
+                rays.build(commands, 1U, &build, &ranges);
+                const vk::GlobalMemoryBarrier barrier{vk::StructureTypeMemoryBarrier, nullptr, vk::AccessMemoryWriteBit, vk::AccessMemoryReadBit | vk::AccessMemoryWriteBit};
+                fn.cmdPipelineBarrier(commands, vk::PipelineStageAllCommandsBit, vk::PipelineStageAllCommandsBit, 0U, 1U, &barrier, 0U, nullptr, 0U, nullptr); return true;
+            }, error)) return fail();
+        destroy_raw_buffer(scratch); const vk::AccelerationAddress ask{vk::StructureTypeAccelerationAddress, nullptr, made.structure}; made.address = rays.structureAddress(device, &ask);
+        name_object(vk::ObjectTypeBuffer, made.memory.buffer, name); const auto index = allocate_slot(rayStructures); made.generation = rayStructures[index].generation; made.alive = true; rayStructures[index] = made; return {index, made.generation};
+    }
+    RaySlot* ray_structure(RayStructureHandle handle, std::string* error) {
+        if (!handle || handle.index >= rayStructures.size() || !rayStructures[handle.index].alive || rayStructures[handle.index].generation != handle.generation) { set_error(error, "invalid Vulkan ray structure"); return nullptr; }
+        return &rayStructures[handle.index];
     }
 
     bool map_copy(vk::DeviceMemory memory, vk::DeviceSize offset, std::span<const std::byte> source,
@@ -1647,7 +1732,7 @@ struct VulkanDevice::Impl {
             vk::StructureTypeImageMemoryBarrier, nullptr, before.access, after.access,
             vulkan_image_layout(beforeState), vulkan_image_layout(afterState),
             vk::QueueFamilyIgnored, vk::QueueFamilyIgnored, textureSlot.image,
-            {image_aspect(textureSlot.desc.format), 0U, textureSlot.desc.mipLevels,
+            {barrier_aspect(textureSlot.desc.format), 0U, textureSlot.desc.mipLevels,
              0U, textureSlot.desc.arrayLayers}};
         fn.cmdPipelineBarrier(commandBuffer, before.stage, after.stage, 0U,
                               0U, nullptr, 0U, nullptr, 1U, &barrier);
@@ -1699,14 +1784,17 @@ struct VulkanDevice::Impl {
     bool create_native_view(const TextureSlot& textureSlot, std::uint32_t baseMip,
                             std::uint32_t mipCount, std::uint32_t baseLayer,
                             std::uint32_t layerCount, TextureViewDimension dimension,
-                            vk::ImageView& output, std::string* error) {
+                            vk::ImageView& output, std::string* error, bool attachment = false) {
         const vk::ImageViewCreateInfo info{
             vk::StructureTypeImageViewCreateInfo, nullptr, 0U, textureSlot.image,
             vulkan_view_type(textureSlot.desc, dimension),
             vulkan_format(textureSlot.desc.format),
             {vk::ComponentSwizzleIdentity, vk::ComponentSwizzleIdentity,
              vk::ComponentSwizzleIdentity, vk::ComponentSwizzleIdentity},
-            {image_aspect(textureSlot.desc.format), baseMip, mipCount, baseLayer, layerCount}};
+            {// A framebuffer attachment view of a depth-and-stencil image must carry both aspects;
+             // a sampled view carries the depth alone.
+             attachment ? barrier_aspect(textureSlot.desc.format) : image_aspect(textureSlot.desc.format),
+             baseMip, mipCount, baseLayer, layerCount}};
         return check(fn.createImageView(device, &info, nullptr, &output),
                      "vkCreateImageView", error);
     }
@@ -1741,8 +1829,9 @@ struct VulkanDevice::Impl {
             const std::uint32_t index = attachmentCount++;
             attachments[index] = {0U, vulkan_format(*depthFormat), vk::SampleCount1Bit,
                                   clearDepth ? vk::AttachmentLoadOpClear : vk::AttachmentLoadOpLoad,
-                                  vk::AttachmentStoreOpStore, vk::AttachmentLoadOpDontCare,
-                                  vk::AttachmentStoreOpDontCare,
+                                  vk::AttachmentStoreOpStore,
+                                  *depthFormat != TextureFormat::D32FloatS8Uint ? vk::AttachmentLoadOpDontCare : clearDepth ? vk::AttachmentLoadOpClear : vk::AttachmentLoadOpLoad,
+                                  *depthFormat != TextureFormat::D32FloatS8Uint ? vk::AttachmentStoreOpDontCare : vk::AttachmentStoreOpStore,
                                   vk::ImageLayoutDepthStencilAttachmentOptimal,
                                   vk::ImageLayoutDepthStencilAttachmentOptimal};
             depthReference = {index, vk::ImageLayoutDepthStencilAttachmentOptimal};
@@ -1759,8 +1848,9 @@ struct VulkanDevice::Impl {
             stages |= vk::PipelineStageColorAttachmentOutputBit;
             access |= vk::AccessColorAttachmentWriteBit;
         }
+        const bool counts = depthFormat == TextureFormat::D32FloatS8Uint; // passes one after another go on counting
         const vk::SubpassDependency dependency{
-            vk::SubpassExternal, 0U, stages, stages, 0U, access, 0U};
+            vk::SubpassExternal, 0U, counts ? stages | vk::PipelineStageLateFragmentTestsBit : stages, stages, counts ? access : 0U, counts ? access | vk::AccessDepthStencilAttachmentReadBit : access, 0U};
         const vk::RenderPassCreateInfo info{
             vk::StructureTypeRenderPassCreateInfo, nullptr, 0U, attachmentCount,
             attachments.data(), 1U, &subpass, 1U, &dependency};
@@ -2616,6 +2706,41 @@ bool VulkanDevice::destroy_bind_group_layout(BindGroupLayoutHandle handle, std::
     return true;
 }
 
+RayStructureHandle VulkanDevice::create_ray_shape(const RayShapeDesc& desc, std::string* error) {
+    if (!impl_->ready(error)) return {};
+    if (!impl_->capabilities.rayQueries || desc.corners.size() < 9U || desc.corners.size() % 3U != 0U || desc.indices.empty() || desc.indices.size() % 3U != 0U ||
+        *std::max_element(desc.indices.begin(), desc.indices.end()) >= desc.corners.size() / 3U) { set_error(error, "Vulkan ray shape needs ray hardware and whole triangles"); return {}; }
+    Impl::RawBuffer corners, indices; RayStructureHandle made;
+    if (impl_->ray_input(std::as_bytes(desc.corners), corners, error) && impl_->ray_input(std::as_bytes(desc.indices), indices, error)) {
+        vk::AccelerationGeometry g{vk::StructureTypeAccelerationGeometry, nullptr, 0, {}, desc.holes ? 0U : 1U};
+        g.geometry.triangles = {vk::StructureTypeAccelerationTriangles, nullptr, vk::FormatR32G32B32Sfloat, impl_->address_of(corners), 12U, static_cast<std::uint32_t>(desc.corners.size() / 3U - 1U), vulkan_index_type(IndexFormat::Uint32), impl_->address_of(indices), 0U};
+        made = impl_->build_rays(g, static_cast<std::uint32_t>(desc.indices.size() / 3U), false, desc.debugName, error);
+    }
+    impl_->destroy_raw_buffer(corners); impl_->destroy_raw_buffer(indices); return made;
+}
+
+RayStructureHandle VulkanDevice::create_ray_scene(std::span<const RayInstance> instances, std::string* error) {
+    if (!impl_->ready(error)) return {};
+    if (!impl_->capabilities.rayQueries) { set_error(error, "this Vulkan device has no ray hardware"); return {}; }
+    std::vector<vk::AccelerationInstance> native; native.reserve(instances.size() + 1U);
+    for (const RayInstance& i : instances) {
+        const auto* shape = impl_->ray_structure(i.shape, error); if (!shape) return {};
+        vk::AccelerationInstance n{}; std::copy(i.rows.begin(), i.rows.end(), n.rows); n.indexAndMask = (i.index & 0xFFFFFFU) | 0xFF000000U; n.recordAndFlags = 1U << 24U; n.structure = shape->address; native.push_back(n); // seen from both sides
+    }
+    const auto count = static_cast<std::uint32_t>(native.size()); if (native.empty()) native.push_back({}); // an empty scene still needs an address
+    Impl::RawBuffer data; RayStructureHandle made;
+    if (impl_->ray_input(std::as_bytes(std::span(native)), data, error)) {
+        vk::AccelerationGeometry g{vk::StructureTypeAccelerationGeometry, nullptr, 2, {}, 0U}; g.geometry.instances = {vk::StructureTypeAccelerationInstances, nullptr, 0U, impl_->address_of(data)};
+        made = impl_->build_rays(g, count, true, "ray scene", error);
+    }
+    impl_->destroy_raw_buffer(data); return made;
+}
+
+bool VulkanDevice::destroy_ray_structure(RayStructureHandle handle, std::string* error) {
+    auto* slot = impl_->ray_structure(handle, error); if (!slot) return false;
+    impl_->rays.destroy(impl_->device, slot->structure, nullptr); impl_->destroy_raw_buffer(slot->memory); slot->structure = {}; retire_slot(*slot); return true;
+}
+
 BindGroupHandle VulkanDevice::create_bind_group(const BindGroupDesc& desc, std::string* error) {
     if (!impl_->ready(error)) return {};
     const auto* layout = impl_->bind_group_layout(desc.layout, error); if (!layout) return {};
@@ -2630,6 +2755,7 @@ BindGroupHandle VulkanDevice::create_bind_group(const BindGroupDesc& desc, std::
     std::vector<std::uint32_t> seen;
     poolSizes.reserve(layout->desc.bindings.size()); writes.reserve(desc.entries.size());
     bufferInfos.reserve(desc.entries.size()); imageInfos.reserve(desc.entries.size());
+    std::vector<vk::WriteAcceleration> rayInfos; rayInfos.reserve(desc.entries.size());
     seen.reserve(desc.entries.size());
     for (const auto& entry : desc.entries) {
         if (std::find(seen.begin(), seen.end(), entry.binding) != seen.end()) {
@@ -2700,6 +2826,11 @@ BindGroupHandle VulkanDevice::create_bind_group(const BindGroupDesc& desc, std::
             imageInfos.push_back({sampler->sampler, 0U, vk::ImageLayoutUndefined});
             writes.push_back({vk::StructureTypeWriteDescriptorSet, nullptr, 0U, entry.binding, 0U,
                               1U, descriptorType, &imageInfos.back(), nullptr, nullptr});
+        } else if (bindingIt->type == BindingType::RayScene) {
+            const auto* scene = impl_->ray_structure(entry.rays, error); if (!scene) return {};
+            if (!scene->scene || entry.buffer || entry.textureView || entry.sampler) { set_error(error, "Vulkan ray-scene binding is invalid"); return {}; }
+            rayInfos.push_back({vk::StructureTypeWriteAcceleration, nullptr, 1U, &scene->structure});
+            writes.push_back({vk::StructureTypeWriteDescriptorSet, &rayInfos.back(), 0U, entry.binding, 0U, 1U, descriptorType, nullptr, nullptr, nullptr});
         } else {
             set_error(error, "Vulkan bind-group binding type is unsupported"); return {};
         }
@@ -2846,15 +2977,17 @@ VulkanDevice::Impl::GraphicsBuildResult VulkanDevice::Impl::build_graphics_pipel
         1U, nullptr, 1U, nullptr};
     const vk::PipelineRasterizationStateCreateInfo raster{
         vk::StructureTypePipelineRasterizationStateCreateInfo, nullptr, 0U,
-        0U, 0U, vk::PolygonModeFill, vulkan_cull_mode(desc.cullMode),
+        desc.depthClamp ? 1U : 0U, 0U, vk::PolygonModeFill, vulkan_cull_mode(desc.cullMode),
         vulkan_front_face(desc.frontFace), 0U, 0.0F, 0.0F, 0.0F, 1.0F};
     const vk::PipelineMultisampleStateCreateInfo multisample{
         vk::StructureTypePipelineMultisampleStateCreateInfo, nullptr, 0U,
         vk::SampleCount1Bit, 0U, 0.0F, nullptr, 0U, 0U};
+    const StencilDesc stencil = desc.stencil.value_or(StencilDesc{});
+    const auto face = [&](const StencilFaceDesc& f) { return vk::StencilOpState{vulkan_stencil(f.fail), vulkan_stencil(f.pass), vulkan_stencil(f.depthFail), vulkan_compare(f.compare), stencil.readMask, stencil.writeMask, stencil.reference}; };
     const vk::PipelineDepthStencilStateCreateInfo depth{
         vk::StructureTypePipelineDepthStencilStateCreateInfo, nullptr, 0U,
         desc.depthTest ? 1U : 0U, desc.depthWrite ? 1U : 0U,
-        vulkan_compare(desc.depthCompare), 0U, 0U, {}, {}, 0.0F, 1.0F};
+        vulkan_compare(desc.depthCompare), 0U, desc.stencil ? 1U : 0U, face(stencil.front), face(stencil.back), 0.0F, 1.0F};
     vk::PipelineColorBlendAttachmentState blend{};
     blend.colorWriteMask = vk::ColorComponentRBit | vk::ColorComponentGBit |
                            vk::ColorComponentBBit | vk::ColorComponentABit;
@@ -2939,13 +3072,15 @@ GraphicsPipelineHandle VulkanDevice::create_graphics_pipeline_impl(const Graphic
     const auto colorFormats = resolved_color_formats(desc);
     const bool invalidColor = colorFormats.size() > 4U ||
         std::any_of(colorFormats.begin(), colorFormats.end(),
-                    [](TextureFormat format) { return format == TextureFormat::D32Float; });
+                    [](TextureFormat format) { return is_depth_format(format); });
     if (desc.vertexEntryPoint.empty() || !valid_spirv(desc.vertexBytecode) ||
         (hasFragment && (desc.fragmentEntryPoint.empty() || !valid_spirv(desc.fragmentBytecode))) ||
         (colorFormats.empty() && !desc.depthFormat) ||
         desc.topology != PrimitiveTopology::TriangleList || desc.sampleCount != 1U ||
         invalidColor ||
-        (desc.depthFormat && *desc.depthFormat != TextureFormat::D32Float) ||
+        (desc.depthFormat && !is_depth_format(*desc.depthFormat)) ||
+        (desc.stencil && desc.depthFormat != TextureFormat::D32FloatS8Uint) ||
+        (desc.depthClamp && !impl_->capabilities.depthClamp) ||
         (!colorFormats.empty() && !hasFragment)) {
         set_error(error, "Vulkan graphics-pipeline description or SPIR-V is invalid"); return {};
     }
@@ -3155,7 +3290,7 @@ bool VulkanDevice::begin_render_pass(CommandListHandle commands, const RenderPas
     for (const auto& attachment : desc.colors) {
         const auto* color = impl_->texture(attachment.texture, error); if (!color) return false;
         if (!has_usage(color->desc.usage, TextureUsage::RenderTarget) ||
-            color->desc.format == TextureFormat::D32Float ||
+            is_depth_format(color->desc.format) ||
             recorded_texture_state(attachment.texture, color->state) != ResourceState::RenderTarget) {
             set_error(error, "Vulkan color attachment must be a RenderTarget texture in RenderTarget state");
             return false;
@@ -3169,10 +3304,12 @@ bool VulkanDevice::begin_render_pass(CommandListHandle commands, const RenderPas
         }
         colorFormats.push_back(color->desc.format);
     }
+    std::optional<TextureFormat> depthFormat;
     if (desc.depth) {
         const auto* depth = impl_->texture(desc.depth->texture, error); if (!depth) return false;
+        depthFormat = depth->desc.format;
         if (!has_usage(depth->desc.usage, TextureUsage::DepthStencil) ||
-            depth->desc.format != TextureFormat::D32Float ||
+            !is_depth_format(depth->desc.format) ||
             recorded_texture_state(desc.depth->texture, depth->state) != ResourceState::DepthWrite ||
             (width != 0U && (depth->desc.width != width || depth->desc.height != height)) ||
             !std::isfinite(desc.depth->clearDepth) || desc.depth->clearDepth < 0.0F ||
@@ -3187,8 +3324,7 @@ bool VulkanDevice::begin_render_pass(CommandListHandle commands, const RenderPas
     list->indexBuffer = {}; list->viewportSet = false; list->scissorSet = false;
     list->graphicsBindGroups.clear();
     list->activeColorFormats = std::move(colorFormats);
-    list->activeDepthFormat = desc.depth ? std::optional<TextureFormat>{TextureFormat::D32Float}
-                                        : std::nullopt;
+    list->activeDepthFormat = depthFormat;
     list->activeDepthAttachment = desc.depth.has_value();
     list->activePassWidth = width; list->activePassHeight = height;
     list->commands.emplace_back(Impl::BeginRenderPassCommand{desc});
@@ -3574,7 +3710,7 @@ FenceHandle VulkanDevice::submit(CommandListHandle commands, std::string* error)
                 if (depth) {
                     if (!impl_->create_native_view(*depth, 0U, 1U, 0U, 1U,
                                                    TextureViewDimension::Texture2D,
-                                                   pass.views[viewIndex], error)) {
+                                                   pass.views[viewIndex], error, true)) {
                         for (auto view : pass.views) if (view)
                             impl_->fn.destroyImageView(impl_->device, view, nullptr);
                         return false;

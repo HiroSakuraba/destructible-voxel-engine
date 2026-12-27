@@ -91,11 +91,14 @@ int main(int argc, char** argv) {
     }
     if (out.empty()) return 0;
     if (out.ends_with(".dvox")) {
-        const auto voxels = voxelize_plant(plant, voxel, 1U, &error);
+        const bool gem = plant.crystals && plant.crystals->fine > 0.0F; // a cut stone is all crystal
+        const auto cubes = gem ? crystals_to_voxels(*plant.crystals, std::min(voxel, plant.crystals->fine), 1U) : nullptr;
+        auto grown = cubes ? std::nullopt : voxelize_plant(plant, voxel, 1U, &error); const dve::CookedVoxelAsset* voxels = cubes ? cubes.get() : grown ? &*grown : nullptr;
         if (!voxels || !dve::write_dvox(out, *voxels, {}, &error)) { std::cerr << error << '\n'; return 1; }
         std::cout << voxels->object.occupied_voxel_count() << " voxels -> " << out << '\n';
     } else if (out.ends_with(".dmesh")) {
-        const auto mesh = plant_to_polygons(plant, level, 1U);
+        const auto facets = plant.crystals && plant.crystals->fine > 0.0F ? crystals_to_polygons(*plant.crystals, 1U) : nullptr;
+        const auto mesh = facets ? *facets : plant_to_polygons(plant, level, 1U);
         if (const auto valid = dve::validate_polygon_asset(mesh); !valid || !dve::write_dmesh(out, mesh, &error)) { std::cerr << valid.message << error << '\n'; return 1; }
         std::cout << mesh.indices.size() / 3U << " triangles -> " << out << '\n';
     } else { std::cerr << "--out must end in .dvox or .dmesh, or .veg for a preset\n"; return 2; }

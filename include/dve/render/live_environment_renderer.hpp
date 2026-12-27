@@ -45,7 +45,7 @@ struct alignas(16) GpuLiveObjectConstants {
     std::uint32_t flags{};
     float alphaCutoff{0.5F};
     float baseAlpha{1.0F};
-    float normalScale{1.0F};
+    float heatCelsius{};         // warmer than the air by, for heat pictures
     float surfaceRecord{};       // LivePolygonDraw::firstSurfaceRecord + submesh; 0 = none
 };
 static_assert(sizeof(GpuLiveObjectConstants) == 96U);
@@ -87,7 +87,18 @@ struct alignas(16) GpuLivePointLights {
 };
 static_assert(sizeof(GpuLivePointLights) == 144U);
 inline constexpr std::size_t kLivePointLightsOffset = kLiveSunConstantsOffset + sizeof(GpuLiveSunConstants);
-inline constexpr std::size_t kLiveFrameConstantBytes = kLivePointLightsOffset + sizeof(GpuLivePointLights);
+// What else shines, and what the eye takes in. All zero = no black light, and an ordinary eye.
+struct alignas(16) GpuLiveOtherLight {
+    std::array<float, 12> black{};   // shaders/common/black_light.hlsli: place, way, more
+    std::array<float, 4> band{};     // x 0 visible, 1 infrared, 2 heat; the rest: shaders/common/other_light.hlsli
+    std::array<float, 4> bandMore{};
+    std::array<float, 64> lamps{};       // four lamps: place and strength, way and cone, colour and reach, shadow maps (shaders/common/lamp_maps.hlsli)
+    std::array<float, 4> blackShadow{};  // shadow maps of the black light
+    std::array<float, 4> shadowGrid{};   // maps across and down the atlas, nearest metres of a lamp's maps
+};
+static_assert(sizeof(GpuLiveOtherLight) == 368U);
+inline constexpr std::size_t kLiveOtherLightOffset = kLivePointLightsOffset + sizeof(GpuLivePointLights);
+inline constexpr std::size_t kLiveFrameConstantBytes = kLiveOtherLightOffset + sizeof(GpuLiveOtherLight);
 
 struct CascadedShadowPlan;
 // Fills the sun block from a shadow plan (cascade geometry, splits, atlas tiles). `radianceScale`
@@ -171,6 +182,7 @@ struct LivePolygonDraw {
     std::array<float, 16> objectToWorld{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
     bool castsShadow{true};
     bool staticShadowCaster{false};
+    float heatCelsius{};   // warmer than the air by, for heat pictures
     // Left out of the depth prepass and the picture: something else draws it (clear crystals in dve_player).
     bool shadowOnly{false};
     // Which record in LiveEnvironmentFrameDesc::surfaceData belongs to submesh 0 (the next submesh has the next one).
@@ -226,6 +238,8 @@ struct LiveEnvironmentFrameDesc {
     // Opaque geometry only, depth attachment only (colorTarget may be empty): the depth that
     // screen-space passes (AO) read before the real frame. No skybox, shadows or lighting.
     bool depthPrepassOnly{false};
+    // Nothing but the shadow maps of the plan (colorTarget may be empty).
+    bool shadowMapsOnly{false};
     // Screen-sized RGBA8 view whose .r scales the image-based ambient light; empty = no AO.
     rhi::TextureViewHandle ambientOcclusion{};
     // Screen-sized view of traced indirect diffuse light (see LiveEnvironmentRendererResources::

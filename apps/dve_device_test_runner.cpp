@@ -209,6 +209,7 @@ std::string texture_format_name(dve::rhi::TextureFormat format) {
     case TextureFormat::ASTC8x8RGBAUnorm: return "astc_8x8_rgba_unorm";
     case TextureFormat::ASTC8x8RGBASrgb: return "astc_8x8_rgba_srgb";
     case TextureFormat::D32Float: return "d32_float";
+    case TextureFormat::D32FloatS8Uint: return "d32_float_s8_uint";
     case TextureFormat::RGBA8Srgb: return "rgba8_srgb";
     }
     return "unknown";

@@ -204,7 +204,7 @@ inline void crumbs(SpecimenScene& s, const SurfaceSampler& at, Random& r, int co
     SpecimenScene s{};
     s.name = "vanadinite";
     Random r{pcg_u32(seed ^ 0x202U)};
-    auto m = clear_material("vanadinite", 2.30f, {0.52f, 0.055f, 0.02f});
+    auto m = clear_material("vanadinite", 2.39f, {0.52f, 0.055f, 0.02f});
     m.zone = ZoneMode::RimToCore;
     m.absorb_a = absorb({0.94f, 0.34f, 0.04f}, 0.30f); // rim
     m.absorb_b = absorb({0.88f, 0.055f, 0.014f}, 0.34f);
@@ -908,7 +908,7 @@ inline void crumbs(SpecimenScene& s, const SurfaceSampler& at, Random& r, int co
     SpecimenMaterial m{};
     m.name = "hematite";
     m.kind = OpticKind::MetalPlate;
-    m.base = {0.62f, 0.60f, 0.70f};
+    m.base = {0.263f, 0.287f, 0.316f}; // measured: docs/MINERAL_VALUES.md
     m.base2 = {0.50f, 0.53f, 0.55f};
     m.patch_freq = 1.6f;
     m.roughness = 0.16f;
@@ -1057,7 +1057,7 @@ inline void crumbs(SpecimenScene& s, const SurfaceSampler& at, Random& r, int co
     SpecimenMaterial bronze{};
     bronze.name = "pyrrhotite";
     bronze.kind = OpticKind::MetalPlate;
-    bronze.base = {0.58f, 0.46f, 0.33f};
+    bronze.base = {0.413f, 0.372f, 0.316f}; // measured: docs/MINERAL_VALUES.md
     bronze.base2 = {0.44f, 0.34f, 0.24f};
     bronze.roughness = 0.34f;
     bronze.stain = {0.115f, 0.085f, 0.060f};

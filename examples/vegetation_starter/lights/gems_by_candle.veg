@@ -1,0 +1,18 @@
+DVE_VEGETATION 1
+# Ten cut gems by one candle; alexandrite turns red. --light uv makes them glow.
+field size=6 spacing=0.5 seed=1 quality=game 
+wind speed=0
+light sky=cave azimuth=170 height=24 exposure=0.7 kind=candle lamp_x=-0.35 lamp_height=0.7 lamp_z=-0.35 level=1.6
+ground soil=gravel hills=0 bumps=0.05 tile=3 shade=0.3
+place gem:ruby x=-0.68 z=0.0 size=0.26
+place gem:spinel x=-0.34 z=0.0 size=0.26
+place gem:pink-sapphire x=0.0 z=0.0 size=0.26
+place gem:kunzite x=0.34 z=0.0 size=0.26
+place gem:zircon x=0.68 z=0.0 size=0.26
+place gem:diamond x=-0.68 z=0.34 size=0.26
+place gem:white-opal x=-0.34 z=0.34 size=0.26
+place gem:moonstone x=0.0 z=0.34 size=0.26
+place gem:alexandrite x=0.34 z=0.34 size=0.26
+place gem:sapphire x=0.68 z=0.34 size=0.26
+
+view v x=0 z=1.25 eye=1.35 to_x=0 to_z=0.17 to_eye=0.05 fov=46

@@ -154,7 +154,7 @@ CascadedShadowAtlasFramePlan make_cascaded_shadow_atlas_frame_plan(
     }
     CascadedShadowAtlasFramePlan out;
     out.layer = layer;
-    out.clearAtlas = dirty.empty() || dirtySet.size() == plan.cascades.size();
+    out.clearAtlas = !plan.keepOtherMaps && (dirty.empty() || dirtySet.size() == plan.cascades.size());
     out.renderPass.depth = rhi::RenderPassDepthAttachment{
         layer_texture(resources, layer), out.clearAtlas, 1.0F};
     out.renderPass.debugName = layer == CascadedShadowLayer::Static

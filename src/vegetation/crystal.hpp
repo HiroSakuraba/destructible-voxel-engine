@@ -3,10 +3,16 @@
 #include <string>
 #include <vector>
 
+#include "dve/crystal_optics.hpp"
 #include "dve/vegetation.hpp"
 
 namespace dve::vegetation {
 [[nodiscard]] std::vector<std::string> crystal_names();
 // Takes the settings it knows out of `settings`: size and every dial of geology/mineral_controls.hpp
 [[nodiscard]] bool grow_crystal(const std::string& name, std::map<std::string, std::string>& settings, std::uint32_t seed, float height, PlantAsset& out, std::string* error);
+// `gem:NAME`: cut stones, see gem.cpp. size is their length in metres
+[[nodiscard]] std::vector<std::string> gem_names();
+[[nodiscard]] bool grow_gem(const std::string& name, std::map<std::string, std::string>& settings, std::uint32_t seed, float height, bool film, PlantAsset& out, std::string* error);
+// A finished specimen as a plant. rooted: its foot goes into the ground and `size` is its longest side; else `size` is the metres of one unit
+[[nodiscard]] bool place_specimen(std::shared_ptr<geo::SpecimenScene> made, float size, float height, bool rooted, PlantAsset& out, std::string* error);
 } // namespace dve::vegetation

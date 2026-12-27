@@ -1,6 +1,7 @@
 // Every maker grows, the same seed gives the same plant, both forms (polygons, voxels) hold together, dials do
 // something, and mistakes are explained.
 #include "dve/vegetation.hpp"
+#include "dve/geology/gem_cuts.hpp"
 #include "dve/geology/mineral_specimens.hpp"
 
 #include <algorithm>
@@ -9,6 +10,7 @@
 #include <cstring>
 #include <iostream>
 #include <span>
+#include <set>
 #include <string>
 
 using namespace dve;
@@ -57,7 +59,7 @@ void both_forms(const std::string& species, float voxel, std::map<std::string, s
 // One of `parts` shares of every made kind, so that the work can be split over several tests
 void every_kind(std::size_t part, std::size_t parts) {
     std::size_t n = 0U; for (const auto& s : plant_species()) {
-        bool made = false; for (const char* f : {"trunk:", "stone:", "slab:", "cliff:", "specimen:", "metal:", "ore:", "fungus:", "moss:", "lichen:", "grass:", "flower:", "bush:", "desert:", "crop:", "sea:", "fruit:", "vegetable:", "nut:", "orchard:", "wild:"}) made = made || s.name.starts_with(f);
+        bool made = false; for (const char* f : {"trunk:", "stone:", "slab:", "gem:", "cliff:", "specimen:", "metal:", "ore:", "fungus:", "moss:", "lichen:", "grass:", "flower:", "bush:", "desert:", "crop:", "sea:", "fruit:", "vegetable:", "nut:", "orchard:", "wild:"}) made = made || s.name.starts_with(f);
         if (!made || n++ % parts != part) continue;
         if (s.name.starts_with("cliff:")) { sound(grow(s.name, {{"map", "128"}, {"width", "3"}, {"tall", "2"}}), s.name); continue; }
         sound(grow(s.name, s.name.starts_with("grass:") ? std::map<std::string, std::string>{} : std::map<std::string, std::string>{{"map", "128"}}), s.name);
@@ -153,7 +155,7 @@ void pockets() {
 }
 void metals() {
     const std::map<std::string, std::string> plain{{"map", "128"}}; both_forms("metal:platinum", 0.002F, plain); both_forms("metal:osmium", 0.003F, plain); both_forms("metal:meteorite", 0.002F, plain); bool bare = false; for (const auto& m : grow("metal:gold", plain).materials) bare = bare || m.metal; check(bare, "gold is not a metal");
-    changes("metal:copper", plain, {{"size", "0.3"}, {"amount", "0.5"}, {"grain", "2"}, {"polish", "0"}, {"tarnish", "1"}, {"rock", "0"}, {"flat", "1"}, {"metal_color", "#33aa66"}, {"tarnish_color", "#33aa66"}, {"rock_color", "#3366aa"}}); changes("metal:gold_crystals", plain, {{"steps", "0"}}); changes("metal:platinum", plain, {{"pits", "0"}});
+    changes("metal:copper", plain, {{"size", "0.3"}, {"hardness", "9"}, {"amount", "0.5"}, {"grain", "2"}, {"polish", "0"}, {"tarnish", "1"}, {"rock", "0"}, {"flat", "1"}, {"metal_color", "#33aa66"}, {"tarnish_color", "#33aa66"}, {"rock_color", "#3366aa"}}); changes("metal:gold_crystals", plain, {{"steps", "0"}}); changes("metal:platinum", plain, {{"pits", "0"}});
 }
 void ores() {
     const std::map<std::string, std::string> plain{{"map", "128"}}; both_forms("ore:galena", 0.004F, plain); both_forms("ore:mica", 0.004F, plain);
@@ -163,7 +165,7 @@ void ores() {
 }
 void ore_dials() {
     const std::map<std::string, std::string> plain{{"map", "128"}};
-    changes("ore:galena", plain, {{"size", "0.3"}, {"ore", "0.9"}, {"crystals", "0.4"}, {"crystal_size", "0.6"}, {"polish", "0"}, {"tarnish", "1"}, {"rust", "0.8"}, {"rough", "0"}, {"holes", "0.8"}, {"grain", "2.5"}, {"pale", "0"}, {"metal_color", "#aa8833"}, {"rock_color", "#3366aa"}, {"rust_color", "#33aa66"}, {"pale_color", "#aa3333"}, {"clarity", "1"}}); changes("ore:pyrite", plain, {{"metal_color2", "#33aa66"}});
+    changes("ore:galena", plain, {{"size", "0.3"}, {"hardness", "9"}, {"ore", "0.9"}, {"crystals", "0.4"}, {"crystal_size", "0.6"}, {"polish", "0"}, {"tarnish", "1"}, {"rust", "0.8"}, {"rough", "0"}, {"holes", "0.8"}, {"grain", "2.5"}, {"pale", "0"}, {"metal_color", "#aa8833"}, {"rock_color", "#3366aa"}, {"rust_color", "#33aa66"}, {"pale_color", "#aa3333"}, {"clarity", "1"}}); changes("ore:pyrite", plain, {{"metal_color2", "#33aa66"}});
 }
 // Ore veins in rock faces: metal shows, crystals stand on it, both forms know what is inside, every dial works
 void lodes(bool dials) {
@@ -548,12 +550,74 @@ void scenes() {
     const auto rows = load_vegetation("DVE_VEGETATION 1\nfield size=6 spacing=0.5 seed=3 quality=game\nplace grass:foxtail x=1 z=0\nplace grass:foxtail x=2 z=0 turn=90\nplace grass:foxtail x=3 z=0 seed=2\nview v x=0 z=3 eye=1 to_x=0 to_z=0 to_eye=0.2 fov=40\n", std::nullopt, &error); check(rows && rows->groups.size() == 2U && rows->instance_count() == 3U, "one plant placed twice must grow once: " + error);
     for (const char* bad : {"DVE_VEGETATION 1\nfield size=6\nplace stone:river x=0 z=0 sparkle=1\n", "DVE_VEGETATION 1\nfield size=-6\n", "nothing\n", "DVE_VEGETATION 1\nplace nothing:here x=0 z=0\n"}) { error.clear(); check(load_vegetation(bad, std::nullopt, &error) == nullptr && !error.empty(), std::string("accepted: ") + bad); }
 }
+// Cut stones: every cut is one closed solid of the asked size whose facets all show, at the angles they were asked for
+void gemCuts() {
+    for (const auto& cut : geo::kGemCuts) for (const float wobble : {0.0F, 1.0F}) {
+        const std::string name = std::string("cut ") + cut.name + (wobble > 0.0F ? ", by hand" : ""); geo::GemCutDials d; d.wobble = wobble; const geo::GemCut g = geo::make_gem_cut(cut, d); check(g.form.size() < 200U, name + " has too many facets");
+        geo::SpecimenScene s; s.materials.resize(1U); auto& c = geo::add_crystal(s, g.form, {}, geo::specimen_detail::frame_from({0, 1, 0}, {1, 0, 0}), 1.0F, 1.0F, 0U); c.dome = g.dome;
+        const geo::PolygonMesh m = geo::specimen_facet_mesh(s); check(!m.triangles.empty(), name + " has no faces"); double volume = 0.0, tilt[3]{}; geo::Vec3 lo{9, 9, 9}, hi{-9, -9, -9}; std::set<std::array<int, 3>> faces;
+        for (std::size_t i = 0; i + 2U < m.triangles.size(); i += 3U) {
+            const geo::Vec3 p = m.positions[m.triangles[i]], q = m.positions[m.triangles[i + 1U]], r = m.positions[m.triangles[i + 2U]], n = geo::cross3(q - p, r - p); volume += geo::dot3(p, geo::cross3(q, r)) / 6.0; tilt[0] += n.x; tilt[1] += n.y; tilt[2] += n.z;
+            const geo::Vec3 u = m.normals[m.triangles[i]]; faces.insert({static_cast<int>(std::lround(u.x * 500.0F)), static_cast<int>(std::lround(u.y * 500.0F)), static_cast<int>(std::lround(u.z * 500.0F))});
+        }
+        for (const geo::Vec3 p : m.positions) { lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)}; hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)}; }
+        check(std::abs(volume) > 0.4, name + " has no body: " + std::to_string(volume)); check(std::hypot(tilt[0], tilt[1], tilt[2]) < 0.02, name + " is not closed");
+        const bool free = std::string_view(cut.name) == "freeform" || std::string_view(cut.name) == "rough"; // their outline is their own
+        if (free) check(hi.z - lo.z > 1.5F && hi.z - lo.z < 2.5F && hi.x - lo.x > hi.z - lo.z - 0.4F, name + " has the wrong size"); else check(std::abs(hi.z - lo.z - 2.0F) < 0.18F && std::abs(hi.x - lo.x - 2.0F * g.half_length) < 0.25F, name + " has the wrong size: " + std::to_string(hi.x - lo.x) + " by " + std::to_string(hi.z - lo.z));
+        if (std::string_view(cut.name) == "round" && wobble == 0.0F) { check(faces.size() == 57U + 48U - 0U, "a round brilliant has " + std::to_string(faces.size()) + " faces, not 57 and a rim of 48"); check(std::abs(hi.y - lo.y - (0.43F * std::tan(34.5F / 57.29578F) + std::tan(40.8F / 57.29578F) + 0.035F)) < 0.01F, "a round brilliant has the wrong height"); }
+        if (g.dome.x <= 0.0F && wobble == 0.0F) for (const auto& f : g.form) check(std::abs(geo::length3(f.n) - 1.0F) < 1.0e-4F, name + ": a facet's direction is not of length one");
+    }
+    // A stone that has rolled over lies on one facet, not on an edge
+    for (const char* name : {"diamond", "ruby"}) { const PlantAsset p = grow(std::string("gem:") + name); if (!p.crystals) { check(false, std::string(name) + " is not clear"); continue; } const auto& c = p.crystals->scene->crystals.front(); float down = 0.0F; for (const auto& f : c.form) down = std::min(down, c.frame.to_world(f.n).y); check(down < -0.9999F, std::string(name) + " stands on an edge"); check(std::abs(c.lo.y) < 0.02F, std::string(name) + " is not on the ground"); }
+}
+void gems() {
+    for (const auto& s : plant_species()) if (s.name.starts_with("gem:")) { const PlantAsset p = grow(s.name); sound(p, s.name); check(p.crystals != nullptr, s.name + " lets no light through"); }
+        for (const char* name : {"gem:sapphire", "gem:black-opal"}) { const PlantAsset p = grow(name); if (!p.crystals) continue; const auto cubes = crystals_to_voxels(*p.crystals, 0.001F, 2U); check(cubes && cubes->object.occupied_voxel_count() > 1000U && cubes->crystals, std::string(name) + " as voxels"); }
+    { const std::map<std::string, std::string> parcel{{"count", "9"}}; const PlantAsset a = grow("gem:diamond", parcel, 5U), b = grow("gem:diamond", parcel, 5U), c = grow("gem:diamond", parcel, 6U); check(a.crystals && a.crystals->scene->crystals.size() == 9U, "count=9 did not give nine stones"); check(same(a, b), "one seed gave two handfuls"); check(!same(a, c), "two seeds gave one handful"); }
+    // Dials change the shape or the matter
+    const auto matter = [](const PlantAsset& p) { std::vector<float> v; if (!p.crystals) return v; for (const auto& m : p.crystals->scene->materials) { const auto g = geo::pack_specimen_material(m); v.insert(v.end(), &g.v[0][0], &g.v[0][0] + sizeof(g) / sizeof(float)); } for (const auto& c : p.crystals->scene->crystals) { for (const auto& f : c.form) v.insert(v.end(), {f.n.x, f.n.y, f.n.z, f.d}); const auto u = c.frame.to_world({0, 1, 0}); v.insert(v.end(), {c.dome.x, c.dome.y, c.dome.z, c.half_width, u.x, u.y, u.z, static_cast<float>(c.flaws.size())}); } v.push_back(p.crystals->unit); return v; };
+    const auto turns = [&](const std::string& species, std::initializer_list<std::pair<const char*, const char*>> dials) { const auto plain = matter(grow(species)); for (const auto& [d, v] : dials) { const PlantAsset p = grow(species, {{d, v}}); sound(p, species + " with " + d); check(matter(p) != plain, species + ": " + d + " changes nothing"); } };
+    turns("gem:ruby", {{"cut", "pear"}, {"pose", "up"}, {"size", "0.05"}, {"ratio", "1.8"}, {"table", "0.7"}, {"crown", "28"}, {"pavilion", "44"}, {"girdle", "0.1"}, {"wobble", "1"}, {"reflections", "5"}, {"fire", "2"}, {"depth", "2"}, {"haze", "3"}, {"clarity", "0.2"}, {"color", "#ff8800"}, {"scratches", "0.5"}, {"fractures", "0.5"}, {"inclusions", "0.5"}});
+    turns("gem:black-opal", {{"dome", "1.2"}, {"effect", "2"}, {"patch", "2"}, {"dead", "0.8"}, {"pattern", "ribbon"}, {"blue", "560"}, {"red", "600"}, {"ironstone", "0.5"}, {"mix", "1"}, {"soft", "1"}, {"honeycomb", "1"}, {"sheen", "1"}, {"cut", "freeform"}, {"effect_color", "#ffaa88"}});
+    turns("gem:star-sapphire", {{"rays", "12"}, {"effect", "0.3"}}); turns("gem:alexandrite", {{"warm", "1"}}); turns("gem:labradorite", {{"patch", "2"}});
+    turns("gem:peridot", {{"cutter", "0"}, {"facets", "10"}, {"star", "0.8"}, {"halves", "0.5"}, {"culet", "0.2"}, {"doubling", "0"}}); turns("gem:tanzanite", {{"two_color", "0"}}); turns("gem:spinel", {{"red_glow", "4"}});
+    { // as it was found: a clear piece in solid rock, as polygons and as cubes
+        const PlantAsset p = grow("gem:black-opal", {{"cut", "rough"}}); check(p.crystals != nullptr && !p.levels.empty() && p.levels.front().indices.size() > 9000U, "a rough opal has no rock round it"); both_forms("gem:black-opal", 0.004F, {{"cut", "rough"}});
+        const PlantAsset bare = grow("gem:black-opal", {{"cut", "rough"}, {"rock", "0"}}), red = grow("gem:black-opal", {{"cut", "rough"}, {"rock_color", "#883322"}}); check(!same(p, bare), "rock changes nothing"); check(!same(p, red), "rock_color changes nothing"); refuses("gem:black-opal", {{"rock", "1"}}, "rock");
+    }
+    refuses("gem:kryptonite", {}, "no gem is called"); refuses("gem:ruby", {{"cut", "heart"}}, "cut is"); refuses("gem:ruby", {{"pose", "asleep"}}, "pose is"); refuses("gem:black-opal", {{"pattern", "plaid"}}, "pattern is"); refuses("gem:ruby", {{"rays", "6"}}, "rays");
+}
+// Lights, eyes and glow as a scene file writes them
+void lights() {
+    std::string why;
+    const auto load = [&](const std::string& light, const std::string& thing) { return load_vegetation("DVE_VEGETATION 1\nfield size=6 seed=1\nlight " + light + "\nplace gem:ruby size=0.1 " + thing + "\nview far x=0 z=2 see=heat-iron kind=moonlight air=5\n", std::nullopt, &why); };
+    if (const auto f = load("kind=sunlight lamp2=candle lamp2_x=1 lamp2_height=0.5 lamp2_z=-1 lamp4=led lamp4_cone=30 lamp4_level=2 shadow_filter=pcf shadow_taps=24 contact_shadows=0.3 sun_size=2 shadow_maps=off virtual_shadows=on virtual_detail=0.5 stencil_shadows=on ray_traced_shadows=on shadow_rays=8 baked_shadows=0.03 baked_corners=0.4 field_shadows=60 field_cell=0.05 blob_shadows=0.5 planar_shadows=0.7 planar_height=0.2", "")) {
+        const auto& l = f->light;
+        check(l.moreLamps[0].kind == RenderEnvironment::LightKind::Candle && l.moreLamps[0].lamp.place.x == 1.0F && !l.moreLamps[0].lamp.atEye && l.moreLamps[1].kind == RenderEnvironment::LightKind::Scene && l.moreLamps[2].level == 2.0F && l.moreLamps[2].lamp.coneDegrees == 30.0F, "more lamps and their dials");
+        check(l.shadowFilter == RenderEnvironment::ShadowFilter::Pcf && l.shadowTaps == 24U && l.contactMeters == 0.3F && l.sunSize == 2.0F, "dials of shadows");
+        check(l.virtualShadows && l.virtualDetail == 0.5F && !l.shadowMaps && l.fieldMeters == 60.0F && l.fieldCell == 0.05F && l.blobs == 0.5F && l.planar == 0.7F && l.planarHeight == 0.2F, "dials of shadows without maps");
+        check(l.stencilShadows && l.rayShadows && l.shadowRays == 8.0F && l.bakedCell == 0.03F && l.bakedCorners == 0.4F, "dials of baked, stencil and ray-traced shadows");
+        const auto& v = f->viewpoints.at(0).light; check(v.stencilShadows && v.bakedCell == 0.03F && v.shadowFilter == RenderEnvironment::ShadowFilter::Pcf && !v.shadowMaps && v.fieldMeters == 60.0F && v.blobs == 0.5F, "a view keeps the shadows of the light line");
+    } else check(false, "more lamps");
+    check(!load("lamp2=moonlight", "") && !load("shadow_filter=soft", "") && !load("stencil_shadows=yes", "") && !load("baked_shadows=0.001", ""), "words that are no lamp and no filter");
+    if (const auto f = load("kind=candle level=2 kelvin=1850 lamp_x=1 lamp_height=0.5 lamp_z=-1 lamp_size=0.02 uv=3 uv_cone=30 uv_short=0.5 see=night gain=2", "uv_color=willemite uv_after=4 heat=20 gives_heat=0.3 infrared=0.7")) {
+        const auto& l = f->light;
+        check(l.kind == RenderEnvironment::LightKind::Candle && l.level == 2.0F && l.lamp.kelvin == 1850.0F && !l.lamp.atEye && l.lamp.place.x == 1.0F && l.lamp.place.z == -1.0F && l.lamp.radiusMeters == 0.02F, "a lamp and its dials");
+        check(l.uv.strength == 3.0F && l.uv.atEye && l.uv.shortwave == 0.5F && l.vision.sight == RenderEnvironment::Sight::Night && l.vision.gain == 2.0F, "black light and night vision");
+        check(f->viewpoints.size() == 1U && f->viewpoints[0].light.kind == RenderEnvironment::LightKind::Moonlight && f->viewpoints[0].light.vision.sight == RenderEnvironment::Sight::HeatIron && f->viewpoints[0].light.vision.airCelsius == 5.0F, "a view has its own light and eyes");
+    } else check(false, "lights: " + why);
+    check(!load("kind=sunshine", "") && why.find("kind is one of") != std::string::npos && why.find("limelight") != std::string::npos, "an unknown light is named: " + why);
+    check(!load("see=x-ray", "") && why.find("see is one of") != std::string::npos, "an unknown eye is named: " + why);
+    check(!load("kind=led", "uv_color=cheese"), "an unknown glow");
+    check(!load("night_blue=2", ""), "a dial out of range");
+}
 } // namespace
 
 int main(int argc, char** argv) {
     const std::string what = argc > 1 ? argv[1] : "forms";
     if (what == "kinds") every_kind(argc > 2 ? static_cast<std::size_t>(std::atoi(argv[2])) : 0U, argc > 3 ? static_cast<std::size_t>(std::atoi(argv[3])) : 1U);
     else if (what == "produce" || what == "produce-dials") produce(what == "produce-dials", argc > 2 ? static_cast<std::size_t>(std::atoi(argv[2])) : 0U, argc > 3 ? static_cast<std::size_t>(std::atoi(argv[3])) : 1U); else if (what == "orchards") orchards(argc > 2 ? static_cast<std::size_t>(std::atoi(argv[2])) : 0U, argc > 3 ? static_cast<std::size_t>(std::atoi(argv[3])) : 1U); else if (what == "bends") bends(argc > 2 ? static_cast<std::size_t>(std::atoi(argv[2])) : 0U, argc > 3 ? static_cast<std::size_t>(std::atoi(argv[3])) : 1U); else if (what == "garden" || what == "garden-dials") garden(what == "garden-dials", argc > 2 ? static_cast<std::size_t>(std::atoi(argv[2])) : 0U, argc > 3 ? static_cast<std::size_t>(std::atoi(argv[3])) : 1U); else if (what == "marbles" || what == "marble-dials") marbles(what == "marble-dials");
+    else if (what == "lights") lights(); else if (what == "gem-cuts") gemCuts(); else if (what == "gems") gems();
     else if (what == "forms") { forms(); solids(); } else if (what == "quarries" || what == "quarry-dials" || what == "quarry-looks") quarries(what); else if (what == "banks" || what == "bank-dials") banks(what == "bank-dials", argc > 2 ? static_cast<std::size_t>(std::atoi(argv[2])) : 0U, argc > 3 ? static_cast<std::size_t>(std::atoi(argv[3])) : 1U); else if (what == "roots") roots(); else if (what == "burls") burls(); else if (what == "tree-bark") treeBark(); else if (what == "closed") closed_and_still(); else if (what == "repeats") repeats(); else if (what == "dials") dials(); else if (what == "caves") caves(false); else if (what == "ice") ice(false); else if (what == "ice-dials") ice(true); else if (what == "soil") soil(false); else if (what == "soil-dials") soil(true); else if (what == "cave-dials") caves(true); else if (what == "presets") presets(); else if (what == "every-slab") every_slab(argc > 2 ? static_cast<std::size_t>(std::atoi(argv[2])) : 0U, argc > 3 ? static_cast<std::size_t>(std::atoi(argv[3])) : 1U); else if (what == "slabs") slabs(false); else if (what == "walls" || what == "wall-dials" || what == "wall-looks") walls(what); else if (what == "slab-dials") slabs(true); else if (what == "cave-rocks") caveRocks(false); else if (what == "cave-rock-dials") caveRocks(true); else if (what == "hollows") hollows(false); else if (what == "hollow-dials") hollows(true); else if (what == "lodes") lodes(false); else if (what == "lode-dials") lodes(true); else if (what == "crystals") crystals(); else if (what == "pockets") pockets(); else if (what == "metals") metals(); else if (what == "ores") ores(); else if (what == "ore-dials") ore_dials(); else if (what == "cliffs" || what == "columns") cliffs(what == "columns"); else if (what == "mistakes") mistakes(); else if (what == "scenes") scenes(); else { std::cerr << "unknown part " << what << '\n'; return 2; }
     if (failures == 0) std::cout << "vegetation tests passed: " << what << '\n';
     return failures == 0 ? 0 : 1;

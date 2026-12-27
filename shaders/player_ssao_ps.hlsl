@@ -11,15 +11,14 @@
 // leave the screen) counts as open.
 #include "common/player_screen_geometry.hlsli"
 #include "common/random_sampling.hlsli"
+#include "common/contact_shadow.hlsli"
 
 static const int kMarchSteps = 16;
 
-float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0 {
-    const int2 pixel = int2(position.xy);
+float Occlusion(int2 pixel, float3 centre, float3 normal) {
+    if (gParams.x < 0.5F) return 1.0F;
     const uint sampleCount = clamp((uint)gParams.x, 1u, 64u);
     const float maxDistance = max(gParams.y, 1.0e-4F);
-    float3 centre, normal;
-    if (!SurfaceAtPixel(pixel, centre, normal)) return float4(1.0F, 1.0F, 1.0F, 1.0F);
     const float3 camera = gCameraPosition.xyz;
 
     const uint pixelIndex = (uint)pixel.y * (uint)gTarget.x + (uint)pixel.x;
@@ -50,6 +49,13 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0 {
             }
         }
     }
-    const float ao = saturate(1.0F - occlusion / float(sampleCount));
-    return float4(ao, ao, ao, 1.0F);
+    return saturate(1.0F - occlusion / float(sampleCount));
+}
+
+// Red: ambient occlusion. Green, blue, alpha: contact shadows of the sun, the lamp and the black light.
+float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0 {
+    const int2 pixel = int2(position.xy);
+    float3 centre, normal;
+    if (!SurfaceAtPixel(pixel, centre, normal)) return 1.0F.xxxx;
+    return float4(Occlusion(pixel, centre, normal), ContactShadows(pixel, centre, normal));
 }

@@ -18,6 +18,12 @@ namespace dve::player::shader_blobs {
 [[nodiscard]] std::span<const std::byte> player_cloud_ps() noexcept;
 [[nodiscard]] std::span<const std::byte> player_rtp_volume_ps() noexcept;
 [[nodiscard]] std::span<const std::byte> player_fog_ps() noexcept;
+[[nodiscard]] std::span<const std::byte> player_screen_shadow_ps() noexcept;
+[[nodiscard]] std::span<const std::byte> player_ray_shadow_ps() noexcept;
+[[nodiscard]] std::span<const std::byte> player_stencil_volume_vs() noexcept;
+[[nodiscard]] std::span<const std::byte> player_stencil_depth_ps() noexcept;
+[[nodiscard]] std::span<const std::byte> player_stencil_mark_ps() noexcept;
+[[nodiscard]] std::span<const std::byte> player_virtual_shadow_pages_cs() noexcept;
 [[nodiscard]] std::span<const std::byte> player_finish_ps() noexcept;
 [[nodiscard]] std::span<const std::byte> player_effects_ps() noexcept;
 [[nodiscard]] std::span<const std::byte> player_crystal_vs() noexcept;

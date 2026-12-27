@@ -9,7 +9,7 @@ public:
     [[nodiscard]] std::vector<PlantMaterial> materials(std::uint32_t size) const; // metal, striped or etched metal, rock
     void build(Builder& b, int level) const;
     [[nodiscard]] PlantInside inside(Float3 p) const;
-    struct Dials { float size{0.12F}, amount{1}, grain{1}, polish{0.7F}, tarnish{0.3F}, rock{1}, steps{1}, pits{1}, flat{0.5F}; Float3 color{}, tarnished{}, stone{}; };
+    struct Dials { float size{0.12F}, amount{1}, grain{1}, polish{0.7F}, tarnish{0.3F}, rock{1}, steps{1}, pits{1}, flat{0.5F}, hardness{4}; Float3 color{}, tarnished{}, stone{}; };
 private:
     struct Solid { Float3 at, x, y, z, half; std::uint32_t code{}; std::uint8_t shape{}, part{}; }; // shape: b block, o octahedron, h hollow-faced octahedron, s spike, d drop, c chip of rock
     Dials d_; char form_{}; bool film_{}; std::uint32_t salt_{}; float R_{}; std::vector<Solid> solids_;

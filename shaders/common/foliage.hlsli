@@ -19,6 +19,8 @@ DVE_LIVE_BIND(7,1) cbuffer FoliageLevel : register(b13) {
     float4 gPlantSeason;    // x its own season (-1: the field's), y how far leaves differ, z wear, w curl
     float4 gPlantColors;    // how much yellow, orange, red, purple
     float4 gPlantLeaf;      // x leaves along a side of the map (0: no map), y brown, z 1: leaves know their size, w share shed
+    float4 gPlantHeat; // x Celsius above the air, y share of a black body's heat it gives (0: by kind), z near infrared it throws back (below 0: by its look)
+    float4 gGlowBody, gGlowShort, gGlowSeam, gGlowSpot; // what glows under ultraviolet: common/black_light.hlsli
 };
 
 struct FoliageVertex {

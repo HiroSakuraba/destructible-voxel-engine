@@ -293,6 +293,7 @@ bool FogPass::record(const PlayerRenderView& view, const FogFrame& frame, std::s
                       s.shadowDistanceMeters, static_cast<float>(s.lights.size())};
     c.localSky = four(e.skyColor);
     c.localSun = four(multiply(e.sunColor, e.sunIntensity));
+    c.lamps = frame.lamps; c.blackLight = frame.blackLight;
     c.gridOrigin = frame.gridOrigin; c.gridSize = frame.gridSize;
     if (shadows) {
         const render::GpuLiveSunConstants& sun = *frame.sun;

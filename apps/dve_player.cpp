@@ -36,6 +36,7 @@
 #include "dve/platform/sdl_application_host.hpp"
 #include "dve/player/frame_image.hpp"
 #include "dve/player/player_app.hpp"
+#include "dve/render/light_kinds.hpp"
 #include "dve/render/image_denoiser.hpp"
 #if defined(DVE_ENABLE_RTP_PLUGIN)
 #include "dve/render/scene_voxel_grid.hpp"
@@ -142,6 +143,7 @@ window / rendering
   --rtp-quality low|medium|high   smoke grid 24, 40 or 56 cells wide (default medium)
   --rtp-once                play a one-shot effect once instead of looping it
   --rtp-impacts             voxel damage inside the effect's volume sets off a burst there
+  --baked-shadows FOLDER    vulkan: keep baked shadows there, so that they are worked out only once
   --vegetation FILE.veg     vulkan: grow a field of plants (docs/VEGETATION.md)
   --preset NAME             vulkan: show one named preset, camera and light included
                             (docs/PRESETS.md; dve_grow_plant --presets lists them)
@@ -151,6 +153,9 @@ window / rendering
   --season 0..1             override the file's season: 0 summer, 0.45 full colour, 1 dry
   --wetness 0..1 --rain 0..1   override the file's water on leaves
   --sun AZIMUTH,ELEVATION   override the sun's direction, degrees
+  --light KIND              vulkan: scene|sunlight|moonlight|starlight|led|limelight|incandescent|candle|uv|infrared
+  --see HOW                 vulkan: eye|infrared|aerochrome|false-color|night|night-white|heat|heat-black|heat-iron|heat-rainbow
+                            (keys with --free-camera or --vegetation: L next light, V next way of seeing)
   --exposure x              with --vegetation: brightness of the picture (default 1)
   --denoise simple|intel|off  vulkan: what clears grain and jagged edges: DVE's own mixing of frames,
                             Intel's network (docs/IMAGE_DENOISER.md; slow, for stills), or nothing
@@ -213,6 +218,7 @@ struct Options {
     bool vulkan{};
     bool vsync{true};
     std::filesystem::path vegetation{};
+    std::filesystem::path bakedShadows{}; // kept there between runs
     std::string preset{}; bool presetVoxels{};
     std::string vegetationQuality{}, vegetationView{};
     std::optional<std::pair<float, float>> sun;
@@ -235,6 +241,8 @@ struct Options {
     std::optional<::rtp::atmo::WeatherPreset> weather;
     bool halfResolutionClouds{};
     std::string skyOverride;        // "" (scene), colors | physical
+    std::optional<RenderEnvironment::LightKind> light;
+    std::optional<RenderEnvironment::Sight> sight;
     bool sheGlossyReflections{};
     bool fullscreen{};
     bool freeCamera{};
@@ -384,6 +392,9 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
             options.giMode = *v;
         } else if (argument == "--free-camera") {
             options.freeCamera = true;
+        } else if (argument == "--baked-shadows") {
+            if (!(v = value())) return bad("--baked-shadows needs a folder");
+            options.bakedShadows = *v;
         } else if (argument == "--vegetation") {
             if (!(v = value())) return bad("--vegetation needs a .veg path");
             options.vegetation = *v;
@@ -397,6 +408,10 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
         } else if (argument == "--vegetation-view") {
             if (!(v = value())) return bad("--vegetation-view needs a name");
             options.vegetationView = *v;
+        } else if (argument == "--light") {
+            if (!(v = value()) || !(options.light = render::find_light_kind(*v))) return bad("--light is one of " + render::light_kind_names());
+        } else if (argument == "--see") {
+            if (!(v = value()) || !(options.sight = render::find_sight(*v))) return bad("--see is one of " + render::sight_names());
         } else if (argument == "--sun") {
             float azimuth{}, elevation{}; char extra{};
             if (!(v = value()) || std::sscanf(v->c_str(), "%f,%f%c", &azimuth, &elevation, &extra) != 2 || !(std::abs(azimuth) <= 360.0F) || !(std::abs(elevation) <= 90.0F))
@@ -927,6 +942,8 @@ int run(int argc, char** argv) {
     std::vector<GpuPassTimings> gpuFrames;
     std::uint64_t framesRendered = 0;
     // Opt-in fly camera, independent of gameplay and the saved scene camera.
+    auto chosenLight = options.light; auto chosenSight = options.sight; // by option, then by key
+    RenderEnvironment::LightKind shownLight{}; RenderEnvironment::Sight shownSight{};
     bool cameraReady = false, forwardKey = false, backKey = false, leftKey = false, rightKey = false;
     bool upKey = false, downKey = false;
     float cameraYaw = 0.0F, cameraPitch = 0.0F, cameraDt = 0.0F;
@@ -957,6 +974,7 @@ int run(int argc, char** argv) {
         if(mechaAudio)mechaAudio->update(app->prototype_hud());
 #endif
         PlayerRenderView view = app->render_view(objects, aspect, interpolationAlpha);
+        if (!options.bakedShadows.empty()) view.bakedShadowFolder = &options.bakedShadows;
         const double effectsSeconds = options.still ? 1.7 : deterministic ? static_cast<double>(framesRendered) * options.fixedDt
                                                                          : std::chrono::duration<double>(frameStart - effectsStart).count();
         view.weather = options.weather;
@@ -1008,6 +1026,13 @@ int run(int argc, char** argv) {
             if (light.fog > 0.0F) { view.environment.volumetricFogDensityPerMeter = light.fog; view.environment.volumetricFogHeightFalloffPerMeter = light.fogFalloff; view.environment.volumetricFogBaseHeightMeters = light.fogBase; view.environment.volumetricFogAnisotropy = light.fogForward; }
             if (light.mist > 0.0F) { view.environment.fogDensityPerMeter = light.mist; view.environment.fogStartMeters = 0.0F; view.environment.fogColor = light.mistColor; }
             if (light.studio) { view.environment.skyMode = SkyMode::Colors; view.environment.studioLamps = true; view.environment.skyColor = {0.30F, 0.31F, 0.33F}; view.environment.groundColor = {0.15F, 0.148F, 0.145F}; view.environment.sunColor = {1.0F, 0.97F, 0.93F}; }
+            if (light.jewel) { view.environment.jewelLamps = true; view.environment.skyColor = {0.17F, 0.175F, 0.185F}; view.environment.groundColor = {0.20F, 0.20F, 0.205F}; if (!light.azimuthDegrees) view.environment.sunDirection = {0.26F, 0.88F, 0.40F}; }
+            view.environment.blackLight = light.uv; if (!light.uv.atEye) view.environment.blackLight.place = {light.uv.place.x, plants->height_at(light.uv.place.x, light.uv.place.z) + light.uv.place.y, light.uv.place.z};
+            view.environment.vision = light.vision;
+            { auto& e = view.environment; e.lamp = light.lamp; if (!light.lamp.atEye) e.lamp.place.y += plants->height_at(light.lamp.place.x, light.lamp.place.z); e.lightKind = light.kind; e.lightLevel = light.level; e.lightWhiteKelvin = light.whiteKelvin; e.lightFill = light.fill; e.nightBlue = light.nightBlue; e.starLight = light.stars; }
+            view.environment.moreLamps = light.moreLamps; for (auto& m : view.environment.moreLamps) m.lamp.place.y += plants->height_at(m.lamp.place.x, m.lamp.place.z);
+            { auto& e = view.environment; e.shadowFilter = light.shadowFilter; e.shadowTaps = light.shadowTaps > 0U ? light.shadowTaps : plants->quality == vegetation::PlantQuality::Film ? 32U : 16U; e.screenShadowMeters = light.contactMeters; e.shadowMaps = light.shadowMaps; e.virtualShadows = light.virtualShadows; e.virtualShadowDetail = light.virtualDetail; e.fieldShadowMeters = light.fieldMeters; e.fieldCellMeters = light.fieldCell; e.blobShadows = light.blobs; e.bakedShadowMeters = light.bakedCell; e.bakedCorners = light.bakedCorners; e.stencilShadows = light.stencilShadows; e.rayTracedShadows = light.rayShadows; e.shadowRays = static_cast<std::uint32_t>(light.shadowRays); e.planarShadows = light.planar; e.planarShadowHeight = light.planarHeight; e.lightProbeMeters = light.probeMeters; e.lightProbeBounces = static_cast<std::uint32_t>(light.probeBounces); e.shadowSoftnessRadians = light.sunSize * 0.017453293F; }
+            if (light.dark > 0.0F) { const float left = 1.0F - light.dark; auto& e = view.environment; e.sunIntensity *= left; e.skyColor = {e.skyColor.x * left, e.skyColor.y * left, e.skyColor.z * left}; e.groundColor = {e.groundColor.x * left, e.groundColor.y * left, e.groundColor.z * left}; }
             view.vegetation = plants.get();
             view.vegetationSeconds = effectsSeconds;
             view.averageFrames = options.still;
@@ -1026,7 +1051,8 @@ int run(int argc, char** argv) {
                     crystal.id = crystalId++;
                     crystal.transform.position = {at.x, at.y, at.z};
                     crystal.transform.rotation = {at.qx, at.qy, at.qz, at.qw};
-                    crystal.collision = false;
+                    crystal.collision = false; crystal.heatCelsius = group.heatCelsius;
+                    { const auto& g = group.glow; const float k = g.strength; crystal.crystalGlow = {g.crystal.x * k, g.crystal.y * k, g.crystal.z * k, g.crystalAfter, g.crystalShort.x * k, g.crystalShort.y * k, g.crystalShort.z * k, 0.0F}; }
                     if (group.crystalVoxels) {
                         crystal.kind = GameGeometryKind::Voxel; crystal.voxels = &group.crystalVoxels->object;
                         crystal.materials = group.crystalVoxels->materials; crystal.crystals = group.crystalVoxels->crystals.get();
@@ -1051,6 +1077,9 @@ int run(int argc, char** argv) {
         }
         if (view.weather == ::rtp::atmo::WeatherPreset::Dusk && !options.sun)
             view.environment.sunDirection = {0.12F, 0.015F, -0.993F};
+        if (chosenLight) view.environment.lightKind = *chosenLight;
+        if (chosenSight) view.environment.vision.sight = *chosenSight;
+        shownLight = view.environment.lightKind; shownSight = view.environment.vision.sight;
         if (!options.skyOverride.empty())
             view.environment.skyMode = options.skyOverride == "physical" ? SkyMode::Physical : SkyMode::Colors;
 #if defined(DVE_ENABLE_RTP_PLUGIN)
@@ -1158,6 +1187,10 @@ int run(int argc, char** argv) {
                     else if (event.key == "a") leftKey = held; else if (event.key == "d") rightKey = held;
                     else if (event.key == "space") upKey = held; else if (event.key == "c") downKey = held;
                 }
+            }
+            if (event.type == platform::EventType::KeyDown && (options.freeCamera || plants) && (event.key == "l" || event.key == "v")) {
+                if (event.key == "l") { chosenLight = render::next_light_kind(shownLight); std::cout << "light: " << render::light_kind_name(*chosenLight) << std::endl; }
+                else { chosenSight = render::next_sight(shownSight); std::cout << "seeing: " << render::sight_name(*chosenSight) << std::endl; }
             }
             if (options.headless) app->handle_event(event);
             else pendingHostEvents.push_back(event);

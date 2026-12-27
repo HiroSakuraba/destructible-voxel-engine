@@ -28,7 +28,7 @@ One thing per line, `key=value` options, `#` starts a comment. The first line is
 | --- | --- |
 | `field` | seed, size, spacing, quality, voxels, detail, leaf_light, wetness, rain, season |
 | `wind` | speed, gust, direction |
-| `light` | sky=physical\|scene\|studio\|cave, azimuth, height, exposure, sun, haze, haze_color, fog, fog_falloff, fog_base, fog_forward, mist, mist_color |
+| `light` | sky=physical\|scene\|studio\|jewel\|cave, azimuth, height, exposure, sun, haze, haze_color, fog, fog_falloff, fog_base, fog_forward, mist, mist_color, and the dials of "Kinds of light", "Shadows", "Black light" and "Other eyes" below |
 | `ground` | soil, hills, hill_size, bumps, tile, clearing, shade, cover, red, green, blue; `ground none` for none |
 | `layer NAME` | density, spacing, footprint, scale=a..b, slope, height, tilt, align, sink, clumps, clump_radius, clump_spacing, patches, patch_size, avoid=layer:metres |
 | `plant SPECIES` | belongs to the layer above: weight, variants, seed, height, distance, shadow, voxels, and the maker's dials |
@@ -405,12 +405,44 @@ Whole specimens of the crystal library, with exact faces and clear crystals that
 - Look: `hue` (degrees), `saturation`, `brightness`, `tint`, `translucence` (-1 to 1), `roughness` (-1 to 1), `emission`, `emission_color` (r,g,b), `veining`, `vein_color`, `vein_scale`, `vein_width`.
 - Flaws: `scratches`, `fractures`, `divots`, `inclusions`, `inclusion_type` (1 bubbles, 2 needles, 3 specks), `inclusion_color`, `flaw_size`.
 
+## Cut gems: `gem:NAME`
+
+diamond, ruby, sapphire, pink-sapphire, yellow-sapphire, emerald, aquamarine, morganite, heliodor, amethyst, citrine, smoky-quartz, rose-quartz, garnet, tsavorite, mandarin-garnet, demantoid, topaz, blue-topaz, peridot, rubellite, chrome-tourmaline, indicolite, paraiba, spinel, tanzanite, zircon, iolite, kunzite, white-opal, black-opal, fire-opal, boulder-opal, crystal-opal, star-sapphire, star-ruby, cats-eye, moonstone, labradorite, alexandrite
+
+How strongly each bends light, its fire and its doubling come from published tables: [MINERAL_VALUES.md](MINERAL_VALUES.md). Body colours are matched to photographs.
+
+Real facets at a cutter's angles. Light is followed through many reflections, in film quality each colour on its own path, so that the
+stone sparkles and shows fire by itself. `size` is the length in metres (0.03, larger than life so that it can be seen). Polygons and
+voxels both work; as voxels a stone is made of cubes no larger than about 1/56 of its width, and light still uses the true facets.
+
+`light sky=jewel` lights them as a jeweler's window does: many small lamps in a dim room.
+
+- Cutter: `cutter` (0 a beginner, 1 a master: how even the facets are and how close their angles come to the best ones for that stone), `facets`
+  (main facets round a brilliant), `star` and `halves` (length of the small facets of the crown and below), `culet` (the flat at the bottom tip)
+- Light: `doubling` (back edges seen twice, as in peridot and zircon; film quality), `two_color` (a different colour along the stone, as in tanzanite and
+  iolite), `red_glow` (red light that ruby and spinel give back)
+
+- Cut: `cut` (round, oval, cushion, pear, marquise, trilliant, emerald, asscher, baguette, princess, rose, cabochon, freeform, rough), `ratio` (length to width),
+  `table` (size of the flat top), `crown` and `pavilion` (angles in degrees above and below the rim), `girdle` (thickness of the rim), `dome` (height of a
+  cabochon), `wobble` (0 machine cut, 1 old hand cut). `freeform` is a polished slab with an outline of its own. `rough` is a broken piece
+  still in its rock, with `rock` (how much of it is covered) and `rock_color`. There is no heart: only shapes that bulge everywhere can be cut this way.
+- Place: `pose` (`lying` on its side, `up`, `down`), `count` (a spilled handful, up to 40).
+- Light: `reflections` (2 to 24; 14 for film, 8 for games), `fire` (how far colours part), `color`, `depth` (how deep the colour is), `haze`,
+  `clarity` (1 clean, 0 full of healed cracks), and the flaws of mineral specimens (`scratches`, `fractures`, `inclusions` ...).
+- Effects: `effect` (strength), `patch` (size of its patches or width of its bands), `effect_color`.
+  - Opal: `pattern` (patchy, pinfire, harlequin, flash, ribbon, flame, fleck), `blue` and `red` (range of colours in nanometres), `dead` (share of
+    patches without colour), `ironstone` (share of brown rock), `mix` (0 colours drift across the stone, 1 every patch by itself), `soft` (blurred edges and a broad glow),
+    `honeycomb` (amber walls between cells), `sheen` (blue glow of a clear body). Every patch is a mirror for one colour at one angle: turn the stone or walk round it and
+    the colours change, slide towards blue and go out.
+  - Star: `rays` (4, 6 or 12). The star and the band of a cat's-eye follow the sun.
+  - Alexandrite: `warm` (0 green daylight, 1 red candle light). Without it the light of the scene decides.
+
 ## Metals as they are found: `metal:NAME`
 
 `gold` (branches on white quartz), `gold_crystals` (stepped octahedra), `gold_leaf`, `copper`, `silver`, `osmium` (striped blocks),
 `osmium_spikes`, `osmium_beads`, `platinum` (a worn, pitted nugget) and `meteorite` (a sawn, etched slice of iron).
 
-Dials: `size`, `amount`, `grain`, `polish`, `tarnish`, `rock`, `steps`, `pits`, `flat`, `metal_color`, `tarnish_color`, `rock_color`.
+Dials: `size`, `amount`, `grain`, `hardness` (Mohs, 1 to 10: softer means more fine scratches), `polish`, `tarnish`, `rock`, `steps`, `pits`, `flat`, `metal_color`, `tarnish_color`, `rock_color`.
 
 ## Ores: `ore:NAME`
 
@@ -429,7 +461,7 @@ kind: the shape of the lump, how much of it is bare ore, and up to five sizes of
 | `mica` | books of clear amber sheets |
 | `gold_in_quartz`, `copper_in_basalt`, `silver_in_calcite` | native metal as it sits in its rock |
 
-Dials: `size`, `ore` (share of bare ore), `crystals`, `crystal_size`, `rust`, `rough`, `holes`, `grain`, `pale`, `polish`, `tarnish`,
+Dials: `size`, `ore` (share of bare ore), `crystals`, `crystal_size`, `rust`, `rough`, `holes`, `grain`, `pale`, `hardness`, `polish`, `tarnish`,
 `metal_color`, `metal_color2`, `rock_color`, `rock_color2`, `rust_color`, `pale_color`, and for clear quartz `quartz`, `clarity`,
 `crystal_stain`, `crystal_damage`.
 
@@ -577,6 +609,135 @@ elephant-ear, monstera, red-maple, sugar-maple, silver-maple, norway-maple, stri
 wax, translucence, roughness, veins, vein_net, relief, mottle, hairs, hair_length, leaf_size, leaves; galls with gall=KIND,
 gall_density, gall_spacing, gall_clusters, gall_size. Autumn: season on the field or autumn on the plant, with yellow, orange, red,
 purple, brown, wear, curl, shed.
+
+## Kinds of light
+
+One setting puts another light in place of the scene's own, whatever the scene is made of, polygons or voxels:
+
+| Where | How |
+| --- | --- |
+| `.veg` file | `kind=candle` on a `light` or `view` line |
+| player | `--light candle`; key **L** steps through them (with `--vegetation` or `--free-camera`) |
+| game script | `world.set_light("candle")`, back with `world.set_light("scene")` |
+| C++ | `RenderEnvironment::lightKind`; each view that is drawn has its own environment, so two characters can see differently |
+
+| Kind | What it is |
+| --- | --- |
+| `scene` | what the scene has itself |
+| `sunlight` | the scene's sun; switched on if it was off |
+| `moonlight` | the sun's place taken by the moon, with stars. Reflected sunlight is near 4100 K; eyes see the night blue (`night_blue` 0 to 1) |
+| `starlight` | stars and airglow only, no shadows |
+| `led` | 5000 K, a wide beam; nearly no infrared |
+| `limelight` | a small very bright spot, 15 degrees, sharp shadows. 2800 K is an estimate: no measured value was found |
+| `incandescent` | a 2700 K bulb that shines all around |
+| `candle` | 1900 K, close by, flickering |
+| `uv` | the black light alone |
+| `infrared` | the scene's light, seen by an infrared camera |
+
+Brightness is what an eye or camera shows once it is used to the dark. Really the sun is some 100 000 lux, the full moon 0.05 to 0.3, the stars near 0.001.
+
+Dials: `level` (brightness), `white` (what the camera takes for white, kelvin; 0 goes halfway to the lamp's own colour), `fill` (light that comes back
+from everything around a lamp), `stars`, `night_blue`. The lamp: `kelvin`, `lamp_cone` (degrees from the middle to the edge; 180 all around), `lamp_reach`
+(metres at which it has full strength), `lamp_size` (radius; larger makes softer shadows), `lamp_turn`, `lamp_tilt`; beside the eye with `lamp_right`,
+`lamp_up`, `lamp_ahead`, or standing somewhere with `lamp_x`, `lamp_z`, `lamp_height` over the ground.
+In scripts: `world.set_environment_scalar` with LightLevel, LightWhiteKelvin, LightFill, NightBlue, StarLight, LampKelvin, LampConeDegrees, LampReachMeters,
+LampRadiusMeters, LampTurnDegrees, LampTiltDegrees; `world.set_environment_vector` with LampPosition or LampBesideEye.
+
+Fog shows the beam of the lamp and of the black light, cut by the shadows of what stands in it: `fog=0.03 fog_falloff=0 kind=limelight`.
+
+Lights mix: scene lights (`world.set_scene_light`) and the black light shine along with any kind, and up to three lamps more can stand anywhere, by day too:
+`lamp2=candle lamp2_x=1 lamp2_height=0.8 lamp2_z=3`, and the same with `lamp3`, `lamp4`. They are led, limelight, incandescent or candle, with the dials
+`_level`, `_turn`, `_tilt`, `_cone`, `_reach`, `_size`, `_kelvin`. In scripts `world.set_extra_lamp(2, "candle", x, y, z)`, `"off"` to put it out, and
+`world.set_environment_scalar` with Lamp2Level, Lamp2ConeDegrees, Lamp2ReachMeters, Lamp2RadiusMeters, Lamp2TurnDegrees, Lamp2TiltDegrees, Lamp2Kelvin.
+
+## Shadows
+
+The sun or moon, every lamp and a black light that stands somewhere cast shadows at the same time, on polygons and voxels alike. Each has shadow maps of its own:
+the sun up to four (cascades), a lamp one along its beam, or four when it shines more than 72 degrees to every side. There is room for 16 maps; the first lamp comes first,
+then the black light, then lamps 2 to 4. A lamp without room still shines, but without a shadow. More than 9 maps get at most 3072 texels each.
+A black light at the eye needs none, and starlight comes from everywhere.
+
+| Dial | Script | What it does |
+| --- | --- | --- |
+| `shadow_filter=pcf` or `pcss` | `world.set_shadow_filter("pcss", 16)` | `pcf`: the same narrow blur everywhere. `pcss`: sharp where a thing touches the ground, softer the farther its shadow falls and the larger the light |
+| `shadow_taps` | second number above | 4 to 64 looks into a map; 0 takes 16 for `quality=game` and 32 for `quality=film` |
+| `sun_size` | ShadowSoftnessRadians | radius of the sun in degrees; the real one has 0.27 |
+| `lamp_size` | LampRadiusMeters | radius of the lamp in metres |
+| `contact_shadows` | ScreenShadowMeters | length in metres of short shadows found on the screen, for grass and pebbles too small for a shadow map; 0 none |
+| `shadow_maps=on` or `off` | `world.set_shadow_maps(false)` | without maps only the ways below and contact shadows are left |
+| `virtual_shadows=on` or `off`, `virtual_detail` | `world.set_virtual_shadows(true)`, VirtualShadowDetail | virtual shadow maps for the sun, and how many pixels one of their texels may cover: 1, less is finer |
+| `baked_shadows`, `baked_corners` | BakedShadowMeters, BakedCorners | width in metres of the cells that shadows are baked into, 0 none, 0.03 to 0.1 is usual; and how much darker they make corners, 0 to 1 |
+| `stencil_shadows=on` or `off` | `world.set_stencil_shadows(true)` | shadows cut from the triangles themselves, sharp to the pixel at every distance |
+| `ray_traced_shadows=on` or `off`, `shadow_rays` | `world.set_ray_traced_shadows(true, 8)` | shadows from rays on the card's ray hardware, and how many rays each pixel sends to each light in a frame, 1 to 64 |
+| `field_shadows` | FieldShadowMeters | metres that distance field shadows reach; 0 none |
+| `field_cell` | FieldShadowCellMeters | metres of the finest cells around the camera, 0.1; three wider grids lie around them, each 2.5 times as coarse |
+| `light_probes`, `probe_bounces` | LightProbeMeters | metres between automatic light probes, 0 none, and how often light goes on from surface to surface |
+| `blob_shadows` | BlobShadows | darkness of a soft round spot under each thing, 0 to 1 |
+| `planar_shadows`, `planar_height` | PlanarShadows, PlanarShadowHeight | darkness, 0 to 1, of sharp flat sun shadows on one level floor, and its height in metres |
+
+`.veg` files have `pcss` and `contact_shadows=0.12` unless they say otherwise; other scenes start with `pcf` and none, and have both in the editor under Rendering, Lighting.
+Contact shadows are found for the sun, the first lamp and a standing black light. They come from what the camera sees, so things outside the picture cast none.
+
+Virtual shadow maps replace the sun's cascades. Twelve levels of 16384 texels to a side lie around the camera, but only the pages of 256 texels that the picture looks at are drawn,
+into a pool that grows from 256 to 1024 pages (up to 512 MB). Shadows are then as fine as the picture from a few centimetres to a kilometre away, with either `shadow_filter`.
+Pages are kept until something changes: things that move are drawn again each frame into the pages in sight, plants in wind into a quarter of them by turns, and a sun that moves needs all of them anew.
+When the pool is full the shadows get coarser. They are for the sun or moon only; lamps keep their own maps, and beams in fog still come from the cascades.
+
+Baked shadows are worked out once, beside the running game, with rays through the exact triangles and the holes of leaves, and only looked up afterwards. They are soft where the
+light is large, and corners get their shade from the sky with them. They are kept for the sun, the first lamp and a standing black light. Whatever stands still casts them; a thing that
+moves casts its shadow into the ordinary maps and takes shade from a coarse grid of the air, and so do leaves and blades. When the sun, a lamp or something that stood still changes they
+are baked anew, and the old ones serve until then: they suit scenes whose light stays. Plants are baked at rest, without wind. `--baked-shadows FOLDER` keeps them on disk for the next start.
+
+Stencil shadows (shadow volumes) are closed bodies of darkness behind the outline of each thing, counted for each pixel. They have no texels, so their edges are never soft, blocky or shifted,
+which suits hard light, clean shapes and drawn looks. They are cast for the sun, the first lamp and a standing black light. A leaf casts the outline of its triangles, not of its holes, and
+leaves that are mostly holes cast none; plants cast at rest, without wind; round things in few polygons show the edges of those polygons where light turns to shade. The bodies hold up to four
+million triangles, nearest things first, so wide meadows keep only the shadows near the camera. The card needs a depth buffer with stencil and depth clamping; without them the maps stay.
+
+Ray-traced shadows send rays from each pixel to the light through the exact triangles and the holes of leaves, on the ray hardware of the graphics card. They touch the thing that casts them, and
+grow soft as far as the size of the light asks (`sun_size`, `lamp_size`, `uv` lamps 2 cm). They are cast for the sun, the first lamp and a standing black light; plants cast at rest, without wind.
+More rays make soft edges smoother. They replace stencil shadows when both are on. A card without ray queries uses stencil shadows if those are on, otherwise the maps, even with `shadow_maps=off`.
+
+Distance field shadows come from the distance to the nearest surface, kept on four grids of 96 cells to a side around the camera. Polygons, voxels and plants go in alike.
+They take over where the sun's maps end, or do the whole work with `shadow_maps=off`, then for the first lamp and a standing black light too. They grow softer with distance by themselves.
+Nothing finer than a cell casts one, so leaves become a loose crown and grass casts none. While things move, the grids follow a few frames late.
+Light probes are baked by themselves around the camera, 12 by 7 by 12 of them: rays through the same grids find what the sky, the sun and the standing lamps light, and
+surfaces pass it on with their own colour. Shade in a cave turns the colour of its lit walls, and ground under trees turns green and dark. They follow changes of scene and light a moment later.
+Walls thinner than the distance between two probes let some light through; a lamp carried in the hand is left out.
+Blob shadows are the cheapest: a spot under each of the 128 things that look largest. They know nothing of where the light stands.
+Planar shadows are exact at every pixel but fall only on a level floor at the given height, and only from the sun. Plants the camera does not see cast none.
+
+## Black light
+
+Ultraviolet light shows as a dim violet; what it falls on glows in its own colours. `uv=4` on a `light` or `view` line switches it on, along with any other light.
+
+- The lamp: `uv` (strength), `uv_x uv_z uv_height` (it stands there instead of being held at the eye), `uv_turn uv_tilt uv_cone uv_reach`, `uv_violet`
+  (0 to 1: how much violet the eye sees), `uv_short` (0 longwave, 365 nm, to 1 shortwave, 254 nm), `uv_off` (seconds since it went out: only afterglow is left),
+  `dark` (0 to 1: takes the scene's own light away).
+- Things, on `place` and `plant` lines: `uv_color`, `uv_short_color`, `uv_seam` (along layers and cracks), `uv_spot`, `uv_glow` (strength), `uv_patch` (metres),
+  `uv_share`, `uv_after` (seconds of afterglow), `uv_pale` (only pale parts glow), `uv_crystals`. A colour is `#40ff60` or a mineral: calcite, red-calcite,
+  dripstone, willemite, fluorite, scheelite, ruby, autunite, adamite, sphalerite, none.
+- By themselves: dripstone glows bluish white and keeps glowing for a moment, gems as `MINERAL_VALUES.md` lists, living leaves dark red. Water swallows ultraviolet.
+- In scripts: BlackLight, BlackLightShortwave, BlackLightViolet, BlackLightConeDegrees, BlackLightReachMeters, BlackLightOffSeconds; vector BlackLightPosition.
+
+## Other eyes
+
+`see=NAME` on a `light` or `view` line, `--see NAME`, key **V**, or `world.set_sight("heat")`.
+
+| Name | What it shows |
+| --- | --- |
+| `infrared` | near infrared in black and white: pale leaves, dark sky and water |
+| `aerochrome` | the infrared colour film: leaves pink to red |
+| `false-color` | a converted camera with red and blue exchanged: cream leaves, blue sky |
+| `night`, `night-white` | an image tube with a green or white screen. It turns itself up in the dark, and swarms more the less light there is |
+| `heat`, `heat-black`, `heat-iron`, `heat-rainbow` | heat radiation: white-hot, black-hot, ironbow, rainbow |
+
+- Near infrared and night: `ir_lamp ir_cone ir_reach` (a lamp at the eye that nobody else sees), `gain`, `grain`; on things `infrared` (0 to 1: share it throws back).
+- Heat: `air` (Celsius), `sun_heat` (what full sun adds to dark things), `sky_heat` (a clear sky), `heat_low heat_high` (the coldest and hottest colour; left out, they
+  follow the air). On things `heat` (degrees warmer than the air) and `gives_heat` (emissivity). Leaves count as 0.97, other things 0.94, bare metal 0.12, so metal shows
+  the sky instead of its own warmth. Glass and clear crystals block heat: only their own skin shows.
+- In scripts: SightLamp, SightGain, SightGrain, AirCelsius, SunCelsius, SkyCelsius, HeatLowCelsius, HeatHighCelsius.
+- Examples: `lights/cave_black_light.veg`, `gems_by_candle.veg`, `meadow_by_moon.veg`.
+- Temperatures are worked out from sun, shade, colour and open sky at that moment; things have no memory of having been in the sun before.
 
 ## Limits
 

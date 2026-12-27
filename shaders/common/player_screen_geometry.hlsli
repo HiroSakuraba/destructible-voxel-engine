@@ -26,6 +26,9 @@ DVE_LIVE_BIND(1,0) cbuffer PlayerSsaoConstants : register(b0) {
     float4x4 gPreviousViewProjection;
     float4 gPreviousCamera;  // xyz previous frame camera position, w frame counter (uint bits)
     float4 gGiTemporal;      // x history blend, y 1 when there is no usable history, zw half-resolution size (px)
+    float4 gContact;           // contact shadows (common/contact_shadow.hlsli): x reach m (0: off), y steps, z 1: the sun casts them
+    float4 gContactLamp;       // xyz where the lamp is, w 1: it casts them
+    float4 gContactBlackLight; // the same of the black light
 };
 
 // One-bounce GI runs at half resolution: raw rays (gGiRaw), the accumulated history (gGiHistory),

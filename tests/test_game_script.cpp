@@ -1058,9 +1058,56 @@ void test_scene_lights_and_saved_bounces() {
   }
 }
 
+void test_kinds_of_light_and_sight() {
+    GameWorld world(std::make_unique<ReferenceRigidBodyWorld>());
+    GameScriptHost host(world);
+    std::string error;
+    const auto before = host.save_state(&error);
+    CHECK(before.has_value() && (*before)[4] == std::byte{7});   // nothing changed: older builds can read it
+    CHECK(run_ok(host, R"(
+        assert(world.get_environment().light=="scene" and world.get_environment().sight=="eye")
+        for _,k in ipairs{"sunlight","moonlight","starlight","led","limelight","incandescent","uv","infrared","candle"} do assert(world.set_light(k)) assert(world.get_environment().light==k) end
+        for _,k in ipairs{"eye","infrared","aerochrome","false-color","night","night-white","heat","heat-black","heat-rainbow","heat-iron"} do assert(world.set_sight(k)) assert(world.get_environment().sight==k) end
+        assert(not world.set_light("sunshine"))
+        assert(not world.set_sight("x-ray"))
+        assert(world.set_environment_scalar("LampKelvin",2100))
+        assert(world.set_environment_scalar("BlackLight",3))
+        assert(not world.set_environment_scalar("NightBlue",2))
+        assert(world.set_environment_vector("LampPosition",1,2,3))
+        assert(world.set_shadow_filter("pcss",24) and not world.set_shadow_filter("vsm") and not world.set_shadow_filter("pcf",2))
+        assert(world.set_environment_scalar("ScreenShadowMeters",0.2))
+        world.set_shadow_maps(false)
+        world.set_virtual_shadows(true)
+        world.set_stencil_shadows(true)
+        assert(world.set_ray_traced_shadows(true,8) and not world.set_ray_traced_shadows(true,65))
+        assert(world.set_environment_scalar("BakedShadowMeters",0.05) and world.set_environment_scalar("BakedCorners",0.5))
+        assert(not world.set_environment_scalar("BakedCorners",2))
+        assert(world.set_environment_scalar("VirtualShadowDetail",2))
+        assert(world.set_environment_scalar("FieldShadowMeters",80) and world.set_environment_scalar("BlobShadows",0.5))
+        assert(world.set_extra_lamp(3,"limelight",4,5,6) and world.set_environment_scalar("Lamp3TurnDegrees",90))
+        assert(world.set_extra_lamp(2,"led",0,0,0) and world.set_extra_lamp(2,"off"))
+        assert(not world.set_extra_lamp(1,"led",0,0,0) and not world.set_extra_lamp(2,"moonlight",0,0,0))
+    )", "lights"));
+    const auto saved = host.save_state(&error);
+    CHECK(saved.has_value());
+    if (!saved) return;
+    GameWorld nextWorld(std::make_unique<ReferenceRigidBodyWorld>());
+    GameScriptHost next(nextWorld);
+    CHECK(next.load_state(*saved, &error));
+    const RenderEnvironment& e = next.environment();
+    CHECK(e.lightKind == RenderEnvironment::LightKind::Candle && e.vision.sight == RenderEnvironment::Sight::HeatIron);
+    CHECK(e.lamp.kelvin == 2100.0F && e.blackLight.strength == 3.0F && e.nightBlue == 0.8F && !e.lamp.atEye && e.lamp.place.y == 2.0F);
+    CHECK(e.shadowFilter == RenderEnvironment::ShadowFilter::Pcss && e.shadowTaps == 24U && e.screenShadowMeters == 0.2F);
+    CHECK(e.stencilShadows && e.rayTracedShadows && e.shadowRays == 8U && e.bakedShadowMeters == 0.05F && e.bakedCorners == 0.5F);
+    CHECK(e.virtualShadows && e.virtualShadowDetail == 2.0F && !e.shadowMaps && e.fieldShadowMeters == 80.0F && e.blobShadows == 0.5F);
+    CHECK(e.more_lamps() == 1U && e.moreLamps[1].kind == RenderEnvironment::LightKind::Limelight && !e.moreLamps[1].lamp.atEye && e.moreLamps[1].lamp.place.z == 6.0F && e.moreLamps[1].lamp.turnDegrees == 90.0F);
+    CHECK(next.load_state(*before, &error) && next.environment().lightKind == RenderEnvironment::LightKind::Scene);
+}
+
 } // namespace
 
 int main() {
+    test_kinds_of_light_and_sight();
     test_syntax_and_runtime_errors();
     test_spawn_and_position_roundtrip();
     test_find_by_name_and_tag_from_lua();

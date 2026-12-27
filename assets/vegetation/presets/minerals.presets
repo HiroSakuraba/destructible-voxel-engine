@@ -62,9 +62,9 @@ make gem:jade cut=tumbled count=12 size=0.016
 voxel 0.002
 
 preset jade-rough
-about Broken jade with its brown weathered skin
+about Broken nephrite: scooped fresh faces, white bruised edges, rust left on the old skin
 tags jade green rough raw
-make gem:jade cut=rough crust=claystone rock_color=#7a4a22 rock=0.35 skin=0.22 veins=0.25 fractures=0.4 broken=0.5 size=0.06
+make gem:jade cut=rough color=#527a62 second_color=#a9bdad third_color=#2f5744 second=0.35 cells=0.8 skin=0.3 skin_color=#a0602a veins=0.4 size=0.06
 voxel 0.002
 
 preset jade-egg
@@ -185,4 +185,88 @@ preset tigers-eye-handful
 about A handful of tumbled tiger's eye
 tags tigers-eye gold brown silk handful tumbled
 make gem:tigers-eye cut=tumbled count=12 size=0.016
+voxel 0.002
+
+preset ocean-jasper-moss
+about Ocean jasper: ringed orbs in dark green moss, white agate and small hollows
+tags ocean-jasper jasper chalcedony green orbs druse
+make gem:ocean-jasper style=moss size=0.05
+voxel 0.002
+
+preset ocean-jasper-tidepool
+about Blue-grey orbs in white agate
+tags ocean-jasper jasper chalcedony blue white orbs
+make gem:ocean-jasper style=tidepool size=0.05
+voxel 0.002
+
+preset ocean-jasper-leopard
+about Crowds of small tan and ochre orbs
+tags ocean-jasper jasper chalcedony brown orange orbs
+make gem:ocean-jasper style=leopard size=0.05
+voxel 0.002
+
+preset ocean-jasper-sunset
+about Red, pink and yellow streaks beside deep green, as an egg
+tags ocean-jasper jasper red green egg
+make gem:ocean-jasper style=sunset cut=ball ratio=1.3 size=0.06
+voxel 0.002
+
+preset ocean-jasper-kelp
+about Golden veins and rings in blue-green
+tags ocean-jasper jasper green gold gem
+make gem:ocean-jasper style=kelp cut=cabochon size=0.045
+voxel 0.002
+
+preset ocean-jasper-pearl
+about Lavender-white orbs with small ochre hearts
+tags ocean-jasper jasper chalcedony white purple orbs
+make gem:ocean-jasper style=pearl size=0.05
+voxel 0.002
+
+preset ocean-jasper-harbor
+about Brick red streaks, white agate and orbs
+tags ocean-jasper jasper red white orbs
+make gem:ocean-jasper style=harbor size=0.05
+voxel 0.002
+
+preset ocean-jasper-forest
+about Dark green with a few pale orbs like lights
+tags ocean-jasper jasper green dark orbs
+make gem:ocean-jasper style=forest size=0.05
+voxel 0.002
+
+preset ocean-jasper-slab
+about Sawn and polished slab that shows orbs, moss, agate and hollows
+tags ocean-jasper jasper green white orbs slab druse
+make gem:ocean-jasper style=moss cut=freeform dome=0.16 size=0.12 patch=0.6 hollows=0.45
+voxel 0.003
+
+preset ocean-jasper-druse
+about A standing stone with deep hollows lined with quartz crystals
+tags ocean-jasper jasper green druse geode
+make gem:ocean-jasper style=moss hollows=0.9 agate=0.55 size=0.08 pose=up
+voxel 0.003
+
+preset ocean-jasper-rough
+about Broken ocean jasper with streaks of brick red, orange and lilac white
+tags ocean-jasper jasper red rough raw
+make gem:ocean-jasper style=ember cut=rough size=0.06
+voxel 0.002
+
+preset ocean-jasper-handful
+about A handful of tumbled ocean jasper from one find
+tags ocean-jasper jasper orbs handful tumbled
+make gem:ocean-jasper cut=tumbled count=9 size=0.02
+voxel 0.002
+
+preset jade-rough-green
+about Broken vivid green jade with white cloudy patches, damp from washing
+tags jade green white rough raw
+make gem:jade cut=rough color=#3a8752 second_color=#d3ddc8 third_color=#1c5a34 second=0.42 cells=1.1 veins=0.5 skin=0.1 wet=0.8 size=0.06
+voxel 0.002
+
+preset ocean-jasper-rough-sea
+about Broken ocean jasper with orbs and green moss, damp
+tags ocean-jasper jasper green orbs rough raw
+make gem:ocean-jasper style=moss cut=rough wet=0.7 hollows=0.3 size=0.06
 voxel 0.002

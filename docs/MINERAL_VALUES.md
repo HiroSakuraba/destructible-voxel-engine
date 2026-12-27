@@ -52,6 +52,7 @@ Stones that light goes into (`gem:jade` and the rest). The shader uses one index
 | malachite | 1.655-1.909 | 1.85 | 3.6-4.0 | 3.5-4 | Wikipedia, geology.com |
 | rhodochrosite | 1.597-1.817 | 1.75 | 3.4-3.7 | 3.5-4 | CAMEO, IGS |
 | tiger's eye | 1.544-1.553 | 1.55 | 2.64-2.71 | 7 (quartz) | gemdat.org |
+| ocean jasper (chalcedony) | 1.530-1.543 | 1.54 | 2.55-2.70 | 6.5-7 | gemdat.org, gemstones.com |
 | olivine | 1.65-1.69 | 1.672 | 3.34 | 6.5-7 | GIA |
 
 The steel-grey layers in tiger's eye reflect as hematite in the first table.

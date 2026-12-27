@@ -59,8 +59,8 @@ void rows(float (&out)[3][4], const Affine& a) noexcept {
     return part(v.x) | part(v.y) << 21U | part(v.z) << 42U;
 }
 
-void push_vertex(std::vector<float>& out, Float3 p, std::uint32_t crystal, Float3 n) {
-    out.insert(out.end(), {p.x, p.y, p.z, std::bit_cast<float>(crystal), n.x, n.y, n.z, 0.0F});
+void push_vertex(std::vector<float>& out, Float3 p, std::uint32_t crystal, Float3 n, float more = 0.0F) { // more: of a CrystalSkin
+    out.insert(out.end(), {p.x, p.y, p.z, std::bit_cast<float>(crystal), n.x, n.y, n.z, more});
 }
 
 // The triangles of `asset` for which `keep` is 1, with only the corners they use
@@ -427,6 +427,17 @@ bool CrystalPass::build_voxels(Entry& entry, const GameRenderObject& object, Flo
         std::size_t faces = 0; for (std::size_t i = 0; i < clear.size(); ++i) if (const std::uint32_t id = crystal_at(clear[i]); id != CrystalOptics::kNone && id >> CrystalOptics::kCrystalBits == place) faces += static_cast<std::size_t>(std::popcount(open[i]));
         vertices[place].reserve(faces * 32U); indices[place].reserve(faces * 6U);
     }
+    // Cubes of a broken stone know which way its surface faces there, and how sharp it is: direction and code() in 24 bits
+    std::vector<float> skins; if (std::any_of(optics.placements.begin(), optics.placements.end(), [](const CrystalPlacement& p) { return std::any_of(p.scene->crystals.begin(), p.scene->crystals.end(), [](const geo::SpecimenCrystal& c) { return c.skin != nullptr; }); })) {
+        skins.assign(clear.size(), 0.0F); const std::size_t team_ = std::clamp<std::size_t>(std::thread::hardware_concurrency() / 2U, 1U, 4U); std::vector<std::jthread> team;
+        for (std::size_t w = 0U; w < team_; ++w) team.emplace_back([&, w] { for (std::size_t i = w; i < clear.size(); i += team_) {
+            const std::uint32_t id = crystal_at(clear[i]); if (id == CrystalOptics::kNone) continue; const std::size_t place = id >> CrystalOptics::kCrystalBits, one_ = id & ((1U << CrystalOptics::kCrystalBits) - 1U); const auto& c = optics.placements[place].scene->crystals[one_]; if (!c.skin) continue;
+            if (std::none_of(sides.begin(), sides.end(), [&](Int3 s) { return !object.voxels->occupied_at({clear[i].x + s.x, clear[i].y + s.y, clear[i].z + s.z}); })) continue;
+            const Float3 p = apply(back[place], {(static_cast<float>(clear[i].x) + 0.5F) * size, (static_cast<float>(clear[i].y) + 0.5F) * size, (static_cast<float>(clear[i].z) + 0.5F) * size}); const geo::Vec3 q = c.frame.to_local(geo::Vec3{p.x, p.y, p.z} - c.center); const auto it = c.skin->at(q, 0.03F); const geo::Vec3 n = c.frame.to_world(it.n);
+            const float sum = std::abs(n.x) + std::abs(n.y) + std::abs(n.z); float a = n.x / sum, b = n.y / sum; if (n.z < 0.0F) { const float t = (1.0F - std::abs(b)) * (a < 0.0F ? -1.0F : 1.0F); b = (1.0F - std::abs(a)) * (b < 0.0F ? -1.0F : 1.0F); a = t; }
+            const auto part = [](float x) { return static_cast<std::uint32_t>(std::clamp(x, 0.0F, 1.0F) * 255.0F + 0.5F); }; skins[i] = static_cast<float>(part(0.5F + 0.5F * a) << 16U | part(0.5F + 0.5F * b) << 8U | part(c.skin->code(q, it.ridge)));
+        } });
+    }
     for (std::size_t at = 0; at < clear.size(); ++at) {
         const Int3 v = clear[at]; const std::uint32_t id = crystal_at(v); std::size_t side = 0U;
         if (id == CrystalOptics::kNone) continue;
@@ -440,7 +451,7 @@ bool CrystalPass::build_voxels(Entry& entry, const GameRenderObject& object, Flo
             const Float3 normal = turn(back[place], n);
             for (int q = 0; q < 4; ++q) {
                 const float i = (q == 0 || q == 3 ? -0.5F : 0.5F) * size, j = (q < 2 ? -0.5F : 0.5F) * size;
-                push_vertex(vertices[place], apply(back[place], {mid.x + a.x * i + b.x * j, mid.y + a.y * i + b.y * j, mid.z + a.z * i + b.z * j}), crystal, normal);
+                push_vertex(vertices[place], apply(back[place], {mid.x + a.x * i + b.x * j, mid.y + a.y * i + b.y * j, mid.z + a.z * i + b.z * j}), crystal, normal, skins.empty() ? 0.0F : skins[at]);
             }
             indices[place].insert(indices[place].end(), {first, first + 1U, first + 2U, first, first + 2U, first + 3U});
         }
@@ -468,7 +479,7 @@ bool CrystalPass::build_polygons(Entry& entry, const CookedPolygonAsset& asset, 
                 const PolygonVertex& v = asset.vertices[asset.indices[i + k]];
                 indices[place].push_back(static_cast<std::uint32_t>(vertices[place].size() / 8U));
                 push_vertex(vertices[place], apply(back[place], {v.position.x, v.position.y, v.position.z}), id & ((1U << CrystalOptics::kCrystalBits) - 1U),
-                            turn(back[place], {v.normal.x, v.normal.y, v.normal.z}));
+                            turn(back[place], {v.normal.x, v.normal.y, v.normal.z}), v.texcoord1.x);
             }
         }
     }

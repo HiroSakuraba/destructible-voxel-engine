@@ -1,5 +1,7 @@
 # Unreleased — Procedural plants, bark, rocks and ground
 
+- Ocean jasper (`gem:ocean-jasper`): ringed orbs, moss, agate, iron streaks and hollows lined with quartz, in nine colour styles, no two stones alike.
+- Rough jade, ocean jasper and other solid stones have a real broken surface (`chips`, `hackly`, `wet`) instead of flat faces, for polygons and voxels.
 - Stones that light goes into (`gem:jade`, `malachite`, `rhodochrosite`, `tigers-eye`, `olivine`): the ray of the eye is followed through clouds, bands, silk and grains, so thin edges glow, a lamp
   behind shines through and the light in tiger's eye glides. New cuts `tumbled` and `ball`, 14 more dials, a preset group `minerals`, polygons or voxels.
 - The gem cutter's workshop uses the rigged machines whole: switches, knobs, water valves, lamp, index pin and live displays follow the

@@ -409,7 +409,7 @@ Whole specimens of the crystal library, with exact faces and clear crystals that
 
 ## Cut gems: `gem:NAME`
 
-diamond, ruby, sapphire, pink-sapphire, yellow-sapphire, emerald, aquamarine, morganite, heliodor, amethyst, citrine, smoky-quartz, rose-quartz, garnet, tsavorite, mandarin-garnet, demantoid, topaz, blue-topaz, peridot, rubellite, chrome-tourmaline, indicolite, paraiba, spinel, tanzanite, zircon, iolite, kunzite, white-opal, black-opal, fire-opal, boulder-opal, crystal-opal, star-sapphire, star-ruby, cats-eye, moonstone, labradorite, alexandrite, jade, malachite, rhodochrosite, tigers-eye, olivine.
+diamond, ruby, sapphire, pink-sapphire, yellow-sapphire, emerald, aquamarine, morganite, heliodor, amethyst, citrine, smoky-quartz, rose-quartz, garnet, tsavorite, mandarin-garnet, demantoid, topaz, blue-topaz, peridot, rubellite, chrome-tourmaline, indicolite, paraiba, spinel, tanzanite, zircon, iolite, kunzite, white-opal, black-opal, fire-opal, boulder-opal, crystal-opal, star-sapphire, star-ruby, cats-eye, moonstone, labradorite, alexandrite, jade, malachite, rhodochrosite, tigers-eye, olivine, ocean-jasper.
 
 How strongly each bends light, its fire and its doubling come from published tables: [MINERAL_VALUES.md](MINERAL_VALUES.md). Body colours are matched to photographs.
 
@@ -502,6 +502,23 @@ stone shines through, clouds and veins lie at their own depth and thick places a
 - In tiger's eye `veins` is the share of ironstone, steel-grey hematite and red jasper, between the layers, and `cells` is how sharply the threads are kinked.
 - `cut=rough` takes a crust like the opals: `crust=claystone rock_color=#7a4a22 rock=0.35` is jade in its brown weathered rind.
 - `olivine` is `cut=rough` in `crust=basalt`; `rock` says how much basalt is left.
+
+### Ocean jasper: `gem:ocean-jasper`
+
+Grown in the order nature did it: balls of radiating chalcedony first (rings, a heart, a rim; shells run round whole clusters), green moss like fur between them, agate in layers along the walls of
+what was left, and hollows in the middle lined with small quartz crystals that the eye can look down into. Elsewhere iron ran through in red and yellow streaks.
+
+- `style`: moss, tidepool, leopard, sunset, kelp, pearl, harbor, ember or forest. Without it the seed picks one. `variety` (0 to 3, 1 is usual): how far a seed strays from its style in colours and shares.
+- Shares from 0 to 1: `orbs`, `agate`, `jasper`, `hollows`. `orb_size` (0.2 to 4), `rings` (how fine), `druse` (size of the crystals in the hollows), `patch`, `bend`, `translucence`.
+- Colours: `color` (moss), `ring_color`, `heart_color`, `agate_color`, `jasper_color`, `streak_color`.
+- The hollows are drawn, not cut out: the outline of the stone and its cubes stay whole.
+
+### Broken pieces: `cut=rough`
+
+Jade, malachite, rhodochrosite, tiger's eye and ocean jasper break like real tough stone: a block with few large faces, shells knocked off its faces and edges, faint rings round the place that was struck and a
+hackly surface. The surface is real, for polygons, voxels and shadows alike. Weathered skin (`skin`) stays only where nothing broke off, and ridges are bruised white.
+
+- `broken` (0 many faces, 1 few), `chips` (0 to 1: how much has flown off), `hackly` (0 to 3: how coarse the fresh surface is), `wet` (0 dry and dull to 1 washed).
 
 ## Metals as they are found: `metal:NAME`
 

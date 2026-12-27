@@ -244,6 +244,13 @@ float4 main(CrystalPoint p) : SV_Target0 {
     gSunLight = SunAt(x + g * 1e-3F, p.clip.xy); FindOtherLamps(x, p.clip.xy);
     const bool voxels_ = gCrystal.x > 0; const float3 lp = ToLocal(c, x) + Unit(c.id) * 9.0F; float3 sm = g, onFace = x;
     if (voxels_) { if (abs(FaceDistances(c, x).x) < 1.3F * gCrystal.x) sm = FaceNormal(first, x); if (dot(sm, d) >= -.02F) sm = g; onFace = PushInside(first, x); }
+#ifdef DVE_SOLID_STONES
+    if (m.seamLie.w > .5F) { // a broken stone has its own surface under the block it was
+        float code = p.more; sm = g; onFace = x;
+        if (voxels_) { const uint k = uint(p.more + .5F); const float2 a = float2(k >> 16, k >> 8 & 255u) / 255.0F * 2 - 1; sm = float3(a, 1 - abs(a.x) - abs(a.y)); const float t = saturate(-sm.z); sm.xy -= t * (step(0, sm.xy) * 2 - 1); sm = normalize(sm); code = float(k & 255u) / 255.0F; if (dot(sm, d) >= -.02F) sm = normalize(sm - d * (dot(sm, d) + .02F)); }
+        gBroken = true; gCut = smoothstep(.90F, .97F, code); gRidge = gCut > 0 ? 0 : clamp((code - .45F) * 2.5F, -1, 1); gSkinN = sm;
+    } else
+#endif
     if (m.edge.w > 0) sm = RoundEdges(first, onFace, sm, m.edge.w);
     float3 n = ReliefNormal(m, first, onFace, sm); if (dot(n, d) >= -.02F) n = sm;
     const float rough = m.surface.x; float ior = m.zoneA.w, stain = StainAmount(m, x);

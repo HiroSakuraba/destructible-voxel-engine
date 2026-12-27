@@ -43,5 +43,6 @@ struct CrystalPoint {
     DVE_LIVE_LOCATION(0) float3 x : TEXCOORD0;   // in the specimen
     DVE_LIVE_LOCATION(1) float3 n : TEXCOORD1;
     DVE_LIVE_LOCATION(2) nointerpolation uint crystal : TEXCOORD2;
+    DVE_LIVE_LOCATION(3) float more : TEXCOORD3; // of a broken stone: 0.05 groove .. 0.85 ridge, 1 worked; for cubes with the direction of the surface
 };
 #endif

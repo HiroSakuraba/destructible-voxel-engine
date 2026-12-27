@@ -2,6 +2,7 @@
 #include "plant_common.hpp"
 #include "dve/geology/shape_builders.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <thread>
 #include <array>
@@ -167,7 +168,7 @@ bool make_picture(const PlantAsset& plant, std::uint32_t size, PlantPicture& out
 }
 
 std::optional<CookedVoxelAsset> voxelize_plant(const PlantAsset& plant, float voxel, std::uint64_t objectId, std::string* error) {
-    if (plant.levels.empty() || !(voxel >= 0.002F)) { set_error(error, "voxels of a plant must be at least 2 mm"); return std::nullopt; }
+    if (plant.levels.empty() || !(voxel >= 0.0001F)) { set_error(error, "voxels of a plant must be at least 0.1 mm"); return std::nullopt; }
     const Float3 size = plant.maximum - plant.minimum;
     if (size.x * size.y * size.z / (voxel * voxel * voxel) > 1.0e10F) { set_error(error, "these voxels are too small for a plant of this size"); return std::nullopt; }
     struct Cell { Float3 color{}; float count{}, tries{}, metal{}, ice{}; bool wood{}; Float3 green{}; float greens{}, leaves{}, firm{}; }; // the last: what leaves cover, and the rest, in square metres
@@ -187,7 +188,7 @@ std::optional<CookedVoxelAsset> voxelize_plant(const PlantAsset& plant, float vo
             // A tiny hair is one thin triangle by itself: it has no part in the colour of a cube
             if (level.indices[t + 1U] == level.indices[t] + 1U && level.indices[t + 2U] == level.indices[t] + 2U && a.u == 0.0F && b.u == 0.0F && c.u == 0.0F && a.v == 0.0F && c.v == 0.0F && length3(pb - pa) < 0.0005F && edge < std::max(voxel, 0.004F)) continue;
             // The corners of a leaf's picture are empty: however small it is, look at its middle too
-            const int steps = std::clamp(static_cast<int>(std::ceil(edge / (0.4F * voxel))), leaf ? 5 : 1, 400);
+            const int steps = std::clamp(static_cast<int>(std::ceil(edge / (0.4F * voxel))), leaf ? 5 : 1, voxel < 0.002F ? 1600 : 400);
             for (int i = 0; i <= steps; ++i) for (int j = 0; i + j <= steps; ++j) {
                 const float wb = static_cast<float>(i) / static_cast<float>(steps), wc = static_cast<float>(j) / static_cast<float>(steps), wa = 1.0F - wb - wc;
                 const Float3 p = pa * wa + pb * wb + pc * wc;
@@ -237,11 +238,16 @@ std::optional<CookedVoxelAsset> voxelize_plant(const PlantAsset& plant, float vo
         for (std::int64_t z = 0; z < d; ++z) for (std::int64_t x = 0; x < w; ++x) if (at(x, z) == 0U)
 {
             const Int3 v{static_cast<std::int32_t>(x) + x0 - 1, y, static_cast<std::int32_t>(z) + z0 - 1}; Core core{v, {}};
-            if (plant.inside) core.of = plant.inside({(static_cast<float>(v.x) + 0.5F) * voxel, (static_cast<float>(v.y) + 0.5F) * voxel, (static_cast<float>(v.z) + 0.5F) * voxel});
-            if (core.of.air) continue; // the room of a cave
-            ++uses[shade_of(core.of.color, core_kind(core.of))]; cores.push_back(core);
+            cores.push_back(core);
         }
     }
+    if (plant.inside) { // what is in there, by several threads for very small cubes
+        const std::size_t team = voxel < 0.002F && cores.size() > 1'000'000U ? std::clamp<std::size_t>(std::thread::hardware_concurrency() / 2U, 1U, 6U) : 1U;
+        const auto ask = [&](std::size_t from) { for (std::size_t i = cores.size() * from / team, end = cores.size() * (from + 1U) / team; i < end; ++i) { const Int3 v = cores[i].at; cores[i].of = plant.inside({(static_cast<float>(v.x) + 0.5F) * voxel, (static_cast<float>(v.y) + 0.5F) * voxel, (static_cast<float>(v.z) + 0.5F) * voxel}); } };
+        { std::vector<std::jthread> others; for (std::size_t t = 1U; t < team; ++t) others.emplace_back(ask, t); ask(0U); }
+        std::erase_if(cores, [](const Core& c) { return c.of.air; }); // the room of a cave
+    }
+    for (const Core& core : cores) ++uses[shade_of(core.of.color, core_kind(core.of))];
     std::vector<std::pair<std::uint32_t, std::uint32_t>> order(uses.begin(), uses.end());
     std::sort(order.begin(), order.end(), [](const auto& l, const auto& r) { return l.second != r.second ? l.second > r.second : l.first < r.first; });
     if (order.size() > 250U) { // every kind keeps its commonest shades: a bush on a great wall stays green

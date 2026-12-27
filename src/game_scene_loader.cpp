@@ -6,6 +6,7 @@
 
 #include "dve/dvox.hpp"
 #include "dve/polygon_asset.hpp"
+#include "dve/rigged_model.hpp"
 #include "dve/game_save.hpp"
 #include "dve/solid_graph_asset.hpp"
 
@@ -31,6 +32,7 @@ struct StagedObject {
     std::uint64_t contentHash{};
     std::optional<CookedVoxelAsset> asset;
     std::optional<CookedPolygonAsset> polygon;
+    std::shared_ptr<const RiggedModelAsset> rig;
 };
 
 } // namespace
@@ -110,6 +112,13 @@ GameSceneLoadResult load_scene_into_game_world(
             item.asset = std::move(cooked.voxels);
             item.polygon = std::move(cooked.polygons);
             item.assetPath = format_solid_graph_source(source); // lets a save make the same thing again
+        } else if (metadata.geometry == RuntimeSceneGeometry::Polygon && item.assetPath.ends_with(".dverig")) {
+            RiggedModelReadResult rig = read_dverig(*bytes, options.limits.maximumDvoxBytesPerObject);
+            if (!rig) {
+                result.error = {RuntimeSceneErrorCode::DvoxReadFailed, "DVERIG load failed: " + rig.error, item.assetPath, metadata.id};
+                return result;
+            }
+            item.rig = std::make_shared<const RiggedModelAsset>(std::move(rig.asset));
         } else if (metadata.geometry == RuntimeSceneGeometry::Polygon) {
             PolygonAssetReadResult polygon = read_dmesh(*bytes, options.limits.maximumDvoxBytesPerObject);
             if (!polygon) {
@@ -176,7 +185,11 @@ GameSceneLoadResult load_scene_into_game_world(
             loaded.geometry = metadata.geometry;
             const bool dynamic = !metadata.anchored || loaded.attached;
             std::string spawnError;
-            if (item.polygon && !metadata.generateCollision) {
+            if (item.rig) {
+                loaded.gameObjectId = world.spawn_rigged_asset(
+                    std::move(item.rig), metadata.name, metadata.worldTransform, dynamic, metadata.structural,
+                    !metadata.generateCollision, &spawnError);
+            } else if (item.polygon && !metadata.generateCollision) {
                 loaded.gameObjectId = world.spawn_visual_polygon_asset(
                     std::move(*item.polygon), metadata.name, metadata.worldTransform, &spawnError);
             } else if (item.polygon) {

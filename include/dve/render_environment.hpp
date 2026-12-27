@@ -155,6 +155,9 @@ struct RenderEnvironment {
     bool stencilShadows{};
     // Rays through the triangles on the card's own ray hardware: soft where the light is large. Rays for each pixel, light and frame.
     bool rayTracedShadows{}; std::uint32_t shadowRays{4};
+    // Light that comes through gems and other clear crystals into their own shadows, focused, coloured and split into
+    // rainbows: 0 none (their shadows are black) .. 1 as in nature .. 8. Texels a side of what each throws: 0 by quality.
+    float gemLight{1.0F}; std::uint32_t gemLightTexels{};
     float planarShadows{}, planarShadowHeight{}; // sharp shadows of the sun on one level floor: 0 none .. 1 black; its height
 
     // Ambient occlusion: how much of the sky a surface point sees, from cosine-weighted rays out

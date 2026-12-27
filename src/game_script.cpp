@@ -1,6 +1,7 @@
 #include "dve/game_script.hpp"
 
 #include "dve/game_ui.hpp"
+#include "dve/rigged_model.hpp"
 #include "dve/gameplay_runtime.hpp"
 #include "dve/master_material.hpp"
 #include "dve/render/light_kinds.hpp"
@@ -21,6 +22,7 @@
 #include <map>
 #include <optional>
 #include <memory>
+#include <numbers>
 #include <set>
 #include <cstdio>
 #include <fstream>
@@ -430,6 +432,197 @@ int l_raycast(lua_State* L) {
     push_float3_table(L, hit->worldNormal); lua_setfield(L, -2, "normal");
     lua_pushnumber(L, hit->distance); lua_setfield(L, -2, "distance");
     lua_pushinteger(L, hit->material); lua_setfield(L, -2, "material");
+    if (!hit->bone.empty()) { lua_pushlstring(L, hit->bone.data(), hit->bone.size()); lua_setfield(L, -2, "bone"); }
+    return 1;
+}
+
+// --- rigged models (.dverig) -----------------------------------------------------------------
+
+int rig_failed(lua_State* L, const std::string& message) {
+    lua_pushnil(L);
+    lua_pushlstring(L, message.data(), message.size());
+    return 2;
+}
+
+double read_number_field(lua_State* L, int tableIndex, const char* field, double defaultValue);
+bool read_bool_field(lua_State* L, int tableIndex, const char* field, bool defaultValue);
+
+// The rig of the object in argument 1, or null.
+RigInstance* rig_argument(lua_State* L) { return world_from_state(L).rig(static_cast<GameObjectId>(luaL_checkinteger(L, 1))); }
+
+int l_rig_info(lua_State* L) {
+    const RigInstance* rig = rig_argument(L);
+    if (!rig) return rig_failed(L, "the object has no rig");
+    const RiggedModelAsset& model = rig->model();
+    lua_newtable(L);
+    lua_newtable(L);
+    for (std::size_t i = 0; i < model.skeleton.bones.size(); ++i) {
+        lua_pushstring(L, model.skeleton.bones[i].name.c_str());
+        lua_rawseti(L, -2, static_cast<lua_Integer>(i + 1U));
+    }
+    lua_setfield(L, -2, "bones");
+    lua_newtable(L);
+    for (const RiggedClip& clip : model.clips) { lua_pushnumber(L, clip.clip.durationSeconds); lua_setfield(L, -2, clip.clip.name.c_str()); }
+    lua_setfield(L, -2, "clips");
+    lua_newtable(L);
+    for (std::size_t i = 0; i < model.parts.size(); ++i) {
+        lua_pushstring(L, model.parts[i].name.c_str());
+        lua_rawseti(L, -2, static_cast<lua_Integer>(i + 1U));
+    }
+    lua_setfield(L, -2, "parts");
+    return 1;
+}
+
+int rig_axis_offset(lua_State* L, bool turn) {
+    RigInstance* rig = rig_argument(L);
+    const char* name = luaL_checkstring(L, 2);
+    const auto amount = static_cast<float>(luaL_checknumber(L, 3));
+    const char* axis = luaL_optstring(L, 4, "y");
+    if (!rig) return rig_failed(L, "the object has no rig");
+    const auto bone = find_bone(rig->model().skeleton, name);
+    if (!bone) return rig_failed(L, std::string("the rig has no bone '") + name + "'");
+    const char letter = axis[0] != '\0' && axis[1] == '\0' ? axis[0] : '?';
+    if (letter != 'x' && letter != 'y' && letter != 'z') return rig_failed(L, "the axis must be x, y or z");
+    const Float3 direction{letter == 'x' ? 1.0F : 0.0F, letter == 'y' ? 1.0F : 0.0F, letter == 'z' ? 1.0F : 0.0F};
+    BoneOffset offset = rig->bone_offset(*bone);
+    if (turn) offset.rotation = quaternion_from_axis_angle(direction, std::remainder(amount, 360.0F) * (std::numbers::pi_v<float> / 180.0F));
+    else offset.translation = multiply(direction, amount);
+    if (!rig->set_bone_offset(*bone, offset)) return rig_failed(L, "the amount must be a finite number");
+    lua_pushboolean(L, 1);
+    return 1;
+}
+int l_rig_turn(lua_State* L) { return rig_axis_offset(L, true); }
+int l_rig_slide(lua_State* L) { return rig_axis_offset(L, false); }
+
+int l_rig_scale(lua_State* L) {
+    RigInstance* rig = rig_argument(L);
+    const char* name = luaL_checkstring(L, 2);
+    const Float3 scale = check_float3(L, 3);
+    if (!rig) return rig_failed(L, "the object has no rig");
+    const auto bone = find_bone(rig->model().skeleton, name);
+    if (!bone) return rig_failed(L, std::string("the rig has no bone '") + name + "'");
+    BoneOffset offset = rig->bone_offset(*bone);
+    offset.scale = scale;
+    if (!rig->set_bone_offset(*bone, offset)) return rig_failed(L, "the scale must be finite numbers");
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+int l_rig_reset(lua_State* L) {
+    RigInstance* rig = rig_argument(L);
+    const char* name = luaL_optstring(L, 2, nullptr);
+    if (!rig) return rig_failed(L, "the object has no rig");
+    if (name) {
+        const auto bone = find_bone(rig->model().skeleton, name);
+        if (!bone) return rig_failed(L, std::string("the rig has no bone '") + name + "'");
+        (void)rig->set_bone_offset(*bone, {});
+    } else for (std::size_t i = 0; i < rig->model().skeleton.bones.size(); ++i) (void)rig->set_bone_offset(static_cast<BoneIndex>(i), {});
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+// World position and local axes of a bone as posed now.
+int l_rig_bone(lua_State* L) {
+    const auto id = static_cast<GameObjectId>(luaL_checkinteger(L, 1));
+    const char* name = luaL_checkstring(L, 2);
+    RigInstance* rig = world_from_state(L).rig(id);
+    if (!rig) return rig_failed(L, "the object has no rig");
+    const auto bone = find_bone(rig->model().skeleton, name);
+    if (!bone) return rig_failed(L, std::string("the rig has no bone '") + name + "'");
+    const auto world = world_from_state(L).transform(id);
+    const AffineTransform pose = compose_affine(make_affine(world.value_or(RigidTransform{})), rig->model_pose()[*bone]);
+    lua_newtable(L);
+    push_float3_table(L, pose.origin); lua_setfield(L, -2, "position");
+    push_float3_table(L, normalize(pose.x)); lua_setfield(L, -2, "x_axis");
+    push_float3_table(L, normalize(pose.y)); lua_setfield(L, -2, "y_axis");
+    push_float3_table(L, normalize(pose.z)); lua_setfield(L, -2, "z_axis");
+    return 1;
+}
+
+int l_rig_play(lua_State* L) {
+    RigInstance* rig = rig_argument(L);
+    const char* clip = luaL_checkstring(L, 2);
+    RigPlayOptions options;
+    if (!lua_isnoneornil(L, 3)) {
+        luaL_checktype(L, 3, LUA_TTABLE);
+        options.loop = read_bool_field(L, 3, "loop", false);
+        options.speed = static_cast<float>(read_number_field(L, 3, "speed", 1.0));
+        options.weight = static_cast<float>(read_number_field(L, 3, "weight", 1.0));
+        options.fadeSeconds = static_cast<float>(read_number_field(L, 3, "fade", 0.0));
+        lua_getfield(L, 3, "time");
+        if (!lua_isnil(L, -1)) options.time = static_cast<float>(luaL_checknumber(L, -1));
+        lua_pop(L, 1);
+    }
+    if (!rig) return rig_failed(L, "the object has no rig");
+    std::string error;
+    if (!rig->play(clip, options, &error)) return rig_failed(L, error);
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+int l_rig_stop(lua_State* L) {
+    RigInstance* rig = rig_argument(L);
+    const char* clip = luaL_optstring(L, 2, "");
+    const auto fade = static_cast<float>(luaL_optnumber(L, 3, 0.0));
+    if (!rig) return rig_failed(L, "the object has no rig");
+    lua_pushinteger(L, static_cast<lua_Integer>(rig->stop(clip, fade)));
+    return 1;
+}
+
+int l_rig_clip(lua_State* L) {
+    const RigInstance* rig = rig_argument(L);
+    const char* clip = luaL_checkstring(L, 2);
+    const RigLayerState* layer = rig ? rig->layer(clip) : nullptr;
+    if (!layer) { lua_pushnil(L); return 1; }
+    float duration = 0.0F;
+    for (const RiggedClip& entry : rig->model().clips) if (entry.clip.name == clip) duration = entry.clip.durationSeconds;
+    lua_newtable(L);
+    lua_pushnumber(L, layer->time); lua_setfield(L, -2, "time");
+    lua_pushnumber(L, duration); lua_setfield(L, -2, "duration");
+    lua_pushboolean(L, !layer->loop && (layer->speed < 0.0F ? layer->time <= 0.0F : layer->time >= duration)); lua_setfield(L, -2, "finished");
+    return 1;
+}
+
+bool read_color_field(lua_State* L, int table, const char* key, Float4& color) {
+    lua_getfield(L, table, key);
+    if (lua_isnil(L, -1)) { lua_pop(L, 1); return false; }
+    luaL_checktype(L, -1, LUA_TTABLE);
+    std::array<float, 4> v{0.0F, 0.0F, 0.0F, 1.0F};
+    for (int i = 0; i < 4; ++i) {
+        lua_rawgeti(L, -1, i + 1);
+        v[static_cast<std::size_t>(i)] = static_cast<float>(luaL_optnumber(L, -1, v[static_cast<std::size_t>(i)]));
+        lua_pop(L, 1);
+    }
+    lua_pop(L, 1);
+    color = {v[0], v[1], v[2], v[3]};
+    return true;
+}
+
+int l_rig_material(lua_State* L) {
+    RigInstance* rig = rig_argument(L);
+    const char* material = luaL_checkstring(L, 2);
+    luaL_checktype(L, 3, LUA_TTABLE);
+    RigMaterialOverride change;
+    Float4 color{};
+    if (read_color_field(L, 3, "base_color", color)) change.baseColor = color;
+    if (read_color_field(L, 3, "emissive", color)) change.emissive = Float3{color.x, color.y, color.z};
+    if (read_color_field(L, 3, "text_color", color)) change.textColor = {color.x, color.y, color.z};
+    lua_getfield(L, 3, "text");
+    if (!lua_isnil(L, -1)) change.text = luaL_checkstring(L, -1);
+    lua_pop(L, 1);
+    if (!rig) return rig_failed(L, "the object has no rig");
+    if (!rig->set_material(material, change)) return rig_failed(L, std::string("the rig has no material '") + material + "', or a value is out of range");
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+int l_rig_show(lua_State* L) {
+    RigInstance* rig = rig_argument(L);
+    const char* part = luaL_checkstring(L, 2);
+    const bool visible = lua_toboolean(L, 3) != 0;
+    if (!rig) return rig_failed(L, "the object has no rig");
+    if (!rig->set_part_visible(part, visible)) return rig_failed(L, std::string("the rig has no part '") + part + "'");
+    lua_pushboolean(L, 1);
     return 1;
 }
 
@@ -1791,7 +1984,7 @@ int l_clear_damage_marks(lua_State* L) {
 // equivalent) -------------------------------------------------------------------------------
 
 // Dials of the lights and of the eyes. docs/VEGETATION.md, "Kinds of light". Saved in this order: add new ones at the end.
-using LightDials = std::array<std::pair<const char*, float*>, 56>;
+using LightDials = std::array<std::pair<const char*, float*>, 57>;
 LightDials light_dials(RenderEnvironment& e) {
     return {{
         {"LightLevel", &e.lightLevel}, {"LightWhiteKelvin", &e.lightWhiteKelvin}, {"LightFill", &e.lightFill}, {"NightBlue", &e.nightBlue}, {"StarLight", &e.starLight},
@@ -1802,7 +1995,7 @@ LightDials light_dials(RenderEnvironment& e) {
         {"Lamp2Level", &e.moreLamps[0].level}, {"Lamp2Kelvin", &e.moreLamps[0].lamp.kelvin}, {"Lamp2ConeDegrees", &e.moreLamps[0].lamp.coneDegrees}, {"Lamp2ReachMeters", &e.moreLamps[0].lamp.reachMeters}, {"Lamp2RadiusMeters", &e.moreLamps[0].lamp.radiusMeters}, {"Lamp2TurnDegrees", &e.moreLamps[0].lamp.turnDegrees}, {"Lamp2TiltDegrees", &e.moreLamps[0].lamp.tiltDegrees},
         {"Lamp3Level", &e.moreLamps[1].level}, {"Lamp3Kelvin", &e.moreLamps[1].lamp.kelvin}, {"Lamp3ConeDegrees", &e.moreLamps[1].lamp.coneDegrees}, {"Lamp3ReachMeters", &e.moreLamps[1].lamp.reachMeters}, {"Lamp3RadiusMeters", &e.moreLamps[1].lamp.radiusMeters}, {"Lamp3TurnDegrees", &e.moreLamps[1].lamp.turnDegrees}, {"Lamp3TiltDegrees", &e.moreLamps[1].lamp.tiltDegrees},
         {"Lamp4Level", &e.moreLamps[2].level}, {"Lamp4Kelvin", &e.moreLamps[2].lamp.kelvin}, {"Lamp4ConeDegrees", &e.moreLamps[2].lamp.coneDegrees}, {"Lamp4ReachMeters", &e.moreLamps[2].lamp.reachMeters}, {"Lamp4RadiusMeters", &e.moreLamps[2].lamp.radiusMeters}, {"Lamp4TurnDegrees", &e.moreLamps[2].lamp.turnDegrees}, {"Lamp4TiltDegrees", &e.moreLamps[2].lamp.tiltDegrees},
-        {"FieldShadowMeters", &e.fieldShadowMeters}, {"FieldShadowCellMeters", &e.fieldCellMeters}, {"BlobShadows", &e.blobShadows}, {"PlanarShadows", &e.planarShadows}, {"PlanarShadowHeight", &e.planarShadowHeight}, {"LightProbeMeters", &e.lightProbeMeters}, {"VirtualShadowDetail", &e.virtualShadowDetail}, {"BakedShadowMeters", &e.bakedShadowMeters}, {"BakedCorners", &e.bakedCorners}}};
+        {"FieldShadowMeters", &e.fieldShadowMeters}, {"FieldShadowCellMeters", &e.fieldCellMeters}, {"BlobShadows", &e.blobShadows}, {"PlanarShadows", &e.planarShadows}, {"PlanarShadowHeight", &e.planarShadowHeight}, {"LightProbeMeters", &e.lightProbeMeters}, {"VirtualShadowDetail", &e.virtualShadowDetail}, {"BakedShadowMeters", &e.bakedShadowMeters}, {"BakedCorners", &e.bakedCorners}, {"GemLight", &e.gemLight}}};
 }
 float* light_dial(RenderEnvironment& e, const std::string& name) {
     for (const auto& [own, dial] : light_dials(e)) if (name == own) return dial;
@@ -3027,6 +3220,17 @@ constexpr luaL_Reg kWorldFunctions[] = {
     {"apply_force", l_apply_force},
     {"damage_sphere", l_damage_sphere},
     {"raycast", l_raycast},
+    {"rig_info", l_rig_info},
+    {"rig_turn", l_rig_turn},
+    {"rig_slide", l_rig_slide},
+    {"rig_scale", l_rig_scale},
+    {"rig_reset", l_rig_reset},
+    {"rig_bone", l_rig_bone},
+    {"rig_play", l_rig_play},
+    {"rig_stop", l_rig_stop},
+    {"rig_clip", l_rig_clip},
+    {"rig_material", l_rig_material},
+    {"rig_show", l_rig_show},
     {"sphere_overlap", l_sphere_overlap},
     {"character_add", l_character_add},
     {"character_remove", l_character_remove},

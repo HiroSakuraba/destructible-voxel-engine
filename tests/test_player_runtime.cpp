@@ -141,6 +141,8 @@ void test_input_bindings() {
     const std::map<std::string, std::string> spec{
         {"move_x", "key:a/-1, key:d/+1, gamepad:leftx"},
         {"jump", "key:space,gamepad:south,mouse:left"},
+        {"aim_x", "mouse:x"},
+        {"aim_y", "mouse:y"},
         {"throttle", "gamepad:righttrigger/2"},
     };
     auto table = InputBindingTable::parse(spec, &error);
@@ -195,6 +197,17 @@ void test_input_bindings() {
     CHECK(input.action("jump")); // mouse taps latch too
     input.end_tick();
     CHECK(!input.action("jump"));
+    // The pointer's place in the window, -1..1 with y up, once the window size is known.
+    CHECK(input.axis("aim_x") == 0.0F && table->find("aim_x")->axis);
+    platform::PlatformEvent move;
+    move.type = EventType::PointerMove;
+    move.x = 150;
+    move.y = 25;
+    input.handle_event(move);
+    CHECK(input.axis("aim_x") == 0.0F);
+    input.set_pointer_area(200, 100);
+    input.handle_event(move);
+    CHECK(std::abs(input.axis("aim_x") - 0.505F) < 1.0e-5F && std::abs(input.axis("aim_y") - 0.49F) < 1.0e-5F);
     platform::PlatformEvent button;
     button.type = EventType::GamepadButtonDown;
     button.gamepadButton = platform::GamepadButton::South;

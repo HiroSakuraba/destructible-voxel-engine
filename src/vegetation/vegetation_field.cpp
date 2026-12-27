@@ -78,7 +78,8 @@ struct Taker { // takes options out, so that what is left over is a mistake
     }
 };
 
-struct PlantChoice { PlantSpec spec; float weight{1.0F}; float drawDistance{}; bool shadow{true}; std::size_t group{}; float voxel{-1.0F}; PlantGlow glow; std::string glowText; float heat{}, emissivity{}, infrared{-1.0F}; }; // voxel: -1 as the field, 0 polygons
+bool is_mineral(const std::string& species) { for (const char* kind : {"gem:", "crystal:", "metal:", "ore:", "specimen:"}) if (species.starts_with(kind)) return true; return false; }
+struct PlantChoice { PlantSpec spec; float weight{1.0F}; float drawDistance{}; bool shadow{true}; std::size_t group{}; float voxel{-1.0F}, mineral{-1.0F}; PlantGlow glow; std::string glowText; float heat{}, emissivity{}, infrared{-1.0F}; }; // mineral: the same for gem_voxels; voxel: -1 as the field, 0 polygons
 struct Placed { PlantChoice choice; float x{}, z{}, turn{}, lift{}, lean{}, scale{1.0F}; int repeat{1}; };
 struct Layer { std::string name; sc::LayerParams params; std::vector<PlantChoice> plants; std::string avoid; };
 
@@ -195,6 +196,8 @@ bool take_light(Taker& take, VegetationLight& light, std::string& problem) {
             const std::string word = take.text(name, *on ? "on" : "off"); if (word != "on" && word != "off") { take.problem = std::string(name) + " is on or off"; return false; }
             *on = word == "on";
         }
+        if (!take.number("gem_light", light.gemLight, 0.0F, 8.0F) || !take.number("gem_light_texels", light.gemTexels, 0.0F, 1024.0F)) return false;
+        if (light.gemTexels > 0.0F && light.gemTexels < 64.0F) { take.problem = "gem_light_texels is 0 or at least 64"; return false; }
         if (!take.number("shadow_rays", light.shadowRays, 1.0F, 64.0F) || !take.number("baked_shadows", light.bakedCell, 0.0F, 100.0F) || !take.number("baked_corners", light.bakedCorners, 0.0F, 1.0F)) return false;
         if (light.bakedCell > 0.0F && light.bakedCell < 0.002F) { take.problem = "baked_shadows is 0 or at least 0.002"; return false; }
         light.shadowTaps = taps < 0.5F ? 0U : static_cast<std::uint32_t>(std::clamp(taps, 4.0F, 64.0F));
@@ -263,7 +266,7 @@ std::unique_ptr<VegetationField> load_vegetation(std::string_view text, std::opt
     auto field = std::make_unique<VegetationField>();
     std::vector<Layer> layers; std::vector<Placed> places;
     struct Fitted { std::size_t view{}; float fit{0.85F}, from{}, above{12.0F}; }; std::vector<Fitted> fitted; // views that look at whatever has grown
-    float seed = 1.0F, size = 96.0F, spacing = 1.0F, voxel = 0.0F, hills = 3.0F, hillSize = 60.0F, tile = 3.0F, rough = 0.12F, shade = 1.0F, clearing = 0.0F, cover = -1.0F;
+    float seed = 1.0F, size = 96.0F, spacing = 1.0F, voxel = 0.0F, mineral = 0.0F, hills = 3.0F, hillSize = 60.0F, tile = 3.0F, rough = 0.12F, shade = 1.0F, clearing = 0.0F, cover = -1.0F;
     std::string soil = "loam", problem;
     Float3 tint{1.0F, 1.0F, 1.0F};
     bool ground = true, header = false;
@@ -282,7 +285,7 @@ std::unique_ptr<VegetationField> load_vegetation(std::string_view text, std::opt
         bool ok = true;
         if (line.word == "field") {
             ok = take.number("seed", seed, 0.0F, 999999.0F) && take.number("size", size, 4.0F, 2048.0F) && take.number("spacing", spacing, 0.25F, 8.0F) &&
-                 take.number("detail", field->detail, 0.1F, 8.0F) && take.number("leaf_light", field->leafLight, 0.0F, 3.0F) && take.number("voxels", voxel, 0.0F, 1.0F) && take.number("wetness", field->wetness, 0.0F, 1.0F) && take.number("rain", field->rain, 0.0F, 1.0F) && take.number("season", field->season, 0.0F, 1.0F);
+                 take.number("detail", field->detail, 0.1F, 8.0F) && take.number("leaf_light", field->leafLight, 0.0F, 3.0F) && take.number("voxels", voxel, 0.0F, 1.0F) && take.number("gem_voxels", mineral, 0.0F, 1.0F) && take.number("wetness", field->wetness, 0.0F, 1.0F) && take.number("rain", field->rain, 0.0F, 1.0F) && take.number("season", field->season, 0.0F, 1.0F);
             const std::string quality = take.text("quality", "game");
             if (quality != "game" && quality != "film") return fail("quality is game or film");
             field->quality = quality == "film" ? PlantQuality::Film : PlantQuality::Game;
@@ -319,8 +322,8 @@ std::unique_ptr<VegetationField> load_vegetation(std::string_view text, std::opt
             PlantChoice choice; choice.spec.species = line.name;
             float variants = 1.0F, first = 1.0F, shadow = 1.0F;
             ok = take.number("weight", choice.weight, 0.0F, 1000.0F) && take.number("height", choice.spec.heightMeters, 0.01F, 100.0F) && take.number("variants", variants, 1.0F, 16.0F) &&
-                 take.number("seed", first, 0.0F, 999999.0F) && take.number("distance", choice.drawDistance, 0.0F, 10000.0F) && take.number("voxels", choice.voxel, 0.0F, 1.0F) && take.number("heat", choice.heat, -300.0F, 3000.0F) && take.number("gives_heat", choice.emissivity, 0.0F, 1.0F) && take.number("infrared", choice.infrared, -1.0F, 1.0F) && take.number("shadow", shadow, 0.0F, 1.0F);
-            choice.shadow = shadow > 0.5F;
+                 take.number("seed", first, 0.0F, 999999.0F) && take.number("distance", choice.drawDistance, 0.0F, 10000.0F) && take.number("voxels", choice.voxel, 0.0F, 1.0F) && take.number("gem_voxels", choice.mineral, 0.0F, 1.0F) && take.number("heat", choice.heat, -300.0F, 3000.0F) && take.number("gives_heat", choice.emissivity, 0.0F, 1.0F) && take.number("infrared", choice.infrared, -1.0F, 1.0F) && take.number("shadow", shadow, 0.0F, 1.0F);
+            choice.shadow = shadow > 0.5F; if (ok && choice.mineral >= 0.0F && !is_mineral(line.name)) return fail("gem_voxels is for gems and minerals (gem:, crystal:, metal:, ore:, specimen:); others take voxels");
             if (ok && !take_glow(choice.spec.species, line.options, choice.glow, choice.glowText, problem)) return fail(problem);
             choice.spec.settings = line.options; line.options.clear(); // the rest are the generator's own settings
             choice.weight /= std::floor(variants);
@@ -329,9 +332,10 @@ std::unique_ptr<VegetationField> load_vegetation(std::string_view text, std::opt
             if (line.name.empty()) return fail("a place needs a species");
             Placed one; one.choice.spec.species = line.name; float first = 1.0F, shadow = 1.0F, repeat = 1.0F;
             ok = take.number("x", one.x, -2000.0F, 2000.0F) && take.number("z", one.z, -2000.0F, 2000.0F) && take.number("turn", one.turn, -360.0F, 360.0F) && take.number("lift", one.lift, -10.0F, 100.0F) && take.number("lean", one.lean, -180.0F, 180.0F) &&
-                 take.number("scale", one.scale, 0.01F, 100.0F) && take.number("heat", one.choice.heat, -300.0F, 3000.0F) && take.number("gives_heat", one.choice.emissivity, 0.0F, 1.0F) && take.number("infrared", one.choice.infrared, -1.0F, 1.0F) && take.number("height", one.choice.spec.heightMeters, 0.01F, 100.0F) && take.number("seed", first, 0.0F, 999999.0F) && take.number("distance", one.choice.drawDistance, 0.0F, 10000.0F) && take.number("voxels", one.choice.voxel, 0.0F, 1.0F) && take.number("shadow", shadow, 0.0F, 1.0F) && take.number("repeat", repeat, 1.0F, 64.0F);
+                 take.number("scale", one.scale, 0.01F, 100.0F) && take.number("heat", one.choice.heat, -300.0F, 3000.0F) && take.number("gives_heat", one.choice.emissivity, 0.0F, 1.0F) && take.number("infrared", one.choice.infrared, -1.0F, 1.0F) && take.number("height", one.choice.spec.heightMeters, 0.01F, 100.0F) && take.number("seed", first, 0.0F, 999999.0F) && take.number("distance", one.choice.drawDistance, 0.0F, 10000.0F) && take.number("voxels", one.choice.voxel, 0.0F, 1.0F) && take.number("gem_voxels", one.choice.mineral, 0.0F, 1.0F) && take.number("shadow", shadow, 0.0F, 1.0F) && take.number("repeat", repeat, 1.0F, 64.0F);
             one.repeat = static_cast<int>(repeat); if (one.repeat > 1 && !line.name.starts_with("soil:") && !line.name.starts_with("bank:") && !line.name.starts_with("preset:")) return fail("only squares of soil and banks repeat");
             if (ok && !take_glow(one.choice.spec.species, line.options, one.choice.glow, one.choice.glowText, problem)) return fail(problem);
+            if (ok && one.choice.mineral >= 0.0F && !is_mineral(line.name)) return fail("gem_voxels is for gems and minerals (gem:, crystal:, metal:, ore:, specimen:); others take voxels");
             one.choice.shadow = shadow > 0.5F; one.choice.spec.seed = static_cast<std::uint32_t>(first); one.choice.spec.settings = line.options; line.options.clear();
             places.push_back(std::move(one));
         } else if (line.word == "view") {
@@ -383,11 +387,16 @@ std::unique_ptr<VegetationField> load_vegetation(std::string_view text, std::opt
     const auto shares = [](const std::string& species) { if (species.find(':') == std::string::npos) return true; for (const char* kind : {"orchard:", "wild:", "bush:", "flower:", "crop:", "desert:", "sea:", "grass:", "fruit:", "vegetable:", "nut:"}) if (species.starts_with(kind)) return true; return false; };
     const std::size_t scattered = choices.size();
     for (Placed& p : places) {
-        const PlantChoice& c = p.choice; std::size_t twin = choices.size(); if (shares(c.spec.species)) for (std::size_t i = scattered; i < choices.size() && twin == choices.size(); ++i) { const PlantChoice& o = *choices[i]; if (o.spec.species == c.spec.species && o.spec.seed == c.spec.seed && o.spec.heightMeters == c.spec.heightMeters && o.spec.settings == c.spec.settings && o.glowText == c.glowText && o.heat == c.heat && o.emissivity == c.emissivity && o.infrared == c.infrared && o.voxel == c.voxel && o.shadow == c.shadow && o.drawDistance == c.drawDistance) twin = i; }
+        const PlantChoice& c = p.choice; std::size_t twin = choices.size(); if (shares(c.spec.species)) for (std::size_t i = scattered; i < choices.size() && twin == choices.size(); ++i) { const PlantChoice& o = *choices[i]; if (o.spec.species == c.spec.species && o.spec.seed == c.spec.seed && o.spec.heightMeters == c.spec.heightMeters && o.spec.settings == c.spec.settings && o.glowText == c.glowText && o.heat == c.heat && o.emissivity == c.emissivity && o.infrared == c.infrared && o.voxel == c.voxel && o.mineral == c.mineral && o.shadow == c.shadow && o.drawDistance == c.drawDistance) twin = i; }
         p.choice.group = twin; if (twin == choices.size()) choices.push_back(&p.choice);
     }
     if (choices.empty()) { set_error(error, "nothing is planted: add a layer with plants, or a place"); return nullptr; }
     field->groups.resize(choices.size());
+    // Own cubes of gems and minerals: all of them together get so many outer faces (about 150 bytes each on the graphics card), shared by the copies. How often a layer places one is not known yet
+    const auto mineral_cube = [&](const PlantChoice& c) { return !is_mineral(c.spec.species) ? 0.0F : c.mineral >= 0.0F ? c.mineral : c.voxel >= 0.0F ? 0.0F : mineral; };
+    std::uint64_t mineralCopies = 0U; for (std::size_t i = 0; i < scattered; ++i) if (mineral_cube(*choices[i]) > 0.0F) mineralCopies += 64U;
+    for (const Placed& p : places) if (mineral_cube(p.choice) > 0.0F) ++mineralCopies;
+    const std::uint64_t mineralFaces = 12'000'000U / std::max<std::uint64_t>(1U, mineralCopies);
     std::atomic<std::size_t> next{0}; std::mutex mutex; std::string growProblem; std::vector<std::array<Float3, 2>> extents(choices.size());
     const auto work = [&] {
         for (std::size_t i = next++; i < choices.size(); i = next++) {
@@ -400,15 +409,19 @@ std::unique_ptr<VegetationField> load_vegetation(std::string_view text, std::opt
                 const std::scoped_lock lock(mutex); extents[i] = {low, high};
             }
             std::shared_ptr<CookedVoxelAsset> cooked;
-            const float cube = choices[i]->voxel >= 0.0F ? choices[i]->voxel : voxel;
+            if (ok && plant->crystals && plant->crystals->casts && !choices[i]->shadow) { auto bare = std::make_shared<PlantCrystals>(*plant->crystals); bare->casts = false; plant->crystals = std::move(bare); }
+            const float tiny = mineral_cube(*choices[i]), cube = tiny > 0.0F ? tiny : choices[i]->voxel >= 0.0F ? choices[i]->voxel : voxel;
             std::shared_ptr<const CookedPolygonAsset> crystalPolygons; std::shared_ptr<const CookedVoxelAsset> crystalVoxels;
             if (ok && plant->crystals) { // finer voxels than the rock, or crystals would be single cubes
-                if (cube > 0.0F) crystalVoxels = crystals_to_voxels(*plant->crystals, plant->crystals->keep ? cube : plant->crystals->fine > 0.0F ? std::min(cube, plant->crystals->fine) : std::clamp(0.2F * cube, 0.001F, 0.012F), 0x56480000ULL + i);
+                if (tiny > 0.0F) crystalVoxels = crystals_to_voxels(*plant->crystals, plant->crystals->fine > 0.0F ? std::min(tiny, plant->crystals->fine) : tiny, 0x56480000ULL + i, mineralFaces);
+                else if (cube > 0.0F) crystalVoxels = crystals_to_voxels(*plant->crystals, plant->crystals->keep ? cube : plant->crystals->fine > 0.0F ? std::min(cube, plant->crystals->fine) : std::clamp(0.2F * cube, 0.001F, 0.012F), 0x56480000ULL + i);
                 else crystalPolygons = crystals_to_polygons(*plant->crystals, 0x56480000ULL + i);
             }
             if (ok && cube > 0.0F && !(plant->crystals && plant->crystals->fine > 0.0F)) { // of a cut stone the crystals above are all there is
                 // Small plants need small voxels
-                auto voxels = voxelize_plant(*plant, std::min(cube, std::max(0.002F, plant->heightMeters / 12.0F)), 0x56470000ULL + i, &why);
+                float stone = std::min(cube, std::max(0.002F, plant->heightMeters / 12.0F));
+                if (tiny > 0.0F) { const Float3 s = plant->maximum - plant->minimum; stone = std::max({std::min(tiny, plant->heightMeters / 12.0F), std::cbrt(s.x * s.y * s.z / 1.2e7F), 0.0001F}); } // solid through, so not as small as the crystals
+                auto voxels = voxelize_plant(*plant, stone, 0x56470000ULL + i, &why);
                 if (voxels) {
                     cooked = std::make_shared<CookedVoxelAsset>(std::move(*voxels));
                     auto built = std::make_shared<PlantAsset>();
@@ -418,7 +431,7 @@ std::unique_ptr<VegetationField> load_vegetation(std::string_view text, std::opt
             const std::scoped_lock lock(mutex);
             if (!ok) { if (growProblem.empty()) growProblem = spec.species + ": " + why; continue; }
             PlantGroup& group = field->groups[i];
-            group.glow = choices[i]->glow; group.heatCelsius = choices[i]->heat; group.emissivity = choices[i]->emissivity; group.infrared = choices[i]->infrared; group.plant = std::move(plant); group.voxels = std::move(cooked); group.crystalPolygons = std::move(crystalPolygons); group.crystalVoxels = std::move(crystalVoxels); group.castsShadow = choices[i]->shadow;
+            group.glow = choices[i]->glow; group.heatCelsius = choices[i]->heat; group.emissivity = choices[i]->emissivity; group.infrared = choices[i]->infrared; group.plant = std::move(plant); group.voxels = std::move(cooked); group.crystalPolygons = std::move(crystalPolygons); group.crystalVoxels = std::move(crystalVoxels); group.mineralVoxel = tiny; group.castsShadow = choices[i]->shadow;
             if (choices[i]->drawDistance > 0.0F) group.drawDistance = choices[i]->drawDistance;
         }
     };

@@ -62,6 +62,7 @@ int main() {
     require(day.moreLamps[1].lamp.strength > 0.0F && day.moreLamps[1].lamp.reachMeters > 0.0F && day.moreLamps[0].lamp.strength == 0.0F && day.lamp.strength == 0.0F, "only the lamp that was asked for");
     RenderEnvironment wrong; wrong.moreLamps[0].kind = Kind::Moonlight; require(!wrong.validate(), "a moon is not a lamp");
     wrong = {}; wrong.shadowTaps = 2U; require(!wrong.validate(), "too few taps"); wrong = {}; wrong.screenShadowMeters = -1.0F; require(!wrong.validate(), "contact shadows have a length");
+    wrong = {}; wrong.gemLight = 9.0F; require(!wrong.validate(), "light through gems has an end"); wrong = {}; wrong.gemLightTexels = 32U; require(!wrong.validate(), "too few texels for light through gems"); wrong = {}; wrong.gemLight = 0.0F; wrong.gemLightTexels = 512U; require(wrong.validate(), "black shadows of gems are allowed");
     wrong = {}; wrong.fieldShadowMeters = -1.0F; require(!wrong.validate(), "field shadows have a length"); wrong = {}; wrong.fieldCellMeters = 0.0F; require(!wrong.validate(), "cells have a size"); wrong = {}; wrong.blobShadows = 2.0F; require(!wrong.validate(), "spots are at most black");
     std::cout << "dve_light_kinds_tests PASS\n";
 }

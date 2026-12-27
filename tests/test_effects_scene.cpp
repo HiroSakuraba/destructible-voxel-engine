@@ -3,6 +3,7 @@
 // changing the inside without changing the outside must rebuild the ray tree.
 #include "../src/player/effects_scene.hpp"
 
+#include <algorithm>
 #include <bit>
 #include <iostream>
 #include <vector>
@@ -78,6 +79,30 @@ int main() {
     const std::uint32_t surfacesAfter = scene.frame()[0][0];
     const EffectsRow green = scene.frame()[surfacesAfter + (firstAfter + 3U) * kEffectsRowsPerSurface];
     check(word(green, 0) == 0.1F && word(green, 1) == 0.8F, "the enclosed green keeps its own record");
+
+    // Something new goes after what is already there, and what was seen before costs nothing.
+    std::vector<EffectsRow> before(scene.bulk().begin(), scene.bulk().end());
+    CookedPolygonAsset panel = asset;
+    for (PolygonVertex& v : panel.vertices) v.position.x += 1.0F;
+    panel.contentHash = polygon_asset_content_hash(panel);
+    EffectsInstance second;
+    second.asset = &panel; second.objectId = 43; second.objectToWorld = instance.objectToWorld;
+    const std::vector<EffectsInstance> both{instance, second};
+    const std::uint64_t single = scene.bulk_revision();
+    check(scene.build(view, environment, both, options, &error), error.c_str());
+    check(scene.bulk_revision() == single + 1U && scene.bulk_first_new() == before.size() && scene.bulk().size() > before.size(), "a new object is added at the end");
+    check(std::equal(before.begin(), before.end(), scene.bulk().begin()), "the rows before it stay as they were");
+    check(scene.build(view, environment, changed, options, &error) && scene.build(view, environment, both, options, &error), error.c_str());
+    check(scene.bulk_revision() == single + 1U, "coming and going sends nothing again");
+    // A screen that never repeats itself does not grow the rows for ever.
+    std::size_t largest = 0;
+    for (int i = 0; i < 4000; ++i) {
+        for (PolygonVertex& v : panel.vertices) v.position.x += 0.001F;
+        panel.contentHash = polygon_asset_content_hash(panel);
+        check(scene.build(view, environment, both, options, &error), error.c_str());
+        largest = std::max(largest, scene.bulk().size());
+    }
+    check(largest < 80000U && scene.bulk_revision() > single + 4000U, "unwanted rows are cleared out");
 
     if (problems == 0) std::cout << "effects scene tests passed\n";
     return problems == 0 ? 0 : 1;

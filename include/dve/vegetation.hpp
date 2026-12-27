@@ -127,6 +127,8 @@ struct PlantInside { Float3 color{0.35F, 0.22F, 0.12F}; bool stone{}, metal{}; b
 struct PlantCrystals {
     std::shared_ptr<const geo::SpecimenScene> scene; float unit{0.1F};
     std::function<bool(Float3)> keep; // for water: where in its body a voxel of it belongs, in the metres of the plant
+    std::shared_ptr<const geo::SpecimenScene> whole; // the same crystals first, then the rock and the crystals that light does not pass; null: there are none
+    bool casts{};  // it throws a shadow, with the light that comes through it; else all light passes, as through water
     float fine{}; // cut stones: their largest voxel, metres; larger ones would lose the facets
 };
 // How a point of a place with gathered light is lit
@@ -139,6 +141,9 @@ struct PlantDrip {
     bool pool{}, hidden{};           // it lands in water; it comes from above, out of sight
 };
 [[nodiscard]] float drip_seconds(float fall) noexcept; // that a drop takes for so many metres
+} // namespace dve::vegetation
+namespace dve::lapidary { struct GemOnBench; }
+namespace dve::vegetation {
 struct PlantAsset {
     std::string species;
     std::vector<PlantMaterial> materials;
@@ -156,6 +161,7 @@ struct PlantAsset {
     bool drawn{};                        // points whose phase is 255 are thin lines drawn on a surface: voxels leave out those narrower than half a cube
     float crevices{};                    // 0..1: voxels in narrow places are painted darker, so that small round things show
     std::shared_ptr<const PlantCrystals> crystals; // null: none
+    std::shared_ptr<const lapidary::GemOnBench> gem; // a single gem that can be worked on (dve/lapidary.hpp)
     Float3 minimum{}, maximum{};
     float heightMeters{};
     [[nodiscard]] std::size_t triangles(std::size_t level) const noexcept {
@@ -199,7 +205,8 @@ void add_preset_folder(const std::filesystem::path& folder);        // one's own
 // of a rock and its crystals stay together. A scale of 1 returns the asset itself.
 [[nodiscard]] std::shared_ptr<const CookedPolygonAsset> scaled_crystal_polygons(
     const std::shared_ptr<const CookedPolygonAsset>& asset, float scale);
-[[nodiscard]] std::shared_ptr<const CookedVoxelAsset> crystals_to_voxels(const PlantCrystals& crystals, float voxelSizeMeters, std::uint64_t objectId);
+// mostFaces: 0 keeps the cubes large enough that few fill the memory; above it only the outer faces of the cubes are counted, which allows far smaller ones
+[[nodiscard]] std::shared_ptr<const CookedVoxelAsset> crystals_to_voxels(const PlantCrystals& crystals, float voxelSizeMeters, std::uint64_t objectId, std::uint64_t mostFaces = 0U);
 
 // ---- Fields ----------------------------------------------------------------------------------------------------
 
@@ -223,6 +230,7 @@ struct PlantGroup {         // every copy of one plant, sorted into square cells
     // Clear crystals of the plant, as polygons or, when the field asks for voxels, as voxels. Every copy carries them.
     std::shared_ptr<const CookedPolygonAsset> crystalPolygons;
     std::shared_ptr<const CookedVoxelAsset> crystalVoxels;
+    float mineralVoxel{}; // gem_voxels as asked for; the cubes of crystalVoxels are larger where that would fill the memory
     std::vector<PlantInstance> instances;
     struct Cell { std::uint32_t first{}, count{}; Float3 minimum{}, maximum{}; };
     std::vector<Cell> cells;
@@ -250,7 +258,7 @@ struct VegetationLight {
     RenderEnvironment::BlackLight uv; float dark{}; RenderEnvironment::Vision vision; RenderEnvironment::Lamp lamp; RenderEnvironment::LightKind kind{}; float level{1.0F}, whiteKelvin{}, fill{1.0F}, nightBlue{0.8F}, stars{1.0F}; // a black light, the share of all other light that is gone, and who looks
     std::array<RenderEnvironment::MoreLamp, 3> moreLamps{};
     RenderEnvironment::ShadowFilter shadowFilter{RenderEnvironment::ShadowFilter::Pcss}; std::uint32_t shadowTaps{}; float contactMeters{0.12F}, sunSize{0.7F}; // edges of shadows; 0 taps: by the quality; degrees
-    bool shadowMaps{true}, virtualShadows{}; bool stencilShadows{}, rayShadows{}; float shadowRays{4.0F}, bakedCell{}, bakedCorners{1.0F}; float virtualDetail{1.0F}, fieldMeters{}, fieldCell{0.1F}, blobs{}, planar{}, planarHeight{}, probeMeters{}, probeBounces{3.0F}; // other ways to shadow, as in RenderEnvironment
+    bool shadowMaps{true}, virtualShadows{}; bool stencilShadows{}, rayShadows{}; float gemLight{1.0F}, gemTexels{}, shadowRays{4.0F}, bakedCell{}, bakedCorners{1.0F}; float virtualDetail{1.0F}, fieldMeters{}, fieldCell{0.1F}, blobs{}, planar{}, planarHeight{}, probeMeters{}, probeBounces{3.0F}; // other ways to shadow, as in RenderEnvironment
     bool jewel{};                        // with studio: many small lamps in a dim room, for cut stones
     bool studio{};                       // soft white light from above, dark below: for looking at one piece
 };

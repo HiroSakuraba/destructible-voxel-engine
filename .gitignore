@@ -11,3 +11,7 @@ out/
 *.log
 compile_commands.json
 **/.dve/user/workspace.txt
+
+# Lapidary machines and dops, 23 MB; made by scripts/lapidary/cook_machines.py (docs/LAPIDARY.md)
+/assets/lapidary/*.dverig
+/assets/lapidary/DopSet.dmesh

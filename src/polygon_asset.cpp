@@ -498,7 +498,7 @@ CookedPolygonAsset cook_polygon_scene(const ImportedScene& scene,const PolygonCo
     out.contentHash=polygon_asset_content_hash(out);const auto valid=validate_polygon_asset(out);if(!valid){if(diagnostics)diagnostics->push_back({ImportDiagnostic::Severity::Error,"POLYGON_ASSET_INVALID",valid.message});throw std::runtime_error(valid.message);}if(diagnostics)diagnostics->push_back({ImportDiagnostic::Severity::Info,"POLYGON_COOKED","Preserved polygon mesh with shared DVE materials, UVs, vertex colors, submeshes, and optional textures."});return out;
 }
 
-bool write_dmesh(const std::filesystem::path& path,const CookedPolygonAsset& input,std::string* error){
+std::optional<std::vector<std::byte>> encode_dmesh(const CookedPolygonAsset& input,std::string* error){
     try{CookedPolygonAsset a=input;a.contentHash=polygon_asset_content_hash(a);const auto valid=validate_polygon_asset(a);if(!valid)throw std::runtime_error(valid.message);const bool extended=std::any_of(a.materials.begin(),a.materials.end(),[](const auto& m){return !m.preset.id.empty() || material_has_normal_map(m);});const bool details=std::any_of(a.materials.begin(),a.materials.end(),[](const auto& m){return m.surfaceDetail.pattern!=SurfacePattern::NoPattern;});const bool sheen=std::any_of(a.materials.begin(),a.materials.end(),[](const auto& m){return material_has_sheen(m);});const bool irid=std::any_of(a.materials.begin(),a.materials.end(),[](const auto& m){return material_has_iridescence(m);});const bool solid=std::any_of(a.materials.begin(),a.materials.end(),[](const auto& m){return surface_pattern_is_solid_texture(m.surfaceDetail.pattern);});const bool rules=std::any_of(a.materials.begin(),a.materials.end(),[](const auto& m){return material_has_rules(m);});const std::uint16_t minor=rules?10:solid?9:irid?8:sheen?7:details?6:extended?5:std::any_of(a.materials.begin(),a.materials.end(),[](const auto& m){return material_has_optics(m);})?4:kMinorWithoutOptics;Writer w;w.bytes(kMagic.data(),kMagic.size());w.u16(kMajor);w.u16(minor);w.u64(a.objectId);w.u64(a.contentHash);w.u32(static_cast<std::uint32_t>(a.materials.size()));w.u32(static_cast<std::uint32_t>(a.images.size()));w.u32(static_cast<std::uint32_t>(a.samplers.size()));w.u32(static_cast<std::uint32_t>(a.textures.size()));w.u64(a.vertices.size());w.u64(a.indices.size());w.u32(static_cast<std::uint32_t>(a.submeshes.size()));w.u32(0);
         for(std::size_t i=0;i<a.materials.size();++i){
             write_material(w,a.materials[i],minor);const auto& b=a.materialBindings[i];
@@ -530,8 +530,17 @@ bool write_dmesh(const std::filesystem::path& path,const CookedPolygonAsset& inp
         w.f32(a.bounds.maximum.x);
         w.f32(a.bounds.maximum.y);
         w.f32(a.bounds.maximum.z);
-        std::ofstream out(path,std::ios::binary|std::ios::trunc);if(!out)throw std::runtime_error("unable to create DMESH file");if(!w.data.empty()&&!out.write(reinterpret_cast<const char*>(w.data.data()),static_cast<std::streamsize>(w.data.size())))throw std::runtime_error("unable to write DMESH file");return true;
-    }catch(const std::exception& e){if(error)*error=e.what();return false;}}
+        return std::move(w.data);
+    }catch(const std::exception& e){if(error)*error=e.what();return std::nullopt;}}
+
+bool write_dmesh(const std::filesystem::path& path,const CookedPolygonAsset& input,std::string* error){
+    const auto bytes=encode_dmesh(input,error);
+    if(!bytes)return false;
+    std::ofstream out(path,std::ios::binary|std::ios::trunc);
+    if(!out){if(error)*error="unable to create DMESH file";return false;}
+    if(!out.write(reinterpret_cast<const char*>(bytes->data()),static_cast<std::streamsize>(bytes->size()))){if(error)*error="unable to write DMESH file";return false;}
+    return true;
+}
 
 namespace {
 // Decodes a complete in-memory DMESH image into `result`. Throws on format violations.

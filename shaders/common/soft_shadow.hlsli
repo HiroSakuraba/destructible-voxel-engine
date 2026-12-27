@@ -34,7 +34,9 @@ float SoftShadow(Texture2D<float> still, SamplerComparisonState stillSampler, Te
     const float search = clamp(l.size * (away - l.nearest) / (l.lamp > 0.5F ? l.nearest : 1.0F) * across, 1.5F * one, widest);
     float sum = 0.0F, count = 0.0F;
     [loop] for (uint i = 0u; i < taps; ++i) {
-        const float a = turn + 2.3999632F * float(i); const float2 off = float2(cos(a), sin(a)) * (sqrt((float(i) + 0.5F) / float(taps)) * search);
+        // The first look goes straight to the light and the others lie closer together in the middle: scattered evenly over
+        // a wide search, all of them would now and then miss a small thing that is right in the way
+        const float a = turn + 2.3999632F * float(i); const float2 off = float2(cos(a), sin(a)) * (float(i) / float(taps) * search);
         const int3 at = int3(int2(clamp((tile + off) * place.xy + place.zw, lo, hi) / texel), 0);
         const float metres = ShadowMetres(l, min(still.Load(at), moving.Load(at)));
         if (metres < ShadowPlane(l, tile, off, away, n) - bias) { sum += metres; count += 1.0F; }

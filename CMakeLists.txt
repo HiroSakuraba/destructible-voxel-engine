@@ -116,6 +116,7 @@ add_library(dve_core
     src/query.cpp
     src/transform.cpp
     src/animation.cpp
+    src/rigged_model.cpp
     src/animation_controller.cpp
     src/ragdoll_runtime.cpp
     src/marionette_runtime.cpp
@@ -883,6 +884,7 @@ if(DVE_BUILD_ASSET_COOKER OR DVE_BUILD_BENCHMARK OR DVE_BUILD_EDITOR OR
     add_library(dve_asset_pipeline
         src/asset_cooker.cpp
         src/polygon_cooker.cpp
+        src/rig_cooker.cpp
         src/brick_palette_asset_pipeline.cpp
         src/heightmap_terrain.cpp
         src/mesh_remesh.cpp)
@@ -2017,6 +2019,8 @@ add_library(dve_vegetation
     src/vegetation/granite.cpp
     src/vegetation/marble.cpp
     src/vegetation/slab.cpp
+    src/vegetation/lapidary.cpp
+    src/vegetation/lapidary_facets.cpp
     src/vegetation/wall.cpp
     src/vegetation/quarry.cpp
     src/vegetation/quarry_paint.cpp
@@ -2091,6 +2095,7 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
     add_library(dve_player_runtime
         src/player/frame_image.cpp
         src/player/player_input.cpp
+        src/player/lapidary_bench.cpp
         src/player/cpu_player_renderer.cpp
         src/player/rtp_volume_pass.cpp
         src/player/player_app.cpp)
@@ -2108,7 +2113,7 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
     # build time and embedded in the library, so the player ships no loose .spv files. Without
     # a SPIR-V-capable DXC the backend still links but reports itself unavailable.
     if(TARGET dve_rhi_vulkan)
-        target_sources(dve_player_runtime PRIVATE src/player/vulkan_player_renderer.cpp src/player/crystal_pass.cpp src/player/foliage_pass.cpp src/player/fog_pass.cpp src/player/screen_shadow_pass.cpp src/player/shadow_scene.cpp src/player/stencil_shadow_pass.cpp src/player/ray_shadow_pass.cpp src/player/baked_shadow_pass.cpp src/player/virtual_shadow_pass.cpp src/player/effects_scene.cpp src/player/effects_pass.cpp src/player/finish_pass.cpp)
+        target_sources(dve_player_runtime PRIVATE src/player/vulkan_player_renderer.cpp src/player/crystal_pass.cpp src/player/crystal_light_pass.cpp src/player/foliage_pass.cpp src/player/fog_pass.cpp src/player/screen_shadow_pass.cpp src/player/shadow_scene.cpp src/player/stencil_shadow_pass.cpp src/player/ray_shadow_pass.cpp src/player/baked_shadow_pass.cpp src/player/virtual_shadow_pass.cpp src/player/effects_scene.cpp src/player/effects_pass.cpp src/player/finish_pass.cpp)
         target_link_libraries(dve_player_runtime PUBLIC dve::rhi_vulkan)
         target_compile_definitions(dve_player_runtime PUBLIC DVE_PLAYER_HAVE_VULKAN=1)
         find_program(DVE_DXC_EXECUTABLE NAMES dxc HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin")
@@ -2132,7 +2137,7 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
             set(_dve_player_spv)
             foreach(_shader IN ITEMS live_ibl_material_vs live_ibl_material_ps live_environment_skybox_vs
                                      live_environment_skybox_ps live_csm_caster_vs live_csm_caster_ps
-                                     player_present_vs player_present_ps player_cloud_ps player_rtp_volume_ps player_fog_ps player_screen_shadow_ps player_ray_shadow_ps player_stencil_volume_vs player_stencil_depth_ps player_stencil_mark_ps player_virtual_shadow_pages_cs player_finish_ps player_effects_ps player_crystal_vs player_crystal_ps player_crystal_guide_ps player_crystal_depth_ps player_crystal_copy_ps player_ssao_ps player_traced_ao_ps player_traced_gi_ps player_rc_cascade_ps player_rc_gather_ps player_gi_temporal_ps player_gi_upsample_ps player_split_rc_surface_cs player_split_rc_trace_cs player_split_rc_upsample_cs player_split_rc_clear_cs player_split_rc_prepare_cs player_split_rc_weighted_merge_cs split_rc_probe_assign_cs split_rc_intervals_cs split_rc_compact_offsets_cs split_rc_build_queries_cs split_rc_accumulate_cs split_rc_resolve_cs split_rc_spatial_merge_cs split_rc_scatter_cs split_rc_diffuse_gather_cs player_foliage_vs player_foliage_shadow_vs player_foliage_depth_ps player_foliage_ps player_temporal_aa_ps)
+                                     player_present_vs player_present_ps player_cloud_ps player_rtp_volume_ps player_fog_ps player_screen_shadow_ps player_ray_shadow_ps player_stencil_volume_vs player_stencil_depth_ps player_stencil_mark_ps player_virtual_shadow_pages_cs player_crystal_light_cs player_finish_ps player_effects_ps player_crystal_vs player_crystal_ps player_crystal_guide_ps player_crystal_depth_ps player_crystal_copy_ps player_ssao_ps player_traced_ao_ps player_traced_gi_ps player_rc_cascade_ps player_rc_gather_ps player_gi_temporal_ps player_gi_upsample_ps player_split_rc_surface_cs player_split_rc_trace_cs player_split_rc_upsample_cs player_split_rc_clear_cs player_split_rc_prepare_cs player_split_rc_weighted_merge_cs split_rc_probe_assign_cs split_rc_intervals_cs split_rc_compact_offsets_cs split_rc_build_queries_cs split_rc_accumulate_cs split_rc_resolve_cs split_rc_spatial_merge_cs split_rc_scatter_cs split_rc_diffuse_gather_cs player_foliage_vs player_foliage_shadow_vs player_foliage_depth_ps player_foliage_ps player_temporal_aa_ps)
                 if(_shader MATCHES "_vs$")
                     set(_profile vs_6_0)
                 elseif(_shader MATCHES "_cs$")
@@ -2266,6 +2271,8 @@ if(DVE_BUILD_ASSET_COOKER)
     target_link_libraries(dve_cook_model PRIVATE dve::asset_pipeline)
     add_executable(dve_cook_mesh apps/dve_cook_mesh.cpp)
     target_link_libraries(dve_cook_mesh PRIVATE dve::asset_pipeline)
+    add_executable(dve_cook_rig apps/dve_cook_rig.cpp)
+    target_link_libraries(dve_cook_rig PRIVATE dve::asset_pipeline)
     add_executable(dve_remesh_mesh apps/dve_remesh_mesh.cpp)
     target_link_libraries(dve_remesh_mesh PRIVATE dve::asset_pipeline)
 endif()
@@ -3227,6 +3234,10 @@ if(DVE_BUILD_TESTS)
         target_link_libraries(dve_asset_cooker_tests PRIVATE dve::asset_pipeline)
         target_compile_definitions(dve_asset_cooker_tests PRIVATE DVE_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
         add_test(NAME dve_asset_cooker_tests COMMAND dve_asset_cooker_tests)
+
+        add_executable(dve_rigged_model_tests tests/test_rigged_model.cpp)
+        target_link_libraries(dve_rigged_model_tests PRIVATE dve::asset_pipeline)
+        add_test(NAME dve_rigged_model_tests COMMAND dve_rigged_model_tests)
 
         add_executable(dve_mesh_remesh_tests tests/test_mesh_remesh.cpp)
         target_link_libraries(dve_mesh_remesh_tests PRIVATE dve::asset_pipeline)
@@ -4607,7 +4618,7 @@ endif()
 if(DVE_BUILD_TESTS)
     add_executable(dve_vegetation_tests tests/test_vegetation.cpp)
     target_link_libraries(dve_vegetation_tests PRIVATE dve::vegetation)
-    foreach(part forms closed repeats dials lights gem-cuts gems cliffs columns crystals pockets metals ores ore-dials lodes lode-dials walls wall-dials wall-looks quarries quarry-dials quarry-looks drips caves cave-dials hollows hollow-dials cave-rocks cave-rock-dials slabs slab-dials marbles marble-dials ice ice-dials soil soil-dials roots burls tree-bark presets mistakes scenes)
+    foreach(part forms closed repeats dials lights gem-cuts lapidary facets gems cliffs columns crystals pockets metals ores ore-dials lodes lode-dials walls wall-dials wall-looks quarries quarry-dials quarry-looks drips caves cave-dials hollows hollow-dials cave-rocks cave-rock-dials slabs slab-dials marbles marble-dials ice ice-dials soil soil-dials roots burls tree-bark presets mistakes scenes)
         add_test(NAME dve_vegetation_${part}_tests COMMAND dve_vegetation_tests ${part})
     endforeach()
     foreach(part RANGE 3)

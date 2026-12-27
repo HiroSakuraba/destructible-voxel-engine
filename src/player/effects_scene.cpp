@@ -434,7 +434,8 @@ bool EffectsScene::build(const PlayerRenderView& view, const RenderEnvironment& 
         ++markCount;
     }
 
-    // Bulk rows: laid out again only when something new is wanted
+    // Bulk rows: what is new goes at the end, so a small change (digits on a screen, one broken wall) does not
+    // send the whole scene again. Laid out afresh once enough unwanted rows have piled up.
     std::vector<std::uint64_t> layout;
     if (options.rays) for (const std::uint64_t k : treeKeys) layout.push_back(mix(k, 1U));
     for (const std::uint64_t k : wanted_) layout.push_back(k);
@@ -491,22 +492,24 @@ bool EffectsScene::build(const PlayerRenderView& view, const RenderEnvironment& 
         }
         layout.push_back(causticKey_);
     }
-    if (layout != layout_ || bulk_.empty()) {
-        layout_ = layout;
+    layout_ = layout;
+    if (bulk_.empty() || !std::all_of(layout_.begin(), layout_.end(), [&](std::uint64_t k) { return placed_.contains(k); })) {
         ++bulkRevision_;
-        bulk_.assign(1U, {}); placed_.clear();
+        const bool afresh = bulk_.empty() || bulk_.size() > bulkLimit_;
+        if (afresh) { bulk_.assign(1U, {}); placed_.clear(); }
+        bulkFirstNew_ = afresh ? 0U : bulk_.size();
         std::size_t total = 1U;
         for (const std::uint64_t k : layout_) {
             for (const auto& [key, t] : trees_) if (mix(key, 1U) == k) total += t.nodes.size() + t.triangles.size() + t.corners.size();
         }
-        bulk_.reserve(total + causticRows_.size());
+        if (afresh) { bulkLimit_ = total + causticRows_.size(); bulkLimit_ += bulkLimit_ / 4U + 65536U; bulk_.reserve(bulkLimit_); }
         const auto put = [&](const std::vector<EffectsRow>& rows) { const auto at = static_cast<std::uint32_t>(bulk_.size()); bulk_.insert(bulk_.end(), rows.begin(), rows.end()); return at; };
-        for (const auto& [key, t] : trees_) if (std::binary_search(layout_.begin(), layout_.end() - (options.caustics ? 1 : 0), mix(key, 1U))) {
+        for (const auto& [key, t] : trees_) if (std::binary_search(layout_.begin(), layout_.end() - (options.caustics ? 1 : 0), mix(key, 1U)) && !placed_.contains(mix(key, 1U))) {
             placed_[mix(key, 1U)] = put(t.nodes); (void)put(t.triangles); (void)put(t.corners);
         }
-        for (const auto& [key, p] : pictures_) if (p.used == call_) placed_[key] = put(p.rows);
-        for (const auto& [key, s] : solids_) if (s.used == call_) placed_[key] = put(s.rows);
-        if (options.caustics) placed_[causticKey_] = put(causticRows_);
+        for (const auto& [key, p] : pictures_) if (p.used == call_ && !placed_.contains(key)) placed_[key] = put(p.rows);
+        for (const auto& [key, s] : solids_) if (s.used == call_ && !placed_.contains(key)) placed_[key] = put(s.rows);
+        if (options.caustics && !placed_.contains(causticKey_)) placed_[causticKey_] = put(causticRows_);
         if (bulk_.size() > (std::size_t{1} << 27U)) { if (error) *error = "the scene is too large for the lighting effects (more than 2 GB of rays data)"; return false; }
     }
     for (const Fix& f : fixes) (*f.rows)[f.row][f.word] = placed_[wanted_[(*f.rows)[f.row][f.word]]];

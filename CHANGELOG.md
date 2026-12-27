@@ -1,5 +1,11 @@
 # Unreleased — Procedural plants, bark, rocks and ground
 
+- The gem cutter's workshop uses the rigged machines whole: switches, knobs, water valves, lamp, index pin and live displays follow the
+  work, and `V` steps back to see them. `scripts/lapidary/cook_machines.py` makes the files.
+- Rigged models: `dve_cook_rig` turns a glTF file with a skeleton and clips into a `.dverig`, whose bones a script can turn, slide, stretch and pick
+  (`world.rig_turn`, `world.rig_play` and others, `bone` in `world.raycast`), with saves, live digits on screens and `mouse:x` / `mouse:y` bindings. See `docs/rigged-models.md`.
+- The Vulkan player draws scenes with glass at every `--quality` (fast and balanced used to stop with an error), and sends only what is new
+  to the graphics card when a picture or shape changes, not the whole scene.
 - `dve_player --vegetation FILE.veg` grows and draws fields of trees, grasses, leaves, fungi, moss, lichen, bark and rocks on
   Vulkan, with levels of detail, wind, seasons, rain and shadows. `dve_grow_plant` exports any of them as `.dmesh` or `.dvox`.
 - Plants built part by part from photographs: 31 flowers (`flower:`), 32 shrubs, climbers and fruit trees (`bush:`), 8 desert plants (`desert:`),
@@ -18,6 +24,19 @@
   themselves (`light_probes=`).
   Baked shadows for what stands still (`baked_shadows=`, `--baked-shadows FOLDER`) and stencil shadows, sharp to the pixel (`stencil_shadows=on`, `world.set_stencil_shadows`).
   Ray-traced shadows on cards with ray hardware (`ray_traced_shadows=on`, `world.set_ray_traced_shadows`).
+- Gems and mineral specimens cast shadows, with the light that comes through them: focused, coloured and split into rainbows, from the sun and every lamp, on polygons, voxels and plants
+  (`gem_light=`, `GemLight` in scripts, Light Through Gems in the editor). They cast none before.
+- Opal in its rock (`hold=`): seams, cracks, pores, gas bubbles, thunderegg stars, wood grain, tree rings, blocks, whole logs and nut shells, in any rock, rough, sawn or domed; an opal section with 83 presets. New rocks: mudstone, red-mudstone,
+  claystone, ironstone, bentonite, silcrete, dacite, perlite, thunderegg, opalized-wood; tuff, sandstone, basalt and obsidian reworked after photographs; new dials `rings`, `clods`, `pearls`. A sawn crust keeps its grain.
+- Gem cutting as a game (`dve/lapidary.hpp`, docs/LAPIDARY.md): rough opals, saw, grinder, dome and polish, a score, saved progress, and opalized wood as the prize after 20 hours or 25 pro cuts. Played in the workshop: `dve_player --lapidary`, with a wet saw, a cabbing machine and a faceting machine.
+  A torch shows what lies inside a rough before the first cut, and twelve clear stones can be cut on the faceting machine: three plans, six laps, a transfer to
+  the second stick that can go wrong, and a score from the light that comes back.
+- Rough opal with `flawed=`: uneven bars, fingers of rock, cracks and dark inclusions, the same in the picture and in the rules of the game.
+- Domes cut with `work=cab:` are never taller than a real cabochon: a high stone loses from the back.
+- Opal cutting: rough opal with bars of colour, potch and ironstone inside and a crust of real rock (`crust=`), and `work=` to saw, grind, facet, dome, sand and polish it. The colour shows
+  where a cut meets a bar and is lost beyond it. Pear and boat domes, boulder opal with ironstone nuts (`nuts=`), stones that look wet (`wet=`).
+- `gem_voxels=`: gems and minerals of far smaller cubes than the rest of the scene. Large voxel crystals are also built faster.
+- Fixed: bright dots in soft shadows of small things near a lamp.
 - Black light: minerals, dripstone, gems and leaves glow in their own colours, longwave or shortwave, with afterglow. Dials `uv...` for the lamp and for each thing.
 - Other eyes: infrared photographs (black and white, Aerochrome, false colour), night vision in green or white, and heat vision in four palettes (`see=`, `--see`, V key,
   `world.set_sight`).

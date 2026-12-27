@@ -122,6 +122,7 @@ struct CrystalPass::Piece {
     std::uint32_t indexCount{};
     Float3 lo{}, hi{};            // of the vertices, in the specimen
     rhi::BindGroupHandle group;
+    std::uint64_t stamp{};        // never used twice
 };
 
 struct CrystalPass::Entry {
@@ -136,6 +137,7 @@ struct CrystalPass::Entry {
     const VoxelMaterialDefinition* materials{};
     std::size_t materialCount{};
     Float3 cell{};
+    float voxelMeters{1.0F};
     std::shared_ptr<const CrystalFinder> finder;
     std::unordered_map<std::uint64_t, std::uint32_t> crystalOf; // clear voxels seen so far
 };
@@ -152,6 +154,28 @@ CrystalPass::CrystalPass(rhi::IDevice& device) : device_(device) {}
 
 void CrystalPass::begin_frame() { visible_.clear(); ++frame_; }
 bool CrystalPass::anything_to_draw() const noexcept { return !visible_.empty(); }
+
+std::vector<CrystalLightSource> CrystalPass::light_sources() const {
+    std::vector<CrystalLightSource> out;
+    for (const Visible& v : visible_) {
+        if (v.entry->optics == nullptr || !v.entry->optics->shadow) continue;
+        const auto& m = v.objectToWorld;
+        const Affine object{{m[0] * v.scale.x, m[1] * v.scale.x, m[2] * v.scale.x}, {m[4] * v.scale.y, m[5] * v.scale.y, m[6] * v.scale.y},
+                            {m[8] * v.scale.z, m[9] * v.scale.z, m[10] * v.scale.z}, {m[12], m[13], m[14]}};
+        for (const Piece& piece : v.entry->pieces) {
+            const Affine world = chain(object, piece.place);
+            CrystalLightSource s;
+            const Scene& scene = *piece.scene;
+            s.buffers = {scene.nodes, scene.refs, piece.ownPrims ? piece.ownPrims : scene.prims, scene.planes, scene.tris, scene.materials};
+            std::copy(std::begin(scene.bytes), std::end(scene.bytes), s.bytes.begin());
+            s.specimen = piece.stamp; s.crystals = static_cast<std::uint32_t>(scene.primData.size());
+            rows(s.worldRow, world); rows(s.specimenRow, inverse(world));
+            for (std::size_t c = 0; c < 8U; ++c) s.corners[c] = apply(world, {c & 1U ? piece.hi.x : piece.lo.x, c & 2U ? piece.hi.y : piece.lo.y, c & 4U ? piece.hi.z : piece.lo.z});
+            out.push_back(s);
+        }
+    }
+    return out;
+}
 
 CrystalPass::~CrystalPass() {
     device_.wait_idle();
@@ -237,6 +261,16 @@ bool CrystalPass::upload_pieces(Entry& entry, const CrystalOptics& optics, std::
         if (entry.voxels != nullptr) {
             for (const auto& [key, id] : entry.crystalOf)
                 if (id != CrystalOptics::kNone && id >> CrystalOptics::kCrystalBits == i) present[id & ((1U << CrystalOptics::kCrystalBits) - 1U)] = 1U;
+            // A crystal inside another has no voxel that can be seen: is there still one in it?
+            if (entry.voxels->occupied_voxel_count() > 2'000'000U) for (std::size_t c = 0; c < piece.scene->source->crystals.size() && c < present.size(); ++c) {
+                const auto& q = piece.scene->source->crystals[c]; constexpr int n = 12; const float size = 1.0F / entry.voxelMeters;
+                for (int k = 0; k < n * n * n && present[c] == 0U; ++k) {
+                    const auto part = [](int j) { return (static_cast<float>(j) + 0.5F) / static_cast<float>(n); };
+                    const geo::Vec3 p{q.lo.x + (q.hi.x - q.lo.x) * part(k % n), q.lo.y + (q.hi.y - q.lo.y) * part(k / n % n), q.lo.z + (q.hi.z - q.lo.z) * part(k / (n * n))}; if (geo::crystal_distance(q, p) > 0.0F) continue;
+                    const Float3 at = apply(piece.place, {p.x, p.y, p.z}); const auto cell = [&](float x) { return static_cast<std::int32_t>(std::floor(x * size)); };
+                    if (optics.is_clear(entry.voxels->material_at({cell(at.x), cell(at.y), cell(at.z)}))) present[c] = 1U;
+                }
+            }
             std::vector<geo::SpecimenPrimGPU> prims = piece.scene->primData;
             bool changed = false;
             const auto& scene = *piece.scene->source;
@@ -251,6 +285,7 @@ bool CrystalPass::upload_pieces(Entry& entry, const CrystalOptics& optics, std::
                 if (!piece.ownPrims) return false;
             }
         }
+        static std::uint64_t made = 0U; piece.stamp = ++made;
         entry.pieces.push_back(piece);
         Piece& kept = entry.pieces.back();
         kept.vertices = store(vertices[i].data(), vertices[i].size() * sizeof(float), rhi::BufferUsage::Vertex, "crystal faces", error);
@@ -275,33 +310,53 @@ bool CrystalPass::build_voxels(Entry& entry, const GameRenderObject& object, Flo
     const float size = object.voxelSizeMeters;
     if (!entry.finder) entry.finder = std::make_shared<const CrystalFinder>(optics.placements);
 
-    // Which crystal does each clear voxel belong to? Remembered between changes of the object.
-    std::vector<Int3> clear, unknown;
+    // Which crystal does each clear voxel belong to? Remembered between changes of the object. Of an object with very
+    // many voxels only those that can be seen are looked at; the ones inside just let light through.
+    const bool every = object.voxels->occupied_voxel_count() <= 2'000'000U;
+    const auto buried = [&](BrickKey key, const Brick& brick) {
+        const auto full = [](const Brick* b) { return b != nullptr && b->occupied_count() == kBrickVoxelCount; };
+        const auto next = [&](std::int32_t x, std::int32_t y, std::int32_t z) { return full(object.voxels->find_brick({key.x + x, key.y + y, key.z + z})); };
+        return full(&brick) && next(1, 0, 0) && next(-1, 0, 0) && next(0, 1, 0) && next(0, -1, 0) && next(0, 0, 1) && next(0, 0, -1);
+    };
+    constexpr std::array<Int3, 6> sides{{{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}}};
+    std::vector<Int3> clear, unknown; std::vector<std::uint8_t> open; // open: the sides of each that air touches, a bit each; of large objects only
     std::unordered_map<std::uint64_t, std::uint32_t> now;
     for (const auto& [key, brick] : object.voxels->bricks()) {
+        if (!every && buried(key, brick)) continue;
         const auto& cells = brick.materials();
         for (std::size_t i = 0; i < cells.size(); ++i) {
             if (!optics.is_clear(cells[i])) continue;
             const Int3 l = local_from_index_unchecked(static_cast<std::uint16_t>(i));
             constexpr auto edge = static_cast<std::int32_t>(kBrickDim);
             const Int3 v{key.x * edge + l.x, key.y * edge + l.y, key.z * edge + l.z};
+            if (!every) {
+                constexpr auto last = edge - 1; std::uint8_t seen = 0U; std::size_t side = 0U;
+                for (const Int3 s : sides) {
+                    const auto bit = static_cast<std::uint8_t>(1U << side++); const Int3 n{l.x + s.x, l.y + s.y, l.z + s.z}; const bool within = n.x >= 0 && n.x <= last && n.y >= 0 && n.y <= last && n.z >= 0 && n.z <= last;
+                    if (within ? cells[voxel_index_unchecked(n)] == kAirMaterial : !object.voxels->occupied_at({v.x + s.x, v.y + s.y, v.z + s.z})) seen |= bit;
+                }
+                if (seen == 0U) continue;
+                open.push_back(seen);
+            }
             clear.push_back(v);
             const auto known = entry.crystalOf.find(voxel_key(v));
             if (known != entry.crystalOf.end()) now.emplace(known->first, known->second); else unknown.push_back(v);
         }
     }
     std::vector<std::uint32_t> found(unknown.size());
+    // A cut stone is one crystal: all of its voxels belong to it
+    const bool one = optics.placements.size() == 1U && optics.placements[0].scene->crystals.size() == 1U && !optics.placements[0].scene->host;
     const auto look = [&](std::size_t from, std::size_t step) {
         for (std::size_t i = from; i < unknown.size(); i += step) {
             const Int3 v = unknown[i];
             found[i] = entry.finder->at({(static_cast<float>(v.x) + 0.5F) * size, (static_cast<float>(v.y) + 0.5F) * size, (static_cast<float>(v.z) + 0.5F) * size});
         }
     };
-    const std::size_t workers = unknown.size() > 4096U ? std::clamp<std::size_t>(std::thread::hardware_concurrency() / 2U, 1U, 8U) : 1U;
+    const std::size_t workers = !one && unknown.size() > 4096U ? std::clamp<std::size_t>(std::thread::hardware_concurrency() / 2U, 1U, 8U) : 1U;
     {
         std::vector<std::jthread> team;
         for (std::size_t w = 1U; w < workers; ++w) team.emplace_back(look, w, workers);
-        look(0U, workers);
+        if (!one) look(0U, workers);
     }
     for (std::size_t i = 0; i < unknown.size(); ++i) now.emplace(voxel_key(unknown[i]), found[i]);
     entry.crystalOf = std::move(now);
@@ -309,27 +364,42 @@ bool CrystalPass::build_voxels(Entry& entry, const GameRenderObject& object, Flo
         const auto it = entry.crystalOf.find(voxel_key(v));
         return it == entry.crystalOf.end() ? CrystalOptics::kNone : it->second;
     };
+    const auto lets_through = [&](Int3 v) { if (one) return true; const auto it = entry.crystalOf.find(voxel_key(v)); return it == entry.crystalOf.end() ? !every : it->second != CrystalOptics::kNone; };
 
     // The rest of the object, and the crystals alone for their shadow
     if (!entry.split.opaqueVoxels) entry.split.opaqueVoxels = std::make_unique<VoxelObject>(object.voxels->id());
     VoxelObject shadow(object.voxels->id());
+    // The shadow of a large object is thrown by cubes four times as wide: still far finer than a shadow map shows
+    constexpr std::int32_t coarse = 4, parts = static_cast<std::int32_t>(kBrickDim) / coarse;
     for (const auto& [key, brick] : object.voxels->bricks()) {
+        if (!every) {
+            const bool inside = buried(key, brick) && brick.encoding() == BrickEncoding::UniformSolid && optics.is_clear(brick.material(0U));
+            const auto cut = [](std::int32_t v) { return v >= 0 ? v / coarse : -((coarse - 1 - v) / coarse); }; const BrickKey to{cut(key.x), cut(key.y), cut(key.z)}; BrickMutation put; // 4 bricks a side make one of the shadow
+            for (std::int32_t k = 0; k < parts * parts * parts; ++k) {
+                const Int3 part{k % parts, k / parts % parts, k / (parts * parts)}, l{part.x * coarse + coarse / 2, part.y * coarse + coarse / 2, part.z * coarse + coarse / 2}; constexpr auto edge = static_cast<std::int32_t>(kBrickDim);
+                const MaterialId m = brick.material(static_cast<std::uint16_t>(voxel_index_unchecked(l)));
+                if (inside || (optics.is_clear(m) && lets_through({key.x * edge + l.x, key.y * edge + l.y, key.z * edge + l.z}))) put.writes.push_back({static_cast<std::uint16_t>(voxel_index_unchecked({(key.x - to.x * coarse) * parts + part.x, (key.y - to.y * coarse) * parts + part.y, (key.z - to.z * coarse) * parts + part.z})), m});
+            }
+            if (!put.writes.empty()) (void)shadow.apply(to, put);
+            if (inside && std::as_const(*entry.split.opaqueVoxels).find_brick(key) == nullptr) continue;
+        }
         VoxelBrickSnapshot rest{key, 1U, brick.materials(), 0U}, taken{key, 1U, brick.materials(), 0U};
         constexpr auto edge = static_cast<std::int32_t>(kBrickDim);
         bool some = false;
         for (std::size_t i = 0; i < rest.materials.size(); ++i) {
             const Int3 l = local_from_index_unchecked(static_cast<std::uint16_t>(i));
-            const bool through = optics.is_clear(rest.materials[i]) && crystal_at({key.x * edge + l.x, key.y * edge + l.y, key.z * edge + l.z}) != CrystalOptics::kNone;
+            const bool through = optics.is_clear(rest.materials[i]) && lets_through({key.x * edge + l.x, key.y * edge + l.y, key.z * edge + l.z});
             (through ? rest : taken).materials[i] = kAirMaterial;
             some = some || through;
         }
         const Brick* old = std::as_const(*entry.split.opaqueVoxels).find_brick(key);
+        if (!every && old == nullptr && std::all_of(rest.materials.begin(), rest.materials.end(), [](MaterialId m) { return m == kAirMaterial; })) continue;
         if (old == nullptr || old->materials() != rest.materials) {
             rest.generation = old == nullptr ? 1U : old->generation() + 1U;
             rest.contentHash = VoxelObject::brick_content_hash(rest.materials);
             if (!entry.split.opaqueVoxels->replace_brick(rest, error)) return false;
         }
-        if (!some) continue;
+        if (!some || !every) continue;
         taken.contentHash = VoxelObject::brick_content_hash(taken.materials);
         if (!shadow.replace_brick(taken, error)) return false;
     }
@@ -337,7 +407,7 @@ bool CrystalPass::build_voxels(Entry& entry, const GameRenderObject& object, Flo
     options.cellSizeMeters = cell;
     options.objectId = object.id;
     for (Mesh* mesh : {&entry.split.opaque, &entry.split.caster}) {
-        const std::uint64_t before = mesh->asset.contentHash;
+        const std::uint64_t before = mesh->asset.contentHash; const float wide = mesh == &entry.split.caster && !every ? static_cast<float>(coarse) : 1.0F; options.cellSizeMeters = {cell.x * wide, cell.y * wide, cell.z * wide};
         if (!render::build_voxel_surface_mesh(mesh == &entry.split.opaque ? *entry.split.opaqueVoxels : shadow, materials, options, mesh->asset, nullptr, error)) return false;
         if (before != 0U && before != mesh->asset.contentHash) forgotten_.push_back(before);
         if (!upload(*mesh, error)) return false;
@@ -348,14 +418,17 @@ bool CrystalPass::build_voxels(Entry& entry, const GameRenderObject& object, Flo
     std::vector<std::vector<std::uint32_t>> indices(optics.placements.size());
     std::vector<Affine> back;
     for (const CrystalPlacement& p : optics.placements) back.push_back(inverse(from_placement(p)));
-    constexpr std::array<Int3, 6> sides{{{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}}};
-    for (const Int3 v : clear) {
-        const std::uint32_t id = crystal_at(v);
+    if (!every) for (std::size_t place = 0; place < vertices.size(); ++place) { // room for them at once: they fill gigabytes
+        std::size_t faces = 0; for (std::size_t i = 0; i < clear.size(); ++i) if (const std::uint32_t id = crystal_at(clear[i]); id != CrystalOptics::kNone && id >> CrystalOptics::kCrystalBits == place) faces += static_cast<std::size_t>(std::popcount(open[i]));
+        vertices[place].reserve(faces * 32U); indices[place].reserve(faces * 6U);
+    }
+    for (std::size_t at = 0; at < clear.size(); ++at) {
+        const Int3 v = clear[at]; const std::uint32_t id = crystal_at(v); std::size_t side = 0U;
         if (id == CrystalOptics::kNone) continue;
         const std::size_t place = id >> CrystalOptics::kCrystalBits;
         const std::uint32_t crystal = id & ((1U << CrystalOptics::kCrystalBits) - 1U);
         for (const Int3 s : sides) {
-            if (object.voxels->occupied_at({v.x + s.x, v.y + s.y, v.z + s.z})) continue;
+            const std::size_t bit = side++; if (every ? object.voxels->occupied_at({v.x + s.x, v.y + s.y, v.z + s.z}) : (open[at] >> bit & 1U) == 0U) continue;
             const Float3 n{static_cast<float>(s.x), static_cast<float>(s.y), static_cast<float>(s.z)}, a{n.y, n.z, n.x}, b = crossed(n, a);
             const Float3 mid{(static_cast<float>(v.x) + 0.5F + 0.5F * n.x) * size, (static_cast<float>(v.y) + 0.5F + 0.5F * n.y) * size, (static_cast<float>(v.z) + 0.5F + 0.5F * n.z) * size};
             const auto first = static_cast<std::uint32_t>(vertices[place].size() / 8U);
@@ -422,6 +495,7 @@ CrystalPass::Split* CrystalPass::split(const GameRenderObject& object, Float3 ce
         entry.voxels = object.voxels;
         entry.polygon = object.polygon;
         entry.revision = revision;
+        entry.voxelMeters = object.voxelSizeMeters;
         entry.materials = materials.data();
         entry.materialCount = materials.size();
         entry.cell = cell;

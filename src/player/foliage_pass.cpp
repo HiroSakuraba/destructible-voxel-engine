@@ -212,7 +212,7 @@ bool FoliagePass::upload(const vegetation::VegetationField& field, std::string* 
                                    {asset.picture.halfWidth, asset.picture.bottom, asset.picture.top, drips ? -1.0F : picture ? static_cast<float>(asset.picture.views) : 0.0F},
                                    {asset.autumn.season, asset.autumn.spread, asset.autumn.wear, asset.autumn.curl}, {asset.autumn.yellow, asset.autumn.orange, asset.autumn.red, asset.autumn.purple},
                                    {asset.autumn.tiles, asset.autumn.brown, asset.autumn.sized ? 1.0F : 0.0F, asset.autumn.shed},
-                                   {group.heatCelsius, group.emissivity, group.infrared, asset.drips.empty() || asset.autumn.tiles < 0.0F ? 0.0F : 1.0F},
+                                   {group.heatCelsius, group.emissivity, group.infrared, (asset.drips.empty() && asset.damp <= 0.35F) || asset.autumn.tiles < 0.0F ? 0.0F : 1.0F},
                                    lit(group.glow.color, group.glow.afterSeconds), lit(group.glow.shortColor, group.glow.paleOnly ? 1.0F : 0.0F), lit(group.glow.seam, group.glow.patchMeters), lit(group.glow.spot, group.glow.share)};
             if (!(level.constants = make_buffer(std::as_bytes(std::span(&c, 1U)), rhi::BufferUsage::Constant, "plant level", error))) return false;
         }

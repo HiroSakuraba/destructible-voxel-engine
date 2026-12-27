@@ -3,6 +3,7 @@
 # would otherwise be treated as text and get CRLFs.
 *.ppm binary
 *.png binary
+*.dmesh binary
 *.jpg binary
 *.bmp binary
 *.wav binary

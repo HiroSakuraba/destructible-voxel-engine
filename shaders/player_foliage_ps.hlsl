@@ -343,5 +343,6 @@ float4 main(FoliageVertex i) : SV_Target0 {
         const float behind = -dot(N, toLamp); if (through > 0.0F && behind > -0.25F) light += scatter * shine * (through * saturate((behind + 0.25F) / 1.25F) / kPi);
     }
     light += PlantBlackLight(i.worldPosition, N, base, open, leaf, through, V);
+    if (metal < 0.99F) light += base * ((1.0F - metal) / kPi) * LightThroughCrystals(i.worldPosition, N);
     return float4(light * exp2(clamp(gEnvironmentParameters.z, -32.0F, 32.0F)), 1.0F);
 }

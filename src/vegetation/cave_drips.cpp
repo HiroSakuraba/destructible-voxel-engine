@@ -83,7 +83,8 @@ std::vector<PlantDrip> Hollow::drips() const {
 // The place where drops land, and the tip they leave, stay wet: the last byte of `shade` says how much, up to 127; above that the
 // stone is a tip as well, thin enough to let light through
 void wet_by_drips(PlantAsset& plant) {
-    if (plant.drips.empty()) return; struct Spot { float x, y, z, wet; std::uint32_t code; bool tip; }; std::map<std::array<int, 2>, std::vector<Spot>> cells; constexpr float kCell = 0.45F; const auto cell = [](float v) { return floor_int(v / kCell); };
+    if (plant.drips.empty() && plant.damp <= 0.35F) return; // no drops, but a wet cave still wears its film
+    struct Spot { float x, y, z, wet; std::uint32_t code; bool tip; }; std::map<std::array<int, 2>, std::vector<Spot>> cells; constexpr float kCell = 0.45F; const auto cell = [](float v) { return floor_int(v / kCell); };
     const auto add = [&](const Spot& s) { for (int z = cell(s.z - 0.4F); z <= cell(s.z + 0.4F); ++z) for (int x = cell(s.x - 0.4F); x <= cell(s.x + 0.4F); ++x) cells[{x, z}].push_back(s); };
     for (std::size_t i = 0; i < plant.drips.size(); ++i) { const PlantDrip& q = plant.drips[i]; const auto code = static_cast<std::uint32_t>(i) * 977U; const float often = std::clamp(1.15F - 0.12F * std::log2(std::max(q.period, 1.0F)), 0.35F, 1.0F); if (!q.pool) add({q.tip.x, q.land, q.tip.z, often, code, false}); if (!q.hidden) add({q.tip.x, q.tip.y, q.tip.z, 1.0F, code, true}); }
     const float sheen = 0.8F * soft(0.35F, 1.0F, plant.damp); // a film over all of it, thicker here and there
@@ -103,7 +104,9 @@ void drips_on_cubes(std::vector<PlantDrip>& all, float side, const std::function
     std::vector<PlantDrip> out; for (PlantDrip q : all) {
         const Int3 at{floor_int(q.tip.x / side), floor_int(q.tip.y / side), floor_int(q.tip.z / side)}; std::int32_t y = at.y;
         if (!q.hidden) { if (full({at.x, y, at.z})) while (full({at.x, y - 1, at.z})) --y; else { int k = 0; while (k < 400 && !full({at.x, y, at.z})) { ++y; ++k; } if (k == 400) continue; } q.tip = {(static_cast<float>(at.x) + 0.5F) * side, static_cast<float>(y) * side, (static_cast<float>(at.z) + 0.5F) * side}; }
-        std::int32_t down = y - 1; const auto low = floor_int(q.land / side) - 3; while (down > low && !full({at.x, down, at.z})) --down;
+        std::int32_t down = y - 1; const auto low = floor_int(q.land / side) - 3;
+        if (q.hidden) { while (down > low && !full({at.x, down, at.z})) --down; while (down > low && full({at.x, down, at.z})) --down; } // the tip is above the roof: through it, then down to what it lands on
+        while (down > low && !full({at.x, down, at.z})) --down;
         const float top = static_cast<float>(down + 1) * side; if (down > low && (!q.pool || top > q.land + 0.5F * side)) { q.land = top; q.pool = false; } if (q.tip.y - q.land < 0.5F * side || q.tip.y - q.land < 0.05F) continue; q.period = std::max(q.period, drip_seconds(q.tip.y - q.land) + 0.45F); out.push_back(q);
     }
     all = std::move(out);

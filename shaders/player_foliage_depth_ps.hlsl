@@ -2,7 +2,7 @@
 #define DVE_FOLIAGE_PIXEL
 #include "common/foliage.hlsli"
 void main(FoliageVertex i) {
-    if (gPlantPicture.w < -0.5F) { clip(1.0F - dot(i.uvSky.xy, i.uvSky.xy)); return; }
+    if (gPlantPicture.w < -0.5F) { const float2 d = float2(i.uvSky.x / DropWidth(i.uvSky.y, i.season.x), i.uvSky.y); clip(1.0F - dot(d, d)); return; }
     const float noise = FoliageNoise(i.position.xy);
     if (i.fade.x < 0.0F) clip(noise + i.fade.x);          // the coarser level: what the finer one leaves
     else if (i.fade.x < 1.0F) clip(i.fade.x - noise - 1.0e-4F);

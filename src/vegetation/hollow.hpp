@@ -44,6 +44,7 @@ public:
         float beams{}, beamSize{1}, blades{}, bladeSize{1}, milk{0.5F}, notches{0.4F}, spread{1};
         Float3 rock{}, rock2{}, inner{}, inner2{}, streak{}, dirt{}, crust{}, water{}, crystal{};
         float straws{}, stalactites{}, stalagmites{}, columns{}, draperies{}, dripSize{1}; Float3 drip{}, drip2{}; // what water has left
+        Cave::DripDials drops;
         float crack{}, exit{1}, roof{3}, thin{}, cups{}, cupSize{1}, sag{}, bubbles{}, ash{}, cracks{}, scratches{}, fractures{}, inclusions{}, frosted{}, snow{}, frozen{}, chunks{}, clear{}; Float3 ice{}; // glaciers
     };
     [[nodiscard]] bool grow(const std::string& name, std::map<std::string, std::string>& settings, bool film, std::uint32_t seed, std::string* error);
@@ -53,6 +54,8 @@ public:
     [[nodiscard]] std::shared_ptr<const PlantCrystals> clear(const std::shared_ptr<const Hollow>& self) const; // stream or selenite; null: none
     void build(Builder& b, int level) const;
     [[nodiscard]] PlantInside inside(Float3 p) const;
+    [[nodiscard]] float damp() const noexcept { return d_.wet; }
+    [[nodiscard]] std::vector<PlantDrip> drips() const;     // in the metres of the plant
     [[nodiscard]] PlantLit light(Float3 p, Float3 n) const; // for voxels, what `build` writes into its points
     [[nodiscard]] float sunk() const noexcept { return d_.clear > 0.0F && d_.stream > 0.0F ? 0.4F * (1.0F + d_.stream) : 0.0F; } // the bed of a pool in ice lies below the ground
     [[nodiscard]] bool icy() const noexcept { return d_.clear > 0.0F; }

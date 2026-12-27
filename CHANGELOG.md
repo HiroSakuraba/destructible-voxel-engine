@@ -46,6 +46,9 @@
   the trees of the library included.
 - Some 140 new presets: the plants above, 16 stones, 11 kinds of ground, 11 trunks, logs and stumps, 8 fungi, 5 grasses and 3 caves. Stones: rust soaks in instead
   of lying on top, veins swell and pinch out, and eight kinds have the colours of real specimens.
+- Water drips in caves: drops swell at the tips of stalactites, straws, draperies and icicles, fall, splash on wet stalagmite tops and make rings in pools, as polygons
+  and as voxels. Dials `drips`, `drip_rate`, `drop_size`, `splash`. `dve_player --at SECONDS`, `dve_grow_plant --drips FILE.csv`.
+  `wet` lays a film over all of a cave, stalactites end round and glow with a light behind them. Preset `dripping-straw-cave`.
 - Rocks (`stone:`): 60 kinds as solids of minerals, bands, veins and bubbles; river-worn, chipped, cracked, crumbly or polished.
 - Granite and quartz made anew: 31 stones (`blue-river`, `giant-feldspar`, `black-vein-white` ...) with interlocking crystals, folded bands,
   islands, seams, healed cracks, rust and depth in clear quartz. As polished or rough slabs and blocks (`slab:`), boulders (`stone:`), and in

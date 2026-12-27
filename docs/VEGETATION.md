@@ -39,7 +39,7 @@ Soils: pebbles, gravel, sand, dirt, mud (made here); loam, litter and others fro
 
 ## Rocks: `stone:NAME`
 
-granite, white-granite, red-granite, amazonite-granite, pegmatite, diorite, gabbro, syenite, anorthosite, peridotite, basalt, scoria, pumice, andesite, rhyolite, porphyry, blue-tuff, obsidian, snowflake-obsidian, sandstone, red-sandstone, limestone, shale, chert, flint, jasper, conglomerate, breccia, dolomite, gypsum, gneiss, pink-gneiss, schist, slate, marble, quartzite, serpentinite, soapstone, hematite, limonite, bauxite, agate, rhodochrosite, malachite, azurite, jade, rose-quartz, bornite, tuff, chalk, coal, hornfels, amphibolite, epidote, sulphur, onyx, sunstone, copper-ore, meteorite, river
+granite, white-granite, red-granite, amazonite-granite, pegmatite, diorite, gabbro, syenite, anorthosite, peridotite, basalt, scoria, pumice, andesite, rhyolite, porphyry, blue-tuff, obsidian, snowflake-obsidian, sandstone, red-sandstone, limestone, shale, chert, flint, jasper, conglomerate, breccia, dolomite, gypsum, gneiss, pink-gneiss, schist, slate, marble, quartzite, serpentinite, soapstone, hematite, limonite, bauxite, agate, rhodochrosite, malachite, azurite, jade, rose-quartz, bornite, tuff, chalk, coal, hornfels, amphibolite, epidote, sulphur, onyx, sunstone, copper-ore, meteorite, river, mudstone, red-mudstone, claystone, ironstone, bentonite, silcrete, dacite, perlite, thunderegg, opalized-wood
 
 A rock is a solid: grains, bands, veins and gas bubbles fill space, and its surface is a cut through them.
 
@@ -49,6 +49,8 @@ A rock is a solid: grains, bands, veins and gas bubbles fill space, and its surf
   `vein_width`, `vein_color`.
 - Minerals: `mineral_size`, `mineral_relief`, `band_strength`, `band_spacing`, `band_fold`, `holes`, `soak` (light that spreads
   below the surface), `stain`, `stain_color`, `rock_light`, `rock_color`, `rock_dark`.
+- Only some rocks have these, but any can be given them: `rings` 0 to 1 with `ring_spacing` and `ring_color` (iron that crept in from the joints), `clods` (clay that swelled and shrank, knobs), `pearls` (the onion
+  cracks of perlite).
 - Shape: `radius`, `length`, `flat`, `lumps`, `sunk`.
 - `moss=`, `lichen=` and `fungus=` grow on it, with their own dials.
 
@@ -462,6 +464,10 @@ If less than that was asked for, the cubes are the smallest that fit, and dve_pl
     patches without colour), `ironstone` (share of brown rock), `mix` (0 colours drift across the stone, 1 every patch by itself), `soft` (blurred edges and a broad glow),
     `honeycomb` (amber walls between cells), `sheen` (blue glow of a clear body). Every patch is a mirror for one colour at one angle: turn the stone or walk round it and
     the colours change, slide towards blue and go out. `nuts` (0 to 3, 1 is usual) fills the stone with round nuts of ironstone and leaves thin seams of opal between them.
+  - How opal lies in its rock: `hold=skin|seam|veins|pores|bubbles|egg|wood|shell` with `cut=rough`. `skin`: a nodule with rock left on it; `seam`: level bands between beds; `veins`: cracks between
+    blocks; `pores`: specks in place of the grains (matrix opal); `bubbles`: filled gas bubbles and pockets; `egg`: the star of a thunderegg; `wood`: along the grain of opalized wood; `shell`: round a kernel, as in
+    Yowah nuts. `opal_share` 0 to 1, `opal_size`, `opal_wander`, `opal_dip` shape it, `crust=` names the rock (any of `stone:`), `crust_...` passes that rock its own dials, and `work=saw:...` opens it.
+    `--presets opal` lists the opal section: ironstone, claystone, tuff, rhyolite, basalt, andesite, perlite, wood and the rest, rough, sawn and polished.
   - Opal as it is found holds its colour in bars: `bars` (how many, 0: colour everywhere), `bar` (thickness, in half widths of the stone), `bar_gap`, `bar_wave`, `bar_dip`,
     `bar_height` and `bar_rock` (half thickness of the opal between ironstone). The rest is dull potch in the colour `potch`. The bars lie inside the stone: cut it and
     they show where the cut meets them, cut past them and they are gone. For `cut=rough`: `broken` (0 a lump, 1 a splinter), `rock` (how much crust is left), `crust` (any

@@ -18,6 +18,6 @@ namespace dve::vegetation {
 [[nodiscard]] bool grow_gem(const std::string& name, std::map<std::string, std::string>& settings, std::uint32_t seed, float height, bool film, PlantAsset& out, std::string* error);
 // A finished specimen as a plant. rooted: its foot goes into the ground and `size` is its longest side; else `size` is the metres of one unit
 // The host of a specimen as a real rock instead of one colour: `mid` its middle, `cut` where a saw went, both in the lengths of the specimen
-struct SpecimenCrust { std::shared_ptr<const Rock> rock; geo::Vec3 mid{}; float reach{2.0F}; std::function<bool(geo::Vec3)> cut; std::uint32_t texels{1024U}; };
+struct SpecimenCrust { std::shared_ptr<const Rock> rock; geo::Vec3 mid{}, half{1.5F, 1.5F, 1.5F}; std::function<float(geo::Vec3)> skin; /* the crust before openings were left in it */ std::function<bool(geo::Vec3)> cut; std::uint32_t texels{1024U}; };
 [[nodiscard]] bool place_specimen(std::shared_ptr<geo::SpecimenScene> made, float size, float height, bool rooted, PlantAsset& out, std::string* error, const SpecimenCrust* crust = nullptr);
 } // namespace dve::vegetation

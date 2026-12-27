@@ -1,5 +1,6 @@
 // Every maker grows, the same seed gives the same plant, both forms (polygons, voxels) hold together, dials do
 // something, and mistakes are explained.
+#include "../src/vegetation/opal_host.hpp"
 #include "dve/vegetation.hpp"
 #include "dve/geology/gem_cuts.hpp"
 #include "dve/geology/gem_cutting.hpp"
@@ -606,8 +607,16 @@ void gems() {
         geo::GemWorkpiece w{find}; for (const char* bad : {"saw:0,1:0.4", "melt:1", "saw:0,0,0:1", "sand", "wear:0.1", "saw:0,1,0:9", "facet:42:8/96"}) { why.clear(); check(!geo::work_gem(w, bad, why) && !why.empty(), std::string("refused: ") + bad); }
         const auto f = load_vegetation("DVE_VEGETATION 1\nfield size=6 seed=1\nplace gem:black-opal cut=rough bars=2 seed=14 size=0.1\nplace gem:black-opal cut=rough bars=2 seed=14 size=0.1 work=saw:0,1,0:0.5\nplace gem:black-opal cut=rough bars=2 seed=14 size=0.1 voxels=0.002 work=saw:0,1,0:0.5;saw:0,-1,0:0.05;cab:1.3:0.1;sand:600x3\n", std::nullopt, &why);
         check(f != nullptr && f->instance_count() == 3U, "worked opals grow as polygons and as cubes: " + why);
-        for (const char* bad : {"crust=cheese", "crust_wings=2", "bars=99", "nuts=-1"}) { why.clear(); check(!load_vegetation(std::string("DVE_VEGETATION 1\nfield size=6\nplace gem:boulder-opal cut=rough size=0.05 ") + bad + "\n", std::nullopt, &why) && !why.empty(), std::string("refused: ") + bad); }
+        for (const char* bad : {"hold=string", "hold=veins crust=none", "opal_share=0.4", "hold=seam opal_share=7", "crust=cheese", "crust_wings=2", "bars=99", "nuts=-1"}) { why.clear(); check(!load_vegetation(std::string("DVE_VEGETATION 1\nfield size=6\nplace gem:boulder-opal cut=rough size=0.05 ") + bad + "\n", std::nullopt, &why) && !why.empty(), std::string("refused: ") + bad); }
         why.clear(); check(!load_vegetation("DVE_VEGETATION 1\nfield size=6\nplace gem:black-opal work=saw:0,1,0:0.2\n", std::nullopt, &why) && why.find("work") != std::string::npos, "work on a stone that has a dome is refused");
+    }
+    { // opal in its rock: every way leaves room for both, and more of `opal_share` shows more opal
+        for (std::size_t h = 1; h < OpalHost::kNames.size(); ++h) {
+            const std::string name = OpalHost::kNames[h]; const auto share = [&](float much) { OpalHost o; o.hold = static_cast<OpalHost::Hold>(h); o.share = much; o.salt = 40U; int in = 0, all = 0; for (float x = -0.9F; x < 0.91F; x += 0.09F) for (float y = -0.9F; y < 0.91F; y += 0.09F) for (float z = -0.9F; z < 0.91F; z += 0.09F) if (x * x + y * y + z * z < 0.81F) { ++all; in += o.opal({x, y, z}) > 0.0F ? 1 : 0; } return static_cast<float>(in) / static_cast<float>(all); };
+            const float some = share(0.4F), more = share(0.8F); check(some > 0.004F && some < 0.75F && more > some, "opal held as " + name + " fills " + std::to_string(some) + ", then " + std::to_string(more));
+        }
+        std::string why; const auto f = load_vegetation("DVE_VEGETATION 1\nfield size=6 seed=1\nplace gem:boulder-opal cut=rough hold=veins size=0.05\nplace gem:crystal-opal cut=rough hold=egg crust=thunderegg work=saw:0,0,1:0.1 size=0.05\nplace gem:black-opal cut=rough hold=wood crust=opalized-wood voxels=0.002 size=0.05\n", std::nullopt, &why);
+        check(f != nullptr && f->instance_count() == 3U, "opal in rock grows as polygons and as cubes: " + why);
     }
     { // gem_voxels: gems alone, on the field or one line
         std::string why; const auto cube = [](const VegetationField& f, std::size_t i) { return f.groups.at(i).crystalVoxels ? f.groups[i].crystalVoxels->voxelSizeMeters : 0.0F; };

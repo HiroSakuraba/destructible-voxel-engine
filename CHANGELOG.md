@@ -20,6 +20,8 @@
   Ray-traced shadows on cards with ray hardware (`ray_traced_shadows=on`, `world.set_ray_traced_shadows`).
 - Gems and mineral specimens cast shadows, with the light that comes through them: focused, coloured and split into rainbows, from the sun and every lamp, on polygons, voxels and plants
   (`gem_light=`, `GemLight` in scripts, Light Through Gems in the editor). They cast none before.
+- Opal in its rock (`hold=`): seams, cracks, pores, gas bubbles, thunderegg stars, wood grain and nut shells, in any rock, rough or sawn; an opal section with 69 presets. New rocks: mudstone, red-mudstone,
+  claystone, ironstone, bentonite, silcrete, dacite, perlite, thunderegg, opalized-wood; tuff, sandstone, basalt and obsidian reworked after photographs; new dials `rings`, `clods`, `pearls`. A sawn crust keeps its grain.
 - Opal cutting: rough opal with bars of colour, potch and ironstone inside and a crust of real rock (`crust=`), and `work=` to saw, grind, facet, dome, sand and polish it. The colour shows
   where a cut meets a bar and is lost beyond it. Pear and boat domes, boulder opal with ironstone nuts (`nuts=`), stones that look wet (`wet=`).
 - `gem_voxels=`: gems and minerals of far smaller cubes than the rest of the scene. Large voxel crystals are also built faster.

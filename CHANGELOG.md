@@ -6,6 +6,11 @@
   behind shines through and the light in tiger's eye glides. New cuts `tumbled` and `ball`, 14 more dials, a preset group `minerals`, polygons or voxels.
 - The gem cutter's workshop uses the rigged machines whole: switches, knobs, water valves, lamp, index pin and live displays follow the
   work, and `V` steps back to see them. `scripts/lapidary/cook_machines.py` makes the files.
+- Every finished stone goes into a display case (`D`) and stays there, with its points, stars, day and price, so the work over time can be seen. A cut challenge (`C` at the
+  faceting machine) asks for nine usual cuts, princess, emerald, cushion, pear and others, and says what is wrong with one. An opal trial (`C` at the other machines) gives everybody the same six roughs and
+  marks the opal against the best one hidden in the stone.
+- A digital scale stands in the workshop (`S`): lay the stone on it, set it to zero, choose carats, grams, grains or troy ounces, and see how much a cut has cost.
+- Fixed: a rough of any seed but 1 changed its shape at the first cut.
 - The workshop has five lights (`L`, `--lapidary-light`): work lamp, window, bulb, spot and black light, with soft shadows from a single shadow map. `room_lamps=` dims the lamps of the studio and jewel rooms.
 - Fixed: things closer than about 25 cm to the camera got no contact shadows and no shade in corners. The grain in that shade goes where frames are
   blended, and dull metal now shows the coloured light that comes through gems.

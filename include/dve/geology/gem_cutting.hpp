@@ -46,18 +46,22 @@ public:
 
     // Faceting machine, all the way round: `count` facets, evenly spread from tooth `start`, all with the mast at `height`. Each facet keeps
     // the scratches of its lap: a finer one takes out about as much as its own grain, pass by pass, or whatever lies in the layer it removes.
+    // With a `fan` they stand in pairs, that many teeth to the left and right of each place: what a stone that is not round needs.
     // Returns how many facets the lap touched.
-    int tier(float angle, float start, int teeth, int count, float height, float grit, int passes, bool below) {
+    int tier(float angle, float start, int teeth, int count, float height, float grit, int passes, bool below, float fan = 0.0f) {
         if (dome_.x > 0.0f) return 0; const float own = scratch_of(grit); int met = 0; count = std::clamp(count, 1, 96);
         for (int k = 0; k < count; ++k) {
-            const Vec3 n = tier_way(angle, start, teeth, count, k, below); const float at = reach(n), off = at - height; const auto was = std::find_if(rubs_.begin(), rubs_.end(), [&](const Rub& r) { return dot3(r.n, n) > 0.99999f; });
+            const Vec3 n = tier_way(angle, start, teeth, count, k, below, fan); const float at = reach(n), off = at - height; const auto was = std::find_if(rubs_.begin(), rubs_.end(), [&](const Rub& r) { return dot3(r.n, n) > 0.99999f; });
             const bool flat = was != rubs_.end() && std::any_of(form_.begin(), form_.end(), [&](const auto& f) { return dot3(f.n, n) > 0.99999f; }); if (off < -1.0e-4f || (!flat && off < 1.0e-5f)) continue;
             const float before = flat ? was->um : kSawn; if (off >= 1.0e-5f && !face(n, height)) continue;
             const float um = std::max(own, before - own * static_cast<float>(std::max(passes, 0)) - std::max(off, 0.0f) * kHalfWidth); if (was != rubs_.end()) was->um = um; else rubs_.push_back({n, um}); ++met;
         }
         return met;
     }
-    [[nodiscard]] Vec3 tier_way(float angle, float start, int teeth, int count, int k, bool below) const noexcept { return seated(facet_way(angle, start + turn_ + static_cast<float>(k * teeth) / static_cast<float>(count), teeth, below)); }
+    [[nodiscard]] Vec3 tier_way(float angle, float start, int teeth, int count, int k, bool below, float fan = 0.0f) const noexcept {
+        const bool pairs = fan > 0.0f && count > 1; const int places = pairs ? count / 2 : count, at = pairs ? k / 2 : k;
+        return seated(facet_way(angle, start + turn_ + (pairs ? (k % 2 != 0 ? fan : -fan) : 0.0f) + static_cast<float>(at * teeth) / static_cast<float>(places), teeth, below));
+    }
     // The stone comes off its stick and goes onto another: it may sit `tilt` degrees crooked (towards `way`) and turned by some teeth
     void dop(float tilt, float way, float teeth) noexcept { tilt_ = tilt / 57.29578f; lean_ = way / 57.29578f; turn_ = teeth; ++dops_; }
     [[nodiscard]] int dops() const noexcept { return dops_; }
@@ -69,18 +73,25 @@ public:
     [[nodiscard]] static float polish_of(float um) noexcept { return 1.0f - std::clamp(std::log(um / 0.4f) / std::log(kSawn / 0.4f), 0.0f, 1.0f); }
 
     // Cabochon: a flat back, an oval, pear or marquise (boat) outline as large as the stone allows (`ratio` long to wide), straight for `edge` above the back, then a dome.
+    // `centred`: where most room is left between the sides, so sawing one side moves the dome; otherwise over the middle of the uncut stone.
     // False when what is left is too thin.
-    bool cab(float ratio, float edge, std::string_view outline = "oval") {
+    bool cab(float ratio, float edge, std::string_view outline = "oval", bool centred = false) {
         if (dome_.x > 0.0f) return false;
         const float top = reach({0, 1, 0}); float back = -reach({0, -1, 0}), line = back + std::max(edge, 0.01f); if (top - line < 0.05f) return false;
-        ratio = std::clamp(ratio, 1.0f, 3.0f); float wide = 0.0f, high = 0.0f;
+        ratio = std::clamp(ratio, 1.0f, 3.0f); CrystalForm sides = form_; Vec3 middle{};
+        if (centred) { // the least of straight lines has one hill only
+            const auto room = [&](float x, float z) { float r = 1.0e9f; for (const auto& f : form_) { const float across = std::hypot(f.n.x * ratio, f.n.z); if (across > 0.05f) for (const float y : {back, line}) r = std::min(r, (f.d - f.n.y * y - f.n.x * x - f.n.z * z) / across); } return r - 0.002f * (x * x + z * z); }; // where the sides leave a choice, near the middle
+            const auto climb = [](float a, float b, const auto& f) { for (int i = 0; i < 26; ++i) { const float l = a + (b - a) / 3.0f, r = b - (b - a) / 3.0f; if (f(l) < f(r)) a = l; else b = r; } return 0.5f * (a + b); };
+            const auto best_z = [&](float x) { return climb(-1.5f, 1.5f, [&](float z) { return room(x, z); }); }; middle.x = climb(-1.5f, 1.5f, [&](float x) { return room(x, best_z(x)); }); middle.z = best_z(middle.x);
+            for (auto& f : sides) f.d -= dot3(f.n, middle);
+        } float wide = 0.0f, high = 0.0f;
         for (int lift = 0; lift < 12; ++lift) { // a stone too tall for its width loses from the back, never from the face
         wide = 1.0e9f;
-        for (const auto& f : form_) { const float across = std::hypot(f.n.x * ratio, f.n.z); if (across > 0.05f) for (const float y : {back, line}) wide = std::min(wide, (f.d - f.n.y * y) / across); }
+        for (const auto& f : sides) { const float across = std::hypot(f.n.x * ratio, f.n.z); if (across > 0.05f) for (const float y : {back, line}) wide = std::min(wide, (f.d - f.n.y * y) / across); }
         // The dome has to lie inside every face that leans over it. Where they leave little room the outline becomes smaller instead of the dome flat
         for (int tries = 0; tries < 40; ++tries) {
             high = top - line;
-            for (const auto& f : form_) if (f.n.y > 0.05f) { const float room = f.d - f.n.y * line, side = 1.08f * wide * std::hypot(f.n.x * ratio, f.n.z), left = room * room - side * side; high = std::min(high, room <= 0.0f || left <= 0.0f ? 0.0f : std::sqrt(left) / f.n.y); }
+            for (const auto& f : sides) if (f.n.y > 0.05f) { const float room = f.d - f.n.y * line, side = 1.08f * wide * std::hypot(f.n.x * ratio, f.n.z), left = room * room - side * side; high = std::min(high, room <= 0.0f || left <= 0.0f ? 0.0f : std::sqrt(left) / f.n.y); }
             if (high > 0.45f * wide || high > 0.9f * (top - line)) break;
             wide *= 0.96f;
         }
@@ -88,7 +99,7 @@ public:
         const float up = 0.7f * (high - kTallest * wide); back += up; line += up;
         }
         if (wide < 0.08f || high < 0.05f) return false;
-        auto made = gem_detail::domed_outline(outline, ratio, wide * 0.99f, line - back, high); origin_ = origin_ + Vec3{0, line, 0}; form_ = std::move(made.form); dome_ = made.dome; return true;
+        auto made = gem_detail::domed_outline(outline, ratio, wide * 0.99f, line - back, high); origin_ = origin_ + Vec3{middle.x, line, middle.z}; form_ = std::move(made.form); dome_ = made.dome; return true;
     }
     // The dome on the wheel: `depth` off its top, less towards the edge
     bool wear(float depth) { if (dome_.x <= 0.0f || depth <= 0.0f || dome_.y - depth < 0.05f) return false; dome_.y -= depth; form_[1].d = dome_.y * 1.001f; return true; }
@@ -177,9 +188,9 @@ private:
         if (name == "saw") { if (!needs(4, "saw:0,1,0:0.4 (way, distance from the middle)")) return false; if (length3({v[0], v[1], v[2]}) < 1.0e-3f) { problem = "'" + step + "' has no way"; return false; } done = g.saw({v[0], v[1], v[2]}, v[3]); }
         else if (name == "grind") { if (!needs(4, "grind:0,1,0:0.05 (side, depth)")) return false; if (length3({v[0], v[1], v[2]}) < 1.0e-3f) { problem = "'" + step + "' has no side"; return false; } done = g.grind({v[0], v[1], v[2]}, v[3]); }
         else if (name == "facet") { if (!needs(4, "facet:42:8/96:0.6 (angle, tooth / teeth, height)")) return false; done = g.facet(std::abs(v[0]), v[1], static_cast<int>(v[2]), v[3], v[0] < 0.0f); }
-        else if (name == "tier") { if (!needs(6, "tier:-42:0/96:8:0.6:600x3 (angle, below 0 under the rim; first tooth / teeth, facets, height, grit x passes)")) return false; if (std::abs(v[0]) > 90.0f || v[2] < 3.0f || v[2] > 360.0f || v[3] < 1.0f || v[3] > 96.0f) { problem = "'" + step + "' is nothing an arm and an index wheel can do"; return false; } done = g.tier(std::abs(v[0]), v[1], static_cast<int>(v[2]), static_cast<int>(v[3]), v[4], v[5], n > 6 ? static_cast<int>(v[6]) : 3, v[0] < 0.0f) > 0; }
+        else if (name == "tier") { if (!needs(6, "tier:-42:0/96:8:0.6:600x3 (angle, below 0 under the rim; first tooth / teeth, facets, height, grit x passes; :5 behind it for pairs 5 teeth to either side)")) return false; if (std::abs(v[0]) > 90.0f || v[7] < 0.0f || v[7] > v[2] || (v[7] > 0.0f && static_cast<int>(v[3]) % 2 != 0) || v[2] < 3.0f || v[2] > 360.0f || v[3] < 1.0f || v[3] > 96.0f) { problem = "'" + step + "' is nothing an arm and an index wheel can do"; return false; } done = g.tier(std::abs(v[0]), v[1], static_cast<int>(v[2]), static_cast<int>(v[3]), v[4], v[5], n > 6 ? static_cast<int>(v[6]) : 3, v[0] < 0.0f, v[7]) > 0; }
         else if (name == "dop") { if (!needs(1, "dop:0.5:30:0.4 (degrees crooked, which way, teeth turned)")) return false; if (std::abs(v[0]) > 20.0f) { problem = "'" + step + "' would not hold"; return false; } g.dop(v[0], v[1], v[2]); }
-        else if (name == "cab") { if (!needs(2, "cab:1.3:0.12 or cab:1.6:0.12:1 (length to width, straight edge, 0 oval 1 pear 2 boat)")) return false; done = g.cab(v[0], v[1], v[2] < 0.5f ? "oval" : v[2] < 1.5f ? "pear" : "marquise"); }
+        else if (name == "cab") { if (!needs(2, "cab:1.3:0.12 or cab:1.6:0.12:1 (length to width, straight edge, 0 oval 1 pear 2 boat; :1 behind it for the middle of what is left)")) return false; done = g.cab(v[0], v[1], v[2] < 0.5f ? "oval" : v[2] < 1.5f ? "pear" : "marquise", v[3] > 0.5f); }
         else if (name == "wear") { if (!needs(1, "wear:0.03 (depth)")) return false; done = g.wear(v[0]); }
         else if (name == "sand") { if (!needs(1, "sand:600x3 (grit x passes)")) return false; g.sand(v[0], n > 1 ? static_cast<int>(v[1]) : 3); }
         else { problem = "no step is called '" + name + "'; there are saw, grind, facet, tier, dop, cab, wear and sand"; return false; }

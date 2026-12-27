@@ -169,7 +169,7 @@ bool grow_gem(const std::string& name, std::map<std::string, std::string>& setti
         float flawed = 0.0F; if (!take_number(settings, "flawed", flawed, 0.0F, 1.0F, error)) return false; // most rough opal is spoilt somewhere, no two alike
         { const float u = lie.range(0.55F, 1.0F), t = lie.range(-0.35F, 1.0F), c = lie.range(0.0F, 3.6F), k = lie.range(-0.45F, 1.0F); seam.uneven = flawed * u; seam.tongues = flawed * std::max(0.0F, t); seam.cracks = std::floor(flawed * c); seam.specks = flawed * std::max(0.0F, k); }
     }
-    d.mains = static_cast<int>(mains); const bool rough = cut == "rough"; if (rough && !take_number(settings, "broken", d.broken, 0.0F, 1.0F, error)) return false; d.block = rough && solid && b.mineral != 3.0F; Float3 rock{0.20F, 0.135F, 0.070F}; float cover = 0.45F;
+    d.mains = static_cast<int>(mains); const bool rough = cut == "rough"; if (rough && !take_number(settings, "broken", d.broken, 0.0F, 1.0F, error)) return false; d.block = rough && solid && b.mineral != 3.0F; if (d.block) d.seed = seed; Float3 rock{0.20F, 0.135F, 0.070F}; float cover = 0.45F;
     float chips = 0.5F, hackly = 1.0F; if (d.block) { if (d.broken == 0.0F) d.broken = 0.6F; if (!take_number(settings, "wet", wet, 0.0F, 1.0F, error) || !take_number(settings, "chips", chips, 0.0F, 1.0F, error) || !take_number(settings, "hackly", hackly, 0.0F, 3.0F, error)) return false; }
     OpalHost lies; float bark_wide = 0.0F; Float3 bark_tone{0.62F, 0.52F, 0.38F}, bark_edge{0.50F, 0.22F, 0.05F}; std::map<std::string, std::string> stone; std::string crust = name == "boulder-opal" ? "ironstone" : name == "black-opal" ? "claystone" : name == "crystal-opal" || name == "fire-opal" ? "tuff" : opal ? "sandstone" : solid ? b.crust : ""; if (solid && crust.empty()) cover = 0.0F;
     if (rough) { // the rock it was found in: opal of Ethiopia and Mexico in volcanic tuff, that of Australia in sandstone or ironstone
@@ -262,7 +262,7 @@ bool grow_gem(const std::string& name, std::map<std::string, std::string>& setti
     }
     std::shared_ptr<lapidary::GemOnBench> on_bench; if (n == 1 && geo::make_gem_cut(*shape, d).dome.x <= 0.0F) { // what a game needs to know to go on working on it
         const float reach_ = std::max(1.0F, d.ratio > 0.0F ? d.ratio : shape->ratio); OpalHost in = lies; in.long_ = reach_; in.salt = seed * 977U + 5U;
-        on_bench = std::make_shared<lapidary::GemOnBench>(lapidary::GemOnBench{bench, seam, in.hold == OpalHost::Hold::Skin ? std::function<float(Vec3)>{} : [in](Vec3 q) { return in.opal(q); }, opal && strength > 0.0F}); on_bench->index = g.ior;
+        on_bench = std::make_shared<lapidary::GemOnBench>(lapidary::GemOnBench{bench, seam, in.hold == OpalHost::Hold::Skin ? std::function<float(Vec3)>{} : [in](Vec3 q) { return in.opal(q); }, opal && strength > 0.0F}); on_bench->index = g.ior; on_bench->uncut = as_found;
     }
     std::function<float(Vec3)> bark;
     if (rocky) { // crumbly rock round the back and sides, broken away in front

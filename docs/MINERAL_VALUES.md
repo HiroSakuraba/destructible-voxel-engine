@@ -43,6 +43,20 @@ of it everywhere, so its default is 0.910 0.510 0.350. `metal_color` takes the p
 Gems: light bending and doubling from the table of the International Gem Society, fire (index at 430.8 less 686.7 nm) from gemselect.com.
 Not found there, so these are common textbook values: fire of tsavorite 0.028 and almandine garnet 0.024.
 
+Stones that light goes into (`gem:jade` and the rest). The shader uses one index per stone; colours and how far light gets are matched to photographs.
+
+| Stone | Index in tables | Used | Density | Mohs | From |
+|---|---|---|---|---|---|
+| jade (jadeite) | 1.666-1.680 | 1.66 | 3.34 | 6.5-7 | CAMEO, GIA |
+| jade (nephrite) | 1.606-1.632 | 1.66 | 2.95 | 6-6.5 | LibreTexts |
+| malachite | 1.655-1.909 | 1.85 | 3.6-4.0 | 3.5-4 | Wikipedia, geology.com |
+| rhodochrosite | 1.597-1.817 | 1.75 | 3.4-3.7 | 3.5-4 | CAMEO, IGS |
+| tiger's eye | 1.544-1.553 | 1.55 | 2.64-2.71 | 7 (quartz) | gemdat.org |
+| ocean jasper (chalcedony) | 1.530-1.543 | 1.54 | 2.55-2.70 | 6.5-7 | gemdat.org, gemstones.com |
+| olivine | 1.65-1.69 | 1.672 | 3.34 | 6.5-7 | GIA |
+
+The steel-grey layers in tiger's eye reflect as hematite in the first table.
+
 # Glow under ultraviolet light
 
 Linear RGB of the glow, longwave (365 nm) and shortwave (254 nm), and seconds of afterglow. The hue follows the source named; how strong each is, and every row marked

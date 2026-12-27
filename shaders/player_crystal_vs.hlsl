@@ -5,7 +5,7 @@ CrystalPoint main(DVE_LIVE_LOCATION(0) float4 position : POSITION, DVE_LIVE_LOCA
     CrystalPoint o;
     o.x = position.xyz;
     o.n = normal.xyz;
-    o.crystal = asuint(position.w);
+    o.crystal = asuint(position.w); o.more = normal.w;
     o.clip = mul(gViewProjection, float4(ToWorld(position.xyz), 1.0F));
     return o;
 }

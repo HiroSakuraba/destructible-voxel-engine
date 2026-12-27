@@ -59,7 +59,7 @@ std::shared_ptr<const PlantCrystals> crystal_scene(const std::vector<Prism>& pri
 std::shared_ptr<const CookedPolygonAsset> crystals_to_polygons(const PlantCrystals& c, std::uint64_t id) {
     std::vector<std::uint32_t> of; const geo::PolygonMesh mesh = geo::specimen_facet_mesh(*c.scene, &of); auto out = std::make_shared<CookedPolygonAsset>(); out->objectId = id; out->bounds = {{1e30F, 1e30F, 1e30F}, {-1e30F, -1e30F, -1e30F}};
     for (std::size_t i = 0; i < mesh.positions.size(); ++i) {
-        PolygonVertex p; const geo::Vec3 q = mesh.positions[i] * c.unit, n = mesh.normals[i]; const geo::CrystalFrame f = geo::crystal_frame(n); p.position = {q.x, q.y, q.z}; p.normal = {n.x, n.y, n.z}; p.tangent = {f.u.x, f.u.y, f.u.z, 1.0F}; p.texcoord = {q.x, q.y}; const geo::Vec3 k = mesh.looks[i].color; p.color = {std::clamp(k.x, 0.0F, 1.0F), std::clamp(k.y, 0.0F, 1.0F), std::clamp(k.z, 0.0F, 1.0F), 1.0F}; out->vertices.push_back(p);
+        PolygonVertex p; const geo::Vec3 q = mesh.positions[i] * c.unit, n = mesh.normals[i]; const geo::CrystalFrame f = geo::crystal_frame(n); p.position = {q.x, q.y, q.z}; p.normal = {n.x, n.y, n.z}; p.tangent = {f.u.x, f.u.y, f.u.z, 1.0F}; p.texcoord = {q.x, q.y}; const geo::Vec3 k = mesh.looks[i].color; p.color = {std::clamp(k.x, 0.0F, 1.0F), std::clamp(k.y, 0.0F, 1.0F), std::clamp(k.z, 0.0F, 1.0F), 1.0F}; if (const std::uint32_t k = i < of.size() ? of[i] : 0xFFFFFFFFU; k < c.scene->crystals.size() && c.scene->crystals[k].skin) p.texcoord1 = {mesh.looks[i].roughness, 0.0F}; out->vertices.push_back(p);
         out->bounds.minimum = {std::min(out->bounds.minimum.x, q.x), std::min(out->bounds.minimum.y, q.y), std::min(out->bounds.minimum.z, q.z)}; out->bounds.maximum = {std::max(out->bounds.maximum.x, q.x), std::max(out->bounds.maximum.y, q.y), std::max(out->bounds.maximum.z, q.z)};
     }
     for (std::size_t m = 0; m < c.scene->materials.size(); ++m) {
@@ -100,7 +100,7 @@ std::shared_ptr<const CookedVoxelAsset> crystals_to_voxels(const PlantCrystals& 
     const auto brick_of = [](std::int32_t v) { return v >= 0 ? v / edge : -((edge - 1 - v) / edge); };
     for (const geo::SpecimenCrystal& q : c.scene->crystals) {
         const Int3 a{cell(q.lo.x), cell(q.lo.y), cell(q.lo.z)}, b{cell(q.hi.x), cell(q.hi.y), cell(q.hi.z)}; const auto material = static_cast<MaterialId>(q.material + 1U);
-        const bool flat = !q.form.empty() && q.dome.x <= 0.0F && std::none_of(q.flaws.begin(), q.flaws.end(), [](const auto& f) { return f.kind == geo::FlawKind::Chip; });
+        const bool flat = !q.form.empty() && !q.skin && q.dome.x <= 0.0F && std::none_of(q.flaws.begin(), q.flaws.end(), [](const auto& f) { return f.kind == geo::FlawKind::Chip; });
         struct Plane { geo::Vec3 n; float d; }; std::vector<Plane> planes, beside;
         if (flat) for (const auto& f : q.form) { const geo::Vec3 n = q.frame.u * f.n.x + q.frame.axis * f.n.y + q.frame.v * f.n.z; planes.push_back({n, geo::dot3(n, q.center) + f.d}); }
         for (std::int32_t bz = brick_of(a.z); bz <= brick_of(b.z); ++bz) for (std::int32_t by = brick_of(a.y); by <= brick_of(b.y); ++by) for (std::int32_t bx = brick_of(a.x); bx <= brick_of(b.x); ++bx) {

@@ -488,7 +488,8 @@ float4 main(float4 position : SV_Position, float3 worldPosition : TEXCOORD0,
         if (dot(facing, toLamp) > 0.0F && any(shine > 0.0F)) { const DirectLobes lit = ShadeLayeredDirect(N, V, toLamp, shine, baseColor, metallic, roughness, specular, layers); local += lit.diffuse + lit.specular; }
     }
     if (gBand.z > 0.0F && gBand.x > 0.5F && gBand.x < 1.5F) local += baseColor * (InfraredLamp(worldPosition, dot(shadingNormal, V) < 0.0F ? -shadingNormal : shadingNormal, 0.1F) / kPi);
-    if (metallic < 0.99F) local += baseColor * ((1.0F - metallic) / kPi) * LightThroughCrystals(worldPosition, dot(shadingNormal, V) < 0.0F ? -shadingNormal : shadingNormal);
+    const float scatters = 1.0F - metallic * (1.0F - saturate(1.6F * roughness)); // brushed and dull metal spreads light nearly as paint does
+    if (scatters > 0.01F) local += baseColor * (scatters / kPi) * LightThroughCrystals(worldPosition, dot(shadingNormal, V) < 0.0F ? -shadingNormal : shadingNormal);
     if (gEnvironmentParameters.y < -3.5F) return float4(ibl + local + emissive, carried);
 
     return float4((ibl + sun + local + emissive) * exp2(clamp(gEnvironmentParameters.z,-32.0F,32.0F)) * finiteMappingUse, alpha);

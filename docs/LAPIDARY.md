@@ -21,7 +21,10 @@ dve_player examples/vegetation_starter --renderer vulkan --lapidary
 | `F` | finished: score the stone, put it away, take the next one |
 | `V` | step back to see the whole machine, and close again |
 | `N` | put the stone aside unscored and take another; at the faceting machine a clear one |
-| `L` `V` | next kind of light, next way of seeing |
+| `L` | next light: work lamp, window, bulb, spot, black light |
+| `C` | faceting machine: the [cut challenge](#cut-challenge). Saw, grinder, dome and polish: the [opal trial](#opal-trial). Again: the next one |
+| `S` | the [scale](#scale), and back to the bench |
+| `D` | the [display case](#display-case), and back to the bench |
 | `Esc` | leave; the progress is kept |
 
 At the faceting machine:
@@ -35,13 +38,98 @@ At the faceting machine:
 | left, right | the cheater knob: turn the stone a quarter of a tooth |
 | `B` `W` | turn the stone over onto the second stick, with glue or with wax |
 | `H` | look at the stone from its other side; from the side of the stick it is taken off |
-| `P` | next plan: round brilliant, frosted star, eight-sided step |
+| `P` | next plan: round brilliant, frosted star, eight-sided step, princess, emerald cut, asscher, cushion, oval, pear, marquise, trillion. Ends a challenge |
 
 The red frame at the saw shows where the blade will go. The title of the window tells the machine, the score so far,
 the hours at the bench and the pro cuts; the same lines go to the console. With `--free-camera` the camera can be flown.
 
 After every cut the stone grows again in the background, first in a quick version (`draft=1`) and in full once nobody
 has touched it for a second and a half.
+
+## Cut challenge
+
+`C` at the faceting machine hands out a clear rough and asks for one cut, easiest first: round brilliant, princess, emerald cut,
+cushion, oval, asscher, pear, marquise, trillion. `C` again goes on to the next, `F` hands the stone in. The judge checks it in this
+order and the title names the first thing that is wrong:
+
+| Check | Passes with | Dial in `Rules` |
+|---|---|---|
+| every facet of the plan is there | all of them | |
+| length to width | within 0.03 of the plan | `passRatio` |
+| the facets meet | 80% | `passMatch` |
+| the rim is as thick on every side | at most 0.7 degrees crooked: glue holds that, wax seldom does | `passTilt` |
+| the angles | within 1.5 degrees | `passAngle` |
+| polish | 90% | `passPolish` |
+| light that comes back | 80% of the same cut without fault | `passLight` |
+
+One star is a pass, two are within seven points of a pro cut, three are a pro cut. The best result of every cut is kept. A cut that
+failed may be tried again as often as one likes.
+
+## Opal trial
+
+`C` at one of the opal machines puts one of six fixed roughs on the bench, from an easy seam to an ironstone nut. Everybody gets the
+same stones, down to the last crack, so results can be compared. The task is the heaviest **and** best opal: what counts is the price,
+which grows with the weight and falls with everything wrong on the face.
+
+- The mark is a share of the best opal the game can find in this stone itself. It tries some thousand ways to cut it (`best_opal()`,
+  about a second in the background) and would cut that stone with the same machines, so the mark can be reached. It is a search,
+  not a proof: somebody may find a better one, and gets more than 100%.
+- 30% earns one star, 55% two, 80% three (`Rules::trialStars`). Cutting without looking inside gets 0 to 27%.
+- What the best one would have been is told only after `F`: weight, points and price.
+- The stones are the rows of `kTrials` in `src/vegetation/lapidary.cpp`: preset, seed and size. Changing one makes old results worthless.
+
+## Display case
+
+Every stone finished with `F` goes into the case, good or bad, and stays there. `D` opens it.
+
+- Twelve stones to a page, the oldest at the top left. The arrows choose one and turn the page; `Enter` or `V` goes close, where the
+  stone sways to show its fire; `L` changes the light.
+- The plate shows the points: gold for a pro cut, silver from 60, bronze below. The red stars are those of a challenge or a trial.
+- The title tells the cut, weight, price, day and hours at the bench by then, and how the work has changed: what everything is worth,
+  the average of the first five stones against the last five, and the heaviest opal.
+- Kept is how the stone was cut, not a picture of it, so it grows again exactly as it was.
+- A full page takes about 24 ms a frame at 1600 x 900 on an Intel Arc B580, nearly all of it light followed through twelve stones. A single one close up takes about the same as at the machines.
+
+## Scale
+
+`S` lays the stone on a digital scale beside the machines, whatever state it is in. The reading climbs, swings and settles in about half a
+second; a dot at the top left says that it stands still.
+
+| Key | What it does |
+|---|---|
+| `Enter` or `T` | set to zero; a dash at the bottom left says so |
+| left, right, `Tab` | carats, grams, grains, troy ounces |
+| up, down | lift the stone off the pan, lay it down again |
+| `L` `V` | light, step back |
+| `S` or any machine | back to work |
+
+Set it to zero with the rough on it, cut, weigh again: the minus is what went down the drain. A new stone clears the zero.
+
+- It counts in steps of 0.01 ct (2 mg) and takes up to 2,000 ct (400 g); above that it shows `EEEE`.
+- The weight is the volume of the stone as it is drawn times the density of its kind, the same number the score uses. The stick, wax and glue are left out.
+  Rock in an opal counts as heavy as the opal, 2.1 g/cm3; real ironstone is heavier.
+- `dve::lapidary::Scale` holds the reading and needs no window; `Game::grams()` is the weight.
+
+## Light
+
+`L` goes through five lights, `--lapidary-light NAME` begins with one of them.
+
+| Name | What it is | Good for |
+|---|---|---|
+| `lamp` | white LED lamp (5000 K), 0.35 m from the stone, behind it and to the left | working: clear shadows, true colours, light that comes through clear stones falls towards you |
+| `window` | large, soft daylight from the side | judging opal the way buyers do |
+| `bulb` | 2700 K light bulb | the reds of opal, garnet and rubellite |
+| `spot` | one tiny, strong light in a dark room | fire and sparkle of cut stones, star and cat's-eye |
+| `uv` | black light | stones that glow: spinel red, white and crystal opal pale blue; amethyst stays dark |
+
+The torch (`T`) puts them out until it is pressed again.
+
+Shadows are kept cheap: a lamp near the stone needs **one** shadow map for the whole bench, where a sun needs several, and its
+edges soften with distance. Contact shadows reach 12 mm for grit, wax and wheel edges, the shade in corners 6 cm. Clear stones throw their
+coloured light on the lap and the table (`gem_light`). A close-up at 1600 x 900 takes 6 to 10 ms on an Intel Arc B580. Stencil, ray traced, baked and virtual
+shadows stay off here: one map is already sharp at this distance, and the stone and the machines never stand still long enough to bake.
+
+The lights are the rows of `kLights` in `src/player/lapidary_bench.cpp`: strength, colour temperature, size, cone and place of the lamp, how dark the room is, how bright the lamps are that stones mirror, exposure.
 
 ## Rules
 
@@ -70,7 +158,8 @@ has touched it for a second and a half.
   itself.
 
 Progress and the stone on the bench are kept as text in `lapidary.txt` in the save folder, every minute, after every
-finished stone and on leaving. A damaged file is never written over: the player stops and names it.
+finished stone and on leaving. A damaged file is never written over: the player stops and names it. Besides the stone at work it holds
+`stars CUT N` (challenge), `trial N SHARE` and one line `kept NAME CUT DAY POINTS CARATS DOLLARS HOURS PRO RARE STARS HOW` for each stone in the case.
 
 ## Facets
 
@@ -84,6 +173,9 @@ Twelve clear roughs lie in the box, amethyst first. The order is that of real fa
    of a tooth, which shows once the first facets of the crown stand beside those below. The cheater knob turns it back.
 3. **Crown**, with the table last. A table is cut on a 45 degree adapter.
 
+- The plans follow the usual cuts: a **princess** has sharp corners and fans of facets below, an **emerald cut** three rows of steps and cut corners,
+  an **asscher** is the square one, **cushion**, **oval**, **pear**, **marquise** and **trillion** are brilliants on other outlines. In these a round may hold several angles, and
+  the machine sets the arm for each facet by itself.
 - How deep to cut is not written in the plan. The game looks for the largest gem of this plan that still fits into what is
   left and tells the way to go in millimetres. Cut one round too deep, and the whole gem becomes smaller.
 - Each lap only takes out the scratches of the one before. From 180 straight to polish leaves them in, and the facets stay
@@ -103,7 +195,7 @@ Twelve clear roughs lie in the box, amethyst first. The order is that of real fa
 The saw, the cabbing machine and the faceting machine are the project owner's rigged Blender models, one `.dverig` each
 ([rigged models](rigged-models.md)). Switches, knobs, water valves, the lamp, the index pin and both displays follow the
 work: the arm shows the angle of the facet, the panel the speed of the lap. The bench, the dop stick, the red frame, the
-torch and the brass stick with its wax and glue (`scripts/lapidary/small_parts.py`) are plain `.dmesh` files in the
+torch, the brass stick with its wax and glue, the display case with its plates, digits and stars, and the scale (`scripts/lapidary/small_parts.py`) are plain `.dmesh` files in the
 repository. The machines and the dops are not (23 MB), so cook them once:
 
 ```
@@ -128,7 +220,10 @@ dve_player examples/vegetation_starter --headless --renderer vulkan --frames 8 -
 
 `--lapidary-stone rough-amethyst --lapidary-keys "5,return*6,tab,return*4"` begins an amethyst.
 
-`dve_vegetation_tests lapidary` plays the rules: cutting, scoring, both ways to open the wood, saving and loading.
+`--lapidary-save lapidary.txt --lapidary-keys "d,left,return"` shows the last stone but one of a saved game close up.
+
+`dve_vegetation_tests lapidary` plays the rules: cutting, scoring, both ways to open the wood, saving and loading. `dve_vegetation_tests facets` cuts
+every plan, passes and fails challenges and checks that the best opal of a trial can be cut with the machines.
 
 ## Not there yet
 

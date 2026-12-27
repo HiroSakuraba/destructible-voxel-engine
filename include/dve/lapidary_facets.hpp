@@ -18,22 +18,32 @@ struct Lap { int grit; float bite; const char* name; }; // bite: what one touch 
 inline constexpr std::array<Lap, 6> kLaps{{{100, 0.080F, "100"}, {180, 0.030F, "180"}, {600, 0.006F, "600"}, {1200, 0.003F, "1200"}, {3000, 0.0012F, "3000"}, {50000, 0.0F, "polish"}}};
 inline constexpr int kTeeth = 96;
 
+// Facets with the same angle, evenly spread from tooth `start`, or in pairs `fan` teeth to either side of each place
+struct Cut {
+    float angle{};    // below 0: under the rim; 90 the rim itself, 0 the table
+    float start{}; int count{1}; float fan{};
+    float height{};   // of the plane, for a gem of half width 1
+};
+// What is cut in one go. A round stone needs one Cut; on an oval or a pear the facets of a round differ in angle and height
 struct Round {
-    std::string name; float angle{}; // below 0: under the rim; 90 the rim itself, 0 the table
-    float start{}; int count{1};
-    float height{};                  // of the plane, for a gem whose rim has radius 1
-    bool frosted{};                  // left as a fine lap leaves it, on purpose
-    [[nodiscard]] bool below() const noexcept { return angle < 0.0F || angle >= 89.5F; } // cut before the transfer
+    std::string name; std::vector<Cut> cuts; bool frosted{}; // frosted: left as a fine lap leaves it, on purpose
+    [[nodiscard]] bool below() const noexcept { return cuts.front().angle < 0.0F || cuts.front().angle >= 89.5F; } // cut before the transfer
+    [[nodiscard]] int count() const noexcept { int n = 0; for (const auto& c : cuts) n += c.count; return n; }
+    struct Place { const Cut* cut; int k; };
+    [[nodiscard]] Place at(int facet) const noexcept { std::size_t i = 0; while (i + 1U < cuts.size() && facet >= cuts[i].count) facet -= cuts[i++].count; return {&cuts[i], std::min(facet, cuts[i].count - 1)}; }
 };
 
 struct Sheet {
     const char* name; const char* about; std::vector<Round> rounds; geo::GemWorkpiece gem{geo::CrystalForm{}}; float volume{}, light{}; // the finished design and what it can do
+    float ratio{1.0F}, room{1.0F};  // length to width; how well it fills a round rough, against a round brilliant
     // The largest gem of this design that still fits: half width of its rim, and how far its rim lies above the middle
     struct Fit { float size{}, lift{}; };
     [[nodiscard]] Fit fit(const geo::GemWorkpiece& stone) const;
     [[nodiscard]] float target(const Fit& f, geo::Vec3 n) const { return f.size * gem.reach(n) + n.y * f.lift; }
 };
-inline constexpr int kSheets = 3;
+// In the order of the plans. The first three are free designs, the others the cuts of the trade
+inline constexpr std::array<const char*, 11> kSheetNames{"round brilliant", "frosted star", "eight-sided step", "princess", "emerald cut", "asscher", "cushion", "oval", "pear", "marquise", "trillion"};
+inline constexpr int kSheets = static_cast<int>(kSheetNames.size());
 // The angles follow the stone: a low index needs a steeper pavilion, or light falls through
 [[nodiscard]] Sheet make_sheet(int which, float index);
 

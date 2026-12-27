@@ -30,7 +30,10 @@ struct GemCutDials {
     float index{0.0f};      // refractive index the angles are chosen for; 0 = those of a diamond
     float skill{1.0f};      // 1 angles that suit the stone .. 0 cut for weight: too flat, so that the middle turns into a window
     float wobble{0.0f};     // 0 machine cut .. 1 old hand cut: facets a little off their angle and place
+    float round{0.0f};          // tumbled stones: 2 an egg, 4 nearly a box with soft corners; 0 = usual
+    float uneven{0.5f};         // tumbled stones: how far they are from the same all round, 0..1
     float broken{0.0f};         // rough stones: 0 a roundish lump, 1 a splinter with a few large faces
+    bool  block{false};         // rough stones: a chunk with few large faces, for BrokenStone
     std::uint32_t seed{1U};
 };
 // A diamond's angles leak in a stone that bends light less. These are the ones cutters use for the main facets, by index
@@ -43,6 +46,8 @@ struct GemCut {
     CrystalForm form{};
     Vec3  dome{};           // half axes of the smooth dome, 0 = none; the planes then only close it below
     float half_length{1.0f};
+    float round{0.0f};      // above 0: the dome goes all round, as Pebble
+    Vec3  taper{};
 };
 
 namespace gem_detail {
@@ -138,13 +143,14 @@ inline void steps(CrystalForm& f, const std::vector<Side>& sides, const std::vec
 } // namespace gem_detail
 
 struct GemCutInfo { const char* name; float ratio, table, crown, pavilion; const char* about; };
-inline constexpr std::array<GemCutInfo, 16> kGemCuts{{
+inline constexpr std::array<GemCutInfo, 18> kGemCuts{{
     {"round", 1.0f, 0.57f, 34.5f, 40.8f, "round brilliant, 57 facets"}, {"oval", 1.35f, 0.57f, 34.5f, 41.0f, "oval brilliant"},
     {"cushion", 1.12f, 0.58f, 35.0f, 41.5f, "rounded square brilliant"}, {"pear", 1.45f, 0.57f, 34.5f, 41.0f, "drop with one point"},
     {"marquise", 1.95f, 0.56f, 34.5f, 41.0f, "boat with two points"}, {"trilliant", 1.0f, 0.55f, 34.0f, 41.0f, "rounded triangle"},
     {"emerald", 1.40f, 0.62f, 42.0f, 48.0f, "step cut with cut corners"}, {"asscher", 1.0f, 0.60f, 44.0f, 48.0f, "square step cut"},
     {"baguette", 2.60f, 0.66f, 40.0f, 46.0f, "long step cut, sharp corners"}, {"princess", 1.0f, 0.68f, 36.0f, 41.5f, "square with fans of facets below"},
     {"rose", 1.0f, 0.0f, 24.0f, 0.0f, "old cut: flat below, a low faceted dome above"}, {"cabochon", 1.30f, 0.0f, 0.0f, 0.0f, "smooth dome with a flat back"}, {"pear-cabochon", 1.55f, 0.0f, 0.0f, 0.0f, "smooth dome with one point"}, {"boat-cabochon", 1.75f, 0.0f, 0.0f, 0.0f, "smooth dome with two points"},
+    {"tumbled", 1.30f, 0.0f, 0.0f, 0.0f, "rolled smooth in a drum, no two alike"}, {"ball", 1.0f, 0.0f, 0.0f, 0.0f, "a polished ball or egg"},
     {"freeform", 1.55f, 0.0f, 0.0f, 0.0f, "a polished slab that keeps the outline of the find"}, {"rough", 1.1f, 0.0f, 0.0f, 0.0f, "as it was found: a broken piece still in its rock"}}};
 
 [[nodiscard]] inline const GemCutInfo* find_gem_cut(std::string_view name) noexcept { for (const auto& c : kGemCuts) if (name == c.name) return &c; return nullptr; }
@@ -165,10 +171,29 @@ inline constexpr std::array<GemCutInfo, 16> kGemCuts{{
         return g;
     }
     if (name == "pear-cabochon" || name == "boat-cabochon") { auto made = domed_outline(name.front() == 'p' ? "pear" : "marquise", ratio, 1.0f, 0.10f, pick(d.dome, 0.60f)); f = std::move(made.form); g.dome = made.dome; return g; }
+    if (name == "tumbled" || name == "ball") {
+        const bool ball = name == "ball"; specimen_detail::Random q{d.seed * 4111U + 11U}; const float odd = ball ? 0.0f : d.uneven; Pebble p; p.axes = {ratio, pick(d.dome, ball ? 1.0f : 0.62f * q.range(0.85f, 1.2f)), 1.0f}; p.round = std::clamp(pick(d.round, ball ? 2.0f : q.range(2.3f, 3.3f)), 2.0f, 8.0f);
+        const float way = q.range(0.0f, 6.2831853f), much = odd * q.range(0.15f, 0.75f); p.taper = {much * std::cos(way) / p.axes.x, odd * q.range(-0.18f, 0.18f) / p.axes.y, much * std::sin(way) / p.axes.z};
+        Vec3 lo{}, hi{}; const auto measure = [&] { lo = hi = {}; for (int j = 0; j <= 48; ++j) for (int i = 0; i < 96; ++i) { const float a = 3.1415927f * (static_cast<float>(j) / 48.0f - 0.5f), b = 6.2831853f * static_cast<float>(i) / 96.0f; const Vec3 k = p.at({std::cos(a) * std::cos(b), std::sin(a), std::cos(a) * std::sin(b)}); lo = {std::min(lo.x, k.x), std::min(lo.y, k.y), std::min(lo.z, k.z)}; hi = {std::max(hi.x, k.x), std::max(hi.y, k.y), std::max(hi.z, k.z)}; } };
+        measure(); const Vec3 fit{2.0f * ratio / (hi.x - lo.x), 2.0f * p.axes.y / (hi.y - lo.y), 2.0f / (hi.z - lo.z)}; p.axes = {p.axes.x * fit.x, p.axes.y * fit.y, p.axes.z * fit.z}; p.taper = {p.taper.x / fit.x, p.taper.y / fit.y, p.taper.z / fit.z}; measure();
+        g.dome = p.axes; g.round = p.round; g.taper = p.taper; constexpr float k = 1.001f; // the box round it is never reached, it only bounds the stone
+        f = {{{0, -1, 0}, -lo.y * k}, {{0, 1, 0}, hi.y * k}, {{1, 0, 0}, hi.x * k}, {{-1, 0, 0}, -lo.x * k}, {{0, 0, 1}, hi.z * k}, {{0, 0, -1}, -lo.z * k}};
+        return g;
+    }
     if (name == "freeform") { // a wavy outline under a hardly curved top; every side is one narrow plane, so it stays convex
         const float high = pick(d.dome, 0.36f); g.dome = {2.6f * ratio, high, 2.6f}; specimen_detail::Random q{d.seed * 6151U + 5U}; const float a2 = q.range(0.0f, 6.2831853f), a3 = q.range(0.0f, 6.2831853f), w3 = q.range(0.05f, 0.14f), w2 = q.range(0.02f, 0.05f);
         f.push_back({{0, -1, 0}, 0.24f}); f.push_back({{0, 1, 0}, high * 1.001f}); constexpr int n = 72;
         for (int i = 0; i < n; ++i) { const float a = 6.2831853f * static_cast<float>(i) / static_cast<float>(n), c = std::cos(a), s = std::sin(a); const Vec3 k = normalize3({c, 0.16f, s}); f.push_back({k, (std::hypot(ratio * c, s) + w3 * std::cos(3.0f * a + a3) + w2 * std::cos(2.0f * a + a2)) * std::hypot(k.x, k.z)}); }
+        return g;
+    }
+    if (name == "rough" && d.block) { // a chunk broken out of the rock: six leaning sides and a few corners knocked off
+        specimen_detail::Random q{pcg_u32(d.seed * 9173U + 3U)}; const float way = q.range(0.0f, 6.2831853f), cs = std::cos(way), sn = std::sin(way); const auto turned = [&](Vec3 n) { return Vec3{n.x * cs + n.z * sn, n.y, n.z * cs - n.x * sn}; }; const auto side = [&](Vec3 n, float out) { const Vec3 k = normalize3(n + Vec3{q.range(-0.40f, 0.40f), q.range(-0.40f, 0.40f), q.range(-0.40f, 0.40f)}); f.push_back({turned(k), out}); };
+        f.push_back({{0, -1, 0}, 0.60f}); side({0, 1, 0}, q.range(0.38f, 0.80f)); side({1, 0, 0}, q.range(0.72f, 1.0f)); side({-1, 0, 0}, q.range(0.72f, 1.0f)); side({0, 0, 1}, q.range(0.55f, 0.95f)); side({0, 0, -1}, q.range(0.55f, 0.95f));
+        const int more = 3 + static_cast<int>(8.0f * (1.0f - d.broken)); const CrystalForm core = f;
+        for (int i = 0; i < more; ++i) {
+            const float y = q.range(-0.55f, 0.95f), a = 2.3999632f * static_cast<float>(i) + q.range(-0.6f, 0.6f), r_ = std::sqrt(1.0f - y * y); const Vec3 k{r_ * std::cos(a), y, r_ * std::sin(a)}; float far_ = 0.0f;
+            for (const Vec3 p : specimen_detail::corners(core)) far_ = std::max(far_, dot3(k, p)); f.push_back({k, far_ * q.range(0.58f, 0.82f)});
+        }
         return g;
     }
     if (name == "rough") { // broken faces in all directions; the hollows of the breaks are flaws and the rock is the host
@@ -211,4 +236,38 @@ inline constexpr std::array<GemCutInfo, 16> kGemCuts{{
     return g;
 }
 
+// How a tough stone breaks. The faces of its block swell and dip, shells have flown off the faces and above all off the edges, each leaving a
+// scoop with faint rings round the place that was struck, and the fresh surface is hackly. Everything lies inside the block
+class BrokenStone {
+public:
+    BrokenStone(CrystalForm block, std::uint32_t seed, float chips, float hackly) : form_(std::move(block)), salt_(seed * 131U + 17U), hackly_(hackly) {
+        specimen_detail::Random r{pcg_u32(seed * 2741U + 11U)}; const auto way = [&] { const float y = r.range(-0.9f, 1.0f), a = r.range(0.0f, 6.2831853f), s = std::sqrt(1.0f - y * y); return Vec3{s * std::cos(a), y, s * std::sin(a)}; };
+        for (std::size_t i = 0; i < form_.size(); ++i) struck_.push_back(skin(way()).p);
+        const int large = static_cast<int>(6.0f + 12.0f * chips), small = static_cast<int>(20.0f + 70.0f * chips);
+        for (int i = 0; i < large + small; ++i) {
+            Point p = skin(way()); const bool big = i < large; if (!big || r.unit() < 0.6f) if (!to_edge(p)) continue;
+            const float R = big ? r.range(0.45f, 1.25f) : 0.07f * std::exp(r.range(0.0f, 1.7f)), deep = big ? r.range(0.07f, 0.24f) : R * r.range(0.12f, 0.42f); const Vec3 lean = normalize3(p.n + way() * (big ? 0.35f : 0.7f));
+            scoops_.push_back({p.p + lean * (R - deep), R, p.p + way() * (0.8f * R)});
+        }
+    }
+    // Below 0 inside; never too large
+    [[nodiscard]] float distance(Vec3 q) const {
+        float all = -1.0e9f; for (const auto& f : form_) all = std::max(all, dot3(f.n, q) - f.d);
+        if (all > 0.25f || all < -0.42f) return 0.7f * (all > 0.0f ? all : all + 0.2f);
+        float d = all; const Vec3 z = q + Vec3{fbm_3d(q * 2.2f, 3, salt_), fbm_3d(q * 2.2f, 3, salt_ + 7U), fbm_3d(q * 2.2f, 3, salt_ + 13U)} * 0.09f;
+        const auto rings = [&](Vec3 from, float close_) { const float k = length3(z - from); return 0.0045f * std::sin(k * 34.0f) * std::exp(-k * close_); };
+        for (std::size_t i = 0; i < form_.size(); ++i) { const float e = dot3(form_[i].n, q) - form_[i].d; if (e < all - 0.17f) continue; d = std::max(d, e + 0.015f + std::max(0.0f, 0.05f + 0.17f * fbm_3d(q * 1.25f + Vec3{7.3f * static_cast<float>(i), 0, 3.1f}, 3, salt_ + 21U)) + rings(struck_[i], 1.4f)); }
+        for (const Scoop& s : scoops_) { const float e = s.r - length3(z - s.mid); if (e > d - 0.02f) d = std::max(d, e + (s.r > 0.4f ? rings(s.struck, 1.0f) : 0.0f)); }
+        return 0.7f * (d + hackly_ * (0.013f * fbm_3d(q * 6.5f, 3, salt_ + 31U) + 0.007f * fbm_3d(Vec3{q.x * 17.0f, q.y * 25.0f, q.z * 17.0f}, 3, salt_ + 41U)));
+    }
+private:
+    struct Point { Vec3 p{}, n{}; std::size_t face{0U}; }; struct Scoop { Vec3 mid{}; float r{}; Vec3 struck{}; };
+    CrystalForm form_; std::uint32_t salt_; float hackly_; std::vector<Scoop> scoops_; std::vector<Vec3> struck_;
+    [[nodiscard]] Point skin(Vec3 way) const { Point out; float t = 1.0e9f; for (std::size_t i = 0; i < form_.size(); ++i) if (const float k = dot3(form_[i].n, way); k > 1.0e-4f && form_[i].d / k < t) { t = form_[i].d / k; out = {{}, form_[i].n, i}; } out.p = way * t; return out; }
+    // Along its face to the nearest edge
+    [[nodiscard]] bool to_edge(Point& p) const {
+        float best = 1.0e9f; Vec3 step{}, other{}; for (std::size_t i = 0; i < form_.size(); ++i) { if (i == p.face) continue; const Vec3 n = form_[i].n, t = n - p.n * dot3(n, p.n); const float l = length3(t); if (l < 0.05f) continue; const float way = (form_[i].d - dot3(n, p.p)) / l; if (way < best) { best = way; step = t * (way / l); other = n; } }
+        if (best > 1.0e8f) return false; p.p = p.p + step; p.n = normalize3(p.n + other); return true;
+    }
+};
 } // namespace dve::geo

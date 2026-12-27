@@ -153,6 +153,7 @@ window / rendering
   --lapidary-stone NAME     begin with this opal preset
   --lapidary-keys KEYS      press these keys first, separated by commas (1,],return*3)
   --lapidary-save FILE      keep the progress there (default: lapidary.txt in the save folder; nothing without a window)
+  --lapidary-light NAME     lamp, window, bulb, spot or uv; L changes it (default lamp)
   --lapidary-machines FOLDER   .dmesh parts of the machines (default assets/lapidary)
   --vegetation-quality game|film   override the file's preset
   --vegetation-view NAME    look from a view of the file
@@ -261,7 +262,7 @@ struct Options {
     bool fullscreen{};
     bool freeCamera{};
     bool lapidary{};                         // the gem cutter's workshop, docs/LAPIDARY.md
-    std::string lapidaryStone, lapidaryKeys;
+    std::string lapidaryStone, lapidaryKeys, lapidaryLight;
     std::filesystem::path lapidaryMachines{"assets/lapidary"};
     std::optional<std::filesystem::path> lapidarySave;
     bool headless{};
@@ -424,6 +425,9 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
         } else if (argument == "--lapidary-keys") {
             if (!(v = value())) return bad("--lapidary-keys needs keys, as in 1,],return");
             options.lapidary = true; options.lapidaryKeys = *v;
+        } else if (argument == "--lapidary-light") {
+            if (!(v = value())) return bad("--lapidary-light needs one of " + LapidaryBench::lights());
+            options.lapidary = true; options.lapidaryLight = *v;
         } else if (argument == "--lapidary-machines") {
             if (!(v = value())) return bad("--lapidary-machines needs a folder of .dmesh parts");
             options.lapidaryMachines = *v;
@@ -908,7 +912,7 @@ int run(int argc, char** argv) {
 
     if (options.lapidary) {
         if (!options.vulkan || plants != nullptr) { std::cerr << "dve_player: --lapidary needs --renderer vulkan and goes without --vegetation and --preset\n"; return kExitUsage; }
-        LapidaryBenchOptions bo; bo.machines = options.lapidaryMachines; bo.stone = options.lapidaryStone; bo.glass = options.quality != CpuRenderQuality::Fast;
+        LapidaryBenchOptions bo; bo.machines = options.lapidaryMachines; bo.stone = options.lapidaryStone; bo.light = options.lapidaryLight; bo.glass = options.quality != CpuRenderQuality::Fast;
         if (options.lapidarySave) bo.save = *options.lapidarySave; else if (!options.headless && !app->save_directory().empty()) bo.save = app->save_directory() / "lapidary.txt";
         if (bo.save.empty() || !std::filesystem::exists(bo.save)) bo.seed = options.headless ? 1U : static_cast<std::uint32_t>(std::chrono::system_clock::now().time_since_epoch().count() >> 8U);
         if (!(bench = LapidaryBench::open(bo, &error)) || (!options.lapidaryKeys.empty() && !bench->play(options.lapidaryKeys, &error))) { std::cerr << "dve_player: " << error << '\n'; return kExitContentError; }
@@ -958,7 +962,7 @@ int run(int argc, char** argv) {
             const float side = plants->gridSpacing * static_cast<float>(plants->gridSize);
             if (plants->ground) vulkanOptions.shadowDistanceMeters = std::min(vulkanOptions.shadowDistanceMeters, side * 0.75F + (plantView != nullptr ? std::hypot(plantView->position.x, plantView->position.z) : side));
         }
-        if (bench) vulkanOptions.shadowDistanceMeters = 1.2F;
+        if (bench) { vulkanOptions.shadowDistanceMeters = 1.2F; vulkanOptions.shadowCascades = 2U; vulkanOptions.shadowCascadeResolution = 2048U; }
         if (options.shadowDistance > 0.0F) vulkanOptions.shadowDistanceMeters = options.shadowDistance;
         if (options.shadowResolution > 0U) vulkanOptions.shadowCascadeResolution = options.shadowResolution;
         // Windowed play keeps the compiled shaders in the save folder; runs without a window write nothing extra.
@@ -1093,11 +1097,13 @@ int run(int argc, char** argv) {
             if (light.fog > 0.0F) { view.environment.volumetricFogDensityPerMeter = light.fog; view.environment.volumetricFogHeightFalloffPerMeter = light.fogFalloff; view.environment.volumetricFogBaseHeightMeters = light.fogBase; view.environment.volumetricFogAnisotropy = light.fogForward; }
             if (light.mist > 0.0F) { view.environment.fogDensityPerMeter = light.mist; view.environment.fogStartMeters = 0.0F; view.environment.fogColor = light.mistColor; }
             if (light.studio) { view.environment.skyMode = SkyMode::Colors; view.environment.studioLamps = true; view.environment.skyColor = {0.30F, 0.31F, 0.33F}; view.environment.groundColor = {0.15F, 0.148F, 0.145F}; view.environment.sunColor = {1.0F, 0.97F, 0.93F}; }
+            view.environment.studioLevel = light.roomLamps;
             if (light.jewel) { view.environment.jewelLamps = true; view.environment.skyColor = {0.17F, 0.175F, 0.185F}; view.environment.groundColor = {0.20F, 0.20F, 0.205F}; if (!light.azimuthDegrees) view.environment.sunDirection = {0.26F, 0.88F, 0.40F}; }
             view.environment.blackLight = light.uv; if (!light.uv.atEye) view.environment.blackLight.place = {light.uv.place.x, plants->height_at(light.uv.place.x, light.uv.place.z) + light.uv.place.y, light.uv.place.z};
             view.environment.vision = light.vision;
             { auto& e = view.environment; e.lamp = light.lamp; if (!light.lamp.atEye) e.lamp.place.y += plants->height_at(light.lamp.place.x, light.lamp.place.z); e.lightKind = light.kind; e.lightLevel = light.level; e.lightWhiteKelvin = light.whiteKelvin; e.lightFill = light.fill; e.nightBlue = light.nightBlue; e.starLight = light.stars; }
             view.environment.moreLamps = light.moreLamps; for (auto& m : view.environment.moreLamps) m.lamp.place.y += plants->height_at(m.lamp.place.x, m.lamp.place.z);
+            if (bench) { auto& e = view.environment; e.ambientOcclusionMaxDistanceMeters = 0.06F; e.ambientOcclusionSamples = 5U; e.shadowBiasMeters = 0.001F; } // a bench, not a landscape
             { auto& e = view.environment; e.shadowFilter = light.shadowFilter; e.shadowTaps = light.shadowTaps > 0U ? light.shadowTaps : plants->quality == vegetation::PlantQuality::Film ? 32U : 16U; e.screenShadowMeters = light.contactMeters; e.shadowMaps = light.shadowMaps; e.virtualShadows = light.virtualShadows; e.virtualShadowDetail = light.virtualDetail; e.fieldShadowMeters = light.fieldMeters; e.fieldCellMeters = light.fieldCell; e.blobShadows = light.blobs; e.bakedShadowMeters = light.bakedCell; e.bakedCorners = light.bakedCorners; e.stencilShadows = light.stencilShadows; e.rayTracedShadows = light.rayShadows; e.shadowRays = static_cast<std::uint32_t>(light.shadowRays); e.gemLight = light.gemLight; e.gemLightTexels = light.gemTexels > 0.0F ? static_cast<std::uint32_t>(light.gemTexels) : plants->quality == vegetation::PlantQuality::Film ? 768U : 512U; e.planarShadows = light.planar; e.planarShadowHeight = light.planarHeight; e.lightProbeMeters = light.probeMeters; e.lightProbeBounces = static_cast<std::uint32_t>(light.probeBounces); e.shadowSoftnessRadians = light.sunSize * 0.017453293F; }
             if (light.dark > 0.0F) { const float left = 1.0F - light.dark; auto& e = view.environment; e.sunIntensity *= left; e.skyColor = {e.skyColor.x * left, e.skyColor.y * left, e.skyColor.z * left}; e.groundColor = {e.groundColor.x * left, e.groundColor.y * left, e.groundColor.z * left}; }
             view.vegetation = plants;

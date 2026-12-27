@@ -93,14 +93,18 @@ float3 HashDir(uint id) {
     float z = 2.0F * Unit(Pcg(id ^ 0x27D4EB2Du)) - 1.0F, a = 2.0F * kPi * Unit(Pcg(id ^ 0x165667B1u)), r = sqrt(max(0.0F, 1.0F - z * z));
     return float3(r * cos(a), z, r * sin(a));
 }
-float Noise(float3 p, uint s) {
+// One piece of code however often it is used: shaders that ask for it start much faster
+#ifndef DVE_KEPT
+#define DVE_KEPT
+#endif
+DVE_KEPT float Noise(float3 p, uint s) {
     int3 i = int3(floor(p)); float3 f = p - float3(i), w = f * f * (3.0F - 2.0F * f);
     float4 a = float4(Unit(Hash3(i, s)), Unit(Hash3(i + int3(1, 0, 0), s)), Unit(Hash3(i + int3(0, 1, 0), s)), Unit(Hash3(i + int3(1, 1, 0), s)));
     float4 b = float4(Unit(Hash3(i + int3(0, 0, 1), s)), Unit(Hash3(i + int3(1, 0, 1), s)), Unit(Hash3(i + int3(0, 1, 1), s)), Unit(Hash3(i + int3(1, 1, 1), s)));
     float4 c = lerp(a, b, w.z); float2 e = lerp(c.xz, c.yw, w.x);
     return lerp(e.x, e.y, w.y) * 2.0F - 1.0F;
 }
-float Fbm(float3 p, int n, uint s) { float t = 0.0F, a = 0.5F, m = 0.0F; [loop] for (int i = 0; i < n + gMore; ++i) { t += a * Noise(p, s + uint(i) * 1013u); m += a; p = p * 2.03F + 7.1F; a *= 0.5F; } return t / m; }
+DVE_KEPT float Fbm(float3 p, int n, uint s) { float t = 0.0F, a = 0.5F, m = 0.0F; [loop] for (int i = 0; i < n + gMore; ++i) { t += a * Noise(p, s + uint(i) * 1013u); m += a; p = p * 2.03F + 7.1F; a *= 0.5F; } return t / m; }
 float3 NoiseGrad(float3 p, uint s) { float4 c = 0; [loop] for (int i = 0; i < 4 + gMore; ++i) c[i] = Noise(p + (i == 1 ? float3(.12F, 0, 0) : i == 2 ? float3(0, .12F, 0) : i == 3 ? float3(0, 0, .12F) : float3(0, 0, 0)), s); return (c.yzw - c.x) / .12F; }
 void Basis(float3 n, out float3 t, out float3 b) { t = normalize(abs(n.y) < .9F ? cross(float3(0, 1, 0), n) : cross(float3(1, 0, 0), n)); b = cross(n, t); }
 
@@ -135,7 +139,7 @@ float CrackLine(Prim p, float3 x, float3 n, out float3 slope) {
     return dark;
 }
 // First crack or guest that a ray inside the crystal meets before `len`
-bool FlawHit(Prim p, float3 o, float3 d, float len, out float t, out float3 n, out Flaw found) {
+DVE_KEPT bool FlawHit(Prim p, float3 o, float3 d, float len, out float t, out float3 n, out Flaw found) {
     t = len; n = 0; found = (Flaw)0; bool hit = false; float3 r = o - p.center;
     for (uint i = p.chipCount; i < p.flawCount; ++i) {
         Flaw f = FlawAt(p, i); float3 w = r - f.p; float b = dot(w, d);
@@ -164,17 +168,36 @@ float3 GuestColor(Material m, Flaw f) { return m.guest.xyz * (.6F + .8F * Unit(P
 // ---- smooth domes --------------------------------------------------------------
 float3 DomeAxes(Prim p) { return planes[p.planeStart + p.planeCount].xyz; }
 float3 DomeSpace(Prim p, float3 v) { return float3(dot(v, p.u), dot(v, p.axis), dot(v, p.v)) / DomeAxes(p); } // the dome becomes a ball of radius 1
-float3 DomeNormal(Prim p, float3 q) { float3 k = q / DomeAxes(p); return normalize(p.u * k.x + p.axis * k.y + p.v * k.z); }
+// Tumbled stones (Pebble in mineral_specimens.hpp): the row holds an exponent after the axes, and the next one how they narrow
+float DomeRound(Prim p) { return planes[p.planeStart + p.planeCount].w; }
+float3 DomeTaper(Prim p) { return planes[p.planeStart + p.planeCount + 1].xyz; }
+float RoundNorm(float3 q, float e) { const float3 a = max(abs(q), 1e-6F); const float big = max(a.x, max(a.y, a.z)); return big * pow(dot(pow(a / big, e), 1), 1 / e); }
+// Below 0 inside, 0 on the skin, about 1 one half width outside
+float DomeGauge(Prim p, float3 r) { const float3 q = DomeSpace(p, r); const float e = DomeRound(p); return e > 0 ? RoundNorm(q, e) - 1 - dot(DomeTaper(p), q * DomeAxes(p)) : length(q) - 1; }
+float3 DomeNormal(Prim p, float3 q) {
+    float3 k = q / DomeAxes(p); const float e = DomeRound(p); if (e > 0) k = pow(max(abs(q), 1e-6F) / RoundNorm(q, e), e - 1) * sign(q) / DomeAxes(p) - DomeTaper(p);
+    return normalize(p.u * k.x + p.axis * k.y + p.v * k.z);
+}
+// The skin of a tumbled stone met by a line, from far on one side. The sum below is convex along the line, so Newton's steps never overshoot
+bool RoundMeet(Prim p, float3 a, float3 b, float side, out float t) {
+    const float e = DomeRound(p); const float3 h = DomeAxes(p), w = DomeTaper(p) * h; const float bb = dot(b, b), mid = -dot(a, b) / bb; t = mid + side * 6.0F / sqrt(bb);
+    [loop] for (int i = 0; i < 12 + gMore; ++i) {
+        const float3 q = a + b * t; const float n = RoundNorm(q, e), f = n - 1 - dot(w, q); const float3 g = pow(max(abs(q), 1e-6F) / n, e - 1) * sign(q) - w; const float s = dot(g, b); if (s * side <= 1e-5F) return false;
+        const float step_ = f / s; t -= step_; if (abs(step_) < 1e-6F) return true;
+    }
+    const float3 q = a + b * t; return abs(RoundNorm(q, e) - 1 - dot(w, q)) < 2e-3F;
+}
 bool DomeSpan(Prim p, float3 r, float3 d, out float near_, out float far_) {
-    float3 a = DomeSpace(p, r), b = DomeSpace(p, d); float bb = dot(b, b), ab = dot(a, b), q = ab * ab - bb * (dot(a, a) - 1); near_ = far_ = 0; if (q < 0) return false; q = sqrt(q); near_ = (-ab - q) / bb; far_ = (-ab + q) / bb; return true;
+    float3 a = DomeSpace(p, r), b = DomeSpace(p, d); if (DomeRound(p) > 0) { far_ = 0; return RoundMeet(p, a, b, -1, near_) && RoundMeet(p, a, b, 1, far_); } float bb = dot(b, b), ab = dot(a, b), q = ab * ab - bb * (dot(a, a) - 1); near_ = far_ = 0; if (q < 0) return false; q = sqrt(q); near_ = (-ab - q) / bb; far_ = (-ab + q) / bb; return true;
 }
 
 // ---- inside a crystal ---------------------------------------------------------
-float ExitCrystal(uint i, float3 o, float3 d, out float3 n) {
+DVE_KEPT float ExitCrystal(uint i, float3 o, float3 d, out float3 n) {
     Prim p = prims[i]; float3 r = o - p.center; float tf = 1e30F; n = d;
     if (p.planeCount == 0) { float b = dot(r, d); tf = max(0, -b + sqrt(max(0, b * b - dot(r, r) + p.halfW * p.halfW))); n = normalize(r + d * tf); return tf; }
     for (uint k = 0; k < p.planeCount; ++k) { float4 q = planes[p.planeStart + k]; float dn = dot(q.xyz, d); if (dn > 1e-9F) { float t = (q.w - dot(q.xyz, r)) / dn; if (t < tf) { tf = t; n = q.xyz; } } }
-    if (p.dome > 0) { float a, b; if (DomeSpan(p, r, d, a, b) && b < tf) { tf = b; n = DomeNormal(p, DomeSpace(p, r + d * b)); } }
+    if (p.dome > 0 && DomeRound(p) > 0) { float b; if (RoundMeet(p, DomeSpace(p, r), DomeSpace(p, d), 1, b) && b < tf) { tf = max(b, 0); n = DomeNormal(p, DomeSpace(p, r + d * tf)); } }
+    else if (p.dome > 0) { float a, b; if (DomeSpan(p, r, d, a, b) && b < tf) { tf = b; n = DomeNormal(p, DomeSpace(p, r + d * b)); } }
     for (uint c = 0; c < p.chipCount; ++c) { float4 q = planes[p.flawStart + c * 2]; float3 w = r - q.xyz; float b = dot(w, d), e = dot(w, w) - q.w * q.w; if (e <= 0 || b >= 0) continue; float s = b * b - e; if (s <= 0) continue; float t = -b - sqrt(s); if (t < tf) { tf = t; n = -(w + d * t) / q.w; } }
     return max(tf, 0);
 }
@@ -183,7 +206,7 @@ float3 ToLocal(Prim p, float3 x) { float3 r = x - p.center; return float3(dot(r,
 float2 FaceDistances(Prim p, float3 x) {
     float a = 1e9F, b = 1e9F; float3 r = x - p.center; if (p.planeCount == 0) return p.halfW - length(r);
     for (uint k = 0; k < p.planeCount; ++k) { float4 q = planes[p.planeStart + k]; float e = q.w - dot(q.xyz, r); if (e < a) { b = a; a = e; } else b = min(b, e); }
-    if (p.dome > 0) { float3 h = DomeAxes(p); float e = (1 - length(DomeSpace(p, r))) * min(h.x, min(h.y, h.z)); if (e < a) { b = a; a = e; } else b = min(b, e); }
+    if (p.dome > 0) { float3 h = DomeAxes(p); float e = -DomeGauge(p, r) * min(h.x, min(h.y, h.z)); if (e < a) { b = a; a = e; } else b = min(b, e); }
     return float2(a, b);
 }
 
@@ -300,7 +323,7 @@ float3 Rainbow(float x) { return .55F + .45F * cos(6.2831853F * (x + float3(0, .
 float3 FaceNormal(uint i, float3 x) {
     Prim p = prims[i]; float3 r = x - p.center, n = 0; float a = 1e9F; if (p.planeCount == 0) return normalize(r);
     for (uint k = 0; k < p.planeCount; ++k) { float4 q = planes[p.planeStart + k]; float e = q.w - dot(q.xyz, r); if (e < a) { a = e; n = q.xyz; } }
-    if (p.dome > 0) { float3 h = DomeAxes(p), q = DomeSpace(p, r); float e = (1 - length(q)) * min(h.x, min(h.y, h.z)); if (e < a) { a = e; n = DomeNormal(p, q); } }
+    if (p.dome > 0) { float3 h = DomeAxes(p), q = DomeSpace(p, r); float e = -DomeGauge(p, r) * min(h.x, min(h.y, h.z)); if (e < a) { a = e; n = DomeNormal(p, q); } }
     for (uint c = 0; c < p.chipCount; ++c) { float4 q = planes[p.flawStart + c * 2]; float3 w = q.xyz - r; float l = length(w), e = l - q.w; if (e < a) { a = e; n = w / l; } }
     return n;
 }

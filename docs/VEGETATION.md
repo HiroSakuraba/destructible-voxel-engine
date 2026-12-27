@@ -425,7 +425,7 @@ Whole specimens of the crystal library, with exact faces and clear crystals that
 
 ## Cut gems: `gem:NAME`
 
-diamond, ruby, sapphire, pink-sapphire, yellow-sapphire, emerald, aquamarine, morganite, heliodor, amethyst, citrine, smoky-quartz, rose-quartz, garnet, tsavorite, mandarin-garnet, demantoid, topaz, blue-topaz, peridot, rubellite, chrome-tourmaline, indicolite, paraiba, spinel, tanzanite, zircon, iolite, kunzite, white-opal, black-opal, fire-opal, boulder-opal, crystal-opal, star-sapphire, star-ruby, cats-eye, moonstone, labradorite, alexandrite
+diamond, ruby, sapphire, pink-sapphire, yellow-sapphire, emerald, aquamarine, morganite, heliodor, amethyst, citrine, smoky-quartz, rose-quartz, garnet, tsavorite, mandarin-garnet, demantoid, topaz, blue-topaz, peridot, rubellite, chrome-tourmaline, indicolite, paraiba, spinel, tanzanite, zircon, iolite, kunzite, white-opal, black-opal, fire-opal, boulder-opal, crystal-opal, star-sapphire, star-ruby, cats-eye, moonstone, labradorite, alexandrite, jade, malachite, rhodochrosite, tigers-eye, olivine, ocean-jasper.
 
 How strongly each bends light, its fire and its doubling come from published tables: [MINERAL_VALUES.md](MINERAL_VALUES.md). Body colours are matched to photographs.
 
@@ -436,7 +436,7 @@ For smaller ones there is `gem_voxels`: see below.
 
 ### Cutting a stone: `work=`
 
-Whole rounds of facets: `tier:-43:0/96:8:0.6:600x3` (arm angle, below 0 under the rim; first tooth / teeth; how many; height; lap x passes). Each facet keeps the scratches of its lap.
+Whole rounds of facets: `tier:-43:0/96:8:0.6:600x3` (arm angle, below 0 under the rim; first tooth / teeth; how many; height; lap x passes). Each facet keeps the scratches of its lap. A last `:fan` puts pairs of facets that many teeth to either side of each place, as in a princess or an oval.
 `dop:1.5:30:0.4` moves the stone to another stick: crooked by so many degrees, towards that way, turned by so many teeth. `dop=1` (wax) or `2` (glue), below 0 underneath, shows the stick through a clear stone.
 
 `work=` sends a stone without a dome (`cut=rough` or a faceted cut) over the machines, step by step, separated by `;`. Lengths are in half widths of the uncut stone.
@@ -446,7 +446,7 @@ Whole rounds of facets: `tier:-43:0/96:8:0.6:600x3` (arm angle, below 0 under th
 | `saw:x,y,z:distance` | table saw: takes off all that lies beyond, and the blade's own width | `saw:0,1,0:0.6` |
 | `grind:x,y,z:depth` | wheel: wears a layer off one side | `grind:0,1,0:0.05` |
 | `facet:angle:tooth/teeth:height` | faceting arm (0 to 90 degrees; negative: below the rim) and index wheel | `facet:42:8/96:0.6` |
-| `cab:ratio:edge:outline` | cabochon: flat back, straight edge, dome (0 oval, 1 pear, 2 boat); a stone too tall loses from the back | `cab:1.3:0.12` |
+| `cab:ratio:edge:outline` | cabochon: flat back, straight edge, dome (0 oval, 1 pear, 2 boat); a stone too tall loses from the back. A fourth number 1 (`cab:1.3:0.12:0:1`) puts the dome where the sawn sides leave most room | `cab:1.3:0.12` |
 | `wear:depth` | dome on the wheel | `wear:0.02` |
 | `sand:grit x passes` | finer and finer grit; a wheel only reaches scratches near its own depth, so none may be left out | `sand:600x4` |
 
@@ -467,14 +467,14 @@ plants, rocks and ground keep `voxels`, or stay polygons. On a `place` or `plant
 All of them together get 12 million outer faces, about 2 GB on the graphics card, shared by the copies: one round stone may be about 1700 cubes wide, each of ten about 500.
 If less than that was asked for, the cubes are the smallest that fit, and dve_player says how large they became. The rock that crystals grow on, metals and ores are solid through and stop at about 230 cubes a side.
 
-`light sky=jewel` lights them as a jeweler's window does: many small lamps in a dim room.
+`light sky=jewel` lights them as a jeweler's window does: many small lamps in a dim room. `room_lamps=0.5` halves those lamps (0 to 4); `dark=` dims the rest of the room.
 
 - Cutter: `cutter` (0 a beginner, 1 a master: how even the facets are and how close their angles come to the best ones for that stone), `facets`
   (main facets round a brilliant), `star` and `halves` (length of the small facets of the crown and below), `culet` (the flat at the bottom tip)
 - Light: `doubling` (back edges seen twice, as in peridot and zircon; film quality), `two_color` (a different colour along the stone, as in tanzanite and
   iolite), `red_glow` (red light that ruby and spinel give back)
 
-- Cut: `cut` (round, oval, cushion, pear, marquise, trilliant, emerald, asscher, baguette, princess, rose, cabochon, freeform, rough), `ratio` (length to width),
+- Cut: `cut` (round, oval, cushion, pear, marquise, trilliant, emerald, asscher, baguette, princess, rose, cabochon, freeform, tumbled, ball, rough), `ratio` (length to width),
   `table` (size of the flat top), `crown` and `pavilion` (angles in degrees above and below the rim), `girdle` (thickness of the rim), `dome` (height of a
   cabochon), `wobble` (0 machine cut, 1 old hand cut). `freeform` is a polished slab with an outline of its own. `rough` is a broken piece
   still in its rock, with `rock` (how much of it is covered) and `rock_color`. There is no heart: only shapes that bulge everywhere can be cut this way.
@@ -501,6 +501,40 @@ If less than that was asked for, the cubes are the smallest that fit, and dve_pl
   - `polish` (0 as sawn, 1 a mirror) and `wet` (water on a ground face shows what polish will bring).
   - Star: `rays` (4, 6 or 12). The star and the band of a cat's-eye follow the sun.
   - Alexandrite: `warm` (0 green daylight, 1 red candle light). Without it the light of the scene decides.
+
+### Stones that light goes into: jade, malachite, rhodochrosite, tigers-eye, olivine
+
+These are not clear, and they are not paint either. The ray of the eye goes into the stone and is followed step by step; at every step the mineral says how much
+light it swallows and how much it turns aside, and how much light has seeped there is worked out from the skin all round. So a thin edge glows, a lamp behind the
+stone shines through, clouds and veins lie at their own depth and thick places are deeper in colour. Any cut works, polygons and voxels, game and film quality.
+
+- Shape: also `cut=tumbled` (rolled smooth, no two alike; `roundness` 2 an egg .. 8 a box with soft corners, `uneven` 0 to 1) and `cut=ball` (`ratio` makes an egg of it).
+- `translucence` (0.1 to 10, 1 is usual): how far light gets before it is turned aside. `depth`: how much it swallows on the way.
+- `color`: a thick piece in white light. `second_color` and `third_color` with their shares `second` and `third` (0 to 1): pale clouds and rich wisps of jade, pale and dark
+  layers of malachite and rhodochrosite, blue and dark stripes of tiger's eye, chrome diopside and black spinel between the grains of olivine.
+- `patch`: size of the pattern. `veins` (white in jade, dark seams between the bands, share of bronze pyroxene in olivine), `specks` (black chromite), `cells` (how much each healed
+  piece or grain differs), `skin` with `skin_color` (iron that crept in from outside), `layers` (malachite and rhodochrosite: how fine the bands are), `bend` (how strongly they wave), `silk` with `silk_color` (the band of light in
+  tiger's eye; it glides when the stone, the light or the eye moves).
+- In tiger's eye `veins` is the share of ironstone, steel-grey hematite and red jasper, between the layers, and `cells` is how sharply the threads are kinked.
+- `cut=rough` takes a crust like the opals: `crust=claystone rock_color=#7a4a22 rock=0.35` is jade in its brown weathered rind.
+- `olivine` is `cut=rough` in `crust=basalt`; `rock` says how much basalt is left.
+
+### Ocean jasper: `gem:ocean-jasper`
+
+Grown in the order nature did it: balls of radiating chalcedony first (rings, a heart, a rim; shells run round whole clusters), green moss like fur between them, agate in layers along the walls of
+what was left, and hollows in the middle lined with small quartz crystals that the eye can look down into. Elsewhere iron ran through in red and yellow streaks.
+
+- `style`: moss, tidepool, leopard, sunset, kelp, pearl, harbor, ember or forest. Without it the seed picks one. `variety` (0 to 3, 1 is usual): how far a seed strays from its style in colours and shares.
+- Shares from 0 to 1: `orbs`, `agate`, `jasper`, `hollows`. `orb_size` (0.2 to 4), `rings` (how fine), `druse` (size of the crystals in the hollows), `patch`, `bend`, `translucence`.
+- Colours: `color` (moss), `ring_color`, `heart_color`, `agate_color`, `jasper_color`, `streak_color`.
+- The hollows are drawn, not cut out: the outline of the stone and its cubes stay whole.
+
+### Broken pieces: `cut=rough`
+
+Jade, malachite, rhodochrosite, tiger's eye and ocean jasper break like real tough stone: a block with few large faces, shells knocked off its faces and edges, faint rings round the place that was struck and a
+hackly surface. The surface is real, for polygons, voxels and shadows alike. Weathered skin (`skin`) stays only where nothing broke off, and ridges are bruised white.
+
+- `broken` (0 many faces, 1 few), `chips` (0 to 1: how much has flown off), `hackly` (0 to 3: how coarse the fresh surface is), `wet` (0 dry and dull to 1 washed).
 
 ## Metals as they are found: `metal:NAME`
 

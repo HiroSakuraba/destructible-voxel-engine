@@ -87,7 +87,7 @@ bool SurfaceAtPixel(int2 pixel, out float3 centre, out float3 normal) {
     if (!okR || (okL && abs(length(left - camera) - centreDistance) < abs(length(right - camera) - centreDistance))) dx = centre - left;
     if (!okD || (okU && abs(length(up - camera) - centreDistance) < abs(length(down - camera) - centreDistance))) dy = centre - up;
     float3 n = cross(dx, dy);
-    if (dot(n, n) < 1.0e-14F) return false;
+    if (dot(n, n) <= 1.0e-10F * dot(dx, dx) * dot(dy, dy)) return false; // measured against the pixel, which is tiny on things seen closely
     n = normalize(n);
     if (dot(n, camera - centre) < 0.0F) n = -n;
     normal = n;

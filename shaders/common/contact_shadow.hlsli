@@ -7,7 +7,7 @@ float ContactShadow(int2 pixel, float3 p, float3 n, float3 toLight, float away) 
     if (dot(n, toLight) <= 0.02F) return 1.0F; // turned away: shaded as such already
     const float3 camera = gCameraPosition.xyz; const float seen = length(p - camera);
     const float reach = min(min(gContact.x, 0.08F * seen), 0.95F * away); if (reach <= 0.0F) return 1.0F;
-    const uint steps = clamp((uint)gContact.y, 4u, 64u); const float jitter = frac(52.9829189F * frac(dot(float2(pixel), float2(0.06711056F, 0.00583715F))));
+    const uint steps = clamp((uint)gContact.y, 4u, 64u); const float jitter = frac(52.9829189F * frac(dot(float2(pixel), float2(0.06711056F, 0.00583715F))) + 0.61803399F * float(asuint(gParams.w) - 1u));
     const float3 from = p + n * (0.0012F * seen);
     [loop] for (uint i = 0u; i < steps; ++i) {
         const float part = (float(i) + 0.3F + 0.7F * jitter) / float(steps); const float3 q = from + toLight * (reach * part);

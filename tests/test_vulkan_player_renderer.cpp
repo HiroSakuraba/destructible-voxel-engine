@@ -274,6 +274,7 @@ void check_still_maps(std::uint32_t width, std::uint32_t height) {
         }
         std::cout << "still shadow maps, " << (lamp ? "lamp" : "sun") << ": same pictures\n";
     }
+}
 
 // Two characters of one model whose material brings its own pictures share them, whichever poses they are first seen in.
 void check_shared_pictures(std::uint32_t width, std::uint32_t height) {

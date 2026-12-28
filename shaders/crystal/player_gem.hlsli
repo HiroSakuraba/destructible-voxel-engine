@@ -85,6 +85,7 @@ float3 TorchGlow(Material m, Prim p, float3 x, float3 v, float len) {
 float3 GemEffect(Material m, Prim p, float3 x, float3 v, float3 n, float len, float ior, out float left) {
     const int kind = int(m.gem.y + .5F); const float strength = m.gem.z, scale = max(m.gem.w, .05F); const float3 from = m.seamFrom.xyz, l = ToLocal(p, x) / p.halfW + from; left = 1; float3 sum = 0; bool shows;
     const float3 above = float3(0, 1, 0), strong = normalize(gToSun * dot(gSunLight, .333F) + above * .12F * dot(SkyDiffuse(above), .333F)), half_ = normalize(strong + gBack); // the strongest light: the sun, or without one the sky
+#ifndef DVE_NO_OPAL
     if (kind == 1) { // opal: ordered patches of tiny balls, each a mirror for one colour at one angle
         const int kind_ = int(m.opal.x + .5F); const float mix_ = m.opalMore.x, soft_ = m.opalMore.y; const float3 lit = Lit(n), place = l / scale + Unit(p.id) * 19.0F;
         if (m.opal.w > 0) { // boulder opal: a layer of opal on brown ironstone that breaks through it, grey, brown and rusty, with small pits
@@ -131,6 +132,8 @@ float3 GemEffect(Material m, Prim p, float3 x, float3 v, float3 n, float len, fl
         }
         return sum;
     }
+#endif
+#ifndef DVE_ONLY_OPAL
     if (kind == 2 || kind == 3) { // threads of rutile, all in a few directions: each throws the light into a band across itself
         // The dome is a lens over them: the star floats near the reflection of the strongest light and glides with it
         const int fans = kind == 3 ? 1 : max(int(m.gemTint.w * .5F + .5F), 2); const float wide = (kind == 3 ? .045F : .020F) * scale;
@@ -154,6 +157,7 @@ float3 GemEffect(Material m, Prim p, float3 x, float3 v, float3 n, float len, fl
         const float nm = (505.0F + 150.0F * hue + 26.0F * (Unit(Pcg(h ^ 5u)) - .5F)) * (.62F + .40F * abs(dot(v, g))), silk = .78F + .22F * Noise(float3(across * 6.0F, l.y * 3.0F, 1), 94u), crack = 1 - .8F * saturate(1 - abs(Fbm(l * 2.6F, 4, 90u)) * 26.0F);
         left = 1 - .4F * saturate(strength); const float3 c = GemSpectrum(nm); return light * lerp(c, dot(c, .333F), .05F) * m.gemTint.xyz * (strength * .30F * (.35F + .65F * rule) * silk * crack * smoothstep(-.30F, .05F, Fbm(l * 1.3F / scale, 3, 89u) + .12F));
     }
+#endif
     return 0;
 }
 // Alexandrite: how much of the light is as warm as a candle's
@@ -168,7 +172,11 @@ float3 GemRay(uint first, Prim c, Material m, float3 x, float3 d, float3 n, floa
     const float milk = m.cloud.x > 0 ? m.cloud.x * (.55F + .45F * saturate(.5F + Fbm(ToLocal(c, x) / c.halfW * m.cloud.y, 3, c.id))) / c.halfW : 0;
     // Light that haze spreads about inside, as a thick body and as a thin one
     const float3 lit = .5F * (SkyDiffuse(n) + SkyDiffuse(-n)) + gSunLight * (.26F + .16F * dot(n, gToSun)) / kPi, s = sqrt(gone / (gone + milk + 1e-4F)), thick = (1 - s) * (1 - .139F * s) / (1 + 1.17F * s); const float3 glow = thick * lerp(lit, Lit(n), .6F) * .6F;
-    float share = 1; float3 T = 1 - F; if (m.gem.y > .5F && m.gem.y < 5.5F) { if (m.gem.y < 1.5F) L += T * TorchGlow(m, c, o, v, run); L += T * GemEffect(m, c, o, v, n, run, ior, share); } T *= share;
+    float share = 1; float3 T = 1 - F; if (m.gem.y > .5F && m.gem.y < 5.5F) { 
+#ifndef DVE_NO_OPAL
+        if (m.gem.y < 1.5F) L += T * TorchGlow(m, c, o, v, run);
+#endif
+        L += T * GemEffect(m, c, o, v, n, run, ior, share); } T *= share;
     // The first stretch, one for all colours: feathers, needles and specks
     float at = 0; [loop] for (int j = 0; j < 6 + gMore && c.flawCount > c.chipCount; ++j) {
         float t; float3 fn; Flaw w; const float3 from = o + v * (at + 5e-5F); if (!FlawHit(c, from, v, run - at, t, fn, w)) break; at += t + 5e-5F; if (dot(fn, v) > 0) fn = -fn; const float cn = saturate(-dot(fn, v)); const float3 past = exp(-(gone + milk) * at);
@@ -202,13 +210,15 @@ float3 GemRay(uint first, Prim c, Material m, float3 x, float3 d, float3 n, floa
 float4 ShadeGem(uint first, Prim c, Material m, float3 x, float3 d, float3 n, float3 dx, float3 dy, float3 eye, bool cubes) {
     const float ior = m.zoneA.w; float blur = m.surface.x; gBack = -d; bool broken = false;
     [loop] for (int f_ = 0; f_ < int(m.seamFrom.w + .5F); ++f_) { const float4 q = planes[c.planeStart + f_]; if (q.w - dot(q.xyz, x - c.center) < 2e-3F * c.halfW) { broken = true; blur = .03F; } } // broken faces are glassy waves, whatever the wheels did elsewhere
-    if (cubes) return float4(max(GemRay(first, c, m, PushInside(first, x), d, dot(n, d) < -.02F ? n : normalize(n - d * (dot(n, d) + .02F)), ior, blur), 0), 1);
-    if (blur > .02F) { const float3 l = ToLocal(c, x) / c.halfW; n = normalize(n + .26F * float3(Noise(l * 2.3F, 31u), Noise(l * 2.3F + 4, 32u), Noise(l * 2.3F + 9, 33u)) + .07F * float3(Noise(l * 9.0F, 34u), Noise(l * 9.0F + 4, 35u), Noise(l * 9.0F + 9, 36u))); if (dot(n, d) > -.02F) n = normalize(n - d * (dot(n, d) + .02F)); } // broken, not polished: glassy waves
-    float3 sum = 0; const int rays = m.gem.x > 9 ? 6 : 2; // facets are smaller than pixels, so several rays each
+    if (!cubes && blur > .02F) { const float3 l = ToLocal(c, x) / c.halfW; n = normalize(n + .26F * float3(Noise(l * 2.3F, 31u), Noise(l * 2.3F + 4, 32u), Noise(l * 2.3F + 9, 33u)) + .07F * float3(Noise(l * 9.0F, 34u), Noise(l * 9.0F + 4, 35u), Noise(l * 9.0F + 9, 36u))); if (dot(n, d) > -.02F) n = normalize(n - d * (dot(n, d) + .02F)); } // broken, not polished: glassy waves
+    float3 sum = 0; const int rays = cubes ? 1 : m.gem.x > 9 ? 6 : 2; // facets are smaller than pixels, so several rays each
     [loop] for (int i = 0; i < rays + gMore; ++i) {
         const float2 j = frac(float2(.7548777F, .5698403F) * float(i + 1)) - .5F; const float3 e = normalize(x + dx * j.x + dy * j.y - eye); Hit h = (Hit)0; h.t = 1e30F; h.prim = kNoPrim; HitPrim(first, eye, e, h);
         float3 at = x, f = n, w = d; if (h.prim != kNoPrim) { at = eye + e * h.t; f = blur > .02F ? n : ReliefNormal(m, first, at, h.n); w = e; } if (dot(f, w) > -.005F) f = normalize(f - w * (dot(f, w) + .005F));
-        const float3 one = GemRay(first, c, m, at, w, f, ior, blur); sum += one / (1 + .08F * max(one.x, max(one.y, one.z))); // one glint must not drown the pixel
+        if (cubes) { at = PushInside(first, x); f = dot(n, d) < -.02F ? n : normalize(n - d * (dot(n, d) + .02F)); w = d; }
+        // The only call: drivers copy the whole of it to every place it is called from, and need as much longer
+        const float3 one = GemRay(first, c, m, at, w, f, ior, blur); if (cubes) return float4(max(one, 0), 1);
+        sum += one / (1 + .08F * max(one.x, max(one.y, one.z))); // one glint must not drown the pixel
     }
     sum /= float(rays);
     const float frost = broken ? 0 : FaceFrost(c, m, x); if (frost > .001F) { // ground, not polished: tiny scratches spread the light, colours look as through milk

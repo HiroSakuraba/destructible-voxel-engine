@@ -412,6 +412,7 @@ public:
             return false;
         }
         device_ = options_.pipelineCacheFile.empty() ? std::make_unique<rhi::VulkanDevice>() : std::make_unique<rhi::VulkanDevice>(options_.pipelineCacheFile);
+        device_->build_pipelines_in_background(true); // the first start of a game waits for the slowest shader, not for all of them in turn
         if (device_->status() != rhi::DeviceStatus::Ready) {
             set_error(error, "Vulkan device unavailable: " + std::string(device_->device_loss_reason()));
             return false;

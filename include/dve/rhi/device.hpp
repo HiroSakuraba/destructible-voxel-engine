@@ -590,6 +590,9 @@ public:
     // Destroying it (or the device) first waits for the compiler. Devices without this compile at once.
     [[nodiscard]] virtual GraphicsPipelineHandle create_graphics_pipeline_async(
         const GraphicsPipelineDesc& desc, std::string* error = nullptr) { return create_graphics_pipeline(desc, error); }
+    // From now on create_graphics_pipeline() does not wait for the driver either, so that several shaders are translated at the
+    // same time. Such pipelines can be bound at once: submitting waits for the ones it draws with, and reports what went wrong.
+    virtual void build_pipelines_in_background(bool on) noexcept { (void)on; }
     [[nodiscard]] virtual PipelineBuildState graphics_pipeline_state(GraphicsPipelineHandle handle, std::string* error = nullptr) {
         (void)error; return handle ? PipelineBuildState::Ready : PipelineBuildState::Failed;
     }

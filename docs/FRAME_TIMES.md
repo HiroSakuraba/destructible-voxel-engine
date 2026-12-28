@@ -101,3 +101,23 @@ last column above, measured again in turn with the new one:
 
 "Before" includes copying every picture back, which only happens without a window. In a window the same game took 27.3 ms
 and now 16.5, as long as a 60 Hz screen takes to show one picture.
+
+## The first start
+
+The first time a shader is used on a computer, the graphics driver translates it, and keeps the result: the player in
+`vulkan-shaders.bin` in the save folder, some drivers in a place of their own as well, one for each program file. So a first
+start is measured with a copy of the player under a new name and an empty save folder. `DVE_PSO_TIMES=1` prints each shader.
+The gem workshop, Core i7-4790K, Arc B580, seconds:
+
+| Shader | Alone |
+| --- | --- |
+| every ordinary surface (`live_ibl_material_ps`) | 44 |
+| opals; before, one shader for all crystals and gems | 27; 73 |
+| the finished picture | 13 |
+| plants, and once more for water drops | 12 + 12 |
+| all others together | 6 |
+| **whole start, one after the other, before** | **160** |
+| **whole start, side by side, now** | **56** |
+
+A driver copies a function to every place it is called from, and needs more than twice as long for twice as much. Calling a big
+one from a single place, and a shader for each kind of thing, help; `[noinline]` makes the file smaller and the driver no faster.

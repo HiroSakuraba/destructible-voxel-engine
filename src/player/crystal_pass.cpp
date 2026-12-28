@@ -2,10 +2,9 @@
 
 #include <algorithm>
 #include <bit>
-#include <chrono>
 #include <cmath>
 #include <cstring>
-#include <thread>
+#include <optional>
 
 #include "dve/crystal_finder.hpp"
 #include "dve/geology/specimen_presets.hpp"
@@ -111,7 +110,7 @@ struct CrystalPass::Scene {
     std::vector<geo::SpecimenPrimGPU> primData;
     rhi::BufferHandle nodes, refs, prims, planes, tris, materials;
     std::size_t bytes[6]{};
-    bool solid{}; // light goes into its stones and spreads there: player_stone_ps
+    std::uint8_t shading{}; // Shading: which shader draws it
 };
 
 // The clear crystals of one specimen in one object
@@ -186,7 +185,8 @@ CrystalPass::~CrystalPass() {
     destroy_targets();
     for (auto& [id, entry] : entries_) release(*entry);
     entries_.clear();
-    for (const rhi::GraphicsPipelineHandle p : {depthPipeline_, shadePipeline_, stonePipeline_, copyPipeline_, guidePipeline_}) if (p) (void)device_.destroy_graphics_pipeline(p, &ignored);
+    for (const rhi::GraphicsPipelineHandle p : {depthPipeline_, copyPipeline_, guidePipeline_}) if (p) (void)device_.destroy_graphics_pipeline(p, &ignored);
+    for (const rhi::GraphicsPipelineHandle p : shadePipelines_) if (p) (void)device_.destroy_graphics_pipeline(p, &ignored);
     for (const rhi::BindGroupLayoutHandle l : {sceneLayout_, drawLayout_, copyLayout_}) if (l) (void)device_.destroy_bind_group_layout(l, &ignored);
     for (const rhi::BufferHandle b : {frameConstants_, drawConstants_, copyConstants_}) if (b) (void)device_.destroy_buffer(b, &ignored);
 }
@@ -203,13 +203,30 @@ rhi::BufferHandle CrystalPass::store(const void* data, std::size_t bytes, rhi::B
 }
 
 namespace {
-bool solid_stones(const geo::SpecimenScene& s) { return std::any_of(s.materials.begin(), s.materials.end(), [](const geo::SpecimenMaterial& m) { return m.effect == geo::GemEffect::Body; }); }
+// Drivers translate a shader anew for every place a function is called from, and need more than twice as long for one twice as
+// big. So each kind of stone has a shader of its own, and only a scene with several kinds takes the one that can do them all.
+enum class Shading : std::uint8_t { Mixed, Solid, Clear, Gem, Opal };
+Shading shading_of(const geo::SpecimenScene& s) {
+    if (std::any_of(s.materials.begin(), s.materials.end(), [](const geo::SpecimenMaterial& m) { return m.effect == geo::GemEffect::Body; })) return Shading::Solid;
+    std::optional<Shading> all; bool several = false;
+    const auto add = [&](const geo::SpecimenMaterial& m) {
+        if (m.kind != geo::OpticKind::Clear) return;
+        const Shading one = !(m.reflections > 0.0F) ? Shading::Clear : m.effect == geo::GemEffect::Opal ? Shading::Opal : Shading::Gem;
+        several = several || (all && *all != one); all = one;
+    };
+    for (const geo::SpecimenMaterial& m : s.materials) add(m);
+    if (several) { // are they all in use?
+        all.reset(); several = false;
+        for (const auto& c : s.crystals) add(s.materials[c.material]);
+    }
+    return several ? Shading::Mixed : all.value_or(Shading::Clear);
+}
 } // namespace
 
 std::shared_ptr<CrystalPass::Scene> CrystalPass::scene_for(const std::shared_ptr<const geo::SpecimenScene>& scene, std::string* error) {
     if (auto known = scenes_[scene.get()].lock()) return known;
     auto out = std::make_shared<Scene>(device_);
-    out->source = scene; out->solid = solid_stones(*scene);
+    out->source = scene; out->shading = static_cast<std::uint8_t>(shading_of(*scene));
     geo::SpecimenBuffers b = geo::pack_specimen(*scene);
     const std::vector<std::uint32_t> parents = geo::specimen_parents(*scene);
     for (std::size_t i = 0; i < parents.size() && i < b.prims.size(); ++i) b.prims[i].pad = std::bit_cast<float>(parents[i]);
@@ -547,15 +564,18 @@ std::vector<std::uint64_t> CrystalPass::prune() {
 
 rhi::PipelineBuildState CrystalPass::prepare(bool wait, const CrystalOptics& optics, std::string* error) {
     if (!sceneLayout_ && !create(error)) return rhi::PipelineBuildState::Failed;
-    // Drivers need long for either shader, so only what is there is made ready
-    const std::array<rhi::GraphicsPipelineHandle*, 2> all{&shadePipeline_, &stonePipeline_}; std::array<bool, 2> needed{};
-    for (const auto& p : optics.placements) if (p.scene) needed[solid_stones(*p.scene) ? 1U : 0U] = true;
-    for (std::size_t i = 0; i < 2U; ++i) {
-        if (!needed[i] || *all[i]) continue;
+    // Drivers need long for each of these shaders, so only what is there is made ready
+    struct Kind { const char* name; std::span<const std::byte> (*shader)() noexcept; };
+    static constexpr std::array<Kind, 5> kinds{{{"clear crystals and gems", shader_blobs::player_crystal_ps}, {"solid stones", shader_blobs::player_stone_ps},
+        {"clear crystals", shader_blobs::player_clear_ps}, {"gems", shader_blobs::player_gem_ps}, {"opals", shader_blobs::player_opal_ps}}};
+    std::array<bool, kinds.size()> needed{};
+    for (const auto& p : optics.placements) if (p.scene) needed[static_cast<std::size_t>(shading_of(*p.scene))] = true;
+    for (std::size_t i = 0; i < kinds.size(); ++i) {
+        if (!needed[i] || shadePipelines_[i]) continue;
         rhi::GraphicsPipelineDesc desc;
-        desc.debugName = i == 1U ? "solid stones" : "clear crystals";
+        desc.debugName = kinds[i].name;
         desc.vertexBytecode = code(shader_blobs::player_crystal_vs());
-        desc.fragmentBytecode = code(i == 1U ? shader_blobs::player_stone_ps() : shader_blobs::player_crystal_ps());
+        desc.fragmentBytecode = code(kinds[i].shader());
         desc.bindGroupLayouts = {sceneLayout_, drawLayout_};
         desc.vertexBuffer = rhi::VertexBufferLayoutDesc{32U, false};
         desc.vertexAttributes = {{0U, rhi::VertexFormat::Float4, 0U}, {1U, rhi::VertexFormat::Float4, 16U}};
@@ -564,16 +584,15 @@ rhi::PipelineBuildState CrystalPass::prepare(bool wait, const CrystalOptics& opt
         desc.cullMode = rhi::CullMode::Disabled;
         desc.depthTest = true;
         desc.depthWrite = false;
-        if (!(*all[i] = device_.create_graphics_pipeline_async(desc, error))) return rhi::PipelineBuildState::Failed;
+        // Where the picture has to wait for it, submitting does so, while the driver goes on with the other shaders
+        if (!(shadePipelines_[i] = wait ? device_.create_graphics_pipeline(desc, error) : device_.create_graphics_pipeline_async(desc, error))) return rhi::PipelineBuildState::Failed;
     }
     auto result = rhi::PipelineBuildState::Ready;
-    for (std::size_t i = 0; i < 2U; ++i) {
+    for (std::size_t i = 0; i < kinds.size(); ++i) {
         if (!needed[i]) continue;
-        auto state = rhi::PipelineBuildState::Building;
-        while ((state = device_.graphics_pipeline_state(*all[i], error)) == rhi::PipelineBuildState::Building && wait)
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        const auto state = device_.graphics_pipeline_state(shadePipelines_[i], error);
         if (state == rhi::PipelineBuildState::Failed) return state;
-        if (state == rhi::PipelineBuildState::Building) result = state;
+        if (state == rhi::PipelineBuildState::Building && !wait) result = state;
     }
     return result;
 }
@@ -768,7 +787,7 @@ bool CrystalPass::draw(const Frame& f, std::string* error) {
         desc.cullMode = rhi::CullMode::Disabled; desc.depthTest = true; desc.depthWrite = false;
         if (!(guidePipeline_ = device_.create_graphics_pipeline(desc, error))) return false;
     }
-    const auto first = [&](const Piece& p) { return p.scene->solid ? stonePipeline_ : shadePipeline_; };
+    const auto first = [&](const Piece& p) { return shadePipelines_[p.scene->shading]; };
     const rhi::CommandListHandle commands = device_.begin_commands(rhi::QueueKind::Graphics, "clear crystals", error);
     if (!commands) return false;
     const auto change = [&](rhi::TextureHandle t, ResourceState from, ResourceState to) { return !t || device_.transition_texture(commands, t, from, to, error); };

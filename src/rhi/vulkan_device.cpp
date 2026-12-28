@@ -50,6 +50,12 @@ std::string environment_text(const char* name) {
     return value != nullptr ? std::string(value) : std::string();
 }
 
+// DVE_PSO_TIMES=1 prints how long the driver took to translate each shader
+void note_build_time(const std::string& name, std::uint64_t nanoseconds) {
+    static const bool wanted = environment_flag("DVE_PSO_TIMES");
+    if (wanted) std::fprintf(stderr, "pipeline %.3f s: %s\n", static_cast<double>(nanoseconds) * 1.0e-9, name.c_str());
+}
+
 struct ValidationCounters {
     std::atomic<std::uint64_t> warnings{};
     std::atomic<std::uint64_t> errors{};
@@ -601,6 +607,7 @@ struct VulkanDevice::Impl {
         // While the driver still compiles on another thread (create_graphics_pipeline_async)
         std::future<GraphicsBuildResult> building;
         vk::ShaderModule buildingVertex{}, buildingFragment{};
+        bool waitAtSubmit{}; // build_pipelines_in_background()
     };
     struct TimestampPoolSlot {
         std::uint32_t generation{1};
@@ -785,6 +792,7 @@ struct VulkanDevice::Impl {
         cacheStats.graphicsTotalNanoseconds += nanoseconds;
         cacheStats.graphicsMaxNanoseconds = std::max(cacheStats.graphicsMaxNanoseconds, nanoseconds);
     }
+    bool buildInBackground{};
     // Takes over what the other thread made, waiting for it if need be
     bool finish_build(GraphicsPipelineSlot& slot, std::string* error) {
         const GraphicsBuildResult built = slot.building.get();
@@ -793,6 +801,8 @@ struct VulkanDevice::Impl {
         slot.buildingFragment = {}; slot.buildingVertex = {};
         slot.pipeline = built.pipeline;
         count_graphics_build(built.nanoseconds);
+        // What took long is written down at once, in case the game is not left in the ordinary way
+        if (built.result == vk::Success && built.nanoseconds > 2'000'000'000U) (void)flush_pipeline_cache();
         return check(built.result, "vkCreateGraphicsPipelines", error);
     }
 
@@ -3093,6 +3103,7 @@ ComputePipelineHandle VulkanDevice::create_compute_pipeline(const ComputePipelin
                                   impl_->pipelineCache,1U,&info,nullptr,&pipeline);
         const auto elapsed=static_cast<std::uint64_t>(std::chrono::duration_cast<
             std::chrono::nanoseconds>(std::chrono::steady_clock::now()-start).count());
+        note_build_time(desc.debugName, elapsed);
         ++impl_->cacheStats.computeAttempts;
         impl_->cacheStats.computeTotalNanoseconds+=elapsed;
         impl_->cacheStats.computeMaxNanoseconds=std::max(
@@ -3223,18 +3234,23 @@ VulkanDevice::Impl::GraphicsBuildResult VulkanDevice::Impl::build_graphics_pipel
     out.result = fn.createGraphicsPipelines(device, pipelineCache, 1U, &info, nullptr, &out.pipeline);
     out.nanoseconds = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
         std::chrono::steady_clock::now() - start).count());
+    note_build_time(desc.debugName, out.nanoseconds);
     return out;
 }
 
 GraphicsPipelineHandle VulkanDevice::create_graphics_pipeline(const GraphicsPipelineDesc& desc,
                                                                std::string* error) {
-    return create_graphics_pipeline_impl(desc, false, error);
+    const auto made = create_graphics_pipeline_impl(desc, impl_->buildInBackground, error);
+    if (made && impl_->buildInBackground) impl_->graphicsPipelines[made.index].waitAtSubmit = true;
+    return made;
 }
 
 GraphicsPipelineHandle VulkanDevice::create_graphics_pipeline_async(const GraphicsPipelineDesc& desc,
                                                                     std::string* error) {
     return create_graphics_pipeline_impl(desc, true, error);
 }
+
+void VulkanDevice::build_pipelines_in_background(bool on) noexcept { impl_->buildInBackground = on; }
 
 PipelineBuildState VulkanDevice::graphics_pipeline_state(GraphicsPipelineHandle handle, std::string* error) {
     auto* slot = impl_->graphics_pipeline(handle, error);
@@ -3308,7 +3324,7 @@ GraphicsPipelineHandle VulkanDevice::create_graphics_pipeline_impl(const Graphic
         auto& slot = impl_->graphicsPipelines[index];
         slot.alive = true; slot.desc = desc; slot.pipeline = {};
         slot.layout = layout; slot.compatibleRenderPass = compatible;
-        slot.buildingVertex = vertex; slot.buildingFragment = fragment;
+        slot.buildingVertex = vertex; slot.buildingFragment = fragment; slot.waitAtSubmit = false;
         slot.building = std::async(std::launch::async, [impl = impl_.get(), desc, vertex, fragment, layout, compatible] {
             return impl->build_graphics_pipeline(desc, vertex, fragment, layout, compatible);
         });
@@ -3531,7 +3547,7 @@ bool VulkanDevice::bind_graphics_pipeline(CommandListHandle commands,
     auto* list = impl_->command(commands, error);
     const auto* pipeline = impl_->graphics_pipeline(handle, error);
     if (!list || !pipeline) return false;
-    if (!pipeline->pipeline) { set_error(error, "Vulkan graphics pipeline is still being built"); return false; }
+    if (!pipeline->pipeline && !(pipeline->building.valid() && pipeline->waitAtSubmit)) { set_error(error, "Vulkan graphics pipeline is still being built"); return false; }
     if (!list->renderPassOpen ||
         resolved_color_formats(pipeline->desc) != list->activeColorFormats ||
         pipeline->desc.depthFormat != list->activeDepthFormat) {
@@ -3963,8 +3979,10 @@ FenceHandle VulkanDevice::submit(CommandListHandle commands, std::string* error)
                 impl_->fn.cmdEndRenderPass(native); nativePassOpen = false;
                 activeGraphicsPipeline = {}; activeGraphicsGroups.clear(); return true;
             } else if constexpr (std::is_same_v<T, Impl::BindPipelineCommand>) {
-                const auto* pipeline = impl_->graphics_pipeline(item.pipeline, error);
+                auto* pipeline = impl_->graphics_pipeline(item.pipeline, error);
                 if (!pipeline || !nativePassOpen) return false;
+                if (pipeline->building.valid() && !impl_->finish_build(*pipeline, error)) return false;
+                if (!pipeline->pipeline) { set_error(error, "Vulkan graphics pipeline could not be built"); return false; }
                 impl_->fn.cmdBindPipeline(native, vk::PipelineBindPointGraphics,
                                           pipeline->pipeline);
                 activeGraphicsPipeline = item.pipeline;

@@ -91,6 +91,7 @@ public:
     bool destroy_compute_pipeline(ComputePipelineHandle, std::string* = nullptr) override;
     [[nodiscard]] GraphicsPipelineHandle create_graphics_pipeline(const GraphicsPipelineDesc&,
                                                                    std::string* = nullptr) override;
+    void build_pipelines_in_background(bool on) noexcept override;
     [[nodiscard]] GraphicsPipelineHandle create_graphics_pipeline_async(const GraphicsPipelineDesc&,
                                                                          std::string* = nullptr) override;
     [[nodiscard]] PipelineBuildState graphics_pipeline_state(GraphicsPipelineHandle, std::string* = nullptr) override;

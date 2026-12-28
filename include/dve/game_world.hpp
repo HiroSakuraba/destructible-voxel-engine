@@ -404,6 +404,14 @@ public:
     [[nodiscard]] GameObjectId spawn_visual_polygon_asset(
         CookedPolygonAsset asset, std::string name, const RigidTransform& transform,
         std::string* error = nullptr);
+    // Immutable local mesh and picking acceleration shared across placements.
+    // Physics bodies, transforms, material overrides and object IDs belong to each instance.
+    struct SharedPolygon;
+    [[nodiscard]] static std::shared_ptr<const SharedPolygon> prepare_polygon(
+        CookedPolygonAsset asset, std::string* error = nullptr);
+    [[nodiscard]] GameObjectId spawn_shared_polygon(
+        std::shared_ptr<const SharedPolygon> geometry, std::string name, const RigidTransform& transform,
+        bool dynamic, bool structural, bool visualOnly, std::string* error = nullptr);
     // Explicit polygon path. The generic spawn_asset() dispatches .dvox and .dmesh by extension.
     [[nodiscard]] GameObjectId spawn_polygon_asset(
         const std::filesystem::path& path, std::string name, const RigidTransform& transform,
@@ -736,7 +744,7 @@ private:
 
     struct Object;
     [[nodiscard]] GameObjectId spawn_polygon_object(
-        CookedPolygonAsset asset, std::shared_ptr<const RiggedModelAsset> rig, std::string name,
+        std::shared_ptr<const SharedPolygon> geometry, std::shared_ptr<const RiggedModelAsset> rig, std::string name,
         const RigidTransform& transform, bool dynamic, bool structural, bool visualOnly, std::string* error);
     bool bind_rig_animation(GameObjectId id, const RiggedModelAsset& model, std::string* error);
     // Rebuilds a polygon body from the collision components it would have: an enabled

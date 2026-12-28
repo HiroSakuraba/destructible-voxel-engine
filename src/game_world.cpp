@@ -268,6 +268,11 @@ GameObjectDesc& GameObjectDesc::operator=(const GameObjectDesc& other) {
     return *this;
 }
 
+struct GameWorld::SharedPolygon {
+    CookedPolygonAsset asset;
+    PolygonBvh bvh;
+};
+
 struct GameWorld::Object {
     GameObjectId id{kInvalidGameObjectId};
     std::string name;
@@ -281,8 +286,8 @@ struct GameWorld::Object {
     float voxelSizeMeters{0.1F};
     Float3 voxelScale{1,1,1};
     std::unique_ptr<VoxelObject> voxels;
-    std::unique_ptr<CookedPolygonAsset> polygon;
-    std::unique_ptr<PolygonBvh> polygonBvh;
+    std::shared_ptr<const CookedPolygonAsset> polygon;
+    std::shared_ptr<const PolygonBvh> polygonBvh;
     std::unique_ptr<RigInstance> rig;   // rigged models; `polygon` is then the whole rest pose
     bool dynamic{};
     bool structural{true};
@@ -754,7 +759,8 @@ std::optional<bool> GameWorld::has_collision(GameObjectId id) const noexcept {
 
 GameObjectId GameWorld::spawn_visual_polygon_asset(
     CookedPolygonAsset asset, std::string name, const RigidTransform& transform, std::string* error) {
-    return spawn_polygon_object(std::move(asset), nullptr, std::move(name), transform, false, false, true, error);
+    return spawn_shared_polygon(prepare_polygon(std::move(asset), error), std::move(name),
+                                transform, false, false, true, error);
 }
 
 GameObjectId GameWorld::spawn_rigged_asset(
@@ -766,7 +772,7 @@ GameObjectId GameWorld::spawn_rigged_asset(
         return kInvalidGameObjectId;
     }
     CookedPolygonAsset rest = make_rigged_rest_mesh(*model);
-    return spawn_polygon_object(std::move(rest), std::move(model), std::move(name), transform,
+    return spawn_polygon_object(prepare_polygon(std::move(rest), error), std::move(model), std::move(name), transform,
                                 dynamic && !visualOnly, structural && !visualOnly, visualOnly, error);
 }
 
@@ -807,11 +813,27 @@ GameObjectId GameWorld::spawn_polygon_asset(
 GameObjectId GameWorld::spawn_cooked_polygon_asset(
     CookedPolygonAsset asset, std::string name, const RigidTransform& transform,
     bool dynamic, bool structural, std::string* error) {
-    return spawn_polygon_object(std::move(asset), nullptr, std::move(name), transform, dynamic, structural, false, error);
+    return spawn_shared_polygon(prepare_polygon(std::move(asset), error), std::move(name),
+                                transform, dynamic, structural, false, error);
+}
+
+std::shared_ptr<const GameWorld::SharedPolygon> GameWorld::prepare_polygon(
+    CookedPolygonAsset asset, std::string* error) {
+    auto geometry = std::make_shared<SharedPolygon>();
+    geometry->asset = std::move(asset);
+    if (!geometry->bvh.build(geometry->asset, error)) return {};
+    return geometry;
+}
+
+GameObjectId GameWorld::spawn_shared_polygon(
+    std::shared_ptr<const SharedPolygon> geometry, std::string name, const RigidTransform& transform,
+    bool dynamic, bool structural, bool visualOnly, std::string* error) {
+    return spawn_polygon_object(std::move(geometry), nullptr, std::move(name), transform,
+                                dynamic && !visualOnly, structural && !visualOnly, visualOnly, error);
 }
 
 GameObjectId GameWorld::spawn_polygon_object(
-    CookedPolygonAsset asset, std::shared_ptr<const RiggedModelAsset> rig, std::string name,
+    std::shared_ptr<const SharedPolygon> geometry, std::shared_ptr<const RiggedModelAsset> rig, std::string name,
     const RigidTransform& transform, bool dynamic, bool structural, bool visualOnly, std::string* error) {
     if (!geometry_kind_supported(GeometryKind::Polygon)) {
         if (error) *error = "this build profile does not enable polygon gameplay objects";
@@ -823,9 +845,12 @@ GameObjectId GameWorld::spawn_polygon_object(
     object.dynamic = dynamic;
     object.structural = structural;
     object.visualOnly = visualOnly;
-    object.polygon = std::make_unique<CookedPolygonAsset>(std::move(asset));
-    object.polygonBvh = std::make_unique<PolygonBvh>();
-    if (!object.polygonBvh->build(*object.polygon, error)) return kInvalidGameObjectId;
+    if (!geometry) {
+        if (error && error->empty()) *error = "missing prepared polygon";
+        return kInvalidGameObjectId;
+    }
+    object.polygon = {geometry, &geometry->asset};
+    object.polygonBvh = {geometry, &geometry->bvh};
     if (visualOnly) {
         // Drawn only: no body.
     } else if (dynamic) {
@@ -3193,10 +3218,11 @@ bool GameWorld::restore_save_state(const GameWorldSaveState& state, GameWorldRes
             object.voxels = std::move(voxels);
         } else if (item.kind == GameGeometryKind::Polygon) {
             if (!item.polygon) return fail(label + " is a polygon object without its geometry");
-            object.polygon = std::make_unique<CookedPolygonAsset>(*item.polygon);
-            object.polygonBvh = std::make_unique<PolygonBvh>();
             std::string bvhError;
-            if (!object.polygonBvh->build(*object.polygon, &bvhError)) return fail(label + ": " + bvhError);
+            auto geometry = prepare_polygon(*item.polygon, &bvhError);
+            if (!geometry) return fail(label + ": " + bvhError);
+            object.polygon = {geometry, &geometry->asset};
+            object.polygonBvh = {geometry, &geometry->bvh};
             if (item.rig) {
                 object.rig = std::make_unique<RigInstance>(item.rig);
                 std::string rigError;

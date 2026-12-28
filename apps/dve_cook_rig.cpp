@@ -11,6 +11,8 @@ void usage() {
     std::cout << "dve_cook_rig <source.gltf|source.glb> --output <asset.dverig> [options]\n"
                  "  --separate <name>   give this material or mesh node a part of its own, so a game can\n"
                  "                      change or hide it (repeatable; emissive materials always get one)\n"
+                 "  --whole             keep a skinned character in one mesh: one draw per material and one\n"
+                 "                      copy of its textures, instead of a part for every bone\n"
                  "  --no-textures\n"
                  "  --no-tangents\n"
                  "  --list              print every bone, clip and part\n";
@@ -33,6 +35,7 @@ int main(int argc, char** argv) {
             if (arg == "--output") output = value();
             else if (arg == "--separate") options.separate.push_back(value());
             else if (arg == "--no-textures") options.preserveTextures = false;
+            else if (arg == "--whole") options.whole = true;
             else if (arg == "--no-tangents") options.generateTangents = false;
             else if (arg == "--list") list = true;
             else throw std::runtime_error("unknown option: " + std::string(arg));

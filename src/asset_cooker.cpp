@@ -1201,6 +1201,11 @@ void import_gltf_animations(const GltfDocument& document, ImportedScene& scene, 
                 // Glass, water and gems: KHR_materials_transmission, KHR_materials_ior and
                 // KHR_materials_volume (texture inputs of these extensions are not used yet).
                 if (const JsonValue* extensions = materialValue.find("extensions"); extensions && extensions->is_object()) {
+                    if (const JsonValue* g = extensions->find("KHR_materials_emissive_strength"); g && g->is_object()) {
+                        const float strength = json_float(g->find("emissiveStrength"), 1.0F);
+                        if (!(strength >= 0.0F) || !std::isfinite(strength)) throw std::runtime_error("emissiveStrength must be zero or more");
+                        material.emissiveFactor = {material.emissiveFactor.x * strength, material.emissiveFactor.y * strength, material.emissiveFactor.z * strength};
+                    }
                     if (const JsonValue* t = extensions->find("KHR_materials_transmission"); t && t->is_object())
                         material.transmissionFactor = std::clamp(json_float(t->find("transmissionFactor"), 0.0F), 0.0F, 1.0F);
                     if (const JsonValue* i = extensions->find("KHR_materials_ior"); i && i->is_object()) {

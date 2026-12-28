@@ -99,7 +99,7 @@ std::filesystem::path write_arm(const std::filesystem::path& folder) {
         "{\"name\":\"Spring\",\"translation\":[0,100,0]},{\"name\":\"Mesh\",\"mesh\":0,\"skin\":0},"
         "{\"name\":\"Badge\",\"translation\":[5,0,0],\"mesh\":1}],"
         "\"skins\":[{\"joints\":[1,2,3],\"inverseBindMatrices\":" << bind << "}],"
-        "\"materials\":[{\"name\":\"Paint\"},{\"name\":\"Lamp\",\"emissiveFactor\":[1,0.5,0]}],"
+        "\"materials\":[{\"name\":\"Paint\"},{\"name\":\"Lamp\",\"emissiveFactor\":[1,0.5,0],\"extensions\":{\"KHR_materials_emissive_strength\":{\"emissiveStrength\":3}}}],"
         "\"meshes\":[{\"name\":\"Arm\",\"primitives\":[{\"attributes\":{\"POSITION\":" << p << ",\"JOINTS_0\":" << j << ",\"WEIGHTS_0\":" << w
         << "},\"indices\":" << indices << ",\"material\":0}]},{\"name\":\"Badge\",\"primitives\":[{\"attributes\":{\"POSITION\":" << badgeAt
         << "},\"material\":1}]}],\"animations\":["
@@ -137,6 +137,7 @@ void test_cook(const RiggedModelAsset& model) {
     CHECK(model.parts.size() == 4U && model.skin && model.skin->mesh.indices.size() == 3U && model.clips.size() == 3U);
     const auto lamp = std::find_if(model.parts.begin(), model.parts.end(), [](const RiggedPart& p) { return p.name == "Lamp"; });
     CHECK(lamp != model.parts.end() && lamp->mesh.materials.size() == 1U);   // emissive: a part of its own, with only its material
+    CHECK(lamp != model.parts.end() && near(lamp->mesh.materials.front().emissive, {3, 1.5F, 0}));
     const auto rest = rigged_rest_pose(model);
     CHECK(near(rest[*find_bone(model.skeleton, "Spring")].origin, {1, 2, 0}));
     const CookedPolygonAsset merged = make_rigged_rest_mesh(model);
@@ -393,6 +394,20 @@ void test_world(const std::filesystem::path& folder, const RiggedModelAsset& mod
     CHECK(world.destroy_object(id) && !world.rig(id) && !world.animation().has_instance(id));
 }
 
+// Kept whole: the skin holds all four of its triangles, and looks the same at rest and bent.
+void test_whole(const std::filesystem::path& source, const RiggedModelAsset& split) {
+    RigCookOptions options;
+    options.whole = true;
+    const RiggedModelAsset whole = cook_rigged_model(source, options);
+    CHECK(whole.parts.size() == 1U && whole.parts.front().name == "Lamp" && whole.skin && whole.skin->mesh.indices.size() == 12U);
+    CHECK(whole.skin->mesh.materials.size() == 1U && whole.skeleton.bones.size() == split.skeleton.bones.size() && whole.clips.size() == 3U);
+    const CookedPolygonAsset a = make_rigged_rest_mesh(split), b = make_rigged_rest_mesh(whole);
+    CHECK(a.indices.size() == b.indices.size() && near(a.bounds.minimum, b.bounds.minimum) && near(a.bounds.maximum, b.bounds.maximum));
+    options.separate = {"Paint"};
+    const RiggedModelAsset asked = cook_rigged_model(source, options);
+    CHECK(asked.parts.size() == 4U && asked.skin && asked.skin->mesh.indices.size() == 3U);
+}
+
 } // namespace
 
 int main() {
@@ -404,6 +419,7 @@ int main() {
         const std::filesystem::path source = write_arm(folder);
         auto model = std::make_shared<RiggedModelAsset>(cook_rigged_model(source, {}, &diagnostics));
         test_cook(*model);
+        test_whole(source, *model);
         test_file(*model);
         test_pose(model);
         test_pick_and_materials(model);

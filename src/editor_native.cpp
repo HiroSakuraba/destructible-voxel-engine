@@ -7633,6 +7633,17 @@ bool NativeEditorController::dispatch_action(std::string_view actionId) {
     if (actionId == "material.open_globals") return dispatch_action("material.globals");
     // Commands that exist in the shortcut set but have no native-editor implementation yet: say
     // so (and what to use instead) instead of reporting success.
+    if (actionId == "material.import_mapsynth") {
+        const auto* asset = assetBrowserState_.selectedId
+            ? std::as_const(assetDatabase_).find(*assetBrowserState_.selectedId) : nullptr;
+        if (!asset) {
+            set_status("Select the MapSynth diffuse PNG in Assets first.", true);
+            return false;
+        }
+        const auto path = asset->relativePath;
+        if (!materialPanel_.open) open_material_panel();
+        return materialPanel_.open && material_panel_import_mapsynth(path);
+    }
     if(actionId.starts_with("material.import_")&&actionId.ends_with("_map")){
         const unsigned slot=actionId=="material.import_base_color_map"?0U:actionId=="material.import_orm_map"?1U:actionId=="material.import_height_map"?2U:3U;
         const auto* asset=assetBrowserState_.selectedId?std::as_const(assetDatabase_).find(*assetBrowserState_.selectedId):nullptr;

@@ -884,6 +884,8 @@ if(DVE_BUILD_ASSET_COOKER OR DVE_BUILD_BENCHMARK OR DVE_BUILD_EDITOR OR
 
     add_library(dve_asset_pipeline
         src/asset_cooker.cpp
+        src/mapsynth.cpp
+        src/editor_materials.cpp
         src/polygon_cooker.cpp
         src/rig_cooker.cpp
         src/brick_palette_asset_pipeline.cpp
@@ -1039,7 +1041,6 @@ if(DVE_BUILD_EDITOR)
         src/editor_material_inspection.cpp
         src/editor_material_preview.cpp
         src/editor_native_materials.cpp
-        src/editor_materials.cpp
         src/editor_text3d.cpp
         src/editor_viewport.cpp
         src/editor_diagnostics.cpp
@@ -2276,6 +2277,8 @@ if(DVE_BUILD_ASSET_COOKER)
     target_link_libraries(dve_cook_model PRIVATE dve::asset_pipeline)
     add_executable(dve_cook_mesh apps/dve_cook_mesh.cpp)
     target_link_libraries(dve_cook_mesh PRIVATE dve::asset_pipeline)
+    add_executable(dve_cook_mapsynth apps/dve_cook_mapsynth.cpp)
+    target_link_libraries(dve_cook_mapsynth PRIVATE dve::asset_pipeline)
     add_executable(dve_cook_rig apps/dve_cook_rig.cpp)
     target_link_libraries(dve_cook_rig PRIVATE dve::asset_pipeline)
     add_executable(dve_remesh_mesh apps/dve_remesh_mesh.cpp)

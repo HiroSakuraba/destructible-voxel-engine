@@ -1,4 +1,5 @@
 #include "dve/editor_native.hpp"
+#include "dve/mapsynth.hpp"
 #include "dve/editor_native_renderer.hpp"
 #include "dve/editor_polygon.hpp"
 #include "dve/editor_subdivision.hpp"
@@ -316,6 +317,28 @@ std::optional<VoxelMaterialDefinition> NativeEditorController::voxel_layer_mater
     if(const auto* entry=materials_.find(id))return entry->definition;
     return std::nullopt;
 }
+bool NativeEditorController::material_panel_import_mapsynth(const std::filesystem::path& path) {
+    auto& panel = materialPanel_;
+    const auto absolute = path.is_absolute() ? path : projectRoot_ / path;
+    const float tile = mapsynth_tile_meters(absolute).value_or(panel.draft.textureTileMeters);
+    std::string error;
+    auto material = import_mapsynth(absolute, tile, &error);
+    if (!material) {
+        panel.message = error;
+        set_status(error,true);
+        return false;
+    }
+    panel.draft = std::move(*material);
+    panel.layerMode = false;
+    panel.selected.clear();
+    panel.editing.reset();
+    panel.controlFirst = 0;
+    panel.message = panel.draft.name + " loaded. Apply assigns the maps to voxels.";
+    set_status(panel.message);
+    material_panel_preview();
+    return true;
+}
+
 bool NativeEditorController::material_panel_import_map(unsigned slot,const std::filesystem::path& path){
     auto& p=materialPanel_;
     auto fail=[&](std::string error){p.message=std::move(error);set_status(p.message,true);return false;};

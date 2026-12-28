@@ -1,5 +1,8 @@
 #include "dve/asset_cooker.hpp"
 #include "dve/dvox.hpp"
+#include "dve/editor_materials.hpp"
+#include "dve/mapsynth.hpp"
+#include <png.h>
 
 #include <bit>
 #include <cstddef>
@@ -652,6 +655,62 @@ void test_multi_object_cooking(const std::filesystem::path& temp) {
 }
 
 
+void test_mapsynth(const std::filesystem::path& temp) {
+    const auto file = [&](const std::string& channel) {
+        return temp / ("rock_face_04_" + channel + "_2.png");
+    };
+    auto write = [&](const char* channel, unsigned format, const void* data) {
+        png_image image{};
+        image.version = PNG_IMAGE_VERSION;
+        image.width = image.height = 2;
+        image.format = format;
+        require(png_image_write_to_file(&image, file(channel).string().c_str(), 0, data, 0, nullptr) != 0,
+                "MapSynth PNG fixture");
+    };
+    const std::uint8_t diffuse[]{128,64,32, 1,2,3, 4,5,6, 7,8,9};
+    const std::uint8_t normal[]{128,240,180, 128,128,255, 128,128,255, 128,128,255};
+    const std::uint8_t rough[]{17,64,128,255};
+    const std::uint16_t height[]{0,16384,32768,65535};
+    write("diff", PNG_FORMAT_RGB, diffuse);
+    write("nor_gl", PNG_FORMAT_RGB, normal);
+    write("rough", PNG_FORMAT_GRAY, rough);
+    std::string error;
+    require(!dve::import_mapsynth(file("diff"),2,&error), "missing displacement rejected");
+    write("disp", PNG_FORMAT_LINEAR_Y, height);
+    require(dve::mapsynth_tile_meters(file("diff")) == 2, "rock size");
+    const auto material = dve::import_mapsynth(file("diff"),2,&error);
+    require(material.has_value(), error.c_str());
+    require(material->normalMap->rgba8[1] == 240, "OpenGL normal green");
+    require(material->ormMap->rgba8[0] == 255 && material->ormMap->rgba8[1] == 17 &&
+            material->ormMap->rgba8[2] == 0, "packed ORM");
+    require(material->heightMap->rgba8[4] == 64 && material->heightMap->rgba8[8] == 128,
+            "linear height");
+    auto library = dve::editor::EditorMaterialLibrary::make_default();
+    const auto id = library.next_available_id();
+    require(library.upsert({id,*material,false}, &error), "insert MapSynth material");
+    const auto path = temp / "mapsynth.dvematerials";
+    require(library.save(path,&error), "write MapSynth library");
+    auto loaded = dve::editor::EditorMaterialLibrary::load(path,&error);
+    require(loaded && loaded->find(id) && loaded->find(id)->definition.heightMap &&
+            loaded->find(id)->definition.heightMap->rgba8 == material->heightMap->rgba8,
+            "MapSynth library round trip");
+    dve::CookedPolygonAsset mesh;
+    mesh.materials.emplace_back();
+    mesh.materialBindings.emplace_back();
+    mesh.vertices = {{{0,0,0},{0,0,1}},{{1,0,0},{0,0,1}},{{0,1,0},{0,0,1}}};
+    mesh.indices = {0,1,2};
+    mesh.submeshes = {{"test",0,3,0}};
+    mesh.bounds = {{0,0,0},{1,1,0}};
+    require(!dve::apply_mapsynth(mesh,1,*material,&error) && mesh.images.empty(), "invalid slot");
+    require(dve::apply_mapsynth(mesh,0,*material,&error), "apply MapSynth");
+    const auto meshPath = temp / "mapsynth.dmesh";
+    require(dve::write_dmesh(meshPath,mesh,&error), "write textured mesh");
+    const auto decoded = dve::read_dmesh(meshPath);
+    require(decoded && decoded.asset.images.size()==4 &&
+            decoded.asset.materialBindings[0].height.texture.has_value() &&
+            decoded.asset.contentHash == mesh.contentHash, "MapSynth mesh round trip");
+}
+
 void test_non_rigid_collision_transform_rejected() {
     dve::ImportedScene scene = make_cube_scene();
     scene.name = "ShearedScene";
@@ -689,6 +748,7 @@ int main() {
         test_jpeg_texture_import(temp);
         test_multi_object_cooking(temp);
         test_non_rigid_collision_transform_rejected();
+        test_mapsynth(temp);
         std::filesystem::remove_all(temp);
         std::cout << "dve_asset_cooker_tests: PASS\n";
         return 0;

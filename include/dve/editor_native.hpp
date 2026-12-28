@@ -670,6 +670,7 @@ public:
     // base colour, 1 ORM, 2 height, 3 emission, read as PNG or JPEG (relative paths from the
     // project). Materials > Import ... Map uses the Assets panel's selected image.
     bool material_panel_import_map(unsigned slot, const std::filesystem::path& path);
+    bool material_panel_import_mapsynth(const std::filesystem::path& path);
     void material_panel_clear_maps();
     bool load_material_panel_slot();
     // Layer edits affect assigned polygon slots immediately, one undo transaction each.

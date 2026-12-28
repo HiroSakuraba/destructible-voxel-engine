@@ -27,7 +27,11 @@ private:
     struct Parts { std::shared_ptr<const render::ShadowShape> solid, leaves; std::uint64_t used{}; };
     [[nodiscard]] static std::uint64_t place_key(const render::LivePolygonDraw& draw) noexcept;
     struct Seen { std::uint64_t since{}, last{}; };
+    // Something that bends keeps its triangles, holes and trees. Shapes nobody holds any more take the next pose.
+    struct Bending { struct Part { std::vector<std::uint32_t> from; std::vector<std::shared_ptr<render::ShadowShape>> poses; }; Part solid, leaves; std::uint64_t used{}; };
+    [[nodiscard]] static std::shared_ptr<const render::ShadowShape> next_pose(Bending::Part& part, const CookedPolygonAsset& asset);
     std::map<std::pair<const void*, std::uint64_t>, Parts> shapes_;
+    std::map<std::pair<const void*, std::uint64_t>, Bending> bending_;
     std::unordered_map<std::uint64_t, Seen> seen_; std::uint64_t call_{};
 };
 

@@ -181,6 +181,7 @@ void check_bending(std::uint32_t width, std::uint32_t height) {
         {"planar", [](RenderEnvironment& e) { e.shadowMaps = false; e.planarShadows = 0.8F; }, 1U},
         {"blobs", [](RenderEnvironment& e) { e.shadowMaps = false; e.blobShadows = 0.8F; }, 1U},
         {"baked", [](RenderEnvironment& e) { e.bakedShadowMeters = 0.1F; }, 1U},
+        {"traced light", [](RenderEnvironment& e) { e.pathTraceBounces = 1U; }, 1U},
         {"lamps", [](RenderEnvironment& e) { e.lightKind = RenderEnvironment::LightKind::Incandescent; e.lamp.atEye = false; e.lamp.place = {1.0F, 1.8F, 1.4F}; }, 1U}};
     std::string error;
     VulkanPlayerRendererOptions quick, plain; plain.skipHidden = false;
@@ -249,6 +250,31 @@ void check_overlap(std::uint32_t width, std::uint32_t height) {
     }
 }
 
+// Shadow maps in which nothing has changed are kept, and only those: whatever happens, the picture is as if all were drawn.
+void check_still_maps(std::uint32_t width, std::uint32_t height) {
+    std::string error; VulkanPlayerRendererOptions quick, plain; plain.skipHidden = false;
+    for (const bool lamp : {false, true}) {
+        const auto a = make_vulkan_player_renderer(quick, &error), b = make_vulkan_player_renderer(plain, &error);
+        require(a && b && a->resize(width, height, &error) && b->resize(width, height, &error), error);
+        Scene scene; const CookedPolygonAsset post = bent_post(0.0F), bent = bent_post(0.4F);
+        // 0 first, 1 the same, 2 moved, 3 the same, 4 another light, 5 bent, 6 gone, 7 the same, 8 the eye moves
+        for (int f = 0; f < 9; ++f) {
+            const auto shown = [&](const std::unique_ptr<IPlayerRenderer>& gpu) {
+                PlayerRenderView v = scene.view(1.5F); std::vector<GameRenderObject> objects = scene.objects;
+                if (lamp) { v.environment.lightKind = RenderEnvironment::LightKind::Incandescent; v.environment.lamp.atEye = false; v.environment.lamp.place = {f >= 4 ? 0.7F : 1.0F, 1.8F, 1.4F}; }
+                else if (f >= 4) v.environment.sunDirection = normalize(Float3{0.5F, 0.7F, 0.2F});
+                if (f >= 8) v.camera.position.x += 0.2F;
+                GameRenderObject o; o.id = 10U; o.kind = GameGeometryKind::Polygon; o.polygon = f >= 5 ? &bent : &post; o.transform.position = {f >= 2 ? 0.7F : 0.9F, 0.0F, 0.6F}; if (f < 6) objects.push_back(o);
+                v.objects = objects; require(gpu->render(v, &error) && gpu->present(&error) && gpu->readback() != nullptr, error); return *gpu->readback();
+            };
+            require(shown(a).pixels == shown(b).pixels, "keeping still shadow maps changes picture " + std::to_string(f));
+            const bool still = f == 1 || f == 3 || f == 7; const auto draws = a->last_stats().shadowDraws;
+            require(still ? draws == 0U : (draws > 0U || (lamp && f == 8)), "shadow maps are kept when nothing moves, and only then; picture " + std::to_string(f) + " drew " + std::to_string(draws));
+        }
+        std::cout << "still shadow maps, " << (lamp ? "lamp" : "sun") << ": same pictures\n";
+    }
+}
+
 int run() {
     if (!vulkan_player_renderer_available())
         return dve::testing::skip("Vulkan player renderer: built without SPIR-V shaders");
@@ -277,6 +303,7 @@ int run() {
 
     check_bending(kWidth, kHeight);
     check_overlap(kWidth, kHeight);
+    check_still_maps(kWidth, kHeight);
 
     // Look above the horizon and freeze time independently of the frame count.
     {

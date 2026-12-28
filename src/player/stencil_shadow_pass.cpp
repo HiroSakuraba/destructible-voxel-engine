@@ -70,8 +70,14 @@ bool StencilShadowPass::prepare(const StencilShadowFrame& frame, std::string* er
 
 std::shared_ptr<const render::ShadowEdges> StencilShadowPass::edges(const std::shared_ptr<const render::ShadowShape>& shape) {
     const std::uint64_t key = mix(shape->stamp, shape->thin ? 1U : 0U); auto& e = edges_[key]; e.second = call_;
-    if (!e.first) e.first = std::make_shared<const render::ShadowEdges>(render::find_shadow_edges(*shape));
-    return e.first;
+    if (e.first) return e.first;
+    if (shape->layout == 0U) { e.first = std::make_shared<const render::ShadowEdges>(render::find_shadow_edges(*shape)); return e.first; }
+    // Another pose of something that bends: the edges of the last one with the corners of this one
+    auto& last = bent_[mix(shape->layout, shape->thin ? 1U : 0U)]; std::shared_ptr<render::ShadowEdges> now;
+    if (last.first) { if (const auto old = edges_.find(last.second); old != edges_.end() && old->second.second < call_) edges_.erase(old); now = last.first.use_count() == 1 ? std::move(last.first) : std::make_shared<render::ShadowEdges>(*last.first); }
+    if (!now || !render::bend_shadow_edges(*shape, *now)) now = std::make_shared<render::ShadowEdges>(render::find_shadow_edges(*shape));
+    if (bent_.size() > 256U) bent_.clear();
+    bent_[mix(shape->layout, shape->thin ? 1U : 0U)] = {now, key}; e.first = now; return e.first;
 }
 
 bool StencilShadowPass::record(const PlayerRenderView& view, const StencilShadowFrame& frame, std::string* error) {

@@ -104,6 +104,27 @@ int main() {
     }
     check(largest < 80000U && scene.bulk_revision() > single + 4000U, "unwanted rows are cleared out");
 
+    // Poses of a mesh that bends: every one lies where the last one lay, and holds what a scene made for it alone holds.
+    CookedPolygonAsset rest = asset, pose = rest, other = rest;
+    const auto bend = [&](CookedPolygonAsset& to, float by) { for (std::size_t i = 0; i < to.vertices.size(); ++i) to.vertices[i].position.x = rest.vertices[i].position.x + by * rest.vertices[i].position.y; mark_polygon_asset_bent(rest, to); };
+    EffectsInstance one; one.asset = &pose; one.objectId = 50; one.objectToWorld = instance.objectToWorld; EffectsInstance two = one; two.asset = &other; two.objectId = 51;
+    const std::vector<EffectsInstance> alone{one}, pair{one, two}; const std::size_t tail = 2U * rest.indices.size();
+    const auto rows_of = [&](const EffectsScene& s) { std::vector<EffectsRow> r(s.bulk().end() - static_cast<std::ptrdiff_t>(tail), s.bulk().end()); std::sort(r.begin(), r.end()); return r; };
+    EffectsScene moving; std::size_t size = 0;
+    for (int i = 1; i < 30; ++i) {
+        bend(pose, 0.05F * static_cast<float>(i)); check(moving.build(view, environment, alone, options, &error), error.c_str());
+        if (i == 1) size = moving.bulk().size();
+        check(moving.bulk().size() == size && (i == 1 || moving.bulk_first_new() == size) && moving.bulk_changed().size() == (i == 1 ? 0U : 1U), "a pose lies where the last one lay");
+        EffectsScene fresh; check(fresh.build(view, environment, alone, options, &error), error.c_str());
+        check(rows_of(moving) == rows_of(fresh), "and has its triangles");
+    }
+    // Two of them in different poses, which then change places
+    for (int i = 0; i < 20; ++i) {
+        bend(pose, i % 2 == 0 ? 0.3F : -0.2F); bend(other, i % 2 == 0 ? -0.2F : 0.3F); check(moving.build(view, environment, pair, options, &error), error.c_str());
+        check(moving.first_surface(0) != moving.first_surface(1), "both are there");
+    }
+    check(moving.bulk().size() < 6U * size, "two that bend do not fill the rows");
+
     if (problems == 0) std::cout << "effects scene tests passed\n";
     return problems == 0 ? 0 : 1;
 }

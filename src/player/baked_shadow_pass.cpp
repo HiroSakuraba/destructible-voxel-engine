@@ -39,7 +39,7 @@ bool BakedShadowPass::take(render::BakedShadows baked, std::string* error) {
 
 bool BakedShadowPass::update(const PlayerRenderView& view, std::span<const render::LivePolygonDraw> draws, const render::BakedShadowLights& lights, std::string* error) {
     if (next_.valid() && next_.wait_for(std::chrono::seconds(0)) == std::future_status::ready && !take(next_.get(), error)) return false;
-    const bool look = !baked_ || view.averageFrames || calls_ % 8U == 0U; ++calls_; if (!look) return true; // a game need not ask in every frame
+    const bool look = view.averageFrames || calls_ % 8U == 0U; ++calls_; if (!look) return true; // a game need not ask in every frame
     render::BakedShadowSettings s; s.cellMeters = view.environment.bakedShadowMeters; s.skyRays = view.environment.bakedCorners > 0.0F ? s.skyRays : 0U;
     auto things = scene_.gather(view, draws, kMostTriangles); wanted_ = render::baked_shadow_key(things, lights, s);
     if (baked_ && baked_->key == wanted_) return true;

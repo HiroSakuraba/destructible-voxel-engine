@@ -42,6 +42,24 @@ Whatever keeps something made from the corners (trees for rays, distance fields,
 `polygon_geometry_key(asset)`, never by `contentHash` alone, or it keeps the first pose for ever.
 `MeshRhiMirror::upload_vertices` sends the corners alone.
 
+Trees are not built again for every pose. The one of the last pose keeps its form and only its boxes are worked out anew:
+`finish_bending_shape` and `bend_shadow_shape` for ray-traced, planar and baked shadows, `bend_shadow_edges` for shadow
+volumes, `EffectsScene` for traced light, where the new pose also takes the place of the last one in the buffer. A character
+that ends far from the pose its tree was built for is still drawn right, but its tree is a little slower to search. With
+`--quality reference` the lamps are then listed in another order than before, so the noise of the light falls differently.
+
+## Shadow maps that stay
+
+`LiveEnvironmentFrameDesc::keepStillShadows` leaves a shadow map as it is while its light, its place and everything that
+casts a shadow into it are the same as when it was drawn. The sun's maps follow the camera, so this helps while the camera
+rests, and lamps, whose maps do not follow it. Maps with plants, with holes in their casters or with DASHR surfaces are always drawn. The
+player turns it on together with `skipHidden`, so `--draw-hidden` turns off both.
+
+## Loading
+
+A picture that several models bring along is on the card once (`MaterialResourceResidency`, `imagesShared`): it goes by what
+is in it, not by whose it is. Its smaller copies come from tables, with the same bytes as the formula gives.
+
 ## What is left out
 
 `LiveEnvironmentFrameDesc::skipHidden` leaves out a draw whose box lies beyond one side of the picture, and out of each
@@ -67,3 +85,19 @@ whole frame, before and after:
 
 The pictures were the same to the last bit, but for distance fields: those are worked out beside the game and arrive a frame
 earlier or later in every run, before as after. The "maps and screen" pair was measured with the card at different clocks.
+
+Then with two frames at a time, trees that bend and shadow maps that stay, without a window, medians. "Before" is the player of the
+last column above, measured again in turn with the new one:
+
+| Mode | Before | After |
+| --- | --- | --- |
+| maps | 27.8 | 4.1 |
+| virtual maps | 33.4 | 24.3 |
+| stencil | 52.2 | 10.7 |
+| rays | 41.0 | 9.4 |
+| planar | 27.8 | 5.4 |
+| maps and baked | 31.2 | 6.6 |
+| `--quality reference` | 72.6 | 23.1 |
+
+"Before" includes copying every picture back, which only happens without a window. In a window the same game took 27.3 ms
+and now 16.5, as long as a 60 Hz screen takes to show one picture.

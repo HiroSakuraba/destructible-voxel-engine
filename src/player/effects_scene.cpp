@@ -154,6 +154,28 @@ const EffectsScene::Tree& EffectsScene::tree(const EffectsInstance& in, std::uin
         key = mix(mix(mix(key, in.objectId), in.object->voxels->revision()), bits(in.cellMeters.x));
         key = mix(mix(key, bits(in.cellMeters.y)), bits(in.cellMeters.z));
     }
+    const bool bends = asset.deformation != 0U && asset.contentHash != 0U && in.object == nullptr;
+    if (bends && !trees_.contains(key)) {
+        Pose& pose = poses_[asset.contentHash];
+        std::erase_if(pose.trees, [&](std::uint64_t k) { return !trees_.contains(k); });
+        auto which = std::find_if(pose.trees.begin(), pose.trees.end(), [&](std::uint64_t k) { return trees_.find(k)->second.used < call_; }); if (which == pose.trees.end()) which = pose.trees.begin();
+        if (const auto last = which == pose.trees.end() ? trees_.end() : trees_.find(*which); last != trees_.end() && last->second.kept.size() + last->second.flat.size() == asset.indices.size() / 3U) {
+            const std::uint64_t before = *which; const bool free = last->second.used < call_;
+            if (free) pose.trees.erase(which);
+            if (free) { // nobody asks for the last pose any more: its tree and its place in the bulk rows become this one's
+                auto node = trees_.extract(last); node.key() = key; trees_.insert(std::move(node));
+                if (const auto at = placed_.find(mix(before, 1U)); at != placed_.end()) { const std::uint32_t where = at->second; placed_.erase(at); placed_[mix(key, 1U)] = where; }
+            } else trees_[key] = last->second;
+            Tree& t = trees_[key];
+            if (bend(t, asset)) {
+                if (const auto at = placed_.find(mix(key, 1U)); at != placed_.end()) {
+                    std::size_t to = at->second; bent_.push_back({to, t.nodes.size() + t.triangles.size() + t.corners.size()});
+                    for (const std::vector<EffectsRow>* rows : {&t.nodes, &t.triangles, &t.corners}) { std::copy(rows->begin(), rows->end(), bulk_.begin() + static_cast<std::ptrdiff_t>(to)); to += rows->size(); }
+                }
+            } else { t = {}; placed_.erase(mix(key, 1U)); }
+        }
+        pose.trees.push_back(key); pose.used = call_;
+    }
     Tree& t = trees_[key];
     t.used = call_;
     if (!t.nodes.empty()) return t;
@@ -220,7 +242,8 @@ const EffectsScene::Tree& EffectsScene::tree(const EffectsInstance& in, std::uin
                     continue;
                 }
                 const Float3 a = subtract(q.position, p.position), b = subtract(r.position, p.position), n = crossed(a, b);
-                if (!(dot(n, n) > 0.0F)) continue;
+                if (!(dot(n, n) > 0.0F)) { if (bends) t.flat.push_back(static_cast<std::uint32_t>(k)); continue; }
+                if (bends) t.kept.push_back(static_cast<std::uint32_t>(k));
                 const auto corners = static_cast<std::uint32_t>(t.corners.size());
                 for (const PolygonVertex* v : {&p, &q, &r}) t.corners.push_back({packed_normal(v->normal), bits(v->texcoord.x), bits(v->texcoord.y), packed_color(v->color)});
                 keep({p.position, a, b, m, corners});
@@ -238,6 +261,30 @@ const EffectsScene::Tree& EffectsScene::tree(const EffectsInstance& in, std::uin
     }
     t.low = all.low; t.high = all.high;
     return t;
+}
+
+// The corners of another pose in a tree made for an earlier one. False when a triangle has lost its area or gained one.
+bool EffectsScene::bend(Tree& t, const CookedPolygonAsset& asset) {
+    const auto corner = [&](std::size_t k) -> const PolygonVertex& { return asset.vertices[asset.indices[k]]; };
+    const auto area = [&](std::uint32_t k) { const Float3 p = corner(k).position, n = crossed(subtract(corner(k + 1U).position, p), subtract(corner(k + 2U).position, p)); return dot(n, n) > 0.0F; };
+    if (t.corners.size() != t.kept.size() * 3U || t.triangles.size() != t.corners.size()) return false;
+    if (std::any_of(t.flat.begin(), t.flat.end(), area) || !std::all_of(t.kept.begin(), t.kept.end(), area)) return false;
+    for (std::size_t i = 0; i < t.kept.size(); ++i) for (std::uint32_t j = 0; j < 3U; ++j) {
+        const PolygonVertex& v = corner(t.kept[i] + j); t.corners[3U * i + j] = {packed_normal(v.normal), bits(v.texcoord.x), bits(v.texcoord.y), packed_color(v.color)};
+    }
+    for (std::size_t f = 0; f < t.triangles.size(); f += 3U) {
+        const std::uint32_t k = t.kept[t.triangles[f + 1U][3] / 3U]; const Float3 p = corner(k).position;
+        t.triangles[f] = row(p, t.triangles[f][3]); t.triangles[f + 1U] = row(subtract(corner(k + 1U).position, p), t.triangles[f + 1U][3]); t.triangles[f + 2U] = row(subtract(corner(k + 2U).position, p), 0U);
+    }
+    const auto vec = [](const EffectsRow& r) { return Float3{std::bit_cast<float>(r[0]), std::bit_cast<float>(r[1]), std::bit_cast<float>(r[2])}; };
+    for (std::size_t n = t.nodes.size() / 2U; n-- > 0U;) { // children come after their parents
+        const std::uint32_t a = t.nodes[2U * n][3], b = t.nodes[2U * n + 1U][3]; Box box;
+        if ((b & 0x80000000U) != 0U) for (const std::uint32_t c : {a, b & 0x7FFFFFFFU}) box.add(Box{vec(t.nodes[2U * c]), vec(t.nodes[2U * c + 1U])});
+        else for (std::uint32_t i = a; i < a + b; ++i) { const Float3 p = vec(t.triangles[3U * i]); box.add(p); box.add(add(p, vec(t.triangles[3U * i + 1U]))); box.add(add(p, vec(t.triangles[3U * i + 2U]))); }
+        t.nodes[2U * n] = row(box.low, a); t.nodes[2U * n + 1U] = row(box.high, b);
+        if (n == 0U) { t.low = box.low; t.high = box.high; }
+    }
+    return true;
 }
 
 // Keeps a picture in the bulk rows: RGBA8, or one byte a texel for heights, whose halved copies follow. Returns where, in rows after rebasing.
@@ -294,7 +341,7 @@ std::uint32_t EffectsScene::picture(const std::uint8_t* rgba, std::uint32_t widt
 bool EffectsScene::build(const PlayerRenderView& view, const RenderEnvironment& environment, std::span<const EffectsInstance> instances,
                          const EffectsSceneOptions& options, std::string* error) {
     ++call_;
-    wanted_.clear(); firstSurface_.clear();
+    wanted_.clear(); firstSurface_.clear(); bent_.clear();
     std::vector<EffectsRow> surfaces(kEffectsRowsPerSurface, EffectsRow{}), objects, decals, marks, lights, instanceRows;   // surface 0: nothing special
     struct Fix { std::vector<EffectsRow>* rows; std::size_t row, word; };   // where an index into wanted_ becomes a row of bulk_
     std::vector<Fix> fixes;
@@ -493,10 +540,11 @@ bool EffectsScene::build(const PlayerRenderView& view, const RenderEnvironment& 
         layout.push_back(causticKey_);
     }
     layout_ = layout;
-    if (bulk_.empty() || !std::all_of(layout_.begin(), layout_.end(), [&](std::uint64_t k) { return placed_.contains(k); })) {
-        ++bulkRevision_;
+    const bool missing = bulk_.empty() || !std::all_of(layout_.begin(), layout_.end(), [&](std::uint64_t k) { return placed_.contains(k); });
+    if (missing || !bent_.empty()) { ++bulkRevision_; bulkFirstNew_ = bulk_.size(); }
+    if (missing) {
         const bool afresh = bulk_.empty() || bulk_.size() > bulkLimit_;
-        if (afresh) { bulk_.assign(1U, {}); placed_.clear(); }
+        if (afresh) { bulk_.assign(1U, {}); placed_.clear(); bent_.clear(); }
         bulkFirstNew_ = afresh ? 0U : bulk_.size();
         std::size_t total = 1U;
         for (const std::uint64_t k : layout_) {
@@ -622,6 +670,7 @@ bool EffectsScene::build(const PlayerRenderView& view, const RenderEnvironment& 
 
     const auto old = [&](const auto& e) { return e.second.used + 120U < call_; };
     std::erase_if(trees_, old);
+    std::erase_if(poses_, old);
     std::erase_if(pictures_, old);
     std::erase_if(solids_, old);
     return true;

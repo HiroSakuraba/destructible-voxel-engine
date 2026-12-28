@@ -1277,7 +1277,7 @@ public:
         frame.drawMaterials = true;
         frame.drawShadowCasters = shadowsOn;
         frame.refreshStaticShadowCasters = true;
-        frame.skipHidden = options_.skipHidden;
+        frame.skipHidden = frame.keepStillShadows = options_.skipHidden;
         if (foliageDrawn_) {
             frame.extraGeometry = foliage_.get();
             // The pre-pass has the same depth, unless something in it was drawn without its holes
@@ -1534,7 +1534,8 @@ public:
             const std::span<const EffectsRow> rows = effectsScene_.bulk();
             const std::size_t first = effectsScene_.bulk_first_new();
             if (first > 0U && effectsBulk_ && rows.size_bytes() <= effectsBulkBytes_ && effectsBulkRevision_ + 1U == effectsScene_.bulk_revision()) {
-                if (!device_->write_buffer(effectsBulk_, first * sizeof(EffectsRow), std::as_bytes(rows.subspan(first)), error)) return false;
+                for (const auto& [from, count] : effectsScene_.bulk_changed()) if (!device_->write_buffer(effectsBulk_, from * sizeof(EffectsRow), std::as_bytes(rows.subspan(from, count)), error)) return false;
+                if (first < rows.size() && !device_->write_buffer(effectsBulk_, first * sizeof(EffectsRow), std::as_bytes(rows.subspan(first)), error)) return false;
             } else if (!effects_buffer(effectsBulk_, effectsBulkBytes_, rows, "player surface pictures", error)) return false;
             effectsBulkRevision_ = effectsScene_.bulk_revision();
         }

@@ -687,7 +687,7 @@ struct VulkanDevice::Impl {
         vk::MemoryPropertyFlags properties{};
     };
 
-    struct RaySlot { std::uint32_t generation{1}; bool alive{}, scene{}; vk::AccelerationStructure structure{}; RawBuffer memory; vk::DeviceAddress address{}; };
+    struct RaySlot { std::uint32_t generation{1}; bool alive{}, scene{}; vk::AccelerationStructure structure{}; RawBuffer memory; vk::DeviceAddress address{}; std::size_t bytes{}; };
     struct RayFunctions {
         vk::PFN_GetBufferDeviceAddress address{}; vk::PFN_CreateAccelerationStructure create{}; vk::PFN_DestroyAccelerationStructure destroy{};
         vk::PFN_GetAccelerationStructureBuildSizes sizes{}; vk::PFN_GetAccelerationStructureDeviceAddress structureAddress{}; vk::PFN_CmdBuildAccelerationStructures build{};
@@ -1334,6 +1334,8 @@ struct VulkanDevice::Impl {
                 }
             }
             for (auto& slot : rayStructures) if (slot.alive) { rays.destroy(device, slot.structure, nullptr); destroy_raw_buffer(slot.memory); slot.alive = false; }
+            for (auto& room : rayRooms) destroy_raw_buffer(room.memory);
+            rayRooms.clear();
             if (fn.destroySampler) {
                 for (auto& slot : samplers) {
                     if (slot.alive && slot.sampler) fn.destroySampler(device, slot.sampler, nullptr);
@@ -1623,27 +1625,46 @@ struct VulkanDevice::Impl {
     }
 
     [[nodiscard]] vk::DeviceAddress address_of(const RawBuffer& buffer) const { const vk::BufferDeviceAddressInfo info{vk::StructureTypeBufferDeviceAddressInfo, nullptr, buffer.buffer}; return rays.address(device, &info); }
+    // Asking the system for memory takes longer than building a small shape, and what bends is built in every frame
+    struct RayRoom { vk::BufferUsageFlags usage{}; std::size_t capacity{}; RawBuffer memory; };
+    std::vector<RayRoom> rayRooms;
+    static constexpr std::size_t kRayRooms = 24U, kLargestRayRoom = std::size_t{16U} << 20U;
+    static std::size_t ray_capacity(std::size_t bytes) noexcept { return (bytes + 65535U) / 65536U * 65536U; }
+    bool ray_buffer(std::size_t bytes, vk::BufferUsageFlags usage, vk::MemoryPropertyFlags required, vk::MemoryPropertyFlags preferred, RawBuffer& output, std::string* error) {
+        const std::size_t capacity = ray_capacity(bytes);
+        for (auto r = rayRooms.begin(); r != rayRooms.end(); ++r) if (r->usage == usage && r->capacity == capacity) { output = r->memory; rayRooms.erase(r); return true; }
+        return create_raw_buffer(capacity, usage, required, preferred, output, error, true);
+    }
+    void ray_done(RawBuffer& b, std::size_t bytes, vk::BufferUsageFlags usage) noexcept {
+        const std::size_t capacity = ray_capacity(bytes);
+        if (!b.buffer || capacity > kLargestRayRoom) { destroy_raw_buffer(b); return; }
+        if (rayRooms.size() >= kRayRooms) { destroy_raw_buffer(rayRooms.front().memory); rayRooms.erase(rayRooms.begin()); }
+        rayRooms.push_back({usage, capacity, b}); b = {};
+    }
+    static constexpr vk::BufferUsageFlags kRayInput = vk::BufferUsageAccelerationInputBit | vk::BufferUsageDeviceAddressBit, kRayStored = vk::BufferUsageAccelerationStorageBit | vk::BufferUsageDeviceAddressBit, kRayScratch = vk::BufferUsageStorageBufferBit | vk::BufferUsageDeviceAddressBit;
     bool ray_input(std::span<const std::byte> bytes, RawBuffer& output, std::string* error) {
         constexpr auto host = vk::MemoryPropertyHostVisibleBit | vk::MemoryPropertyHostCoherentBit;
-        return create_raw_buffer(bytes.size(), vk::BufferUsageAccelerationInputBit | vk::BufferUsageDeviceAddressBit, host, host | vk::MemoryPropertyDeviceLocalBit, output, error, true) && map_copy(output.memory, 0U, bytes, error);
+        return ray_buffer(bytes.size(), kRayInput, host, host | vk::MemoryPropertyDeviceLocalBit, output, error) && map_copy(output.memory, 0U, bytes, error);
     }
+    void let_go(RawBuffer b, std::size_t bytes, vk::BufferUsageFlags usage) { if (builds.empty()) ray_done(b, bytes, usage); else afterNext.push_back([this, b, bytes, usage]() mutable { ray_done(b, bytes, usage); }); }
     RayStructureHandle build_rays(const vk::AccelerationGeometry& geometry, std::uint32_t count, bool scene, const std::string& name, std::string* error) {
         const std::int32_t type = scene ? 0 : 1; vk::AccelerationBuild build{vk::StructureTypeAccelerationBuild, nullptr, type, 4U, 0, 0U, 0U, 1U, &geometry, nullptr, 0U}; // traced faster than built
         vk::AccelerationSizes sizes{vk::StructureTypeAccelerationSizes, nullptr, 0U, 0U, 0U}; rays.sizes(device, 1, &build, &count, &sizes);
         RaySlot made; made.scene = scene; RawBuffer scratch; constexpr auto local = vk::MemoryPropertyDeviceLocalBit;
         const auto fail = [&] { if (made.structure) rays.destroy(device, made.structure, nullptr); destroy_raw_buffer(made.memory); destroy_raw_buffer(scratch); return RayStructureHandle{}; };
-        if (!create_raw_buffer(sizes.structure, vk::BufferUsageAccelerationStorageBit | vk::BufferUsageDeviceAddressBit, local, local, made.memory, error, true) ||
-            !create_raw_buffer(sizes.buildScratch + rayScratchAlignment, vk::BufferUsageStorageBufferBit | vk::BufferUsageDeviceAddressBit, local, local, scratch, error, true)) return fail();
+        if (!ray_buffer(sizes.structure, kRayStored, local, local, made.memory, error) || !ray_buffer(sizes.buildScratch + rayScratchAlignment, kRayScratch, local, local, scratch, error)) return fail();
+        made.bytes = sizes.structure;
         const vk::AccelerationCreate create{vk::StructureTypeAccelerationCreate, nullptr, 0U, made.memory.buffer, 0U, sizes.structure, type, 0U};
         if (!check(rays.create(device, &create, nullptr, &made.structure), "vkCreateAccelerationStructureKHR", error)) return fail();
         build.destination = made.structure; build.scratch = (address_of(scratch) + rayScratchAlignment - 1U) / rayScratchAlignment * rayScratchAlignment;
         const vk::AccelerationRange range{count, 0U, 0U, 0U}; const vk::AccelerationRange* ranges = &range;
-        if (!record_immediate([&](vk::CommandBuffer commands) {
+        if (overlap) builds.push_back({geometry, build, range});
+        else if (!record_immediate([&](vk::CommandBuffer commands) {
                 rays.build(commands, 1U, &build, &ranges);
                 const vk::GlobalMemoryBarrier barrier{vk::StructureTypeMemoryBarrier, nullptr, vk::AccessMemoryWriteBit, vk::AccessMemoryReadBit | vk::AccessMemoryWriteBit};
                 fn.cmdPipelineBarrier(commands, vk::PipelineStageAllCommandsBit, vk::PipelineStageAllCommandsBit, 0U, 1U, &barrier, 0U, nullptr, 0U, nullptr); return true;
             }, error)) return fail();
-        destroy_raw_buffer(scratch); const vk::AccelerationAddress ask{vk::StructureTypeAccelerationAddress, nullptr, made.structure}; made.address = rays.structureAddress(device, &ask);
+        let_go(scratch, sizes.buildScratch + rayScratchAlignment, kRayScratch); const vk::AccelerationAddress ask{vk::StructureTypeAccelerationAddress, nullptr, made.structure}; made.address = rays.structureAddress(device, &ask);
         name_object(vk::ObjectTypeBuffer, made.memory.buffer, name); const auto index = allocate_slot(rayStructures); made.generation = rayStructures[index].generation; made.alive = true; rayStructures[index] = made; return {index, made.generation};
     }
     RaySlot* ray_structure(RayStructureHandle handle, std::string* error) {
@@ -1725,6 +1746,10 @@ struct VulkanDevice::Impl {
     std::deque<Leftover> leftovers;
     std::vector<Shelf> shelves;
     std::vector<QueuedWrite> writes;
+    // Ray structures are built at the start of the next submission as well; what that needs is let go after it
+    struct QueuedBuild { vk::AccelerationGeometry geometry; vk::AccelerationBuild build; vk::AccelerationRange range; };
+    std::vector<QueuedBuild> builds;
+    std::vector<std::function<void()>> afterNext;
 
     // The first flights up to `value`, which are known to be done
     void finish_flights(std::uint64_t value) noexcept {
@@ -1747,7 +1772,7 @@ struct VulkanDevice::Impl {
         finish_flights(last->value); // on a lost device too, or it would be waited for again
         return ok;
     }
-    void when_done(std::function<void()> release) { if (flights.empty()) release(); else leftovers.push_back({flights.back().value, std::move(release)}); }
+    void when_done(std::function<void()> release) { if (!builds.empty()) afterNext.push_back(std::move(release)); else if (flights.empty()) release(); else leftovers.push_back({flights.back().value, std::move(release)}); }
 
     // Memory the processor cannot write itself needs a copy anyway. Of the other buffers, one made after the last
     // submission is in nobody's hands yet.
@@ -1785,7 +1810,6 @@ struct VulkanDevice::Impl {
         };
         constexpr auto everything = vk::AccessMemoryReadBit | vk::AccessMemoryWriteBit;
         barrier(vk::PipelineStageAllCommandsBit, vk::AccessMemoryWriteBit, vk::PipelineStageAllCommandsBit, everything);
-        if (writes.empty()) return;
         std::unordered_map<vk::Buffer, std::vector<std::size_t>> open;
         for (std::size_t i = 0; i < writes.size(); ++i) {
             const QueuedWrite& w = writes[i]; auto& earlier = open[w.to];
@@ -1794,16 +1818,21 @@ struct VulkanDevice::Impl {
             } else earlier.push_back(i);
             const vk::BufferCopy copy{w.from, w.offset, w.bytes}; fn.cmdCopyBuffer(commands, shelves[w.shelf].memory.buffer, w.to, 1U, &copy);
         }
-        barrier(vk::PipelineStageTransferBit, vk::AccessTransferWriteBit, vk::PipelineStageAllCommandsBit, everything);
+        if (!writes.empty()) barrier(vk::PipelineStageTransferBit, vk::AccessTransferWriteBit, vk::PipelineStageAllCommandsBit, everything);
+        for (QueuedBuild& b : builds) { // a scene comes after its shapes
+            const vk::AccelerationRange* range = &b.range; b.build.geometries = &b.geometry; rays.build(commands, 1U, &b.build, &range);
+            barrier(vk::PipelineStageAllCommandsBit, vk::AccessMemoryWriteBit, vk::PipelineStageAllCommandsBit, everything);
+        }
     }
-    void writes_sent(std::uint64_t value) noexcept { for (Shelf& s : shelves) if (s.used != 0U && s.busyUntil == 0U) s.busyUntil = value; writes.clear(); }
+    void writes_sent(std::uint64_t value) noexcept { for (Shelf& s : shelves) if (s.used != 0U && s.busyUntil == 0U) s.busyUntil = value; writes.clear(); builds.clear(); for (auto& r : afterNext) leftovers.push_back({value, std::move(r)}); afterNext.clear(); }
     // Before the processor looks at what the card made
     bool settle(std::string* error) {
         if (!overlap) return true;
-        if (!writes.empty()) {
+        if (!writes.empty() || !builds.empty()) {
             if (!record_immediate([&](vk::CommandBuffer commands) { record_writes(commands); return true; }, error)) return false;
             for (Shelf& s : shelves) if (s.busyUntil == 0U) s.used = 0U;
-            writes.clear(); return true;
+            writes.clear(); builds.clear(); for (auto& r : std::exchange(afterNext, {})) r();
+            return true;
         }
         return wait_flights(std::numeric_limits<std::uint64_t>::max(), error);
     }
@@ -1818,7 +1847,7 @@ struct VulkanDevice::Impl {
     void drop_overlap() noexcept { // the device is idle
         finish_flights(std::numeric_limits<std::uint64_t>::max());
         for (Shelf& s : shelves) destroy_raw_buffer(s.memory); // unmaps it as well
-        shelves.clear(); writes.clear();
+        shelves.clear(); writes.clear(); builds.clear(); for (auto& r : std::exchange(afterNext, {})) r();
     }
     void release_shown(SwapchainSlot& slot) noexcept { for (vk::Semaphore s : slot.drawn) if (s) fn.destroySemaphore(device, s, nullptr); slot.drawn.clear(); }
 
@@ -2866,7 +2895,7 @@ RayStructureHandle VulkanDevice::create_ray_shape(const RayShapeDesc& desc, std:
         g.geometry.triangles = {vk::StructureTypeAccelerationTriangles, nullptr, vk::FormatR32G32B32Sfloat, impl_->address_of(corners), 12U, static_cast<std::uint32_t>(desc.corners.size() / 3U - 1U), vulkan_index_type(IndexFormat::Uint32), impl_->address_of(indices), 0U};
         made = impl_->build_rays(g, static_cast<std::uint32_t>(desc.indices.size() / 3U), false, desc.debugName, error);
     }
-    impl_->destroy_raw_buffer(corners); impl_->destroy_raw_buffer(indices); return made;
+    impl_->let_go(corners, desc.corners.size_bytes(), Impl::kRayInput); impl_->let_go(indices, desc.indices.size_bytes(), Impl::kRayInput); return made;
 }
 
 RayStructureHandle VulkanDevice::create_ray_scene(std::span<const RayInstance> instances, std::string* error) {
@@ -2883,12 +2912,12 @@ RayStructureHandle VulkanDevice::create_ray_scene(std::span<const RayInstance> i
         vk::AccelerationGeometry g{vk::StructureTypeAccelerationGeometry, nullptr, 2, {}, 0U}; g.geometry.instances = {vk::StructureTypeAccelerationInstances, nullptr, 0U, impl_->address_of(data)};
         made = impl_->build_rays(g, count, true, "ray scene", error);
     }
-    impl_->destroy_raw_buffer(data); return made;
+    impl_->let_go(data, native.size() * sizeof(native[0]), Impl::kRayInput); return made;
 }
 
 bool VulkanDevice::destroy_ray_structure(RayStructureHandle handle, std::string* error) {
     auto* slot = impl_->ray_structure(handle, error); if (!slot) return false;
-    impl_->when_done([i = impl_.get(), structure = slot->structure, memory = slot->memory]() mutable { i->rays.destroy(i->device, structure, nullptr); i->destroy_raw_buffer(memory); });
+    impl_->when_done([i = impl_.get(), structure = slot->structure, memory = slot->memory, bytes = slot->bytes]() mutable { i->rays.destroy(i->device, structure, nullptr); i->ray_done(memory, bytes, Impl::kRayStored); });
     slot->structure = {}; slot->memory = {}; retire_slot(*slot); return true;
 }
 

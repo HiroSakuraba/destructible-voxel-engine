@@ -50,6 +50,8 @@ public:
     [[nodiscard]] std::uint64_t bulk_revision() const noexcept { return bulkRevision_; }
     // Rows before this one are the same as in the revision before, so only the rest needs sending.
     [[nodiscard]] std::size_t bulk_first_new() const noexcept { return bulkFirstNew_; }
+    // Rows before bulk_first_new() that the last build changed: first, how many. Another pose lies where the last one lay.
+    [[nodiscard]] std::span<const std::pair<std::size_t, std::size_t>> bulk_changed() const noexcept { return bent_; }
     // First surface record of instance i; add the submesh index.
     [[nodiscard]] std::uint32_t first_surface(std::size_t instance) const noexcept { return firstSurface_[instance]; }
     [[nodiscard]] std::uint32_t light_count() const noexcept { return lightCount_; }
@@ -59,7 +61,12 @@ private:
         std::vector<EffectsRow> nodes, triangles, corners;
         Float3 low{}, high{};
         std::uint64_t used{};
+        // Of a mesh that bends: the first index of every triangle that is in `corners`, and of those left out for having no area
+        std::vector<std::uint32_t> kept, flat;
     };
+    // The poses of a mesh that bends, one for each copy that is shown. The next one takes over a tree that is free and only moves the boxes.
+    struct Pose { std::vector<std::uint64_t> trees; std::uint64_t used{}; };
+    [[nodiscard]] static bool bend(Tree& tree, const CookedPolygonAsset& asset);
     struct Pictures {      // of one material binding: row offsets into its own rows, then rebased
         std::vector<EffectsRow> rows;
         std::uint64_t used{};
@@ -74,6 +81,8 @@ private:
                           std::uint32_t& packedSize);
 
     std::map<std::uint64_t, Tree> trees_;
+    std::map<std::uint64_t, Pose> poses_;
+    std::vector<std::pair<std::size_t, std::size_t>> bent_;   // rows of bulk_ written over in this build: first, how many
     std::map<std::uint64_t, Pictures> pictures_;
     std::map<std::uint64_t, Solid> solids_;
     std::vector<EffectsRow> frame_, bulk_;

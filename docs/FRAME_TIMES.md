@@ -8,7 +8,7 @@ every frame:
 | `frame_ms` | the whole frame, scripts and animation included |
 | `render_ms` | the renderer's part, waiting for the graphics card included |
 | `gpu_ms` | the graphics card's own time; needs `DVE_GPU_TIMESTAMPS=1`, else 0 |
-| `object_draws`, `shadow_draws` | draw calls of objects in the picture and in the shadow maps, plants apart |
+| `object_draws`, `shadow_draws` | draw calls of polygon and voxel objects in the main picture and in the ordinary shadow maps. Not counted: plants, clear crystals and gems, water, effects, lamps' and virtual shadow maps, stencil volumes, depth passes and full-screen passes |
 | `hidden_surfaces` | surfaces left out because neither the camera nor a shadow map sees them |
 | `uploaded_bytes`, `submissions` | what was sent to the card, and how often |
 

@@ -10,18 +10,19 @@
 # Unreleased — Rigged characters in one piece
 
 - `dve_cook_rig --whole` keeps a character in one mesh. Without it, triangles that follow a single bone become parts of their own, each with its own draw and its own copy of the textures: a character with four sets of 2K textures cooked to 649 MB, and to about 50 MB with it. docs/rigged-models.md
-- glTF materials with `KHR_materials_emissive_strength` glow as strongly as their file says.
+- glTF materials with `KHR_materials_emissive_strength` glow as strongly as their file says; a glow too large for a number is refused.
+- Materials that glow stay in the one mesh with `--whole`, unless `--separate` names them.
 
 # Unreleased — Looks: the light of a scene by one name (Vulkan)
 
 - Ten looks that set sun, sky, weather, air, exposure and shadows together: fair-day, golden-hour, blue-hour, pink-cloud-sea, golden-cloud-sea, soft-overcast, misty-morning, storm-light, moonlit-night, studio. docs/SCENE_LOOKS.md
 - Each comes for games and for film. The film make has the same light with softer shadows, contact shadows, more samples and light in the mist.
-- `--look golden-hour:film`, `world.set_look("golden-hour", "film")`, `render.look` in `game_settings.txt`, and Rendering, Look in the editor. Every dial can be turned after it.
+- `--look golden-hour:film`, `world.set_look("golden-hour", "film")`, `render.look` in `game_settings.txt`, and Rendering, Look in the editor. Every dial can be turned after it. `render.look=none` means no look, and an unknown look is refused before it is written.
 - Saved games keep the studio lamps, and a game saved with the tonemap `agx` or `pbr_neutral` can be loaded again; until now loading refused it.
 
 # Unreleased — Faster frames with moving characters (Vulkan)
 
-- A character that moves keeps its materials and textures on the graphics card; only its corners are sent. Until now every pose was treated as a new model, checksum and pictures included.
+- A character that moves keeps its materials and textures on the graphics card; only its corners are sent. Until now every pose was treated as a new model, checksum and pictures included. Characters of one model share their pictures, whichever poses they are first seen in.
 - Nothing is drawn that neither the camera nor a shadow map can see. `--draw-hidden` draws it all the same, for comparisons.
 - Large characters are bent on all processor cores.
 - In Rainbow Run, 1280 x 720 on a Core i7-4790K with an Arc B580: from 80 to 34 ms for a frame, with the same picture to the last bit. Shadow maps, virtual maps, stencil, ray-traced, planar, baked and screen shadows gain as well.

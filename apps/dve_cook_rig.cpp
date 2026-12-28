@@ -10,9 +10,10 @@ namespace {
 void usage() {
     std::cout << "dve_cook_rig <source.gltf|source.glb> --output <asset.dverig> [options]\n"
                  "  --separate <name>   give this material or mesh node a part of its own, so a game can\n"
-                 "                      change or hide it (repeatable; emissive materials always get one)\n"
+                 "                      change or hide it (repeatable; emissive materials get one too, except with --whole)\n"
                  "  --whole             keep a skinned character in one mesh: one draw per material and one\n"
-                 "                      copy of its textures, instead of a part for every bone\n"
+                 "                      copy of its textures, instead of a part for every bone; what glows stays in it\n"
+                 "                      too, unless --separate names it\n"
                  "  --no-textures\n"
                  "  --no-tangents\n"
                  "  --list              print every bone, clip and part\n";

@@ -179,6 +179,7 @@ void test_environment_completion_resolver() {
             require(looked && looked->look == std::string(look.name) + make, "a game keeps its look");
         }
         set(registry, "render.look", std::string("none"));
+        ui::GameSettings had; had.look = "studio"; require(polygon_game_settings(registry, had).look.empty(), "a look that is taken off in the editor leaves the game too");
         ui::GameSettings precise; precise.weather.latitude = 45.123456F; precise.weather.storm_km = 0.1234567F;
         const auto kept = ui::GameSettings::parse(precise.serialize(), &problem);
         require(kept && kept->weather == precise.weather, "a dial keeps its value in a game's settings");

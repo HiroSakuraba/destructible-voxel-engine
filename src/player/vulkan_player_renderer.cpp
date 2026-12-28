@@ -2814,6 +2814,17 @@ private:
         return &mesh;
     }
 
+    // What the materials of a mesh with its pictures bound to it are kept under. A bent mesh stands for the one it was bent
+    // from, so characters of one model share their pictures, whichever pose each of them is seen in first.
+    static std::uint64_t bound_content_hash(const CookedPolygonAsset& asset, CookedPolygonAsset& bound) {
+        if (asset.deformation == 0U) return polygon_asset_content_hash(bound);
+        std::vector<PolygonVertex> pose; pose.swap(bound.vertices);
+        const PolygonBounds bounds = std::exchange(bound.bounds, PolygonBounds{});
+        const std::uint64_t pictures = polygon_asset_content_hash(bound);
+        bound.vertices.swap(pose); bound.bounds = bounds;
+        return pictures ^ (asset.contentHash * 0x9E3779B97F4A7C15ULL);
+    }
+
     PolygonMesh* polygon_mesh(const CookedPolygonAsset& asset, std::string* error) {
         auto& mesh = polygonMeshes_[&asset];
         mesh.lastFrame = frameIndex_;
@@ -2821,7 +2832,7 @@ private:
             if (mesh.deformation == asset.deformation) return &mesh;
             // Another pose of the same mesh: its materials and pictures stay where they are
             if (mesh.bound) { mesh.bound->vertices = asset.vertices; mesh.bound->bounds = asset.bounds; mesh.bound->deformation = asset.deformation; }
-            if (!mesh.mirror->upload_vertices(asset, error)) return nullptr;
+            if (!mesh.mirror->upload_vertices(mesh.bound ? *mesh.bound : asset, error)) return nullptr;
             mesh.deformation = asset.deformation;
             return &mesh;
         }
@@ -2830,7 +2841,7 @@ private:
         mesh.bound.reset();
         if (std::any_of(asset.materials.begin(), asset.materials.end(), [](const VoxelMaterialDefinition& m) { return m.baseColorMap || m.ormMap || m.emissiveMap || m.normalMap; })) {
             auto copy = std::make_unique<CookedPolygonAsset>(asset);
-            if (render::bind_voxel_texture_maps(*copy)) { copy->contentHash = polygon_asset_content_hash(*copy); mesh.bound = std::move(copy); }
+            if (render::bind_voxel_texture_maps(*copy)) { copy->contentHash = bound_content_hash(asset, *copy); mesh.bound = std::move(copy); }
         }
         if (!mesh.mirror->upload(mesh.bound ? *mesh.bound : asset, error)) return nullptr;
         mesh.contentHash = asset.contentHash; mesh.deformation = asset.deformation;

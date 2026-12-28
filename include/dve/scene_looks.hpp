@@ -5,6 +5,8 @@
 // it, and it says nothing about what stands in the scene: polygons, voxels and plants all take it. docs/SCENE_LOOKS.md
 
 #include <array>
+#include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>

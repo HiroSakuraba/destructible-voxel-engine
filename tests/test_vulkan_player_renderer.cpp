@@ -20,6 +20,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -273,6 +274,24 @@ void check_still_maps(std::uint32_t width, std::uint32_t height) {
         }
         std::cout << "still shadow maps, " << (lamp ? "lamp" : "sun") << ": same pictures\n";
     }
+
+// Two characters of one model whose material brings its own pictures share them, whichever poses they are first seen in.
+void check_shared_pictures(std::uint32_t width, std::uint32_t height) {
+    CookedPolygonAsset rest = bent_post(0.0F); rest.images.clear(); rest.textures.clear(); rest.samplers.clear(); rest.materialBindings[0] = {}; rest.materialBindings[0].doubleSided = true;
+    std::vector<std::uint8_t> pixels(256U * 256U * 4U); for (std::size_t i = 0; i < pixels.size(); ++i) pixels[i] = static_cast<std::uint8_t>(i % 4U == 3U ? 255U : (i * 37U) >> 3U);
+    rest.materials[0].baseColorMap = make_voxel_image("bark", 256U, 256U, pixels, VoxelImageRole::Color); rest.contentHash = polygon_asset_content_hash(rest);
+    const auto posed = [&](float lean) { CookedPolygonAsset a = rest; const CookedPolygonAsset shape = bent_post(lean); a.vertices = shape.vertices; a.bounds = shape.bounds; mark_polygon_asset_bent(rest, a); return a; };
+    const auto sent = [&](std::initializer_list<const CookedPolygonAsset*> shown) {
+        std::string error; const auto gpu = make_vulkan_player_renderer({}, &error); require(gpu && gpu->resize(width, height, &error), error);
+        Scene scene; PlayerRenderView v = scene.view(1.5F); std::vector<GameRenderObject> objects = scene.objects; unsigned id = 20U;
+        for (const CookedPolygonAsset* mesh : shown) { GameRenderObject o; o.id = id; o.kind = GameGeometryKind::Polygon; o.polygon = mesh; o.transform.position = {0.5F * static_cast<float>(id++) - 10.0F, 0.0F, 0.6F}; objects.push_back(o); }
+        v.objects = objects; const bool ok = gpu->render(v, &error) && gpu->present(&error); require(ok, error);
+        return gpu->last_stats().uploadedBytes;
+    };
+    const CookedPolygonAsset a = posed(0.2F), b = posed(0.6F);
+    const std::uint64_t alone = sent({&a}), both = sent({&a, &b});
+    std::cout << "shared pictures: " << alone << " bytes for one character, " << both - alone << " more for a second\n";
+    require(both > alone && both - alone < pixels.size(), "a second character of one model brings no pictures of its own");
 }
 
 int run() {
@@ -304,6 +323,7 @@ int run() {
     check_bending(kWidth, kHeight);
     check_overlap(kWidth, kHeight);
     check_still_maps(kWidth, kHeight);
+    check_shared_pictures(kWidth, kHeight);
 
     // Look above the horizon and freeze time independently of the frame count.
     {

@@ -5,9 +5,11 @@
 #include <bit>
 #include <array>
 #include <chrono>
+#include <cstdint>
 #include <cstring>
 #include <cmath>
 #include <limits>
+#include <span>
 #include <unordered_set>
 #include <utility>
 

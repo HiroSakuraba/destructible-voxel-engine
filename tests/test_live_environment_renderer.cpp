@@ -152,6 +152,10 @@ int main() {
             CHECK(mirror.vertex_buffer().index==vertices.index && mirror.bounds().maximum.x==3.0F && mirror.readback_matches(bent,&error));
             bent.vertices[2].position.x=std::numeric_limits<float>::quiet_NaN(); CHECK(!mirror.upload_vertices(bent,&error)); error.clear();
             dve::render::MeshRhiMirror empty(device); CHECK(empty.upload_vertices(triangle,&error) && empty.index_buffer());
+            // As many corners, but another mesh: its materials must come along
+            auto other=triangle; other.materials[0].roughness=0.123F; other.deformation=0U; other.contentHash=dve::polygon_asset_content_hash(other);
+            CHECK(mirror.upload(triangle,&error)); const auto one=mirror.stats().uploadedBytes;
+            CHECK(mirror.upload_vertices(other,&error) && mirror.stats().uploadedBytes-one>3U*sizeof(dve::render::GpuPolygonVertex) && mirror.readback_matches(other,&error));
             CHECK(mirror.upload(triangle,&error));
         }
 

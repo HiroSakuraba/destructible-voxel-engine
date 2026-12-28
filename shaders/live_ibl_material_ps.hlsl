@@ -117,7 +117,10 @@ void BeginShade(float2 pixel) {
     gScreenShade = gAmbientOcclusion.SampleLevel(gAmbientOcclusionSampler, pixel / float2(max(width, 1u), max(height, 1u)), 0.0F);
     gShadowTurn = 6.2831853F * frac(52.9829189F * frac(dot(floor(pixel), float2(0.06711056F, 0.00583715F))));
 }
-DVE_NOINLINE float LiveSunCascade(uint c, float3 worldPosition, float3 geometricNormal) {
+// `covered` says whether this cascade's tile reaches the receiver at all; outside it the
+// answer is 1 (lit) for want of a map, which must not be faded towards (see LiveSunMaps).
+DVE_NOINLINE float LiveSunCascade(uint c, float3 worldPosition, float3 geometricNormal, out bool covered) {
+    covered = false;
     const float radius = max(gCascadeCenterRadius[c].w, 1.0e-5F);
     // Normal offset scales with the cascade's texel footprint so distant cascades do not acne.
     const float texelMeters = 2.0F * radius * gShadowAtlasTexelBias.x / max(gCascadeAtlasScaleOffset[c].x, 1.0e-6F);
@@ -128,6 +131,7 @@ DVE_NOINLINE float LiveSunCascade(uint c, float3 worldPosition, float3 geometric
     const float range = max(gCascadeDepth[c].y - gCascadeDepth[c].x, 1.0e-5F);
     const float depth = (dot(p, gCascadeForward[c].xyz) - gCascadeDepth[c].x - gShadowAtlasTexelBias.z) / range;
     if (depth > 1.0F) return 1.0F;
+    covered = true;
     if (gCascadeDepth[0].z > 0.0F) {
         ShadowLens l; l.wide = radius; l.nearest = gCascadeDepth[c].x; l.farthest = gCascadeDepth[c].y; l.lamp = 0.0F; l.size = gCascadeDepth[0].z;
         return SoftShadow(gCascadedStaticShadowDepth, gCascadedShadowSampler, gCascadedDynamicShadowDepth, gDynamicShadowSampler, l, tileUv, dot(p, gCascadeForward[c].xyz) - gShadowAtlasTexelBias.z,
@@ -148,9 +152,13 @@ float LiveSunMaps(float3 worldPosition, float3 geometricNormal) {
     const uint c = min(SelectShadowCascade(viewDepth, gCascadeSplitFar), cascadeCount - 1u);
     // The last 15% of a cascade fades into the next one, so no line shows where they meet
     const float from = c > 0u ? gCascadeSplitFar[c - 1u] : 0.0F, w = c + 1u < cascadeCount ? CascadeBlendWeight(viewDepth, lerp(from, gCascadeSplitFar[c], 0.85F), gCascadeSplitFar[c]) : 0.0F;
-    const float lit = LiveSunCascade(c, worldPosition, geometricNormal);
+    bool covered; const float lit = LiveSunCascade(c, worldPosition, geometricNormal, covered);
     [branch] if (w <= 0.0F) return lit;
-    return lerp(lit, LiveSunCascade(c + 1u, worldPosition, geometricNormal), w);
+    // Each cascade is fitted to its own slice of the view, so with a narrow view and the sun
+    // across it the next tile may not reach back into this fade at all; fading towards its
+    // "lit" would brighten a shadowed receiver, so fade only where it truly covers.
+    bool nextCovered; const float next = LiveSunCascade(c + 1u, worldPosition, geometricNormal, nextCovered);
+    return nextCovered ? lerp(lit, next, w) : lit;
 }
 float LiveSunVisibility(float3 worldPosition, float3 geometricNormal) {
     return lerp(1.0F, min(LiveSunMaps(worldPosition, geometricNormal), gScreenShade.g) * CloudShade(worldPosition, gCloudShade, gCloudField), saturate(gSunColorShadowStrength.w));

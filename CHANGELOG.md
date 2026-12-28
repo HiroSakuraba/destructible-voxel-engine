@@ -8,6 +8,7 @@
 # Unreleased — Processor and graphics card work at the same time (Vulkan)
 
 - The next frame is prepared while the card draws the last one; until now each waited for the other several times per frame. The picture is the same to the last bit. `--no-overlap` waits as before. docs/FRAME_TIMES.md
+- `--no-vsync` no longer waits for the screen on drivers without the mailbox mode, such as Intel's for Windows; until now it quietly kept to 60 Hz there. Pictures can tear.
 - Rainbow Run in a window, 1280 x 720 on a Core i7-4790K with an Arc B580: from 27 ms a frame to 16.5, which is all that a 60 Hz screen shows. Without a window, frame after frame takes 4 ms.
 - A picture is copied back from the card only when somebody asks for it.
 - A character that moves keeps the trees its shadows and its traced light are searched in; until now every pose built them from nothing. Together with the point above, whole frames of Rainbow Run without a window: ray-traced shadows from 41 to 9 ms, stencil 52 to 11, baked 31 to 7, planar 28 to 5, `--quality reference` 73 to 23. The pictures are the same to the last bit, but for `--quality reference`, where the grain of the light falls differently.

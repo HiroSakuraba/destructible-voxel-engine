@@ -163,6 +163,13 @@ enum class FrontFace : std::uint8_t { CounterClockwise, Clockwise };
 enum class CompareOp : std::uint8_t { NeverPass, Less, LessEqual, Equal, GreaterEqual, Greater, AlwaysPass };
 enum class BlendMode : std::uint8_t { Opaque, Alpha, Additive, Multiply };
 enum class PresentMode : std::uint8_t { Immediate, Mailbox, Fifo };
+// What to show pictures with, of what a surface offers. Who does not want to wait for the screen gets the other mode that
+// does not wait before Fifo, which every surface has: Intel's driver for Windows has no Mailbox.
+[[nodiscard]] constexpr PresentMode choose_present_mode(PresentMode wanted, bool hasImmediate, bool hasMailbox) noexcept {
+    if (wanted == PresentMode::Fifo || (!hasImmediate && !hasMailbox)) return PresentMode::Fifo;
+    if (wanted == PresentMode::Mailbox) return hasMailbox ? PresentMode::Mailbox : PresentMode::Immediate;
+    return hasImmediate ? PresentMode::Immediate : PresentMode::Mailbox;
+}
 enum class DeviceStatus : std::uint8_t { Ready, Lost };
 enum class PresentResult : std::uint8_t { Presented, Suboptimal, OutOfDate, DeviceLost, Error };
 

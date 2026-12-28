@@ -2155,12 +2155,11 @@ struct VulkanDevice::Impl {
             if (fn.getSurfacePresentModes(physicalDevice, slot.surface, &modeCount, modes.data()) != vk::Success)
                 modes.clear();
         }
-        vk::PresentModeKHR presentMode = vk::PresentModeFifoKHR; // always supported
-        const vk::PresentModeKHR requested = slot.desc.presentMode == PresentMode::Immediate
-            ? vk::PresentModeImmediateKHR
-            : slot.desc.presentMode == PresentMode::Mailbox ? vk::PresentModeMailboxKHR
-                                                            : vk::PresentModeFifoKHR;
-        if (std::find(modes.begin(), modes.end(), requested) != modes.end()) presentMode = requested;
+        const auto offers = [&](vk::PresentModeKHR mode) { return std::find(modes.begin(), modes.end(), mode) != modes.end(); };
+        const PresentMode chosenMode = choose_present_mode(slot.desc.presentMode, offers(vk::PresentModeImmediateKHR),
+                                                           offers(vk::PresentModeMailboxKHR));
+        const vk::PresentModeKHR presentMode = chosenMode == PresentMode::Immediate ? vk::PresentModeImmediateKHR
+            : chosenMode == PresentMode::Mailbox ? vk::PresentModeMailboxKHR : vk::PresentModeFifoKHR;
 
         vk::CompositeAlphaFlagBitsKHR alpha = vk::CompositeAlphaOpaqueBitKHR;
         for (const vk::CompositeAlphaFlagBitsKHR candidate :

@@ -26,6 +26,18 @@ bool StereoRenderer::render(XrTime time,std::vector<const XrCompositionLayerBase
         return false;
     }
     projectionViews_={}; projection_={};
+    try {
+        if (!renderer_.prepare_stereo(views, targets_, error)) {
+            if (error.empty()) error="OpenXR stereo preparation failed";
+            return false;
+        }
+    } catch (const std::exception& e) {
+        error=std::string("OpenXR stereo preparation threw: ")+e.what();
+        return false;
+    } catch (...) {
+        error="OpenXR stereo preparation threw";
+        return false;
+    }
     for (uint32_t eye=0;eye<2;++eye) {
         auto& target=targets_[eye]; uint32_t imageIndex=0;
         if (!target.swapchain->acquire(imageIndex,error)) return false;

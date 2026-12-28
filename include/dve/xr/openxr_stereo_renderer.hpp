@@ -11,6 +11,10 @@ struct EyeTarget {
 };
 struct EyeRenderer {
     virtual ~EyeRenderer() = default;
+    // Once per tracked frame, before any image is acquired. Use the pair for
+    // common visibility, LOD and residency decisions. No image is owned here.
+    virtual bool prepare_stereo(const StereoViews&, const std::array<EyeTarget,2>&,
+                                std::string&) { return true; }
     // Draw to the acquired image, using view.pose/fov and the selected image subrect.
     // Before returning (including failure), GPU work that uses this image must be
     // complete and all graphics-API layout/ownership requirements must be satisfied.

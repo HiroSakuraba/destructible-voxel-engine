@@ -58,7 +58,7 @@ enum class PlayerGlobalIlluminationMode : std::uint8_t {
 
 struct VulkanPlayerRendererOptions {
     // Window surface to present to. NativeSurfaceKind::Unavailable renders offscreen only (tests,
-    // headless --hash runs); readback() is then always current.
+    // headless --hash runs); readback() is current unless explicitly disabled.
     platform::NativeSurfaceHandle surface{};
     std::uint32_t drawableWidth{1280};
     std::uint32_t drawableHeight{720};
@@ -68,6 +68,8 @@ struct VulkanPlayerRendererOptions {
     std::filesystem::path pipelineCacheFile{};
     // Keep readback() current while presenting (screenshots, --hash). Costs a copy per frame.
     bool captureFrames{false};
+    // Timing-only headless runs still resolve and tone map to the offscreen target.
+    bool skipHeadlessReadback{false};
     float exposure{1.0F};
     // Background: RenderEnvironment::skyColor as the CPU renderer's screen-space zenith gradient
     // (CpuPlayerRendererOptions::skyGradient), or flat when false.

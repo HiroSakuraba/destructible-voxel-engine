@@ -161,6 +161,9 @@ struct RigSaveState {
 struct RigDrawItem {
     const CookedPolygonAsset* mesh{};  // valid until the next change of the instance
     RigidTransform transform{};        // relative to the object
+    // Deformed vertices retain the topology and bindings of this source,
+    // including any per-instance material overrides.
+    const CookedPolygonAsset* restMesh{};
 };
 
 struct RigRayHit {

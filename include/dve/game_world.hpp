@@ -340,6 +340,7 @@ struct GameRenderObject {
     // outlive render(); source/collision geometry remains `polygon`.
     std::span<const PolygonLodLevel> polygonLods;
     bool castsShadow{true};                           // polygons on Vulkan; false for marks and guides
+    const CookedPolygonAsset* rigRestMesh{};          // immutable topology/bindings for deformed rig parts
 };
 
 // The tick loop and live, script-facing object model this engine did not previously have:

@@ -186,6 +186,8 @@ void test_pose(const std::shared_ptr<const RiggedModelAsset>& model) {
     // Half base, half arm: the mean of (1.4, 0.4) and that point turned about (1, 1) = (1.6, 1.4).
     CHECK(near(drawn(*item_for(items, rig, "skin"), 0), {1.5F, 0.9F, 0}));
     CHECK(near(item_for(items, rig, "skin")->mesh->vertices[0].normal, {0, 0, 1}));
+    CHECK(item_for(items, rig, "skin")->restMesh == &model->skin->mesh);
+    CHECK(item_for(items, rig, "skin")->restMesh->indices == item_for(items, rig, "skin")->mesh->indices);
     CHECK(polygon_asset_content_hash(*item_for(items, rig, "skin")->mesh) == item_for(items, rig, "skin")->mesh->contentHash);
     CHECK(rig.layer("Bend") && rig.layer("Bend")->time == 1.0F);   // a one-shot holds its end
 

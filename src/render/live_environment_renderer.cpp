@@ -715,10 +715,11 @@ bool record_live_environment_frame(rhi::IDevice& device,
             const bool opacityTexture = (constants.flags & kLiveObjectFlagOpacityTexturePresent) != 0U;
             rhi::BindGroupHandle shadowMaterialGroup = renderer.shadowMaterials->fallback_group();
             const auto mainBefore = renderer.mainMaterials->stats().descriptorCacheHits;
-            if (!renderer.mainMaterials->ensure_material(*draw.asset, submesh.materialIndex, error))
+            const auto& materials = draw.materialAsset ? *draw.materialAsset : *draw.asset;
+            if (!renderer.mainMaterials->ensure_material(materials, submesh.materialIndex, error))
                 return fail();
             const auto* mainDescriptor = renderer.mainMaterials->find(
-                draw.asset->contentHash, submesh.materialIndex);
+                materials.contentHash, submesh.materialIndex);
             if (!mainDescriptor || !mainDescriptor->bindGroup ||
                 !mainDescriptor->materialRecordBuffer || !mainDescriptor->mappingRecordBuffer) {
                 set_error(error, "main material descriptor and GPU records were not published");
@@ -728,10 +729,10 @@ bool record_live_environment_frame(rhi::IDevice& device,
                 ++stats.persistentMainMaterialDescriptorHits;
             if (masked) {
                 const auto before = renderer.shadowMaterials->stats().descriptorCacheHits;
-                if (!renderer.shadowMaterials->ensure_material(*draw.asset, submesh.materialIndex, error))
+                if (!renderer.shadowMaterials->ensure_material(materials, submesh.materialIndex, error))
                     return fail();
                 const auto* descriptor = renderer.shadowMaterials->find(
-                    draw.asset->contentHash, submesh.materialIndex);
+                    materials.contentHash, submesh.materialIndex);
                 if (!descriptor || !descriptor->bindGroup) {
                     set_error(error, "shadow material descriptor was not published");
                     return fail();

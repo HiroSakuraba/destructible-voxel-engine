@@ -46,6 +46,8 @@ public:
     MeshRhiMirror& operator=(const MeshRhiMirror&) = delete;
 
     bool upload(const CookedPolygonAsset& asset, std::string* error = nullptr);
+    // For a previously published mesh with identical topology and bindings.
+    [[nodiscard]] bool update_vertices(std::span<const PolygonVertex> vertices, std::string* error = nullptr);
     [[nodiscard]] bool readback_matches(const CookedPolygonAsset& asset,
                                         std::string* error = nullptr);
     void reset() noexcept;

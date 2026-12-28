@@ -1018,6 +1018,9 @@ int run(int argc, char** argv) {
         // Frame hashes, reference images and screenshots read the rendered frame back.
         vulkanOptions.captureFrames = options.hash || !options.expectHashes.empty() || options.referenceImage ||
                                       options.writeReference || options.screenshot;
+        const auto* skipReadback = std::getenv("DVE_HEADLESS_NO_READBACK");
+        vulkanOptions.skipHeadlessReadback = options.headless && !options.load &&
+            skipReadback && std::strcmp(skipReadback, "1") == 0;
         renderer = make_vulkan_player_renderer(vulkanOptions, &error);
         if (!renderer) {
             std::cerr << "dve_player: --renderer vulkan unavailable: " << error

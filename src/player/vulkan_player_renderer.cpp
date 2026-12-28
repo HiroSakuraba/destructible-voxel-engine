@@ -2,6 +2,7 @@
 #include "dve/render/light_kinds.hpp"
 #include "dve/render/image_denoiser.hpp"
 #include "dve/render/scene_lighting.hpp"
+#include "dve/render/polygon_lod.hpp"
 #include "dve/player/vulkan_player_renderer.hpp"
 #include "effects_scene.hpp"
 #include "effects_pass.hpp"
@@ -980,11 +981,14 @@ public:
                 sceneInstances_.push_back({&mesh->asset, draw.objectToWorld, &object, cell, object.id, true});
             } else if (object.kind == GameGeometryKind::Polygon && object.polygon != nullptr) {
                 if (add_crystal_object(object, {}, {})) { ++stats_.polygonInstances; continue; }
-                auto* mesh = polygon_mesh(*object.polygon, error);
+                const auto* selected = select_polygon(object, camera, view.camera.verticalFieldOfViewRadians);
+                if (selected != object.polygon) ++stats_.polygons.lodSelections;
+                auto* mesh = polygon_mesh(*selected, object.rigRestMesh, error);
                 if (mesh == nullptr) return false;
                 ++stats_.polygonInstances;
-                const CookedPolygonAsset* asset = mesh->bound ? mesh->bound.get() : object.polygon;
+                const CookedPolygonAsset* asset = mesh->bound ? mesh->bound.get() : selected;
                 render::LivePolygonDraw draw{mesh->mirror.get(), asset, 1U};
+                if (mesh->streamed) draw.materialAsset = object.rigRestMesh;
                 draw.objectToWorld = rigid_matrix(object.transform); draw.heatCelsius = object.heatCelsius;
                 draw.castsShadow = object.castsShadow;
                 draws_.push_back(draw);
@@ -2406,9 +2410,11 @@ public:
         if (!rendered_) { set_error(error, "present() before render()"); return false; }
         const auto start = Clock::now();
         const bool capture = !swapchain_ || options_.captureFrames;
+        const bool readBack = options_.captureFrames || !options_.skipHeadlessReadback;
+        captured_ = false;
         if (options_.temporalAntiAliasing && aaResolved_ != frameIndex_ && !resolve_over_time(error)) return false;
         if (capture && !tonemap_into(capture_, ResourceState::RenderTarget, options_.temporalAntiAliasing ? aaCopyOffscreen_ : presentPipelineOffscreen_,
-                                     width_, height_, true, error, options_.temporalAntiAliasing)) return false;
+                                     width_, height_, readBack, error, options_.temporalAntiAliasing)) return false;
         stats_.resolveMilliseconds = milliseconds_since(start);
         if (swapchain_) {
             const auto presentStart = Clock::now();
@@ -2448,6 +2454,8 @@ private:
     };
     struct PolygonMesh {
         std::uint64_t contentHash{};
+        std::uint64_t materialHash{};
+        bool streamed{};
         std::unique_ptr<render::MeshRhiMirror> mirror;
         std::uint64_t lastFrame{};
         std::unique_ptr<CookedPolygonAsset> bound;   // a copy whose materials' own pictures are bound as textures
@@ -2807,26 +2815,85 @@ private:
         return &mesh;
     }
 
-    PolygonMesh* polygon_mesh(const CookedPolygonAsset& asset, std::string* error) {
+    struct LodHistory {
+        const CookedPolygonAsset* base{};
+        std::uint64_t hash{};
+        render::PolygonLodChoice choice{};
+        std::uint64_t lastFrame{};
+    };
+
+    const CookedPolygonAsset* select_polygon(const GameRenderObject& object, const CameraFrame& camera,
+                                            float verticalFov) {
+        if (object.polygonLods.empty() || object.rigRestMesh || object.crystals) return object.polygon;
+        const auto& bounds = object.polygon->bounds;
+        const Float3 center = transform_point(object.transform, {
+            (bounds.minimum.x + bounds.maximum.x) * 0.5F,
+            (bounds.minimum.y + bounds.maximum.y) * 0.5F,
+            (bounds.minimum.z + bounds.maximum.z) * 0.5F});
+        const auto half = vsub(bounds.maximum, bounds.minimum);
+        const float radius = 0.5F * std::sqrt(vdot(half,half));
+        const float depth = vdot(vsub(center,camera.position),camera.forward);
+        if (!std::isfinite(radius) || !std::isfinite(depth) || depth <= camera.nearPlane + radius)
+            return object.polygon;
+        const float diameter = radius * float(height_) /
+            (depth * std::tan(0.5F * std::clamp(verticalFov, 0.001F, 3.1F)));
+        auto& history = polygonLods_[object.id];
+        const bool same = history.base == object.polygon && history.hash == object.polygon->contentHash;
+        const auto choice = render::choose_polygon_lod(object.polygon, object.polygonLods, diameter,
+                                                       same ? history.choice : render::PolygonLodChoice{});
+        history = {object.polygon, object.polygon->contentHash, choice, frameIndex_};
+        // Pin already resident sibling levels while the object remains visible.
+        // Only touch a cache entry after matching its current content.
+        for (const auto& level : object.polygonLods) {
+            if (!level.asset) continue;
+            const auto cached = polygonMeshes_.find(level.asset);
+            if (cached != polygonMeshes_.end() && cached->second.contentHash == level.asset->contentHash)
+                cached->second.lastFrame = frameIndex_;
+        }
+        return choice.asset;
+    }
+
+    PolygonMesh* polygon_mesh(const CookedPolygonAsset& asset, const CookedPolygonAsset* rest,
+                              std::string* error) {
         auto& mesh = polygonMeshes_[&asset];
         mesh.lastFrame = frameIndex_;
-        if (mesh.mirror && mesh.contentHash == asset.contentHash) return &mesh;
+        const bool needsBinding = std::any_of(asset.materials.begin(), asset.materials.end(),
+            [](const VoxelMaterialDefinition& m) {
+                return m.baseColorMap || m.ormMap || m.emissiveMap || m.normalMap;
+            });
+        // Procedural maps require a separately bound asset. Keep its existing
+        // publication path until those bindings have their own stable identity.
+        const bool stream = rest && rest->contentHash && !needsBinding;
+        const auto key = stream ? rest->contentHash : asset.contentHash;
+        const bool compatible = mesh.mirror && mesh.materialHash == key && mesh.streamed == stream;
+        if (compatible && mesh.contentHash == asset.contentHash) return &mesh;
         const auto start = traceFrames_ ? Clock::now() : Clock::time_point{};
-        if (mesh.contentHash != 0U) forget_asset(mesh.bound ? mesh.bound->contentHash : mesh.contentHash);
+        if (!compatible && mesh.materialHash != 0U)
+            forget_asset(mesh.bound ? mesh.bound->contentHash : mesh.materialHash);
         if (!mesh.mirror) mesh.mirror = std::make_unique<render::MeshRhiMirror>(*device_);
-        mesh.bound.reset();
-        if (std::any_of(asset.materials.begin(), asset.materials.end(), [](const VoxelMaterialDefinition& m) { return m.baseColorMap || m.ormMap || m.emissiveMap || m.normalMap; })) {
-            auto copy = std::make_unique<CookedPolygonAsset>(asset);
-            if (render::bind_voxel_texture_maps(*copy)) { copy->contentHash = polygon_asset_content_hash(*copy); mesh.bound = std::move(copy); }
-        }
         const auto before = mesh.mirror->stats().uploadedBytes;
-        if (!mesh.mirror->upload(mesh.bound ? *mesh.bound : asset, error)) return nullptr;
+        if (compatible && stream) {
+            if (!mesh.mirror->update_vertices(asset.vertices, error)) return nullptr;
+        } else {
+            mesh.bound.reset();
+            mesh.materialHash = 0;
+            if (needsBinding) {
+                auto copy = std::make_unique<CookedPolygonAsset>(asset);
+                if (render::bind_voxel_texture_maps(*copy)) {
+                    copy->contentHash = polygon_asset_content_hash(*copy);
+                    mesh.bound = std::move(copy);
+                }
+            }
+            if (!mesh.mirror->upload(mesh.bound ? *mesh.bound : asset, error)) return nullptr;
+        }
         if (traceFrames_) {
             ++stats_.trace.polygonUploads;
             stats_.trace.polygonBytes += mesh.mirror->stats().uploadedBytes - before;
             stats_.trace.polygonMs += milliseconds_since(start);
         }
         mesh.contentHash = asset.contentHash;
+        mesh.materialHash = key;
+        mesh.streamed = stream;
         return &mesh;
     }
 
@@ -2893,6 +2960,7 @@ private:
     }
 
     void prune_caches() {
+        std::erase_if(polygonLods_, [this](const auto& item) { return item.second.lastFrame != frameIndex_; });
         bool idle = false;
         if (crystals_) for (const std::uint64_t hash : crystals_->prune()) forget_asset(hash);
         for (auto it = voxelMeshes_.begin(); it != voxelMeshes_.end();) {
@@ -2904,7 +2972,7 @@ private:
         for (auto it = polygonMeshes_.begin(); it != polygonMeshes_.end();) {
             if (it->second.lastFrame == frameIndex_) { ++it; continue; }
             if (!idle) { device_->wait_idle(); idle = true; }
-            forget_asset(it->second.bound ? it->second.bound->contentHash : it->second.contentHash);
+            forget_asset(it->second.bound ? it->second.bound->contentHash : it->second.materialHash);
             it = polygonMeshes_.erase(it);
         }
     }
@@ -3753,6 +3821,7 @@ private:
     bool surfaceRecords_{};
     std::unordered_map<GameObjectId, VoxelMesh> voxelMeshes_;
     std::unordered_map<const CookedPolygonAsset*, PolygonMesh> polygonMeshes_;
+    std::unordered_map<GameObjectId, LodHistory> polygonLods_;
     std::vector<render::LivePolygonDraw> draws_;
     std::uint64_t frameIndex_{};
     float exposure_{1.0F};

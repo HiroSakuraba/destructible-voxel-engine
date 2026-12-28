@@ -195,6 +195,8 @@ struct LivePolygonDraw {
     std::span<const std::uint32_t> dashrSubmeshIndices{};
     DashrPoseInput dashrPose{};
     Float3 dashrCameraObjectPosition{};
+    // Deformed vertices can share descriptors with their immutable rest asset.
+    const CookedPolygonAsset* materialAsset{};
 };
 
 // Geometry that another pass draws inside this frame (plants). Every function is called between

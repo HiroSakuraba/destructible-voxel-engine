@@ -1,4 +1,5 @@
 #include "dve/render/polygon_renderer.hpp"
+#include "dve/render/polygon_lod.hpp"
 #include "dve/render/scene_lighting.hpp"
 #include "dve/voxel_normal_map.hpp"
 #include "dve/triplanar_normal.hpp"
@@ -473,23 +474,6 @@ float projected_diameter(const PolygonBounds& bounds,const RigidTransform& trans
     const float z=dot(subtract(world,camera.position),basis.forward);
     if(z<=camera.nearPlane)return std::numeric_limits<float>::infinity();
     return 2.0F*radius/(z*basis.tanHalf)*static_cast<float>(target.height)*0.5F;
-}
-
-struct LodChoice { const CookedPolygonAsset* asset{}; float threshold{-1.0F}; };
-LodChoice select_lod(const PolygonRenderInstance& instance,float diameter) noexcept {
-    LodChoice selected{instance.asset};
-    float lowest=std::numeric_limits<float>::infinity();
-    const CookedPolygonAsset* coarsest{};
-    for(const PolygonLodLevel& lod:instance.lods){
-        const float threshold=lod.minimumProjectedDiameterPixels;
-        if(!lod.asset || !std::isfinite(threshold) || threshold<0.0F) continue;
-        if(threshold<lowest){lowest=threshold;coarsest=lod.asset;}
-        if(diameter>=threshold && threshold>=selected.threshold) selected={lod.asset,threshold};
-    }
-    // Below every threshold, retain the coarsest available mesh rather than
-    // unexpectedly jumping back to the full-detail base asset.
-    if(selected.threshold<0.0F && coarsest) selected={coarsest,lowest};
-    return selected;
 }
 
 PolygonBounds vertex_bounds(const CookedPolygonAsset& asset) noexcept {
@@ -1718,17 +1702,16 @@ PolygonRenderStats ReferencePolygonRenderer::render(
         const float diameter =
             projected_diameter(base.bounds, instance.transform, camera, basis, target);
         const float effectiveDiameter=diameter*std::exp2(-bias);
-        auto choice=select_lod(instance,effectiveDiameter);
-        if(options.cache && choice.threshold>=0.0F){
+        PolygonLodChoice previous{};
+        if(options.cache && !instance.lods.empty()){
             if(const auto it=cache.lods_.find(instance.objectId);it!=cache.lods_.end()){
                 const auto& old=it->second;
-                const bool levelStillPresent=std::any_of(instance.lods.begin(),instance.lods.end(),[&](const auto& level){return level.asset==old.selected && level.minimumProjectedDiameterPixels==old.threshold;});
-                if(old.base==instance.asset && old.baseHash==base.hash && old.bias==bias && levelStillPresent && choice.asset!=old.selected){
-                    const bool up=choice.threshold>old.threshold;
-                    if((up && effectiveDiameter<choice.threshold*(1.0F+hysteresis)) ||
-                       (!up && effectiveDiameter>=old.threshold*(1.0F-hysteresis)))choice={old.selected,old.threshold};
-                }
+                if(old.base==instance.asset && old.baseHash==base.hash && old.bias==bias)
+                    previous={old.selected,old.threshold};
             }
+        }
+        const auto choice=choose_polygon_lod(instance.asset,instance.lods,effectiveDiameter,previous,hysteresis);
+        if(options.cache && choice.threshold>=0.0F){
             if(cache.lods_.contains(instance.objectId) || cache.lods_.size()<4096U)
                 cache.lods_.insert_or_assign(instance.objectId,PolygonRenderCache::LodEntry{instance.asset,base.hash,choice.asset,choice.threshold,bias,cache.frame_});
         }

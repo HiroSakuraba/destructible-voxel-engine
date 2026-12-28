@@ -1521,6 +1521,7 @@ std::vector<GameRenderObject> GameWorld::render_objects(float interpolationAlpha
             item.crystals = nullptr;
             for (const RigDrawItem& part : parts) {
                 item.polygon = part.mesh;
+                item.rigRestMesh = part.restMesh;
                 item.transform = compose_rigid_transforms(world, part.transform);
                 result.push_back(item);
             }

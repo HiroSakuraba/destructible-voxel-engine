@@ -1,4 +1,5 @@
 #include "dve/polygon_asset.hpp"
+#include "polygon_hash.hpp"
 #include "dve/polygon_tangents.hpp"
 #include "dve/master_material.hpp"
 #include "dve/voxel_normal_map.hpp"
@@ -369,7 +370,7 @@ VoxelMaterialDefinition convert_material(const ImportedMaterial& in){
 
 } // namespace
 
-std::uint64_t polygon_asset_content_hash(const CookedPolygonAsset& a) noexcept {
+std::uint64_t detail::polygon_material_prefix(const CookedPolygonAsset& a) noexcept {
     std::uint64_t h=kFnvOffset;hash_scalar(h,a.objectId);hash_scalar(h,static_cast<std::uint64_t>(a.materials.size()));
     for(const auto& m:a.materials)hash_material(h,m);
     hash_scalar(h,static_cast<std::uint64_t>(a.materialBindings.size()));
@@ -391,10 +392,18 @@ std::uint64_t polygon_asset_content_hash(const CookedPolygonAsset& a) noexcept {
     hash_scalar(h,static_cast<std::uint64_t>(a.images.size()));for(const auto& im:a.images){hash_string(h,im.name);hash_string(h,im.mimeType);hash_scalar(h,im.width);hash_scalar(h,im.height);hash_scalar(h,static_cast<std::uint64_t>(im.rgba8.size()));for(auto v:im.rgba8)hash_byte(h,v);}
     hash_scalar(h,static_cast<std::uint64_t>(a.samplers.size()));for(const auto& s:a.samplers){hash_scalar(h,static_cast<std::uint16_t>(s.wrapS));hash_scalar(h,static_cast<std::uint16_t>(s.wrapT));hash_scalar(h,static_cast<std::uint16_t>(s.minFilter));hash_scalar(h,static_cast<std::uint16_t>(s.magFilter));}
     hash_scalar(h,static_cast<std::uint64_t>(a.textures.size()));for(const auto& t:a.textures){hash_string(h,t.name);hash_scalar(h,t.imageIndex);hash_scalar(h,t.samplerIndex.has_value());if(t.samplerIndex)hash_scalar(h,*t.samplerIndex);}
+    return h;
+}
+
+std::uint64_t detail::polygon_geometry_hash(const CookedPolygonAsset& a, std::uint64_t h) noexcept {
     hash_scalar(h,static_cast<std::uint64_t>(a.vertices.size()));for(const auto& v:a.vertices){hash_float3(h,v.position);hash_float3(h,v.normal);hash_float4(h,v.tangent);hash_scalar(h,v.texcoord.x);hash_scalar(h,v.texcoord.y);hash_scalar(h,v.texcoord1.x);hash_scalar(h,v.texcoord1.y);hash_float4(h,v.color);}
     hash_scalar(h,static_cast<std::uint64_t>(a.indices.size()));for(auto i:a.indices)hash_scalar(h,i);
     hash_scalar(h,static_cast<std::uint64_t>(a.submeshes.size()));for(const auto& s:a.submeshes){hash_string(h,s.name);hash_scalar(h,s.firstIndex);hash_scalar(h,s.indexCount);hash_scalar(h,s.materialIndex);}
     hash_float3(h,a.bounds.minimum);hash_float3(h,a.bounds.maximum);return h;
+}
+
+std::uint64_t polygon_asset_content_hash(const CookedPolygonAsset& a) noexcept {
+    return detail::polygon_geometry_hash(a, detail::polygon_material_prefix(a));
 }
 
 PolygonAssetValidationResult validate_polygon_asset(const CookedPolygonAsset& a) noexcept {

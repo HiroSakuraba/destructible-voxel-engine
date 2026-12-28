@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdint>
 #include <cstring>
+#include <span>
 #include <vector>
 
 namespace dve::render {
@@ -69,7 +71,7 @@ bool MeshRhiMirror::ensure_buffer(rhi::BufferHandle& handle, std::size_t& capaci
 }
 
 bool MeshRhiMirror::upload_vertices(const CookedPolygonAsset& asset, std::string* error) {
-    if (!vertexBuffer_ || vertexBytes_ != asset.vertices.size() * sizeof(GpuPolygonVertex) || vertexBytes_ == 0U ||
+    if (!vertexBuffer_ || asset.contentHash == 0U || contentHash_ != asset.contentHash || vertexBytes_ != asset.vertices.size() * sizeof(GpuPolygonVertex) || vertexBytes_ == 0U ||
         indexBytes_ != asset.indices.size() * sizeof(std::uint32_t)) return upload(asset,error);
     float whole = 0.0F; // stays 0 unless a number is infinite or none
     for (const PolygonVertex& v : asset.vertices) whole += (v.position.x + v.position.y + v.position.z + v.normal.x + v.normal.y + v.normal.z) * 0.0F;
@@ -99,7 +101,7 @@ bool MeshRhiMirror::upload(const CookedPolygonAsset& asset, std::string* error) 
        (!indexBytes.empty()&&!device_.write_buffer(indexBuffer_,0,indexBytes,error))||
        (!drawBytes.empty()&&!device_.write_buffer(drawBuffer_,0,drawBytes,error))||
        (!materialBytes.empty()&&!device_.write_buffer(materialBuffer_,0,materialBytes,error)))return false;
-    bounds_=corner_bounds(asset);vertexBytes_=vertexBytes.size();indexBytes_=indexBytes.size();drawBytes_=drawBytes.size();materialBytes_=materialBytes.size();stats_.uploadedBytes+=vertexBytes_+indexBytes_+drawBytes_+materialBytes_;++stats_.publications;return true;
+    contentHash_=asset.contentHash;bounds_=corner_bounds(asset);vertexBytes_=vertexBytes.size();indexBytes_=indexBytes.size();drawBytes_=drawBytes.size();materialBytes_=materialBytes.size();stats_.uploadedBytes+=vertexBytes_+indexBytes_+drawBytes_+materialBytes_;++stats_.publications;return true;
 }
 
 bool MeshRhiMirror::readback_matches(const CookedPolygonAsset& asset, std::string* error) {

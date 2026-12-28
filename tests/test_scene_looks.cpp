@@ -44,6 +44,12 @@ int main() {
         ui::GameSettings settings; settings.look = "pink-cloud-sea:film";
         const auto read = ui::GameSettings::parse(settings.serialize());
         CHECK(read && read->look == settings.look && !ui::GameSettings::parse("DVE_GAME_SETTINGS=2\nrender.look=nothing\n"));
+        // What the reader refuses, validate() refuses before it is written; "none" is the word the editor uses
+        std::string why; settings.look = "nothing"; CHECK(!settings.validate(&why) && why == "unknown look");
+        settings.look = "studio:best"; CHECK(!settings.validate());
+        for (const SceneLook& one : kSceneLooks) { settings.look = one.name; CHECK(settings.validate() && ui::GameSettings::parse(settings.serialize())); }
+        const auto none = ui::GameSettings::parse("DVE_GAME_SETTINGS=2\nrender.look=none\n");
+        CHECK(none && none->look.empty() && !ui::GameSettings::parse("DVE_GAME_SETTINGS=2\nrender.look=\n"));
         CHECK(ui::GameSettings{}.serialize().find("render.look") == std::string::npos);
         std::cout << "scene looks tests passed\n";
         return 0;

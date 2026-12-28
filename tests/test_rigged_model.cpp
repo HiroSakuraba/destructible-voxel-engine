@@ -3,6 +3,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <functional>
 #include <iostream>
 #include <memory>
@@ -406,6 +407,22 @@ void test_whole(const std::filesystem::path& source, const RiggedModelAsset& spl
     options.separate = {"Paint"};
     const RiggedModelAsset asked = cook_rigged_model(source, options);
     CHECK(asked.parts.size() == 4U && asked.skin && asked.skin->mesh.indices.size() == 3U);
+    // Skin that glows gets parts of its own, but not in a mesh that is kept whole, unless it is asked for
+    std::string text; { std::ifstream in(source); text.assign(std::istreambuf_iterator<char>(in), {}); }
+    const std::string paint = "{\"name\":\"Paint\"}", lamp = "\"emissiveStrength\":3";
+    CHECK(text.find(paint) != std::string::npos && text.find(lamp) != std::string::npos);
+    const auto glowing = source.parent_path() / "arm_glow.gltf";
+    { std::string glows = text; glows.replace(glows.find(paint), paint.size(), "{\"name\":\"Paint\",\"emissiveFactor\":[0,1,0]}"); std::ofstream(glowing) << glows; }
+    const auto paints = [](const RiggedModelAsset& m) { return std::count_if(m.parts.begin(), m.parts.end(), [](const RiggedPart& p) { return p.name == "Paint"; }); };
+    RigCookOptions one; one.whole = true;
+    const RiggedModelAsset parts = cook_rigged_model(glowing, {}), kept = cook_rigged_model(glowing, one);
+    CHECK(paints(parts) > 0 && paints(kept) == 0 && kept.parts.size() == 1U && kept.skin && kept.skin->mesh.indices.size() == 12U && kept.skin->mesh.materials.front().emissive.y == 1.0F);
+    one.separate = {"Paint"};
+    CHECK(paints(cook_rigged_model(glowing, one)) == paints(parts));
+    // A glow that no number can hold is refused
+    { std::string bright = text; bright.replace(bright.find(lamp), lamp.size(), "\"emissiveStrength\":3e38"); bright.replace(bright.find("[1,0.5,0]"), 9U, "[2,0.5,0]"); std::ofstream(glowing) << bright; }
+    bool refused = false; try { (void)cook_rigged_model(glowing, {}); } catch (const std::exception&) { refused = true; }
+    CHECK(refused);
 }
 
 } // namespace

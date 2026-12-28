@@ -1205,6 +1205,7 @@ void import_gltf_animations(const GltfDocument& document, ImportedScene& scene, 
                         const float strength = json_float(g->find("emissiveStrength"), 1.0F);
                         if (!(strength >= 0.0F) || !std::isfinite(strength)) throw std::runtime_error("emissiveStrength must be zero or more");
                         material.emissiveFactor = {material.emissiveFactor.x * strength, material.emissiveFactor.y * strength, material.emissiveFactor.z * strength};
+                        if (!std::isfinite(material.emissiveFactor.x) || !std::isfinite(material.emissiveFactor.y) || !std::isfinite(material.emissiveFactor.z)) throw std::runtime_error("emissiveFactor times emissiveStrength is too large");
                     }
                     if (const JsonValue* t = extensions->find("KHR_materials_transmission"); t && t->is_object())
                         material.transmissionFactor = std::clamp(json_float(t->find("transmissionFactor"), 0.0F), 0.0F, 1.0F);

@@ -1240,6 +1240,10 @@ void import_gltf_animations(const GltfDocument& document, ImportedScene& scene, 
                     parse_material_texture(normal, "normalTexture", material.normalTexture, material.normalTexcoord);
                     material.normalScale = json_float(normal->find("scale"), 1.0F);
                 }
+                if (const auto* ao = materialValue.find("occlusionTexture")) {
+                    parse_material_texture(ao, "occlusionTexture", material.occlusionTexture, material.occlusionTexcoord);
+                    material.occlusionStrength = std::clamp(json_float(ao->find("strength"),1.0F),0.0F,1.0F);
+                }
                 parse_material_texture(materialValue.find("emissiveTexture"), "emissiveTexture",
                                        material.emissiveTexture, material.emissiveTexcoord);
                 // Dedicated opacity is a DVE extension; standard glTF opacity remains base-color alpha.

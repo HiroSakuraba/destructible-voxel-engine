@@ -238,6 +238,20 @@ void mapsynth_workflow(){
     for (const auto& sub:d.find_object(2)->polygon->submeshes)
         if (sub.materialIndex!=0) faces+=sub.indexCount/3;
     require(faces==1,"assign only the selected face");
+    for (const auto& [channel,suffix] : std::array<std::pair<const char*,const char*>,5>{{
+        {"diff",""},{"nor_gl","_normal"},{"rough","_roughness"},{"rough","_ao"},{"rough","_height"}
+    }}) {
+        std::filesystem::copy_file(root/("rock_face_04_"+std::string(channel)+"_2.png"),
+                                   root/("wall"+std::string(suffix)+".png"));
+    }
+    require(n.material_panel_import_peel(root/"wall.png"),panel.message);
+    require(panel.peelDraft && panel.draft.ormMap->rgba8[0]==17,"Peel draft");
+    require(panel.draft.normalMap->rgba8[1]==127,"Peel normal orientation");
+    require(click(layout.generate) && panel.draft.normalMap->rgba8[1]==128,"flip Peel normal");
+    require(click(layout.apply),panel.message);
+    const auto& applied=*d.find_object(2)->polygon;
+    require(applied.materialBindings.back().ormOcclusionStrength==1,"Peel AO assigned");
+    require(w.commands().undo(d).success,"undo Peel");
     n.close_material_panel();
 }
 void native_workflow(){

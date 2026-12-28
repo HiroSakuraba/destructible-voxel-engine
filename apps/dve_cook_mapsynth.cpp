@@ -1,4 +1,5 @@
 #include "dve/mapsynth.hpp"
+#include "dve/peel.hpp"
 #include "dve/editor_materials.hpp"
 #include "dve/dvox.hpp"
 
@@ -30,6 +31,8 @@ void run(int argc, char** argv) {
     fs::path floraNormal;
     fs::path lodDirectory;
     MapSynthReliefOptions relief;
+    bool peel=false, keepGreen=false, uv0=false;
+    std::string peelSet;
     std::optional<float> tile;
     std::optional<unsigned> slot;
     for (int i=1; i<argc; ++i) {
@@ -47,10 +50,17 @@ void run(int argc, char** argv) {
         else if (arg == "--depth-m") relief.depthMeters = number<float>(value());
         else if (arg == "--tolerance-m") relief.toleranceMeters = number<float>(value());
         else if (arg == "--edge-field") relief.masonryEdges = value();
+        else if (arg == "--peel") peel=true;
+        else if (arg == "--keep-green") keepGreen=true;
+        else if (arg == "--uv0") uv0=true;
+        else if (arg == "--set") peelSet=value();
         else if (arg.starts_with("-")) throw std::runtime_error("unknown option " + std::string(arg));
         else files.emplace_back(arg);
     }
     require(!files.empty(), "expected a diffuse PNG");
+    require(!peel || (tile && floraNormal.empty() && lodDirectory.empty()), "Peel requires --tile-m");
+    require(peel || (!keepGreen && peelSet.empty() && !uv0), "--set, --uv0 and --keep-green require --peel");
+    require(!uv0 || input.extension()==".dmesh", "--uv0 requires a polygon mesh");
     if (!lodDirectory.empty()) {
         require(files.size()==1 && output.empty() && input.empty() && !slot && floraNormal.empty(),
                 "use --lod-dir with a single conventional MapSynth set");
@@ -83,8 +93,9 @@ void run(int argc, char** argv) {
     for (const auto& diffuse : files) {
         const auto meters = tile ? tile : mapsynth_tile_meters(diffuse);
         require(meters.has_value(), "provide --tile-m for this preset");
-        auto material = floraNormal.empty() ? import_mapsynth(diffuse, *meters, &error)
-                                           : import_mapsynth_flora(diffuse, floraNormal, *meters, &error);
+        auto material = peel ? import_peel(diffuse, *meters, &error, peelSet, !keepGreen)
+            : floraNormal.empty() ? import_mapsynth(diffuse, *meters, &error)
+                                  : import_mapsynth_flora(diffuse, floraNormal, *meters, &error);
         require(material.has_value(), error);
         if (input.empty()) {
             const auto id = library.next_available_id();
@@ -94,7 +105,12 @@ void run(int argc, char** argv) {
         } else if (input.extension()==".dmesh") {
             auto mesh = read_dmesh(input);
             require(bool(mesh), mesh.error);
-            require(apply_mapsynth(mesh.asset, *slot, *material, &error), error);
+            require(peel ? apply_peel(mesh.asset, *slot, *material, &error)
+                         : apply_mapsynth(mesh.asset, *slot, *material, &error), error);
+            if (uv0) {
+                mesh.asset.materialBindings[*slot].mapping.mappingMode=MaterialMappingMode::UV0;
+                mesh.asset.contentHash=polygon_asset_content_hash(mesh.asset);
+            }
             require(write_dmesh(output, mesh.asset, &error), error);
         } else {
             auto voxels = read_dvox(input);
@@ -123,6 +139,7 @@ void run(int argc, char** argv) {
 int main(int argc, char** argv) {
     if (argc == 2 && std::string_view(argv[1]) == "--help") {
         std::cout << "dve_cook_mapsynth <diffuse.png> [...] --output <library.dvematerials> [--tile-m M]\n"
+                     "dve_cook_mapsynth --peel <color.png|textures.zip> --tile-m M [--set NAME] [--keep-green] --output <library.dvematerials>\n"
                      "dve_cook_mapsynth <packed.png> --flora-normal <normal.png> --tile-m M --output <library.dvematerials>\n"
                      "dve_cook_mapsynth <diffuse.png> --lod-dir <new folder> [--tile-m M] [--depth-m M] [--tolerance-m M] [--edge-field <sdf.png>]\n"
                      "dve_cook_mapsynth <diffuse.png> --input <asset.dmesh|asset.dvox> --slot N --output <new asset> [--tile-m M]\n";

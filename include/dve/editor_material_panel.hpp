@@ -22,6 +22,7 @@ struct MaterialPanelLayout {
 };
 struct MaterialPanelState {
     bool mapsynthOpen{}, mapsynthDraft{}, editingSeed{};
+    bool peelDraft{};
     unsigned mapsynthPreset{}, mapsynthSize{512};
     std::uint64_t mapsynthSeed{7};
     std::filesystem::path mapsynthSource;

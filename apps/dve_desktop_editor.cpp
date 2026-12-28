@@ -36,6 +36,7 @@ int main(int argc, char** argv) {
     std::vector<std::string> dispatchActions;
     std::filesystem::path screenshot;
     std::filesystem::path mapsynthDiffuse;
+    std::filesystem::path peelSource;
     std::optional<float> cliZoom;
     int initialWidth = 1280;
     int initialHeight = 800;
@@ -45,6 +46,7 @@ int main(int argc, char** argv) {
         else if (argument == "--scene" && index + 1 < argc) scenePath = argv[++index];
         else if (argument == "--project-root" && index + 1 < argc) projectRoot = argv[++index];
         else if (argument == "--mapsynth" && index + 1 < argc) mapsynthDiffuse = argv[++index];
+        else if (argument == "--peel" && index + 1 < argc) peelSource = argv[++index];
         else if (argument == "--live-mcp") liveMcp = true;
         else if (argument == "--live-mcp-read-only") { liveMcp = true; liveMcpReadOnly = true; }
         else if (argument == "--live-mcp-runtime-dir" && index + 1 < argc) liveMcpRuntimeDirectory = argv[++index];
@@ -94,9 +96,13 @@ int main(int argc, char** argv) {
                       << controller.live_mcp_status().descriptorPath << '\n';
         }
         for (const std::string& action : dispatchActions) (void)controller.dispatch_action(action);
-        if (!mapsynthDiffuse.empty()) {
-            if (!controller.dispatch_action("material.mapsynth") ||
-                !controller.material_panel_import_mapsynth(std::filesystem::absolute(mapsynthDiffuse)))
+        if (!mapsynthDiffuse.empty() || !peelSource.empty()) {
+            const bool loaded = !peelSource.empty()
+                ? (controller.dispatch_action("material.library") &&
+                   controller.material_panel_import_peel(std::filesystem::absolute(peelSource)))
+                : (controller.dispatch_action("material.mapsynth") &&
+                   controller.material_panel_import_mapsynth(std::filesystem::absolute(mapsynthDiffuse)));
+            if (!loaded)
                 throw std::runtime_error(controller.material_panel().message);
             if (smoke && !screenshot.empty()) {
                 const auto& preview = controller.material_panel().preview;

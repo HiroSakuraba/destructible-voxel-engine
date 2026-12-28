@@ -445,7 +445,7 @@ float4 main(float4 position : SV_Position, float3 worldPosition : TEXCOORD0,
     uint aoWidth, aoHeight;
     gAmbientOcclusion.GetDimensions(aoWidth, aoHeight);
     const float bakedOcclusion = (mapping.mappingFlags & kMaterialFlagVoxelOrmOcclusion) != 0u
-        ? saturate(metallicRoughnessSample.r) : 1.0F;
+        ? lerp(1.0F, saturate(metallicRoughnessSample.r), mapping.reserved2 == 0u ? 1.0F : asfloat(mapping.reserved2)) : 1.0F;
     const float ambientOcclusion = bakedOcclusion * saturate(gAmbientOcclusion.SampleLevel(
         gAmbientOcclusionSampler, position.xy / float2(max(aoWidth, 1u), max(aoHeight, 1u)), 0.0F).r);
     uint giWidth, giHeight;

@@ -732,7 +732,9 @@ void raster_triangle(const DeferredTriangle& tri,PolygonRenderTarget& target,con
         }
         if(depth<0||depth>=1||depth>=target.depth[index]){++stats.depthRejectedFragments;continue;}
         const Float4 textureColor=options.enableTextures?sample_mapped_binding(*tri.asset,tri.binding->baseColor,chains,tri.binding->mapping,mappedUv,textureWorld,textureObject,mappingNormal,tri.binding->mapping.baseTransform,1.0F,textureLod,stats,{1,1,1,1}):Float4{1,1,1,1};
-        const Float4 mr=options.enableTextures?sample_mapped_binding(*tri.asset,tri.binding->metallicRoughness,chains,tri.binding->mapping,mappedUv,textureWorld,textureObject,mappingNormal,tri.binding->mapping.baseTransform,1.0F,textureLod,stats,{1,1,1,1}):Float4{1,1,1,1};
+        const bool useUv1 = secondUv || tri.binding->metallicRoughness.texcoord==1;
+        const auto ormUv = useUv1 && !secondUv ? transform_texture_coordinates(uv1,tri.binding->mapping.baseTransform) : mappedUv;
+        const Float4 mr=options.enableTextures?sample_mapped_binding(*tri.asset,tri.binding->metallicRoughness,chains,tri.binding->mapping,ormUv,textureWorld,textureObject,mappingNormal,tri.binding->mapping.baseTransform,1.0F,textureLod.selected(useUv1),stats,{1,1,1,1}):Float4{1,1,1,1};
         const Float4 emissiveMap=options.enableTextures?sample_mapped_binding(*tri.asset,tri.binding->emissive,chains,tri.binding->mapping,mappedUv,textureWorld,textureObject,mappingNormal,tri.binding->mapping.baseTransform,1.0F,textureLod,stats,{1,1,1,1}):Float4{1,1,1,1};
         const Float4 opacityMap=options.enableTextures?sample_mapped_binding(*tri.asset,tri.binding->opacity,chains,tri.binding->mapping,mappedUv,textureWorld,textureObject,mappingNormal,tri.binding->mapping.baseTransform,1.0F,textureLod,stats,{1,1,1,1}):Float4{1,1,1,1};
         Float4 base=mul4(mul4(mul4(tri.material->baseColor,vertexColor),textureColor),tri.tint);
@@ -884,7 +886,7 @@ void raster_triangle(const DeferredTriangle& tri,PolygonRenderTarget& target,con
             const float units=options.metersPerUnit>0&&std::isfinite(options.metersPerUnit)?options.metersPerUnit:kDefaultMetersPerVoxel;
             normal=normalize(transform_vector(tri.transform,voxel_normal_map_normal(effective,multiply(textureObject,units),inverse_transform_vector(tri.transform,normal))));
         }
-        float textureOcclusion=1.0F;
+        float textureOcclusion=1.0F + (mr.x-1.0F)*tri.binding->ormOcclusionStrength;
         if(material_has_textures(effective)){
             // Voxel texture sets on meshes made from voxels: the same object-space triplanar maps.
             const float units=resolve_meters_per_voxel(options.metersPerUnit);
@@ -894,7 +896,7 @@ void raster_triangle(const DeferredTriangle& tri,PolygonRenderTarget& target,con
             effective.baseColor=base;
             apply_voxel_texture_sample(effective,maps);
             base=effective.baseColor;
-            textureOcclusion=maps.occlusion;
+            textureOcclusion*=maps.occlusion;
         }
         if(effective.surfaceDetail.pattern!=SurfacePattern::NoPattern){
             const float units=resolve_meters_per_voxel(options.metersPerUnit);

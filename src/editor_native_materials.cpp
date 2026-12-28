@@ -1,5 +1,7 @@
 #include "dve/editor_native.hpp"
 #include "dve/mapsynth.hpp"
+#include "dve/peel.hpp"
+#include "dve/voxel_textures.hpp"
 #include "dve/editor_native_renderer.hpp"
 #include "dve/editor_polygon.hpp"
 #include "dve/editor_subdivision.hpp"
@@ -208,7 +210,8 @@ void NativeEditorController::material_panel_preview(){
     if(materialPanel_.layerMode){for(auto id:workspace_.selected_objects())if(const auto* object=workspace_.document().find_object(id);object&&object->polygon){materialPanel_.slot=(std::min)(materialPanel_.slot,unsigned(object->polygon->materials.size()-1));materialPanel_.preview->request(*object->polygon,materialPanel_.slot,materialPanel_.shape);return;}}
     if (materialPanel_.mapsynthDraft) {
         auto sample = make_editor_polygon_cube(1);
-        if (!apply_mapsynth(sample,0,materialPanel_.draft,&materialPanel_.message)) {
+        const auto bind = materialPanel_.peelDraft ? apply_peel : apply_mapsynth;
+        if (!bind(sample,0,materialPanel_.draft,&materialPanel_.message)) {
             materialPanel_.preview->cancel();
             return;
         }
@@ -350,10 +353,11 @@ std::optional<VoxelMaterialDefinition> NativeEditorController::voxel_layer_mater
 }
 namespace {
 void set_mapsynth_draft(NativeEditorController& controller, VoxelMaterialDefinition material,
-                        const std::filesystem::path& source) {
+                        const std::filesystem::path& source, bool peel=false) {
     auto& panel = controller.material_panel();
     panel.draft = std::move(material);
     panel.mapsynthSource = source;
+    panel.peelDraft = peel;
     panel.mapsynthDraft = panel.mapsynthOpen = true;
     panel.layerMode = panel.inspection = panel.searchFocus = panel.editingSeed = false;
     panel.selected.clear();
@@ -413,6 +417,21 @@ bool NativeEditorController::material_panel_import_mapsynth(const std::filesyste
     }
     set_mapsynth_draft(*this,std::move(*material),absolute);
     set_status(panel.message);
+    return true;
+}
+
+bool NativeEditorController::material_panel_import_peel(const std::filesystem::path& path) {
+    if (longJob_ || playSession_.active()) return false;
+    const auto absolute = path.is_absolute() ? path : projectRoot_ / path;
+    std::string error;
+    auto material=import_peel(absolute,materialPanel_.draft.textureTileMeters,&error);
+    if (!material) {
+        materialPanel_.message=error;
+        set_status(error,true);
+        return false;
+    }
+    set_mapsynth_draft(*this,std::move(*material),absolute,true);
+    set_status(materialPanel_.message);
     return true;
 }
 
@@ -531,7 +550,8 @@ bool NativeEditorController::apply_material_panel(bool editSlot){
                 // The draft can predate a stack edit; never silently drop an assigned stack and its maps.
                 if(!mesh.materials[slot].layers.empty())return fail(o->name+": slot "+std::to_string(slot)+" has a layer stack; edit it in Layers mode");
                 if (p.mapsynthDraft) {
-                    if (!apply_mapsynth(mesh,slot,p.draft,&error)) return fail(error);
+                    const auto bind = p.peelDraft ? apply_peel : apply_mapsynth;
+                    if (!bind(mesh,slot,p.draft,&error)) return fail(error);
                 } else {
                     mesh.materials[slot]=withPhysical(mesh.materials[slot]);mesh.materialBindings[slot]={};
                 }
@@ -548,7 +568,8 @@ bool NativeEditorController::apply_material_panel(bool editSlot){
                 for(const auto& sub:mesh.submeshes)for(unsigned i=sub.firstIndex/3;i<(sub.firstIndex+sub.indexCount)/3;++i)if(sel.components.contains(i))groups[sub.materialIndex].insert(i);
                 for(const auto& [old,faces]:groups){if(mesh.materials.size()>=256)return fail(o->name+": not enough material slots");
                     const auto next=unsigned(mesh.materials.size());mesh.materials.push_back(withPhysical(mesh.materials[old]));mesh.materialBindings.emplace_back();
-                    if (p.mapsynthDraft && !apply_mapsynth(mesh,next,p.draft,&error)) return fail(error);
+                    const auto bind = p.peelDraft ? apply_peel : apply_mapsynth;
+                    if (p.mapsynthDraft && !bind(mesh,next,p.draft,&error)) return fail(error);
                     mesh.contentHash=polygon_asset_content_hash(mesh);
                     PolygonEditSettings settings;settings.material=next;auto result=edit_polygon(mesh,{id,PolygonSelectionMode::Face,faces},PolygonEdit::AssignMaterial,settings);
                     if(!result)return fail(result.error);
@@ -641,7 +662,9 @@ bool NativeEditorController::material_panel_key(std::string_view key,bool contro
         if(key=="backspace"){if(p.replaceText){p.typed.clear();p.replaceText=false;}else if(!p.typed.empty())p.typed.pop_back();}return true;
     }
     if(key=="["){if(p.slot>0)--p.slot;return true;}if(key=="]"){p.slot=(std::min)(255U,p.slot+1);return true;}
-    if (p.mapsynthOpen && (key=="up" || key=="down")) {
+    if (p.mapsynthOpen && p.peelDraft && (key=="enter" || key=="return"))
+        return apply_material_panel(shift);
+    if (p.mapsynthOpen && !p.peelDraft && (key=="up" || key=="down")) {
         p.mapsynthPreset = (p.mapsynthPreset + (key=="up" ? 3U : 1U)) % 4U;
         return true;
     }
@@ -670,19 +693,31 @@ bool NativeEditorController::material_panel_pointer(int x,int y){
         return true;
     }
     if (p.mapsynthOpen) {
-        for (unsigned i=0; i<l.surfaces.size(); ++i) {
+        if (p.peelDraft && p.mapsynthDraft && l.generate.contains(x,y)) {
+            auto rgb=p.draft.normalMap->rgba8;
+            for (std::size_t i=1;i<rgb.size();i+=4) rgb[i]=255-rgb[i];
+            const auto& normal=*p.draft.normalMap;
+            auto converted=make_voxel_image(normal.name,normal.width,normal.height,
+                std::move(rgb),VoxelImageRole::Normal,&p.message);
+            if (!converted) return false;
+            p.draft.normalMap=std::move(converted);
+            p.message="Normal green toggled. Click again to reverse.";
+            material_panel_preview();
+            return true;
+        }
+        for (unsigned i=0; !p.peelDraft && i<l.surfaces.size(); ++i) {
             if (l.surfaces[i].contains(x,y)) {
                 p.mapsynthPreset=i;
                 p.message="Generate to load " + std::string(mapsynth_presets[i].label) + ".";
                 return true;
             }
         }
-        if (l.resolution.contains(x,y)) {
+        if (!p.peelDraft && l.resolution.contains(x,y)) {
             p.mapsynthSize=p.mapsynthSize==4096 ? 512 : p.mapsynthSize*2;
             p.message="Resolution updated. Generate to refresh the draft.";
             return true;
         }
-        if (l.seed.contains(x,y)) {
+        if (!p.peelDraft && l.seed.contains(x,y)) {
             p.editing.reset();
             p.editingSeed=p.replaceText=true;
             p.typed=std::to_string(p.mapsynthSeed);
@@ -691,7 +726,7 @@ bool NativeEditorController::material_panel_pointer(int x,int y){
         }
         if (l.generate.contains(x,y)) return material_panel_import_mapsynth({});
         if (l.importSet.contains(x,y)) {
-            if (dispatch_action("material.import_mapsynth")) return true;
+            if (dispatch_action(p.peelDraft?"material.import_peel":"material.import_mapsynth")) return true;
             if (!p.mapsynthDraft) p.message = "Select the diffuse PNG in Assets before importing the set.";
             return false;
         }
@@ -1111,20 +1146,28 @@ void render_material_panel(const IEditorCanvas& canvas,NativeEditorController& c
     auto text=[&](UiRect r,std::string s){painter.text(r.x+5,r.y+17,elide_text_to_width(painter,s,r.width-10),ink);};
     auto btn=[&](UiRect r,std::string s,bool on=false){painter.fill(r,on?0x355f70:button);text(r,s);};
     text({l.panel.x+8,l.panel.y+7,l.mapsynth.x-l.panel.x-14,26},
-        p.mapsynthOpen?"MapSynth  /  Material generator":p.layerMode?"Layered Surface | Assigned slot":"Material presets | Draft preview");
+        p.mapsynthOpen?(p.peelDraft?"Peel  /  Material import":"MapSynth  /  Material generator"):p.layerMode?"Layered Surface | Assigned slot":"Material presets | Draft preview");
     btn(l.mapsynth,p.mapsynthOpen?"Presets":"MapSynth",p.mapsynthOpen);
     btn(l.close,"X");
     if (p.mapsynthOpen) {
         text(l.search,p.mapsynthDraft ? p.draft.name + "   |   " + p.mapsynthSource.filename().string()
                                      : "Choose a surface to generate or select a diffuse PNG in Assets.");
         text({l.panel.x+12,l.panel.y+70,l.panel.width-24,26},
-             "Base colour   /   OpenGL normal   /   Roughness   /   Height");
-        for (unsigned i=0; i<l.surfaces.size(); ++i)
-            btn(l.surfaces[i],mapsynth_presets[i].label,i==p.mapsynthPreset);
-        btn(l.resolution,"Resolution   "+std::to_string(p.mapsynthSize)+" px");
-        btn(l.seed,"Seed   "+(p.editingSeed?p.typed:std::to_string(p.mapsynthSeed)),p.editingSeed);
-        btn(l.generate,"Generate   [Enter]",true);
-        btn(l.importSet,"Import selected PNG");
+             p.peelDraft?"Base colour   /   Normal   /   Roughness   /   AO   /   Height":
+                         "Base colour   /   OpenGL normal   /   Roughness   /   Height");
+        if (p.peelDraft && p.mapsynthDraft) {
+            text(l.surfaces[0],std::to_string(p.draft.baseColorMap->width)+" x "+
+                               std::to_string(p.draft.baseColorMap->height)+" px");
+            btn(l.generate,"Flip normal green");
+            btn(l.importSet,"Import PNG or ZIP");
+        } else {
+            for (unsigned i=0; i<l.surfaces.size(); ++i)
+                btn(l.surfaces[i],mapsynth_presets[i].label,i==p.mapsynthPreset);
+            btn(l.resolution,"Resolution   "+std::to_string(p.mapsynthSize)+" px");
+            btn(l.seed,"Seed   "+(p.editingSeed?p.typed:std::to_string(p.mapsynthSeed)),p.editingSeed);
+            btn(l.generate,"Generate   [Enter]",true);
+            btn(l.importSet,"Import selected PNG");
+        }
         if (!p.mapsynthDraft) {
             text({l.preview.x,l.preview.y,l.panel.x+l.panel.width-l.preview.x-16,28},
                  "Generate a surface or import a set to preview it here.");

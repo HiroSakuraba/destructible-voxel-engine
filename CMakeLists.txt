@@ -886,6 +886,7 @@ if(DVE_BUILD_ASSET_COOKER OR DVE_BUILD_BENCHMARK OR DVE_BUILD_EDITOR OR
         src/asset_cooker.cpp
         src/mapsynth.cpp
         src/mapsynth_relief.cpp
+        src/peel.cpp
         src/mapsynth_generator.cpp
         src/editor_materials.cpp
         src/polygon_cooker.cpp
@@ -896,7 +897,7 @@ if(DVE_BUILD_ASSET_COOKER OR DVE_BUILD_BENCHMARK OR DVE_BUILD_EDITOR OR
     add_library(dve::asset_pipeline ALIAS dve_asset_pipeline)
     target_include_directories(dve_asset_pipeline PUBLIC ${DVE_PUBLIC_INCLUDE_DIRS})
     target_compile_features(dve_asset_pipeline PUBLIC cxx_std_23)
-    target_link_libraries(dve_asset_pipeline PUBLIC dve::core PNG::PNG JPEG::JPEG
+    target_link_libraries(dve_asset_pipeline PUBLIC dve::core PNG::PNG JPEG::JPEG ZLIB::ZLIB
         PRIVATE dve_meshoptimizer_remesh)
     if(MSVC)
         target_compile_options(dve_asset_pipeline PRIVATE /W4 /permissive-)

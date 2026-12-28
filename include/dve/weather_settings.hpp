@@ -34,6 +34,7 @@ struct WeatherSettings {
     float fade{5.0F};        // seconds in which one sky turns into another; 0 at once
     float wet{-1.0F};        // how wet the ground is, 0 dry .. 1; below 0 it follows the rain and dries afterwards
     float puddles{1.0F};     // how much water stands in hollows
+    float shapes{1.0F};      // towers and seas of clouds: 1 as shapes that stand in the world, 0 as the one picture they were composed as
 
     bool operator==(const WeatherSettings&) const = default;
 };
@@ -46,7 +47,7 @@ struct WeatherDial {
 };
 
 // Script saves keep the dials in this order: add new ones at the end.
-inline constexpr std::array<WeatherDial, 15> kWeatherDials{{
+inline constexpr std::array<WeatherDial, 16> kWeatherDials{{
     {"cover", "WeatherCover", &WeatherSettings::cover, 0.0F, 2.0F},
     {"density", "WeatherDensity", &WeatherSettings::density, 0.1F, 4.0F},
     {"darkness", "WeatherDarkness", &WeatherSettings::darkness, 0.0F, 3.0F},
@@ -62,6 +63,7 @@ inline constexpr std::array<WeatherDial, 15> kWeatherDials{{
     {"fade", "WeatherFade", &WeatherSettings::fade, 0.0F, 120.0F},
     {"wet", "WeatherWet", &WeatherSettings::wet, -1.0F, 1.0F},
     {"puddles", "WeatherPuddles", &WeatherSettings::puddles, 0.0F, 2.0F},
+    {"shapes", "WeatherShapes", &WeatherSettings::shapes, 0.0F, 1.0F},
 }};
 
 inline constexpr std::uint32_t kWeatherSkies = static_cast<std::uint32_t>(::rtp::atmo::WeatherPreset::Virga) + 1U;
@@ -107,7 +109,7 @@ inline constexpr std::uint32_t kWeatherSkies = static_cast<std::uint32_t>(::rtp:
         char* stop = nullptr;
         const float value = std::strtof(number.c_str(), &stop);
         if (dial == kWeatherDials.end() || number.empty() || *stop != '\0') {
-            if (error) *error = "weather dials are written as cover=0.6,rain=0.3; there are cover, density, darkness, height, wind, haze, rain, ground, shadows, shadow_size, high, middle, fade, wet and puddles";
+            if (error) *error = "weather dials are written as cover=0.6,rain=0.3; there are cover, density, darkness, height, wind, haze, rain, ground, shadows, shadow_size, high, middle, fade, wet, puddles and shapes";
             return false;
         }
         next.*(dial->value) = value;

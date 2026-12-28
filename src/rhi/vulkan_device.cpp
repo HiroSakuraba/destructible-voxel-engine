@@ -2246,9 +2246,14 @@ bool VulkanDevice::write_texture(TextureHandle handle, std::uint32_t mipLevel,
         bytes.size() < rowPitchBytes * rows) {
         set_error(error, "Vulkan texture upload row pitch or byte span is invalid"); return false;
     }
+    // Of a 3D texture all slices, one after the other
+    const std::uint32_t slices = slot->desc.dimension == TextureDimension::Texture3D ? mip_dimension(slot->desc.depth, mipLevel) : 1U;
+    if (bytes.size() < rowPitchBytes * rows * slices) {
+        set_error(error, "Vulkan 3D texture upload needs every slice"); return false;
+    }
     Impl::RawBuffer staging;
     const auto host = vk::MemoryPropertyHostVisibleBit | vk::MemoryPropertyHostCoherentBit;
-    const std::size_t stagingBytes = rowPitchBytes * rows;
+    const std::size_t stagingBytes = rowPitchBytes * rows * slices;
     if (!impl_->create_raw_buffer(stagingBytes, vk::BufferUsageTransferSourceBit,
                                   host, host, staging, error)) return false;
     bool ok = impl_->map_copy(staging.memory, 0U, bytes.first(stagingBytes), error);
@@ -2261,7 +2266,7 @@ bool VulkanDevice::write_texture(TextureHandle handle, std::uint32_t mipLevel,
             0U, compressed ? 0U : static_cast<std::uint32_t>(rowPitchBytes / pixelBytes),
             compressed ? 0U : height,
             {image_aspect(slot->desc.format), mipLevel, arrayLayer, 1U},
-            {0, 0}, 0, {width, height, 1U}};
+            {0, 0}, 0, {width, height, slices}};
         impl_->fn.cmdCopyBufferToImage(commandBuffer, staging.buffer, slot->image,
                                       vk::ImageLayoutTransferDestinationOptimal, 1U, &copy);
         if (original != ResourceState::Undefined && original != ResourceState::CopyDestination)

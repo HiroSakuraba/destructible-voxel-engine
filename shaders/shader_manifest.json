@@ -3746,6 +3746,24 @@
           "register": "s10"
         },
         {
+          "name": "gCloudFieldSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s11"
+        },
+        {
+          "name": "gCloudNoiseSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s12"
+        },
+        {
+          "name": "gCloudSunSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s13"
+        },
+        {
           "name": "gSceneColor",
           "kind": "sampled_texture",
           "access": "read",
@@ -3804,6 +3822,24 @@
           "kind": "sampled_texture",
           "access": "read",
           "register": "t10"
+        },
+        {
+          "name": "gCloudField",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t11"
+        },
+        {
+          "name": "gCloudNoise",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t12"
+        },
+        {
+          "name": "gCloudSun",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t13"
         }
       ]
     },
@@ -3881,6 +3917,24 @@
           "register": "s10"
         },
         {
+          "name": "gCloudFieldSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s11"
+        },
+        {
+          "name": "gCloudNoiseSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s12"
+        },
+        {
+          "name": "gCloudSunSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s13"
+        },
+        {
           "name": "gSceneColor",
           "kind": "sampled_texture",
           "access": "read",
@@ -3939,6 +3993,24 @@
           "kind": "sampled_texture",
           "access": "read",
           "register": "t10"
+        },
+        {
+          "name": "gCloudField",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t11"
+        },
+        {
+          "name": "gCloudNoise",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t12"
+        },
+        {
+          "name": "gCloudSun",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t13"
         }
       ]
     },

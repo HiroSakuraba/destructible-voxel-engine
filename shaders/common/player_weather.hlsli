@@ -32,17 +32,15 @@ float CloudBody(float3 p) {
 
 #include "sky_layers.hlsli"
 
-float3 DrawnSky(float3 sky, float3 ray, float2 pixel) {
-    if (gCameraPosition.w >= 4.0) return LayeredSky(sky, ray, pixel);
-    sky = lerp(sky, dot(sky,float3(0.21,0.72,0.07))*float3(0.38,0.46,0.58), gWeather.w);
-    sky = HighClouds(sky);
+// A layer of heaps, seen from below, from above or from within, over what lies behind it at `reach` metres.
+float3 HeapsOver(float3 behind, float3 ray, float2 pixel, float reach) {
     float base = gRain.x - gCameraPosition.y;
     float thickness = 740.0 + 360.0*gWeather.w;
     float dy = (ray.y < 0 ? -1.0 : 1.0) * max(abs(ray.y), 0.0001);
     float2 ends = float2(base, base + thickness) / dy;
     float start = max(0.0, min(ends.x, ends.y));
-    float stop = min(18000.0, max(ends.x, ends.y));
-    if (stop <= start) return sky;
+    float stop = min(min(18000.0, reach), max(ends.x, ends.y));
+    if (stop <= start) return behind;
 
     float3 sun = gSunDirection.xyz;
     float rim = pow(saturate(dot(sun,ray)), 12.0);
@@ -74,7 +72,14 @@ float3 DrawnSky(float3 sky, float3 ray, float2 pixel) {
         trans *= 1.0-opacity;
     }
     float haze = exp(-start*0.000071*gRain.w);
-    return lerp(sky, sky*trans + light*(gClouds.w*(0.035+0.965*daylight)), haze);
+    return lerp(behind, behind*trans + light*(gClouds.w*(0.035+0.965*daylight)), haze);
+}
+
+float3 DrawnSky(float3 sky, float3 ray, float2 pixel) {
+    if (gCameraPosition.w >= 4.0) return LayeredSky(sky, ray, pixel);
+    sky = lerp(sky, dot(sky,float3(0.21,0.72,0.07))*float3(0.38,0.46,0.58), gWeather.w);
+    sky = HighClouds(sky);
+    return HeapsOver(sky, ray, pixel, 18000.0);
 }
 
 // The colour of the air near the horizon, sky by sky in the order of WeatherPreset; the first four take the scene's own.
@@ -93,13 +98,23 @@ float3 HazeColor(float3 sky) {
 float3 CloudSky(float3 sky, float3 ray, float2 pixel) {
     // Skies composed as one picture have no layer to lift: the picture itself rises.
     uint kind = uint(gCameraPosition.w);
-    bool composed = kind>=kAnvil && kind!=kAltocumulus && kind!=kMammatus && kind!=kNimbostratus && kind!=kCirrostratus;
+    bool composed = kind>=kAnvil && kind!=kAltocumulus && kind!=kMammatus && kind!=kNimbostratus && kind!=kCirrostratus && !ShapeSky(kind);
     float3 seen = composed && gCloudPlace.y != 1.0 ? normalize(float3(ray.x, ray.y * rsqrt(gCloudPlace.y), ray.z)) : ray;
     LookAbove(seen);
     float3 color = DrawnSky(sky, seen, pixel);
     // More haze swallows the clouds from the horizon up.
     if (gCloudPlace.z > 0.0) color = lerp(HazeColor(sky), color, exp(-0.05 * gCloudPlace.z / (abs(ray.y) + 0.03)));
     return color;
+}
+
+// Clouds between the eye and the scene, for a camera that has risen into them (gRainGrid.w).
+float3 CloudsBefore(float3 scene, float3 ray, float distanceM, float2 pixel) {
+    const uint kind = uint(gCameraPosition.w);
+    if (kind < 4u) return HeapsOver(scene, ray, pixel, distanceM);
+    if (kind == kCumulus || kind == kHighlands) return FairOver(scene, ray, kind == kHighlands, pixel, distanceM);
+    if (!ShapeSky(kind)) return scene;
+    const float4 clouds = ShapeMarch(ray, distanceM, pixel, kind);
+    return scene * clouds.w + clouds.rgb;
 }
 
 // Does rain fall through this place, or does something hang over it?

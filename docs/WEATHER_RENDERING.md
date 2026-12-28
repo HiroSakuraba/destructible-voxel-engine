@@ -50,6 +50,7 @@ keeps the sky as it was drawn. Only the Vulkan player draws weather; the editor'
 | `fade` | WeatherFade | 0 to 120 | seconds in which one sky turns into another, 5 by default; 0 at once |
 | `wet` | WeatherWet | 0 to 1 | how wet the ground is; -1, the default, follows the rain: soaked in 12 seconds, dry a minute after it |
 | `puddles` | WeatherPuddles | 0 to 2 | how much water stands in the hollows of wet, level ground: 0 none |
+| `shapes` | WeatherShapes | 0 or 1 | the four towers and seas of clouds: 1 stand in the world and can be seen from all sides, 0 are the one picture they were composed as |
 
 The later one wins: the project's settings, then the script, then the `.veg` file, then the command line. The editor's
 settings go into `game_settings.txt` with `dve_export_scene --project-root DIR --game-settings-output FILE`.
@@ -71,6 +72,30 @@ and fields of cloudlets 5 km up (`shaders/common/sky_high.hlsli`). Each drifts i
 below, and they are lit a little longer after sunset. How much of both a sky has stands in the table `kAbove` in
 `dve/weather_light.hpp`; decks that close the sky show them only where they are torn open. `nacreous` has none, for
 nothing is higher. `high=0,middle=0` is the sky as it was before, and they go with the other clouds when `cover` nears 0.
+
+## Towers and seas of clouds as fields
+
+`sunset-tower`, `silver-tower`, `cloud-sea` and `golden-cloud-sea` stand in the world: turn round, walk under them, rise into them
+or look down on them. They are kept as three blocks of numbers that `src/player/cloud_shapes.cpp` bakes when such a sky is first
+asked for (about a second) and that repeat every 24 km:
+
+| Field | Size | What for |
+| --- | --- | --- |
+| distance, density, kind of edge | 128 x 128 x 128, half of it for towers and half for seas | the distance to the nearest cloud lets rays leap through empty air; the density says how thick the cloud is, 0 at the rim to 1 in the core |
+| noise | 128 x 64 x 128 | wisps and round heads that eat into the density: much where it is thin, nothing in the core. Three sizes of it, the finer ones only near the eye |
+| light | 64 x 64 x 64 | how much cloud lies towards the sun; baked again when the sun has gone round by 3 degrees |
+
+Every look into cloud takes the light from the third block and two more looks nearby, so that billows shade each other. Light that
+was scattered many times is a second, slower fade. Steps grow with the distance, and are smaller at the rim of a cloud.
+The method follows Andrew Schneider, "Nubis Cubed" (SIGGRAPH 2023); its clouds are modelled by hand, these are grown from
+round heads, and there is no data from it here. `shapes=0` brings back the painted skies.
+
+On an Arc B580 at 1280x720 the sky of `sunset-tower` took 1.7 to 2.2 ms in two runs, against 4.9 ms painted; with `--cloud-reuse off`
+7.9 ms against 9.3 to 11.5 ms (medians of 80 frames, looking up at the clouds from the ground).
+
+The sun of these skies stands as high as suits them, wherever the scene's sun is; only its direction round the horizon counts.
+Before the scene (a hill in the mist, an aircraft in a cloud) clouds are drawn for the first four skies, `cumulus`, `highlands` and these four.
+The other skies are painted and stay a backdrop.
 
 ## Rain on the ground
 
@@ -131,11 +156,11 @@ are finer. `auto`, the default, takes what each sky was drawn for:
 | --- | --- |
 | `calm`, `breeze`, `rain`, `storm` | 20 |
 | `highlands`, `cumulus` | 48 |
-| `sunset-tower`, `silver-tower`, `cloud-sea`, `golden-cloud-sea` | 76 |
+| `sunset-tower`, `silver-tower`, `cloud-sea`, `golden-cloud-sea` | 96, of which leaps through empty air do not count; 76 with `shapes=0` |
 
 Time of the pass that draws the sky, against `auto` (Intel Arc B580, 1280x720, sky over nearly the whole picture):
 
-| Steps | `storm` | `cumulus` | `sunset-tower` |
+| Steps | `storm` | `cumulus` | `sunset-tower`, `shapes=0` |
 | --- | --- | --- | --- |
 | 8 | 0.6 | 0.3 | 0.2 |
 | 16 | 0.9 | 0.4 | 0.3 |
@@ -156,8 +181,9 @@ files `cloud_steps=32`. The command line goes before all of them. It works toget
 | Change | What it buys | How to test it |
 | --- | --- | --- |
 | Keep wetness per place | Ground that was sheltered while it rained stays dry when the shelter goes. | Break a roof after the rain and look at the floor below it. |
-| Let every sky be seen from all sides | The composed skies face one way. | Turn once around under each of them. |
-| Clouds that one can fly through | The clouds are a backdrop. | Rise through a deck. |
+| Let every sky be seen from all sides | The towers and seas of clouds can be, the other composed skies (`anvil`, `lenticular`, `virga` and others) still face one way. | Turn once around under each of them. |
+| Clouds that one can fly through, for painted skies too | They are a backdrop. | Rise through a deck. |
+| Clouds that change their shape | Fields drift, but do not grow. | Watch one tower for ten minutes. |
 
 ## Cloud cost and fidelity
 

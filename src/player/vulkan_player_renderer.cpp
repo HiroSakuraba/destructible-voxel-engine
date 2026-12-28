@@ -6,6 +6,7 @@
 #include "effects_scene.hpp"
 #include "effects_pass.hpp"
 #include "finish_pass.hpp"
+#include "cloud_shapes.hpp"
 #include "fog_pass.hpp"
 #include "screen_shadow_pass.hpp"
 #include "stencil_shadow_pass.hpp"
@@ -149,6 +150,13 @@ Matrix multiply(const Matrix& a, const Matrix& b) noexcept {
             result[static_cast<std::size_t>(column * 4 + row)] = sum;
         }
     return result;
+}
+
+// The same view for places that are given from `eye` on. Inverted, it stays exact however far from the origin the camera is.
+Matrix seen_from(Matrix view, Float3 eye) noexcept {
+    for (std::size_t row = 0; row < 4U; ++row)
+        view[12U + row] = static_cast<float>(static_cast<double>(view[row]) * eye.x + static_cast<double>(view[4U + row]) * eye.y + static_cast<double>(view[8U + row]) * eye.z + view[12U + row]);
+    return view;
 }
 
 float half_to_float(std::uint16_t h) noexcept {
@@ -332,6 +340,7 @@ public:
         if (aaLayout_) (void)device_->destroy_bind_group_layout(aaLayout_, &ignored);
         if (presentPipelineSwapchain_) (void)device_->destroy_graphics_pipeline(presentPipelineSwapchain_, &ignored);
         if (presentPipelineOffscreen_) (void)device_->destroy_graphics_pipeline(presentPipelineOffscreen_, &ignored);
+        drop_shapes(); if (shapesSampler_) (void)device_->destroy_sampler(shapesSampler_, &ignored);
         for (const auto p : {cloudPipeline_, cloudOverPipeline_}) if (p) (void)device_->destroy_graphics_pipeline(p, &ignored);
         for (const auto b : cloudConstants_) if (b) (void)device_->destroy_buffer(b, &ignored);
         if (presentLayout_) (void)device_->destroy_bind_group_layout(presentLayout_, &ignored);
@@ -492,7 +501,10 @@ public:
                            {7U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment},
                            {8U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment},
                            {9U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment},
-                           {10U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment}};
+                           {10U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment},
+                           {11U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment},
+                           {12U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment},
+                           {13U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment}};
         presentLayout_ = device_->create_bind_group_layout(layout, error);
         if (!presentLayout_) return false;
         aoConstants_ = device_->create_buffer({512U, rhi::BufferUsage::Constant, rhi::MemoryDomain::Upload,
@@ -747,6 +759,7 @@ public:
         std::array<float, 4> clouds{0.0F, 0.0F, 1.0F, 1.0F};  // steps, 0: as many as each sky was drawn for; dials of cover, density and brightness
         std::array<float, 4> cloudPlace{0.0F, 1.0F};          // metres the wind has carried them, height, more haze
         std::array<float, 4> high{};                          // high_clouds()
+        std::array<float, 2> shapes{};                        // whether the clouds are shapes, whether they can stand before the scene
     };
     struct Sky { std::optional<::rtp::atmo::WeatherPreset> preset{}; WeatherSettings dials{}; float wind{}; double windOffset{}; };
     [[nodiscard]] bool turning() const noexcept { return skyMix_ < 1.0F; }
@@ -780,7 +793,7 @@ public:
 
     // What the sky's shader wants to know of a sky.
     void sky_rows(PresentSky& to, const Sky& sky, const PlayerRenderView& view) const {
-        if (!sky.preset) { to.cameraPosition[3] = 0.0F; to.weather = {}; to.rain = {}; to.high = {}; to.clouds = {0.0F, 0.0F, 1.0F, 1.0F}; to.cloudPlace = {0.0F, 1.0F, 0.0F, 1.0F / weather_.sky}; return; }
+        if (!sky.preset) { to.cameraPosition[3] = 0.0F; to.weather = {}; to.rain = {}; to.high = {}; to.shapes = {}; to.clouds = {0.0F, 0.0F, 1.0F, 1.0F}; to.cloudPlace = {0.0F, 1.0F, 0.0F, 1.0F / weather_.sky}; return; }
         const auto w = ::rtp::atmo::get_weather_preset(*sky.preset); const WeatherSettings& dials = sky.dials; const double carried = drift(sky, view.weatherSeconds);
         to.cameraPosition[3] = static_cast<float>(*sky.preset);
         to.weather = {static_cast<float>(view.weatherSeconds), sky.wind, w.cloud_coverage, w.cloud_darkness};
@@ -788,6 +801,8 @@ public:
         to.clouds = {std::round(view.environment.cloudSteps), dials.cover - 1.0F, dials.density, std::exp2(1.0F - dials.darkness)};
         to.cloudPlace = {static_cast<float>(carried), dials.height, std::max(dials.haze - 1.0F, 0.0F), 1.0F / weather_.sky};
         to.high = high_clouds(*sky.preset, dials, carried);
+        const bool sea = *sky.preset == ::rtp::atmo::WeatherPreset::CloudSea || *sky.preset == ::rtp::atmo::WeatherPreset::GoldenCloudSea;
+        to.shapes = {shape_sky(sky) ? 1.0F : 0.0F, (shape_sky(sky) && sea) || view.camera.position.y > to.rain[0] - 300.0F ? 1.0F : 0.0F};
     }
 
     // Clouds take light from everything below them (dve/weather_light.hpp). A physical sky takes its share in SkySampler.
@@ -838,7 +853,7 @@ public:
         const float aspect = static_cast<float>(width_) / static_cast<float>(height_);
         CameraFrame camera = camera_frame(view.camera, aspect);
         // Edges resolved over time: every frame lies a fraction of a pixel beside the last one
-        aaSteady_ = camera.viewProjection;
+        aaSteady_ = camera.viewProjection; aaEye_ = camera.position;
         if (options_.temporalAntiAliasing) {
             aaAveraged_ = view.averageFrames ? aaAveraged_ + 1U : 0U;
             const auto halton = [](std::uint32_t i, std::uint32_t base) { float f = 1.0F, r = 0.0F; for (; i > 0U; i /= base) { f /= static_cast<float>(base); r += f * static_cast<float>(i % base); } return r; };
@@ -850,7 +865,7 @@ public:
         const Float3 loss = environment.waterExtinction;
         const bool submerged = loss.x > 0.0F || loss.y > 0.0F || loss.z > 0.0F;
         if (skies || submerged || environment.skyMode == SkyMode::Physical || environment.vision.heat() || night(environment) || lamplight(environment)) { // lamplight too: its stars are drawn from these
-            presentSky_.inverseViewProjection = invert(camera.viewProjection);
+            presentSky_.inverseViewProjection = invert(seen_from(camera.viewProjection, camera.position));
             presentSky_.cameraPosition = {camera.position.x, camera.position.y, camera.position.z, 0.0F};
         }
         if (environment.vision.heat()) presentSky_.cameraPosition[3] = environment.vision.skyCelsius;
@@ -859,6 +874,8 @@ public:
             presentSky_.waterGlow = {environment.waterGlow.x, environment.waterGlow.y, environment.waterGlow.z, 0.0F};
         } else if (skies) {
             sky_rows(presentSky_, sky_now_, view);
+            if (const Sky* fields = shape_sky(sky_now_) ? &sky_now_ : turning() && shape_sky(sky_past_) ? &sky_past_ : nullptr;
+                fields != nullptr && !ensure_shapes(true, unit(environment.sunDirection, {0.0F, 1.0F, 0.0F}), *fields->preset == ::rtp::atmo::WeatherPreset::SilverTower ? 0.62F : 0.24F, error)) return stage_failed("cloud fields", error);
         }
         if (skies || environment.skyMode == SkyMode::Physical) {
             const Float3 sun = unit(environment.sunDirection, {0.0F, 1.0F, 0.0F});
@@ -2816,6 +2833,63 @@ private:
         return device_->create_graphics_pipeline(desc, error);
     }
 
+    static bool shape_sky(const Sky& sky) noexcept {
+        using ::rtp::atmo::WeatherPreset;
+        return sky.preset && *sky.preset >= WeatherPreset::SunsetTower && *sky.preset <= WeatherPreset::GoldenCloudSea && sky.dials.shapes > 0.5F;
+    }
+    // The light of these skies stands as high as suits them, wherever the scene's sun is (ShapeSun in shaders/common/sky_shapes.hlsli).
+    static std::array<float, 3> cloud_sun_way(Float3 toSun, float height) noexcept {
+        const float flat = 1.0F / std::sqrt(std::max(toSun.x * toSun.x + toSun.z * toSun.z, 1.0e-6F)), x = toSun.x * flat, z = toSun.z * flat, one = 1.0F / std::sqrt(x * x + z * z + height * height);
+        return {x * one, height * one, z * one};
+    }
+    bool write_shape(std::size_t which, const std::vector<float>& values, std::array<std::uint32_t, 3> size, const char* name, std::string* error) {
+        Shape& shape = shapes_[which]; std::string ignored;
+        std::vector<std::uint16_t> texels(values.size()); std::transform(values.begin(), values.end(), texels.begin(), [](float v) { return float_to_half(v); });
+        if (shape.size != size) {
+            if (shape.view) (void)device_->destroy_texture_view(shape.view, &ignored);
+            if (shape.texture) (void)device_->destroy_texture(shape.texture, &ignored);
+            shape = {};
+            rhi::TextureDesc desc; desc.dimension = rhi::TextureDimension::Texture3D; desc.format = rhi::TextureFormat::RGBA16Float;
+            desc.width = size[0]; desc.height = size[1]; desc.depth = size[2];
+            desc.usage = rhi::TextureUsage::Sampled | rhi::TextureUsage::CopyDestination; desc.initialState = ResourceState::ShaderRead; desc.debugName = name;
+            if (!(shape.texture = device_->create_texture(desc, error)) || !(shape.view = device_->create_texture_view({shape.texture, 0U, 1U, 0U, 1U, name}, error))) return false;
+            shape.size = size;
+        }
+        return device_->write_texture(shape.texture, 0U, 0U, std::as_bytes(std::span(texels)), static_cast<std::size_t>(size[0]) * 8U, error);
+    }
+    // The fields of the towers and seas (cloud_shapes.hpp), baked when a sky first asks for them; empty ones stand in until then.
+    // The light in them is baked again when the sun has gone round by some degrees.
+    bool ensure_shapes(bool whole, Float3 toSun, float towerLight, std::string* error) {
+        if (!shapesSampler_) { rhi::SamplerDesc linear; linear.debugName = "player cloud fields sampler"; if (!(shapesSampler_ = device_->create_sampler(linear, error))) return false; }
+        if (!whole) {
+            if (shapes_[0].view) return true;
+            for (std::size_t i = 0; i < 3U; ++i) if (!write_shape(i, {4.0F, 0.0F, 0.0F, 0.0F}, {1U, 1U, 1U}, "player cloud fields, none", error)) return false;
+            return true;
+        }
+        const std::array<int, 2> light{static_cast<int>(std::lround(std::atan2(toSun.z, toSun.x) * 57.29578F / 3.0F)), static_cast<int>(std::lround(towerLight * 100.0F))};
+        if (!cloudField_.empty() && light == shapesLight_) return true;
+        device_->wait_idle();
+        const bool first = cloudField_.empty();
+        if (first) {
+            drop_present_groups();
+            CloudFields made = make_cloud_fields();
+            if (!write_shape(0U, made.field, {kCloudFieldAcross, 2U * kCloudFieldHigh, kCloudFieldAcross}, "player cloud field", error) || !write_shape(1U, made.noise, {kCloudFieldAcross, kCloudFieldHigh, kCloudFieldAcross}, "player cloud noise", error)) return false;
+            cloudField_ = std::move(made.field);
+        }
+        if (!write_shape(2U, make_cloud_sun(cloudField_, {cloud_sun_way(toSun, towerLight), cloud_sun_way(toSun, 0.17F)}), {kCloudSunAcross, 2U * kCloudSunHigh, kCloudSunAcross}, "player cloud light", error)) return false;
+        shapesLight_ = light; cloudKey_.clear();
+        return !first || make_present_groups(error);
+    }
+    void drop_shapes() {
+        std::string ignored;
+        for (Shape& shape : shapes_) {
+            if (shape.view) (void)device_->destroy_texture_view(shape.view, &ignored);
+            if (shape.texture) (void)device_->destroy_texture(shape.texture, &ignored);
+            shape = {};
+        }
+        cloudField_.clear();
+    }
+
     void drop_present_groups() {
         std::string ignored;
         for (auto* g : {&presentGroup_, &composeGroup_, &finishedGroups_[0], &finishedGroups_[1], &cloudGroups_[0], &cloudGroups_[1], &cloudGroups_[2], &cloudGroups_[3]}) { if (*g) (void)device_->destroy_bind_group(*g, &ignored); *g = {}; }
@@ -2824,6 +2898,7 @@ private:
     bool make_present_groups(std::string* error) {
         if (presentGroup_) device_->wait_idle();
         drop_present_groups();
+        if (!ensure_shapes(false, {}, 0.0F, error)) return false;
         presentGroup_ = present_group(hdrView_, presentConstants_, rtpView_, error);
         composeGroup_ = present_group(hdrView_, composeConstants_, rtpView_, error);
         if (!presentGroup_ || !composeGroup_) return false;
@@ -2867,7 +2942,8 @@ private:
                          {7U, {}, fog_->view(), 0U, 0U, presentSampler_},
                          {8U, {}, sky ? sky : cloudView_ ? cloudView_ : rtpView_, 0U, 0U, presentSampler_},
                          {9U, {}, atlas_.valid() ? atlas_.depthAtlasView : depthView_, 0U, 0U, depthSampler_},
-                         {10U, {}, atlas_.valid() ? atlas_.dynamicDepthAtlasView : depthView_, 0U, 0U, depthSampler_}};
+                         {10U, {}, atlas_.valid() ? atlas_.dynamicDepthAtlasView : depthView_, 0U, 0U, depthSampler_},
+                         {11U, {}, shapes_[0].view, 0U, 0U, shapesSampler_}, {12U, {}, shapes_[1].view, 0U, 0U, shapesSampler_}, {13U, {}, shapes_[2].view, 0U, 0U, shapesSampler_}};
         return device_->create_bind_group(group, error);
     }
 
@@ -2907,7 +2983,7 @@ private:
                 presentSky_.inverseViewProjection, presentSky_.cameraPosition, presentSky_.sunDirection,
                 presentSky_.sunDisc, presentSky_.aerial, presentSky_.aerialSun, presentSky_.waterLoss, presentSky_.waterGlow,
                 presentSky_.weather, presentSky_.rain, night_, seen_as(), presentSky_.clouds, presentSky_.cloudPlace, presentSky_.high,
-                rainPlace_, rainFall_, rainGrid_, {}, {}};
+                rainPlace_, rainFall_, {rainGrid_[0], rainGrid_[1], presentSky_.shapes[0], presentSky_.shapes[1]}, {}, {}};
     }
     // Atlas that the present shader looks for shelter in
     bool read_shadow_maps(rhi::CommandListHandle commands, bool begin, std::string* error) {
@@ -2942,24 +3018,24 @@ private:
         const bool fades = turning(); const double carried = drift(sky_now_, view.weatherSeconds), dt = view.weatherSeconds - cloudSeconds_;
         PresentConstants now = present_constants();
         // No sub-pixel shift: the picture before stays in step with this one
-        now.inverseViewProjection = invert(aaSteady_); now.skyColor[3] = fades ? sky_turned() : 1.0F;
+        now.inverseViewProjection = invert(seen_from(aaSteady_, view.camera.position)); now.skyColor[3] = fades ? sky_turned() : 1.0F;
         now.reuse = {0.0F, 0.0F, options_.halfResolutionClouds ? 2.0F : 1.0F, 0.0F}; now.high = presentSky_.high;
         std::vector<float> key;
         if (!fades) {
             const auto add = [&](const auto& row) { key.insert(key.end(), row.begin(), row.end()); };
             add(now.tintExposure); add(now.night); add(now.clouds); add(now.sunDisc); add(presentSky_.rain);
-            for (const float v : {now.skyColor[0], now.skyColor[1], now.skyColor[2], now.cameraPosition[3], now.weather[1], now.weather[2], now.weather[3], now.cloudPlace[1], now.cloudPlace[2], now.cloudPlace[3], now.high[0], now.high[1], static_cast<float>(now.options[1])}) key.push_back(v);
+            for (const float v : {now.skyColor[0], now.skyColor[1], now.skyColor[2], now.cameraPosition[3], now.weather[1], now.weather[2], now.weather[3], now.cloudPlace[1], now.cloudPlace[2], now.cloudPlace[3], now.high[0], now.high[1], now.rainGrid[2], now.rainGrid[3], static_cast<float>(now.options[1])}) key.push_back(v);
             for (std::size_t i = 0; i < 3U; ++i) key.push_back(std::round(now.sunDirection[i] * 600.0F)); // the sun may creep on
         }
         const std::array<float, 3> eye{now.cameraPosition[0], now.cameraPosition[1], now.cameraPosition[2]};
         const bool same = options_.reuseClouds && !key.empty() && key == cloudKey_, still = same && dt == 0.0 && eye == cloudEye_ && aaSteady_ == cloudSeen_;
         const float moved = std::max({std::abs(eye[0] - cloudEye_[0]), std::abs(eye[1] - cloudEye_[1]), std::abs(eye[2] - cloudEye_[2])});
-        const bool help = same && !still && dt >= 0.0 && dt < 0.25 && moved < 40.0F;
+        const bool help = same && !still && dt >= 0.0 && dt < 0.25 && moved < 40.0F && eye[1] < (shape_sky(sky_now_) && presentSky_.rain[0] > 0.0F ? 400.0F : presentSky_.rain[0] - 300.0F); // among the clouds nothing stays where it was
         if (help) { now.reuse[0] = 1.0F; now.reuse[1] = static_cast<float>(cloudTurn_++ % 4U); now.reuse[3] = static_cast<float>(carried - cloudDrift_); now.previousViewProjection = cloudSeen_; }
         if (!device_->write_buffer(cloudConstants_[0], 0U, std::as_bytes(std::span(&now, 1U)), error)) return false;
         if (fades) {
             PresentConstants past = now; PresentSky before = presentSky_; sky_rows(before, sky_past_, view);
-            past.cameraPosition = before.cameraPosition; past.weather = before.weather; past.rain = before.rain; past.clouds = before.clouds; past.cloudPlace = before.cloudPlace; past.high = before.high; past.skyColor[3] = 1.0F;
+            past.cameraPosition = before.cameraPosition; past.weather = before.weather; past.rain = before.rain; past.clouds = before.clouds; past.cloudPlace = before.cloudPlace; past.high = before.high; past.rainGrid[2] = before.shapes[0]; past.rainGrid[3] = before.shapes[1]; past.skyColor[3] = 1.0F;
             if (!device_->write_buffer(cloudConstants_[1], 0U, std::as_bytes(std::span(&past, 1U)), error)) return false;
         }
         if (help) {
@@ -3200,7 +3276,7 @@ private:
         if (!tonemap_into(aaFrame_, ResourceState::RenderTarget, presentPipelineOffscreen_, width_, height_, false, error)) return false;
         if (options_.denoiser != nullptr) return resolve_with_denoiser(error) || stage_failed("denoising", error);
         AaConstants c{};
-        c.inverseViewProjection = invert(aaSteady_); c.previousViewProjection = aaPrevious_;
+        c.inverseViewProjection = invert(seen_from(aaSteady_, aaEye_)); c.previousViewProjection = seen_from(aaPrevious_, aaEye_);
         c.size = {static_cast<float>(width_), static_cast<float>(height_), 1.0F / static_cast<float>(width_), 1.0F / static_cast<float>(height_)};
         const bool averaging = aaAveraged_ > 0U;
         c.mode = {!aaHasHistory_ || aaAveraged_ == 1U ? 1.0F : averaging ? 1.0F / static_cast<float>(aaAveraged_) : 0.1F, averaging ? 1.0F : 0.0F, 0.0F, 0.0F};
@@ -3330,6 +3406,7 @@ private:
         hdrView_ = {}; hdr_ = {}; depthView_ = {}; depth_ = {}; capture_ = {};
     }
 
+    Float3 aaEye_{}; // where aaSteady_ looks from
     struct AaConstants { Matrix inverseViewProjection{}, previousViewProjection{}; std::array<float, 4> size{}, mode{}; };
     VulkanPlayerRendererOptions options_;
     std::unique_ptr<rhi::VulkanDevice> device_;
@@ -3352,6 +3429,8 @@ private:
     std::unique_ptr<FinishPass> finish_;
     bool finished_{};
     rhi::BindGroupHandle composeGroup_{};
+    struct Shape { rhi::TextureHandle texture{}; rhi::TextureViewHandle view{}; std::array<std::uint32_t, 3> size{}; };
+    std::array<Shape, 3> shapes_{}; rhi::SamplerHandle shapesSampler_{}; std::vector<float> cloudField_; std::array<int, 2> shapesLight_{};  // ensure_shapes: density, noise, light
     // The sky drawn beforehand (record_clouds)
     std::array<rhi::BindGroupHandle, 4> cloudGroups_{};     // with the help of the picture before; without; its copy; the sky that fades in
     std::array<rhi::BufferHandle, 3> cloudConstants_{};       // the first is that of the first and last group

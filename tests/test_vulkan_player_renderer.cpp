@@ -369,6 +369,25 @@ int run() {
             require(apart(helped, whole) < 2.5, std::string("a sky from the frames before is off by ") + std::to_string(apart(helped, whole)) + ": " + name);
             sky.camera.target = originalTarget;
         }
+        // Towers and seas stand in the world: there are clouds on every side, and one can rise into them. From far up, too, a ray goes where it should.
+        const auto eye_ = sky.camera.position;
+        for (const char* name : {"sunset-tower", "silver-tower", "cloud-sea", "golden-cloud-sea"}) {
+            sky.objects = {}; sky.environment.weather = {}; sky.environment.weather.high = sky.environment.weather.middle = 0.0F; sky.environment.weather.fade = 0.0F;
+            for (const auto& [x, z] : {std::pair{1.0F, 0.0F}, {-1.0F, 0.0F}, {0.0F, 1.0F}, {0.0F, -1.0F}}) {
+                sky.camera.position = {0.0F, 2.0F, 0.0F}; sky.camera.target = {x, 2.35F, z};
+                sky.environment.weather.cover = 1.0F; const auto cloudy = at(name, 600.0);
+                sky.environment.weather.cover = 0.0F; require(apart(cloudy, at(name, 600.0)) > 1.0, std::string("clouds stand on every side: ") + name);
+            }
+            sky.environment.weather.cover = 1.0F; const auto fields = at(name, 600.0);
+            sky.environment.weather.shapes = 0.0F; require(at(name, 600.0) != fields, std::string("the painted sky is another one: ") + name);
+            sky.environment.weather.shapes = 1.0F;
+            if (name[0] == 's') { // the fields repeat every 24 km, so the view from there is the same, unless rays go astray far from the origin
+                sky.camera.position = {0.0F, 9000.0F, 0.0F}; sky.camera.target = {1.0F, 8999.7F, 0.3F}; const auto here = at(name, 600.0);
+                sky.camera.position.x += 24000.0F; sky.camera.target.x += 24000.0F; const double off = apart(here, at(name, 600.0));
+                require(off < 2.0, std::string("far away rays go where they should: ") + name + " " + std::to_string(off));
+            }
+        }
+        sky.objects = objects; sky.camera.position = eye_; sky.camera.target = originalTarget; sky.environment.weather = {}; sky.environment.weather.wet = 0.0F; sky.environment.weather.rain = 0.0F;
         // The ground gets wet where rain can reach it, and stays dry under a roof.
         sky.objects = objects; sky.camera.position = {0.6F, 2.4F, 0.9F}; sky.camera.target = {0.0F, 0.0F, 0.0F};
         auto roofed = std::vector<GameRenderObject>(objects.begin(), objects.end()); roofed.push_back(roofed.front());

@@ -72,6 +72,39 @@ float3 MarineSky(float h, float2 p) {
     return lerp(float3(0.236,0.301,0.385),lerp(OpenSky(h),sheet*gClouds.w,CloudDeck(p*1.1)),smoothstep(0.028,0.084,h));
 }
 
+// The same clouds as those of FairSky, for a camera that is above their base: over what lies behind them at `reach` metres.
+float3 FairOver(float3 behind, float3 ray, bool hills, float2 pixel, float reach) {
+    const float scale = hills ? 0.64 : 1.12, thick = (hills ? 0.34 : 0.55) * CloudUnit(), rise = gRain.x - gCameraPosition.y;
+    const float2 anchor = hills ? float2(35.55,23.5) : float2(90.28,42.2), ends = float2(rise, rise + thick) / ((ray.y < 0.0 ? -1.0 : 1.0) * max(abs(ray.y), 1.0e-4));
+    const float start = max(0.0, min(ends.x, ends.y)), stop = min(min(26000.0, reach), max(ends.x, ends.y));
+    if (stop <= start) return behind;
+    const float cover = 0.011 + 0.44*gWeather.z + (hills ? 0.046 : -0.008) + CloudMore(0.26);
+    const float3 base = hills ? float3(0.213,0.298,0.476) : float3(0.225,0.278,0.425), sun = normalize(float3(gSunDirection.x,0.9,gSunDirection.z));
+    float3 light = 0.0; float trans = 1.0; const int steps = CloudSteps(72); const float jitter = 0.5 + 0.69*(WeatherHash(float3(pixel,0.75))-0.5);
+    [loop] for (int i=0; i<steps && trans>0.014; ++i) {
+        // Short steps before the eye, long ones far off
+        const float2 part = float2(i + jitter, i + 1.0) / steps, near = float2(part.x * part.x, (2.0 * part.x) / steps);
+        const float t = start + (stop - start) * near.x, stride = (stop - start) * near.y; const float3 world = gCameraPosition.xyz + ray*t;
+        const float altitude = (world.y - gRain.x) / thick; const float2 xz = (world.xz - float2(1,0.32)*CloudDrift()) / CloudUnit() * scale + anchor;
+        const float3 q = float3(xz.x, altitude, xz.y); const float d = Thermal(q, cover);
+        if (d < -0.131 || altitude < 0.0 || altitude > 1.0) continue;
+        const float spacing = stride / CloudUnit() * scale;
+        const float fine = 0.155*WeatherNoise(q*6.12) + 0.09*lerp(WeatherNoise(q*14.76),0.5,smoothstep(0.75,2.0,spacing*14.76)) + 0.043*lerp(WeatherNoise(q*39.9),0.5,smoothstep(1.0,3.0,spacing*39.9));
+        const float density = smoothstep(0.0,0.135,d+0.131-fine)*CloudLeft();
+        if (density < 0.001) continue;
+        const float shadow = max(0.0,Thermal(q+sun*0.18,cover)) + max(0.0,Thermal(q+sun*0.39,cover)), haze = exp(-t*0.00006);
+        const float3 lit = base*(0.72+altitude+2.3*(fine-0.14)) + float3(2.9,2.84,2.72)*exp(-12*shadow-1.76*density+3.0*(fine-0.14));
+        const float opacity = 1-exp(-density*9.0*gClouds.z*stride/thick);
+        light += trans*opacity*lerp(hills ? float3(0.65,0.78,0.83) : float3(0.52,0.68,0.88), lit*gClouds.w, haze); trans *= 1-opacity;
+    }
+    return behind*trans + light;
+}
+
+float3 FairAir(float h, bool hills) {
+    const float3 horizon = hills ? float3(0.65,0.78,0.83) : float3(0.52,0.68,0.88), zenith = hills ? float3(0.12,0.21,0.41) : float3(0.018,0.103,0.357);
+    return lerp(horizon,zenith,1.0-exp(-9.8*h));
+}
+
 float3 FairSky(float3 ray, float2 p, bool hills, float2 pixel) {
     float h = max(0.0,ray.y);
     float3 horizon = hills ? float3(0.65,0.78,0.83) : float3(0.52,0.68,0.88);
@@ -123,13 +156,16 @@ float3 FairSky(float3 ray, float2 p, bool hills, float2 pixel) {
 
 #include "sky_formations.hlsli"
 #include "sky_cloudscapes.hlsli"
+#include "sky_shapes.hlsli"
 #include "sky_weather_types.hlsli"
 
 float3 LayeredSky(float3 sky, float3 ray, float2 pixel) {
     uint kind = uint(gCameraPosition.w);
     if (kind>=kMammatus && kind<=kVirga) return WeatherTypeSky(sky,ray,kind);
+    [branch] if (ShapeSky(kind)) return ShapeCloudSky(ray,pixel,kind);
     if (kind>=kSunsetTower && kind<=kAsperitas) return CloudscapeSky(sky,ray,pixel,kind);
     float height = gRain.x-gCameraPosition.y;
+    [branch] if (height<=0 && (kind==kCumulus || kind==kHighlands)) return FairOver(HighClouds(FairAir(max(ray.y,0.0),kind==kHighlands)),ray,kind==kHighlands,pixel,26000.0);
     if (height<=0 || ray.y<=-0.06) return sky;
     // Approximate curvature keeps the horizon finite and filters distant noise.
     float slope = 0.5*(abs(ray.y)+sqrt(ray.y*ray.y+0.004));

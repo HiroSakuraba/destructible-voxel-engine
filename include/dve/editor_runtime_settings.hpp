@@ -48,6 +48,7 @@ inline WeatherSettings weather_settings(const EditorSettingsRegistry& registry) 
     w.fade = s.number("weather.fade");
     w.wet = s.number("weather.wet");
     w.puddles = s.number("weather.puddles");
+    w.shapes = s.number("weather.shapes");
     return w;
 }
 inline float cloud_steps_setting(const EditorSettingsRegistry& registry) {

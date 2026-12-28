@@ -6,6 +6,8 @@
 - Seven dials that every sky answers to: cloud cover, density, darkness, height, wind, haze and rain (`--weather-dials cover=0.6,rain=0.3`). Left alone, the skies look as before.
 - Clouds go on from where they are when the wind changes.
 - Every sky has clouds above its clouds: ice clouds high up and fields of small cloudlets, each with a wind of its own. Dials `high` and `middle`; `high=0,middle=0` is as before.
+- Towers and seas of clouds (`sunset-tower`, `silver-tower`, `cloud-sea`, `golden-cloud-sea`) are density and distance fields that stand in the world: they can be seen from all sides, from above and from within, and stand before the scene when it is among them. Dial `shapes`; `shapes=0` is the painted picture as before.
+- Skies stay smooth when the camera is kilometres above the ground.
 - One sky fades into the next, with its light, rain and wind, instead of changing at once: dial `fade`, in seconds.
 - Rain stops under roofs, overhangs and trees, and falls through a hole that is broken into them.
 - Rain wets the ground: it darkens, shines, and has puddles with rings, and drops burst on it; afterwards it dries. Dials `wet` and `puddles`; `wet=0` is as before.

@@ -15,11 +15,12 @@ struct One {
     std::uint32_t salt{}; float size{1}, longer{1}, lop{}, lopAt{}, sun{}, ripe{}, blush{1}, bend{1}, marks{1}, lean{}, tone{1};
 };
 struct Dials {
+    float thick{0.006F}; // metres of a slice
     float ripe{0.75F}, blush{1}, streaks{1}, speckles{1}, russet{1}, bumps{1}, bloom{1}, shine{1}, marks{1}, vary{1}, ribs{1}, longer{1}, bend{1}, soil{0.0F}, stem{1}, leaves{1}, down{1};
     Float3 skin{}, blushColor{}, flesh{}; bool ownSkin{}, ownBlush{}, ownFlesh{};
 };
 struct Spot { Float3 d, p; float v{}, a{}, sun{}, R{}; const One* one{}; const Dials* dial{}; std::uint32_t salt{}; }; // d: from the middle, 1 long; p: metres; v: 0 stem..1 end; sun: -1..1, the side that saw it
-struct Look { Float3 color{}; float height{}, rough{0.35F}; }; // metres
+struct Look { Float3 color{}; float height{}, rough{0.35F}; Float3 pass{-1, 0, 0}; float clear{-1}, glands{}; }; // metres; pass, clear: colour and share of the light that crosses 6 mm of it, below 0: worked out from the colour; glands: oil in the peel
 struct Cut { float x{}, y{}, a{}, r{}, rim{}, R{}; bool across{}; std::uint32_t salt{}; float ripe{}; const Dials* dial{}; }; // on a cut face: x, y as shares of the radius, r and a round the middle; rim: metres to the skin
 
 // How a skin is coloured. Lengths in millimetres
@@ -38,7 +39,7 @@ struct Form {
     int ribs{}; float rib{}, ribSharp{1}, bend{}, lumps{0.03F}, vary{1};
 };
 class Ware;
-enum class Slice { Whole, Half, Across, Wedge };
+enum class Slice { Whole, Half, Across, Wedge, Slice };
 class Kit : public BushKit { public: using BushKit::BushKit; const Ware* ware{}; Dials dial; float unit{1}; bool onTree{}; Frame whole{}; Slice slice{Slice::Whole}; [[nodiscard]] bool gone(float a) const { return slice == Slice::Half && std::sin(a) > -0.05F; } }; // gone: cut away on that side
 struct Kind {
     const char* name; char family; char pose;      // f, v, n; r round, l lies on its side, s stands
@@ -59,7 +60,7 @@ class Ware {
 public:
     [[nodiscard]] int bodies() const { return faces_ ? 6 : 8; } // different ones in one map; with cut faces, those have two places
     Ware(const Kind& kind, const Dials& d, std::uint32_t seed, bool faces);
-    [[nodiscard]] PlantMaterial material(std::uint32_t texels) const;
+    [[nodiscard]] PlantMaterial material(std::uint32_t texels, Slice slice = Slice::Whole, std::uint32_t used = ~0U) const; // used: a bit for each part of the map that is seen (8 and 9: halves of part 7)
     [[nodiscard]] Float3 place(int i, float a, float v, bool swell = true) const; // y from the stem end; metres
     [[nodiscard]] float outline(int i, float a, float v) const;
     using Slice = produce::Slice;
@@ -79,7 +80,9 @@ private:
 [[nodiscard]] std::vector<std::string> names();       // with their families
 [[nodiscard]] bool is_produce(std::string_view species);
 [[nodiscard]] bool take_dials(std::map<std::string, std::string>& settings, Dials& d, std::string* error);
-[[nodiscard]] bool grow(const PlantSpec& spec, std::map<std::string, std::string>& settings, PlantAsset& out, const Bends& bends, std::string* error);
+// One alone round the origin instead of a few on the ground: its cut face, or the end that `tip` names (0 the stem, 1 the other), towards +z
+struct Single { float tip{0.25F}, turn{0.12F}; Float3 half{}; }; // turn: of a full circle about z; half: how far it reaches, metres (filled in; along z twice the half that is left)
+[[nodiscard]] bool grow(const PlantSpec& spec, std::map<std::string, std::string>& settings, PlantAsset& out, const Bends& bends, std::string* error, Single* single = nullptr);
 
 // For trees: fruit that hangs, each turned to the light
 void bear(BushKit& k, Float3 at, Float3 way, Float3 light, float sun, float size, bool trim); // way: from the stem end to the other

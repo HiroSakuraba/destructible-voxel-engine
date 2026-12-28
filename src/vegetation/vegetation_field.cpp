@@ -78,7 +78,7 @@ struct Taker { // takes options out, so that what is left over is a mistake
     }
 };
 
-bool is_mineral(const std::string& species) { for (const char* kind : {"gem:", "crystal:", "metal:", "ore:", "specimen:"}) if (species.starts_with(kind)) return true; return false; }
+bool is_mineral(const std::string& species) { for (const char* kind : {"gem:", "crystal:", "metal:", "ore:", "specimen:", "vessel:"}) if (species.starts_with(kind)) return true; return false; }
 struct PlantChoice { PlantSpec spec; float weight{1.0F}; float drawDistance{}; bool shadow{true}; std::size_t group{}; float voxel{-1.0F}, mineral{-1.0F}; PlantGlow glow; std::string glowText; float heat{}, emissivity{}, infrared{-1.0F}; }; // mineral: the same for gem_voxels; voxel: -1 as the field, 0 polygons
 struct Placed { PlantChoice choice; float x{}, z{}, turn{}, lift{}, lean{}, scale{1.0F}; int repeat{1}; };
 struct Layer { std::string name; sc::LayerParams params; std::vector<PlantChoice> plants; std::string avoid; };

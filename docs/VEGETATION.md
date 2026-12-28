@@ -498,6 +498,12 @@ If less than that was asked for, the cubes are the smallest that fit, and dve_pl
     they show where the cut meets them, cut past them and they are gone. `flawed` 0 to 1 spoils the stone as nature does: bars thin out and break off, fingers of the
     host rock reach in, cracks run in from one side and dark specks sit inside, no two seeds alike. For `cut=rough`: `broken` (0 a lump, 1 a splinter), `rock` (how much crust is left), `crust` (any
     kind of `stone:`, or none; usually volcanic tuff, sandstone or ironstone, whatever that opal grows in), `rock_color` and every dial of a stone behind `crust_`, as in `crust_cracks=0.6`.
+  - Something inside: `inside=navel-orange` grows a rough stone round an orange and breaks it open there. Any `fruit:`, `vegetable:` or `nut:` will do, in opals and in stones that
+    are not clear (jade, malachite, ocean jasper ...), always with `cut=rough`. `inside_size` 0.2 to 1 (of the room there is), `inside_out` (0 buried, 1 it stands out to its middle),
+    `inside_room` (air round it), `inside_tip` (0 its stem looks at you, 1 the other end), `inside_turn`, `inside_cut=across|half`, which saws stone and fruit through together, and
+    `inside_cut=slice`, which takes a slab out of both (`inside_thick`, metres) that light shines through.
+    Every dial of the fruit works behind `inside_`, as in `inside_ripe=0.4`. Without `size` the fruit is as large as in life. Presets `opal-with-an-orange`, `opal-with-an-orange-sawn`;
+    example `rocks/opal_orange.veg`.
   - `polish` (0 as sawn, 1 a mirror) and `wet` (water on a ground face shows what polish will bring).
   - Star: `rays` (4, 6 or 12). The star and the band of a cat's-eye follow the sun.
   - Alexandrite: `warm` (0 green daylight, 1 red candle light). Without it the light of the scene decides.
@@ -660,7 +666,8 @@ differ, and another `seed` gives another heap. As polygons or voxels.
 | Dial | Range | What it does |
 | --- | --- | --- |
 | count, heap, spread | 1 .. 200, 0 .. 1, 0.8 .. 6 | how many, whether some lie on top of others, how far apart |
-| cut, cut_share | whole, half, across, wedge; 0 .. 1 | cuts some of them open, and how many |
+| cut, cut_share | whole, half, across, wedge, slice; 0 .. 1 | cuts some of them open, and how many |
+| thick, stand | metres (0.006); 0 .. 1 | of `cut=slice`: how thick, and whether it lies flat (0) or stands on its edge (1) |
 | fruit_size, longer, fruit_bend, ribs, bumps | | size, length, bend, ribs and the bumps of the peel |
 | fruit_vary | 0 .. 4 | how much they differ |
 | ripe | 0 .. 1.3 | from green to overripe |
@@ -673,6 +680,25 @@ differ, and another `seed` gives another heap. As polygons or voxels.
 Skins are lit in their own way. Colours stay within what pigments can throw back: a ripe tomato about a third of the red light and one part in
 thirty of the green. Light that enters the skin comes out a little beside, red farthest, and is missing where it went in, so nothing glows.
 The shine is that of thin wax, broken up by smudges and small dents. With `skin_color` and the like your colour is taken as it is.
+
+Light goes through what is cut. Put the sun or a lamp behind a slice and the juice glows, pith and walls stand in it in cream and the oil in the
+peel lights up in beads. Presets `orange-slice`, `grapefruit-slice`, `lemon-slice`, `lime-slice`, `blood-orange-slice`; example `garden/backlit_slices.veg`.
+
+## Bowls: `vessel:crystal-bowl`, `vessel:glass-bowl`
+
+Solid clear bodies with a round, polished hollow. Sunlight and lamps are bent by both walls and thrown on what the bowl stands on, split into
+colours at the edges. Polygons and voxels (`gem_voxels=0.0015` for small cubes).
+
+| Dial | Range | What it does |
+| --- | --- | --- |
+| size, deep, wall | metres (0.15); 0.25 .. 0.85; 0.03 .. 0.25 | width of the rim; depth and wall as shares of half the width |
+| cuts, rows | 6 .. 32, 1 .. 5 | facets round the crystal bowl, and rows of them |
+| fire, color | 0 .. 4 | how far the glass splits light into colours, and its tint |
+| holds | a fruit, a vegetable or a nut | `holds=navel-orange` leans a slice of orange on the wall; `holds_cut=whole` puts the fruit in |
+| holds_lean, holds_turn, holds_thick | 0 .. 85, degrees, metres | how the slice lies; every other dial of the fruit works behind `holds_` too |
+
+Light that has gone through the slice reaches the table in the colour of its juice. The patterns are worked out once for each light and place and cost
+next to nothing afterwards; `light gem_light_texels=1024` draws them finer. Preset `crystal-bowl-with-orange-slice`; example `scenes/crystal_bowl.veg`.
 
 ## Fruit and nut trees: `orchard:NAME`, `wild:NAME`
 

@@ -2032,6 +2032,8 @@ add_library(dve_vegetation
     src/vegetation/burl.cpp
     src/vegetation/tree_bark.cpp
     src/vegetation/opal_heart.cpp
+    src/vegetation/stone_guest.cpp
+    src/vegetation/vessel.cpp
     src/vegetation/roots.cpp
     src/vegetation/root_parts.cpp
     src/vegetation/pocket.cpp
@@ -4641,7 +4643,7 @@ endif()
 if(DVE_BUILD_TESTS)
     add_executable(dve_vegetation_tests tests/test_vegetation.cpp)
     target_link_libraries(dve_vegetation_tests PRIVATE dve::vegetation)
-    foreach(part forms closed repeats dials lights gem-cuts lapidary facets gems jaspers cliffs columns crystals pockets metals ores ore-dials lodes lode-dials walls wall-dials wall-looks quarries quarry-dials quarry-looks drips caves cave-dials hollows hollow-dials cave-rocks cave-rock-dials slabs slab-dials marbles marble-dials ice ice-dials soil soil-dials roots burls stone-trees tree-bark presets mistakes scenes)
+    foreach(part forms closed repeats dials lights gem-cuts lapidary facets gems jaspers cliffs columns crystals pockets metals ores ore-dials lodes lode-dials walls wall-dials wall-looks quarries quarry-dials quarry-looks drips caves cave-dials hollows hollow-dials cave-rocks cave-rock-dials slabs slab-dials marbles marble-dials ice ice-dials soil soil-dials roots burls stone-trees stone-guests vessels tree-bark presets mistakes scenes)
         add_test(NAME dve_vegetation_${part}_tests COMMAND dve_vegetation_tests ${part})
     endforeach()
     foreach(part RANGE 3)

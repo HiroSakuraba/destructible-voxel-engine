@@ -498,3 +498,15 @@ about Polished boulder opal: violet and blue between islands of ironstone
 tags gem opal ironstone brown violet blue polished
 make gem:boulder-opal cut=rough ratio=1.5 crust=ironstone hold=veins opal_share=0.95 opal_size=1.1 ironstone=0 effect=2.6 blue=405 red=520 work=saw:0,1,0:0.45;saw:0,-1,0:0.2;cab:1.5:0.14:1;sand:220x3;sand:600x4;sand:1200x4;sand:3000x4;sand:14000x5;sand:50000x5 seed=42
 voxel 0.002
+
+preset opal-with-an-orange
+about Rough black opal in ironstone, broken open round a whole orange
+tags gem opal black orange fruit magic fantasy ironstone rough
+make gem:black-opal cut=rough crust=ironstone rock=0.75 inside=navel-orange inside_ripe=1.1 inside_out=0.7 pattern=patchy patch=0.6 effect=2.2 dead=0.15 soft=0.55 mix=0.3 red=700 seed=7
+voxel 0.0025
+
+preset opal-with-an-orange-sawn
+about Clear opal in ironstone, sawn through with the orange that is in it
+tags gem opal clear orange fruit magic fantasy ironstone rough sawn slice
+make gem:crystal-opal cut=rough crust=ironstone rock=0.7 inside=navel-orange inside_ripe=1.1 inside_cut=across pattern=patchy patch=0.7 effect=2.4 dead=0.1 haze=0.6 seed=11
+voxel 0.0025

@@ -68,6 +68,7 @@ private:
         std::size_t vertexBytes{};
     };
     struct Plant {
+        bool pictured{};                               // the last of the levels is the far picture
         std::vector<Level> levels;
         std::vector<Material> materials;
         std::int32_t drips{-1};                      // the level that draws falling drops

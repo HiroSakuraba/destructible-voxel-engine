@@ -1,0 +1,14 @@
+DVE_VEGETATION 1
+# Two rough opals that grew round an orange: one broken open, one sawn through with the fruit; behind them the same as cubes
+field size=4 spacing=0.5 seed=1 quality=game
+wind speed=0
+light sky=physical azimuth=215 height=32 exposure=0.68
+ground soil=dirt hills=0 bumps=0 tile=0.7
+place preset:opal-with-an-orange x=-0.15 z=0
+place preset:opal-with-an-orange-sawn x=0.14 z=0.02
+place preset:opal-with-an-orange x=-0.15 z=-1 voxels=0.0025
+place preset:opal-with-an-orange-sawn x=0.14 z=-0.98 voxels=0.0025
+view main x=0 z=0.56 eye=0.26 to_x=0 to_z=0 to_eye=0.07 fov=42
+view whole x=-0.11 z=0.33 eye=0.19 to_x=-0.15 to_z=0 to_eye=0.07 fov=38
+view sawn x=0.18 z=0.35 eye=0.20 to_x=0.14 to_z=0 to_eye=0.07 fov=38
+view cubes x=0 z=-0.44 eye=0.26 to_x=0 to_z=-1 to_eye=0.07 fov=42

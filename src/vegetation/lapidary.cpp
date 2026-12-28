@@ -39,7 +39,7 @@ std::vector<Stone> stones(std::string* error) {
     std::vector<Stone> out, wood; std::map<std::string, bool> known;
     for (const auto& p : vegetation::plant_presets(error)) {
         const auto& set = p.spec.settings; const auto is = [&](const char* key, const char* value) { const auto it = set.find(key); return it != set.end() && it->second == value; };
-        if (!p.spec.species.starts_with("gem:") || p.spec.species.find("-opal") == std::string::npos || !is("cut", "rough")) continue;
+        if (!p.spec.species.starts_with("gem:") || p.spec.species.find("-opal") == std::string::npos || !is("cut", "rough") || set.contains("inside")) continue; // a saw would not go through what is in it
         Stone s{p.name, p.about, p.spec.species + " seed=" + std::to_string(p.spec.seed), is("crust", "opalized-wood")};
         for (const auto& [key, value] : set) if (key != "work" && key != "size" && key != "pose" && key != "polish") s.make += " " + key + "=" + value; // saw and wheels are for the player
         if (!set.contains("bars")) s.make += " bars=2 bar=0.28 bar_gap=0.62"; if (!set.contains("flawed")) s.make += " flawed=0.6"; // the colour lies in two bars with dull potch between them: look before you cut

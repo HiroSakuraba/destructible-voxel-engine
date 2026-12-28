@@ -521,3 +521,38 @@ about A bunch of red grapes, some less ripe
 tags food market kitchen harvest red grapes
 make fruit:red-grapes
 voxel 0.003
+
+preset orange-slice
+about A slice of orange on its edge; put the sun behind it and it glows
+tags fruit citrus slice cut backlit glow orange
+make fruit:navel-orange cut=slice count=1
+voxel 0.002
+ground soil=loam hills=0 bumps=0
+
+preset grapefruit-slice
+about A slice of ruby grapefruit that glows red against the sun
+tags fruit citrus slice cut backlit glow red pink
+make fruit:ruby-grapefruit cut=slice count=1
+voxel 0.002
+ground soil=loam hills=0 bumps=0
+
+preset lemon-slice
+about A thin slice of lemon, nearly clear against the light
+tags fruit citrus slice cut backlit glow yellow
+make fruit:lemon cut=slice count=1
+voxel 0.002
+ground soil=loam hills=0 bumps=0
+
+preset lime-slice
+about A slice of lime with green oil beads in its peel
+tags fruit citrus slice cut backlit glow green
+make fruit:lime cut=slice count=1
+voxel 0.002
+ground soil=loam hills=0 bumps=0
+
+preset blood-orange-slice
+about A slice of blood orange, dark red with bright streaks
+tags fruit citrus slice cut backlit glow red orange
+make fruit:blood-orange cut=slice count=1
+voxel 0.002
+ground soil=loam hills=0 bumps=0

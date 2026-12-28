@@ -1,9 +1,14 @@
-# Unreleased — Trees with stone in them
+# Unreleased — An orange in an opal, trees with stone in them
 
+- `inside=navel-orange` grows a rough opal round an orange, broken or sawn open there; any fruit, vegetable or nut, also in jade, malachite and ocean jasper. Polygons and voxels. Presets `opal-with-an-orange`, `opal-with-an-orange-sawn`
+- Light shines through cut fruit. With the sun or a lamp behind it the juice glows, the pith is cream, seeds are shadows and the oil in the peel lights up in beads; a wedge glows where it is thin. `cut=slice` with `thick` and `stand`; citrus fruits have rounder segments, longer sacs, and a pith measured on photos: yellow cream in oranges, peach in grapefruit, white in lemons
+- Bowls of cut crystal and glass: `vessel:crystal-bowl`, `vessel:glass-bowl`. Light passes both walls of a hollow body and throws bright patterns and rainbows on the table; `holds=navel-orange` leans a slice in it that colours the light. Presets `crystal-bowl-with-orange-slice`, `cut-crystal-bowl`, `glass-bowl-with-lime-slice`
+- Water stands in beads on fruit too (`wetness`), not only on leaves
 - `heart=opal` splits the trunk of any tree with bark and fills it with solid opal, with torn wood in the walls of the gap. All dials of the opals work, with `opal_` before them.
 - `burl_stone=ocean-jasper` makes burls of stone, on trees, trunks, logs and stumps; also jade, malachite, rhodochrosite, tiger's eye and olivine. docs/VEGETATION.md
 - One plant can hold several kinds of stone, each drawn by the shader of its kind (`PlantCrystals::more`), as polygons and as voxels.
 - Polished parts of stones made of cubes no longer turn dark on the sides that face one way: a rounding error of the card made them the deepest grooves.
+- Small things such as a slice of fruit on a table no longer lie half in the shadow of their own far picture.
 - Presets `opal-hearted-oak`, `opal-hearted-redwood` and `opal-hearted-maple`.
 
 # Unreleased — The first start on a computer (Vulkan)

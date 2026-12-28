@@ -1,0 +1,23 @@
+DVE_PRESETS 1
+# Bowls of cut crystal and glass that throw light on the table. place preset:NAME x=0 z=0
+
+preset crystal-bowl-with-orange-slice
+about A bowl of cut lead crystal with a slice of orange in it, throwing bright patterns and rainbows
+tags glass crystal bowl fruit citrus orange caustics light table still-life
+make vessel:crystal-bowl holds=navel-orange size=0.16 seed=3
+voxel 0.002
+ground soil=sand hills=0 bumps=0
+
+preset cut-crystal-bowl
+about An empty bowl of cut lead crystal
+tags glass crystal bowl caustics light table
+make vessel:crystal-bowl size=0.2 deep=0.62 rows=4 cuts=20
+voxel 0.002
+ground soil=sand hills=0 bumps=0
+
+preset glass-bowl-with-lime-slice
+about A smooth bowl of pale green glass with a slice of lime
+tags glass bowl fruit citrus lime green caustics light table
+make vessel:glass-bowl holds=lime size=0.13
+voxel 0.002
+ground soil=sand hills=0 bumps=0

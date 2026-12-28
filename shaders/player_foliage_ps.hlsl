@@ -128,14 +128,15 @@ float4 main(FoliageVertex i) : SV_Target0 {
     const FoliageUv t = FoliagePictureUv(i, noise);
     const bool leaf = gLeafMaterial.x > 0.5F, maps = gLeafMaterial.z > 0.5F, picture = gPlantPicture.w > 0.5F;
     float3 base = i.color.rgb;
-    float roughness = gLeafMaterial.y, occlusion = 1.0F, sky = i.uvSky.z, through = leaf ? i.color.a : 0.0F;
+    float roughness = gLeafMaterial.y, occlusion = 1.0F, sky = i.uvSky.z, through = leaf ? i.color.a : 0.0F, crossing = 0.0F;
     float3 scatter = base;
     const bool ages = LeafAges(i);
     float metal = !leaf && !picture && gLeafSurface.w < 0.0F ? 1.0F : 0.0F, edge = 1.0F, vein = 0.0F, net = 0.0F, height = 0.5F;
     float3 N = normalize(i.normal), gradU = 0.0F.xxx, gradV = 0.0F.xxx;
     const float3 smoothN = N;
     const bool skin = !leaf && !picture && gLeafSurface.y > 1.5F;
-    const float relief = leaf || picture || !maps ? 0.0F : gLeafSurface.z, soak = leaf || picture ? 0.0F : (gLeafSurface.y - (skin ? 2.0F : 0.0F)) * (i.ice.x <= 0.0F ? 1.0F + 0.8F * i.ice.y : 1.0F); // water in the pores lets light through
+    if (skin && gLeafMaterial.w > 0.5F) { through = 1.0F; crossing = gLeafSurface.z; } // cut fruit: the light goes through it
+    const float relief = leaf || picture || !maps || skin ? 0.0F : gLeafSurface.z, soak = leaf || picture ? 0.0F : (gLeafSurface.y - (skin ? 2.0F : 0.0F)) * (i.ice.x <= 0.0F ? 1.0F + 0.8F * i.ice.y : 1.0F); // water in the pores lets light through
     const float3 V = normalize(gCameraWorldPosition.xyz - i.worldPosition);
     if (maps) {
         base *= gLeafColor.SampleGrad(gLeafColorSampler, t.uv, t.dx, t.dy).rgb;
@@ -193,7 +194,7 @@ float4 main(FoliageVertex i) : SV_Target0 {
     }
     // Light that crosses a green leaf is yellower than what it reflects
     if (leaf && gLeafMaterial.w < 0.5F && gLeafMaterial.w > -0.01F && gLeafSurface.z > 0.5F && dry <= 0.0F) scatter = saturate(scatter * float3(1.35F, 1.45F, 0.55F));
-    through = saturate(through * gLeafSurface.y) * gFoliageLight.x;
+    through = saturate(through * (skin ? 1.0F : gLeafSurface.y)) * gFoliageLight.x;
     if (gBand.x > 0.5F && gBand.x < 1.5F) { // leaves let through about as much infrared as they throw back, wherever they are thin
         const float living = leaf || picture ? 1.0F - 0.6F * saturate(dry) : 0.0F, infrared = InfraredOf(base, living, gPlantHeat.z);
         base = InfraredChannels(infrared, base); scatter = InfraredChannels(infrared, scatter); if (leaf) through = saturate(through * 1.5F);
@@ -217,7 +218,7 @@ float4 main(FoliageVertex i) : SV_Target0 {
     float3 waterNormal = N;
     if (gFoliageLight.y > 0.0F || gFoliageLight.z > 0.0F) {
         const float wetness = saturate(gFoliageLight.y);
-        if (leaf && !picture) {
+        if ((leaf || skin) && !picture) { // beads on waxy leaves and on fruit
             // The plane of the plant's own space that the leaf lies in best
             const float4 back = float4(-i.rotation.xyz, i.rotation.w);
             const float3 n = RotateByQuaternion(back, N), a = abs(n);
@@ -231,7 +232,7 @@ float4 main(FoliageVertex i) : SV_Target0 {
             const float steep = length(down), turn = round(atan2(down.y, down.x) * 1.2732395F) / 1.2732395F;
             down = float2(cos(turn), sin(turn)) * steep;
             const float3 sunWay = RotateByQuaternion(back, L);
-            const LeafWater w = FindLeafWater(p, max(pixel.x, pixel.y), down, float2(dot(sunWay, u), dot(sunWay, v)), wax, wetness, gFoliageLight.z, gFoliageView.y);
+            const LeafWater w = FindLeafWater(p, max(pixel.x, pixel.y), down, float2(dot(sunWay, u), dot(sunWay, v)), skin ? 0.55F + 0.35F * saturate(gLeafSurface.x) : wax, wetness, gFoliageLight.z, gFoliageView.y);
             water = max(w.cover, w.film);
             const float3 tilt = RotateByQuaternion(i.rotation, u * w.slope.x + v * w.slope.y);
             waterNormal = normalize(N + tilt * w.cover);
@@ -323,7 +324,8 @@ float4 main(FoliageVertex i) : SV_Target0 {
             const float glow = 0.75F + 1.1F * pow(saturate(dot(-V, L)), 5.0F);
             // At a slant the light crosses more of the leaf and comes out deeper in colour
             const float3 deep = pow(max(scatter, 1.0e-4F.xxx), clamp(1.0F / max(-facing, 0.45F), 1.0F, 1.6F));
-            light += deep * sun * through * glow * saturate((-facing + 0.25F) / 1.25F) / kPi;
+            const float3 past = crossing > 0.0F ? gSunColorShadowStrength.rgb * (gSunDirectionIntensity.w * LiveSunVisibility(i.worldPosition + L * (crossing / max(-facing, 0.35F) + 0.002F), L)) : sun; // it comes in on the other side
+            light += deep * past * through * glow * saturate((-facing + 0.25F) / 1.25F) / kPi;
         }
     }
     // Tiny hairs catch the light at the rim
@@ -345,5 +347,6 @@ float4 main(FoliageVertex i) : SV_Target0 {
     }
     light += PlantBlackLight(i.worldPosition, N, base, open, leaf, through, V);
     if (metal < 0.99F) light += base * ((1.0F - metal) / kPi) * LightThroughCrystals(i.worldPosition, N);
+    if (crossing > 0.0F) light += scatter * (1.3F * through / kPi) * LightThroughCrystals(i.worldPosition, -N); // a slice in a crystal bowl
     return float4(light * exp2(clamp(gEnvironmentParameters.z, -32.0F, 32.0F)), 1.0F);
 }

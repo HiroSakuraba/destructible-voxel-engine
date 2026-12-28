@@ -1,0 +1,13 @@
+DVE_VEGETATION 1
+# A pineapple in the studio: whole, and a slice, each on a sweep of paper under soft lamps
+field size=8 spacing=0.5 seed=1 quality=film
+wind speed=0
+light sky=studio azimuth=228 height=46 exposure=1.0 sun=0.8 shadow_filter=pcss shadow_taps=32 sun_size=3.5
+ground none
+place studio:sweep x=0 z=0 color=#D9D6CE width=3 back=0.9 bend=0.6
+place fruit:pineapple x=0 z=0 count=1 seed=2
+place studio:sweep x=3.2 z=0 color=#ECEAE4 width=3 back=0.9 bend=0.6
+place preset:pineapple-slice x=3.2 z=0 seed=4
+view whole x=0.05 z=0.78 eye=0.25 to_x=0 to_z=0 to_eye=0.142 fov=26
+view skin x=0.03 z=0.34 eye=0.12 to_x=0 to_z=0 to_eye=0.08 fov=22
+view slice x=3.24 z=0.40 eye=0.10 to_x=3.2 to_z=0 to_eye=0.060 fov=25

@@ -264,6 +264,7 @@ struct VegetationLight {
     bool shadowMaps{true}, virtualShadows{}; bool stencilShadows{}, rayShadows{}; float gemLight{1.0F}, gemTexels{}, shadowRays{4.0F}, bakedCell{}, bakedCorners{1.0F}; float virtualDetail{1.0F}, fieldMeters{}, fieldCell{0.1F}, blobs{}, planar{}, planarHeight{}, probeMeters{}, probeBounces{3.0F}; // other ways to shadow, as in RenderEnvironment
     WeatherSettings weather; float cloudSteps{}; // clouds and rain, dve/weather_settings.hpp
     bool jewel{};                        // with studio: many small lamps in a dim room, for cut stones
+    bool lightBox{};                     // with studio: a bright white panel behind everything (towards -z)
     bool studio{};                       // soft white light from above, dark below: for looking at one piece
 };
 // A place to look from, for stills that can be repeated.

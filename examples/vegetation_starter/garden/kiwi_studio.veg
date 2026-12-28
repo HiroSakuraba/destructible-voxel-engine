@@ -1,0 +1,15 @@
+DVE_VEGETATION 1
+# Kiwis in the studio: a heap with cut ones, one whole, and a slice, each on a sweep of paper under soft lamps
+field size=8 spacing=0.5 seed=1 quality=film
+wind speed=0
+light sky=studio azimuth=228 height=46 exposure=0.85 sun=0.75 shadow_filter=pcss shadow_taps=32 sun_size=3.5
+ground none
+place studio:sweep x=0 z=0 color=#E4E2DC width=2 back=0.7 bend=0.5
+place fruit:kiwi x=0 z=0 cut=across count=4 cut_share=0.5 seed=3
+place studio:sweep x=2.2 z=0 color=#E4E2DC width=2 back=0.7 bend=0.5
+place fruit:kiwi x=2.2 z=0 count=1 seed=2 turn=62
+place studio:sweep x=4.4 z=0 color=#F0EEE8 width=2 back=0.7 bend=0.5
+place preset:kiwi-slice x=4.4 z=0 seed=5
+view heap x=0.03 z=0.27 eye=0.14 to_x=0.005 to_z=0 to_eye=0.024 fov=27
+view whole x=2.21 z=0.20 eye=0.055 to_x=2.2 to_z=0 to_eye=0.024 fov=24
+view slice x=4.41 z=0.19 eye=0.045 to_x=4.4 to_z=0 to_eye=0.024 fov=20

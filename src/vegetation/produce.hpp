@@ -49,7 +49,7 @@ struct Kind {
     void (*inside)(const Cut&, Look&){};
     void (*trim)(Kit&, const Frame&, int, float){}; // stem, leaves, calyx: y points from the stem end to the other end, the number of the body, its size
     void (*make)(Kit&, const Frame&, int, float){}; // instead of one body
-    float soak{0.5F}, wax{0.5F}, down{}; Float3 hair{0.80F, 0.76F, 0.66F}; float reach{1.0F}; int count{3}; float hairLong{0.0009F}; bool bunch{}; // bunch: all lie the same way, their tops together
+    float soak{0.5F}, wax{0.5F}, down{}; Float3 hair{0.80F, 0.76F, 0.66F}; float reach{1.0F}; int count{3}; float hairLong{0.0009F}; bool bunch{}; bool trimsCut{}; float fine{1.0F}, curl{}; // bunch: all lie the same way, their tops together
 };
 [[nodiscard]] const std::vector<Kind>& fruits();      // produce_fruit.cpp
 [[nodiscard]] const std::vector<Kind>& vegetables();  // produce_vegetables.cpp
@@ -63,6 +63,7 @@ public:
     [[nodiscard]] PlantMaterial material(std::uint32_t texels, Slice slice = Slice::Whole, std::uint32_t used = ~0U) const; // used: a bit for each part of the map that is seen (8 and 9: halves of part 7)
     [[nodiscard]] Float3 place(int i, float a, float v, bool swell = true) const; // y from the stem end; metres
     [[nodiscard]] float outline(int i, float a, float v) const;
+    [[nodiscard]] float rim(int i, float a, float v) const; // the outline with what stands out on it
     using Slice = produce::Slice;
     // y of the frame points from the stem end to the other one
     void put(Builder& b, std::uint32_t part, const Frame& f, int i, float size, int around, int along, std::uint32_t phase, Slice slice = Slice::Whole, Float3 tint = {1, 1, 1}) const;
@@ -89,6 +90,8 @@ void bear(BushKit& k, Float3 at, Float3 way, Float3 light, float sun, float size
 void hang(BushKit& k, int count, int cluster, float stalk, float deepest, bool trim, Float3 low, Float3 high);
 
 // For the kinds
+float pineapple_swell(const Spot& s); void pineapple_skin(const Spot& s, Look& l); void pineapple_inside(const Cut& c, Look& l); void pineapple_trim(Kit& k, const Frame& f, int i, float s); // produce_pineapple.cpp
+void kiwi_skin(const Spot& s, Look& l); void kiwi_inside(const Cut& c, Look& l); void kiwi_trim(Kit& k, const Frame& f, int i, float s); // produce_kiwi.cpp
 [[nodiscard]] Look coat_look(const Spot& s, const Coat& c);
 struct Dot { float first{}, second{}; int id{}; Float3 to{}; };                    // from the nearest seed of a spiral, as a share of the distance between them; to: towards the stem end is +y
 [[nodiscard]] Dot spiral(Float3 d, int count);

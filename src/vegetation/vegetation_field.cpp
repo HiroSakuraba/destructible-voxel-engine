@@ -216,9 +216,9 @@ bool take_light(Taker& take, VegetationLight& light, std::string& problem) {
             !take.number("uv_off", u.offSeconds, -1.0F, 86400.0F) || !take.number("dark", light.dark, 0.0F, 1.0F) || !take.number("room_lamps", light.roomLamps, 0.0F, 4.0F)) return false;
     }
     if (azimuth >= 0.0F) { light.azimuthDegrees = azimuth; light.heightDegrees = height; }
-    const std::string sky = take.text("sky", light.physicalSky ? "physical" : light.jewel ? "jewel" : light.studio ? "studio" : light.cave ? "cave" : "scene");
-    if (sky != "physical" && sky != "scene" && sky != "studio" && sky != "jewel" && sky != "cave") { problem = "sky is physical, scene, studio, jewel or cave"; return false; }
-    light.physicalSky = sky == "physical"; light.jewel = sky == "jewel"; light.studio = sky == "studio" || light.jewel; light.cave = sky == "cave";
+    const std::string sky = take.text("sky", light.physicalSky ? "physical" : light.jewel ? "jewel" : light.lightBox ? "lightbox" : light.studio ? "studio" : light.cave ? "cave" : "scene");
+    if (sky != "physical" && sky != "scene" && sky != "studio" && sky != "jewel" && sky != "lightbox" && sky != "cave") { problem = "sky is physical, scene, studio, jewel, lightbox or cave"; return false; }
+    light.physicalSky = sky == "physical"; light.jewel = sky == "jewel"; light.lightBox = sky == "lightbox"; light.studio = sky == "studio" || light.jewel || light.lightBox; light.cave = sky == "cave";
     return true;
 }
 

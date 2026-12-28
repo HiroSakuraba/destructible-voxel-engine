@@ -18,6 +18,8 @@ namespace dve::vegetation {
 [[nodiscard]] bool grow_gem(const std::string& name, std::map<std::string, std::string>& settings, std::uint32_t seed, float height, bool film, PlantAsset& out, std::string* error);
 // `vessel:NAME`: bowls of crystal and glass, see vessel.cpp. size is their width in metres
 [[nodiscard]] std::vector<std::string> vessel_names();
+[[nodiscard]] bool grow_studio(const std::string& name, std::map<std::string, std::string>& settings, bool film, PlantAsset& out, std::string* error); // studio.cpp
+[[nodiscard]] std::vector<std::string> studio_names();
 [[nodiscard]] bool grow_vessel(const std::string& name, std::map<std::string, std::string>& settings, std::uint32_t seed, float height, bool film, PlantAsset& out, std::string* error);
 // A finished specimen as a plant. rooted: its foot goes into the ground and `size` is its longest side; else `size` is the metres of one unit
 // The host of a specimen as a real rock instead of one colour: `mid` its middle, `cut` where a saw went, both in the lengths of the specimen

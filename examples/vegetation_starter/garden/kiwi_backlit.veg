@@ -1,0 +1,8 @@
+DVE_VEGETATION 1
+# A slice of kiwi in front of a light box
+field size=4 spacing=0.5 seed=1 quality=film
+wind speed=0
+light sky=lightbox exposure=1.0
+ground none
+place preset:kiwi-slice x=0 z=0 seed=5
+view slice x=0 z=0.18 eye=0.026 to_x=0 to_z=0 to_eye=0.0245 fov=20

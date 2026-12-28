@@ -465,7 +465,7 @@ bool grow_plant(const PlantSpec& asked, PlantAsset& out, std::string* error) {
     std::map<std::string, float> leafDials;
     for (const char* dial : kLeafDials) if (const auto it = spec.settings.find(dial); it != spec.settings.end()) {
         if (spec.species.starts_with("stone:") && std::string_view(dial) == "wear") continue; // of a rock: how far it is worn round
-        if (spec.species.starts_with("crystal:") || spec.species.starts_with("gem:") || spec.species.starts_with("vessel:")) continue; // a crystal has dials of its own by these names
+        if (spec.species.starts_with("crystal:") || spec.species.starts_with("gem:") || spec.species.starts_with("vessel:") || spec.species.starts_with("studio:")) continue; // a crystal has dials of its own by these names
         char* end = nullptr; const float v = std::strtof(it->second.c_str(), &end);
         if (end == it->second.c_str() || *end != '\0' || !(v >= 0.0F && v <= 4.0F)) { set_error(error, spec.species + ": " + dial + " must be a number from 0 to 4"); return false; }
         leafDials[dial] = v; spec.settings.erase(it);
@@ -623,7 +623,8 @@ bool grow_plant(const PlantSpec& asked, PlantAsset& out, std::string* error) {
     out.tips = find_tips(out);
     if (out.autumn.tiles >= 0.0F) for (auto& level : out.levels) add_wind(level, out.minimum.y, height, kind == "leaf" || spec.species.starts_with("weeds:") == false, out.autumn.still);
     if (out.autumn.tiles >= 0.0F) wet_by_drips(out);
-    bool solid = false; for (const char* f : {"stone:", "slab:", "trunk:", "stump:", "log:", "cliff:", "quarry:", "cave:", "specimen:", "metal:", "ore:", "crystal:", "gem:", "soil:", "bank:", "root:", "vessel:"}) solid = solid || spec.species.starts_with(f);
+    bool solid = false; for (const char* f : {"stone:", "slab:", "trunk:", "stump:", "log:", "cliff:", "quarry:", "cave:", "specimen:", "metal:", "ore:", "crystal:", "gem:", "soil:", "bank:", "root:", "vessel:", "studio:"}) solid = solid || spec.species.starts_with(f);
+    for (const PlantMaterial& m : out.materials) solid = solid || (m.skin && !m.scatter.texels.empty()); // nor does light shine through the picture of a cut fruit
     if (solid) { // a rock seen from above is no flat picture: its last few hundred triangles stay to the end
         float wide = 0.0F; for (const PlantVertex& v : out.levels.back().vertices) wide = std::max(wide, v.x * v.x + v.z * v.z);
         out.picture.halfWidth = std::sqrt(wide); out.picture.bottom = out.minimum.y; out.picture.top = out.maximum.y;

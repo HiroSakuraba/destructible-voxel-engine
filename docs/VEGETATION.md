@@ -28,7 +28,7 @@ One thing per line, `key=value` options, `#` starts a comment. The first line is
 | --- | --- |
 | `field` | seed, size, spacing, quality, voxels, detail, leaf_light, wetness, rain, season |
 | `wind` | speed, gust, direction |
-| `light` | sky=physical\|scene\|studio\|jewel\|cave, azimuth, height, exposure, sun, haze, haze_color, fog, fog_falloff, fog_base, fog_forward, mist, mist_color, and the dials of "Kinds of light", "Shadows", "Black light" and "Other eyes" below |
+| `light` | sky=physical\|scene\|studio\|jewel\|lightbox\|cave, azimuth, height, exposure, sun, haze, haze_color, fog, fog_falloff, fog_base, fog_forward, mist, mist_color, and the dials of "Kinds of light", "Shadows", "Black light" and "Other eyes" below |
 | `ground` | soil, hills, hill_size, bumps, tile, clearing, shade, cover, red, green, blue; `ground none` for none |
 | `layer NAME` | density, spacing, footprint, scale=a..b, slope, height, tilt, align, sink, clumps, clump_radius, clump_spacing, patches, patch_size, avoid=layer:metres |
 | `plant SPECIES` | belongs to the layer above: weight, variants, seed, height, distance, shadow, voxels, and the maker's dials |
@@ -573,6 +573,8 @@ Dials: `size`, `ore` (share of bare ore), `crystals`, `crystal_size`, `rust`, `r
 Metals and ores stay metal as voxels: the cubes take the slope that they form together, so that crystal faces still catch the light.
 
 Metals need bright and dark things to reflect. `light sky=studio` puts soft lamps in a dark room, for looking at one piece.
+`light sky=lightbox` puts a wide white panel behind everything (towards -z), for thin things that light shines through. `studio:sweep` is a roll of paper
+that bends from the table up the wall: `color`, `width`, `front`, `back`, `tall`, `bend` (metres), `rough`.
 
 ## Bark: `trunk:NAME`, `stump:NAME`, `log:NAME`, `twig:NAME`
 
@@ -682,7 +684,9 @@ thirty of the green. Light that enters the skin comes out a little beside, red f
 The shine is that of thin wax, broken up by smudges and small dents. With `skin_color` and the like your colour is taken as it is.
 
 Light goes through what is cut. Put the sun or a lamp behind a slice and the juice glows, pith and walls stand in it in cream and the oil in the
-peel lights up in beads. Presets `orange-slice`, `grapefruit-slice`, `lemon-slice`, `lime-slice`, `blood-orange-slice`; example `garden/backlit_slices.veg`.
+peel lights up in beads. Presets `orange-slice`, `grapefruit-slice`, `lemon-slice`, `lime-slice`, `blood-orange-slice`,
+`pineapple-slice`, `kiwi-slice`; examples `garden/backlit_slices.veg`, `garden/pineapple_backlit.veg`, `garden/pineapple_studio.veg`, `garden/kiwi_backlit.veg`
+and `garden/kiwi_studio.veg`. The hairs of a kiwi are real ones that curl over its skin; `down` sets how many (0 .. 4).
 
 ## Bowls: `vessel:crystal-bowl`, `vessel:glass-bowl`
 

@@ -1,0 +1,15 @@
+DVE_VEGETATION 1
+# A slice of pineapple in front of a light box, and one beside grapefruit, orange, lemon, lime and kiwi
+field size=8 spacing=0.5 seed=1 quality=film
+wind speed=0
+light sky=lightbox exposure=1.0
+ground none
+place preset:pineapple-slice x=0 z=0 seed=4
+view slice x=0 z=0.40 eye=0.062 to_x=0 to_z=0 to_eye=0.060 fov=25
+place preset:pineapple-slice x=2.765 z=0 seed=4
+place preset:grapefruit-slice x=2.895 z=0 seed=4
+place preset:orange-slice x=2.995 z=0 seed=3
+place preset:lemon-slice x=3.075 z=0 seed=6
+place preset:lime-slice x=3.143 z=0 seed=5
+place preset:kiwi-slice x=3.205 z=0 seed=5
+view row x=2.965 z=0.62 eye=0.055 to_x=2.965 to_z=0 to_eye=0.056 fov=37

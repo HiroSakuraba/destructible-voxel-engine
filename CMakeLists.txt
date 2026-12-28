@@ -2034,6 +2034,7 @@ add_library(dve_vegetation
     src/vegetation/opal_heart.cpp
     src/vegetation/stone_guest.cpp
     src/vegetation/vessel.cpp
+    src/vegetation/studio.cpp
     src/vegetation/roots.cpp
     src/vegetation/root_parts.cpp
     src/vegetation/pocket.cpp
@@ -2068,6 +2069,8 @@ add_library(dve_vegetation
     src/vegetation/produce.cpp
     src/vegetation/produce_fruit.cpp
     src/vegetation/produce_nuts.cpp
+    src/vegetation/produce_kiwi.cpp
+    src/vegetation/produce_pineapple.cpp
     src/vegetation/produce_vegetables.cpp
     src/vegetation/fungus.cpp
     src/vegetation/moss_lichen.cpp

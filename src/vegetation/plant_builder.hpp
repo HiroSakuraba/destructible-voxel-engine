@@ -82,6 +82,17 @@ struct Builder {
             p.vertices.push_back({q.x, q.y, q.z, n, 0.0F, 0.0F, color, 255U | phase << 24U});
         p.indices.insert(p.indices.end(), {first, first + 1U, first + 2U});
     }
+    // A hair that lies over: it leaves the skin along `way` and curls towards `over`
+    void curl(std::uint32_t part, Float3 at, Float3 way, Float3 over, float length, float width, std::uint32_t color, std::uint32_t phase, float turn, int steps) {
+        Part& p = parts[part]; const auto first = static_cast<std::uint32_t>(p.vertices.size()); const Float3 side = unit3(cross3(way, over)); Float3 here = at;
+        for (int i = 0; i <= steps; ++i) {
+            const float t = static_cast<float>(i) / static_cast<float>(steps), a = turn * t; const Float3 to = way * std::cos(a) + over * std::sin(a), n = over * std::cos(a) - way * std::sin(a); const std::uint32_t up = pack_normal(n * -1.0F); const auto put = [&](Float3 q) { p.vertices.push_back({q.x, q.y, q.z, up, 0.0F, 0.0F, color, 255U | phase << 24U}); };
+            if (i == steps) put(here); else { const Float3 half = side * (0.5F * width * (1.0F - 0.55F * t)); put(here - half); put(here + half); }
+            here = here + to * (length / static_cast<float>(steps)) + side * (0.10F * length * std::sin(turn * 7.0F + 3.0F * t));
+        }
+        for (std::uint32_t i = 0; i + 1U < static_cast<std::uint32_t>(steps); ++i) { const std::uint32_t q = first + 2U * i; p.indices.insert(p.indices.end(), {q, q + 1U, q + 2U, q + 1U, q + 3U, q + 2U}); }
+        const std::uint32_t q = first + 2U * static_cast<std::uint32_t>(steps - 1); p.indices.insert(p.indices.end(), {q, q + 1U, q + 2U});
+    }
 };
 
 inline float between(std::initializer_list<std::array<float, 2>> points, float t) {

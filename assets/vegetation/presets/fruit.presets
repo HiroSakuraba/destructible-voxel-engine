@@ -556,3 +556,24 @@ tags fruit citrus slice cut backlit glow red orange
 make fruit:blood-orange cut=slice count=1
 voxel 0.002
 ground soil=loam hills=0 bumps=0
+
+preset pineapple-slice
+about A slice of pineapple with its pits, fibres and pale core; put the sun or a light box behind it and it glows
+tags fruit slice cut backlit glow yellow pineapple tropical
+make fruit:pineapple cut=slice count=1 thick=0.012
+voxel 0.002
+ground soil=loam hills=0 bumps=0
+
+preset kiwi-slice
+about A slice of kiwi: pale core, black seeds in dark clear chambers, a rim of golden hairs; glows with a light behind it
+tags fruit slice cut backlit glow green kiwi seeds
+make fruit:kiwi cut=slice count=1 thick=0.007
+voxel 0.002
+ground soil=loam hills=0 bumps=0
+
+preset kiwi-with-its-hairs
+about One kiwi close by, olive skin under curled golden hairs, the dry tuft of the flower at its end
+tags fruit whole fuzzy hairs brown kiwi
+make fruit:kiwi count=1
+voxel 0.002
+ground soil=loam hills=0 bumps=0

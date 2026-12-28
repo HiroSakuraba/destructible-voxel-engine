@@ -1,3 +1,40 @@
+# Unreleased — The first start on a computer (Vulkan)
+
+- Graphics drivers translate every shader the first time it is used on a computer. They now work on several at once, where each waited for the one before: the gem workshop with its opal shows its first picture after 56 seconds instead of 160 on a Core i7-4790K with an Arc B580. Later starts take 4 seconds, as before.
+- Clear crystals, cut gems and opals each have a shader of their own. The driver needs 27 seconds for the one of opals, and 73 for the one that could do them all, which is left to objects that hold several kinds. In a window the game runs on meanwhile, with the stone drawn opaque.
+- What took the driver long is saved at once, not only when the game is left.
+- `DVE_PSO_TIMES=1` prints how long each shader took.
+
+# Unreleased — Processor and graphics card work at the same time (Vulkan)
+
+- The next frame is prepared while the card draws the last one; until now each waited for the other several times per frame. The picture is the same to the last bit. `--no-overlap` waits as before. docs/FRAME_TIMES.md
+- Rainbow Run in a window, 1280 x 720 on a Core i7-4790K with an Arc B580: from 27 ms a frame to 16.5, which is all that a 60 Hz screen shows. Without a window, frame after frame takes 4 ms.
+- A picture is copied back from the card only when somebody asks for it.
+- A character that moves keeps the trees its shadows and its traced light are searched in; until now every pose built them from nothing. Together with the point above, whole frames of Rainbow Run without a window: ray-traced shadows from 41 to 9 ms, stencil 52 to 11, baked 31 to 7, planar 28 to 5, `--quality reference` 73 to 23. The pictures are the same to the last bit, but for `--quality reference`, where the grain of the light falls differently.
+- A shadow map in which nothing has changed is not drawn again.
+- The same picture in several models is loaded once, and the smaller copies of pictures are made faster: Rainbow Run starts in 3.0 instead of 4.2 seconds.
+
+# Unreleased — Rigged characters in one piece
+
+- `dve_cook_rig --whole` keeps a character in one mesh. Without it, triangles that follow a single bone become parts of their own, each with its own draw and its own copy of the textures: a character with four sets of 2K textures cooked to 649 MB, and to about 50 MB with it. docs/rigged-models.md
+- glTF materials with `KHR_materials_emissive_strength` glow as strongly as their file says; a glow too large for a number is refused.
+- Materials that glow stay in the one mesh with `--whole`, unless `--separate` names them.
+
+# Unreleased — Looks: the light of a scene by one name (Vulkan)
+
+- Ten looks that set sun, sky, weather, air, exposure and shadows together: fair-day, golden-hour, blue-hour, pink-cloud-sea, golden-cloud-sea, soft-overcast, misty-morning, storm-light, moonlit-night, studio. docs/SCENE_LOOKS.md
+- Each comes for games and for film. The film make has the same light with softer shadows, contact shadows, more samples and light in the mist.
+- `--look golden-hour:film`, `world.set_look("golden-hour", "film")`, `render.look` in `game_settings.txt`, and Rendering, Look in the editor. Every dial can be turned after it. `render.look=none` means no look, and an unknown look is refused before it is written.
+- Saved games keep the studio lamps, and a game saved with the tonemap `agx` or `pbr_neutral` can be loaded again; until now loading refused it.
+
+# Unreleased — Faster frames with moving characters (Vulkan)
+
+- A character that moves keeps its materials and textures on the graphics card; only its corners are sent. Until now every pose was treated as a new model, checksum and pictures included. Characters of one model share their pictures, whichever poses they are first seen in.
+- Nothing is drawn that neither the camera nor a shadow map can see. `--draw-hidden` draws it all the same, for comparisons.
+- Large characters are bent on all processor cores.
+- In Rainbow Run, 1280 x 720 on a Core i7-4790K with an Arc B580: from 80 to 34 ms for a frame, with the same picture to the last bit. Shadow maps, virtual maps, stencil, ray-traced, planar, baked and screen shadows gain as well.
+- `--frame-times file.csv` writes the times, draw calls and bytes sent for every frame. docs/FRAME_TIMES.md
+
 # Unreleased — Weather in scenes, scripts and the editor (Vulkan)
 
 - Weather can be chosen in the editor (Rendering, Weather), in `game_settings.txt`, in scripts (`world.set_weather("storm")`) and in `.veg` files, not only with `--weather`. Saved games keep it.

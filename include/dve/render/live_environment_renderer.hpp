@@ -167,6 +167,9 @@ struct LiveEnvironmentRendererResources {
     std::unique_ptr<ShadowMaterialDescriptorTable> shadowMaterials;
     std::unique_ptr<MainMaterialDescriptorTable> mainMaterials;
     std::vector<RetiredGroups> retiredGroups;
+    // What each shadow map was last drawn from, for keepStillShadows; 0 = draw it anew
+    rhi::TextureHandle keptShadowAtlas{};
+    std::vector<std::uint64_t> keptStaticShadows, keptDynamicShadows;
     // When set, frame recording wraps the shadow and main sections in
     // named RHI debug labels (the diagnostics.gpu_markers setting resolves
     // to this at creation time). Labels are balanced on every exit path.
@@ -276,6 +279,12 @@ struct LiveEnvironmentFrameDesc {
     LiveExtraGeometry* extraGeometry{};
     // The depth target already holds this frame's opaque depth, extra geometry included.
     bool depthReady{false};
+    // Leaves out what lies wholly outside the picture, and outside a shadow map the draws that cannot reach it. The
+    // picture is the same. frameConstants must begin with the view-projection matrix. Copies in one draw are never left out.
+    bool skipHidden{false};
+    // Leaves a shadow map as it is while its light, its place and everything that casts a shadow into it stay the same.
+    // Maps with holes in their casters, with extraGeometry or DASHR are drawn anew, and so is everything when dirty sets are given.
+    bool keepStillShadows{false};
 };
 
 struct LiveEnvironmentFrameStats {
@@ -303,6 +312,8 @@ struct LiveEnvironmentFrameStats {
     std::uint64_t staticShadowDraws{};
     std::uint64_t dynamicShadowDraws{};
     std::uint64_t staticShadowDrawsSkipped{};
+    std::uint64_t hiddenSubmeshes{};    // skipHidden: seen by neither the camera nor a shadow map
+    std::uint32_t shadowMapsKept{};
     std::uint64_t shadowDepthRegionsCleared{};
     std::uint64_t staticAtlasPasses{};
     std::uint64_t dynamicAtlasPasses{};

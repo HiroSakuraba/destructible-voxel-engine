@@ -31,7 +31,7 @@ void EffectsPass::release_targets() {
 
 bool EffectsPass::resize(std::uint32_t width, std::uint32_t height, std::string* error) {
     if (width == width_ && height == height_ && pictures_[0]) return true;
-    device_->wait_idle();
+    device_->before_reuse();
     release_targets();
     for (std::size_t i = 0; i < kPictures; ++i) {
         rhi::TextureDesc desc;
@@ -78,7 +78,7 @@ bool EffectsPass::record(const EffectsFrame& frame, std::string* error) {
         if (!constants_) return false;
     }
     // The pictures were drawn with constants of their own, so earlier work is finished by now
-    device_->wait_idle();
+    device_->before_reuse();
     std::string ignored;
     if (group_) (void)device_->destroy_bind_group(group_, &ignored);
     rhi::BindGroupDesc group;
@@ -123,7 +123,7 @@ bool EffectsPass::record(const EffectsFrame& frame, std::string* error) {
             !device_->bind_index_buffer(commands, frame.triangleIndices, 0U, rhi::IndexFormat::Uint32, error) ||
             !device_->draw_indexed(commands, 3U, 1U, 0U, 0, 0U, error) || !device_->end_render_pass(commands, error) || (last && !pictures(false)) ||
             !device_->submit(commands, error)) return false;
-        if (!last) device_->wait_idle();
+        if (!last) device_->before_reuse();
     }
     return true;
 }

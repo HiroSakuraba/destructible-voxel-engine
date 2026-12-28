@@ -48,6 +48,7 @@
 #include "dve/rtp_plugin.hpp"
 #endif
 #include "dve/player/player_renderer.hpp"
+#include "dve/scene_looks.hpp"
 #if defined(DVE_PLAYER_HAVE_VULKAN)
 #include "dve/player/vulkan_player_renderer.hpp"
 #endif
@@ -133,6 +134,12 @@ window / rendering
   --threads N               CPU render threads (0 = all cores, default)
   --renderer cpu|vulkan     renderer backend (default cpu). vulkan: GPU raster + swapchain;
                             DVE_VULKAN_VALIDATION=1 enables the Khronos validation layer
+  --draw-hidden             vulkan: also draw what neither the camera nor a shadow map can see (same picture;
+                            to measure what leaving it out saves)
+  --no-overlap              vulkan: wait for the graphics card after every submission instead of preparing the
+                            next frame meanwhile (same picture; for comparisons)
+  --frame-times <file.csv>  write a line for every frame: its times, draw calls and bytes sent to the
+                            graphics card
   --ao screen|voxel|off     vulkan: ambient occlusion method (default screen: depth-buffer
                             marching; voxel: rays through the scene voxel grid; off: none)
   --gi ambient|bounce|cascades
@@ -199,6 +206,10 @@ window / rendering
   --cloud-reuse on|off      draw a quarter of a ray-marched sky anew per frame (default on)
   --cloud-steps N|auto      their steps along each ray, 4..256: fewer are faster and grainier
                             (auto: 20, 48 or 76, whatever the sky was drawn for)
+  --look <name>[:film]      sun, sky, weather, air and shadows that go together: fair-day, golden-hour, blue-hour,
+                            pink-cloud-sea, golden-cloud-sea, soft-overcast, misty-morning, storm-light,
+                            moonlit-night, studio. Drawn for games, or with :film for stills (docs/SCENE_LOOKS.md);
+                            --sun, --weather, --exposure and the rest still change it
   --sky colors|physical     override the scene's sky model (physical: atmosphere sky, sun colour and
                             sky light from the engine's atmosphere model)
   --free-camera             Maya-style Alt+mouse orbit/pan/dolly; RMB look; WASD move
@@ -265,6 +276,9 @@ struct Options {
     float shadowDistance{};
     float exposure{1.0F};
     std::uint32_t shadowResolution{};
+    bool drawHidden{};
+    bool noOverlap{};
+    std::filesystem::path frameTimes{};
     std::string aoMode{"screen"};   // vulkan: screen | voxel | off
     std::filesystem::path rtpPreset{};
     std::string rtpQuality{"medium"};       // low | medium | high
@@ -279,6 +293,8 @@ struct Options {
     bool halfResolutionClouds{};
     bool reuseClouds{true};
     std::optional<float> cloudSteps;
+    std::optional<std::size_t> look; LookMake lookMake{};
+    bool qualityGiven{};
     std::string skyOverride;        // "" (scene), colors | physical
     std::optional<RenderEnvironment::LightKind> light;
     std::optional<RenderEnvironment::Sight> sight;
@@ -377,6 +393,7 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
         } else if (argument == "--quality") {
             if (!(v = value()) || !parse_cpu_render_quality(*v, options.quality))
                 return bad("--quality must be fast, balanced or reference");
+            options.qualityGiven = true;
         } else if (argument == "--renderer") {
             if (!(v = value()) || (*v != "cpu" && *v != "vulkan")) return bad("--renderer must be cpu or vulkan");
 #if !defined(DVE_PLAYER_HAVE_VULKAN)
@@ -387,6 +404,13 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
             if (!(v = value()) || (*v != "screen" && *v != "voxel" && *v != "off"))
                 return bad("--ao must be screen, voxel or off");
             options.aoMode = *v;
+        } else if (argument == "--draw-hidden") {
+            options.drawHidden = true;
+        } else if (argument == "--no-overlap") {
+            options.noOverlap = true;
+        } else if (argument == "--frame-times") {
+            if (!(v = value())) return bad("--frame-times needs a file");
+            options.frameTimes = *v;
         } else if (argument == "--gi-rays") {
             if (!(v = value())) return bad("--gi-rays needs a number");
             char* end = nullptr;
@@ -420,6 +444,10 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
             if (!(v = value()) || (*v != "split-sum" && *v != "she"))
                 return bad("--ibl must be split-sum or she");
             options.sheGlossyReflections = *v == "she";
+        } else if (argument == "--look") {
+            std::size_t look{};
+            if (!(v = value()) || !parse_scene_look(*v, look, options.lookMake)) return bad("--look is one of " + scene_look_names() + ", with :film behind it for stills");
+            options.look = look;
         } else if (argument == "--weather") {
             if (!(v = value()) || !(options.weather = find_weather_sky(*v)))
                 return bad("--weather needs a preset name (see --help)");
@@ -601,6 +629,10 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
         }
     }
     if (options.headless && options.windowScreenshot) return bad("--window-screenshot needs a window");
+    if (options.look && options.lookMake == LookMake::Film) { // what a look itself cannot ask for, unless something else was asked for
+        if (!options.qualityGiven) options.quality = CpuRenderQuality::Balanced;
+        if (!options.antiAliasing && options.vulkan) options.antiAliasing = true;
+    }
     if (options.halfResolutionClouds && !options.vulkan) return bad("--cloud-resolution half needs --renderer vulkan");
     if (options.cloudSteps && !options.vulkan) return bad("--cloud-steps needs --renderer vulkan");
     if ((options.weather.value_or(0U) != 0U || !options.weatherDials.empty()) && !options.vulkan) return bad("--weather needs --renderer vulkan");
@@ -976,6 +1008,8 @@ int run(int argc, char** argv) {
         vulkanOptions.globalIllumination = options.giMode == "bounce" ? PlayerGlobalIlluminationMode::VoxelOneBounce
                                          : options.giMode == "cascades" ? PlayerGlobalIlluminationMode::RadianceCascades
                                                                         : PlayerGlobalIlluminationMode::Ambient;
+        vulkanOptions.skipHidden = !options.drawHidden;
+        vulkanOptions.overlapFrames = !options.noOverlap;
         vulkanOptions.ambientOcclusion = options.aoMode != "off";
         vulkanOptions.ambientOcclusionMode = options.aoMode == "voxel" ? PlayerAmbientOcclusionMode::VoxelTraced
                                                                           : PlayerAmbientOcclusionMode::ScreenSpace;
@@ -1059,6 +1093,12 @@ int run(int argc, char** argv) {
         std::cout << "frame_trace,frame,frame_ms,view_ms,render_ms,resolve_ms,present_ms,gpu_valid,gpu_ms,"
                      "polygon_uploads,polygon_bytes,polygon_ms,invalidations,native_submits,fence_wait_ms,"
                      "idle_wait_ms,uploaded_bytes,readback_bytes,indexed_draws,triangles\n";
+    std::ofstream frameTimesFile;
+    if (!options.frameTimes.empty()) {
+        frameTimesFile.open(options.frameTimes);
+        if (!frameTimesFile) { std::cerr << "dve_player: cannot write " << options.frameTimes.string() << '\n'; return 1; }
+        frameTimesFile << "number,frame_ms,render_ms,gpu_ms,object_draws,shadow_draws,hidden_surfaces,uploaded_bytes,submissions\n";
+    }
     // Opt-in fly camera, independent of gameplay and the saved scene camera.
     auto chosenLight = options.light; auto chosenSight = options.sight; // by option, then by key
     float autoWeatherShown = -1.0F;
@@ -1204,6 +1244,11 @@ int run(int argc, char** argv) {
                 view.camera.nearPlane = 0.02F; view.camera.farPlane = 1500.0F;
             }
         }
+        if (options.look) {
+            const Float3 chosen = view.environment.sunDirection;
+            apply_scene_look(*options.look, options.lookMake, view.environment);
+            view.environment.exposure *= options.exposure; if (options.sun) view.environment.sunDirection = chosen;
+        }
         if (options.weather) view.environment.weather.sky = *options.weather;
         if (!options.weatherDials.empty()) (void)set_weather_dials(view.environment.weather, options.weatherDials);
         if (view.environment.weather.sky == kWeatherAuto) { // one that suits the place
@@ -1291,6 +1336,9 @@ int run(int argc, char** argv) {
         if (stats.gpu.valid) gpuFrames.push_back(stats.gpu);
         const double frameMs = std::chrono::duration<double, std::milli>(Clock::now() - frameStart).count();
         frameTimes.add(frameMs);
+        if (frameTimesFile.is_open())
+            frameTimesFile << framesRendered << ',' << frameMs << ',' << stats.renderMilliseconds << ',' << (stats.gpu.valid ? stats.gpu.totalGpuMs : 0.0) << ','
+                           << stats.objectDraws << ',' << stats.shadowDraws << ',' << stats.hiddenSurfaces << ',' << stats.uploadedBytes << ',' << stats.submissions << '\n';
         ++framesRendered;
         if (traceFrames) {
             const auto& t = stats.trace;

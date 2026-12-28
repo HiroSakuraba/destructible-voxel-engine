@@ -6,6 +6,7 @@
 #include "dve/transform.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <bit>
 #include <cmath>
@@ -410,6 +411,19 @@ std::uint64_t polygon_asset_content_hash(const CookedPolygonAsset& a) noexcept {
     return detail::polygon_geometry_hash(a, detail::polygon_material_prefix(a));
 }
 
+std::uint64_t polygon_geometry_key(const CookedPolygonAsset& a) noexcept {
+    std::uint64_t h = a.contentHash != 0U ? a.contentHash : polygon_asset_content_hash(a);
+    if (a.deformation == 0U) return h;
+    h ^= a.deformation * 0x9E3779B97F4A7C15ULL; h = (h ^ (h >> 30U)) * 0xBF58476D1CE4E5B9ULL; h = (h ^ (h >> 27U)) * 0x94D049BB133111EBULL;
+    return h ^ (h >> 31U);
+}
+
+void mark_polygon_asset_bent(const CookedPolygonAsset& source, CookedPolygonAsset& bent) noexcept {
+    static std::atomic<std::uint64_t> poses{0U};
+    bent.contentHash = source.contentHash != 0U ? source.contentHash : polygon_asset_content_hash(source);
+    bent.deformation = poses.fetch_add(1U, std::memory_order_relaxed) + 1U;
+}
+
 PolygonAssetValidationResult validate_polygon_asset(const CookedPolygonAsset& a) noexcept {
     const auto fail=[](PolygonAssetErrorCode c,std::string m){return PolygonAssetValidationResult{c,std::move(m)};};
     if(a.vertices.empty()||a.indices.empty()||a.submeshes.empty())return fail(PolygonAssetErrorCode::Empty,"polygon asset has no renderable geometry");
@@ -468,7 +482,7 @@ PolygonAssetValidationResult validate_polygon_asset(const CookedPolygonAsset& a)
     std::uint64_t imageBytes=0;for(const auto& im:a.images){const std::uint64_t expected=static_cast<std::uint64_t>(im.width)*im.height*4ULL;if(im.width==0||im.height==0||expected!=im.rgba8.size())return fail(PolygonAssetErrorCode::InvalidTexture,"image dimensions do not match RGBA payload");if(expected>kMaximumImageBytes-imageBytes)return fail(PolygonAssetErrorCode::LimitExceeded,"image payload exceeds limit");imageBytes+=expected;}
     for(const auto& t:a.textures){if(t.imageIndex>=a.images.size()||(t.samplerIndex&&*t.samplerIndex>=a.samplers.size()))return fail(PolygonAssetErrorCode::InvalidTexture,"texture references an unknown image or sampler");}
     if(!finite(a.bounds.minimum)||!finite(a.bounds.maximum)||a.bounds.minimum.x>a.bounds.maximum.x||a.bounds.minimum.y>a.bounds.maximum.y||a.bounds.minimum.z>a.bounds.maximum.z)return fail(PolygonAssetErrorCode::InvalidBounds,"polygon bounds are invalid");
-    if(a.contentHash!=0&&a.contentHash!=polygon_asset_content_hash(a))return fail(PolygonAssetErrorCode::HashMismatch,"polygon content hash does not match");
+    if(a.contentHash!=0&&a.deformation==0&&a.contentHash!=polygon_asset_content_hash(a))return fail(PolygonAssetErrorCode::HashMismatch,"polygon content hash does not match");
     return {};
 }
 
@@ -522,7 +536,7 @@ CookedPolygonAsset cook_polygon_scene(const ImportedScene& scene,const PolygonCo
 }
 
 std::optional<std::vector<std::byte>> encode_dmesh(const CookedPolygonAsset& input,std::string* error){
-    try{CookedPolygonAsset a=input;a.contentHash=polygon_asset_content_hash(a);const auto valid=validate_polygon_asset(a);if(!valid)throw std::runtime_error(valid.message);const bool extended=std::any_of(a.materials.begin(),a.materials.end(),[](const auto& m){return !m.preset.id.empty() || material_has_normal_map(m);});const bool details=std::any_of(a.materials.begin(),a.materials.end(),[](const auto& m){return m.surfaceDetail.pattern!=SurfacePattern::NoPattern;});const bool sheen=std::any_of(a.materials.begin(),a.materials.end(),[](const auto& m){return material_has_sheen(m);});const bool irid=std::any_of(a.materials.begin(),a.materials.end(),[](const auto& m){return material_has_iridescence(m);});const bool solid=std::any_of(a.materials.begin(),a.materials.end(),[](const auto& m){return surface_pattern_is_solid_texture(m.surfaceDetail.pattern);});const bool rules=std::any_of(a.materials.begin(),a.materials.end(),[](const auto& m){return material_has_rules(m);});const std::uint16_t minor=std::any_of(a.materialBindings.begin(),a.materialBindings.end(),[](const auto& b){return b.ormOcclusionStrength>0;})?11:rules?10:solid?9:irid?8:sheen?7:details?6:extended?5:std::any_of(a.materials.begin(),a.materials.end(),[](const auto& m){return material_has_optics(m);})?4:kMinorWithoutOptics;Writer w;w.bytes(kMagic.data(),kMagic.size());w.u16(kMajor);w.u16(minor);w.u64(a.objectId);w.u64(a.contentHash);w.u32(static_cast<std::uint32_t>(a.materials.size()));w.u32(static_cast<std::uint32_t>(a.images.size()));w.u32(static_cast<std::uint32_t>(a.samplers.size()));w.u32(static_cast<std::uint32_t>(a.textures.size()));w.u64(a.vertices.size());w.u64(a.indices.size());w.u32(static_cast<std::uint32_t>(a.submeshes.size()));w.u32(0);
+    try{CookedPolygonAsset a=input;a.deformation=0;a.contentHash=polygon_asset_content_hash(a);const auto valid=validate_polygon_asset(a);if(!valid)throw std::runtime_error(valid.message);const bool extended=std::any_of(a.materials.begin(),a.materials.end(),[](const auto& m){return !m.preset.id.empty() || material_has_normal_map(m);});const bool details=std::any_of(a.materials.begin(),a.materials.end(),[](const auto& m){return m.surfaceDetail.pattern!=SurfacePattern::NoPattern;});const bool sheen=std::any_of(a.materials.begin(),a.materials.end(),[](const auto& m){return material_has_sheen(m);});const bool irid=std::any_of(a.materials.begin(),a.materials.end(),[](const auto& m){return material_has_iridescence(m);});const bool solid=std::any_of(a.materials.begin(),a.materials.end(),[](const auto& m){return surface_pattern_is_solid_texture(m.surfaceDetail.pattern);});const bool rules=std::any_of(a.materials.begin(),a.materials.end(),[](const auto& m){return material_has_rules(m);});const std::uint16_t minor=std::any_of(a.materialBindings.begin(),a.materialBindings.end(),[](const auto& b){return b.ormOcclusionStrength>0;})?11:rules?10:solid?9:irid?8:sheen?7:details?6:extended?5:std::any_of(a.materials.begin(),a.materials.end(),[](const auto& m){return material_has_optics(m);})?4:kMinorWithoutOptics;Writer w;w.bytes(kMagic.data(),kMagic.size());w.u16(kMajor);w.u16(minor);w.u64(a.objectId);w.u64(a.contentHash);w.u32(static_cast<std::uint32_t>(a.materials.size()));w.u32(static_cast<std::uint32_t>(a.images.size()));w.u32(static_cast<std::uint32_t>(a.samplers.size()));w.u32(static_cast<std::uint32_t>(a.textures.size()));w.u64(a.vertices.size());w.u64(a.indices.size());w.u32(static_cast<std::uint32_t>(a.submeshes.size()));w.u32(0);
         for(std::size_t i=0;i<a.materials.size();++i){
             write_material(w,a.materials[i],minor);const auto& b=a.materialBindings[i];
             w.u8(b.doubleSided?1U:0U);w.u8(0);w.u16(0);w.f32(b.alphaCutoff);w.f32(b.normalScale);

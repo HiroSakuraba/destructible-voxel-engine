@@ -245,7 +245,9 @@ float4 main(CrystalPoint p) : SV_Target0 {
     if (gBand.x > .5F) { // most colours of crystals are gone in infrared, while water takes it in
         if (m.extra.x < 0) m.zoneA.xyz = max(m.zoneA.xyz, 2.2F); else { m.zoneA.xyz *= .2F; m.zoneB.xyz *= .2F; m.zoneC.xyz *= .2F; m.gemTint.xyz *= .2F; m.stain.xyz = InfraredChannels(InfraredOf(m.stain.xyz, 0, -1), m.stain.xyz); }
     }
+#ifndef DVE_NO_CLEAR
     if (m.extra.x < 0) return ShadeWater(p, m);
+#endif
 #endif
     const float3 x = p.x, eye = ToSpecimen(gCameraWorldPosition.xyz), d = normalize(x - eye); float3 g = normalize(p.n);
     if (dot(g, d) > -.01F) g = normalize(g - d * (dot(g, d) + .01F)); // the rounded wall of a hollow seen at its rim: skipping it would leave a hole
@@ -281,7 +283,12 @@ float4 main(CrystalPoint p) : SV_Target0 {
 #ifdef DVE_SOLID_STONES
     return ShadeStone(first, c, m, x, d, n, wideX, wideY, eye, voxels_) + float4(uvLight + .6F * gGemGlow, 0);
 #else
+#ifndef DVE_NO_GEMS
     if (m.gem.x > 0) return ShadeGem(first, c, m, x, d, n, wideX, wideY, eye, voxels_) + float4(uvLight, 0);
+#endif
+#ifdef DVE_NO_CLEAR
+    return 0;
+#else
     const float nv = saturate(-dot(d, n)), F = ClearDielectricFresnel(nv, 1, ior); const float3 r = reflect(d, n);
     float3 L = F * Sky(r, rough), T = 1 - F;
     if (stain > .02F) { L += m.stain.xyz * Lit(n) * (T * stain); T *= 1 - stain; }
@@ -351,6 +358,7 @@ float4 main(CrystalPoint p) : SV_Target0 {
     }
     L += T * glow * .8F;
     return float4(max(L, 0) + materials[prims[first].material].emit.xyz * (.55F + .45F * nv) + uvLight, 1);
+#endif
 #endif
 #endif
 }

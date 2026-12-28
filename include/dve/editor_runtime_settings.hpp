@@ -69,6 +69,7 @@ inline ui::GameSettings polygon_game_settings(const EditorSettingsRegistry& regi
     settings.polygonLodBias=s.number("polygon.lod_bias");
     settings.weather=weather_settings(registry);
     settings.cloudSteps=cloud_steps_setting(registry);
+    const auto look=s.get<std::string>("render.look"); settings.look=look=="none"?std::string{}:look;
     return settings;
 }
 

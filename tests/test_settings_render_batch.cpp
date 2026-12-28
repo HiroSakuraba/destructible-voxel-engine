@@ -8,6 +8,7 @@
 #include "dve/render/material_resource_residency.hpp"
 #include "dve/render/polygon_renderer.hpp"
 #include "dve/rhi/null_device.hpp"
+#include "dve/scene_looks.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -171,6 +172,14 @@ void test_environment_completion_resolver() {
         const auto read = ui::GameSettings::parse(game.serialize(), &problem);
         require(read && read->weather == chosen.weather && read->cloudSteps == 32.0F, "a game keeps its weather");
         require(!ui::GameSettings::parse("DVE_GAME_SETTINGS=2\nweather.sky=frogs\n") && !ui::GameSettings::parse("DVE_GAME_SETTINGS=2\nweather.cover=9\n"), "wrong weather in a game's settings");
+        require(game.look.empty(), "no look by default");
+        for (const SceneLook& look : kSceneLooks) for (const char* make : {"", ":film"}) {
+            set(registry, "render.look", std::string(look.name) + make);
+            const auto looked = ui::GameSettings::parse(polygon_game_settings(registry).serialize(), &problem);
+            require(looked && looked->look == std::string(look.name) + make, "a game keeps its look");
+        }
+        set(registry, "render.look", std::string("none"));
+        ui::GameSettings had; had.look = "studio"; require(polygon_game_settings(registry, had).look.empty(), "a look that is taken off in the editor leaves the game too");
         ui::GameSettings precise; precise.weather.latitude = 45.123456F; precise.weather.storm_km = 0.1234567F;
         const auto kept = ui::GameSettings::parse(precise.serialize(), &problem);
         require(kept && kept->weather == precise.weather, "a dial keeps its value in a game's settings");

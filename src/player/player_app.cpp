@@ -1,4 +1,5 @@
 #include "dve/player/player_app.hpp"
+#include "dve/scene_looks.hpp"
 
 #include "dve/game_scene_loader.hpp"
 #include "dve/prototype_game.hpp"
@@ -182,7 +183,9 @@ bool PlayerApp::Impl::build_session(PlayerSession& out, const std::string& scene
         out.script = std::make_unique<GameScriptHost>(*out.world);
         out.script->set_content_source(content.get());
         RenderEnvironment begins = out.script->environment();
-        begins.weather = settings.weather; begins.cloudSteps = settings.cloudSteps;
+        if (std::size_t look{}; !settings.look.empty()) { LookMake make{}; if (parse_scene_look(settings.look, look, make)) apply_scene_look(look, make, begins); }
+        if (settings.look.empty() || settings.weather != WeatherSettings{}) begins.weather = settings.weather;
+        begins.cloudSteps = settings.cloudSteps;
         if (!out.script->set_environment(begins, &stepError)) return fail("weather: " + stepError);
         out.script->set_log_sink([callback = options.log](bool isError, std::string message) {
             if (callback) callback(std::string(isError ? "lua error: " : "lua: ") + message);

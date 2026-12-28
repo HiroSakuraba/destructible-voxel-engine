@@ -95,7 +95,7 @@ bool execute_gpu_ambient_occlusion(rhi::IDevice& device, const PackedBrickmapSce
     std::vector<rhi::BindGroupHandle> groups;
     std::vector<rhi::ComputePipelineHandle> pipelines;
     const auto cleanup = [&] {
-        device.wait_idle();
+        device.before_reuse();
         for (auto h : pipelines) if (h) device.destroy_compute_pipeline(h);
         for (auto h : groups) if (h) device.destroy_bind_group(h);
         for (auto h : layouts) if (h) device.destroy_bind_group_layout(h);

@@ -3,6 +3,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <functional>
 #include <iostream>
 #include <memory>
@@ -99,7 +100,7 @@ std::filesystem::path write_arm(const std::filesystem::path& folder) {
         "{\"name\":\"Spring\",\"translation\":[0,100,0]},{\"name\":\"Mesh\",\"mesh\":0,\"skin\":0},"
         "{\"name\":\"Badge\",\"translation\":[5,0,0],\"mesh\":1}],"
         "\"skins\":[{\"joints\":[1,2,3],\"inverseBindMatrices\":" << bind << "}],"
-        "\"materials\":[{\"name\":\"Paint\"},{\"name\":\"Lamp\",\"emissiveFactor\":[1,0.5,0]}],"
+        "\"materials\":[{\"name\":\"Paint\"},{\"name\":\"Lamp\",\"emissiveFactor\":[1,0.5,0],\"extensions\":{\"KHR_materials_emissive_strength\":{\"emissiveStrength\":3}}}],"
         "\"meshes\":[{\"name\":\"Arm\",\"primitives\":[{\"attributes\":{\"POSITION\":" << p << ",\"JOINTS_0\":" << j << ",\"WEIGHTS_0\":" << w
         << "},\"indices\":" << indices << ",\"material\":0}]},{\"name\":\"Badge\",\"primitives\":[{\"attributes\":{\"POSITION\":" << badgeAt
         << "},\"material\":1}]}],\"animations\":["
@@ -137,6 +138,7 @@ void test_cook(const RiggedModelAsset& model) {
     CHECK(model.parts.size() == 4U && model.skin && model.skin->mesh.indices.size() == 3U && model.clips.size() == 3U);
     const auto lamp = std::find_if(model.parts.begin(), model.parts.end(), [](const RiggedPart& p) { return p.name == "Lamp"; });
     CHECK(lamp != model.parts.end() && lamp->mesh.materials.size() == 1U);   // emissive: a part of its own, with only its material
+    CHECK(lamp != model.parts.end() && near(lamp->mesh.materials.front().emissive, {3, 1.5F, 0}));
     const auto rest = rigged_rest_pose(model);
     CHECK(near(rest[*find_bone(model.skeleton, "Spring")].origin, {1, 2, 0}));
     const CookedPolygonAsset merged = make_rigged_rest_mesh(model);
@@ -188,7 +190,14 @@ void test_pose(const std::shared_ptr<const RiggedModelAsset>& model) {
     CHECK(near(item_for(items, rig, "skin")->mesh->vertices[0].normal, {0, 0, 1}));
     CHECK(item_for(items, rig, "skin")->restMesh == &model->skin->mesh);
     CHECK(item_for(items, rig, "skin")->restMesh->indices == item_for(items, rig, "skin")->mesh->indices);
-    CHECK(polygon_asset_content_hash(*item_for(items, rig, "skin")->mesh) == item_for(items, rig, "skin")->mesh->contentHash);
+    // The bent copy keeps the checksum its materials are known by; its shape has a number of its own, one for each pose.
+    const CookedPolygonAsset* skin = item_for(items, rig, "skin")->mesh;
+    const std::uint64_t firstPose = skin->deformation, firstShape = polygon_geometry_key(*skin);
+    CHECK(firstPose != 0U && skin->contentHash == model->skin->mesh.contentHash && validate_polygon_asset(*skin));
+    CHECK(firstShape != polygon_geometry_key(model->skin->mesh) && polygon_geometry_key(model->skin->mesh) == model->skin->mesh.contentHash);
+    items.clear();
+    rig.draw_items(1.0F, items);
+    CHECK(item_for(items, rig, "skin")->mesh->deformation == firstPose);   // no new pose, nothing new to send
     CHECK(rig.layer("Bend") && rig.layer("Bend")->time == 1.0F);   // a one-shot holds its end
 
     // A second clip runs beside it; scale reshapes the part, everything else stays.
@@ -198,6 +207,8 @@ void test_pose(const std::shared_ptr<const RiggedModelAsset>& model) {
     rig.draw_items(1.0F, items);
     CHECK(near(drawn(*item_for(items, rig, "Spring"), 2), {-0.05F, 1, 0}));   // 0.1 above the spring's origin, halved
     CHECK(item_for(items, rig, "Spring")->mesh != &model->parts[2].mesh);
+    CHECK(item_for(items, rig, "Spring")->mesh->contentHash == model->parts[2].mesh.contentHash && item_for(items, rig, "Spring")->mesh->deformation != 0U);
+    CHECK(polygon_geometry_key(*item_for(items, rig, "skin")->mesh) != firstShape);
     CHECK(rig.stop("Bend") == 1U && rig.stop("Bend") == 0U);
     items.clear();
     rig.draw_items(1.0F, items);
@@ -386,6 +397,36 @@ void test_world(const std::filesystem::path& folder, const RiggedModelAsset& mod
     CHECK(world.destroy_object(id) && !world.rig(id) && !world.animation().has_instance(id));
 }
 
+// Kept whole: the skin holds all four of its triangles, and looks the same at rest and bent.
+void test_whole(const std::filesystem::path& source, const RiggedModelAsset& split) {
+    RigCookOptions options;
+    options.whole = true;
+    const RiggedModelAsset whole = cook_rigged_model(source, options);
+    CHECK(whole.parts.size() == 1U && whole.parts.front().name == "Lamp" && whole.skin && whole.skin->mesh.indices.size() == 12U);
+    CHECK(whole.skin->mesh.materials.size() == 1U && whole.skeleton.bones.size() == split.skeleton.bones.size() && whole.clips.size() == 3U);
+    const CookedPolygonAsset a = make_rigged_rest_mesh(split), b = make_rigged_rest_mesh(whole);
+    CHECK(a.indices.size() == b.indices.size() && near(a.bounds.minimum, b.bounds.minimum) && near(a.bounds.maximum, b.bounds.maximum));
+    options.separate = {"Paint"};
+    const RiggedModelAsset asked = cook_rigged_model(source, options);
+    CHECK(asked.parts.size() == 4U && asked.skin && asked.skin->mesh.indices.size() == 3U);
+    // Skin that glows gets parts of its own, but not in a mesh that is kept whole, unless it is asked for
+    std::string text; { std::ifstream in(source); text.assign(std::istreambuf_iterator<char>(in), {}); }
+    const std::string paint = "{\"name\":\"Paint\"}", lamp = "\"emissiveStrength\":3";
+    CHECK(text.find(paint) != std::string::npos && text.find(lamp) != std::string::npos);
+    const auto glowing = source.parent_path() / "arm_glow.gltf";
+    { std::string glows = text; glows.replace(glows.find(paint), paint.size(), "{\"name\":\"Paint\",\"emissiveFactor\":[0,1,0]}"); std::ofstream(glowing) << glows; }
+    const auto paints = [](const RiggedModelAsset& m) { return std::count_if(m.parts.begin(), m.parts.end(), [](const RiggedPart& p) { return p.name == "Paint"; }); };
+    RigCookOptions one; one.whole = true;
+    const RiggedModelAsset parts = cook_rigged_model(glowing, {}), kept = cook_rigged_model(glowing, one);
+    CHECK(paints(parts) > 0 && paints(kept) == 0 && kept.parts.size() == 1U && kept.skin && kept.skin->mesh.indices.size() == 12U && kept.skin->mesh.materials.front().emissive.y == 1.0F);
+    one.separate = {"Paint"};
+    CHECK(paints(cook_rigged_model(glowing, one)) == paints(parts));
+    // A glow that no number can hold is refused
+    { std::string bright = text; bright.replace(bright.find(lamp), lamp.size(), "\"emissiveStrength\":3e38"); bright.replace(bright.find("[1,0.5,0]"), 9U, "[2,0.5,0]"); std::ofstream(glowing) << bright; }
+    bool refused = false; try { (void)cook_rigged_model(glowing, {}); } catch (const std::exception&) { refused = true; }
+    CHECK(refused);
+}
+
 } // namespace
 
 int main() {
@@ -397,6 +438,7 @@ int main() {
         const std::filesystem::path source = write_arm(folder);
         auto model = std::make_shared<RiggedModelAsset>(cook_rigged_model(source, {}, &diagnostics));
         test_cook(*model);
+        test_whole(source, *model);
         test_file(*model);
         test_pose(model);
         test_pick_and_materials(model);

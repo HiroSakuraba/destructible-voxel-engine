@@ -17,8 +17,11 @@ struct ShadowEdges {
     std::vector<Float3> corners;                      // welded
     std::vector<std::uint32_t> triangles;             // three welded corners each
     std::vector<std::uint8_t> skip;                   // leaves that are mostly holes, and triangles without area
+    std::vector<std::uint32_t> welded;                // which of `corners` each corner of the shape became
 };
 [[nodiscard]] ShadowEdges find_shadow_edges(const ShadowShape& shape);
+// The same edges in another pose of the same shape (ShadowShape::layout). False when corners that touched have come apart: then they have to be found again.
+[[nodiscard]] bool bend_shadow_edges(const ShadowShape& shape, ShadowEdges& edges);
 
 struct ShadowVolumeLight {
     bool far{true}; Float3 at{0, 1, 0};               // towards the sun, or where the lamp stands

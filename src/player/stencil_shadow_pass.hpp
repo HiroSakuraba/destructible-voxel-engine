@@ -46,6 +46,7 @@ private:
     [[nodiscard]] bool prepare(const StencilShadowFrame& frame, std::string* error);
     [[nodiscard]] std::shared_ptr<const render::ShadowEdges> edges(const std::shared_ptr<const render::ShadowShape>& shape);
     rhi::IDevice* device_{}; ShadowScene scene_; std::uint64_t call_{};
+    std::map<std::uint64_t, std::pair<std::shared_ptr<render::ShadowEdges>, std::uint64_t>> bent_; // by layout: of the last pose, and its key in edges_
     std::map<std::uint64_t, std::pair<std::shared_ptr<const render::ShadowEdges>, std::uint64_t>> edges_; std::map<std::uint64_t, Body> bodies_;
     rhi::BindGroupLayoutHandle depthLayout_, volumeLayout_, markLayout_; rhi::GraphicsPipelineHandle depthPipeline_, volumePipeline_, markPipeline_;
     std::array<rhi::BufferHandle, 3> keeps_{}; std::array<rhi::BindGroupHandle, 3> marks_{}; rhi::BindGroupHandle depthGroup_; rhi::TextureViewHandle depthGroupFor_;

@@ -2,11 +2,14 @@
 #include "dve/rhi/pipeline_preparation.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <array>
 #include <chrono>
+#include <cstdint>
 #include <cstring>
 #include <cmath>
 #include <limits>
+#include <span>
 #include <unordered_set>
 #include <utility>
 
@@ -38,7 +41,10 @@ struct PreparedSubmesh {
     bool dashr{};
     std::uint32_t submeshIndex{};
     const MainMaterialDescriptor* mainDescriptor{};
+    std::uint64_t seenBy{~std::uint64_t{0U}};
 };
+
+constexpr std::uint64_t kSeenByCamera = std::uint64_t{1U} << 63U;
 
 constexpr std::size_t kSurfaceFallbackBytes = 256U;
 
@@ -230,7 +236,7 @@ bool LiveEnvironmentRendererResources::valid() const noexcept {
 bool destroy_live_environment_renderer(rhi::IDevice& device,
                                        LiveEnvironmentRendererResources& r,
                                        std::string* error) {
-    device.wait_idle();
+    device.before_reuse();
     bool ok = true;
     std::string local;
     auto destroy = [&](bool result) {
@@ -566,7 +572,7 @@ bool record_live_environment_frame(rhi::IDevice& device,
         return false;
     }
     if (!renderer.retiredGroups.empty()) {
-        device.wait_idle();
+        device.before_reuse();
         for (auto& batch : renderer.retiredGroups) {
             for (auto group : batch.groups) {
                 if (group && !device.destroy_bind_group(group, error)) return false;
@@ -637,9 +643,46 @@ bool record_live_environment_frame(rhi::IDevice& device,
     auto fail = [&]() { close_labels(); cleanup_groups(); return false; };
 
     if (frame.dashrRenderer && !frame.dashrRenderer->retiredBindGroups.empty()) {
-        device.wait_idle();
+        device.before_reuse();
         if (!reclaim_dashr_shell_bind_groups(device,*frame.dashrRenderer,error)) return fail();
     }
+
+    // Who sees a draw: kSeenByCamera, and bit i for shadow map i. A box counts as outside only when all of its corners lie
+    // beyond the same side, so nothing is left out that the card would not have cut away itself. Depth is not looked at:
+    // a caster in front of a shadow map's range still belongs in it.
+    std::array<float, 16> eye{};
+    std::memcpy(eye.data(), frame.frameConstants.data(), std::min(sizeof(eye), frame.frameConstants.size()));
+    const bool lookForHidden = frame.skipHidden && shadowPlan.cascades.size() < 63U && frame.frameConstants.size() >= sizeof(eye);
+    const auto seen_by = [&](const LivePolygonDraw& draw) -> std::uint64_t {
+        if (!lookForHidden || draw.instanceCount != 1U || !draw.dashrSubmeshIndices.empty()) return ~std::uint64_t{0U};
+        const auto& m = draw.objectToWorld; const PolygonBounds& b = draw.mirror->bounds();
+        std::array<Float3, 8> corners;
+        for (std::size_t i = 0; i < corners.size(); ++i) {
+            const float x = (i & 1U) != 0U ? b.maximum.x : b.minimum.x, y = (i & 2U) != 0U ? b.maximum.y : b.minimum.y, z = (i & 4U) != 0U ? b.maximum.z : b.minimum.z;
+            corners[i] = {m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]};
+        }
+        std::uint64_t seen = 0U;
+        if (!frame.shadowMapsOnly && !draw.shadowOnly) {
+            unsigned beyond = 0x1FU;
+            for (const Float3& p : corners) {
+                const auto row = [&](std::size_t r) { return eye[r] * p.x + eye[4U + r] * p.y + eye[8U + r] * p.z + eye[12U + r]; };
+                const float x = row(0U), y = row(1U), w = row(3U);
+                beyond &= (x < -w ? 1U : 0U) | (x > w ? 2U : 0U) | (y < -w ? 4U : 0U) | (y > w ? 8U : 0U) | (w <= 0.0F ? 16U : 0U);
+            }
+            if (beyond == 0U) seen |= kSeenByCamera;
+        }
+        if (frame.drawShadowCasters && !frame.depthPrepassOnly && draw.castsShadow) for (std::size_t c = 0; c < shadowPlan.cascades.size(); ++c) {
+            const CascadedShadowCascade& map = shadowPlan.cascades[c];
+            unsigned beyond = map.lampTangent > 0.0F ? 0U : 0xFU; // a lamp's maps are not boxes
+            for (const Float3& p : corners) {
+                const Float3 d{p.x - map.snappedCenter.x, p.y - map.snappedCenter.y, p.z - map.snappedCenter.z};
+                const float x = dot(d, map.lightRight), y = dot(d, map.lightUp);
+                beyond &= (x < -map.radiusMeters ? 1U : 0U) | (x > map.radiusMeters ? 2U : 0U) | (y < -map.radiusMeters ? 4U : 0U) | (y > map.radiusMeters ? 8U : 0U);
+            }
+            if (beyond == 0U) seen |= std::uint64_t{1U} << c;
+        }
+        return seen;
+    };
 
     for (const auto& draw : frame.polygonDraws) {
         if (!draw.mirror || !draw.asset || draw.instanceCount == 0U ||
@@ -682,6 +725,7 @@ bool record_live_environment_frame(rhi::IDevice& device,
                 return fail();
             }
         }
+        const std::uint64_t seenBy = seen_by(draw);
         for (std::uint32_t submeshIndex = 0U; submeshIndex < draw.asset->submeshes.size();
              ++submeshIndex) {
             const auto& submesh = draw.asset->submeshes[submeshIndex];
@@ -697,18 +741,7 @@ bool record_live_environment_frame(rhi::IDevice& device,
                     return fail();
                 }
             }
-            if (objectOffset + sizeof(GpuLiveObjectConstants) > renderer.objectConstantCapacity) {
-                set_error(error, "live environment object constant capacity exceeded");
-                return fail();
-            }
             const auto constants = make_object_constants(draw, submesh);
-            if (!device.write_buffer(renderer.objectConstants, objectOffset,
-                                     std::as_bytes(std::span(&constants, 1U)), error)) return fail();
-            rhi::BindGroupHandle group;
-            if (!create_range_group(device, renderer.objectLayout, renderer.objectConstants,
-                                    objectOffset, sizeof(constants),
-                                    "Live object constant range", group, error)) return fail();
-            transientGroups.push_back(group);
             const bool masked = (constants.flags & kLiveObjectFlagAlphaMasked) != 0U;
             const bool alphaTexture = (constants.flags & kLiveObjectFlagAlphaTexturePresent) != 0U;
             const bool baseColorTexture = (constants.flags & kLiveObjectFlagBaseColorTexturePresent) != 0U;
@@ -741,15 +774,35 @@ bool record_live_environment_frame(rhi::IDevice& device,
                 if (renderer.shadowMaterials->stats().descriptorCacheHits > before)
                     ++stats.persistentMaterialDescriptorHits;
             }
+            // Its materials are ready all the same, so turning the camera costs nothing
+            if (seenBy == 0U) { ++stats.hiddenSubmeshes; continue; }
+            if (objectOffset + sizeof(GpuLiveObjectConstants) > renderer.objectConstantCapacity) {
+                set_error(error, "live environment object constant capacity exceeded");
+                return fail();
+            }
+            if (!device.write_buffer(renderer.objectConstants, objectOffset,
+                                     std::as_bytes(std::span(&constants, 1U)), error)) return fail();
+            rhi::BindGroupHandle group;
+            if (!create_range_group(device, renderer.objectLayout, renderer.objectConstants,
+                                    objectOffset, sizeof(constants),
+                                    "Live object constant range", group, error)) return fail();
+            transientGroups.push_back(group);
             prepared.push_back({&draw, &submesh, group, shadowMaterialGroup,
                                 mainDescriptor->bindGroup, masked, alphaTexture,
                                 baseColorTexture, opacityTexture, dashr, submeshIndex,
-                                mainDescriptor});
+                                mainDescriptor, seenBy});
             objectOffset += renderer.objectConstantStride;
             ++stats.objectConstantRanges;
         }
     }
 
+    const bool keepMaps = frame.keepStillShadows && frame.drawShadowCasters && !shadowPlan.keepOtherMaps && frame.refreshStaticShadowCasters && frame.extraGeometry == nullptr &&
+        frame.dirtyCascades.empty() && frame.staticDirtyCascades.empty() && frame.dynamicDirtyCascades.empty();
+    std::vector<std::uint64_t> stillKeys, movingKeys, oldStill, oldMoving;
+    if (keepMaps && renderer.keptShadowAtlas == shadowAtlas.depthAtlas) { oldStill = renderer.keptStaticShadows; oldMoving = renderer.keptDynamicShadows; }
+    if (frame.drawShadowCasters && (keepMaps || renderer.keptShadowAtlas == shadowAtlas.depthAtlas)) { renderer.keptShadowAtlas = {}; renderer.keptStaticShadows.clear(); renderer.keptDynamicShadows.clear(); } // until these are drawn
+    if (keepMaps) { stillKeys.assign(shadowPlan.cascades.size(), 0U); movingKeys = stillKeys; }
+    const auto mixed = [](std::uint64_t h, std::uint64_t v) { h ^= v + 0x9E3779B97F4A7C15ULL + (h << 6U) + (h >> 2U); return h * 0xFF51AFD7ED558CCDULL; };
     std::vector<rhi::BindGroupHandle> cascadeGroups(shadowPlan.cascades.size());
     std::size_t cascadeOffset = 0U;
     for (const auto& cascade : shadowPlan.cascades) {
@@ -765,6 +818,19 @@ bool record_live_environment_frame(rhi::IDevice& device,
                                 cascadeOffset, sizeof(constants),
                                 "Live cascade constant range", group, error)) return fail();
         cascadeGroups[cascade.index] = group;
+        if (keepMaps && cascade.index < stillKeys.size()) {
+            std::uint64_t place = 1U; std::array<std::uint32_t, sizeof(constants) / 4U> words; std::memcpy(words.data(), &constants, sizeof(words)); for (const std::uint32_t w : words) place = mixed(place, w);
+            for (const std::uint32_t w : {cascade.atlas.x, cascade.atlas.y, cascade.atlas.width, cascade.atlas.height}) place = mixed(place, w);
+            std::uint64_t still = place, moving = place; bool stillKnown = true, movingKnown = true;
+            for (const auto& item : prepared) {
+                if (!item.draw->castsShadow || (item.seenBy != ~std::uint64_t{0U} && (item.seenBy >> cascade.index & 1U) == 0U)) continue;
+                std::uint64_t& key = item.draw->staticShadowCaster ? still : moving; bool& known = item.draw->staticShadowCaster ? stillKnown : movingKnown;
+                known = known && !item.dashr && !item.masked && item.draw->asset->contentHash != 0U;
+                key = mixed(mixed(mixed(key, item.draw->asset->contentHash), item.draw->asset->deformation), static_cast<std::uint64_t>(item.submeshIndex) << 32U | item.draw->instanceCount);
+                for (const float v : item.draw->objectToWorld) key = mixed(key, std::bit_cast<std::uint32_t>(v));
+            }
+            stillKeys[cascade.index] = stillKnown ? std::max<std::uint64_t>(still, 1U) : 0U; movingKeys[cascade.index] = movingKnown ? std::max<std::uint64_t>(moving, 1U) : 0U;
+        }
         transientGroups.push_back(group);
         cascadeOffset += renderer.cascadeConstantStride;
         ++stats.cascadeConstantRanges;
@@ -814,7 +880,7 @@ bool record_live_environment_frame(rhi::IDevice& device,
             !device.bind_graphics_pipeline(commands, renderer.depthPrepassPipeline, error) ||
             !device.bind_graphics_bind_group(commands, 0U, renderer.frameGroup, error)) return fail();
         for (const auto& item : prepared) {
-            if (item.dashr || item.draw->shadowOnly || item.draw->asset->materials[item.submesh->materialIndex].transmission > 0) continue;
+            if (item.dashr || item.draw->shadowOnly || (item.seenBy & kSeenByCamera) == 0U || item.draw->asset->materials[item.submesh->materialIndex].transmission > 0) continue;
             if (!device.bind_graphics_bind_group(commands, 1U, item.objectGroup, error) ||
                 !bind_mesh(device, commands, *item.draw, error) ||
                 !device.draw_indexed(commands, item.submesh->indexCount, item.draw->instanceCount,
@@ -830,7 +896,7 @@ bool record_live_environment_frame(rhi::IDevice& device,
         if (!prepassSubmitted) return fail();
         if (wantTimestamps) {
             std::array<std::uint64_t, 2> ticks{};
-            if (!device.fence_complete(prepassSubmitted) ||
+            if (!device.wait(prepassSubmitted, error) ||
                 !device.resolve_timestamps(renderer.timestampPool, 0U, ticks, error)) return fail();
             stats.gpuTimestampsValid = true;
             stats.gpuDepthPrepassMilliseconds = timestamp_delta_ms(ticks[0], ticks[1]);
@@ -853,8 +919,15 @@ bool record_live_environment_frame(rhi::IDevice& device,
         auto render_shadow_layer = [&](CascadedShadowLayer layer,
                                        const std::vector<std::uint32_t>& dirty,
                                        bool renderStaticCasters) -> bool {
+            std::vector<std::uint32_t> changed;
+            if (keepMaps) {
+                const auto &now = layer == CascadedShadowLayer::Static ? stillKeys : movingKeys, &before = layer == CascadedShadowLayer::Static ? oldStill : oldMoving;
+                for (std::uint32_t i = 0; i < now.size(); ++i) if (now[i] == 0U || before.size() != now.size() || before[i] != now[i]) changed.push_back(i);
+                stats.shadowMapsKept += static_cast<std::uint32_t>(now.size() - changed.size());
+                if (changed.empty()) return true;
+            }
             const auto shadowFrame = make_cascaded_shadow_atlas_frame_plan(
-                shadowPlan, shadowAtlas, dirty, layer);
+                shadowPlan, shadowAtlas, keepMaps ? changed : dirty, layer);
             if (!shadowFrame.validate(shadowPlan, error)) return false;
             if (!device.begin_render_pass(commands, shadowFrame.renderPass, error)) return false;
             if (layer == CascadedShadowLayer::Static) ++stats.staticAtlasPasses;
@@ -870,6 +943,7 @@ bool record_live_environment_frame(rhi::IDevice& device,
                 }
                 for (const auto& item : prepared) {
                     if (item.dashr || item.draw->asset->materials[item.submesh->materialIndex].transmission>0) continue;
+                    if (item.seenBy != ~std::uint64_t{0U} && (item.seenBy >> region.cascadeIndex & 1U) == 0U) continue;
                     if (!item.draw->castsShadow ||
                         item.draw->staticShadowCaster != renderStaticCasters) continue;
                     const auto pipeline = item.masked && renderer.shadowMaskedPipeline
@@ -946,9 +1020,11 @@ bool record_live_environment_frame(rhi::IDevice& device,
     }
 
     if (frame.drawShadowCasters && !end_label()) return fail();
+    const auto maps_drawn = [&] { if (keepMaps) { renderer.keptShadowAtlas = shadowAtlas.depthAtlas; renderer.keptStaticShadows = stillKeys; renderer.keptDynamicShadows = movingKeys; } };
     if (frame.shadowMapsOnly) {
         const auto submitted = device.submit(commands, error);
         if (!submitted) return fail();
+        maps_drawn();
         renderer.retiredGroups.push_back({submitted, std::move(transientGroups)});
         if (!dashrShadowGroups.empty())
             frame.dashrRenderer->retiredBindGroups.push_back({submitted, std::move(dashrShadowGroups)});
@@ -976,7 +1052,7 @@ bool record_live_environment_frame(rhi::IDevice& device,
             set_error(error,"local light probe GPU capacity exceeded (1024 cells max)");
             return fail();
         }
-        device.wait_idle();
+        device.before_reuse();
         const std::array<ProbeFloat4,kLocalProbeHeaderWords> none{};
         const auto bytes=frame.localProbeWords.empty()
           ? std::as_bytes(std::span(none))
@@ -1052,7 +1128,7 @@ bool record_live_environment_frame(rhi::IDevice& device,
         auto activePipeline=renderer.materialPipeline;
         const bool cameraInMedium=hasGlass&&renderer.opticalScene&&renderer.opticalScene->data().settings.mediumCount>0;
         for (const auto& item : prepared) {
-            if (item.dashr || item.draw->shadowOnly) continue;
+            if (item.dashr || item.draw->shadowOnly || (item.seenBy & kSeenByCamera) == 0U) continue;
             // A camera inside a dielectric must attenuate every primary hit, including opaque
             // receivers, so all draws then use the optical transport pipeline.
             const bool glass=!frame.glassReplacedLater&&(item.draw->asset->materials[item.submesh->materialIndex].transmission>0||cameraInMedium);
@@ -1086,9 +1162,10 @@ bool record_live_environment_frame(rhi::IDevice& device,
     if (wantTimestamps && !device.write_timestamp(commands, renderer.timestampPool, 1U, error)) return fail();
     const auto submitted = device.submit(commands, error);
     if (!submitted) return fail();
+    maps_drawn();
     if (wantTimestamps) {
         std::array<std::uint64_t, 2> ticks{};
-        if (!device.fence_complete(submitted) ||
+        if (!device.wait(submitted, error) ||
             !device.resolve_timestamps(renderer.timestampPool, 0U, ticks, error)) return fail();
         stats.gpuTimestampsValid = true;
         stats.gpuMainPassMilliseconds = timestamp_delta_ms(ticks[0], ticks[1]);

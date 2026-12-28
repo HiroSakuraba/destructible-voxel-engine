@@ -39,7 +39,17 @@ ShadowEdges find_shadow_edges(const ShadowShape& s) {
             e.of[3U * t + k] = 2U * at->second + (back ? 1U : 0U);
         }
     }
-    return e;
+    e.welded = std::move(welded); return e;
+}
+
+bool bend_shadow_edges(const ShadowShape& s, ShadowEdges& e) {
+    if (e.welded.size() != s.corners.size()) return false;
+    const Float3 d = minus(s.high, s.low); const float grain = std::max(std::max({d.x, d.y, d.z}) * 2.0e-6F, 2.0e-7F); std::vector<bool> placed(e.corners.size(), false);
+    for (std::size_t i = 0; i < s.corners.size(); ++i) {
+        const std::uint32_t w = e.welded[i]; const Float3 p = s.corners[i]; if (!placed[w]) { placed[w] = true; e.corners[w] = p; continue; }
+        const Float3 o = minus(p, e.corners[w]); if (std::max({std::abs(o.x), std::abs(o.y), std::abs(o.z)}) > grain) return false;
+    }
+    return true;
 }
 
 void add_shadow_volumes(const ShadowShape& shape, const ShadowEdges& e, const std::array<float, 12>& m, const ShadowVolumeLight& light, ShadowVolumes& out) {

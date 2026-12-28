@@ -52,5 +52,14 @@ int main() {
     ShadowShape holes; holes.thin = true; holes.pictures.push_back({1U, 1U, {0U}}); quad(holes, {-1, 0, 1}, {1, 0, 1}, {1, 0, -1}, {-1, 0, -1}); require(finish_shadow_shape(holes), "holes"); v.clear(); add_shadow_volumes(holes, find_shadow_edges(holes), up, sun, v); require(v.indices.empty(), "nothing but holes casts nothing");
     // A sheet of ground that faces the light casts nothing on itself
     ShadowShape ground; quad(ground, {-9, 0, 9}, {9, 0, 9}, {9, 0, -9}, {-9, 0, -9}); require(finish_shadow_shape(ground), "ground"); v.clear(); add_shadow_volumes(ground, find_shadow_edges(ground), up, sun, v); require(v.indices.empty(), "lit ground");
+    // Something that bends keeps its tree and its edges, and casts what it would if both were made anew
+    ShadowShape bent = box({0.5F, 0.5F, 0.5F}); require(finish_bending_shape(bent) && bent.layout != 0U, "a box that bends"); ShadowEdges kept = find_shadow_edges(bent); const std::uint64_t before = bent.stamp;
+    ShadowShape anew; for (const std::uint32_t i : bent.indices) anew.indices.push_back(i);
+    for (Float3& p : bent.corners) { p.x = 1.6F * p.x + 0.4F * p.y; p.y *= 1.3F; } anew.corners = bent.corners;
+    require(bend_shadow_shape(bent) && bend_shadow_edges(bent, kept) && finish_shadow_shape(anew), "bending"); const ShadowEdges found = find_shadow_edges(anew);
+    require(bent.stamp != before && bent.low.x == anew.low.x && bent.high.y == anew.high.y && kept.edges.size() == found.edges.size() && kept.corners.size() == 8U, "bounds and edges of the new pose");
+    ShadowVolumes a, b; add_shadow_volumes(bent, kept, up, sun, a); add_shadow_volumes(anew, found, up, sun, b); closed(a, "the body behind a bent box");
+    for (int i = 0; i < 4000; ++i) { const Float3 p{-1.5F + 0.0371F * static_cast<float>(i % 107), -0.2F + 0.0173F * static_cast<float>(i % 83), -0.7F + 0.0291F * static_cast<float>(i % 47)}; require(shadow_volume_count(a, p) == shadow_volume_count(b, p), "a bent box casts what a new one casts"); }
+    bent.corners[0].x += 0.1F; require(bend_shadow_shape(bent) && !bend_shadow_edges(bent, kept), "corners that come apart are noticed");
     std::cout << "dve_shadow_volumes_tests PASS\n";
 }

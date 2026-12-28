@@ -11,9 +11,12 @@ dve_cook_rig machine.glb --output scenes/machine.dverig --separate M_Screen   # 
 
 | Option | Meaning |
 |---|---|
-| `--separate NAME` | Make a part of its own from the material or node NAME, so a script can change or hide it cheaply (repeatable) |
+| `--separate NAME` | Make a part of its own from the material or node NAME, so a script can change or hide it cheaply (repeatable). Materials that glow get one without being named, except with `--whole` |
+| `--whole` | Keep a skinned character in one mesh: one draw per material and one copy of its textures. Materials that glow stay in it too, unless `--separate` names them. Without it, triangles that follow a single bone become a part of that bone with its own draw and textures, which suits machines |
 | `--list` | Also print the bones, clips and parts |
 | `--no-textures`, `--no-tangents` | Leave these out |
+
+Glow above 1 comes from the glTF extension `KHR_materials_emissive_strength`, as Blender writes it.
 
 ## In a scene or script
 

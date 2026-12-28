@@ -75,7 +75,7 @@ bool execute_radiance_cascade_probe_pass(rhi::IDevice& device,
     rhi::BindGroupHandle group{};
     rhi::ComputePipelineHandle pipeline{};
     auto cleanup = [&] {
-        device.wait_idle();
+        device.before_reuse();
         if (pipeline) device.destroy_compute_pipeline(pipeline);
         if (group) device.destroy_bind_group(group);
         if (layout) device.destroy_bind_group_layout(layout);

@@ -1,5 +1,5 @@
 #include "dve/rigged_model.hpp"
-#include "polygon_hash.hpp"
+#include "dve/job_system.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -111,6 +111,8 @@ void transform_mesh(const CookedPolygonAsset& source, const AffineTransform& a, 
     if (mirrored)
         for (std::size_t i = 0; i + 2U < output.indices.size(); i += 3U) std::swap(output.indices[i + 1U], output.indices[i + 2U]);
     update_bounds(output);
+    if (mirrored) { output.deformation = 0U; output.contentHash = polygon_asset_content_hash(output); } // other faces than the source
+    else mark_polygon_asset_bent(source, output);
 }
 
 void skin_mesh(const RiggedSkin& skin, std::span<const AffineTransform> pose, CookedPolygonAsset& output) {
@@ -121,7 +123,7 @@ void skin_mesh(const RiggedSkin& skin, std::span<const AffineTransform> pose, Co
         normals.emplace_back(joints.back());
     }
     output.vertices.resize(skin.mesh.vertices.size());
-    for (std::size_t i = 0; i < skin.mesh.vertices.size(); ++i) {
+    const auto bend = [&](std::size_t i) {
         const PolygonVertex& in = skin.mesh.vertices[i];
         const RiggedSkinInfluence& influence = skin.influences[i];
         PolygonVertex out = in;
@@ -139,7 +141,13 @@ void skin_mesh(const RiggedSkin& skin, std::span<const AffineTransform> pose, Co
         tangent = normalize(tangent);
         out.tangent = {tangent.x, tangent.y, tangent.z, in.tangent.w};
         output.vertices[i] = out;
-    }
+    };
+    // Every corner by itself, so the result does not depend on who does it. A small mesh is quicker done than handed out.
+    constexpr std::size_t kBlock = 1024U;
+    const std::size_t count = skin.mesh.vertices.size();
+    const auto block = [&](std::size_t b) { for (std::size_t i = b * kBlock, end = std::min(count, i + kBlock); i < end; ++i) bend(i); };
+    if (count < 4U * kBlock) for (std::size_t b = 0; b * kBlock < count; ++b) block(b);
+    else { static JobSystem jobs; jobs.parallel_for((count + kBlock - 1U) / kBlock, block); }
     update_bounds(output);
 }
 
@@ -576,7 +584,6 @@ struct RigInstance::PartState {
     std::unique_ptr<CookedPolygonAsset> bent;      // reshaped geometry (scaled bone, or the skin)
     AffineTransform bend{};
     std::uint64_t bentRevision{};
-    std::uint64_t materialPrefix{};
     PolygonBvh bvh;
     std::uint64_t bvhRevision{};
     bool visible{true};
@@ -584,7 +591,6 @@ struct RigInstance::PartState {
     void prepare_deformation() {
         if (bent && bentRevision != 0) return;
         bent = std::make_unique<CookedPolygonAsset>(mesh());
-        materialPrefix = detail::polygon_material_prefix(*bent);
     }
 };
 
@@ -835,7 +841,7 @@ void RigInstance::update_skin() {
     if (part.bent && part.bentRevision == poseRevision_) return;
     part.prepare_deformation();
     skin_mesh(*model_->skin, pose_, *part.bent);
-    part.bent->contentHash = detail::polygon_geometry_hash(*part.bent, part.materialPrefix);
+    mark_polygon_asset_bent(part.mesh(), *part.bent);
     part.bentRevision = poseRevision_;
 }
 
@@ -856,7 +862,7 @@ void RigInstance::draw_items(float alpha, std::vector<RigDrawItem>& output) {
             if (!part.bent || part.bentRevision == 0U || !near_equal(bend, part.bend)) {
                 part.prepare_deformation();
                 transform_mesh(part.mesh(), bend, *part.bent);
-                part.bent->contentHash = detail::polygon_geometry_hash(*part.bent, part.materialPrefix);
+
                 part.bend = bend;
                 part.bentRevision = poseRevision_;
             }

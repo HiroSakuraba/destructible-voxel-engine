@@ -22,13 +22,13 @@ void tidy(const std::filesystem::path& folder) {
 BakedShadowPass::~BakedShadowPass() {
     if (stop_) stop_->store(true);
     if (next_.valid()) next_.wait();
-    if (cells_ || air_) device_->wait_idle(); // the last frame submitted may still read them
+    if (cells_ || air_) device_->before_reuse(); // the last frame submitted may still read them
     std::string ignored; for (const rhi::BufferHandle b : {cells_, air_}) if (b) (void)device_->destroy_buffer(b, &ignored);
 }
 
 bool BakedShadowPass::take(render::BakedShadows baked, std::string* error) {
     if (baked.empty()) return true;
-    device_->wait_idle(); std::string ignored; for (rhi::BufferHandle* b : {&cells_, &air_}) if (*b) { (void)device_->destroy_buffer(*b, &ignored); *b = {}; }
+    device_->before_reuse(); std::string ignored; for (rhi::BufferHandle* b : {&cells_, &air_}) if (*b) { (void)device_->destroy_buffer(*b, &ignored); *b = {}; }
     baked_.reset(); const auto make = [&](std::span<const std::byte> bytes, const char* name) {
         const auto b = device_->create_buffer({bytes.size(), rhi::BufferUsage::Storage | rhi::BufferUsage::CopyDestination, rhi::MemoryDomain::DeviceLocal, name, rhi::ResourceState::ShaderRead}, error);
         return b && device_->write_buffer(b, 0U, bytes, error) ? b : rhi::BufferHandle{};
@@ -39,7 +39,7 @@ bool BakedShadowPass::take(render::BakedShadows baked, std::string* error) {
 
 bool BakedShadowPass::update(const PlayerRenderView& view, std::span<const render::LivePolygonDraw> draws, const render::BakedShadowLights& lights, std::string* error) {
     if (next_.valid() && next_.wait_for(std::chrono::seconds(0)) == std::future_status::ready && !take(next_.get(), error)) return false;
-    const bool look = !baked_ || view.averageFrames || calls_ % 8U == 0U; ++calls_; if (!look) return true; // a game need not ask in every frame
+    const bool look = view.averageFrames || calls_ % 8U == 0U; ++calls_; if (!look) return true; // a game need not ask in every frame
     render::BakedShadowSettings s; s.cellMeters = view.environment.bakedShadowMeters; s.skyRays = view.environment.bakedCorners > 0.0F ? s.skyRays : 0U;
     auto things = scene_.gather(view, draws, kMostTriangles); wanted_ = render::baked_shadow_key(things, lights, s);
     if (baked_ && baked_->key == wanted_) return true;

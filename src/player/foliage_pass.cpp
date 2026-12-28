@@ -55,7 +55,7 @@ std::vector<DrawnLevel> drawn_levels(const vegetation::PlantAsset& plant, bool f
 }
 
 FoliagePass::~FoliagePass() {
-    device_->wait_idle();
+    device_->before_reuse();
     drop_field(); drop_pipelines();
     std::string ignored;
     if (frameConstants_) (void)device_->destroy_buffer(frameConstants_, &ignored);
@@ -120,7 +120,7 @@ bool FoliagePass::make_map(const vegetation::PlantMap* map, std::array<std::uint
 }
 
 bool FoliagePass::upload(const vegetation::VegetationField& field, std::string* error) {
-    device_->wait_idle();
+    device_->before_reuse();
     drop_field();
     const auto wanted = rhi::BufferUsage::Storage;
     std::vector<PlantInstance> all;
@@ -254,7 +254,7 @@ bool FoliagePass::make_pipelines(const render::LiveEnvironmentRendererResources&
     }
     const bool fresh = !(builtFrameLayout_ == live.frameLayout && builtLightingLayout_ == lighting.bindGroupLayout && builtAtlas_ == atlas.depthAtlasView && mainPipeline_);
     if (fresh) {
-        device_->wait_idle(); drop_pipelines();
+        device_->before_reuse(); drop_pipelines();
         const auto make = [&](const char* name, std::span<const std::byte> vs, std::span<const std::byte> ps, rhi::BindGroupLayoutHandle middle, bool color, bool drops = false) {
             rhi::GraphicsPipelineDesc d; d.debugName = name;
             d.vertexBytecode.assign(vs.begin(), vs.end()); d.fragmentBytecode.assign(ps.begin(), ps.end());
@@ -420,7 +420,7 @@ bool FoliagePass::prepare(const vegetation::VegetationField& field, const Foliag
     stats_.selectMilliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     bool groups = fresh;
     if (const std::size_t needed = std::max<std::size_t>(chosen_.size(), 256U) * kChosenFrames; needed > chosenCapacity_) {
-        device_->wait_idle();
+        device_->before_reuse();
         std::string ignored;
         if (chosenBuffer_) (void)device_->destroy_buffer(chosenBuffer_, &ignored);
         chosenCapacity_ = needed + needed / 2U; chosenCapacity_ -= chosenCapacity_ % kChosenFrames;

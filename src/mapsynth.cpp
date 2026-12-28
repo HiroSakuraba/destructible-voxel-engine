@@ -11,8 +11,9 @@ namespace dve {
 namespace {
 using Image = std::shared_ptr<const VoxelNormalMap>;
 
-Image read_height(const std::filesystem::path& path, std::uint32_t side) {
-    // MapSynth's normalized displacement is 16-bit linear grayscale.
+} // namespace
+
+std::vector<std::uint16_t> read_mapsynth_unorm16(const std::filesystem::path& path, std::uint32_t side) {
     // The ordinary RGBA8 PNG path would apply a transfer curve here.
     std::ifstream input(path, std::ios::binary | std::ios::ate);
     if (!input || input.tellg() <= 0 || input.tellg() > 128 * 1024 * 1024)
@@ -35,6 +36,13 @@ Image read_height(const std::filesystem::path& path, std::uint32_t side) {
     std::vector<std::uint16_t> linear(count);
     if (!png_image_finish_read(&image, nullptr, linear.data(), 0, nullptr))
         throw std::runtime_error(image.message);
+    return linear;
+}
+
+namespace {
+Image read_height(const std::filesystem::path& path, std::uint32_t side) {
+    const auto linear = read_mapsynth_unorm16(path, side);
+    const auto count = linear.size();
     std::vector<std::uint8_t> rgba(count * 4);
     for (std::size_t i = 0; i < count; ++i) {
         const auto value = static_cast<std::uint8_t>((linear[i] + 128U) / 257U);
@@ -101,10 +109,43 @@ std::optional<VoxelMaterialDefinition> import_mapsynth(
     }
 }
 
+std::optional<VoxelMaterialDefinition> import_mapsynth_flora(
+    const std::filesystem::path& albedo, const std::filesystem::path& normal,
+    float tileMeters, std::string* error) {
+    if (!std::isfinite(tileMeters) || tileMeters < 0.0001F || tileMeters > 10000.0F) {
+        if (error) *error = "invalid Flora tile size";
+        return {};
+    }
+    auto color = import_voxel_texture(albedo, 1, error);
+    if (!color) return {};
+    auto vectors = import_voxel_normal_map(normal, error, false);
+    if (!vectors) return {};
+    const auto side = color->width;
+    if (side != color->height || vectors->width != side || vectors->height != side) {
+        if (error) *error = "Flora maps must have matching square dimensions";
+        return {};
+    }
+    auto rgb = color->rgba8;
+    std::vector<std::uint8_t> orm(rgb.size(), 255);
+    for (std::size_t i = 0; i < rgb.size(); i += 4) {
+        orm[i+1] = rgb[i+3];
+        orm[i+2] = 0;
+        rgb[i+3] = 255;
+    }
+    VoxelMaterialDefinition surface;
+    surface.name = "Flora " + albedo.stem().string();
+    surface.normalMapTileMeters = surface.textureTileMeters = tileMeters;
+    surface.normalMap = std::move(vectors);
+    surface.baseColorMap = make_voxel_image(color->name, side, side, std::move(rgb), VoxelImageRole::Color, error);
+    surface.ormMap = make_voxel_image(color->name + "_orm", side, side, std::move(orm), VoxelImageRole::Data, error);
+    if (!surface.baseColorMap || !surface.ormMap) return {};
+    return surface;
+}
+
 bool apply_mapsynth(CookedPolygonAsset& asset, std::size_t slot,
                     const VoxelMaterialDefinition& surface, std::string* error) {
     if (slot >= asset.materials.size() || slot >= asset.materialBindings.size() ||
-        !surface.baseColorMap || !surface.ormMap || !surface.normalMap || !surface.heightMap ||
+        !surface.baseColorMap || !surface.ormMap || !surface.normalMap ||
         !material_textures_valid(surface) || !material_normal_map_valid(surface)) {
         if (error) *error = "invalid material slot or incomplete MapSynth surface";
         return false;
@@ -139,7 +180,7 @@ bool apply_mapsynth(CookedPolygonAsset& asset, std::size_t slot,
     bind(surface.baseColorMap, binding.baseColor);
     bind(surface.normalMap, binding.normal);
     bind(surface.ormMap, binding.metallicRoughness);
-    bind(surface.heightMap, binding.height);
+    if (surface.heightMap) bind(surface.heightMap, binding.height);
     // The height channel is bound for authoring. The normalized export has
     // no physical depth, so leave parallax disabled until the artist sets it.
     material.baseColorMap.reset();

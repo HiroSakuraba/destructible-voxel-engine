@@ -677,9 +677,30 @@ void test_mapsynth(const std::filesystem::path& temp) {
     std::string error;
     require(!dve::import_mapsynth(file("diff"),2,&error), "missing displacement rejected");
     write("disp", PNG_FORMAT_LINEAR_Y, height);
+    const std::uint8_t flora[]{128,64,32,17, 1,2,3,64, 4,5,6,128, 7,8,9,255};
+    write("flora", PNG_FORMAT_RGBA, flora);
+    const auto packed = dve::import_mapsynth_flora(file("flora"),file("nor_gl"),2,&error);
+    require(packed && packed->baseColorMap->rgba8[3]==255 && packed->ormMap->rgba8[1]==17 &&
+            packed->ormMap->rgba8[9]==128 && !packed->heightMap,"Flora linear roughness and opaque color");
+    require(packed->normalMap->rgba8[1]==240,"Flora preserves normal direction");
+    const auto edges=dve::read_mapsynth_edges(file("disp"),2);
+    require(std::abs(edges.front()+0.01F)<1e-7F && std::abs(edges.back()-0.01F)<1e-7F &&
+            std::abs(edges[2])<1e-6F,"masonry edge distances in metres");
     require(dve::mapsynth_tile_meters(file("diff")) == 2, "rock size");
     const auto material = dve::import_mapsynth(file("diff"),2,&error);
     require(material.has_value(), error.c_str());
+    const auto levels=dve::bake_mapsynth_lods(*material,file("disp"),{});
+    require(levels[0].indices.size()==24 && levels[1].indices.size()==6 &&
+            levels[2].images.empty(),"relief, mapped plane, proxy");
+    require(levels[0].images[0].rgba8==levels[1].images[0].rgba8,"same albedo at both mapped levels");
+    for (const auto& mesh : levels) {
+        for (std::size_t i=0;i<mesh.indices.size();i+=3) {
+            const auto a=mesh.vertices[mesh.indices[i]].position;
+            const auto b=mesh.vertices[mesh.indices[i+1]].position;
+            const auto c=mesh.vertices[mesh.indices[i+2]].position;
+            require((b.x-a.x)*(c.y-a.y)>(b.y-a.y)*(c.x-a.x),"positive relief winding");
+        }
+    }
     require(material->normalMap->rgba8[1] == 240, "OpenGL normal green");
     require(material->ormMap->rgba8[0] == 255 && material->ormMap->rgba8[1] == 17 &&
             material->ormMap->rgba8[2] == 0, "packed ORM");

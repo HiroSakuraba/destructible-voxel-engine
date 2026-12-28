@@ -271,6 +271,8 @@ GameObjectDesc& GameObjectDesc::operator=(const GameObjectDesc& other) {
 struct GameWorld::SharedPolygon {
     CookedPolygonAsset asset;
     PolygonBvh bvh;
+    std::vector<CookedPolygonAsset> coarser;
+    std::array<PolygonLodLevel,3> levels{};
 };
 
 struct GameWorld::Object {
@@ -288,6 +290,7 @@ struct GameWorld::Object {
     std::unique_ptr<VoxelObject> voxels;
     std::shared_ptr<const CookedPolygonAsset> polygon;
     std::shared_ptr<const PolygonBvh> polygonBvh;
+    std::span<const PolygonLodLevel> polygonLods;
     std::unique_ptr<RigInstance> rig;   // rigged models; `polygon` is then the whole rest pose
     bool dynamic{};
     bool structural{true};
@@ -818,10 +821,19 @@ GameObjectId GameWorld::spawn_cooked_polygon_asset(
 }
 
 std::shared_ptr<const GameWorld::SharedPolygon> GameWorld::prepare_polygon(
-    CookedPolygonAsset asset, std::string* error) {
+    CookedPolygonAsset asset, std::string* error, std::vector<CookedPolygonAsset> coarser) {
     auto geometry = std::make_shared<SharedPolygon>();
     geometry->asset = std::move(asset);
     if (!geometry->bvh.build(geometry->asset, error)) return {};
+    if (!coarser.empty()) {
+        if (coarser.size() != 2) {
+            if (error) *error = "expected two coarser polygon levels";
+            return {};
+        }
+        geometry->coarser = std::move(coarser);
+        geometry->levels = {{{&geometry->asset, 320.0F}, {&geometry->coarser[0], 48.0F},
+                             {&geometry->coarser[1], 0.0F}}};
+    }
     return geometry;
 }
 
@@ -851,6 +863,7 @@ GameObjectId GameWorld::spawn_polygon_object(
     }
     object.polygon = {geometry, &geometry->asset};
     object.polygonBvh = {geometry, &geometry->bvh};
+    if (!geometry->coarser.empty()) object.polygonLods = geometry->levels;
     if (visualOnly) {
         // Drawn only: no body.
     } else if (dynamic) {
@@ -1502,6 +1515,7 @@ std::vector<GameRenderObject> GameWorld::render_objects(float interpolationAlpha
 #endif
         item.voxels = object.voxels.get();
         item.polygon = object.polygon.get();
+        item.polygonLods = object.polygonLods;
         item.materials = object.materials;
         item.crystals = object.voxels ? object.crystals.get() : object.polygon ? object.polygon->crystals.get() : nullptr;
         item.transform = resolve_transform(object);

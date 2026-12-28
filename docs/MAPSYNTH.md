@@ -54,6 +54,28 @@ voxels. **Apply to Slot** replaces the indicated shared slot. Both support undo.
 Save the scene to retain the embedded maps. Meshes use object-space triplanar
 mapping. The original physical properties are retained.
 
+## Flora and relief LODs
+
+For a pair exported from `flora_layers`, explicitly select the packed layout.
+The importer copies albedo alpha to linear ORM green and makes the color opaque.
+Flora supplies no height. Choose a physical tile size per layer.
+
+```powershell
+dve_cook_mapsynth flora-2-color.png --flora-normal flora-2-normal.png --tile-m 2 --output flora.dvematerials
+mapsynth preset cobblestone_01 --size 512 --stack --out stone
+dve_cook_mapsynth stone/cobblestone_01_diff_512.png --tile-m 2.4 --depth-m 0.02 --tolerance-m 0.0003 --edge-field stone/cobblestone_01_sdf.png --lod-dir tile
+```
+
+Use a new output directory. Put all three meshes together and reference
+`tile.lod0.dmesh` in a polygon scene object. The scene loader attaches the
+two siblings. The near mesh uses adaptive relief from the raw 16-bit height,
+the middle plane uses the same color, roughness and normal maps, and the
+distant proxy uses linear vertex colors from the albedo mip chain. The
+initial thresholds are 320 and 48 projected pixels. Physics uses the near
+mesh. The relief baker accepts power-of-two tiles through 1024 pixels.
+The optional masonry field decodes to ±1 cm and refines the band within
+4 mm of a stone edge. It describes a 2D material, separate from scene SDFs.
+
 ## Channel conventions
 
 | Map | DVE interpretation |

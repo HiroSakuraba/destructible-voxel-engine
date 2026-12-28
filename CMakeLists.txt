@@ -885,6 +885,7 @@ if(DVE_BUILD_ASSET_COOKER OR DVE_BUILD_BENCHMARK OR DVE_BUILD_EDITOR OR
     add_library(dve_asset_pipeline
         src/asset_cooker.cpp
         src/mapsynth.cpp
+        src/mapsynth_relief.cpp
         src/mapsynth_generator.cpp
         src/editor_materials.cpp
         src/polygon_cooker.cpp

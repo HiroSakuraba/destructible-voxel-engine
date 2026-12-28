@@ -409,7 +409,8 @@ public:
     // Physics bodies, transforms, material overrides and object IDs belong to each instance.
     struct SharedPolygon;
     [[nodiscard]] static std::shared_ptr<const SharedPolygon> prepare_polygon(
-        CookedPolygonAsset asset, std::string* error = nullptr);
+        CookedPolygonAsset asset, std::string* error = nullptr,
+        std::vector<CookedPolygonAsset> coarser = {});
     [[nodiscard]] GameObjectId spawn_shared_polygon(
         std::shared_ptr<const SharedPolygon> geometry, std::string name, const RigidTransform& transform,
         bool dynamic, bool structural, bool visualOnly, std::string* error = nullptr);

@@ -261,6 +261,22 @@ void test_dmesh_memory_matches_path() {
                 CHECK(world->render_objects().front().polygon == objects[1].polygon);
             }
         }
+        for (const auto* file : {"tri.lod0.dmesh","tri.lod1.dmesh","tri.lod2.dmesh"})
+            CHECK(dve::write_dmesh(temp/file,asset,&error));
+        const auto pos=manifest.find("tri.dmesh");
+        CHECK(pos!=std::string::npos);
+        if (pos!=std::string::npos) {
+            manifest.replace(pos,9,"tri.lod0.dmesh");
+            write_string(temp/"levels.dvoxscene.json",manifest+"]}");
+            auto lodWorld=make_world();
+            CHECK(dve::load_scene_into_game_world(*source,"levels.dvoxscene.json",*lodWorld));
+            const auto loaded=lodWorld->render_objects();
+            CHECK(loaded.size()==3U);
+            if (loaded.size()==3U) {
+                CHECK(loaded[0].polygonLods.size()==3U);
+                CHECK(loaded[1].polygonLods.empty());
+            }
+        }
         std::string pathError, bytesError;
         const auto idA = byPath->spawn_polygon_asset(path, "tri", {}, false, true, &pathError);
         const auto idB = byBytes->spawn_asset_from_bytes(bytes, ".dmesh", "tri", {}, false, true, &bytesError);

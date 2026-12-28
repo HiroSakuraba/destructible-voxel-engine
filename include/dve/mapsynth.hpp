@@ -8,6 +8,7 @@
 #include <string>
 #include <array>
 #include <functional>
+#include <vector>
 
 namespace dve {
 
@@ -36,6 +37,26 @@ inline constexpr std::array<MapSynthPreset,4> mapsynth_presets{{
 // The other three maps must be siblings from the same MapSynth export.
 [[nodiscard]] std::optional<VoxelMaterialDefinition> import_mapsynth(
     const std::filesystem::path& diffuse, float tileMeters, std::string* error = nullptr);
+
+// Flora layers have roughness in albedo alpha and no displacement channel.
+[[nodiscard]] std::optional<VoxelMaterialDefinition> import_mapsynth_flora(
+    const std::filesystem::path& albedo, const std::filesystem::path& normal,
+    float tileMeters, std::string* error = nullptr);
+
+struct MapSynthReliefOptions {
+    float depthMeters{0.02F};
+    float toleranceMeters{0.0003F};
+    std::filesystem::path masonryEdges;
+    float edgeBandMeters{0.004F};
+};
+
+// Signed distance to a stone edge in the plane of the material, in metres.
+[[nodiscard]] std::vector<float> read_mapsynth_edges(const std::filesystem::path& path,
+                                                      std::uint32_t side);
+// Near displaced tile, flat normal-mapped tile and a texture-free color proxy.
+[[nodiscard]] std::array<CookedPolygonAsset,3> bake_mapsynth_lods(
+    const VoxelMaterialDefinition& surface, const std::filesystem::path& displacement,
+    const MapSynthReliefOptions& options);
 
 // Replace one material slot using object-space metres, retaining the mesh,
 // the slot's physical properties and all other material bindings.

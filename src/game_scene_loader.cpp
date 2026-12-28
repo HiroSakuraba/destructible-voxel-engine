@@ -83,6 +83,7 @@ GameSceneLoadResult load_scene_into_game_world(
     struct MeshEntry {
         std::vector<std::byte> bytes;
         std::shared_ptr<const GameWorld::SharedPolygon> geometry;
+        std::string lodPath;
     };
     std::unordered_map<std::uint64_t, std::vector<MeshEntry>> meshes;
     for (RuntimeSceneObjectMetadata& metadata : manifest->objects) {
@@ -136,19 +137,37 @@ GameSceneLoadResult load_scene_into_game_world(
             item.rig = std::make_shared<const RiggedModelAsset>(std::move(rig.asset));
         } else if (metadata.geometry == RuntimeSceneGeometry::Polygon) {
             auto& entries = meshes[item.contentHash];
+            // A LOD family is explicitly selected by the .lod0.dmesh suffix.
+            // Identical base meshes in different directories can have different companions.
+            const auto lodPath = item.assetPath.ends_with(".lod0.dmesh") ? item.assetPath : std::string{};
             const auto match = std::find_if(entries.begin(), entries.end(),
-                [&](const MeshEntry& entry) { return entry.bytes == *bytes; });
+                [&](const MeshEntry& entry) { return entry.lodPath == lodPath && entry.bytes == *bytes; });
             if (match != entries.end()) {
                 item.polygon = match->geometry;
             } else {
                 auto polygon = read_dmesh(*bytes, options.limits.maximumDvoxBytesPerObject);
-                if (polygon) item.polygon = GameWorld::prepare_polygon(std::move(polygon.asset), &polygon.error);
+                std::vector<CookedPolygonAsset> levels;
+                if (polygon && !lodPath.empty()) {
+                    for (const auto* suffix : {"1.dmesh","2.dmesh"}) {
+                        const auto path = lodPath.substr(0, lodPath.size()-7) + suffix;
+                        const auto data = content.read(path, &readError, options.limits.maximumDvoxBytesPerObject);
+                        if (!data) return failContent(readError, false, metadata.id, "missing polygon LOD");
+                        auto level = read_dmesh(*data, options.limits.maximumDvoxBytesPerObject);
+                        if (!level) {
+                            result.error = {RuntimeSceneErrorCode::DvoxReadFailed,level.error,path,metadata.id};
+                            return result;
+                        }
+                        levels.push_back(std::move(level.asset));
+                    }
+                }
+                if (polygon) item.polygon = GameWorld::prepare_polygon(std::move(polygon.asset), &polygon.error,
+                                                                        std::move(levels));
                 if (!item.polygon) {
                     result.error = {RuntimeSceneErrorCode::DvoxReadFailed, "DMESH load failed: " + polygon.error,
                                     item.assetPath, metadata.id};
                     return result;
                 }
-                entries.push_back({std::move(*bytes), item.polygon});
+                entries.push_back({std::move(*bytes), item.polygon, lodPath});
             }
         } else {
             DvoxReadResult read = read_dvox(*bytes, options.limits.maximumDvoxBytesPerObject);

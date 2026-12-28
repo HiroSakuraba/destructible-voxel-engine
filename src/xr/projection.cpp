@@ -55,4 +55,44 @@ double stereo_error_pixels(const std::array<EyeBounds,2>& eyes, float nearMeters
     }
     return worst;
 }
+
+bool stereo_bounds(const std::array<XrView,2>& views, const std::array<XrExtent2Di,2>& extents,
+                   XrVector3f center, float radiusMeters, std::array<EyeBounds,2>& out) {
+    out = {};
+    if (!std::isfinite(radiusMeters) || radiusMeters < 0) return false;
+    std::array<EyeBounds,2> bounds{};
+    for (std::size_t i = 0; i < views.size(); ++i) {
+        const auto& pose = views[i].pose;
+        const auto& q = pose.orientation;
+        const double norm = double(q.x)*q.x + double(q.y)*q.y + double(q.z)*q.z + double(q.w)*q.w;
+        if (!std::isfinite(norm) || std::abs(norm - 1.0) > 0.001) return false;
+        // Apply conjugate(q) to center - eye using the quaternion cross-product form.
+        const double x = double(center.x) - pose.position.x;
+        const double y = double(center.y) - pose.position.y;
+        const double z = double(center.z) - pose.position.z;
+        const double tx = 2.0 * (q.z*y - q.y*z);
+        const double ty = 2.0 * (q.x*z - q.z*x);
+        const double tz = 2.0 * (q.y*x - q.x*y);
+        const XrVector3f local{
+            float(x + (q.w*tx + q.z*ty - q.y*tz)/norm),
+            float(y + (q.w*ty + q.x*tz - q.z*tx)/norm),
+            float(z + (q.w*tz + q.y*tx - q.x*ty)/norm)};
+        if (!std::isfinite(local.x) || !std::isfinite(local.y) || !std::isfinite(local.z)) return false;
+        bounds[i] = {views[i].fov, extents[i], local, radiusMeters};
+    }
+    out = bounds;
+    return true;
+}
+
+Representation select_representation(const std::array<EyeBounds,2>& eyes, float nearMeters,
+    const Candidate* candidates, std::size_t count, Representation previous) {
+    for (std::size_t i = 0; candidates && i < count; ++i) {
+        const Candidate& candidate = candidates[i];
+        if (!candidate.resident) continue;
+        const double limit = candidate.type == previous ? 1.10 : 0.70;
+        if (stereo_error_pixels(eyes, nearMeters, candidate.errorMeters) < limit)
+            return candidate.type;
+    }
+    return Representation::DetailedMesh;
+}
 }

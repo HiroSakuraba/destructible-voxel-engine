@@ -62,9 +62,11 @@ int main() {
     assert(acquired==4 && released==4);
     untracked=true;assert(!renderer.render(123,layers,error) && layers.empty() && acquired==4 && !renderer.poisoned());
     assert(draw.preparations==2);
+    assert(renderer.tracking_unavailable());
     untracked=false;draw.reject=true;
     assert(!renderer.render(123,layers,error) && !error.empty() && layers.empty());
     assert(acquired==4 && draw.calls==4 && !renderer.poisoned());
+    assert(!renderer.tracking_unavailable());
     draw.reject=false;failDraw=true;assert(!renderer.render(123,layers,error) && error=="draw failed");
     assert(!left.acquired() && !renderer.poisoned() && released==5);
     failDraw=false;failRelease=true;assert(!renderer.render(123,layers,error) && renderer.poisoned() && left.acquired());

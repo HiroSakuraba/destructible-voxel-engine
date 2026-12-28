@@ -22,4 +22,20 @@ struct EyeBounds {
 // plane crossings return infinity, forcing the detailed representation.
 double stereo_error_pixels(const std::array<EyeBounds,2>& eyes, float nearMeters,
                            float errorMeters);
+
+// The center is expressed in the same reference space as the two poses.
+// Returns false on invalid tracking or projection inputs.
+bool stereo_bounds(const std::array<XrView,2>& views, const std::array<XrExtent2Di,2>& extents,
+                   XrVector3f center, float radiusMeters, std::array<EyeBounds,2>& out);
+
+enum class Representation { DetailedMesh, MeshLod, DepthImpostor, DistanceField };
+struct Candidate {
+    Representation type;
+    float errorMeters;
+    bool resident;
+};
+// Candidates are ordered by measured cost, cheapest first. Only supply
+// eligible representations whose resources are pinned for both eyes.
+Representation select_representation(const std::array<EyeBounds,2>& eyes, float nearMeters,
+    const Candidate* candidates, std::size_t count, Representation previous);
 }

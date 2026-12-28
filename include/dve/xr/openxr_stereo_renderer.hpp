@@ -35,6 +35,7 @@ public:
     // A failed wait/release or thrown draw callback can leave an image outstanding. No further
     // rendering should be attempted; the owning application must tear down safely.
     bool poisoned() const noexcept { return poisoned_; }
+    bool tracking_unavailable() const noexcept { return trackingUnavailable_; }
 private:
     XrSession session_;
     XrSpace space_;
@@ -44,5 +45,6 @@ private:
     std::array<XrCompositionLayerProjectionView,2> projectionViews_{};
     XrCompositionLayerProjection projection_{};
     bool poisoned_{};
+    bool trackingUnavailable_{};
 };
 }

@@ -16,6 +16,9 @@ float CloudDrift() { return gCloudPlace.x; }                      // metres
 float CloudUnit() { return gRain.x / gCloudPlace.y; }             // the height a sky was drawn for: clouds higher than that look smaller
 float CloudMore(float share) { return gClouds.y * share; }        // added to the shape of a cloud
 float CloudLeft() { return saturate(5.0 + 5.0 * gClouds.y); }     // the last clouds fade away
+float CloudGrows(float2 p) {                                       // clouds swell and shrink one by one, within minutes
+    return gGrow.y <= 0.0 ? 0.0 : 0.13 * gGrow.y * (WeatherNoise(float3(p.x*0.62, gGrow.x/260.0, p.y*0.62)) - 0.5);
+}
 float CloudMask(float mask) {                                     // of clouds that are painted, not marched
     if (gClouds.z != 1.0) mask = 1.0 - pow(1.0 - saturate(mask), gClouds.z);
     return mask * CloudLeft();
@@ -98,10 +101,12 @@ float3 HazeColor(float3 sky) {
 float3 CloudSky(float3 sky, float3 ray, float2 pixel) {
     // Skies composed as one picture have no layer to lift: the picture itself rises.
     uint kind = uint(gCameraPosition.w);
-    bool composed = kind>=kAnvil && kind!=kAltocumulus && kind!=kMammatus && kind!=kNimbostratus && kind!=kCirrostratus && !ShapeSky(kind);
+    bool composed = kind>=kAnvil && kind!=kAltocumulus && kind!=kMammatus && kind!=kNimbostratus && kind!=kCirrostratus && !ShapeSky(kind) && !AboveDeck(kind);
     float3 seen = composed && gCloudPlace.y != 1.0 ? normalize(float3(ray.x, ray.y * rsqrt(gCloudPlace.y), ray.z)) : ray;
     LookAbove(seen);
+    if (kind >= 4u && ray.y < 0.0) sky = (kind == kCoastal ? float3(0.236, 0.301, 0.385) : HazeColor(sky)) * lerp(1.0, 0.6, saturate(-2.0 * ray.y)); // below the horizon lies haze of the same day
     float3 color = DrawnSky(sky, seen, pixel);
+    color = lerp(color, DeckFog(kind), InDeck(kind) * (AboveDeck(kind) ? 0.0 : 1.0));
     // More haze swallows the clouds from the horizon up.
     if (gCloudPlace.z > 0.0) color = lerp(HazeColor(sky), color, exp(-0.05 * gCloudPlace.z / (abs(ray.y) + 0.03)));
     return color;
@@ -112,7 +117,9 @@ float3 CloudsBefore(float3 scene, float3 ray, float distanceM, float2 pixel) {
     const uint kind = uint(gCameraPosition.w);
     if (kind < 4u) return HeapsOver(scene, ray, pixel, distanceM);
     if (kind == kCumulus || kind == kHighlands) return FairOver(scene, ray, kind == kHighlands, pixel, distanceM);
-    if (!ShapeSky(kind)) return scene;
+    if (DeckKind(kind) && !AboveDeck(kind)) return lerp(scene, DeckFog(kind), InDeck(kind) * (1.0 - exp(-distanceM / 160.0)));
+    if (kind == kCirrus || kind == kDusk || (kind >= kAltocumulus && kind <= kNacreous) || kind == kCirrostratus) return lerp(scene, float3(0.80, 0.84, 0.90) * (VeilDay(kind) * lerp(0.05, 1.0, Day()) * gClouds.w), VeilBelow(ray, kind, distanceM));
+    if (!ShapeSky(kind) && !DeckKind(kind)) return scene;
     const float4 clouds = ShapeMarch(ray, distanceM, pixel, kind);
     return scene * clouds.w + clouds.rgb;
 }

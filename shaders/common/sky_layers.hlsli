@@ -86,7 +86,7 @@ float3 FairOver(float3 behind, float3 ray, bool hills, float2 pixel, float reach
         const float2 part = float2(i + jitter, i + 1.0) / steps, near = float2(part.x * part.x, (2.0 * part.x) / steps);
         const float t = start + (stop - start) * near.x, stride = (stop - start) * near.y; const float3 world = gCameraPosition.xyz + ray*t;
         const float altitude = (world.y - gRain.x) / thick; const float2 xz = (world.xz - float2(1,0.32)*CloudDrift()) / CloudUnit() * scale + anchor;
-        const float3 q = float3(xz.x, altitude, xz.y); const float d = Thermal(q, cover);
+        const float3 q = float3(xz.x, altitude, xz.y); const float d = Thermal(q, cover + CloudGrows(xz));
         if (d < -0.131 || altitude < 0.0 || altitude > 1.0) continue;
         const float spacing = stride / CloudUnit() * scale;
         const float fine = 0.155*WeatherNoise(q*6.12) + 0.09*lerp(WeatherNoise(q*14.76),0.5,smoothstep(0.75,2.0,spacing*14.76)) + 0.043*lerp(WeatherNoise(q*39.9),0.5,smoothstep(1.0,3.0,spacing*39.9));
@@ -122,7 +122,7 @@ float3 FairSky(float3 ray, float2 p, bool hills, float2 pixel) {
     float2 anchor = hills ? float2(35.55,23.5) : float2(90.28,42.2);
     float2 dir = ray.xz * rsqrt(h*h+0.003);
     float2 drift = dir * scale * (hills ? 0.34 : 0.55);
-    float cover = 0.011 + 0.44*gWeather.z + (hills ? 0.046 : -0.008) + CloudMore(0.26);
+    float cover = 0.011 + 0.44*gWeather.z + (hills ? 0.046 : -0.008) + CloudMore(0.26) + CloudGrows(p*scale+anchor);
     float3 base = hills ? float3(0.213,0.298,0.476) : float3(0.225,0.278,0.425);
     float3 transLight = 0;
     float trans = 1;
@@ -156,13 +156,14 @@ float3 FairSky(float3 ray, float2 p, bool hills, float2 pixel) {
 
 #include "sky_formations.hlsli"
 #include "sky_cloudscapes.hlsli"
-#include "sky_shapes.hlsli"
 #include "sky_weather_types.hlsli"
+#include "sky_shapes.hlsli"
 
 float3 LayeredSky(float3 sky, float3 ray, float2 pixel) {
     uint kind = uint(gCameraPosition.w);
+    [branch] if (ShapeSky(kind) || AboveDeck(kind)) return ShapeCloudSky(ray,pixel,kind);
+    [branch] if (gCameraPosition.y>gRain.x && (kind==kCirrus || kind==kDusk || (kind>=kAltocumulus && kind<=kNacreous) || kind==kCirrostratus)) return AboveVeil(ray,kind);
     if (kind>=kMammatus && kind<=kVirga) return WeatherTypeSky(sky,ray,kind);
-    [branch] if (ShapeSky(kind)) return ShapeCloudSky(ray,pixel,kind);
     if (kind>=kSunsetTower && kind<=kAsperitas) return CloudscapeSky(sky,ray,pixel,kind);
     float height = gRain.x-gCameraPosition.y;
     [branch] if (height<=0 && (kind==kCumulus || kind==kHighlands)) return FairOver(HighClouds(FairAir(max(ray.y,0.0),kind==kHighlands)),ray,kind==kHighlands,pixel,26000.0);

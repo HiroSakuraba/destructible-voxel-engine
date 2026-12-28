@@ -144,10 +144,12 @@ float3 AnvilSky(float2 p, float2 drift, float flash, float seed) {
 // Small cloudlets in two broken sheets, more tightly packed down toward the horizon.
 float3 MackerelSky(float3 ray, float2 p) {
     float2 q = p*5.9 + 0.41*SkyWarp(p*3.5);
-    float fine = SkyFbm(p*23);
+    // Far away the cloudlets are smaller than a pixel, and only their mean is seen
+    float crisp = smoothstep(0.02,0.22,ray.y), small = smoothstep(0.08,0.36,ray.y);
+    float fine = lerp(0.5,SkyFbm(p*23),small);
     float tuft = SkyFbm(q*2.7) + 0.32*(fine-0.5);
     float deck = SkyFbm(q*0.46+2.4);
-    float field = 0.25*tuft+0.28*deck+0.31*SkyPuffs(q*1.27+0.73*SkyWarp(q*1.6)) + 0.16*SkyPuffs(q*2.9);
+    float field = 0.25*tuft+0.28*deck+0.31*lerp(0.46,SkyPuffs(q*1.27+0.73*SkyWarp(q*1.6)),crisp) + 0.16*lerp(0.46,SkyPuffs(q*2.9),small);
     float shade = CloudMask(smoothstep(0.318,0.69,field+CloudMore(0.26)));
     float h = saturate(ray.y);
     float3 sky = lerp(float3(0.086,0.17,0.377),float3(0.012,0.031,0.09),h*h);
@@ -164,7 +166,8 @@ float3 Prism(float phase) {
     return exp(-x*x);
 }
 
-float3 IridescentSky(float2 p, float2 drift) {
+// vivid: 1 near the sun, where thin cloud splits its light into colours; 0 the same weather elsewhere
+float3 IridescentSky(float2 p, float2 drift, float vivid) {
     float2 v = p+drift;
     float2 warp = SkyWarp(v*4.9);
     float2 q = p+0.086*warp+0.016*SkyWarp(v*35);
@@ -180,7 +183,7 @@ float3 IridescentSky(float2 p, float2 drift) {
     head = max(head,SkyLobe(q,float2(0.822,0.29),float2(0.154,0.068)));
     float center = 0.433-0.082*sin((p.y-0.505)*14.6);
     float radius = 0.199*(1.0-smoothstep(0.565,0.96,p.y))+0.006;
-    float tail = min(min(p.y-0.32,0.956-p.y),radius-abs(q.x-center));
+    float tail = min(min(p.y-0.32,0.956-p.y),radius-abs(q.x-center)); tail = lerp(-0.25,tail,vivid);
     float curlNoise = SkyFbm(v*13.0+warp)-0.5;
     float fringe = (SkyPuffs(v*10+warp)-0.44)*0.075+0.079*curlNoise;
     float shape = max(head,tail)+fringe*(1.0-smoothstep(0.62,0.93,p.y))+CloudMore(0.09)*(1.0-0.95*smoothstep(0.42,0.90,p.y));
@@ -194,7 +197,7 @@ float3 IridescentSky(float2 p, float2 drift) {
     float phase = lerp(band,curl,smoothstep(0.43,0.719,p.y))+0.32*warp.y+0.21*curlNoise;
     float strength = (0.02+0.74*rib+0.54*detail)*smoothstep(0.17,0.32,p.y);
     strength *= 0.64+0.42*smoothstep(0.35,0.72,detail+warp.y);
-    shade += strength*Prism(phase)*float3(1.98,1.06,0.65);
+    shade += strength*lerp(float3(0.30,0.29,0.31),Prism(phase)*float3(1.98,1.06,0.65),vivid);
     shade += float3(0.66,0.39,0.13)*SkyGlow(p,float2(0.878,0.254),float2(0.08,0.05))*detail;
     return lerp(sky,shade*gClouds.w,CloudMask(smoothstep(-0.011,0.014+0.071*smoothstep(0.51,0.8,p.x),shape)));
 }
@@ -238,25 +241,31 @@ float3 FormationSky(float3 ray, float2 layer, uint kind) {
     if (kind==kAltocumulus) return MackerelSky(ray,layer);
     float tilt = kind==kAnvil ? 0.4125 : kind==kLightning ? 0.3675 : kind==kIridescent ? 0.86929 : 0.5325;
     float2 axis = normalize(float2(tilt,-1));
-    float facing = dot(ray.yz,axis);
-    float2 local = float2(ray.x,dot(ray.yz,float2(-axis.y,axis.x)));
-    float2 p = float2(0.5,kind==kIridescent ? 0.5 : tilt/1.5) + local*float2(1,-1)/(1.5*max(facing,0.35));
     float2 drift = float2(-1,0.22)*CloudDrift()/CloudUnit()*0.072;
     float3 ambient = float3(0.048,0.076,0.12)*(1.2-0.57*ray.y+0.36*SkyFbm(layer));
-    float weight = smoothstep(0.40,0.74,facing);
-    [branch] if (weight<1.0 && kind!=kNacreous) ambient = HighClouds(ambient);
-    if (weight<=0.0) return ambient;
-    float3 result;
-    if (kind==kIridescent) result = IridescentSky(p,drift);
-    else if (kind==kNacreous) result = NacreousSky(p,drift);
-    else {
-        float period = kind==kAnvil ? 8.0 : 6.0;
-        float strike = floor(gWeather.x/period);
-        float elapsed = gWeather.x-period*strike;
-        float flash = exp(-6.5*elapsed);
-        float seed = 11.3*strike;
-        if (kind==kAnvil) result = AnvilSky(p,drift,flash,seed);
-        else result = ElectricSky(p,drift,flash,seed);
+    if (kind!=kNacreous) ambient = HighClouds(ambient);
+    // One picture for each quarter of the horizon, every second one the other way round. Where two meet they run into each other.
+    // The strike of this moment falls in one of them.
+    float period = kind==kAnvil ? 8.0 : 6.0, strike = floor(gWeather.x/period);
+    int struck = int(4.0*frac(0.382*strike));
+    float3 sum = 0.0; float weights = 0.0;
+    [loop] for (int side=0; side<4; ++side) {
+        float2 turned = side==0 ? ray.xz : side==1 ? float2(ray.z,-ray.x) : side==2 ? -ray.xz : float2(-ray.z,ray.x);
+        if (side%2==1) turned.x = -turned.x;
+        float facing = dot(float2(ray.y,turned.y),axis), weight = smoothstep(0.40,0.74,facing);
+        if (weight<=0.0) continue;
+        float2 local = float2(turned.x,dot(float2(ray.y,turned.y),float2(-axis.y,axis.x)));
+        float2 p = float2(0.5,kind==kIridescent ? 0.5 : tilt/1.5) + local*float2(1,-1)/(1.5*max(facing,0.35));
+        float2 along = drift + side*float2(3.7,1.9);   // other billows in each of them
+        float3 result;
+        if (kind==kIridescent) { if (side!=0) p = 0.5+(p-0.5)*(1.0+0.22*side)+float2(0.21*side-0.45,0.07); result = IridescentSky(p,along,side==0 ? 1.0 : 0.05); }
+        else if (kind==kNacreous) result = NacreousSky(p,along);
+        else {
+            float flash = side==struck ? exp(-6.5*(gWeather.x-period*strike)) : 0.0, seed = 11.3*strike;
+            if (kind==kAnvil) result = AnvilSky(p,along,flash,seed);
+            else result = ElectricSky(p,along,flash,seed);
+        }
+        sum += result*weight*weight; weights += weight*weight;
     }
-    return lerp(ambient,result,weight);
+    return lerp(ambient,sum/max(weights,1.0e-4),saturate(weights));
 }

@@ -96,9 +96,9 @@ struct alignas(16) GpuLiveOtherLight {
     std::array<float, 64> lamps{};       // four lamps: place and strength, way and cone, colour and reach, shadow maps (shaders/common/lamp_maps.hlsli)
     std::array<float, 4> blackShadow{};  // shadow maps of the black light
     std::array<float, 4> shadowGrid{};   // maps across and down the atlas, nearest metres of a lamp's maps
-    std::array<float, 4> wet{}, rainPlace{}, rainFall{};  // rain on the ground: shaders/common/wet_ground.hlsli, rain_shelter.hlsli
+    std::array<float, 4> wet{}, rainPlace{}, rainFall{}, wetPlace{};  // rain on the ground: shaders/common/wet_ground.hlsli, rain_shelter.hlsli
 };
-static_assert(sizeof(GpuLiveOtherLight) == 416U);
+static_assert(sizeof(GpuLiveOtherLight) == 432U);
 inline constexpr std::size_t kLiveOtherLightOffset = kLivePointLightsOffset + sizeof(GpuLivePointLights);
 inline constexpr std::size_t kLiveFrameConstantBytes = kLiveOtherLightOffset + sizeof(GpuLiveOtherLight);
 
@@ -244,6 +244,7 @@ struct LiveEnvironmentFrameDesc {
     bool shadowMapsOnly{false};
     // Screen-sized RGBA8 view whose .r scales the image-based ambient light; empty = no AO.
     rhi::TextureViewHandle ambientOcclusion{};
+    rhi::TextureViewHandle wetMap{};   // how wet each place is, or none: as wet as GpuLiveOtherLight::wet says
     // Screen-sized view of traced indirect diffuse light (see LiveEnvironmentRendererResources::
     // giFallback); empty = image-based ambient only.
     rhi::TextureViewHandle indirectLight{};

@@ -181,7 +181,7 @@ window / rendering
   --weather-dials LIST      change it: cover=0..2 density=0.1..4 darkness=0..3 height=0.25..4 wind=0..8
                             haze=0..8 (1: as drawn) rain=0..1, with commas: cover=0.6,rain=0.3; on the ground:
                             ground=0..2 (how much the clouds dim its light) shadows=0..2 shadow_size=0.01..4
-                            shapes=0|1 (towers and cloud seas all round, or as one picture);
+                            shapes=0|1 (clouds that stand in the world, or painted), change=0..20 (how fast they swell);
                             wet=0..1 (-1: as it rains) puddles=0..2; higher clouds: high=0..2 middle=0..2;
                             fade=0..120 (seconds from one sky to another)
   --cloud-resolution full|half   Vulkan ray-marched skies (default full)

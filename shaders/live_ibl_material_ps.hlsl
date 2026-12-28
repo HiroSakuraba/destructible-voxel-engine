@@ -54,6 +54,8 @@ DVE_LIVE_IMAGE(1,0) SamplerState gAmbientOcclusionSampler : register(s13);
 // environment's diffuse integral. The 1x1 fallback has .a = 0.
 DVE_LIVE_IMAGE(2,0) Texture2D<float4> gIndirectLight : register(t42);
 DVE_LIVE_IMAGE(2,0) SamplerState gIndirectLightSampler : register(s14);
+DVE_LIVE_IMAGE(10,0) Texture2D<float4> gWetMap : register(t62); // how wet each place is (player_wet_map_ps.hlsl); a single pixel: as wet as gWet says
+DVE_LIVE_IMAGE(10,0) SamplerState gWetMapSampler : register(s24);
 DVE_LIVE_BIND(0,0) cbuffer LiveEnvironmentFrameConstants : register(b8) {
     float4x4 gViewProjection;float4 gEnvironmentParameters;float4 gCameraWorldPosition;
     // Direct sunlight and cascaded shadows (GpuLiveSunConstants). All zero = IBL only, the
@@ -77,7 +79,7 @@ DVE_LIVE_BIND(0,0) cbuffer LiveEnvironmentFrameConstants : register(b8) {
     float4 gUvPlace, gUvWay, gUvMore;   // the black light (GpuLiveOtherLight): common/black_light.hlsli
     float4 gBand, gBandMore;            // what the eye takes in
     float4 gLamp[16], gUvShadow, gShadowGrid; // four lamps of four rows (place and strength, way and cone, colour and reach, shadow maps); the black light's maps; common/lamp_maps.hlsli
-    float4 gWet, gRainPlace, gRainFall; // rain on the ground: common/wet_ground.hlsli
+    float4 gWet, gRainPlace, gRainFall, gWetPlace; // rain on the ground: common/wet_ground.hlsli
 };
 #include "common/cloud_shade.hlsli"
 #include "common/wet_ground.hlsli"

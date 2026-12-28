@@ -18,6 +18,24 @@ float RainOpen(float3 p) {
     return lerp(sum / 5.0F, 1.0F, edge);
 }
 
+// How wet this place is: as the map remembers it for the surface that rain hits or used to hit here
+float WetHere(float3 p) {
+    float width, height; gWetMap.GetDimensions(width, height);
+    [branch] if (width < 2.0F) return saturate(gWet.x) * RainOpen(p);
+    float2 at; float depth, edge; float4 tile;
+    if (!RainSpot(p, gWetPlace, float4(gRainFall.xy, 0.0F, 0.0F), float2(1, 1), at, depth, tile, edge)) return saturate(gWet.x);
+    const float2 size = float2(width, height), cell = floor(at * size), f = at * size - cell - 0.5F; // a smooth spline over nine texels
+    const float2 weights[3] = {0.5F * (0.5F - f) * (0.5F - f), 0.75F - f * f, 0.5F * (0.5F + f) * (0.5F + f)};
+    float sum = 0.0F, low = 0.0F;
+    [unroll] for (int i = 0; i < 9; ++i) {
+        const int2 k = int2(i % 3, i / 3); const float share = weights[k.x].x * weights[k.y].y;
+        const float4 c = gWetMap.SampleLevel(gWetMapSampler, (cell + float2(k) - 0.5F) / size, 0.0F); const float2 off = c.yw - (depth - 0.5F) * 2.0F * kRainReach;
+        if (off.x > -0.06F) sum += share * c.x; else if (off.x > -0.35F) low += share * c.x; else if (abs(off.y) < 0.35F) sum += share * c.z; // else it lay under a roof, and never got wet
+    }
+    [branch] if (low > 0.0F) sum += low * RainOpen(p); // on a slope, or under something low: the shadow map is finer
+    return lerp(sum, saturate(gWet.x), edge);
+}
+
 // The slope of the rings that drops draw on standing water
 float2 RainRings(float2 p, float seconds, float rain) {
     float2 slope = 0.0F.xx;
@@ -34,13 +52,13 @@ float2 RainRings(float2 p, float seconds, float rain) {
 
 void WetGround(inout float3 base, inout float rough, inout float3 n, inout float specular, float metallic, float3 p, float3 face, float away) {
     const float runs = smoothstep(-0.30F, 0.45F, face.y); if (runs <= 0.0F) return;
-    const float wet = saturate(gWet.x) * runs * RainOpen(p + face * 0.03F); if (wet <= 0.0F) return;
+    const float here = WetHere(p + face * 0.03F), wet = here * runs; if (wet <= 0.0F) return;
     const float pores = saturate((rough - 0.22F) / 0.5F) * (1.0F - metallic);
     base *= lerp(1.0F, 0.60F, wet * pores); base = max(lerp(dot(base, float3(0.30F, 0.59F, 0.11F)).xxx, base, 1.0F + 0.22F * wet * pores), 0.0F.xxx);
     rough = lerp(rough, min(rough, 0.13F + 0.34F * rough), 0.85F * wet);
     [branch] if (gWet.y > 0.0F && face.y > 0.94F) {
         const float hollow = 0.60F * SkyNoise(p.xz * 0.62F + 3.7F) + 0.27F * SkyNoise(p.xz * 1.9F + 9.1F) + 0.13F * SkyNoise(p.xz * 6.3F);
-        const float much = saturate(gWet.x) * gWet.y, brim = lerp(0.92F, 0.59F, saturate(much)) - 0.17F * saturate(much - 1.0F);
+        const float much = here * gWet.y, brim = lerp(0.92F, 0.59F, saturate(much)) - 0.17F * saturate(much - 1.0F);
         const float water = smoothstep(brim, brim + 0.035F, hollow) * smoothstep(0.94F, 0.985F, face.y) * smoothstep(0.25F, 0.7F, wet);
         if (water > 0.0F) {
             const float near = 1.0F - smoothstep(7.0F, 16.0F, away); float2 slope = 0.0F.xx;

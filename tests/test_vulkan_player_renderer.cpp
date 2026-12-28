@@ -371,21 +371,34 @@ int run() {
         }
         // Towers and seas stand in the world: there are clouds on every side, and one can rise into them. From far up, too, a ray goes where it should.
         const auto eye_ = sky.camera.position;
-        for (const char* name : {"sunset-tower", "silver-tower", "cloud-sea", "golden-cloud-sea"}) {
+        for (const char* name : {"sunset-tower", "silver-tower", "cloud-sea", "golden-cloud-sea", "anvil", "lenticular", "virga", "lightning", "iridescent", "nacreous"}) {
             sky.objects = {}; sky.environment.weather = {}; sky.environment.weather.high = sky.environment.weather.middle = 0.0F; sky.environment.weather.fade = 0.0F;
             for (const auto& [x, z] : {std::pair{1.0F, 0.0F}, {-1.0F, 0.0F}, {0.0F, 1.0F}, {0.0F, -1.0F}}) {
-                sky.camera.position = {0.0F, 2.0F, 0.0F}; sky.camera.target = {x, 2.35F, z};
+                sky.camera.position = {0.0F, 2.0F, 0.0F}; sky.camera.target = {x, name[0] == 'i' ? 2.9F : 2.45F, z};
                 sky.environment.weather.cover = 1.0F; const auto cloudy = at(name, 600.0);
-                sky.environment.weather.cover = 0.0F; require(apart(cloudy, at(name, 600.0)) > 1.0, std::string("clouds stand on every side: ") + name);
+                sky.environment.weather.cover = 0.0F; const double seen = apart(cloudy, at(name, 600.0)); // 0 without clouds; between broken ones there are gaps
+                require(seen > 0.5, std::string("clouds stand on every side: ") + name + ", " + std::to_string(seen));
             }
             sky.environment.weather.cover = 1.0F; const auto fields = at(name, 600.0);
+            if (name[1] == 'i' || name[0] == 'i' || (name[0] == 'n')) { if (std::string(name) != "silver-tower" && std::string(name) != "virga") continue; } // these are painted
             sky.environment.weather.shapes = 0.0F; require(at(name, 600.0) != fields, std::string("the painted sky is another one: ") + name);
             sky.environment.weather.shapes = 1.0F;
+            sky.environment.weather.change = 0.0F; const auto fixed = at(name, 600.0); sky.environment.weather.wind = 0.0F; const auto calm = at(name, 600.0);
+            if (std::string(name) != "anvil") require(at(name, 900.0) == calm, std::string("without wind and change clouds stay as they are: ") + name); // its lightning goes on
+            sky.environment.weather.change = 1.0F; const auto then = at(name, 600.0); require(at(name, 900.0) != then, std::string("clouds change their shape: ") + name); sky.environment.weather.wind = 1.0F; (void)fixed;
             if (name[0] == 's') { // the fields repeat every 24 km, so the view from there is the same, unless rays go astray far from the origin
                 sky.camera.position = {0.0F, 9000.0F, 0.0F}; sky.camera.target = {1.0F, 8999.7F, 0.3F}; const auto here = at(name, 600.0);
                 sky.camera.position.x += 24000.0F; sky.camera.target.x += 24000.0F; const double off = apart(here, at(name, 600.0));
                 require(off < 2.0, std::string("far away rays go where they should: ") + name + " " + std::to_string(off));
             }
+        }
+        // Decks can be risen through: painted below, grey within, a sea of clouds above that hides the ground
+        for (const char* name : {"coastal", "mammatus", "nimbostratus", "asperitas"}) {
+            sky.environment.weather = {}; sky.environment.weather.fade = 0.0F; sky.environment.weather.high = sky.environment.weather.middle = sky.environment.weather.rain = 0.0F;
+            const float base = ::rtp::atmo::get_weather_preset(*weather_preset({.sky = sky_named(name)})).cloud_base_m;
+            const auto spread = [&](float height, float look) { sky.camera.position = {0.0F, height, 0.0F}; sky.camera.target = {1.0F, height + look, 0.2F}; const auto a = at(name, 600.0); double sum = 0.0, square = 0.0; for (std::size_t i = 1; i < a.size(); i += 4U) { sum += a[i]; square += double(a[i]) * a[i]; } const double n = static_cast<double>(a.size() / 4U); return std::sqrt(std::max(square / n - sum * sum / n / n, 0.0)); };
+            const double within = spread(base + 60.0F, 0.0F), over = spread(base + 2600.0F, -0.25F);
+            require(within < 8.0 && over > within + 2.0, std::string("one rises through the deck: ") + name + " " + std::to_string(within) + " " + std::to_string(over));
         }
         sky.objects = objects; sky.camera.position = eye_; sky.camera.target = originalTarget; sky.environment.weather = {}; sky.environment.weather.wet = 0.0F; sky.environment.weather.rain = 0.0F;
         // The ground gets wet where rain can reach it, and stays dry under a roof.
@@ -396,6 +409,18 @@ int run() {
         require(ground(false, 1.0F) != ground(false, 0.0F), "rain wets the ground");
         const double open_ = apart(ground(false, 1.0F), ground(false, 0.0F)), covered = apart(ground(true, 1.0F), ground(true, 0.0F));
         require(covered < 0.1 * open_, "it stays dry under a roof: " + std::to_string(covered) + " of " + std::to_string(open_));
+        // Each place remembers: a floor whose roof goes after the rain is dry, a wet one stays wet when a roof comes, and both dry in time.
+        const auto after = [&](bool before, bool now, double later) {
+            sky.environment.weather.wet = -1.0F; sky.environment.weather.rain = 1.0F; sky.objects = before ? std::span<const GameRenderObject>(roofed) : objects;
+            (void)at("calm", 50.0); for (int i = 1; i < 4; ++i) (void)at("calm", 50.0 + i);
+            sky.environment.weather.rain = 0.0F; sky.objects = now ? std::span<const GameRenderObject>(roofed) : objects; auto seen = at("calm", 53.2);
+            for (double t = 63.0; t < 53.2 + later; t += 10.0) seen = at("calm", t);
+            return seen;
+        };
+        const auto dryOpen = ground(false, 0.0F), dryRoofed = ground(true, 0.0F); const double wetOpen = apart(after(false, false, 0.0), dryOpen), opened = apart(after(true, false, 0.0), dryOpen);
+        require(opened < 0.15 * wetOpen, "a floor that lay under a roof is dry when the roof goes: " + std::to_string(opened) + " of " + std::to_string(wetOpen));
+        const double shut = apart(after(false, true, 0.0), dryRoofed); require(shut > 0.4 * wetOpen, "a wet floor stays wet when a roof comes: " + std::to_string(shut) + " of " + std::to_string(wetOpen));
+        const double later = apart(after(false, false, 75.0), dryOpen); require(later < 0.1 * wetOpen, "and it dries: " + std::to_string(later) + " of " + std::to_string(wetOpen));
     }
 
     CpuPlayerRendererOptions cpuOptions;

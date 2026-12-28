@@ -2213,6 +2213,12 @@
           "register": "s16"
         },
         {
+          "name": "gWetMapSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s24"
+        },
+        {
           "name": "gDiffuseIrradiance",
           "kind": "sampled_texture",
           "access": "read",
@@ -2355,6 +2361,12 @@
           "kind": "storage_buffer",
           "access": "read",
           "register": "t50"
+        },
+        {
+          "name": "gWetMap",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t62"
         }
       ],
       "vulkan_bindings": [
@@ -4011,6 +4023,57 @@
           "kind": "sampled_texture",
           "access": "read",
           "register": "t13"
+        }
+      ]
+    },
+    {
+      "name": "player_wet_map_ps",
+      "source": "player_wet_map_ps.hlsl",
+      "stage": "pixel",
+      "entry": "main",
+      "profile": "ps_6_0",
+      "bindings": [
+        {
+          "name": "PlayerWetMapConstants",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b0"
+        },
+        {
+          "name": "gStillSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s0"
+        },
+        {
+          "name": "gMovingSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s1"
+        },
+        {
+          "name": "gBeforeSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s2"
+        },
+        {
+          "name": "gStill",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t0"
+        },
+        {
+          "name": "gMoving",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t1"
+        },
+        {
+          "name": "gBefore",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t2"
         }
       ]
     },
@@ -5985,6 +6048,12 @@
           "register": "s23"
         },
         {
+          "name": "gWetMapSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s24"
+        },
+        {
           "name": "gDiffuseIrradiance",
           "kind": "sampled_texture",
           "access": "read",
@@ -6139,6 +6208,12 @@
           "kind": "storage_buffer",
           "access": "read",
           "register": "t61"
+        },
+        {
+          "name": "gWetMap",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t62"
         },
         {
           "name": "gLeafColor",

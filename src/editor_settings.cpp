@@ -878,7 +878,8 @@ EditorSettingsRegistry EditorSettingsRegistry::make_default() {
             float_setting("weather.fade","Rendering","Weather","Change of Sky",5.0,0.0,120.0,0.5,"Seconds in which one sky turns into another; 0 is at once."),
             float_setting("weather.wet","Rendering","Weather","Wet Ground",-1.0,-1.0,1.0,0.05,"0 is dry, 1 soaked; below 0 the ground follows the rain and dries afterwards."),
             float_setting("weather.puddles","Rendering","Weather","Puddles",1.0,0.0,2.0,0.05,"How much water stands in hollows of wet, level ground: 0 is none."),
-            float_setting("weather.shapes","Rendering","Weather","Cloud Shapes",1.0,0.0,1.0,1.0,"Towers and seas of clouds: 1 stand in the world and can be seen from all sides, 0 are painted for one view."),
+            float_setting("weather.shapes","Rendering","Weather","Cloud Shapes",1.0,0.0,1.0,1.0,"Towers, storms, lenses, virga and seas of clouds: 1 stand in the world and can be seen from all sides, 0 are painted."),
+            float_setting("weather.change","Rendering","Weather","Cloud Change",1.0,0.0,20.0,0.5,"How fast clouds swell and shrink: 0 they keep their shape, 1 as in nature, 20 as in a time lapse."),
             integer_setting("render.cloud_steps","Rendering","Weather","Cloud Steps",0,0,256,4,"Steps a ray takes through ray-marched clouds: fewer are faster and grainier, more are finer; 0 is what each sky was drawn for."),
         });
     }

@@ -2,8 +2,8 @@
 
 DVE has a preset for each of the 15 sky references, plus four general weather presets
 and five additions that fill gaps in the library. The captures match cloud silhouette
-and palette by eye. Several featured formations use a preferred viewing direction and
-art-directed light, so they can drift and evolve while retaining their composition.
+and palette by eye. Every sky can be looked at from all sides; only the colours of `iridescent`
+keep to one side, as they do near the sun. The light is art-directed.
 The foregrounds from the references are outside the sky presets.
 
 | Reference batch | Presets in photo order |
@@ -38,7 +38,7 @@ keeps the sky as it was drawn. Only the Vulkan player draws weather; the editor'
 | `cover` | WeatherCover | 0 to 2 | how much of the sky is cloud: 0 none, 1 as drawn, 2 much more |
 | `density` | WeatherDensity | 0.1 to 4 | how solid the clouds are; below 1 thin and see-through. Decks that close the whole sky (`coastal`, `mammatus`, `nimbostratus`, `asperitas`) get no more solid above 1 |
 | `darkness` | WeatherDarkness | 0 to 3 | 0 is twice as bright, 1 as drawn, 2 half as bright |
-| `height` | WeatherHeight | 0.25 to 4 | times the height of the clouds; higher ones look smaller. Skies composed as one picture, such as the towers and `lenticular`, rise and stretch instead |
+| `height` | WeatherHeight | 0.25 to 4 | times the height of the clouds; higher ones look smaller. Skies that are painted as one picture, such as `iridescent`, rise and stretch instead |
 | `wind` | WeatherWind | 0 to 8 | times the wind that moves clouds and slants the rain |
 | `haze` | WeatherHaze | 0 to 8 | above 1 the clouds sink into haze towards the horizon |
 | `rain` | WeatherRain | 0 to 1 | how hard it rains under any sky; -1, the default, is what the sky was drawn with |
@@ -50,7 +50,8 @@ keeps the sky as it was drawn. Only the Vulkan player draws weather; the editor'
 | `fade` | WeatherFade | 0 to 120 | seconds in which one sky turns into another, 5 by default; 0 at once |
 | `wet` | WeatherWet | 0 to 1 | how wet the ground is; -1, the default, follows the rain: soaked in 12 seconds, dry a minute after it |
 | `puddles` | WeatherPuddles | 0 to 2 | how much water stands in the hollows of wet, level ground: 0 none |
-| `shapes` | WeatherShapes | 0 or 1 | the four towers and seas of clouds: 1 stand in the world and can be seen from all sides, 0 are the one picture they were composed as |
+| `shapes` | WeatherShapes | 0 or 1 | towers, seas, storms, lenses and virga: 1 stand in the world and can be seen from all sides, 0 are painted. With 0 there is nothing above the closed decks either |
+| `change` | WeatherChange | 0 to 20 | how fast clouds swell, shrink and boil: 0 they keep their shape, 1 as in nature, 20 as in a time lapse |
 
 The later one wins: the project's settings, then the script, then the `.veg` file, then the command line. The editor's
 settings go into `game_settings.txt` with `dve_export_scene --project-root DIR --game-settings-output FILE`.
@@ -73,17 +74,26 @@ below, and they are lit a little longer after sunset. How much of both a sky has
 `dve/weather_light.hpp`; decks that close the sky show them only where they are torn open. `nacreous` has none, for
 nothing is higher. `high=0,middle=0` is the sky as it was before, and they go with the other clouds when `cover` nears 0.
 
-## Towers and seas of clouds as fields
+## Clouds as fields
 
-`sunset-tower`, `silver-tower`, `cloud-sea` and `golden-cloud-sea` stand in the world: turn round, walk under them, rise into them
-or look down on them. They are kept as three blocks of numbers that `src/player/cloud_shapes.cpp` bakes when such a sky is first
+Seven skies stand in the world: turn round, walk under them, rise into them or look down on them.
+
+| Formation | Skies |
+| --- | --- |
+| towers | `sunset-tower`, `silver-tower` |
+| sea | `cloud-sea`, `golden-cloud-sea`, and what lies above a closed deck |
+| storm | `anvil`: two thunderstorms that spread out under the top of the weather, with shafts of rain and lightning inside and below |
+| lenses | `lenticular`: stacks of smooth lenses that stay where they are while the wind blows through them |
+| banks | `virga`: flat banks with streaks of rain that fall behind and dry up |
+
+They are kept as three blocks of numbers that `src/player/cloud_shapes.cpp` bakes when such a sky is first
 asked for (about a second) and that repeat every 24 km:
 
 | Field | Size | What for |
 | --- | --- | --- |
-| distance, density, kind of edge | 128 x 128 x 128, half of it for towers and half for seas | the distance to the nearest cloud lets rays leap through empty air; the density says how thick the cloud is, 0 at the rim to 1 in the core |
+| distance, density, kind of edge | 128 x 64 x 128, and room for a second one while one sky turns into another | the distance to the nearest cloud lets rays leap through empty air; the density says how thick the cloud is, 0 at the rim to 1 in the core |
 | noise | 128 x 64 x 128 | wisps and round heads that eat into the density: much where it is thin, nothing in the core. Three sizes of it, the finer ones only near the eye |
-| light | 64 x 64 x 64 | how much cloud lies towards the sun; baked again when the sun has gone round by 3 degrees |
+| light | 64 x 32 x 64, twice | how much cloud lies towards the sun; baked again when the sun has gone round by 3 degrees |
 
 Every look into cloud takes the light from the third block and two more looks nearby, so that billows shade each other. Light that
 was scattered many times is a second, slower fade. Steps grow with the distance, and are smaller at the rim of a cloud.
@@ -93,9 +103,23 @@ round heads, and there is no data from it here. `shapes=0` brings back the paint
 On an Arc B580 at 1280x720 the sky of `sunset-tower` took 1.7 to 2.2 ms in two runs, against 4.9 ms painted; with `--cloud-reuse off`
 7.9 ms against 9.3 to 11.5 ms (medians of 80 frames, looking up at the clouds from the ground).
 
-The sun of these skies stands as high as suits them, wherever the scene's sun is; only its direction round the horizon counts.
-Before the scene (a hill in the mist, an aircraft in a cloud) clouds are drawn for the first four skies, `cumulus`, `highlands` and these four.
-The other skies are painted and stay a backdrop.
+The sun of the towers, the seas, `anvil` and `virga` stands as high as suits them, wherever the scene's sun is; only its direction
+round the horizon counts. The lenses and the seas above decks follow the scene's sun.
+
+Lightning in `anvil` lights up the cloud from within. During the second of a flash the whole sky is drawn anew in every frame.
+
+## Rising through the clouds
+
+Every sky has an above. The closed decks (`coastal`, `lightning`, `asperitas`, `mammatus`, `nimbostratus`) are painted from below;
+who climbs into one is wrapped in fog and comes out over a sea of clouds in the light of the scene's sun. The thin layers
+(`cirrus`, `dusk`, `altocumulus`, `iridescent`, `nacreous`, `cirrostratus`) are seen from above as a veil or a field of cloudlets below. Clouds are
+drawn before the scene, too: a hill in the mist, an aircraft in a cloud.
+
+## Clouds change their shape
+
+Real clouds live for minutes. In the fields some heads swell while others shrink, over about ten minutes, and the billows rise
+through them; `cumulus` and `highlands` do the same. The dial `change` sets the pace, by the clock of the weather, and 0 stops it.
+A cloud never grows by more than 170 m, so the field still tells rays how far they can leap.
 
 ## Rain on the ground
 
@@ -104,8 +128,12 @@ The other skies are painted and stay a backdrop.
   Further away everything lies open. There is no such map where the scene has no shadow maps.
 - What lies open gets wet (`common/wet_ground.hlsli`): porous materials darken, all of them get smoother, and water stands in
   puddles on level ground, with the rings of the drops while it rains. Polygons, voxels, plants and bark take part; crystals and
-  the solid stones do not. Undersides stay dry. The wetness belongs to the weather, not to a place: what was under a roof while it
-  rained is wet as soon as the roof is gone, and dry again below a new one.
+  the solid stones do not. Undersides stay dry.
+- Each place remembers how wet it is, in a map that lies over the ground like the one that finds the roofs (`player_wet_map_ps.hlsl`; half
+  as fine, 13 cm to a texel by default). A floor whose roof is broken after the rain is dry; a wet floor over which a
+  roof comes stays wet, and dries three times as slowly as open ground. For each spot it knows two surfaces, such as a roof and the floor
+  below. It forgets what is more than 32 m away, and everything when the clock of the weather jumps; ground it has not seen is
+  as wet as the weather says. With `wet` set to a number, in averaged frames and without shadow maps the wetness is the same everywhere.
 - Drops burst on level ground within about 10 m of the camera.
 - The flash of `lightning`, and fainter that of `anvil`, lights the ground too, in time with the sky (dial `ground`).
 
@@ -180,10 +208,9 @@ files `cloud_steps=32`. The command line goes before all of them. It works toget
 
 | Change | What it buys | How to test it |
 | --- | --- | --- |
-| Keep wetness per place | Ground that was sheltered while it rained stays dry when the shelter goes. | Break a roof after the rain and look at the floor below it. |
-| Let every sky be seen from all sides | The towers and seas of clouds can be, the other composed skies (`anvil`, `lenticular`, `virga` and others) still face one way. | Turn once around under each of them. |
-| Clouds that one can fly through, for painted skies too | They are a backdrop. | Rise through a deck. |
-| Clouds that change their shape | Fields drift, but do not grow. | Watch one tower for ten minutes. |
+| Water that runs off | Roofs and branches drip after the rain, and walls get streaks. | Stand under an eave while it rains. |
+| Decks with depth | Closed decks are painted from below; from close by they show no billows. | Rise slowly to 100 m below `mammatus`. |
+| Wetness that lasts | What lies further away than 32 m, and saved games, know only how wet the weather is. | Walk 50 m away and back within a minute after the rain. |
 
 ## Cloud cost and fidelity
 
@@ -238,9 +265,8 @@ scene depth buffer and tests each against a map of what the rain meets first.
    overdraw as well as simulation cost.
    [Lagarde, Observe Rainy World](https://seblagarde.wordpress.com/2012/12/10/observe-rainy-world/) · [Lagarde, Dynamic Rain and Its Effects](https://seblagarde.wordpress.com/2012/12/27/water-drop-2a-dynamic-rain-and-its-effects/)
 
-3. **Remember wetness.** Persist wetness in world or surface space with a drying
-   time and clear invalid samples when voxels are removed. Use a small pooled
-   wetness texture or sparse tiles before adding per-voxel state.
+3. **Wetness in the voxels.** The map of the wet ground follows the camera and knows two surfaces above each other. Sparse tiles in world
+   space would keep places that the camera leaves, and rooms on several floors.
    [Lagarde, Physically Based Wet Surfaces](https://seblagarde.wordpress.com/2013/03/19/water-drop-3a-physically-based-wet-surfaces/)
 
 ## Acceptance scenes

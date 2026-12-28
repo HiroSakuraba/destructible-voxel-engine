@@ -95,6 +95,7 @@ public:
     [[nodiscard]] GraphicsPipelineHandle create_graphics_pipeline_async(const GraphicsPipelineDesc&,
                                                                          std::string* = nullptr) override;
     [[nodiscard]] PipelineBuildState graphics_pipeline_state(GraphicsPipelineHandle, std::string* = nullptr) override;
+    [[nodiscard]] PipelineBuildState wait_graphics_pipeline(GraphicsPipelineHandle, std::string* = nullptr) override;
     bool destroy_graphics_pipeline(GraphicsPipelineHandle, std::string* = nullptr) override;
 
     [[nodiscard]] CommandListHandle begin_commands(QueueKind, std::string_view, std::string* = nullptr) override;

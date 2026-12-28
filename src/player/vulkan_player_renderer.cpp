@@ -2858,7 +2858,8 @@ private:
         std::string why;
         // Pictures that are kept or compared must not depend on how fast the driver is
         const bool wait = options_.captureFrames || options_.surface.kind == platform::NativeSurfaceKind::Unavailable;
-        const rhi::PipelineBuildState state = crystals_->prepare(wait, *object.crystals, &why);
+        const bool guide = options_.denoiser != nullptr && options_.temporalAntiAliasing;
+        const rhi::PipelineBuildState state = crystals_->prepare(wait, guide, *object.crystals, &why);
         if (state == rhi::PipelineBuildState::Building) return false;
         CrystalPass::Split* split = state == rhi::PipelineBuildState::Failed ? nullptr : crystals_->split(object, cell, matrix, materials, &why);
         if (split == nullptr) {

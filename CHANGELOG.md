@@ -2,7 +2,8 @@
 
 - Graphics drivers translate every shader the first time it is used on a computer. They now work on several at once, where each waited for the one before: the gem workshop with its opal shows its first picture after 56 seconds instead of 160 on a Core i7-4790K with an Arc B580. Later starts take 4 seconds, as before.
 - Clear crystals, cut gems and opals each have a shader of their own. The driver needs 27 seconds for the one of opals, and 73 for the one that could do them all, which is left to objects that hold several kinds. In a window the game runs on meanwhile, with the stone drawn opaque.
-- What took the driver long is saved at once, not only when the game is left.
+- What took the driver long is saved as soon as the other shaders are made, not only when the game is left.
+- If a driver will not make a crystal shader, the stone is drawn opaque and the game goes on, also without a window.
 - `DVE_PSO_TIMES=1` prints how long each shader took.
 
 # Unreleased — Processor and graphics card work at the same time (Vulkan)

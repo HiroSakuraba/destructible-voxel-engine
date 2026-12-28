@@ -709,6 +709,13 @@ struct VulkanDevice::Impl {
     std::filesystem::path pipelineCacheFile;
     pso::Identity cacheIdentity{};
     VulkanPipelineCacheStats cacheStats{};
+    // Compiles running on other threads, which are adding to the cache meanwhile. The cache is
+    // only read back for saving once none are: reading it under a compile can miss what that
+    // compile made, or be refused for want of room. A save that is due waits for that moment.
+    std::atomic<std::uint32_t> pipelineBuildsInFlight{};
+    bool pipelineCacheSaveWanted{}; // a long compile finished since the last save
+    std::size_t pipelineCacheSavedBytes{}; // what was last written, to not write it again
+    std::uint64_t pipelineCacheSavedChecksum{};
     vk::Queue queue{};
     vk::CommandPool commandPool{};
     std::uint32_t queueFamily{};
@@ -801,8 +808,12 @@ struct VulkanDevice::Impl {
         slot.buildingFragment = {}; slot.buildingVertex = {};
         slot.pipeline = built.pipeline;
         count_graphics_build(built.nanoseconds);
-        // What took long is written down at once, in case the game is not left in the ordinary way
-        if (built.result == vk::Success && built.nanoseconds > 2'000'000'000U) (void)flush_pipeline_cache();
+        // What took long is written down as soon as no other shader is still being made, in
+        // case the game is not left in the ordinary way. Reading the cache back while another
+        // thread is still adding to it can lose exactly that work.
+        if (built.result == vk::Success && built.nanoseconds > 2'000'000'000U)
+            pipelineCacheSaveWanted = true;
+        save_pipeline_cache_when_quiet();
         return check(built.result, "vkCreateGraphicsPipelines", error);
     }
 
@@ -1267,18 +1278,40 @@ struct VulkanDevice::Impl {
         reason.clear();
     }
 
-    [[nodiscard]] bool flush_pipeline_cache() noexcept {
+    // A save that is due, once no compile is still adding to the cache
+    void save_pipeline_cache_when_quiet() noexcept {
+        if (pipelineCacheSaveWanted && pipelineBuildsInFlight.load() == 0U)
+            (void)flush_pipeline_cache();
+    }
+
+    // False while compiles are still running: the save is remembered and happens when the
+    // last of them is taken over (finish_build), or at shutdown. `force` is shutdown's, after
+    // every build has been waited for.
+    [[nodiscard]] bool flush_pipeline_cache(bool force = false) noexcept {
         try {
         if(!device || !pipelineCache || pipelineCacheFile.empty() ||
            !fn.getPipelineCacheData || status==DeviceStatus::Lost)return false;
-        std::size_t size=0U;
-        if(fn.getPipelineCacheData(device,pipelineCache,&size,nullptr)!=vk::Success ||
-           size<32U || size>pso::kMaximumDriverCacheBytes)return false;
-        std::vector<std::byte> bytes(size);
-        if(fn.getPipelineCacheData(device,pipelineCache,&size,bytes.data())!=vk::Success ||
-           size<32U || size>bytes.size())return false;
-        bytes.resize(size);
+        if(!force && pipelineBuildsInFlight.load() != 0U) {
+            pipelineCacheSaveWanted = true;
+            return false;
+        }
+        std::vector<std::byte> bytes;
+        const auto fetch = [this](std::size_t* size, std::byte* data) {
+            const vk::Result result = fn.getPipelineCacheData(device, pipelineCache, size, data);
+            return result == vk::Success ? pso::CacheFetch::Success
+                 : result == vk::Incomplete ? pso::CacheFetch::Incomplete
+                 : pso::CacheFetch::Failed;
+        };
+        if(!pso::fetch_driver_cache(fetch, bytes))return false;
+        const std::uint64_t checksum = pso::checksum(bytes);
+        if(bytes.size() == pipelineCacheSavedBytes && checksum == pipelineCacheSavedChecksum) {
+            pipelineCacheSaveWanted = false;
+            return true; // already on disk, byte for byte
+        }
         if(!pso::save(pipelineCacheFile,cacheIdentity,bytes))return false;
+        pipelineCacheSavedBytes = bytes.size();
+        pipelineCacheSavedChecksum = checksum;
+        pipelineCacheSaveWanted = false;
         cacheStats.diskSaveSucceeded=true;
         cacheStats.diskSavedBytes=bytes.size();
         return true;
@@ -1290,7 +1323,7 @@ struct VulkanDevice::Impl {
         for (auto& slot : graphicsPipelines) if (slot.alive && slot.building.valid()) (void)finish_build(slot, nullptr);
         if (device && fn.deviceWaitIdle) (void)fn.deviceWaitIdle(device);
         drop_overlap();
-        (void)flush_pipeline_cache();
+        (void)flush_pipeline_cache(true); // every build above has been waited for
         if (device) {
             for (auto& slot : swapchains) {
                 if (!slot.alive) continue;
@@ -3098,8 +3131,10 @@ ComputePipelineHandle VulkanDevice::create_compute_pipeline(const ComputePipelin
             vk::StructureTypeComputePipelineCreateInfo, nullptr, 0U, stage,
             pipelineLayout, 0U, -1};
         const auto start=std::chrono::steady_clock::now();
+        ++impl_->pipelineBuildsInFlight;
         const auto native=impl_->fn.createComputePipelines(impl_->device,
                                   impl_->pipelineCache,1U,&info,nullptr,&pipeline);
+        --impl_->pipelineBuildsInFlight;
         const auto elapsed=static_cast<std::uint64_t>(std::chrono::duration_cast<
             std::chrono::nanoseconds>(std::chrono::steady_clock::now()-start).count());
         note_build_time(desc.debugName, elapsed);
@@ -3261,6 +3296,13 @@ PipelineBuildState VulkanDevice::graphics_pipeline_state(GraphicsPipelineHandle 
     return slot->pipeline ? PipelineBuildState::Ready : PipelineBuildState::Failed;
 }
 
+PipelineBuildState VulkanDevice::wait_graphics_pipeline(GraphicsPipelineHandle handle, std::string* error) {
+    auto* slot = impl_->graphics_pipeline(handle, error);
+    if (!slot) return PipelineBuildState::Failed;
+    if (slot->building.valid() && !impl_->finish_build(*slot, error)) return PipelineBuildState::Failed;
+    return slot->pipeline ? PipelineBuildState::Ready : PipelineBuildState::Failed;
+}
+
 GraphicsPipelineHandle VulkanDevice::create_graphics_pipeline_impl(const GraphicsPipelineDesc& desc, bool async,
                                                                     std::string* error) {
     if (!impl_->ready(error)) return {};
@@ -3324,15 +3366,27 @@ GraphicsPipelineHandle VulkanDevice::create_graphics_pipeline_impl(const Graphic
         slot.alive = true; slot.desc = desc; slot.pipeline = {};
         slot.layout = layout; slot.compatibleRenderPass = compatible;
         slot.buildingVertex = vertex; slot.buildingFragment = fragment; slot.waitAtSubmit = false;
-        slot.building = std::async(std::launch::async, [impl = impl_.get(), desc, vertex, fragment, layout, compatible] {
-            return impl->build_graphics_pipeline(desc, vertex, fragment, layout, compatible);
-        });
+        ++impl_->pipelineBuildsInFlight;
+        try {
+            slot.building = std::async(std::launch::async, [impl = impl_.get(), desc, vertex, fragment, layout, compatible] {
+                struct Done { Impl* impl; ~Done() { --impl->pipelineBuildsInFlight; } } done{impl};
+                return impl->build_graphics_pipeline(desc, vertex, fragment, layout, compatible);
+            });
+        } catch (...) {
+            --impl_->pipelineBuildsInFlight;
+            throw;
+        }
         return {index, slot.generation};
     }
     if (ok) {
+        ++impl_->pipelineBuildsInFlight;
         const auto built = impl_->build_graphics_pipeline(desc, vertex, fragment, layout, compatible);
+        --impl_->pipelineBuildsInFlight;
         pipeline = built.pipeline;
         impl_->count_graphics_build(built.nanoseconds);
+        if (built.result == vk::Success && built.nanoseconds > 2'000'000'000U)
+            impl_->pipelineCacheSaveWanted = true;
+        impl_->save_pipeline_cache_when_quiet();
         ok = impl_->check(built.result,"vkCreateGraphicsPipelines",error);
     }
     if (fragment) impl_->fn.destroyShaderModule(impl_->device, fragment, nullptr);

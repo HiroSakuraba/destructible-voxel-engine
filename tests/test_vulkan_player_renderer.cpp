@@ -993,6 +993,43 @@ int run() {
     require(smaller, error);
     require(gpu->readback()->width == 96U && gpu->readback()->height == 64U, "resize did not change readback size");
 
+    // A one-metre radius bound projects to 32 px at two metres with a 90° FOV.
+    CookedPolygonAsset detailed;
+    detailed.materials.emplace_back();
+    detailed.materials[0].name = "detail";
+    detailed.materialBindings.emplace_back();
+    detailed.vertices = {{{-0.6F,-0.8F,0},{0,0,1}}, {{0.6F,-0.8F,0},{0,0,1}},
+                         {{0,0.8F,0},{0,0,1}}};
+    detailed.indices = {0,1,2};
+    detailed.submeshes = {{"test",0,3,0}};
+    detailed.bounds = {{-0.6F,-0.8F,0},{0.6F,0.8F,0}};
+    detailed.contentHash = polygon_asset_content_hash(detailed);
+    auto coarse = detailed;
+    coarse.materials[0].baseColor = {0.2F,0.8F,0.2F,1};
+    coarse.contentHash = polygon_asset_content_hash(coarse);
+    const std::array<PolygonLodLevel,2> levels{{{&coarse,0},{&detailed,32}}};
+    GameRenderObject instance;
+    instance.kind = GameGeometryKind::Polygon;
+    instance.id = 77;
+    instance.polygon = &detailed;
+    instance.polygonLods = levels;
+    auto lodView = view;
+    lodView.objects = std::span(&instance,1);
+    lodView.camera.target = {0,0,0};
+    lodView.camera.verticalFieldOfViewRadians = 1.5707963F;
+    const auto select = [&](float depth, bool expectCoarse) {
+        lodView.camera.position = {0,0,depth};
+        require(gpu->render(lodView,&error) && gpu->present(&error), "LOD frame: " + error);
+        require(gpu->last_stats().polygons.lodSelections == (expectCoarse ? 1U : 0U),
+                "unexpected polygon LOD at depth " + std::to_string(depth));
+    };
+    select(3.0F,true);
+    select(1.9F,true);
+    select(1.6F,false);
+    select(2.1F,false);
+    select(3.0F,true);
+    select(1.01F,false);
+
     std::cout << "Vulkan player renderer tests passed\n";
     return dve::testing::exit_code(false);
 }

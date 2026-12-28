@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <exception>
 #include <utility>
+#include <unordered_map>
 
 #include "dve/dvox.hpp"
 #include "dve/polygon_asset.hpp"
@@ -31,7 +32,7 @@ struct StagedObject {
     std::string assetPath;
     std::uint64_t contentHash{};
     std::optional<CookedVoxelAsset> asset;
-    std::optional<CookedPolygonAsset> polygon;
+    std::shared_ptr<const GameWorld::SharedPolygon> polygon;
     std::shared_ptr<const RiggedModelAsset> rig;
 };
 
@@ -77,6 +78,14 @@ GameSceneLoadResult load_scene_into_game_world(
     // Stage: read + decode + validate every asset before creating any object.
     std::vector<StagedObject> staged;
     staged.reserve(manifest->objects.size());
+    // Hashes accelerate lookup. Match the serialized bytes too, including
+    // embedded textures and material overrides, before sharing a shape.
+    struct MeshEntry {
+        std::vector<std::byte> bytes;
+        std::shared_ptr<const GameWorld::SharedPolygon> geometry;
+        std::string lodPath;
+    };
+    std::unordered_map<std::uint64_t, std::vector<MeshEntry>> meshes;
     for (RuntimeSceneObjectMetadata& metadata : manifest->objects) {
         StagedObject item;
         const auto assetPath = resolve_content_sibling(*manifestPath, metadata.relativeFile.generic_string(), &pathError);
@@ -110,7 +119,14 @@ GameSceneLoadResult load_scene_into_game_world(
                 }
             }
             item.asset = std::move(cooked.voxels);
-            item.polygon = std::move(cooked.polygons);
+            if (cooked.polygons) {
+                std::string error;
+                item.polygon = GameWorld::prepare_polygon(std::move(*cooked.polygons), &error);
+                if (!item.polygon) {
+                    result.error = {RuntimeSceneErrorCode::DvoxReadFailed, error, item.assetPath, metadata.id};
+                    return result;
+                }
+            }
             item.assetPath = format_solid_graph_source(source); // lets a save make the same thing again
         } else if (metadata.geometry == RuntimeSceneGeometry::Polygon && item.assetPath.ends_with(".dverig")) {
             RiggedModelReadResult rig = read_dverig(*bytes, options.limits.maximumDvoxBytesPerObject);
@@ -120,13 +136,39 @@ GameSceneLoadResult load_scene_into_game_world(
             }
             item.rig = std::make_shared<const RiggedModelAsset>(std::move(rig.asset));
         } else if (metadata.geometry == RuntimeSceneGeometry::Polygon) {
-            PolygonAssetReadResult polygon = read_dmesh(*bytes, options.limits.maximumDvoxBytesPerObject);
-            if (!polygon) {
-                result.error = {RuntimeSceneErrorCode::DvoxReadFailed, "DMESH load failed: " + polygon.error,
-                                item.assetPath, metadata.id};
-                return result;
+            auto& entries = meshes[item.contentHash];
+            // A LOD family is explicitly selected by the .lod0.dmesh suffix.
+            // Identical base meshes in different directories can have different companions.
+            const auto lodPath = item.assetPath.ends_with(".lod0.dmesh") ? item.assetPath : std::string{};
+            const auto match = std::find_if(entries.begin(), entries.end(),
+                [&](const MeshEntry& entry) { return entry.lodPath == lodPath && entry.bytes == *bytes; });
+            if (match != entries.end()) {
+                item.polygon = match->geometry;
+            } else {
+                auto polygon = read_dmesh(*bytes, options.limits.maximumDvoxBytesPerObject);
+                std::vector<CookedPolygonAsset> levels;
+                if (polygon && !lodPath.empty()) {
+                    for (const auto* suffix : {"1.dmesh","2.dmesh"}) {
+                        const auto path = lodPath.substr(0, lodPath.size()-7) + suffix;
+                        const auto data = content.read(path, &readError, options.limits.maximumDvoxBytesPerObject);
+                        if (!data) return failContent(readError, false, metadata.id, "missing polygon LOD");
+                        auto level = read_dmesh(*data, options.limits.maximumDvoxBytesPerObject);
+                        if (!level) {
+                            result.error = {RuntimeSceneErrorCode::DvoxReadFailed,level.error,path,metadata.id};
+                            return result;
+                        }
+                        levels.push_back(std::move(level.asset));
+                    }
+                }
+                if (polygon) item.polygon = GameWorld::prepare_polygon(std::move(polygon.asset), &polygon.error,
+                                                                        std::move(levels));
+                if (!item.polygon) {
+                    result.error = {RuntimeSceneErrorCode::DvoxReadFailed, "DMESH load failed: " + polygon.error,
+                                    item.assetPath, metadata.id};
+                    return result;
+                }
+                entries.push_back({std::move(*bytes), item.polygon, lodPath});
             }
-            item.polygon.emplace(std::move(polygon.asset));
         } else {
             DvoxReadResult read = read_dvox(*bytes, options.limits.maximumDvoxBytesPerObject);
             if (!read.success) {
@@ -189,13 +231,10 @@ GameSceneLoadResult load_scene_into_game_world(
                 loaded.gameObjectId = world.spawn_rigged_asset(
                     std::move(item.rig), metadata.name, metadata.worldTransform, dynamic, metadata.structural,
                     !metadata.generateCollision, &spawnError);
-            } else if (item.polygon && !metadata.generateCollision) {
-                loaded.gameObjectId = world.spawn_visual_polygon_asset(
-                    std::move(*item.polygon), metadata.name, metadata.worldTransform, &spawnError);
             } else if (item.polygon) {
-                loaded.gameObjectId = world.spawn_cooked_polygon_asset(
-                    std::move(*item.polygon), metadata.name, metadata.worldTransform, dynamic, metadata.structural,
-                    &spawnError);
+                loaded.gameObjectId = world.spawn_shared_polygon(
+                    std::move(item.polygon), metadata.name, metadata.worldTransform, dynamic, metadata.structural,
+                    !metadata.generateCollision, &spawnError);
             } else if (item.asset && !metadata.generateCollision) {
                 loaded.gameObjectId = world.spawn_visual_asset(
                     std::move(*item.asset), metadata.name, metadata.worldTransform, &spawnError);

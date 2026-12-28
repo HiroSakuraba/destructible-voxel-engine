@@ -188,6 +188,8 @@ void test_pose(const std::shared_ptr<const RiggedModelAsset>& model) {
     // Half base, half arm: the mean of (1.4, 0.4) and that point turned about (1, 1) = (1.6, 1.4).
     CHECK(near(drawn(*item_for(items, rig, "skin"), 0), {1.5F, 0.9F, 0}));
     CHECK(near(item_for(items, rig, "skin")->mesh->vertices[0].normal, {0, 0, 1}));
+    CHECK(item_for(items, rig, "skin")->restMesh == &model->skin->mesh);
+    CHECK(item_for(items, rig, "skin")->restMesh->indices == item_for(items, rig, "skin")->mesh->indices);
     // The bent copy keeps the checksum its materials are known by; its shape has a number of its own, one for each pose.
     const CookedPolygonAsset* skin = item_for(items, rig, "skin")->mesh;
     const std::uint64_t firstPose = skin->deformation, firstShape = polygon_geometry_key(*skin);

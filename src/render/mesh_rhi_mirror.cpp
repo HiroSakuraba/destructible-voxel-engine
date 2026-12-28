@@ -17,10 +17,10 @@ std::size_t grown_capacity(std::size_t current, std::size_t required) noexcept {
 void set_error(std::string* error, std::string_view text) {
     if (error != nullptr) error->assign(text.begin(), text.end());
 }
-std::vector<GpuPolygonVertex> pack_vertices(const CookedPolygonAsset& asset) {
+std::vector<GpuPolygonVertex> pack_vertices(std::span<const PolygonVertex> vertices) {
     std::vector<GpuPolygonVertex> result;
-    result.reserve(asset.vertices.size());
-    for (const PolygonVertex& v : asset.vertices) {
+    result.reserve(vertices.size());
+    for (const PolygonVertex& v : vertices) {
         result.push_back({v.position.x,v.position.y,v.position.z,
                           v.normal.x,v.normal.y,v.normal.z,
                           v.tangent.x,v.tangent.y,v.tangent.z,v.tangent.w,
@@ -76,16 +76,15 @@ bool MeshRhiMirror::upload_vertices(const CookedPolygonAsset& asset, std::string
     float whole = 0.0F; // stays 0 unless a number is infinite or none
     for (const PolygonVertex& v : asset.vertices) whole += (v.position.x + v.position.y + v.position.z + v.normal.x + v.normal.y + v.normal.z) * 0.0F;
     if (!(whole == 0.0F)) { set_error(error,"polygon vertex contains a non-finite value"); return false; }
-    const auto vertices = pack_vertices(asset);
-    if (!device_.write_buffer(vertexBuffer_,0,std::as_bytes(std::span(vertices)),error)) return false;
-    bounds_ = corner_bounds(asset); stats_.uploadedBytes += vertexBytes_; ++stats_.publications;
+    if (!update_vertices(asset.vertices,error)) return false;
+    bounds_ = corner_bounds(asset);
     return true;
 }
 
 bool MeshRhiMirror::upload(const CookedPolygonAsset& asset, std::string* error) {
     const auto valid = validate_polygon_asset(asset);
     if (!valid) { set_error(error,valid.message); return false; }
-    const auto vertices = pack_vertices(asset);
+    const auto vertices = pack_vertices(asset.vertices);
     const auto draws = pack_draws(asset);
     const auto materials = build_gpu_material_table(asset.materials,error);
     if (!materials) return false;
@@ -104,8 +103,21 @@ bool MeshRhiMirror::upload(const CookedPolygonAsset& asset, std::string* error) 
     contentHash_=asset.contentHash;bounds_=corner_bounds(asset);vertexBytes_=vertexBytes.size();indexBytes_=indexBytes.size();drawBytes_=drawBytes.size();materialBytes_=materialBytes.size();stats_.uploadedBytes+=vertexBytes_+indexBytes_+drawBytes_+materialBytes_;++stats_.publications;return true;
 }
 
+bool MeshRhiMirror::update_vertices(std::span<const PolygonVertex> vertices, std::string* error) {
+    if (!vertexBuffer_ || vertices.size() != vertexBytes_ / sizeof(GpuPolygonVertex)) {
+        set_error(error, "polygon vertex stream requires a matching published mesh");
+        return false;
+    }
+    const auto packed = pack_vertices(vertices);
+    const auto bytes = std::as_bytes(std::span(packed));
+    if (!bytes.empty() && !device_.write_buffer(vertexBuffer_,0,bytes,error)) return false;
+    stats_.uploadedBytes += bytes.size();
+    ++stats_.publications;
+    return true;
+}
+
 bool MeshRhiMirror::readback_matches(const CookedPolygonAsset& asset, std::string* error) {
-    const auto vertices=pack_vertices(asset);const auto draws=pack_draws(asset);const auto materials=build_gpu_material_table(asset.materials,error);if(!materials)return false;
+    const auto vertices=pack_vertices(asset.vertices);const auto draws=pack_draws(asset);const auto materials=build_gpu_material_table(asset.materials,error);if(!materials)return false;
     const std::array<std::pair<rhi::BufferHandle,std::span<const std::byte>>,4> expected{{
         {vertexBuffer_,std::as_bytes(std::span(vertices))},
         {indexBuffer_,std::as_bytes(std::span(asset.indices))},

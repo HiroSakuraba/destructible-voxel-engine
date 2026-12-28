@@ -225,6 +225,58 @@ void test_dmesh_memory_matches_path() {
     if (dve::geometry_kind_supported(dve::GeometryKind::Polygon)) {
         auto byPath = make_world();
         auto byBytes = make_world();
+        // Equal payloads at distinct paths should share geometry while retaining
+        // individual world state. A material edit must produce a separate asset.
+        std::filesystem::copy_file(path, temp / "copy.dmesh");
+        auto edited = asset;
+        edited.materials[0].roughness = 0.37F;
+        edited.contentHash = dve::polygon_asset_content_hash(edited);
+        CHECK(dve::write_dmesh(temp / "edit.dmesh", edited, &error));
+        std::string manifest = R"({"format":"DVOXSCENE","version":1,"name":"Copies","objects":[)";
+        const char* names[]{"tri","copy","edit"};
+        for (int i=0; i<3; ++i) {
+            if (i) manifest += ",";
+            const std::string name = names[i];
+            manifest += "{\"index\":" + std::to_string(i) + ",\"id\":" + std::to_string(i+1) +
+                ",\"name\":\"" + name + "\",\"nodePath\":\"/" + name + "\",\"file\":\"" + name +
+                ".dmesh\",\"parent\":null,\"anchored\":true,\"structural\":false,\"generateCollision\":false,"
+                "\"worldMatrix\":[1,0,0,0,0,1,0,0,0,0,1,0," + std::to_string(i) +
+                ",0,0,1],\"extensions\":{\"version\":1,\"geometry\":\"polygon\"}}";
+        }
+        write_string(temp / "copies.dvoxscene.json", manifest + "]}");
+        auto source = dve::LooseContentSource::open(temp, &error);
+        auto world = make_world();
+        CHECK(source);
+        if (source) {
+            const auto result = dve::load_scene_into_game_world(*source, "copies.dvoxscene.json", *world);
+            CHECK(result);
+            const auto objects = world->render_objects();
+            CHECK(objects.size() == 3U);
+            if (objects.size() == 3U) {
+                CHECK(objects[0].polygon == objects[1].polygon);
+                CHECK(objects[0].polygon != objects[2].polygon);
+                CHECK(objects[0].id != objects[1].id);
+                CHECK(objects[1].transform.position.x == 1.0F);
+                CHECK(world->destroy_object(objects[0].id));
+                CHECK(world->render_objects().front().polygon == objects[1].polygon);
+            }
+        }
+        for (const auto* file : {"tri.lod0.dmesh","tri.lod1.dmesh","tri.lod2.dmesh"})
+            CHECK(dve::write_dmesh(temp/file,asset,&error));
+        const auto pos=manifest.find("tri.dmesh");
+        CHECK(pos!=std::string::npos);
+        if (pos!=std::string::npos) {
+            manifest.replace(pos,9,"tri.lod0.dmesh");
+            write_string(temp/"levels.dvoxscene.json",manifest+"]}");
+            auto lodWorld=make_world();
+            CHECK(dve::load_scene_into_game_world(*source,"levels.dvoxscene.json",*lodWorld));
+            const auto loaded=lodWorld->render_objects();
+            CHECK(loaded.size()==3U);
+            if (loaded.size()==3U) {
+                CHECK(loaded[0].polygonLods.size()==3U);
+                CHECK(loaded[1].polygonLods.empty());
+            }
+        }
         std::string pathError, bytesError;
         const auto idA = byPath->spawn_polygon_asset(path, "tri", {}, false, true, &pathError);
         const auto idB = byBytes->spawn_asset_from_bytes(bytes, ".dmesh", "tri", {}, false, true, &bytesError);

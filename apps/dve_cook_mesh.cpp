@@ -1,4 +1,5 @@
 #include "dve/polygon_asset.hpp"
+#include "dve/peel.hpp"
 
 #include <filesystem>
 #include <iostream>
@@ -16,6 +17,7 @@ void usage() {
                  "  --no-textures\n"
                  "  --keep-missing-normals\n"
                  "  --no-tangents\n"
+                 "  --peel  Convert Peel tangent-space normal green\n"
                  "  --non-strict\n";
 }
 }
@@ -27,6 +29,7 @@ int main(int argc, char** argv) {
         std::filesystem::path output;
         dve::ModelImportOptions importOptions;
         dve::PolygonCookOptions options;
+        bool peel=false;
         for (int i = 2; i < argc; ++i) {
             const std::string_view arg = argv[i];
             if (arg == "--output") output = require_value(i, argc, argv, arg);
@@ -34,12 +37,14 @@ int main(int argc, char** argv) {
             else if (arg == "--no-textures") options.preserveTextures = false;
             else if (arg == "--keep-missing-normals") options.generateMissingNormals = false;
             else if (arg == "--no-tangents") options.generateTangents = false;
+            else if (arg == "--peel") peel=true;
             else if (arg == "--non-strict") importOptions.strict = false;
             else throw std::runtime_error("unknown option: " + std::string(arg));
         }
         if (output.empty()) throw std::runtime_error("--output is required");
         std::vector<dve::ImportDiagnostic> diagnostics;
         dve::CookedPolygonAsset asset = dve::cook_polygon_model(source, importOptions, options, &diagnostics);
+        if (peel) dve::convert_peel_normals(asset);
         for (const auto& diagnostic : diagnostics) {
             std::cerr << dve::to_string(diagnostic.severity) << " [" << diagnostic.code << "] "
                       << diagnostic.message << '\n';

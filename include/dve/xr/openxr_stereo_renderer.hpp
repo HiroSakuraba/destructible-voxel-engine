@@ -11,6 +11,10 @@ struct EyeTarget {
 };
 struct EyeRenderer {
     virtual ~EyeRenderer() = default;
+    // Once per tracked frame, before any image is acquired. Use the pair for
+    // common visibility, LOD and residency decisions. No image is owned here.
+    virtual bool prepare_stereo(const StereoViews&, const std::array<EyeTarget,2>&,
+                                std::string&) { return true; }
     // Draw to the acquired image, using view.pose/fov and the selected image subrect.
     // Before returning (including failure), GPU work that uses this image must be
     // complete and all graphics-API layout/ownership requirements must be satisfied.
@@ -31,6 +35,7 @@ public:
     // A failed wait/release or thrown draw callback can leave an image outstanding. No further
     // rendering should be attempted; the owning application must tear down safely.
     bool poisoned() const noexcept { return poisoned_; }
+    bool tracking_unavailable() const noexcept { return trackingUnavailable_; }
 private:
     XrSession session_;
     XrSpace space_;
@@ -40,5 +45,6 @@ private:
     std::array<XrCompositionLayerProjectionView,2> projectionViews_{};
     XrCompositionLayerProjection projection_{};
     bool poisoned_{};
+    bool trackingUnavailable_{};
 };
 }

@@ -801,6 +801,7 @@ if(DVE_BUILD_RHI)
         src/render/voxel_lighting_plan.cpp
         src/render/cascaded_shadow_map.cpp
         src/render/distance_field.cpp
+        src/render/object_sdf.cpp
         src/render/shadow_triangles.cpp
         src/render/baked_shadows.cpp
         src/render/shadow_volumes.cpp
@@ -4278,6 +4279,9 @@ if(DVE_BUILD_TESTS AND DVE_BUILD_RHI)
     add_executable(dve_distance_field_tests tests/test_distance_field.cpp)
     target_link_libraries(dve_distance_field_tests PRIVATE dve::render_bridge)
     add_test(NAME dve_distance_field_tests COMMAND dve_distance_field_tests)
+    add_executable(dve_object_sdf_tests tests/test_object_sdf.cpp)
+    target_link_libraries(dve_object_sdf_tests PRIVATE dve::render_bridge)
+    add_test(NAME dve_object_sdf_tests COMMAND dve_object_sdf_tests)
     add_executable(dve_cascaded_shadow_map_tests tests/test_cascaded_shadow_map.cpp)
     target_link_libraries(dve_cascaded_shadow_map_tests PRIVATE dve::render_bridge)
     add_test(NAME dve_cascaded_shadow_map_tests COMMAND dve_cascaded_shadow_map_tests)

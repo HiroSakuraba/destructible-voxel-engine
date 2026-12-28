@@ -704,6 +704,7 @@ struct VulkanDevice::Impl {
     bool bcCompressionEnabled{}, etcCompressionEnabled{}, astcCompressionEnabled{};
     bool debugUtilsLabels{};
     DeviceStatistics statistics{};
+    const bool traceWaits = environment_flag("DVE_FRAME_TRACE");
     DeviceStatus status{DeviceStatus::Lost};
     std::string reason{"Vulkan backend has not initialized"};
     std::vector<BufferSlot> buffers;
@@ -1693,9 +1694,15 @@ struct VulkanDevice::Impl {
             vk::StructureTypeSubmitInfo, nullptr, 0U, nullptr, nullptr,
             1U, &commandBuffer, 0U, nullptr};
         bool ok = check(fn.queueSubmit(queue, 1U, &submitInfo, fence), "vkQueueSubmit", error);
-        if (ok) ok = check(fn.waitForFences(device, 1U, &fence, 1U,
-                                            std::numeric_limits<std::uint64_t>::max()),
-                           "vkWaitForFences", error);
+        if (ok) {
+            ++statistics.nativeSubmissions;
+            const auto start = traceWaits ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+            ok = check(fn.waitForFences(device, 1U, &fence, 1U,
+                                        std::numeric_limits<std::uint64_t>::max()),
+                       "vkWaitForFences", error);
+            if (traceWaits) statistics.nativeFenceWaitNs += static_cast<std::uint64_t>(
+                std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-start).count());
+        }
         fn.destroyFence(device, fence, nullptr);
         return ok;
     }
@@ -3950,7 +3957,11 @@ bool VulkanDevice::wait(FenceHandle fence, std::string* error) {
 }
 void VulkanDevice::wait_idle() noexcept {
     if (impl_->device && impl_->fn.deviceWaitIdle) {
-        if (impl_->fn.deviceWaitIdle(impl_->device) == vk::ErrorDeviceLost) {
+        const auto start = impl_->traceWaits ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+        const auto result = impl_->fn.deviceWaitIdle(impl_->device);
+        if (impl_->traceWaits) impl_->statistics.deviceIdleWaitNs += static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-start).count());
+        if (result == vk::ErrorDeviceLost) {
             impl_->status = DeviceStatus::Lost;
             impl_->reason = "vkDeviceWaitIdle reported device loss";
         }

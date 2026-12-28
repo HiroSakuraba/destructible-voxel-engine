@@ -726,6 +726,7 @@ public:
     }
 
     bool render(const PlayerRenderView& view, std::string* error) override {
+        if (traceFrames_) traceStart_ = device_->statistics();
         pass_weather(view); follow_lightning(view); skySun_.reset();
         if (!bolts_ && view.environment.lightKind == RenderEnvironment::LightKind::Scene && view.environment.more_lamps() == 0U && view.environment.vision.sight == RenderEnvironment::Sight::Visible && !view.weather && skyMix_ >= 1.0F && wet_ <= 0.0F) { weather_ = {}; flash_ = 0.0F; return render_seen(view, error); }
         PlayerRenderView other = view; RenderEnvironment& e = other.environment;
@@ -2414,6 +2415,17 @@ public:
             if (!present_swapchain(error)) return false;
             stats_.presentMilliseconds = milliseconds_since(presentStart);
         }
+        if (traceFrames_) {
+            const auto end = device_->statistics();
+            auto& trace = stats_.trace;
+            trace.nativeSubmissions = end.nativeSubmissions - traceStart_.nativeSubmissions;
+            trace.uploadedBytes = end.uploadedBytes - traceStart_.uploadedBytes;
+            trace.readbackBytes = end.readbackBytes - traceStart_.readbackBytes;
+            trace.indexedDraws = end.indexedDrawsExecuted - traceStart_.indexedDrawsExecuted;
+            trace.triangles = end.indexedTrianglesSubmitted - traceStart_.indexedTrianglesSubmitted;
+            trace.fenceWaitMs = (end.nativeFenceWaitNs - traceStart_.nativeFenceWaitNs) / 1.0e6;
+            trace.idleWaitMs = (end.deviceIdleWaitNs - traceStart_.deviceIdleWaitNs) / 1.0e6;
+        }
         return true;
     }
 
@@ -2799,6 +2811,7 @@ private:
         auto& mesh = polygonMeshes_[&asset];
         mesh.lastFrame = frameIndex_;
         if (mesh.mirror && mesh.contentHash == asset.contentHash) return &mesh;
+        const auto start = traceFrames_ ? Clock::now() : Clock::time_point{};
         if (mesh.contentHash != 0U) forget_asset(mesh.bound ? mesh.bound->contentHash : mesh.contentHash);
         if (!mesh.mirror) mesh.mirror = std::make_unique<render::MeshRhiMirror>(*device_);
         mesh.bound.reset();
@@ -2806,7 +2819,13 @@ private:
             auto copy = std::make_unique<CookedPolygonAsset>(asset);
             if (render::bind_voxel_texture_maps(*copy)) { copy->contentHash = polygon_asset_content_hash(*copy); mesh.bound = std::move(copy); }
         }
+        const auto before = mesh.mirror->stats().uploadedBytes;
         if (!mesh.mirror->upload(mesh.bound ? *mesh.bound : asset, error)) return nullptr;
+        if (traceFrames_) {
+            ++stats_.trace.polygonUploads;
+            stats_.trace.polygonBytes += mesh.mirror->stats().uploadedBytes - before;
+            stats_.trace.polygonMs += milliseconds_since(start);
+        }
         mesh.contentHash = asset.contentHash;
         return &mesh;
     }
@@ -2867,6 +2886,7 @@ private:
     // no longer exist (re-meshed voxels, despawned objects) so they do not accumulate.
     void forget_asset(std::uint64_t contentHash) {
         if (!live_.valid()) return;
+        if (traceFrames_) ++stats_.trace.invalidations;
         std::string ignored;
         if (live_.mainMaterials) (void)live_.mainMaterials->invalidate_asset(contentHash, &ignored);
         if (live_.shadowMaterials) (void)live_.shadowMaterials->invalidate_asset(contentHash, &ignored);
@@ -3766,6 +3786,11 @@ private:
     std::vector<std::uint32_t> rtpWords_;
     bool rtpActive_{};
     PlayerRenderStats stats_{};
+    const bool traceFrames_ = [] {
+        const auto* flag = std::getenv("DVE_FRAME_TRACE");
+        return flag && *flag && std::strcmp(flag, "0") != 0;
+    }();
+    rhi::DeviceStatistics traceStart_{};
 };
 
 } // namespace

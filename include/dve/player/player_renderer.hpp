@@ -125,6 +125,13 @@ struct PlayerRenderStats {
     std::uint64_t scaledPolygonAssets{};
     std::uint64_t scaledPolygonCopies{};
     GpuPassTimings gpu;
+    // Per-frame counters for DVE_FRAME_TRACE. The upload scope includes
+    // material rebinding and waits, so these timings can overlap.
+    struct FrameTrace {
+        std::uint64_t polygonUploads{}, polygonBytes{}, invalidations{};
+        std::uint64_t nativeSubmissions{}, uploadedBytes{}, readbackBytes{}, indexedDraws{}, triangles{};
+        double polygonMs{}, fenceWaitMs{}, idleWaitMs{};
+    } trace;
 };
 
 // Receives finished frames (CPU backends). Implementations: SDL streaming texture, memory.

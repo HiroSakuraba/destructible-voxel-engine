@@ -407,7 +407,7 @@ bool record_dashr_shell_frame(
     stats={};
     // The shared constant buffer is rewritten for each frame. Wait for prior
     // submissions that still reference its ranges before reusing them.
-    if (!renderer.retiredBindGroups.empty()) device.wait_idle();
+    if (!renderer.retiredBindGroups.empty()) device.before_reuse();
     if(!reap_completed_bind_groups(device,renderer,error)) return false;
     if(!renderer.valid()||!frame.colorTarget||!frame.depthTarget||
        frame.width==0U||frame.height==0U) {
@@ -634,7 +634,7 @@ bool record_dashr_shadow_frame(
     rhi::FenceHandle* fence,
     std::string* error) {
     stats={};
-    if (!renderer.retiredBindGroups.empty()) device.wait_idle();
+    if (!renderer.retiredBindGroups.empty()) device.before_reuse();
     if(!reap_completed_bind_groups(device,renderer,error)) return false;
     if(!renderer.valid()||!renderer.shadowPipeline||!frame.depthTarget||
        frame.viewport.width<=0.0F||frame.viewport.height<=0.0F||

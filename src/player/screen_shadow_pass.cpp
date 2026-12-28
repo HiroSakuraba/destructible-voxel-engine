@@ -69,7 +69,7 @@ void ScreenShadowPass::release_targets() {
 
 bool ScreenShadowPass::resize(std::uint32_t width, std::uint32_t height, std::string* error) {
     if (texture_ && width == width_ && height == height_) return true;
-    if (texture_) device_->wait_idle();
+    if (texture_) device_->before_reuse();
     release_targets();
     rhi::TextureDesc desc; desc.format = rhi::TextureFormat::RGBA8Unorm; desc.width = width; desc.height = height;
     desc.usage = rhi::TextureUsage::RenderTarget | rhi::TextureUsage::Sampled; desc.initialState = rhi::ResourceState::ShaderRead; desc.debugName = "player screen shadows";
@@ -210,8 +210,8 @@ bool ScreenShadowPass::record(const PlayerRenderView& view, const ScreenShadowFr
     slot_ = (slot_ + 1U) % kFrames; Slot& slot = slots_[slot_]; std::string ignored;
     const auto room = [&](rhi::BufferHandle& buffer, std::size_t& has, std::size_t wants, const char* name) {
         if (buffer && has >= wants) return true;
-        if (slot.group) { device_->wait_idle(); (void)device_->destroy_bind_group(slot.group, &ignored); slot.group = {}; }
-        if (buffer) { device_->wait_idle(); (void)device_->destroy_buffer(buffer, &ignored); buffer = {}; }
+        if (slot.group) { device_->before_reuse(); (void)device_->destroy_bind_group(slot.group, &ignored); slot.group = {}; }
+        if (buffer) { device_->before_reuse(); (void)device_->destroy_buffer(buffer, &ignored); buffer = {}; }
         buffer = device_->create_buffer({wants, rhi::BufferUsage::Storage, rhi::MemoryDomain::Upload, name, rhi::ResourceState::ShaderRead}, error); has = buffer ? wants : 0U; slot.revision = 0U;
         return static_cast<bool>(buffer);
     };
@@ -222,7 +222,7 @@ bool ScreenShadowPass::record(const PlayerRenderView& view, const ScreenShadowFr
     const rhi::TextureViewHandle still = pool ? pool->depthAtlasView : noDepthView_;
     const bool baked = frame.baked != nullptr && frame.baked->ready(); const rhi::BufferHandle bakedCells = baked ? frame.baked->cells() : none_;
     const rhi::TextureViewHandle exact = frame.exact ? frame.exact : whiteView_;
-    if (slot.group && !(slot.exact == exact && slot.bakedCells == bakedCells && slot.before == before && slot.planar == planar && slot.depth == frame.depthView && slot.virtualStill == still && slot.virtualConstants == pages)) { device_->wait_idle(); (void)device_->destroy_bind_group(slot.group, &ignored); slot.group = {}; }
+    if (slot.group && !(slot.exact == exact && slot.bakedCells == bakedCells && slot.before == before && slot.planar == planar && slot.depth == frame.depthView && slot.virtualStill == still && slot.virtualConstants == pages)) { device_->before_reuse(); (void)device_->destroy_bind_group(slot.group, &ignored); slot.group = {}; }
     if (!slot.group) {
         rhi::BindGroupDesc group; group.layout = layout_; group.debugName = "player screen shadow group";
         group.entries = {{0U, {}, frame.depthView, 0U, 0U, frame.sampler}, {1U, frame.screenConstants, {}, 0U, frame.screenConstantBytes, {}}, {2U, slot.constants, {}, 0U, sizeof(ScreenShadowConstants), {}}, {3U, slot.cells, {}, 0U, slot.cellBytes, {}},

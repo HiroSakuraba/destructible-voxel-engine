@@ -172,7 +172,7 @@ bool FinishPass::record(const PlayerRenderView& view, const FinishFrame& frame, 
     const std::size_t bytes = rows_.size() * sizeof(FinishFloat4);
     if (!slot.constants && !(slot.constants = device_->create_buffer({kSteps * kConstantStride, rhi::BufferUsage::Constant, rhi::MemoryDomain::Upload, "player finish constants", rhi::ResourceState::ShaderRead}, error))) return false;
     if (slot.rowBytes < bytes || !slot.rows) {
-        device_->wait_idle();
+        device_->before_reuse();
         for (auto& g : slot.groups) if (g) { (void)device_->destroy_bind_group(g, &ignored); g = {}; }
         if (slot.rows) (void)device_->destroy_buffer(slot.rows, &ignored);
         slot.rowBytes = std::max<std::size_t>(bytes + bytes / 2U, 4096U);

@@ -179,7 +179,7 @@ std::vector<CrystalLightSource> CrystalPass::light_sources() const {
 }
 
 CrystalPass::~CrystalPass() {
-    device_.wait_idle();
+    device_.before_reuse();
     std::string ignored;
     for (const rhi::BindGroupHandle g : transient_) (void)device_.destroy_bind_group(g, &ignored);
     transient_.clear();
@@ -504,7 +504,7 @@ CrystalPass::Split* CrystalPass::split(const GameRenderObject& object, Float3 ce
     const bool same = entry.optics == object.crystals && entry.voxels == object.voxels && entry.polygon == object.polygon;
     if (!same || entry.revision != revision || entry.materials != materials.data() || entry.materialCount != materials.size() ||
         entry.cell.x != cell.x || entry.cell.y != cell.y || entry.cell.z != cell.z) {
-        device_.wait_idle();
+        device_.before_reuse();
         release(entry);
         if (!same) { entry.finder.reset(); entry.crystalOf.clear(); entry.split.opaqueVoxels.reset(); }
         entry.optics = object.crystals;
@@ -536,7 +536,7 @@ std::vector<std::uint64_t> CrystalPass::prune() {
     bool idle = false;
     for (auto it = entries_.begin(); it != entries_.end();) {
         if (it->second->lastFrame == frame_) { ++it; continue; }
-        if (!idle) { device_.wait_idle(); idle = true; }
+        if (!idle) { device_.before_reuse(); idle = true; }
         for (const Mesh* mesh : {&it->second->split.opaque, &it->second->split.caster}) if (mesh->asset.contentHash != 0U) forgotten_.push_back(mesh->asset.contentHash);
         release(*it->second);
         it = entries_.erase(it);
@@ -630,7 +630,7 @@ bool CrystalPass::create(std::string* error) {
 void CrystalPass::finish_last_frame() {
     if (!fence_) return;
     std::string ignored;
-    (void)device_.wait(fence_, &ignored);
+    device_.before_reuse();
     fence_ = {};
     for (const rhi::BindGroupHandle g : transient_) (void)device_.destroy_bind_group(g, &ignored);
     transient_.clear();
@@ -648,7 +648,7 @@ void CrystalPass::destroy_targets() {
 
 bool CrystalPass::ensure_targets(const Frame& frame, std::string* error) {
     if (behind_ && width_ == frame.width && height_ == frame.height) return true;
-    device_.wait_idle();
+    device_.before_reuse();
     destroy_targets();
     rhi::TextureDesc color;
     color.format = rhi::TextureFormat::RGBA16Float;

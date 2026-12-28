@@ -138,6 +138,9 @@ public:
     [[nodiscard]] bool fence_complete(FenceHandle) const noexcept override;
     bool wait(FenceHandle, std::string* = nullptr) override;
     void wait_idle() noexcept override;
+    bool set_overlap(bool on) override;
+    void begin_frame() noexcept override;
+    void before_reuse() noexcept override;
 
 private:
     struct Impl;

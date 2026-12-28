@@ -98,7 +98,7 @@ bool DashrLiveSurfaceInstance::update_pose(DashrPoseInput pose, std::string* err
 
     // The correctness baseline serializes reuse of both mesh buffers and atlas
     // images. Buffered resource slots can replace this wait after GPU validation.
-    device_.wait_idle();
+    device_.before_reuse();
     publishedRevision_.reset();
     if (!surface_.upload(*asset_, pose.objectSpacePositions, nullptr, error)) {
         reset();
@@ -126,7 +126,7 @@ bool DashrLiveSurfaceInstance::published() const noexcept {
 }
 
 void DashrLiveSurfaceInstance::reset() noexcept {
-    device_.wait_idle();
+    device_.before_reuse();
     shell_.reset();
     surface_.reset();
     if (atlas_.valid()) {

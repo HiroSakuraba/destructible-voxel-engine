@@ -221,6 +221,34 @@ void check_bending(std::uint32_t width, std::uint32_t height) {
     }
 }
 
+// Frames prepared while the card still draws the last one: something bends in every frame, nobody waits in between, and the
+// last picture is the one that waiting after every submission gives.
+void check_overlap(std::uint32_t width, std::uint32_t height) {
+    struct Kind { const char* name; void (*set)(RenderEnvironment&); };
+    const Kind kinds[]{{"maps", [](RenderEnvironment&) {}}, {"virtual maps", [](RenderEnvironment& e) { e.virtualShadows = true; }},
+        {"stencil", [](RenderEnvironment& e) { e.shadowMaps = false; e.stencilShadows = true; }}, {"rays", [](RenderEnvironment& e) { e.shadowMaps = false; e.rayTracedShadows = true; }},
+        {"planar", [](RenderEnvironment& e) { e.shadowMaps = false; e.planarShadows = 0.8F; }}, {"distance field", [](RenderEnvironment& e) { e.shadowMaps = false; e.fieldShadowMeters = 20.0F; }},
+        {"baked", [](RenderEnvironment& e) { e.bakedShadowMeters = 0.1F; }}, {"traced light", [](RenderEnvironment& e) { e.pathTraceBounces = 1U; }}, {"screen", [](RenderEnvironment& e) { e.screenShadowMeters = 0.5F; }}};
+    std::string error;
+    for (const Kind& kind : kinds) {
+        std::array<Rgba8Image, 2> last;
+        for (const bool overlap : {false, true}) {
+            VulkanPlayerRendererOptions options; options.overlapFrames = overlap;
+            const auto gpu = make_vulkan_player_renderer(options, &error); require(gpu && gpu->resize(width, height, &error), error);
+            Scene scene; const CookedPolygonAsset rest = bent_post(0.0F); CookedPolygonAsset moving = rest;
+            for (int f = 0; f < 8; ++f) {
+                const CookedPolygonAsset pose = bent_post(0.12F * static_cast<float>(f)); moving.vertices = pose.vertices; moving.bounds = pose.bounds; mark_polygon_asset_bent(rest, moving);
+                PlayerRenderView v = scene.view(1.5F); kind.set(v.environment); v.averageFrames = v.environment.bakedShadowMeters + v.environment.fieldShadowMeters > 0.0F; std::vector<GameRenderObject> objects = scene.objects;
+                GameRenderObject o; o.id = 10U; o.kind = GameGeometryKind::Polygon; o.polygon = &moving; o.transform.position = {0.9F - 0.05F * static_cast<float>(f), 0.0F, 0.6F}; objects.push_back(o); v.objects = objects;
+                require(gpu->render(v, &error) && gpu->present(&error), std::string(kind.name) + ": " + error);
+            }
+            require(gpu->readback() != nullptr, "a picture"); last[overlap ? 1U : 0U] = *gpu->readback();
+        }
+        std::cout << "overlapping frames, " << kind.name << ": " << (last[0].pixels == last[1].pixels ? "same picture\n" : "ANOTHER PICTURE\n");
+        require(last[0].pixels == last[1].pixels, std::string(kind.name) + ": overlapping frames change the picture");
+    }
+}
+
 int run() {
     if (!vulkan_player_renderer_available())
         return dve::testing::skip("Vulkan player renderer: built without SPIR-V shaders");
@@ -248,6 +276,7 @@ int run() {
     require(gpuStats.voxelInstances == 2U, "GPU renderer did not see both voxel objects");
 
     check_bending(kWidth, kHeight);
+    check_overlap(kWidth, kHeight);
 
     // Look above the horizon and freeze time independently of the frame count.
     {

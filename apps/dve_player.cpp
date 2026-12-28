@@ -135,6 +135,8 @@ window / rendering
                             DVE_VULKAN_VALIDATION=1 enables the Khronos validation layer
   --draw-hidden             vulkan: also draw what neither the camera nor a shadow map can see (same picture;
                             to measure what leaving it out saves)
+  --no-overlap              vulkan: wait for the graphics card after every submission instead of preparing the
+                            next frame meanwhile (same picture; for comparisons)
   --frame-times <file.csv>  write a line for every frame: its times, draw calls and bytes sent to the
                             graphics card
   --ao screen|voxel|off     vulkan: ambient occlusion method (default screen: depth-buffer
@@ -274,6 +276,7 @@ struct Options {
     float exposure{1.0F};
     std::uint32_t shadowResolution{};
     bool drawHidden{};
+    bool noOverlap{};
     std::filesystem::path frameTimes{};
     std::string aoMode{"screen"};   // vulkan: screen | voxel | off
     std::filesystem::path rtpPreset{};
@@ -402,6 +405,8 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
             options.aoMode = *v;
         } else if (argument == "--draw-hidden") {
             options.drawHidden = true;
+        } else if (argument == "--no-overlap") {
+            options.noOverlap = true;
         } else if (argument == "--frame-times") {
             if (!(v = value())) return bad("--frame-times needs a file");
             options.frameTimes = *v;
@@ -1003,6 +1008,7 @@ int run(int argc, char** argv) {
                                          : options.giMode == "cascades" ? PlayerGlobalIlluminationMode::RadianceCascades
                                                                         : PlayerGlobalIlluminationMode::Ambient;
         vulkanOptions.skipHidden = !options.drawHidden;
+        vulkanOptions.overlapFrames = !options.noOverlap;
         vulkanOptions.ambientOcclusion = options.aoMode != "off";
         vulkanOptions.ambientOcclusionMode = options.aoMode == "voxel" ? PlayerAmbientOcclusionMode::VoxelTraced
                                                                           : PlayerAmbientOcclusionMode::ScreenSpace;

@@ -384,7 +384,7 @@ bool execute_bbv_gpu_trace(rhi::IDevice& device, BbvRhiMirror& mirror,
     rhi::BindGroupHandle group{};
     rhi::ComputePipelineHandle pipeline{};
     const auto cleanup = [&]() {
-        device.wait_idle();
+        device.before_reuse();
         if (pipeline) (void)device.destroy_compute_pipeline(pipeline);
         if (group) (void)device.destroy_bind_group(group);
         if (layout) (void)device.destroy_bind_group_layout(layout);

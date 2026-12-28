@@ -662,6 +662,17 @@ public:
     [[nodiscard]] virtual bool fence_complete(FenceHandle fence) const noexcept = 0;
     virtual bool wait(FenceHandle fence, std::string* error = nullptr) = 0;
     virtual void wait_idle() noexcept = 0;
+
+    // Overlap: submit() returns while the card still works, and the processor prepares the next frame meanwhile. All other
+    // calls mean the same as without it: a write reaches a buffer after the work submitted before it and ahead of the work
+    // submitted after it, what is destroyed is freed once the card is done with it, and reading back waits.
+    // False: this device always finishes a submission before it returns.
+    virtual bool set_overlap(bool on) { (void)on; return false; }
+    // Called once at the start of a frame; with overlap it waits until the frame before the last one is done.
+    virtual void begin_frame() noexcept {}
+    // Before a resource is written again or destroyed. Without overlap the same as wait_idle(); with it the device keeps
+    // track by itself and nothing has to wait.
+    virtual void before_reuse() noexcept { wait_idle(); }
 };
 
 [[nodiscard]] std::string_view backend_name(Backend backend) noexcept;

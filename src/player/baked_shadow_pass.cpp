@@ -22,13 +22,13 @@ void tidy(const std::filesystem::path& folder) {
 BakedShadowPass::~BakedShadowPass() {
     if (stop_) stop_->store(true);
     if (next_.valid()) next_.wait();
-    if (cells_ || air_) device_->wait_idle(); // the last frame submitted may still read them
+    if (cells_ || air_) device_->before_reuse(); // the last frame submitted may still read them
     std::string ignored; for (const rhi::BufferHandle b : {cells_, air_}) if (b) (void)device_->destroy_buffer(b, &ignored);
 }
 
 bool BakedShadowPass::take(render::BakedShadows baked, std::string* error) {
     if (baked.empty()) return true;
-    device_->wait_idle(); std::string ignored; for (rhi::BufferHandle* b : {&cells_, &air_}) if (*b) { (void)device_->destroy_buffer(*b, &ignored); *b = {}; }
+    device_->before_reuse(); std::string ignored; for (rhi::BufferHandle* b : {&cells_, &air_}) if (*b) { (void)device_->destroy_buffer(*b, &ignored); *b = {}; }
     baked_.reset(); const auto make = [&](std::span<const std::byte> bytes, const char* name) {
         const auto b = device_->create_buffer({bytes.size(), rhi::BufferUsage::Storage | rhi::BufferUsage::CopyDestination, rhi::MemoryDomain::DeviceLocal, name, rhi::ResourceState::ShaderRead}, error);
         return b && device_->write_buffer(b, 0U, bytes, error) ? b : rhi::BufferHandle{};

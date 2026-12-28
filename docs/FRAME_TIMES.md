@@ -16,6 +16,22 @@ Leave out the first 20 frames or so: they load things. Compare medians, a few ru
 clock when it has little to do, so the same work can show 2 ms or 13 ms in `gpu_ms`; `render_ms` and `frame_ms` are the
 ones to trust. `--hash` prints a number for the last picture: the same number, the same picture.
 
+## Two frames at a time
+
+The renderer prepares a frame while the card still draws the last one (`VulkanPlayerRendererOptions::overlapFrames`,
+`IDevice::set_overlap`). It is never more than one frame ahead. `--no-overlap` waits after every submission, as before; the
+picture is the same. What it asks of code that uses the device:
+
+- `submit` does not wait. `write_buffer` may be called at any time: a submission sees what was written before it and nothing
+  that was written after it. `read_buffer`, `read_texture`, `write_texture` and `wait` wait.
+- Resources may be destroyed right after the submission that uses them; the device keeps them until the card is done.
+- Call `before_reuse()`, not `wait_idle()`, before touching what the last submission may still use. It waits only when frames
+  do not overlap. `fence_complete` asks and does not wait.
+- `begin_frame()` once per frame keeps the renderer from running ahead.
+
+Reading something back in every frame makes the two take turns again: `DVE_GPU_TIMESTAMPS=1` does, and virtual shadow maps
+do, because the card has to say which pages it needs. `readback()` fetches the picture only when it is called.
+
 ## Meshes that bend
 
 `CookedPolygonAsset` has two numbers. `contentHash` says which mesh it is: materials, pictures and faces are kept under it.

@@ -233,7 +233,7 @@ bool LiveEnvironmentRendererResources::valid() const noexcept {
 bool destroy_live_environment_renderer(rhi::IDevice& device,
                                        LiveEnvironmentRendererResources& r,
                                        std::string* error) {
-    device.wait_idle();
+    device.before_reuse();
     bool ok = true;
     std::string local;
     auto destroy = [&](bool result) {
@@ -569,7 +569,7 @@ bool record_live_environment_frame(rhi::IDevice& device,
         return false;
     }
     if (!renderer.retiredGroups.empty()) {
-        device.wait_idle();
+        device.before_reuse();
         for (auto& batch : renderer.retiredGroups) {
             for (auto group : batch.groups) {
                 if (group && !device.destroy_bind_group(group, error)) return false;
@@ -640,7 +640,7 @@ bool record_live_environment_frame(rhi::IDevice& device,
     auto fail = [&]() { close_labels(); cleanup_groups(); return false; };
 
     if (frame.dashrRenderer && !frame.dashrRenderer->retiredBindGroups.empty()) {
-        device.wait_idle();
+        device.before_reuse();
         if (!reclaim_dashr_shell_bind_groups(device,*frame.dashrRenderer,error)) return fail();
     }
 
@@ -872,7 +872,7 @@ bool record_live_environment_frame(rhi::IDevice& device,
         if (!prepassSubmitted) return fail();
         if (wantTimestamps) {
             std::array<std::uint64_t, 2> ticks{};
-            if (!device.fence_complete(prepassSubmitted) ||
+            if (!device.wait(prepassSubmitted, error) ||
                 !device.resolve_timestamps(renderer.timestampPool, 0U, ticks, error)) return fail();
             stats.gpuTimestampsValid = true;
             stats.gpuDepthPrepassMilliseconds = timestamp_delta_ms(ticks[0], ticks[1]);
@@ -1019,7 +1019,7 @@ bool record_live_environment_frame(rhi::IDevice& device,
             set_error(error,"local light probe GPU capacity exceeded (1024 cells max)");
             return fail();
         }
-        device.wait_idle();
+        device.before_reuse();
         const std::array<ProbeFloat4,kLocalProbeHeaderWords> none{};
         const auto bytes=frame.localProbeWords.empty()
           ? std::as_bytes(std::span(none))
@@ -1131,7 +1131,7 @@ bool record_live_environment_frame(rhi::IDevice& device,
     if (!submitted) return fail();
     if (wantTimestamps) {
         std::array<std::uint64_t, 2> ticks{};
-        if (!device.fence_complete(submitted) ||
+        if (!device.wait(submitted, error) ||
             !device.resolve_timestamps(renderer.timestampPool, 0U, ticks, error)) return fail();
         stats.gpuTimestampsValid = true;
         stats.gpuMainPassMilliseconds = timestamp_delta_ms(ticks[0], ticks[1]);

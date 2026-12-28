@@ -15,9 +15,12 @@
 #include <filesystem>
 #include <future>
 #include <cstring>
+#include <deque>
+#include <functional>
 #include <limits>
 #include <string>
 #include <type_traits>
+#include <unordered_map>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -499,6 +502,9 @@ struct VulkanDevice::Impl {
         vk::PFN_GetQueryPoolResults getQueryPoolResults{};
         vk::PFN_CreateFence createFence{};
         vk::PFN_DestroyFence destroyFence{};
+        vk::PFN_GetFenceStatus getFenceStatus{};
+        vk::PFN_CreateSemaphore createSemaphore{};
+        vk::PFN_DestroySemaphore destroySemaphore{};
         vk::PFN_QueueSubmit queueSubmit{};
         vk::PFN_WaitForFences waitForFences{};
         vk::PFN_DeviceWaitIdle deviceWaitIdle{};
@@ -535,6 +541,7 @@ struct VulkanDevice::Impl {
         vk::DeviceMemory memory{};
         vk::DeviceSize allocationBytes{};
         vk::MemoryPropertyFlags memoryProperties{};
+        std::uint64_t madeAfter{}; // the last submission when it was made
     };
     struct TextureSlot {
         std::uint32_t generation{1};
@@ -666,6 +673,7 @@ struct VulkanDevice::Impl {
         vk::SwapchainKHR swapchain{};
         vk::Fence acquireFence{};
         std::vector<TextureHandle> images;
+        std::vector<vk::Semaphore> drawn; // one for each image, with overlap only
         TextureFormat format{TextureFormat::BGRA8Unorm};
         std::uint32_t width{};
         std::uint32_t height{};
@@ -1172,6 +1180,9 @@ struct VulkanDevice::Impl {
             !load_device(fn.getQueryPoolResults, "vkGetQueryPoolResults") ||
             !load_device(fn.createFence, "vkCreateFence") ||
             !load_device(fn.destroyFence, "vkDestroyFence") ||
+            !load_device(fn.getFenceStatus, "vkGetFenceStatus") ||
+            !load_device(fn.createSemaphore, "vkCreateSemaphore") ||
+            !load_device(fn.destroySemaphore, "vkDestroySemaphore") ||
             !load_device(fn.queueSubmit, "vkQueueSubmit") ||
             !load_device(fn.waitForFences, "vkWaitForFences") ||
             !load_device(fn.deviceWaitIdle, "vkDeviceWaitIdle") ||
@@ -1268,12 +1279,14 @@ struct VulkanDevice::Impl {
         // Pipelines still being compiled belong in the saved cache too
         for (auto& slot : graphicsPipelines) if (slot.alive && slot.building.valid()) (void)finish_build(slot, nullptr);
         if (device && fn.deviceWaitIdle) (void)fn.deviceWaitIdle(device);
+        drop_overlap();
         (void)flush_pipeline_cache();
         if (device) {
             for (auto& slot : swapchains) {
                 if (!slot.alive) continue;
                 release_swapchain_images(slot);
                 if (slot.swapchain && fn.destroySwapchain) fn.destroySwapchain(device, slot.swapchain, nullptr);
+                release_shown(slot);
                 if (slot.acquireFence && fn.destroyFence) fn.destroyFence(device, slot.acquireFence, nullptr);
                 if (slot.surface && fn.destroySurface) fn.destroySurface(instance, slot.surface, nullptr);
                 slot = {};
@@ -1697,8 +1710,117 @@ struct VulkanDevice::Impl {
                                             std::numeric_limits<std::uint64_t>::max()),
                            "vkWaitForFences", error);
         fn.destroyFence(device, fence, nullptr);
+        if (ok) finish_flights(std::numeric_limits<std::uint64_t>::max()); // the queue works in order: all before it is done too
         return ok;
     }
+
+    // ---- Overlap (see IDevice::set_overlap). A flight is a submission the card may still be working on.
+    struct Flight { std::uint64_t value{}; vk::Fence fence{}; std::function<void()> release; };
+    struct Leftover { std::uint64_t after{}; std::function<void()> release; };
+    struct Shelf { RawBuffer memory; std::byte* mapped{}; std::size_t capacity{}, used{}; std::uint64_t busyUntil{}; }; // where written data waits
+    struct QueuedWrite { std::size_t shelf{}; vk::DeviceSize from{}; vk::Buffer to{}; vk::DeviceSize offset{}, bytes{}; };
+    bool overlap{};
+    std::uint64_t lastSubmitted{}, frameMark{};
+    std::deque<Flight> flights;
+    std::deque<Leftover> leftovers;
+    std::vector<Shelf> shelves;
+    std::vector<QueuedWrite> writes;
+
+    // The first flights up to `value`, which are known to be done
+    void finish_flights(std::uint64_t value) noexcept {
+        while (!flights.empty() && flights.front().value <= value) {
+            Flight done = std::move(flights.front()); flights.pop_front();
+            fn.destroyFence(device, done.fence, nullptr); done.release();
+        }
+        completedFence = std::max(completedFence, flights.empty() ? lastSubmitted : flights.front().value - 1U);
+        while (!leftovers.empty() && leftovers.front().after <= completedFence) { auto last = std::move(leftovers.front()); leftovers.pop_front(); last.release(); }
+    }
+    void look_at_flights() noexcept { // without waiting
+        std::uint64_t done = 0U;
+        for (const Flight& f : flights) { if (fn.getFenceStatus(device, f.fence) != vk::Success) break; done = f.value; }
+        if (done != 0U) finish_flights(done);
+    }
+    bool wait_flights(std::uint64_t value, std::string* error) {
+        const Flight* last = nullptr; for (const Flight& f : flights) if (f.value <= value) last = &f;
+        if (last == nullptr) return true;
+        const bool ok = check(fn.waitForFences(device, 1U, &last->fence, 1U, std::numeric_limits<std::uint64_t>::max()), "vkWaitForFences", error);
+        finish_flights(last->value); // on a lost device too, or it would be waited for again
+        return ok;
+    }
+    void when_done(std::function<void()> release) { if (flights.empty()) release(); else leftovers.push_back({flights.back().value, std::move(release)}); }
+
+    // Memory the processor cannot write itself needs a copy anyway. Of the other buffers, one made after the last
+    // submission is in nobody's hands yet.
+    [[nodiscard]] bool must_queue(const BufferSlot& slot) const noexcept {
+        constexpr auto host = vk::MemoryPropertyHostVisibleBit | vk::MemoryPropertyHostCoherentBit;
+        return overlap && ((slot.memoryProperties & host) != host || (slot.madeAfter < lastSubmitted && (!flights.empty() || !writes.empty())));
+    }
+    bool queue_write(vk::Buffer to, std::size_t offset, std::span<const std::byte> bytes, std::string* error) {
+        for (QueuedWrite& w : writes) if (w.to == to && w.offset == offset && w.bytes == bytes.size() && !covered_later(w)) { std::memcpy(shelves[w.shelf].mapped + w.from, bytes.data(), bytes.size()); return true; }
+        const std::size_t need = (bytes.size() + 15U) / 16U * 16U;
+        std::size_t waiting = need; for (const QueuedWrite& w : writes) waiting += w.bytes;
+        if (waiting > (std::size_t{64U} << 20U) && !writes.empty() && !settle(error)) return false; // a scene being loaded: do not pile it all up
+        std::size_t at = shelves.size();
+        for (std::size_t i = 0; i < shelves.size(); ++i) {
+            if (shelves[i].busyUntil != 0U && shelves[i].busyUntil <= completedFence) { shelves[i].busyUntil = 0U; shelves[i].used = 0U; }
+            if (shelves[i].busyUntil == 0U && shelves[i].capacity - shelves[i].used >= need) { at = i; break; }
+        }
+        if (at == shelves.size()) {
+            Shelf made; made.capacity = std::max<std::size_t>(need, std::size_t{4U} << 20U); const auto host = vk::MemoryPropertyHostVisibleBit | vk::MemoryPropertyHostCoherentBit; void* mapped{};
+            if (!create_raw_buffer(made.capacity, vk::BufferUsageTransferSourceBit, host, host, made.memory, error)) return false;
+            if (!check(fn.mapMemory(device, made.memory.memory, 0U, made.capacity, 0U, &mapped), "vkMapMemory", error)) { destroy_raw_buffer(made.memory); return false; }
+            made.mapped = static_cast<std::byte*>(mapped); shelves.push_back(made);
+        }
+        Shelf& shelf = shelves[at]; std::memcpy(shelf.mapped + shelf.used, bytes.data(), bytes.size());
+        writes.push_back({at, shelf.used, to, offset, bytes.size()}); shelf.used += need; return true;
+    }
+    static bool overlaps(const QueuedWrite& a, const QueuedWrite& b) noexcept { return a.to == b.to && a.offset < b.offset + b.bytes && b.offset < a.offset + a.bytes; }
+    [[nodiscard]] bool covered_later(const QueuedWrite& w) const noexcept { for (const QueuedWrite* n = &w + 1; n != writes.data() + writes.size(); ++n) if (overlaps(w, *n)) return true; return false; }
+    void forget_writes(vk::Buffer to) { std::erase_if(writes, [&](const QueuedWrite& w) { return w.to == to; }); }
+    // At the start of a command buffer: everything before it is over, then the queued writes in their order
+    void record_writes(vk::CommandBuffer commands) {
+        const auto barrier = [&](vk::PipelineStageFlags from, vk::AccessFlags wrote, vk::PipelineStageFlags to, vk::AccessFlags use) {
+            const vk::GlobalMemoryBarrier memory{vk::StructureTypeMemoryBarrier, nullptr, wrote, use};
+            fn.cmdPipelineBarrier(commands, from, to, 0U, 1U, &memory, 0U, nullptr, 0U, nullptr);
+        };
+        constexpr auto everything = vk::AccessMemoryReadBit | vk::AccessMemoryWriteBit;
+        barrier(vk::PipelineStageAllCommandsBit, vk::AccessMemoryWriteBit, vk::PipelineStageAllCommandsBit, everything);
+        if (writes.empty()) return;
+        std::unordered_map<vk::Buffer, std::vector<std::size_t>> open;
+        for (std::size_t i = 0; i < writes.size(); ++i) {
+            const QueuedWrite& w = writes[i]; auto& earlier = open[w.to];
+            if (std::any_of(earlier.begin(), earlier.end(), [&](std::size_t e) { return overlaps(writes[e], w); })) {
+                barrier(vk::PipelineStageTransferBit, vk::AccessTransferWriteBit, vk::PipelineStageTransferBit, vk::AccessTransferWriteBit); open.clear(); open[w.to].push_back(i);
+            } else earlier.push_back(i);
+            const vk::BufferCopy copy{w.from, w.offset, w.bytes}; fn.cmdCopyBuffer(commands, shelves[w.shelf].memory.buffer, w.to, 1U, &copy);
+        }
+        barrier(vk::PipelineStageTransferBit, vk::AccessTransferWriteBit, vk::PipelineStageAllCommandsBit, everything);
+    }
+    void writes_sent(std::uint64_t value) noexcept { for (Shelf& s : shelves) if (s.used != 0U && s.busyUntil == 0U) s.busyUntil = value; writes.clear(); }
+    // Before the processor looks at what the card made
+    bool settle(std::string* error) {
+        if (!overlap) return true;
+        if (!writes.empty()) {
+            if (!record_immediate([&](vk::CommandBuffer commands) { record_writes(commands); return true; }, error)) return false;
+            for (Shelf& s : shelves) if (s.busyUntil == 0U) s.used = 0U;
+            writes.clear(); return true;
+        }
+        return wait_flights(std::numeric_limits<std::uint64_t>::max(), error);
+    }
+    // `release` runs when the card is done with the commands
+    bool launch(vk::CommandBuffer commands, std::uint64_t value, std::function<void()> release, std::string* error) {
+        vk::Fence fence{}; const vk::FenceCreateInfo fenceInfo{vk::StructureTypeFenceCreateInfo, nullptr, 0U};
+        if (!check(fn.createFence(device, &fenceInfo, nullptr, &fence), "vkCreateFence", error)) return false;
+        const vk::SubmitInfo info{vk::StructureTypeSubmitInfo, nullptr, 0U, nullptr, nullptr, 1U, &commands, 0U, nullptr};
+        if (!check(fn.queueSubmit(queue, 1U, &info, fence), "vkQueueSubmit", error)) { fn.destroyFence(device, fence, nullptr); return false; }
+        writes_sent(value); lastSubmitted = value; flights.push_back({value, fence, std::move(release)}); return true;
+    }
+    void drop_overlap() noexcept { // the device is idle
+        finish_flights(std::numeric_limits<std::uint64_t>::max());
+        for (Shelf& s : shelves) destroy_raw_buffer(s.memory); // unmaps it as well
+        shelves.clear(); writes.clear();
+    }
+    void release_shown(SwapchainSlot& slot) noexcept { for (vk::Semaphore s : slot.drawn) if (s) fn.destroySemaphore(device, s, nullptr); slot.drawn.clear(); }
 
     bool record_immediate(const auto& recorder, std::string* error) {
         vk::CommandBuffer commandBuffer{};
@@ -2026,6 +2148,7 @@ struct VulkanDevice::Impl {
             return false;
         release_swapchain_images(slot);
         if (previous) fn.destroySwapchain(device, previous, nullptr);
+        release_shown(slot);
         slot.swapchain = created;
 
         std::uint32_t count = 0U;
@@ -2148,6 +2271,7 @@ BufferHandle VulkanDevice::create_buffer(const BufferDesc& desc, std::string* er
     slot.memory = raw.memory;
     slot.allocationBytes = raw.bytes;
     slot.memoryProperties = raw.properties;
+    slot.madeAfter = impl_->lastSubmitted;
     impl_->name_object(vk::ObjectTypeBuffer, raw.buffer, desc.debugName);
     ++impl_->statistics.buffersCreated;
     return {index, slot.generation};
@@ -2156,8 +2280,11 @@ BufferHandle VulkanDevice::create_buffer(const BufferDesc& desc, std::string* er
 bool VulkanDevice::destroy_buffer(BufferHandle handle, std::string* error) {
     auto* slot = impl_->buffer(handle, error);
     if (!slot) return false;
-    impl_->fn.destroyBuffer(impl_->device, slot->buffer, nullptr);
-    impl_->fn.freeMemory(impl_->device, slot->memory, nullptr);
+    impl_->forget_writes(slot->buffer);
+    impl_->when_done([i = impl_.get(), buffer = slot->buffer, memory = slot->memory] {
+        i->fn.destroyBuffer(i->device, buffer, nullptr);
+        i->fn.freeMemory(i->device, memory, nullptr);
+    });
     slot->desc = {};
     slot->buffer = {};
     slot->memory = {};
@@ -2175,6 +2302,11 @@ bool VulkanDevice::write_buffer(BufferHandle handle, std::size_t offset,
         set_error(error, "Vulkan buffer upload range exceeds allocation"); return false;
     }
     if (bytes.empty()) return true;
+    if (impl_->must_queue(*slot)) {
+        if (!impl_->queue_write(slot->buffer, offset, bytes, error)) return false;
+        impl_->statistics.uploadedBytes += bytes.size();
+        return true;
+    }
     if ((slot->memoryProperties & (vk::MemoryPropertyHostVisibleBit |
                                    vk::MemoryPropertyHostCoherentBit)) ==
         (vk::MemoryPropertyHostVisibleBit | vk::MemoryPropertyHostCoherentBit)) {
@@ -2203,6 +2335,7 @@ bool VulkanDevice::read_buffer(BufferHandle handle, std::size_t offset,
         set_error(error, "Vulkan buffer readback range exceeds allocation"); return false;
     }
     if (destination.empty()) return true;
+    if (!impl_->settle(error)) return false;
     if ((slot->memoryProperties & (vk::MemoryPropertyHostVisibleBit |
                                    vk::MemoryPropertyHostCoherentBit)) ==
         (vk::MemoryPropertyHostVisibleBit | vk::MemoryPropertyHostCoherentBit)) {
@@ -2374,8 +2507,10 @@ bool VulkanDevice::destroy_texture(TextureHandle handle, std::string* error) {
             set_error(error, "Vulkan texture still has a live view"); return false;
         }
     }
-    impl_->fn.destroyImage(impl_->device, slot->image, nullptr);
-    impl_->fn.freeMemory(impl_->device, slot->memory, nullptr);
+    impl_->when_done([i = impl_.get(), image = slot->image, memory = slot->memory] {
+        i->fn.destroyImage(i->device, image, nullptr);
+        i->fn.freeMemory(i->device, memory, nullptr);
+    });
     slot->desc = {}; slot->image = {}; slot->memory = {}; retire_slot(*slot);
     ++impl_->statistics.texturesDestroyed;
     return true;
@@ -2425,7 +2560,7 @@ TextureViewHandle VulkanDevice::create_texture_view(const TextureViewDesc& desc,
 
 bool VulkanDevice::destroy_texture_view(TextureViewHandle handle, std::string* error) {
     auto* slot = impl_->texture_view(handle, error); if (!slot) return false;
-    impl_->fn.destroyImageView(impl_->device, slot->view, nullptr);
+    impl_->when_done([i = impl_.get(), view = slot->view] { i->fn.destroyImageView(i->device, view, nullptr); });
     slot->desc = {}; slot->view = {}; retire_slot(*slot);
     ++impl_->statistics.textureViewsDestroyed;
     return true;
@@ -2473,7 +2608,7 @@ bool VulkanDevice::destroy_sampler(SamplerHandle handle, std::string* error) {
             }
         }
     }
-    impl_->fn.destroySampler(impl_->device, slot->sampler, nullptr);
+    impl_->when_done([i = impl_.get(), sampler = slot->sampler] { i->fn.destroySampler(i->device, sampler, nullptr); });
     slot->desc = {}; slot->sampler = {}; retire_slot(*slot);
     ++impl_->statistics.samplersDestroyed;
     return true;
@@ -2537,9 +2672,10 @@ bool VulkanDevice::destroy_swapchain(SwapchainHandle handle, std::string* error)
             }
         }
     }
-    if (impl_->device && impl_->fn.deviceWaitIdle) (void)impl_->fn.deviceWaitIdle(impl_->device);
+    wait_idle();
     impl_->release_swapchain_images(*slot);
     if (slot->swapchain) impl_->fn.destroySwapchain(impl_->device, slot->swapchain, nullptr);
+    impl_->release_shown(*slot);
     if (slot->acquireFence) impl_->fn.destroyFence(impl_->device, slot->acquireFence, nullptr);
     if (slot->surface) impl_->fn.destroySurface(impl_->instance, slot->surface, nullptr);
     slot->swapchain = {}; slot->acquireFence = {}; slot->surface = {}; slot->desc = {};
@@ -2561,7 +2697,7 @@ bool VulkanDevice::resize_swapchain(SwapchainHandle handle, std::uint32_t width,
             }
         }
     }
-    (void)impl_->fn.deviceWaitIdle(impl_->device);
+    wait_idle();
     slot->desc.width = width;
     slot->desc.height = height;
     return impl_->build_swapchain(*slot, width, height, error);
@@ -2628,15 +2764,24 @@ PresentResult VulkanDevice::present(SwapchainHandle handle, FenceHandle waitFenc
     if (!impl_->ready(error)) return PresentResult::DeviceLost;
     auto* slot = impl_->swapchain_slot(handle, error); if (!slot) return PresentResult::Error;
     if (!slot->acquired) { set_error(error, "present called without acquiring an image"); return PresentResult::Error; }
-    if (waitFence && !fence_complete(waitFence)) { set_error(error, "present wait fence is incomplete"); return PresentResult::Error; }
+    if (waitFence && !impl_->overlap && !fence_complete(waitFence)) { set_error(error, "present wait fence is incomplete"); return PresentResult::Error; }
     const auto* image = impl_->texture(slot->images[slot->acquiredIndex], error);
     if (!image) return PresentResult::Error;
     if (image->state != ResourceState::Present) {
         set_error(error, "swapchain image is not in Present state"); return PresentResult::Error;
     }
     slot->acquired = false;
+    vk::Semaphore drawn{};
+    if (impl_->overlap) { // the picture is shown when the work submitted so far is done: a signal waits for all of it
+        if (slot->drawn.size() < slot->images.size()) slot->drawn.resize(slot->images.size());
+        vk::Semaphore& kept = slot->drawn[slot->acquiredIndex]; const vk::SemaphoreCreateInfo made{vk::StructureTypeSemaphoreCreateInfo, nullptr, 0U};
+        if (!kept && !impl_->check(impl_->fn.createSemaphore(impl_->device, &made, nullptr, &kept), "vkCreateSemaphore", error)) return PresentResult::Error;
+        const vk::SubmitInfo signal{vk::StructureTypeSubmitInfo, nullptr, 0U, nullptr, nullptr, 0U, nullptr, 1U, &kept};
+        if (!impl_->check(impl_->fn.queueSubmit(impl_->queue, 1U, &signal, vk::Fence{}), "vkQueueSubmit(present)", error)) return PresentResult::Error;
+        drawn = kept;
+    }
     vk::Result presentResult = vk::Success;
-    const vk::PresentInfoKHR info{vk::StructureTypePresentInfoKHR, nullptr, 0U, nullptr, 1U,
+    const vk::PresentInfoKHR info{vk::StructureTypePresentInfoKHR, nullptr, drawn ? 1U : 0U, drawn ? &drawn : nullptr, 1U,
                                   &slot->swapchain, &slot->acquiredIndex, &presentResult};
     const vk::Result result = impl_->fn.queuePresent(impl_->queue, &info);
     if (result == vk::Success) { ++impl_->statistics.presents; return PresentResult::Presented; }
@@ -2743,7 +2888,8 @@ RayStructureHandle VulkanDevice::create_ray_scene(std::span<const RayInstance> i
 
 bool VulkanDevice::destroy_ray_structure(RayStructureHandle handle, std::string* error) {
     auto* slot = impl_->ray_structure(handle, error); if (!slot) return false;
-    impl_->rays.destroy(impl_->device, slot->structure, nullptr); impl_->destroy_raw_buffer(slot->memory); slot->structure = {}; retire_slot(*slot); return true;
+    impl_->when_done([i = impl_.get(), structure = slot->structure, memory = slot->memory]() mutable { i->rays.destroy(i->device, structure, nullptr); i->destroy_raw_buffer(memory); });
+    slot->structure = {}; slot->memory = {}; retire_slot(*slot); return true;
 }
 
 BindGroupHandle VulkanDevice::create_bind_group(const BindGroupDesc& desc, std::string* error) {
@@ -2865,7 +3011,7 @@ BindGroupHandle VulkanDevice::create_bind_group(const BindGroupDesc& desc, std::
 
 bool VulkanDevice::destroy_bind_group(BindGroupHandle handle, std::string* error) {
     auto* slot = impl_->bind_group(handle, error); if (!slot) return false;
-    impl_->fn.destroyDescriptorPool(impl_->device, slot->pool, nullptr);
+    impl_->when_done([i = impl_.get(), pool = slot->pool] { i->fn.destroyDescriptorPool(i->device, pool, nullptr); });
     slot->desc = {}; slot->pool = {}; slot->set = {}; retire_slot(*slot);
     ++impl_->statistics.bindGroupsDestroyed;
     return true;
@@ -2938,8 +3084,10 @@ ComputePipelineHandle VulkanDevice::create_compute_pipeline(const ComputePipelin
 
 bool VulkanDevice::destroy_compute_pipeline(ComputePipelineHandle handle, std::string* error) {
     auto* slot = impl_->compute_pipeline(handle, error); if (!slot) return false;
-    impl_->fn.destroyPipeline(impl_->device, slot->pipeline, nullptr);
-    impl_->fn.destroyPipelineLayout(impl_->device, slot->layout, nullptr);
+    impl_->when_done([i = impl_.get(), pipeline = slot->pipeline, layout = slot->layout] {
+        i->fn.destroyPipeline(i->device, pipeline, nullptr);
+        i->fn.destroyPipelineLayout(i->device, layout, nullptr);
+    });
     slot->desc = {}; slot->pipeline = {}; slot->layout = {}; retire_slot(*slot);
     return true;
 }
@@ -3162,9 +3310,11 @@ bool VulkanDevice::destroy_graphics_pipeline(GraphicsPipelineHandle handle,
                                               std::string* error) {
     auto* slot = impl_->graphics_pipeline(handle, error); if (!slot) return false;
     if (slot->building.valid()) (void)impl_->finish_build(*slot, nullptr);
-    if (slot->pipeline) impl_->fn.destroyPipeline(impl_->device, slot->pipeline, nullptr);
-    impl_->fn.destroyPipelineLayout(impl_->device, slot->layout, nullptr);
-    impl_->fn.destroyRenderPass(impl_->device, slot->compatibleRenderPass, nullptr);
+    impl_->when_done([i = impl_.get(), pipeline = slot->pipeline, layout = slot->layout, pass = slot->compatibleRenderPass] {
+        if (pipeline) i->fn.destroyPipeline(i->device, pipeline, nullptr);
+        i->fn.destroyPipelineLayout(i->device, layout, nullptr);
+        i->fn.destroyRenderPass(i->device, pass, nullptr);
+    });
     slot->desc = {}; slot->pipeline = {}; slot->layout = {};
     slot->compatibleRenderPass = {}; retire_slot(*slot);
     return true;
@@ -3547,7 +3697,7 @@ bool VulkanDevice::destroy_timestamp_query_pool(TimestampQueryPoolHandle handle,
                                                  std::string* error) {
     auto* slot = impl_->timestamp_pool(handle, error);
     if (!slot) return false;
-    impl_->fn.destroyQueryPool(impl_->device, slot->pool, nullptr);
+    impl_->when_done([i = impl_.get(), pool = slot->pool] { i->fn.destroyQueryPool(i->device, pool, nullptr); });
     slot->pool = {};
     slot->count = 0U;
     slot->debugName.clear();
@@ -3582,6 +3732,8 @@ bool VulkanDevice::resolve_timestamps(TimestampQueryPoolHandle pool, std::uint32
         return false;
     }
     if (destination.empty()) return true;
+    // Else the answer could be the one of the frame before: the card has not cleared it yet
+    if (!impl_->wait_flights(std::numeric_limits<std::uint64_t>::max(), error)) return false;
     const auto bytes = destination.size_bytes();
     return impl_->check(impl_->fn.getQueryPoolResults(
                             impl_->device, query->pool, first,
@@ -3620,6 +3772,7 @@ FenceHandle VulkanDevice::submit(CommandListHandle commands, std::string* error)
     };
     std::vector<NativePass> nativePasses;
     bool nativePassOpen{};
+    if (impl_->overlap) impl_->record_writes(native);
     std::vector<BindGroupHandle> activeComputeGroups;
     std::vector<BindGroupHandle> activeGraphicsGroups;
     GraphicsPipelineHandle activeGraphicsPipeline{};
@@ -3907,14 +4060,18 @@ FenceHandle VulkanDevice::submit(CommandListHandle commands, std::string* error)
     }
     if (recorded)
         recorded = impl_->check(impl_->fn.endCommandBuffer(native), "vkEndCommandBuffer", error);
-    if (recorded) recorded = impl_->submit_native(native, error);
-    impl_->fn.freeCommandBuffers(impl_->device, impl_->commandPool, 1U, &native);
-    for (auto& pass : nativePasses) {
-        if (pass.framebuffer) impl_->fn.destroyFramebuffer(impl_->device, pass.framebuffer, nullptr);
-        if (pass.renderPass) impl_->fn.destroyRenderPass(impl_->device, pass.renderPass, nullptr);
-        for (auto view : pass.views)
-            if (view) impl_->fn.destroyImageView(impl_->device, view, nullptr);
-    }
+    const std::function<void()> release = [i = impl_.get(), native, nativePasses] {
+        i->fn.freeCommandBuffers(i->device, i->commandPool, 1U, &native);
+        for (const auto& pass : nativePasses) {
+            if (pass.framebuffer) i->fn.destroyFramebuffer(i->device, pass.framebuffer, nullptr);
+            if (pass.renderPass) i->fn.destroyRenderPass(i->device, pass.renderPass, nullptr);
+            for (auto view : pass.views)
+                if (view) i->fn.destroyImageView(i->device, view, nullptr);
+        }
+    };
+    const bool launched = recorded && impl_->overlap;
+    if (recorded) recorded = launched ? impl_->launch(native, impl_->nextFence, release, error) : impl_->submit_native(native, error);
+    if (!launched || !recorded) release();
     if (!recorded) return {};
 
     for (const auto& command : list->commands) {
@@ -3933,7 +4090,8 @@ FenceHandle VulkanDevice::submit(CommandListHandle commands, std::string* error)
         }
     }
     const FenceHandle fence{impl_->nextFence++};
-    impl_->completedFence = fence.value;
+    impl_->lastSubmitted = fence.value;
+    if (!launched) impl_->completedFence = fence.value;
     ++impl_->statistics.commandListsSubmitted;
     list->commands.clear();
     retire_slot(*list);
@@ -3941,19 +4099,35 @@ FenceHandle VulkanDevice::submit(CommandListHandle commands, std::string* error)
 }
 
 bool VulkanDevice::fence_complete(FenceHandle fence) const noexcept {
+    if (fence && fence.value > impl_->completedFence) impl_->look_at_flights();
     return fence && fence.value <= impl_->completedFence;
 }
 bool VulkanDevice::wait(FenceHandle fence, std::string* error) {
     if (!impl_->ready(error)) return false;
     if (!fence || fence.value >= impl_->nextFence) { set_error(error, "unknown Vulkan fence"); return false; }
+    if (!impl_->wait_flights(fence.value, error)) return false;
     return fence_complete(fence);
 }
+bool VulkanDevice::set_overlap(bool on) {
+    if (!impl_->ready(nullptr)) return false;
+    if (!on && !impl_->settle(nullptr)) return false;
+    impl_->overlap = on;
+    return true;
+}
+void VulkanDevice::begin_frame() noexcept {
+    if (!impl_->overlap) return;
+    (void)impl_->wait_flights(impl_->frameMark, nullptr);
+    impl_->look_at_flights();
+    impl_->frameMark = impl_->lastSubmitted;
+}
+void VulkanDevice::before_reuse() noexcept { if (!impl_->overlap) wait_idle(); }
 void VulkanDevice::wait_idle() noexcept {
     if (impl_->device && impl_->fn.deviceWaitIdle) {
         if (impl_->fn.deviceWaitIdle(impl_->device) == vk::ErrorDeviceLost) {
             impl_->status = DeviceStatus::Lost;
             impl_->reason = "vkDeviceWaitIdle reported device loss";
         }
+        impl_->finish_flights(std::numeric_limits<std::uint64_t>::max());
     }
     impl_->completedFence = impl_->nextFence > 0U ? impl_->nextFence - 1U : 0U;
 }

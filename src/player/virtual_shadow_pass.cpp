@@ -86,7 +86,7 @@ bool VirtualShadowPass::draw(const PlayerRenderView& view, const VirtualShadowFr
         }
         if (frame.plants != nullptr && view.vegetation != nullptr) frame.plants->select_pages(*view.vegetation, plan);
         render::LiveEnvironmentFrameDesc pass; pass.depthTarget = frame.depth; pass.width = frame.width; pass.height = frame.height; pass.frameConstants = frame.frameConstants; pass.polygonDraws = near; pass.cameraWorldPosition = frame.cameraPosition;
-        pass.drawSkybox = false; pass.drawMaterials = false; pass.shadowMapsOnly = true; pass.refreshStaticShadowCasters = whole; if (frame.plants != nullptr) pass.extraGeometry = frame.plants;
+        pass.drawSkybox = false; pass.drawMaterials = false; pass.shadowMapsOnly = true; pass.skipHidden = frame.skipHidden; pass.refreshStaticShadowCasters = whole; if (frame.plants != nullptr) pass.extraGeometry = frame.plants;
         render::LiveEnvironmentFrameStats unused; const bool drawn = render::record_live_environment_frame(*device_, *frame.lighting, plan, pool_, *frame.live, pass, unused, nullptr, error);
         device_->wait_idle(); // the next ones write their own values into the same buffers
         if (!drawn) return false;
@@ -103,7 +103,7 @@ bool VirtualShadowPass::record(const PlayerRenderView& view, const VirtualShadow
     std::vector<render::LivePolygonDraw> draws; std::uint64_t still = 1U, moving = 1U, sway = 1U;
     for (const auto& d : frame.draws) {
         if (!d.castsShadow || d.asset == nullptr) continue;
-        std::uint64_t key = mix(reinterpret_cast<std::uintptr_t>(d.asset), d.asset->contentHash); key = mix(key, d.asset->indices.size()); for (const float v : d.objectToWorld) key = mix(key, std::bit_cast<std::uint32_t>(v));
+        std::uint64_t key = mix(reinterpret_cast<std::uintptr_t>(d.asset), d.asset->contentHash); key = mix(mix(key, d.asset->deformation), d.asset->indices.size()); for (const float v : d.objectToWorld) key = mix(key, std::bit_cast<std::uint32_t>(v));
         const auto [at, fresh] = seen_.try_emplace(key, frame_); draws.push_back(d); draws.back().staticShadowCaster = frame_ == 1U || at->second == 1U || at->second + 3U <= frame_;
         if (draws.back().staticShadowCaster) still += mix(key, 1U); else moving += mix(key, 1U);
     }

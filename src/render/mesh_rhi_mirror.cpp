@@ -27,6 +27,14 @@ std::vector<GpuPolygonVertex> pack_vertices(const CookedPolygonAsset& asset) {
     }
     return result;
 }
+PolygonBounds corner_bounds(const CookedPolygonAsset& asset) noexcept {
+    PolygonBounds b{asset.vertices.front().position, asset.vertices.front().position};
+    for (const PolygonVertex& v : asset.vertices) {
+        b.minimum = {std::min(b.minimum.x, v.position.x), std::min(b.minimum.y, v.position.y), std::min(b.minimum.z, v.position.z)};
+        b.maximum = {std::max(b.maximum.x, v.position.x), std::max(b.maximum.y, v.position.y), std::max(b.maximum.z, v.position.z)};
+    }
+    return b;
+}
 std::vector<GpuPolygonDrawRecord> pack_draws(const CookedPolygonAsset& asset) {
     std::vector<GpuPolygonDrawRecord> result;
     result.reserve(asset.submeshes.size());
@@ -60,6 +68,18 @@ bool MeshRhiMirror::ensure_buffer(rhi::BufferHandle& handle, std::size_t& capaci
     return true;
 }
 
+bool MeshRhiMirror::upload_vertices(const CookedPolygonAsset& asset, std::string* error) {
+    if (!vertexBuffer_ || vertexBytes_ != asset.vertices.size() * sizeof(GpuPolygonVertex) || vertexBytes_ == 0U ||
+        indexBytes_ != asset.indices.size() * sizeof(std::uint32_t)) return upload(asset,error);
+    float whole = 0.0F; // stays 0 unless a number is infinite or none
+    for (const PolygonVertex& v : asset.vertices) whole += (v.position.x + v.position.y + v.position.z + v.normal.x + v.normal.y + v.normal.z) * 0.0F;
+    if (!(whole == 0.0F)) { set_error(error,"polygon vertex contains a non-finite value"); return false; }
+    const auto vertices = pack_vertices(asset);
+    if (!device_.write_buffer(vertexBuffer_,0,std::as_bytes(std::span(vertices)),error)) return false;
+    bounds_ = corner_bounds(asset); stats_.uploadedBytes += vertexBytes_; ++stats_.publications;
+    return true;
+}
+
 bool MeshRhiMirror::upload(const CookedPolygonAsset& asset, std::string* error) {
     const auto valid = validate_polygon_asset(asset);
     if (!valid) { set_error(error,valid.message); return false; }
@@ -79,7 +99,7 @@ bool MeshRhiMirror::upload(const CookedPolygonAsset& asset, std::string* error) 
        (!indexBytes.empty()&&!device_.write_buffer(indexBuffer_,0,indexBytes,error))||
        (!drawBytes.empty()&&!device_.write_buffer(drawBuffer_,0,drawBytes,error))||
        (!materialBytes.empty()&&!device_.write_buffer(materialBuffer_,0,materialBytes,error)))return false;
-    vertexBytes_=vertexBytes.size();indexBytes_=indexBytes.size();drawBytes_=drawBytes.size();materialBytes_=materialBytes.size();stats_.uploadedBytes+=vertexBytes_+indexBytes_+drawBytes_+materialBytes_;++stats_.publications;return true;
+    bounds_=corner_bounds(asset);vertexBytes_=vertexBytes.size();indexBytes_=indexBytes.size();drawBytes_=drawBytes.size();materialBytes_=materialBytes.size();stats_.uploadedBytes+=vertexBytes_+indexBytes_+drawBytes_+materialBytes_;++stats_.publications;return true;
 }
 
 bool MeshRhiMirror::readback_matches(const CookedPolygonAsset& asset, std::string* error) {

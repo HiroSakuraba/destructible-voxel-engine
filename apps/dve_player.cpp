@@ -132,6 +132,10 @@ window / rendering
   --threads N               CPU render threads (0 = all cores, default)
   --renderer cpu|vulkan     renderer backend (default cpu). vulkan: GPU raster + swapchain;
                             DVE_VULKAN_VALIDATION=1 enables the Khronos validation layer
+  --draw-hidden             vulkan: also draw what neither the camera nor a shadow map can see (same picture;
+                            to measure what leaving it out saves)
+  --frame-times <file.csv>  write a line for every frame: its times, draw calls and bytes sent to the
+                            graphics card
   --ao screen|voxel|off     vulkan: ambient occlusion method (default screen: depth-buffer
                             marching; voxel: rays through the scene voxel grid; off: none)
   --gi ambient|bounce|cascades
@@ -264,6 +268,8 @@ struct Options {
     float shadowDistance{};
     float exposure{1.0F};
     std::uint32_t shadowResolution{};
+    bool drawHidden{};
+    std::filesystem::path frameTimes{};
     std::string aoMode{"screen"};   // vulkan: screen | voxel | off
     std::filesystem::path rtpPreset{};
     std::string rtpQuality{"medium"};       // low | medium | high
@@ -386,6 +392,11 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
             if (!(v = value()) || (*v != "screen" && *v != "voxel" && *v != "off"))
                 return bad("--ao must be screen, voxel or off");
             options.aoMode = *v;
+        } else if (argument == "--draw-hidden") {
+            options.drawHidden = true;
+        } else if (argument == "--frame-times") {
+            if (!(v = value())) return bad("--frame-times needs a file");
+            options.frameTimes = *v;
         } else if (argument == "--gi-rays") {
             if (!(v = value())) return bad("--gi-rays needs a number");
             char* end = nullptr;
@@ -975,6 +986,7 @@ int run(int argc, char** argv) {
         vulkanOptions.globalIllumination = options.giMode == "bounce" ? PlayerGlobalIlluminationMode::VoxelOneBounce
                                          : options.giMode == "cascades" ? PlayerGlobalIlluminationMode::RadianceCascades
                                                                         : PlayerGlobalIlluminationMode::Ambient;
+        vulkanOptions.skipHidden = !options.drawHidden;
         vulkanOptions.ambientOcclusion = options.aoMode != "off";
         vulkanOptions.ambientOcclusionMode = options.aoMode == "voxel" ? PlayerAmbientOcclusionMode::VoxelTraced
                                                                           : PlayerAmbientOcclusionMode::ScreenSpace;
@@ -1049,6 +1061,12 @@ int run(int argc, char** argv) {
     FrameTimes tickTimes;
     std::vector<GpuPassTimings> gpuFrames;
     std::uint64_t framesRendered = 0;
+    std::ofstream frameTimesFile;
+    if (!options.frameTimes.empty()) {
+        frameTimesFile.open(options.frameTimes);
+        if (!frameTimesFile) { std::cerr << "dve_player: cannot write " << options.frameTimes.string() << '\n'; return 1; }
+        frameTimesFile << "number,frame_ms,render_ms,gpu_ms,object_draws,shadow_draws,hidden_surfaces,uploaded_bytes,submissions\n";
+    }
     // Opt-in fly camera, independent of gameplay and the saved scene camera.
     auto chosenLight = options.light; auto chosenSight = options.sight; // by option, then by key
     float autoWeatherShown = -1.0F;
@@ -1277,7 +1295,11 @@ int run(int argc, char** argv) {
         renderTimes.add(stats.renderMilliseconds);
         lastStats = stats;
         if (stats.gpu.valid) gpuFrames.push_back(stats.gpu);
-        frameTimes.add(std::chrono::duration<double, std::milli>(Clock::now() - frameStart).count());
+        const double frameMilliseconds = std::chrono::duration<double, std::milli>(Clock::now() - frameStart).count();
+        frameTimes.add(frameMilliseconds);
+        if (frameTimesFile.is_open())
+            frameTimesFile << framesRendered << ',' << frameMilliseconds << ',' << stats.renderMilliseconds << ',' << (stats.gpu.valid ? stats.gpu.totalGpuMs : 0.0) << ','
+                           << stats.objectDraws << ',' << stats.shadowDraws << ',' << stats.hiddenSurfaces << ',' << stats.uploadedBytes << ',' << stats.submissions << '\n';
         ++framesRendered;
         return true;
     };

@@ -146,7 +146,7 @@ const EffectsScene::Tree& EffectsScene::tree(const EffectsInstance& in, std::uin
     const CookedPolygonAsset& asset = *in.asset;
     // Inside a solid voxel object the ordinary mesh has no faces between glass and what it touches
     const bool inner = in.object != nullptr && in.object->voxels != nullptr && refracts(asset.materials);
-    key = asset.contentHash != 0U ? asset.contentHash : polygon_asset_content_hash(asset);
+    key = polygon_geometry_key(asset);
     key = mix(key, inner ? 2U : in.object != nullptr ? 1U : 0U);
     if (inner) {
         // The internal faces come from the voxels, not the mesh: an edit inside glass can leave the
@@ -444,7 +444,7 @@ bool EffectsScene::build(const PlayerRenderView& view, const RenderEnvironment& 
     if (options.caustics) {
         std::uint64_t key = 17U;
         const auto number = [&](float v) { key = mix(key, bits(v)); };
-        for (const EffectsInstance& in : instances) { key = mix(key, in.asset->contentHash); if (in.object != nullptr && in.object->voxels != nullptr) key = mix(key, in.object->voxels->revision()); for (const float v : in.objectToWorld) number(v); }
+        for (const EffectsInstance& in : instances) { key = mix(mix(key, in.asset->contentHash), in.asset->deformation); if (in.object != nullptr && in.object->voxels != nullptr) key = mix(key, in.object->voxels->revision()); for (const float v : in.objectToWorld) number(v); }
         number(environment.sunDirection.x); number(environment.sunDirection.y); number(environment.sunDirection.z); number(environment.shadowSoftnessRadians);
         key = mix(key, options.causticResolution);
         if (key != causticKey_) {

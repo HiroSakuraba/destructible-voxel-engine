@@ -6,6 +6,8 @@
 #include "dve/rhi/null_device.hpp"
 
 #include <array>
+#include <cstring>
+#include <limits>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -126,6 +128,32 @@ int main() {
         residencyStats=renderer.materialResidency->stats(); CHECK(residencyStats.assetReferenceCount==1U); CHECK(residencyStats.imageResourceCount==2U);
         CHECK(renderer.mainMaterials->ensure_material(triangle,0U,&error)); CHECK(renderer.mainMaterials->find(triangle.contentHash,0U)!=nullptr);
         residencyStats=renderer.materialResidency->stats(); CHECK(residencyStats.assetReferenceCount==2U); CHECK(residencyStats.imagesUploaded==2U); CHECK(residencyStats.samplersCreated==1U);
+
+        // skipHidden: a draw beside the picture and beside every shadow map is left out, one beside the picture alone keeps its
+        // shadow, and copies in one draw are never judged.
+        {
+            constants={}; const std::array<float,16> flat{0.1F,0,0,0, 0,0.1F,0,0, 0,0,0.01F,0, 0,0,0.5F,1};
+            std::memcpy(constants.data(),flat.data(),sizeof(flat));
+            std::array<dve::render::LivePolygonDraw,3> three{draw,draw,draw}; three[1].objectToWorld[12]=14.0F; three[2].objectToWorld[12]=5000.0F;
+            frame.polygonDraws=three; const auto dirty=frame.dirtyCascades; frame.dirtyCascades.clear();
+            const auto record=[&]{return dve::render::record_live_environment_frame(device,lighting,shadowPlan,atlas,renderer,frame,stats,&fence,&error);};
+            CHECK(record()); CHECK(stats.materialDraws==3U && stats.shadowDraws==12U && stats.hiddenSubmeshes==0U);
+            frame.skipHidden=true;
+            CHECK(record()); CHECK(stats.materialDraws==1U && stats.hiddenSubmeshes==1U && stats.shadowDraws>=2U && stats.shadowDraws<=8U);
+            three[2].instanceCount=2U;
+            CHECK(record()); CHECK(stats.materialDraws==2U && stats.hiddenSubmeshes==0U);
+            three[2].instanceCount=1U; three[1].shadowOnly=true; three[1].castsShadow=false;
+            CHECK(record()); CHECK(stats.materialDraws==1U && stats.hiddenSubmeshes==2U);
+            frame.skipHidden=false; frame.polygonDraws=std::span(&draw,1U); frame.dirtyCascades=dirty;
+            // Another pose sends the corners and nothing else; a mesh of another size goes the long way.
+            auto bent=triangle; bent.vertices[2].position.x=3.0F; dve::mark_polygon_asset_bent(triangle,bent);
+            const auto sent=mirror.stats().uploadedBytes; const auto vertices=mirror.vertex_buffer();
+            CHECK(mirror.upload_vertices(bent,&error)); CHECK(mirror.stats().uploadedBytes-sent==3U*sizeof(dve::render::GpuPolygonVertex));
+            CHECK(mirror.vertex_buffer().index==vertices.index && mirror.bounds().maximum.x==3.0F && mirror.readback_matches(bent,&error));
+            bent.vertices[2].position.x=std::numeric_limits<float>::quiet_NaN(); CHECK(!mirror.upload_vertices(bent,&error)); error.clear();
+            dve::render::MeshRhiMirror empty(device); CHECK(empty.upload_vertices(triangle,&error) && empty.index_buffer());
+            CHECK(mirror.upload(triangle,&error));
+        }
 
         // Mixed ordinary and DASHR submeshes share one cooked asset and material table.
         auto mixed=make_triangle(); mixed.objectId=67U;

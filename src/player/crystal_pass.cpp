@@ -500,7 +500,7 @@ CrystalPass::Split* CrystalPass::split(const GameRenderObject& object, Float3 ce
     if (!slot) slot = std::make_unique<Entry>();
     Entry& entry = *slot;
     entry.lastFrame = frame_;
-    const std::uint64_t revision = object.voxels != nullptr ? object.voxels->revision() : object.polygon->contentHash;
+    const std::uint64_t revision = object.voxels != nullptr ? object.voxels->revision() : polygon_geometry_key(*object.polygon);
     const bool same = entry.optics == object.crystals && entry.voxels == object.voxels && entry.polygon == object.polygon;
     if (!same || entry.revision != revision || entry.materials != materials.data() || entry.materialCount != materials.size() ||
         entry.cell.x != cell.x || entry.cell.y != cell.y || entry.cell.z != cell.z) {

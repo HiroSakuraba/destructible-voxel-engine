@@ -274,6 +274,9 @@ struct LiveEnvironmentFrameDesc {
     LiveExtraGeometry* extraGeometry{};
     // The depth target already holds this frame's opaque depth, extra geometry included.
     bool depthReady{false};
+    // Leaves out what lies wholly outside the picture, and outside a shadow map the draws that cannot reach it. The
+    // picture is the same. frameConstants must begin with the view-projection matrix. Copies in one draw are never left out.
+    bool skipHidden{false};
 };
 
 struct LiveEnvironmentFrameStats {
@@ -301,6 +304,7 @@ struct LiveEnvironmentFrameStats {
     std::uint64_t staticShadowDraws{};
     std::uint64_t dynamicShadowDraws{};
     std::uint64_t staticShadowDrawsSkipped{};
+    std::uint64_t hiddenSubmeshes{};    // skipHidden: seen by neither the camera nor a shadow map
     std::uint64_t shadowDepthRegionsCleared{};
     std::uint64_t staticAtlasPasses{};
     std::uint64_t dynamicAtlasPasses{};

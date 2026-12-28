@@ -183,7 +183,7 @@ bool LiveOpticalSceneGpu::initialize(std::string* error){
 bool LiveOpticalSceneGpu::prepare(std::span<const LiveOpticalInstance> instances,Float3 camera,std::string* error){
     if(!initialize(error))return false;
     std::vector<std::uint64_t> key;
-    for(const auto& instance:instances){if(!instance.asset)return fail(error,"Missing GPU optical asset");key.push_back(instance.asset->contentHash);
+    for(const auto& instance:instances){if(!instance.asset)return fail(error,"Missing GPU optical asset");key.push_back(polygon_geometry_key(*instance.asset));
         for(float f:instance.objectToWorld)key.push_back(std::bit_cast<std::uint32_t>(f));}
     const bool rebuild=key!=key_||!group_;
     if(!rebuild){

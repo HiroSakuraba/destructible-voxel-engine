@@ -186,7 +186,14 @@ void test_pose(const std::shared_ptr<const RiggedModelAsset>& model) {
     // Half base, half arm: the mean of (1.4, 0.4) and that point turned about (1, 1) = (1.6, 1.4).
     CHECK(near(drawn(*item_for(items, rig, "skin"), 0), {1.5F, 0.9F, 0}));
     CHECK(near(item_for(items, rig, "skin")->mesh->vertices[0].normal, {0, 0, 1}));
-    CHECK(polygon_asset_content_hash(*item_for(items, rig, "skin")->mesh) == item_for(items, rig, "skin")->mesh->contentHash);
+    // The bent copy keeps the checksum its materials are known by; its shape has a number of its own, one for each pose.
+    const CookedPolygonAsset* skin = item_for(items, rig, "skin")->mesh;
+    const std::uint64_t firstPose = skin->deformation, firstShape = polygon_geometry_key(*skin);
+    CHECK(firstPose != 0U && skin->contentHash == model->skin->mesh.contentHash && validate_polygon_asset(*skin));
+    CHECK(firstShape != polygon_geometry_key(model->skin->mesh) && polygon_geometry_key(model->skin->mesh) == model->skin->mesh.contentHash);
+    items.clear();
+    rig.draw_items(1.0F, items);
+    CHECK(item_for(items, rig, "skin")->mesh->deformation == firstPose);   // no new pose, nothing new to send
     CHECK(rig.layer("Bend") && rig.layer("Bend")->time == 1.0F);   // a one-shot holds its end
 
     // A second clip runs beside it; scale reshapes the part, everything else stays.
@@ -196,6 +203,8 @@ void test_pose(const std::shared_ptr<const RiggedModelAsset>& model) {
     rig.draw_items(1.0F, items);
     CHECK(near(drawn(*item_for(items, rig, "Spring"), 2), {-0.05F, 1, 0}));   // 0.1 above the spring's origin, halved
     CHECK(item_for(items, rig, "Spring")->mesh != &model->parts[2].mesh);
+    CHECK(item_for(items, rig, "Spring")->mesh->contentHash == model->parts[2].mesh.contentHash && item_for(items, rig, "Spring")->mesh->deformation != 0U);
+    CHECK(polygon_geometry_key(*item_for(items, rig, "skin")->mesh) != firstShape);
     CHECK(rig.stop("Bend") == 1U && rig.stop("Bend") == 0U);
     items.clear();
     rig.draw_items(1.0F, items);

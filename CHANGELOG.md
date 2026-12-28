@@ -1,3 +1,11 @@
+# Unreleased — Faster frames with moving characters (Vulkan)
+
+- A character that moves keeps its materials and textures on the graphics card; only its corners are sent. Until now every pose was treated as a new model, checksum and pictures included.
+- Nothing is drawn that neither the camera nor a shadow map can see. `--draw-hidden` draws it all the same, for comparisons.
+- Large characters are bent on all processor cores.
+- In Rainbow Run, 1280 x 720 on a Core i7-4790K with an Arc B580: from 80 to 34 ms for a frame, with the same picture to the last bit. Shadow maps, virtual maps, stencil, ray-traced, planar, baked and screen shadows gain as well.
+- `--frame-times file.csv` writes the times, draw calls and bytes sent for every frame. docs/FRAME_TIMES.md
+
 # Unreleased — Weather in scenes, scripts and the editor (Vulkan)
 
 - Weather can be chosen in the editor (Rendering, Weather), in `game_settings.txt`, in scripts (`world.set_weather("storm")`) and in `.veg` files, not only with `--weather`. Saved games keep it.

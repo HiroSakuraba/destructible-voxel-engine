@@ -14,7 +14,7 @@ constexpr std::uint64_t kSettled = 45U; // calls after which something that move
 std::uint64_t mix(std::uint64_t h, std::uint64_t v) noexcept { h ^= v + 0x9E3779B97F4A7C15ULL + (h << 6U) + (h >> 2U); return h * 0xFF51AFD7ED558CCDULL; }
 std::uint64_t bits(float v) noexcept { return std::bit_cast<std::uint32_t>(v); }
 std::uint64_t stamp_of(const CookedPolygonAsset& a) noexcept { // the same place in memory may come to hold another shape
-    std::uint64_t h = mix(a.contentHash, a.indices.size()); const std::size_t step = std::max<std::size_t>(a.vertices.size() / 97U, 1U);
+    std::uint64_t h = mix(mix(a.contentHash, a.deformation), a.indices.size()); const std::size_t step = std::max<std::size_t>(a.vertices.size() / 97U, 1U);
     for (std::size_t i = 0; i < a.vertices.size(); i += step) { const Float3 p = a.vertices[i].position; h = mix(mix(mix(h, bits(p.x)), bits(p.y)), bits(p.z)); }
     return h;
 }

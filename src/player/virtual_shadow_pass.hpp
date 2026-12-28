@@ -23,7 +23,7 @@ static_assert(sizeof(VirtualShadowConstants) == 17U * 16U);
 struct VirtualShadowFrame {
     Float3 cameraPosition{}; float pixelMeters{};     // that a pixel covers one metre away
     std::uint32_t width{}, height{};
-    std::span<const render::LivePolygonDraw> draws; FoliagePass* plants{};
+    std::span<const render::LivePolygonDraw> draws; FoliagePass* plants{}; bool skipHidden{};
     rhi::TextureHandle depth; rhi::TextureViewHandle depthView; rhi::SamplerHandle sampler; // rests in DepthWrite; nearest, clamped
     rhi::BufferHandle screenConstants; std::size_t screenConstantBytes{};
     std::span<const std::byte> frameConstants;

@@ -23,6 +23,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "dve/game_world.hpp"
@@ -138,6 +139,88 @@ Diff compare(const Rgba8Image& cpu, const Rgba8Image& gpu, Rgba8Image& diffImage
     return diff;
 }
 
+// A post that bends in the wind: rings of 8 corners around a line that leans by `lean`.
+CookedPolygonAsset bent_post(float lean) {
+    constexpr std::size_t kRings = 13U, kSides = 8U;
+    CookedPolygonAsset a; a.objectId = 90U;
+    VoxelMaterialDefinition m; m.name = "post"; m.baseColor = {0.7F, 0.3F, 0.2F, 1.0F}; m.roughness = 0.6F;
+    a.materials.push_back(m); a.materialBindings.push_back({}); a.materialBindings[0].doubleSided = true;
+    a.images.push_back({"checks", "image/raw", 2U, 2U, {255, 255, 255, 255, 90, 90, 90, 255, 90, 90, 90, 255, 255, 255, 255, 255}});
+    a.samplers.push_back({}); a.textures.push_back({"checks", 0U, 0U}); a.materialBindings[0].baseColor.texture = 0U;
+    a.bounds = {{1.0e9F, 1.0e9F, 1.0e9F}, {-1.0e9F, -1.0e9F, -1.0e9F}};
+    for (std::size_t r = 0; r < kRings; ++r) for (std::size_t s = 0; s < kSides; ++s) {
+        const float up = static_cast<float>(r) / static_cast<float>(kRings - 1U), turn = 6.2831853F * static_cast<float>(s) / static_cast<float>(kSides);
+        PolygonVertex v; v.normal = {std::cos(turn), 0.0F, std::sin(turn)}; v.tangent = {0.0F, 1.0F, 0.0F, 1.0F}; v.color = {1.0F, 1.0F, 1.0F, 1.0F};
+        v.position = {0.12F * v.normal.x + lean * up * up, 1.5F * up, 0.12F * v.normal.z}; v.texcoord = {static_cast<float>(s) * 0.5F, 3.0F * up}; v.texcoord1 = v.texcoord;
+        a.bounds.minimum = {std::min(a.bounds.minimum.x, v.position.x), std::min(a.bounds.minimum.y, v.position.y), std::min(a.bounds.minimum.z, v.position.z)};
+        a.bounds.maximum = {std::max(a.bounds.maximum.x, v.position.x), std::max(a.bounds.maximum.y, v.position.y), std::max(a.bounds.maximum.z, v.position.z)};
+        a.vertices.push_back(v);
+    }
+    for (std::size_t r = 0; r + 1U < kRings; ++r) for (std::size_t s = 0; s < kSides; ++s) {
+        const auto at = [&](std::size_t ring, std::size_t side) { return static_cast<std::uint32_t>(ring * kSides + side % kSides); };
+        for (const std::uint32_t i : {at(r, s), at(r + 1U, s), at(r, s + 1U), at(r, s + 1U), at(r + 1U, s), at(r + 1U, s + 1U)}) a.indices.push_back(i);
+    }
+    a.submeshes.push_back({"post", 0U, static_cast<std::uint32_t>(a.indices.size()), 0U});
+    a.contentHash = polygon_asset_content_hash(a);
+    require(static_cast<bool>(validate_polygon_asset(a)), "the post is a proper mesh");
+    return a;
+}
+
+// Something that bends keeps its materials and only sends its corners, and what nobody can see is left out. Every kind of
+// shadow must come out as if each pose were a mesh of its own and everything were drawn.
+void check_bending(std::uint32_t width, std::uint32_t height) {
+    struct Kind { const char* name; void (*set)(RenderEnvironment&); std::size_t frames; };
+    const Kind kinds[]{
+        {"maps", [](RenderEnvironment&) {}, 1U},
+        {"soft maps", [](RenderEnvironment& e) { e.shadowFilter = RenderEnvironment::ShadowFilter::Pcss; }, 1U},
+        {"screen", [](RenderEnvironment& e) { e.screenShadowMeters = 0.5F; }, 1U},
+        {"virtual maps", [](RenderEnvironment& e) { e.virtualShadows = true; }, 5U},
+        {"distance field", [](RenderEnvironment& e) { e.shadowMaps = false; e.fieldShadowMeters = 20.0F; }, 1U},
+        {"stencil", [](RenderEnvironment& e) { e.shadowMaps = false; e.stencilShadows = true; }, 1U},
+        {"rays", [](RenderEnvironment& e) { e.shadowMaps = false; e.rayTracedShadows = true; }, 1U},
+        {"planar", [](RenderEnvironment& e) { e.shadowMaps = false; e.planarShadows = 0.8F; }, 1U},
+        {"blobs", [](RenderEnvironment& e) { e.shadowMaps = false; e.blobShadows = 0.8F; }, 1U},
+        {"baked", [](RenderEnvironment& e) { e.bakedShadowMeters = 0.1F; }, 1U},
+        {"lamps", [](RenderEnvironment& e) { e.lightKind = RenderEnvironment::LightKind::Incandescent; e.lamp.atEye = false; e.lamp.place = {1.0F, 1.8F, 1.4F}; }, 1U}};
+    std::string error;
+    VulkanPlayerRendererOptions quick, plain; plain.skipHidden = false;
+    for (const Kind& kind : kinds) {
+        const auto a = make_vulkan_player_renderer(quick, &error), b = make_vulkan_player_renderer(plain, &error);
+        require(a && b && a->resize(width, height, &error) && b->resize(width, height, &error), error);
+        Scene scene; const CookedPolygonAsset rest = bent_post(0.0F); CookedPolygonAsset moving = rest;
+        std::vector<Rgba8Image> before;
+        for (int pose = 0; pose < 3; ++pose) {
+            const CookedPolygonAsset fresh = bent_post(0.45F * static_cast<float>(pose));
+            if (pose > 0) { moving.vertices = fresh.vertices; moving.bounds = fresh.bounds; mark_polygon_asset_bent(rest, moving); }
+            require(moving.contentHash == rest.contentHash && static_cast<bool>(validate_polygon_asset(moving)), "a bent mesh keeps its materials");
+            const auto shown = [&](const std::unique_ptr<IPlayerRenderer>& gpu, const CookedPolygonAsset& mesh) {
+                PlayerRenderView v = scene.view(1.5F); kind.set(v.environment); v.averageFrames = v.environment.bakedShadowMeters + v.environment.fieldShadowMeters > 0.0F; // stills wait for what is worked out beside the game
+                std::vector<GameRenderObject> objects = scene.objects;
+                for (int i = 0; i < 3; ++i) { // one in the picture, one behind the eye whose shadow falls into it, one far away
+                    GameRenderObject o; o.id = 10U + static_cast<unsigned>(i); o.kind = GameGeometryKind::Polygon; o.polygon = &mesh;
+                    o.transform.position = i == 0 ? Float3{0.9F, 0.0F, 0.6F} : i == 1 ? Float3{3.6F, 0.0F, 4.6F} : Float3{-300.0F, 0.0F, 400.0F};
+                    objects.push_back(o);
+                }
+                v.objects = objects;
+                for (std::size_t f = 0; f < kind.frames; ++f) { const bool ok = gpu->render(v, &error) && gpu->present(&error); require(ok, std::string(kind.name) + ": " + error); }
+                require(gpu->readback() != nullptr, "a picture");
+                return *gpu->readback();
+            };
+            const Rgba8Image fast = shown(a, moving), slow = shown(b, fresh);
+            std::size_t differ = 0U; for (std::size_t i = 0; i < fast.pixels.size(); i += 4U) if (!std::equal(fast.pixels.begin() + static_cast<std::ptrdiff_t>(i), fast.pixels.begin() + static_cast<std::ptrdiff_t>(i) + 4, slow.pixels.begin() + static_cast<std::ptrdiff_t>(i))) ++differ;
+            if (const char* dir = std::getenv("DVE_PLAYER_GPU_DIFF_DIR")) { const std::string n = std::string("bend ") + kind.name + " " + std::to_string(pose); save_ppm(std::filesystem::path(dir) / (n + " quick.ppm"), fast); save_ppm(std::filesystem::path(dir) / (n + " plain.ppm"), slow); }
+            const PlayerRenderStats s = a->last_stats(), t = b->last_stats();
+            std::cout << "bending, " << kind.name << ", pose " << pose << ": " << differ << " pixels differ, draws " << s.objectDraws << '+' << s.shadowDraws << " against " << t.objectDraws << '+' << t.shadowDraws
+                      << ", hidden " << s.hiddenSurfaces << ", bytes " << s.uploadedBytes << " against " << t.uploadedBytes << '\n';
+            require(differ == 0U, std::string(kind.name) + ": a bent mesh is drawn differently from the same shape as a mesh of its own");
+            // a lamp's maps look all around, so everything stays for them
+            require(s.objectDraws < t.objectDraws && (s.hiddenSurfaces > 0U || std::string_view(kind.name) == "lamps") && t.hiddenSurfaces == 0U, "what nobody sees is left out, and only on request");
+            for (const Rgba8Image& old : before) require(old.pixels != fast.pixels, std::string(kind.name) + ": another pose must be another picture");
+            before.push_back(fast);
+        }
+    }
+}
+
 int run() {
     if (!vulkan_player_renderer_available())
         return dve::testing::skip("Vulkan player renderer: built without SPIR-V shaders");
@@ -163,6 +246,8 @@ int run() {
     const Rgba8Image firstGpu = *gpuFrame;
     const PlayerRenderStats gpuStats = gpu->last_stats();
     require(gpuStats.voxelInstances == 2U, "GPU renderer did not see both voxel objects");
+
+    check_bending(kWidth, kHeight);
 
     // Look above the horizon and freeze time independently of the frame count.
     {

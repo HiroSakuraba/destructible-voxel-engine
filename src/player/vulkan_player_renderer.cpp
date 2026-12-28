@@ -887,6 +887,7 @@ public:
         if (!hdr_) { set_error(error, "renderer has no size; call resize() first"); return false; }
         const auto start = Clock::now();
         stats_ = {};
+        const std::uint64_t uploadedBefore = device_->statistics().uploadedBytes, submittedBefore = device_->statistics().commandListsSubmitted;
         ++frameIndex_;
         const RenderEnvironment& environment = view.environment;
         if (!environment.validate(error)) return false;
@@ -1202,7 +1203,7 @@ public:
             if (bakedOn) f.baked = bakedShadows_.get();
             if (virtualOn) {
                 if (!virtualShadows_) virtualShadows_ = std::make_unique<VirtualShadowPass>(*device_);
-                VirtualShadowFrame v; v.cameraPosition = camera.position; v.pixelMeters = 2.0F * std::tan(std::clamp(view.camera.verticalFieldOfViewRadians, 1.0e-3F, 3.1F) * 0.5F) / static_cast<float>(height_); v.width = width_; v.height = height_;
+                VirtualShadowFrame v; v.skipHidden = options_.skipHidden; v.cameraPosition = camera.position; v.pixelMeters = 2.0F * std::tan(std::clamp(view.camera.verticalFieldOfViewRadians, 1.0e-3F, 3.1F) * 0.5F) / static_cast<float>(height_); v.width = width_; v.height = height_;
                 v.draws = draws_; v.plants = foliageDrawn_ ? foliage_.get() : nullptr; v.depth = depth_; v.depthView = depthView_; v.sampler = depthSampler_; v.screenConstants = aoConstants_; v.screenConstantBytes = 512U;
                 v.frameConstants = constants; v.lighting = &lighting_; v.live = &live_;
                 if (!virtualShadows_->record(view, v, error)) return stage_failed("virtual shadow maps", error);
@@ -1274,6 +1275,7 @@ public:
         frame.drawMaterials = true;
         frame.drawShadowCasters = shadowsOn;
         frame.refreshStaticShadowCasters = true;
+        frame.skipHidden = options_.skipHidden;
         if (foliageDrawn_) {
             frame.extraGeometry = foliage_.get();
             // The pre-pass has the same depth, unless something in it was drawn without its holes
@@ -1381,6 +1383,9 @@ public:
         }
         stats_.polygons.submittedInstances = draws_.size();
         stats_.polygons.submittedTriangles = liveStats.materialTriangles;
+        stats_.objectDraws = liveStats.materialDraws; stats_.shadowDraws = liveStats.shadowDraws; stats_.hiddenSurfaces = liveStats.hiddenSubmeshes;
+        const rhi::DeviceStatistics now = device_->statistics();
+        stats_.uploadedBytes = now.uploadedBytes - uploadedBefore; stats_.submissions = now.commandListsSubmitted - submittedBefore;
         stats_.renderMilliseconds = milliseconds_since(start);
         rendered_ = true;
         return true;
@@ -2094,7 +2099,7 @@ public:
             if (top > floor + 0.02F && std::max(x1 - x0, z1 - z0) < 24.0F * (top - floor)) casters.push_back(draw);
         }
         render::LiveEnvironmentFrameDesc pass; pass.depthTarget = planarDepth_; pass.width = width_; pass.height = height_; pass.frameConstants = pressed; pass.polygonDraws = casters; pass.cameraWorldPosition = camera.position;
-        pass.drawSkybox = false; pass.drawMaterials = false; pass.drawShadowCasters = false; pass.depthPrepassOnly = true; if (foliageDrawn_) pass.extraGeometry = foliage_.get();
+        pass.drawSkybox = false; pass.drawMaterials = false; pass.drawShadowCasters = false; pass.depthPrepassOnly = true; pass.skipHidden = options_.skipHidden; if (foliageDrawn_) pass.extraGeometry = foliage_.get();
         // The passes of a frame share one buffer of camera and object constants, and this one needs its own values in it
         device_->wait_idle();
         render::LiveEnvironmentFrameStats unused; const bool drawn = render::record_live_environment_frame(*device_, lighting_, plan, atlas_, live_, pass, unused, nullptr, error);
@@ -2148,6 +2153,7 @@ public:
         prepass.drawMaterials = false;
         prepass.drawShadowCasters = false;
         prepass.depthPrepassOnly = true;
+        prepass.skipHidden = options_.skipHidden;
         if (foliageDrawn_) prepass.extraGeometry = foliage_.get();
         const bool gpuTs = gpu_timestamps_enabled();
         prepass.measureGpuTimestamps = gpuTs;
@@ -2436,6 +2442,7 @@ private:
     };
     struct PolygonMesh {
         std::uint64_t contentHash{};
+        std::uint64_t deformation{};
         std::unique_ptr<render::MeshRhiMirror> mirror;
         std::uint64_t lastFrame{};
         std::unique_ptr<CookedPolygonAsset> bound;   // a copy whose materials' own pictures are bound as textures
@@ -2798,8 +2805,15 @@ private:
     PolygonMesh* polygon_mesh(const CookedPolygonAsset& asset, std::string* error) {
         auto& mesh = polygonMeshes_[&asset];
         mesh.lastFrame = frameIndex_;
-        if (mesh.mirror && mesh.contentHash == asset.contentHash) return &mesh;
-        if (mesh.contentHash != 0U) forget_asset(mesh.bound ? mesh.bound->contentHash : mesh.contentHash);
+        if (mesh.mirror && mesh.contentHash == asset.contentHash) {
+            if (mesh.deformation == asset.deformation) return &mesh;
+            // Another pose of the same mesh: its materials and pictures stay where they are
+            if (mesh.bound) { mesh.bound->vertices = asset.vertices; mesh.bound->bounds = asset.bounds; mesh.bound->deformation = asset.deformation; }
+            if (!mesh.mirror->upload_vertices(asset, error)) return nullptr;
+            mesh.deformation = asset.deformation;
+            return &mesh;
+        }
+        if (mesh.contentHash != 0U) forget_polygon_materials(mesh);
         if (!mesh.mirror) mesh.mirror = std::make_unique<render::MeshRhiMirror>(*device_);
         mesh.bound.reset();
         if (std::any_of(asset.materials.begin(), asset.materials.end(), [](const VoxelMaterialDefinition& m) { return m.baseColorMap || m.ormMap || m.emissiveMap || m.normalMap; })) {
@@ -2807,7 +2821,7 @@ private:
             if (render::bind_voxel_texture_maps(*copy)) { copy->contentHash = polygon_asset_content_hash(*copy); mesh.bound = std::move(copy); }
         }
         if (!mesh.mirror->upload(mesh.bound ? *mesh.bound : asset, error)) return nullptr;
-        mesh.contentHash = asset.contentHash;
+        mesh.contentHash = asset.contentHash; mesh.deformation = asset.deformation;
         return &mesh;
     }
 
@@ -2872,6 +2886,14 @@ private:
         if (live_.shadowMaterials) (void)live_.shadowMaterials->invalidate_asset(contentHash, &ignored);
     }
 
+    // Characters of one model share the materials of the mesh they were bent from
+    void forget_polygon_materials(const PolygonMesh& mesh) {
+        const auto key = [](const PolygonMesh& m) { return m.bound ? m.bound->contentHash : m.contentHash; };
+        const std::uint64_t hash = key(mesh);
+        for (const auto& [asset, other] : polygonMeshes_) if (&other != &mesh && other.mirror && key(other) == hash) return;
+        forget_asset(hash);
+    }
+
     void prune_caches() {
         bool idle = false;
         if (crystals_) for (const std::uint64_t hash : crystals_->prune()) forget_asset(hash);
@@ -2884,7 +2906,7 @@ private:
         for (auto it = polygonMeshes_.begin(); it != polygonMeshes_.end();) {
             if (it->second.lastFrame == frameIndex_) { ++it; continue; }
             if (!idle) { device_->wait_idle(); idle = true; }
-            forget_asset(it->second.bound ? it->second.bound->contentHash : it->second.contentHash);
+            forget_polygon_materials(it->second);
             it = polygonMeshes_.erase(it);
         }
     }

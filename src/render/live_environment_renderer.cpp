@@ -38,7 +38,10 @@ struct PreparedSubmesh {
     bool dashr{};
     std::uint32_t submeshIndex{};
     const MainMaterialDescriptor* mainDescriptor{};
+    std::uint64_t seenBy{~std::uint64_t{0U}};
 };
+
+constexpr std::uint64_t kSeenByCamera = std::uint64_t{1U} << 63U;
 
 constexpr std::size_t kSurfaceFallbackBytes = 256U;
 
@@ -641,6 +644,43 @@ bool record_live_environment_frame(rhi::IDevice& device,
         if (!reclaim_dashr_shell_bind_groups(device,*frame.dashrRenderer,error)) return fail();
     }
 
+    // Who sees a draw: kSeenByCamera, and bit i for shadow map i. A box counts as outside only when all of its corners lie
+    // beyond the same side, so nothing is left out that the card would not have cut away itself. Depth is not looked at:
+    // a caster in front of a shadow map's range still belongs in it.
+    std::array<float, 16> eye{};
+    std::memcpy(eye.data(), frame.frameConstants.data(), std::min(sizeof(eye), frame.frameConstants.size()));
+    const bool lookForHidden = frame.skipHidden && shadowPlan.cascades.size() < 63U && frame.frameConstants.size() >= sizeof(eye);
+    const auto seen_by = [&](const LivePolygonDraw& draw) -> std::uint64_t {
+        if (!lookForHidden || draw.instanceCount != 1U || !draw.dashrSubmeshIndices.empty()) return ~std::uint64_t{0U};
+        const auto& m = draw.objectToWorld; const PolygonBounds& b = draw.mirror->bounds();
+        std::array<Float3, 8> corners;
+        for (std::size_t i = 0; i < corners.size(); ++i) {
+            const float x = (i & 1U) != 0U ? b.maximum.x : b.minimum.x, y = (i & 2U) != 0U ? b.maximum.y : b.minimum.y, z = (i & 4U) != 0U ? b.maximum.z : b.minimum.z;
+            corners[i] = {m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]};
+        }
+        std::uint64_t seen = 0U;
+        if (!frame.shadowMapsOnly && !draw.shadowOnly) {
+            unsigned beyond = 0x1FU;
+            for (const Float3& p : corners) {
+                const auto row = [&](std::size_t r) { return eye[r] * p.x + eye[4U + r] * p.y + eye[8U + r] * p.z + eye[12U + r]; };
+                const float x = row(0U), y = row(1U), w = row(3U);
+                beyond &= (x < -w ? 1U : 0U) | (x > w ? 2U : 0U) | (y < -w ? 4U : 0U) | (y > w ? 8U : 0U) | (w <= 0.0F ? 16U : 0U);
+            }
+            if (beyond == 0U) seen |= kSeenByCamera;
+        }
+        if (frame.drawShadowCasters && !frame.depthPrepassOnly && draw.castsShadow) for (std::size_t c = 0; c < shadowPlan.cascades.size(); ++c) {
+            const CascadedShadowCascade& map = shadowPlan.cascades[c];
+            unsigned beyond = map.lampTangent > 0.0F ? 0U : 0xFU; // a lamp's maps are not boxes
+            for (const Float3& p : corners) {
+                const Float3 d{p.x - map.snappedCenter.x, p.y - map.snappedCenter.y, p.z - map.snappedCenter.z};
+                const float x = dot(d, map.lightRight), y = dot(d, map.lightUp);
+                beyond &= (x < -map.radiusMeters ? 1U : 0U) | (x > map.radiusMeters ? 2U : 0U) | (y < -map.radiusMeters ? 4U : 0U) | (y > map.radiusMeters ? 8U : 0U);
+            }
+            if (beyond == 0U) seen |= std::uint64_t{1U} << c;
+        }
+        return seen;
+    };
+
     for (const auto& draw : frame.polygonDraws) {
         if (!draw.mirror || !draw.asset || draw.instanceCount == 0U ||
             !draw.mirror->vertex_buffer() || !draw.mirror->index_buffer()) {
@@ -682,6 +722,7 @@ bool record_live_environment_frame(rhi::IDevice& device,
                 return fail();
             }
         }
+        const std::uint64_t seenBy = seen_by(draw);
         for (std::uint32_t submeshIndex = 0U; submeshIndex < draw.asset->submeshes.size();
              ++submeshIndex) {
             const auto& submesh = draw.asset->submeshes[submeshIndex];
@@ -697,18 +738,7 @@ bool record_live_environment_frame(rhi::IDevice& device,
                     return fail();
                 }
             }
-            if (objectOffset + sizeof(GpuLiveObjectConstants) > renderer.objectConstantCapacity) {
-                set_error(error, "live environment object constant capacity exceeded");
-                return fail();
-            }
             const auto constants = make_object_constants(draw, submesh);
-            if (!device.write_buffer(renderer.objectConstants, objectOffset,
-                                     std::as_bytes(std::span(&constants, 1U)), error)) return fail();
-            rhi::BindGroupHandle group;
-            if (!create_range_group(device, renderer.objectLayout, renderer.objectConstants,
-                                    objectOffset, sizeof(constants),
-                                    "Live object constant range", group, error)) return fail();
-            transientGroups.push_back(group);
             const bool masked = (constants.flags & kLiveObjectFlagAlphaMasked) != 0U;
             const bool alphaTexture = (constants.flags & kLiveObjectFlagAlphaTexturePresent) != 0U;
             const bool baseColorTexture = (constants.flags & kLiveObjectFlagBaseColorTexturePresent) != 0U;
@@ -740,10 +770,23 @@ bool record_live_environment_frame(rhi::IDevice& device,
                 if (renderer.shadowMaterials->stats().descriptorCacheHits > before)
                     ++stats.persistentMaterialDescriptorHits;
             }
+            // Its materials are ready all the same, so turning the camera costs nothing
+            if (seenBy == 0U) { ++stats.hiddenSubmeshes; continue; }
+            if (objectOffset + sizeof(GpuLiveObjectConstants) > renderer.objectConstantCapacity) {
+                set_error(error, "live environment object constant capacity exceeded");
+                return fail();
+            }
+            if (!device.write_buffer(renderer.objectConstants, objectOffset,
+                                     std::as_bytes(std::span(&constants, 1U)), error)) return fail();
+            rhi::BindGroupHandle group;
+            if (!create_range_group(device, renderer.objectLayout, renderer.objectConstants,
+                                    objectOffset, sizeof(constants),
+                                    "Live object constant range", group, error)) return fail();
+            transientGroups.push_back(group);
             prepared.push_back({&draw, &submesh, group, shadowMaterialGroup,
                                 mainDescriptor->bindGroup, masked, alphaTexture,
                                 baseColorTexture, opacityTexture, dashr, submeshIndex,
-                                mainDescriptor});
+                                mainDescriptor, seenBy});
             objectOffset += renderer.objectConstantStride;
             ++stats.objectConstantRanges;
         }
@@ -813,7 +856,7 @@ bool record_live_environment_frame(rhi::IDevice& device,
             !device.bind_graphics_pipeline(commands, renderer.depthPrepassPipeline, error) ||
             !device.bind_graphics_bind_group(commands, 0U, renderer.frameGroup, error)) return fail();
         for (const auto& item : prepared) {
-            if (item.dashr || item.draw->shadowOnly || item.draw->asset->materials[item.submesh->materialIndex].transmission > 0) continue;
+            if (item.dashr || item.draw->shadowOnly || (item.seenBy & kSeenByCamera) == 0U || item.draw->asset->materials[item.submesh->materialIndex].transmission > 0) continue;
             if (!device.bind_graphics_bind_group(commands, 1U, item.objectGroup, error) ||
                 !bind_mesh(device, commands, *item.draw, error) ||
                 !device.draw_indexed(commands, item.submesh->indexCount, item.draw->instanceCount,
@@ -869,6 +912,7 @@ bool record_live_environment_frame(rhi::IDevice& device,
                 }
                 for (const auto& item : prepared) {
                     if (item.dashr || item.draw->asset->materials[item.submesh->materialIndex].transmission>0) continue;
+                    if (item.seenBy != ~std::uint64_t{0U} && (item.seenBy >> region.cascadeIndex & 1U) == 0U) continue;
                     if (!item.draw->castsShadow ||
                         item.draw->staticShadowCaster != renderStaticCasters) continue;
                     const auto pipeline = item.masked && renderer.shadowMaskedPipeline
@@ -1051,7 +1095,7 @@ bool record_live_environment_frame(rhi::IDevice& device,
         auto activePipeline=renderer.materialPipeline;
         const bool cameraInMedium=hasGlass&&renderer.opticalScene&&renderer.opticalScene->data().settings.mediumCount>0;
         for (const auto& item : prepared) {
-            if (item.dashr || item.draw->shadowOnly) continue;
+            if (item.dashr || item.draw->shadowOnly || (item.seenBy & kSeenByCamera) == 0U) continue;
             // A camera inside a dielectric must attenuate every primary hit, including opaque
             // receivers, so all draws then use the optical transport pipeline.
             const bool glass=!frame.glassReplacedLater&&(item.draw->asset->materials[item.submesh->materialIndex].transmission>0||cameraInMedium);

@@ -103,7 +103,7 @@ ScreenShadowPass::Scene ScreenShadowPass::gather(const PlayerRenderView& view, c
         const auto& a = *draw.asset; Float3 lo{1.0e30F, 1.0e30F, 1.0e30F}, hi{-1.0e30F, -1.0e30F, -1.0e30F};
         for (const auto& v : a.vertices) { lo = {std::min(lo.x, v.position.x), std::min(lo.y, v.position.y), std::min(lo.z, v.position.z)}; hi = {std::max(hi.x, v.position.x), std::max(hi.y, v.position.y), std::max(hi.z, v.position.z)}; }
         const float size = std::max({hi.x - lo.x, hi.y - lo.y, hi.z - lo.z});
-        add(strew(&a, a.contentHash != 0U ? a.contentHash : a.vertices.size(), a.indices.size() / 3U, size, [&](std::size_t t) { std::array<Float3, 3> c; for (std::size_t k = 0; k < 3U; ++k) c[k] = a.vertices[a.indices[3U * t + k]].position; return c; },
+        add(strew(&a, a.contentHash != 0U ? polygon_geometry_key(a) : a.vertices.size(), a.indices.size() / 3U, size, [&](std::size_t t) { std::array<Float3, 3> c; for (std::size_t k = 0; k < 3U; ++k) c[k] = a.vertices[a.indices[3U * t + k]].position; return c; },
             [&, parts = std::vector<Float3>{}, thin = std::vector<bool>{}](std::size_t t) mutable {
                 if (parts.empty()) for (const auto& sub : a.submeshes) {
                     const auto& m = a.materials[sub.materialIndex]; Float3 c{m.baseColor.x, m.baseColor.y, m.baseColor.z}; bool both = false;

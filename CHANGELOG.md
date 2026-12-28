@@ -1,3 +1,8 @@
+# Unreleased — Rigged characters in one piece
+
+- `dve_cook_rig --whole` keeps a character in one mesh. Without it, triangles that follow a single bone become parts of their own, each with its own draw and its own copy of the textures: a character with four sets of 2K textures cooked to 649 MB, and to about 50 MB with it. docs/rigged-models.md
+- glTF materials with `KHR_materials_emissive_strength` glow as strongly as their file says.
+
 # Unreleased — Looks: the light of a scene by one name (Vulkan)
 
 - Ten looks that set sun, sky, weather, air, exposure and shadows together: fair-day, golden-hour, blue-hour, pink-cloud-sea, golden-cloud-sea, soft-overcast, misty-morning, storm-light, moonlit-night, studio. docs/SCENE_LOOKS.md

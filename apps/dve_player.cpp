@@ -27,6 +27,7 @@
 #include <vector>
 
 #if defined(DVE_PLAYER_HAVE_AUDIO)
+#include "dve/weather_climate.hpp"
 #include "dve/vegetation.hpp"
 #include "dve/audio/mixer.hpp"
 #include "dve/audio/sdl_synth_audio_device.hpp"
@@ -177,13 +178,18 @@ window / rendering
                             lightning, altocumulus, iridescent, nacreous, sunset-tower,
                             silver-tower, cloud-sea, golden-cloud-sea, asperitas,
                             mammatus, lenticular, nimbostratus, cirrostratus, virga
-                            (or none; before what the scene, its settings or scripts ask for)
+                            (or none; before what the scene, its settings or scripts ask for),
+                            auto: one after another, as they are likely at a place on Earth
   --weather-dials LIST      change it: cover=0..2 density=0.1..4 darkness=0..3 height=0.25..4 wind=0..8
                             haze=0..8 (1: as drawn) rain=0..1, with commas: cover=0.6,rain=0.3; on the ground:
                             ground=0..2 (how much the clouds dim its light) shadows=0..2 shadow_size=0.01..4
                             shapes=0|1 (clouds that stand in the world, or painted), change=0..20 (how fast they swell);
                             wet=0..1 (-1: as it rains) puddles=0..2; higher clouds: high=0..2 middle=0..2;
-                            fade=0..120 (seconds from one sky to another)
+                            fade=0..120 (seconds from one sky to another) seed=0..9999 (other clouds of the same kind)
+                            high_at=3..18 middle_at=2..8 (kilometres at which the higher clouds stand)
+                            the place, for --weather auto: latitude=-90..90 altitude=METRES day=0..366 sea=0..1
+                            humidity=0..1 temperature=CELSIUS (left out: what is usual there) mountains=0..1
+                            spell=10..36000 (seconds until the next weather)
   --cloud-resolution full|half   Vulkan ray-marched skies (default full)
   --cloud-reuse on|off      draw a quarter of a ray-marched sky anew per frame (default on)
   --cloud-steps N|auto      their steps along each ray, 4..256: fewer are faster and grainier
@@ -1041,6 +1047,7 @@ int run(int argc, char** argv) {
     std::uint64_t framesRendered = 0;
     // Opt-in fly camera, independent of gameplay and the saved scene camera.
     auto chosenLight = options.light; auto chosenSight = options.sight; // by option, then by key
+    float autoWeatherShown = -1.0F;
     RenderEnvironment::LightKind shownLight{}; RenderEnvironment::Sight shownSight{};
     bool cameraReady = false, forwardKey = false, backKey = false, leftKey = false, rightKey = false;
     bool upKey = false, downKey = false;
@@ -1179,6 +1186,15 @@ int run(int argc, char** argv) {
         }
         if (options.weather) view.environment.weather.sky = *options.weather;
         if (!options.weatherDials.empty()) (void)set_weather_dials(view.environment.weather, options.weatherDials);
+        if (view.environment.weather.sky == kWeatherAuto) { // one that suits the place
+            const AutoWeather chosen = auto_weather(view.environment.weather, effectsSeconds, view.environment.sunDirection.y);
+            if (chosen.settings.seed != autoWeatherShown) {
+                autoWeatherShown = chosen.settings.seed;
+                const std::string clouds = chosen.kind == CloudKind::Clear ? "clear" : std::string(kCloudKindNames[static_cast<std::size_t>(chosen.kind)]) + " at " + std::to_string(std::lround(chosen.baseMeters)) + " m";
+                std::printf("dve_player: weather: %s, %.0f C, humidity %.0f %%, rain %.2f, sky %s\n", clouds.c_str(), static_cast<double>(chosen.air.celsius), 100.0 * static_cast<double>(chosen.air.humidity), static_cast<double>(chosen.settings.rain), weather_sky_name(chosen.settings.sky));
+            }
+            view.environment.weather = chosen.settings;
+        }
         view.weather = weather_preset(view.environment.weather);
         // The two storm formations start at peak illumination for still captures.
         const bool bolt = view.weather == ::rtp::atmo::WeatherPreset::Anvil || view.weather == ::rtp::atmo::WeatherPreset::Lightning;

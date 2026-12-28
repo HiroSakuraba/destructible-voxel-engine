@@ -19,8 +19,11 @@ int main() {
     require(std::all_of(noise.begin(), noise.end(), [](float v) { return v >= 0.0F && v <= 1.0F; }), "noise lies within 0 .. 1");
     std::vector<float> towers;
     for (std::uint32_t f = 0; f < kCloudFormations; ++f) {
-        const std::string name = " (formation " + std::to_string(f) + ")"; const std::vector<float> made = make_cloud_field(static_cast<CloudFormation>(f), 3U);
-        require(made.size() == w * h * w * 4U && made == make_cloud_field(static_cast<CloudFormation>(f), 1U), "the same for every number of threads" + name);
+        std::vector<std::vector<float>> before; for (const std::uint32_t seed : {0U, 1U, 2U, 77U, 9999U}) {
+        const std::string name = " (formation " + std::to_string(f) + ", seed " + std::to_string(seed) + ")"; const std::vector<float> made = make_cloud_field(static_cast<CloudFormation>(f), 3U, seed);
+        for (const auto& other : before) require(other != made, "every seed has clouds of its own" + name);
+        before.push_back(made);
+        require(made.size() == w * h * w * 4U && (seed > 1U || made == make_cloud_field(static_cast<CloudFormation>(f), 1U, seed)), "the same for every number of threads" + name);
         const auto at = [&](std::size_t i, std::size_t j, std::size_t k) { return made.data() + 4U * ((k % w * h + j) * w + i % w); };
         std::size_t inside = 0; std::array<bool, 4> sides{};
         for (std::size_t k = 0; k < w; ++k) for (std::size_t j = 0; j < h; ++j) for (std::size_t i = 0; i < w; ++i) {
@@ -38,7 +41,13 @@ int main() {
         }
         require(inside * 200U > w * h * w && inside * 4U < 3U * w * h * w, "there is cloud, and room between" + name);
         require(sides[0] && sides[1] && sides[2] && sides[3], "there is cloud on every side" + name);
-        if (f == 0U) towers = made;
+        if (f != static_cast<std::uint32_t>(CloudFormation::Sea)) for (std::size_t j = 0; j < h; ++j) require(at(0U, j, 0U)[0] > 0.0F, "the scene itself stands in the open" + name);
+        if (f == static_cast<std::uint32_t>(CloudFormation::Storm)) { // the rain and the lightning are drawn where the storms are
+            const auto s = cloud_storms(seed); const auto cellOf = [&](float v) { return static_cast<std::size_t>((v + kCloudFieldKilometres) / cell) % w; };
+            for (std::size_t n = 0; n < 2U; ++n) require(at(cellOf(s[2U * n]), 16U, cellOf(s[2U * n + 1U]))[1] > 0.3F, "there is a storm where one is said to be" + name);
+        }
+        if (f == 0U && seed == 0U) towers = made;
+        }
     }
     // Light: none is lost on the way out at the top, much below thick cloud, and it depends on where the sun is.
     const std::array<float, 3> up{0.0F, 1.0F, 0.0F}, east{0.970F, 0.243F, 0.0F}, west{-0.970F, 0.243F, 0.0F};

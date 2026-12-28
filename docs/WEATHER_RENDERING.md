@@ -52,11 +52,54 @@ keeps the sky as it was drawn. Only the Vulkan player draws weather; the editor'
 | `puddles` | WeatherPuddles | 0 to 2 | how much water stands in the hollows of wet, level ground: 0 none |
 | `shapes` | WeatherShapes | 0 or 1 | towers, seas, storms, lenses and virga: 1 stand in the world and can be seen from all sides, 0 are painted. With 0 there is nothing above the closed decks either |
 | `change` | WeatherChange | 0 to 20 | how fast clouds swell, shrink and boil: 0 they keep their shape, 1 as in nature, 20 as in a time lapse |
+| `seed` | WeatherSeed | 0 to 9999 | which clouds of this kind: every whole number is another arrangement, 0 the one that each sky was drawn with. A new seed fades in like a new sky |
+| `high_at` | WeatherHighAt | 3 to 18 | kilometres at which the ice clouds above the others stand, 9 by default |
+| `middle_at` | WeatherMiddleAt | 2 to 8 | kilometres at which the fields of small cloudlets stand, 5.2 by default |
 
 The later one wins: the project's settings, then the script, then the `.veg` file, then the command line. The editor's
 settings go into `game_settings.txt` with `dve_export_scene --project-root DIR --game-settings-output FILE`.
 `world.get_environment()` gives back `weather`, `weather_cover` and the others, and saved games keep them.
 A change of wind does not make the clouds jump: they go on from where they are.
+
+## Weather that chooses itself
+
+`weather=auto` (`--weather auto`, `world.set_weather("auto")`, Auto in the editor) makes the weather of a place on Earth, or
+on a planet like it: one sky after another, as they are likely there, at the heights where such clouds stand, with clouds of
+other kinds above them. Say where the place is:
+
+| Dial | Script | Range | |
+|---|---|---|---|
+| `latitude` | WeatherLatitude | -90 to 90 | degrees, south below 0; 45 by default |
+| `altitude` | WeatherAltitude | -430 to 8850 | metres that the ground lies above the sea |
+| `day` | WeatherDay | 0 to 366 | of the year: 15 mid January, 196 mid July; 172 by default |
+| `sea` | WeatherSea | 0 to 1 | 0 far inland, 1 the open sea |
+| `humidity` | WeatherHumidity | 0 to 1 | of the air at the ground; -1, the default, is what is usual there |
+| `temperature` | WeatherTemperature | -100 to 60 | Celsius at the ground; -100, the default, is what is usual there |
+| `mountains` | WeatherMountains | 0 to 1 | 1 beside a high range, whose wind makes lens clouds |
+| `spell` | WeatherSpell | 10 to 36000 | seconds until the next weather, 300 by default |
+
+`--weather auto --weather-dials latitude=-3,seed=7` is a rain forest, `latitude=25` a desert, `latitude=-58,sea=1` the
+stormy south. The other dials change what was chosen: `cover=0.5` halves the clouds of every sky, `rain=0` keeps it dry, and
+`seed` gives the same place another history. The same settings always give the same weather at the same time, so that a script
+can look ahead: `world.weather_at(seconds)` returns `weather`, `clouds`, `base_meters`, `rain`, `temperature`, `dew_point`,
+`humidity`, `cover` and `odds`, the share of each kind of cloud. The player prints each weather as it comes.
+
+How it works (`dve/weather_climate.hpp`, which names its sources):
+
+- Latitude, day and altitude give the temperature: the measured January and July means of each latitude, 6.5 degrees less for
+  each kilometre up. Humidity is 75 to 80 % over the sea and inland, 35 % in the dry belts at 25 degrees, less in high places.
+- Heaps begin where rising air reaches its dew point: 125 m for each degree between the two. In damp air at the sea that is
+  some 600 m, over a dry plain in the afternoon 2500 m. Stratus and stratocumulus begin at the heights that observers
+  measured, middle and high clouds stand in the levels of the International Cloud Atlas, which reach higher in the tropics.
+- Which cloud rules the sky goes by how much of the sky each kind covers over land and sea in a century of observations,
+  shifted by latitude, humidity, warmth, time of day and season. Over the whole Earth the shares come out as they were
+  observed, within a third (`dve_weather_climate_tests table` prints them).
+- Humidity rises and falls over some spells, as when fronts pass. Humid air brings lower, darker clouds and rain, dry air clear skies.
+- The height of the sun counts in three steps: heaps over land come by day, skies painted for the evening only when the sun is low.
+
+What it does not do: snow (in frost it stays dry), fog banks, wind that follows the pressure, tornadoes and hurricanes. `dusk`
+is never chosen, for it moves the sun. The skies are painted for day or evening and do not darken at night by themselves.
+Clouds that hang on one spot, such as those at a coast or a mountain top, need a script that sets the dials by place.
 
 ## One sky turns into another
 

@@ -18,7 +18,7 @@
 namespace dve {
 
 struct WeatherSettings {
-    std::uint32_t sky{};     // 0 none, otherwise a WeatherPreset + 1
+    std::uint32_t sky{};     // 0 none, a WeatherPreset + 1, or kWeatherAuto: one that suits the place below (dve/weather_climate.hpp)
     float cover{1.0F};       // how much of the sky is cloud: 0 none, 2 much more
     float density{1.0F};     // how solid the clouds are: below 1 thin and see-through
     float darkness{1.0F};    // 0 twice as bright, 2 half as bright
@@ -37,6 +37,20 @@ struct WeatherSettings {
     float shapes{1.0F};      // towers, storms, lenses, virga and seas of clouds: 1 as shapes that stand in the world, 0 painted
     float change{1.0F};      // how fast clouds swell and shrink: 0 they keep their shape, 1 as in nature, 20 as in a time lapse
 
+    float seed{};            // whole numbers: which clouds of this kind there are; 0 those it was drawn with
+    float high_at{9.0F};     // kilometres at which the ice clouds stand
+    float middle_at{5.2F};   // and the small cloudlets
+
+    // The place, for weather that chooses itself; the dials above then change what it chose
+    float latitude{45.0F};   // degrees, south below 0
+    float altitude{};        // metres that the ground lies above the sea
+    float day{172.0F};       // of the year, 0 .. 365: 15 mid January, 196 mid July
+    float sea{};             // 0 far inland, 1 on the open sea
+    float humidity{-1.0F};   // of the air at the ground, 0 .. 1; below 0 what is usual there
+    float temperature{-100.0F}; // Celsius at the ground; -100 what is usual there
+    float mountains{};       // 0 .. 1: ranges near by, whose wind makes lens clouds
+    float spell{300.0F};     // seconds that one weather lasts
+
     bool operator==(const WeatherSettings&) const = default;
 };
 
@@ -48,7 +62,7 @@ struct WeatherDial {
 };
 
 // Script saves keep the dials in this order: add new ones at the end.
-inline constexpr std::array<WeatherDial, 17> kWeatherDials{{
+inline constexpr std::array<WeatherDial, 28> kWeatherDials{{
     {"cover", "WeatherCover", &WeatherSettings::cover, 0.0F, 2.0F},
     {"density", "WeatherDensity", &WeatherSettings::density, 0.1F, 4.0F},
     {"darkness", "WeatherDarkness", &WeatherSettings::darkness, 0.0F, 3.0F},
@@ -66,9 +80,28 @@ inline constexpr std::array<WeatherDial, 17> kWeatherDials{{
     {"puddles", "WeatherPuddles", &WeatherSettings::puddles, 0.0F, 2.0F},
     {"shapes", "WeatherShapes", &WeatherSettings::shapes, 0.0F, 1.0F},
     {"change", "WeatherChange", &WeatherSettings::change, 0.0F, 20.0F},
+    {"seed", "WeatherSeed", &WeatherSettings::seed, 0.0F, 9999.0F},
+    {"high_at", "WeatherHighAt", &WeatherSettings::high_at, 3.0F, 18.0F},
+    {"middle_at", "WeatherMiddleAt", &WeatherSettings::middle_at, 2.0F, 8.0F},
+    {"latitude", "WeatherLatitude", &WeatherSettings::latitude, -90.0F, 90.0F},
+    {"altitude", "WeatherAltitude", &WeatherSettings::altitude, -430.0F, 8850.0F},
+    {"day", "WeatherDay", &WeatherSettings::day, 0.0F, 366.0F},
+    {"sea", "WeatherSea", &WeatherSettings::sea, 0.0F, 1.0F},
+    {"humidity", "WeatherHumidity", &WeatherSettings::humidity, -1.0F, 1.0F},
+    {"temperature", "WeatherTemperature", &WeatherSettings::temperature, -100.0F, 60.0F},
+    {"mountains", "WeatherMountains", &WeatherSettings::mountains, 0.0F, 1.0F},
+    {"spell", "WeatherSpell", &WeatherSettings::spell, 10.0F, 36000.0F},
 }};
 
+[[nodiscard]] inline std::uint32_t weather_seed(const WeatherSettings& w) noexcept { return w.seed > 0.5F ? static_cast<std::uint32_t>(w.seed + 0.5F) : 0U; }
+// Skies made of noise never end. A seed looks at another part of theirs: so many metres further along the wind.
+[[nodiscard]] inline double weather_seed_meters(const WeatherSettings& w) noexcept {
+    std::uint32_t v = weather_seed(w); if (v == 0U) return 0.0;
+    v *= 0x9E3779B1U; v ^= v >> 15U; v *= 0x846CA68BU; v ^= v >> 16U; return 20000.0 + static_cast<double>(v % 280000U);
+}
+
 inline constexpr std::uint32_t kWeatherSkies = static_cast<std::uint32_t>(::rtp::atmo::WeatherPreset::Virga) + 1U;
+inline constexpr std::uint32_t kWeatherAuto = kWeatherSkies + 1U;
 
 [[nodiscard]] inline std::optional<::rtp::atmo::WeatherPreset> weather_preset(const WeatherSettings& w) noexcept {
     if (w.sky == 0U || w.sky > kWeatherSkies) return std::nullopt;
@@ -76,18 +109,19 @@ inline constexpr std::uint32_t kWeatherSkies = static_cast<std::uint32_t>(::rtp:
 }
 
 [[nodiscard]] inline const char* weather_sky_name(std::uint32_t sky) noexcept {
-    return sky == 0U || sky > kWeatherSkies ? "none" : ::rtp::atmo::weather_preset_name(static_cast<::rtp::atmo::WeatherPreset>(sky - 1U));
+    return sky == kWeatherAuto ? "auto" : sky == 0U || sky > kWeatherSkies ? "none" : ::rtp::atmo::weather_preset_name(static_cast<::rtp::atmo::WeatherPreset>(sky - 1U));
 }
 
-// "none" or the name of a sky
+// "none", "auto" or the name of a sky
 [[nodiscard]] inline std::optional<std::uint32_t> find_weather_sky(std::string_view name) noexcept {
     if (name == "none") return 0U;
+    if (name == "auto") return kWeatherAuto;
     const auto preset = ::rtp::atmo::parse_weather_preset_arg(name);
     return preset ? std::optional<std::uint32_t>(static_cast<std::uint32_t>(*preset) + 1U) : std::nullopt;
 }
 
 [[nodiscard]] inline bool validate_weather(const WeatherSettings& w, std::string* error = nullptr) {
-    if (w.sky > kWeatherSkies) { if (error) *error = "unknown weather"; return false; }
+    if (w.sky > kWeatherAuto) { if (error) *error = "unknown weather"; return false; }
     for (const WeatherDial& dial : kWeatherDials) {
         const float v = w.*dial.value;
         if (std::isfinite(v) && v >= dial.low && v <= dial.high) continue;
@@ -111,7 +145,7 @@ inline constexpr std::uint32_t kWeatherSkies = static_cast<std::uint32_t>(::rtp:
         char* stop = nullptr;
         const float value = std::strtof(number.c_str(), &stop);
         if (dial == kWeatherDials.end() || number.empty() || *stop != '\0') {
-            if (error) *error = "weather dials are written as cover=0.6,rain=0.3; there are cover, density, darkness, height, wind, haze, rain, ground, shadows, shadow_size, high, middle, fade, wet, puddles, shapes and change";
+            if (error) *error = "weather dials are written as cover=0.6,rain=0.3; there are cover, density, darkness, height, wind, haze, rain, ground, shadows, shadow_size, high, middle, fade, wet, puddles, shapes, change, seed, high_at, middle_at, and for weather=auto latitude, altitude, day, sea, humidity, temperature, mountains and spell";
             return false;
         }
         next.*(dial->value) = value;

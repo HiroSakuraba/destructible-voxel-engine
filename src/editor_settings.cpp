@@ -856,7 +856,7 @@ EditorSettingsRegistry EditorSettingsRegistry::make_default() {
     });
     { // the weather of the exported game (dve/weather_settings.hpp); the editor's own view does not draw it
         std::vector<SettingChoice> skies{{"none", "None"}};
-        for (std::uint32_t sky = 1U; sky <= kWeatherSkies; ++sky) {
+        for (std::uint32_t sky = 1U; sky <= kWeatherAuto; ++sky) {
             std::string label = weather_sky_name(sky); bool first = true;
             for (char& c : label) { if (c == '-') { c = ' '; first = true; } else { if (first) c = static_cast<char>(c - 'a' + 'A'); first = false; } }
             skies.push_back({weather_sky_name(sky), label});
@@ -880,6 +880,17 @@ EditorSettingsRegistry EditorSettingsRegistry::make_default() {
             float_setting("weather.puddles","Rendering","Weather","Puddles",1.0,0.0,2.0,0.05,"How much water stands in hollows of wet, level ground: 0 is none."),
             float_setting("weather.shapes","Rendering","Weather","Cloud Shapes",1.0,0.0,1.0,1.0,"Towers, storms, lenses, virga and seas of clouds: 1 stand in the world and can be seen from all sides, 0 are painted."),
             float_setting("weather.change","Rendering","Weather","Cloud Change",1.0,0.0,20.0,0.5,"How fast clouds swell and shrink: 0 they keep their shape, 1 as in nature, 20 as in a time lapse."),
+            float_setting("weather.seed","Rendering","Weather","Cloud Seed",0.0,0.0,9999.0,1.0,"Another arrangement of the same kind of clouds for every whole number; 0 is the one each sky was drawn with."),
+            float_setting("weather.high_at","Rendering","Weather","High Cloud Altitude",9.0,3.0,18.0,0.1,"Kilometres at which ice clouds stand: about 7 near the poles, 9.5 in temperate regions, 13.5 at the equator."),
+            float_setting("weather.middle_at","Rendering","Weather","Middle Cloud Altitude",5.2,2.0,8.0,0.1,"Kilometres at which fields of small cloudlets stand."),
+            float_setting("weather.latitude","Rendering","Weather Place","Latitude",45.0,-90.0,90.0,1.0,"For the sky Auto: degrees north of the equator, south below 0. Sets temperature, humidity and which clouds are likely."),
+            float_setting("weather.altitude","Rendering","Weather Place","Ground Altitude",0.0,-430.0,8850.0,50.0,"For the sky Auto: metres that the ground lies above the sea. Higher is colder and drier, and low clouds can lie below."),
+            float_setting("weather.day","Rendering","Weather Place","Day of the Year",172.0,0.0,366.0,1.0,"For the sky Auto: 15 is mid January, 196 mid July."),
+            float_setting("weather.sea","Rendering","Weather Place","Sea",0.0,0.0,1.0,0.05,"For the sky Auto: 0 is far inland, 1 the open sea."),
+            float_setting("weather.humidity","Rendering","Weather Place","Humidity",-1.0,-1.0,1.0,0.05,"For the sky Auto: of the air at the ground, 0 to 1; below 0 is what is usual there. Humid air has more and lower clouds, and rain."),
+            float_setting("weather.temperature","Rendering","Weather Place","Temperature",-100.0,-100.0,60.0,1.0,"For the sky Auto: Celsius at the ground; -100 is what is usual there."),
+            float_setting("weather.mountains","Rendering","Weather Place","Mountains",0.0,0.0,1.0,0.05,"For the sky Auto: 1 is beside a high range, whose wind makes lens clouds."),
+            float_setting("weather.spell","Rendering","Weather Place","Spell",300.0,10.0,36000.0,10.0,"For the sky Auto: seconds until the next weather."),
             integer_setting("render.cloud_steps","Rendering","Weather","Cloud Steps",0,0,256,4,"Steps a ray takes through ray-marched clouds: fewer are faster and grainier, more are finer; 0 is what each sky was drawn for."),
         });
     }

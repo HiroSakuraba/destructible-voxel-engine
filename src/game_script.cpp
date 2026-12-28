@@ -12,6 +12,7 @@
 #include "dve/game_save.hpp"
 #include "dve/solid_graph_asset.hpp"
 #include "dve/surface_marks.hpp"
+#include "dve/weather_climate.hpp"
 #include "dve/weathering.hpp"
 
 #include <algorithm>
@@ -2171,6 +2172,18 @@ int l_set_weather(lua_State* L) {
     if (!sky) { lua_pushboolean(L, 0); lua_pushstring(L, "no weather has that name"); return 2; }
     impl_from_state(L)->environment.weather.sky = *sky; lua_pushboolean(L, 1); return 1;
 }
+// world.weather_at(seconds): what the weather "auto" is then at the place that the scalars WeatherLatitude and so on name, for forecasts
+int l_weather_at(lua_State* L) {
+    const double seconds = luaL_checknumber(L, 1); const RenderEnvironment& e = impl_from_state(L)->environment;
+    if (!std::isfinite(seconds) || std::abs(seconds) > 1.0e9) { lua_pushnil(L); lua_pushstring(L, "a time in seconds is needed"); return 2; }
+    const AutoWeather w = auto_weather(e.weather, seconds, e.sunDirection.y); lua_newtable(L);
+    lua_pushstring(L, weather_sky_name(w.settings.sky)); lua_setfield(L, -2, "weather");
+    lua_pushstring(L, kCloudKindNames[static_cast<std::size_t>(w.kind)]); lua_setfield(L, -2, "clouds");
+    const std::array<std::pair<const char*, float>, 6> values{{{"base_meters", w.baseMeters}, {"rain", w.settings.rain}, {"temperature", w.air.celsius}, {"dew_point", w.air.dewCelsius}, {"humidity", w.air.humidity}, {"cover", w.air.cover}}};
+    for (const auto& [name, value] : values) { lua_pushnumber(L, value); lua_setfield(L, -2, name); }
+    lua_newtable(L); for (std::size_t i = 0; i < kCloudKinds; ++i) { lua_pushnumber(L, w.odds[i]); lua_setfield(L, -2, kCloudKindNames[i]); } lua_setfield(L, -2, "odds");
+    return 1;
+}
 // world.set_light("candle"), world.set_light("scene"): which light shines. world.set_sight("heat"): how the picture is seen.
 // world.set_shadow_filter("pcf" | "pcss" [, taps])
 int l_set_shadow_filter(lua_State* L) {
@@ -3308,6 +3321,7 @@ constexpr luaL_Reg kWorldFunctions[] = {
     {"set_environment_shadow_mode", l_set_environment_shadow_mode},
     {"set_environment_sky_mode", l_set_environment_sky_mode},
     {"set_weather", l_set_weather},
+    {"weather_at", l_weather_at},
     {"set_shadow_filter", l_set_shadow_filter},
     {"set_shadow_maps", l_set_shadow_maps},
     {"set_virtual_shadows", l_set_virtual_shadows},

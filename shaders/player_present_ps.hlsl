@@ -57,6 +57,8 @@ DVE_LIVE_BIND(1,0) cbuffer PlayerPresentConstants : register(b0) {
     float4 gReuse;          // for the pass that draws the sky beforehand: x 1 take what an earlier picture has, 2 only copy it; y which quarter is new, z pixels to a pixel of its own, w metres of wind since
     float4x4 gPreviousViewProjection;
     float4 gGrow;           // x seconds in which clouds have changed their shape, y how much they do
+    float4 gStorms;         // where the two storms of `anvil` stand: x and z of each, kilometres (cloud_storms in src/player/cloud_shapes.hpp)
+    float4 gAbove;          // metres above the ground at which the clouds above the clouds stand: x ice, y cloudlets
 };
 #include "common/other_eyes.hlsli"
 

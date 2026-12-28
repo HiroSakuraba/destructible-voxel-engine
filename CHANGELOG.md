@@ -10,6 +10,10 @@
 - `anvil`, `lenticular` and `virga` are such fields, too, and the other skies that faced one way go all round. The storms have lightning inside, and shafts of rain.
 - One can rise through every sky: closed decks open into a sea of clouds, thin layers lie below as a veil.
 - Clouds slowly change their shape: dial `change`, 0 to stop it, 20 for a time lapse.
+- A seed for the clouds: dial `seed`, 0 to 9999. Towers, storms, lenses, virga and seas grow anew for each one, the other skies show another part of themselves. 0 is as before.
+- Weather that chooses itself, for planets like the Earth: `--weather auto`, by latitude, altitude, day of the year, sea, humidity, temperature and mountains, from measured shares and heights of clouds. `world.weather_at(seconds)` looks ahead.
+- Dials for the altitude of the clouds above the clouds: `high_at`, `middle_at`.
+- `cirrus` is drawn anew: long combed fibres in two layers on a blue sky, not a rippled sheet. `altocumulus` runs into an even veil towards the horizon instead of grain.
 - Below the horizon the skies with formations of their own end in haze, no longer in the bright band of the plain sky.
 - Skies stay smooth when the camera is kilometres above the ground.
 - One sky fades into the next, with its light, rain and wind, instead of changing at once: dial `fade`, in seconds.

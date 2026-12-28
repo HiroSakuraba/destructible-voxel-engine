@@ -22,11 +22,14 @@ enum class CloudFormation : std::uint32_t {
 };
 inline constexpr std::uint32_t kCloudFormations = 5U;
 
-// All of these are the same on every machine and for every number of threads. Four numbers per place, x fastest, then y
+// All of these are the same on every machine and for every number of threads. Seed 0 is the arrangement the skies were composed as,
+// any other one grows its own. Four numbers per place, x fastest, then y
 // (upwards), then z; they repeat in x and z.
 
 // Kilometres to the nearest cloud (below 0 inside), density (0 at the rim .. 1 in the core), kind of its edges (0 wispy .. 1 cauliflower), nothing.
-[[nodiscard]] std::vector<float> make_cloud_field(CloudFormation formation, std::uint32_t threads = 0U);
+[[nodiscard]] std::vector<float> make_cloud_field(CloudFormation formation, std::uint32_t threads = 0U, std::uint32_t seed = 0U);
+// Where the two storms of CloudFormation::Storm stand: x and z of each, in kilometres
+[[nodiscard]] std::array<float, 4> cloud_storms(std::uint32_t seed = 0U) noexcept;
 // Noise to eat into it: large and small wisps, large and small creases between round heads (0 .. 1). Repeats upwards, too.
 [[nodiscard]] std::vector<float> make_cloud_noise(std::uint32_t threads = 0U);
 // Kilometres of dense cloud towards the sun (a direction of length 1), in the first of four numbers.

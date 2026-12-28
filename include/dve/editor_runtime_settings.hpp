@@ -48,7 +48,10 @@ inline WeatherSettings weather_settings(const EditorSettingsRegistry& registry) 
     w.fade = s.number("weather.fade");
     w.wet = s.number("weather.wet");
     w.puddles = s.number("weather.puddles");
-    w.shapes = s.number("weather.shapes"); w.change = s.number("weather.change");
+    w.shapes = s.number("weather.shapes"); w.change = s.number("weather.change"); w.seed = s.number("weather.seed");
+    w.high_at = s.number("weather.high_at"); w.middle_at = s.number("weather.middle_at");
+    w.latitude = s.number("weather.latitude"); w.altitude = s.number("weather.altitude"); w.day = s.number("weather.day"); w.sea = s.number("weather.sea");
+    w.humidity = s.number("weather.humidity"); w.temperature = s.number("weather.temperature"); w.mountains = s.number("weather.mountains"); w.spell = s.number("weather.spell");
     return w;
 }
 inline float cloud_steps_setting(const EditorSettingsRegistry& registry) {

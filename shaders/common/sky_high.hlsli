@@ -31,8 +31,8 @@ void LookAbove(float3 ray) {
     const bool evening = kind == 14u || kind == 16u || kind == 17u || kind == 23u;
     const float low = evening ? 0.75 : 1.0 - smoothstep(0.02, 0.34, gSunDirection.y);
     const float3 lit = lerp(1.0.xxx, float3(1.30, 0.70, 0.46), low) * (gHigh.w * lerp(0.06, 1.0, day) * gClouds.w);
-    [branch] if (gHigh.x > 0.0) { // ice, 9 km up, combed into long fibres that bend where the wind changes
-        const float up = max(9000.0 - gCameraPosition.y, 500.0);
+    [branch] if (gHigh.x > 0.0) { // ice, high up, combed into long fibres that bend where the wind changes
+        const float up = max(gAbove.x - gCameraPosition.y, 500.0);
         const float2 p = (gCameraPosition.xz + ray.xz * (up / slope) - float2(0.55, 0.835) * gHigh.z) / 9000.0;
         const float2 q = float2(dot(p, float2(0.79, 0.61)), dot(p, float2(-0.61, 0.79)));
         const float patch = smoothstep(0.62 - 0.17 * gHigh.x, 0.86 - 0.17 * gHigh.x, SkyFbm(q * float2(0.42, 0.85) + 5.3) + 0.18 * (SkyNoise(q * 0.31 + 41.0) - 0.5));
@@ -45,8 +45,8 @@ void LookAbove(float3 ray) {
             Above(0.45.xxx, lit * (0.92 + 0.8 * pow(ahead, 9.0)), ice);
         }
     }
-    [branch] if (gHigh.y > 0.0) { // cloudlets, 5 km up, in broken fields of rows
-        const float up = max(5200.0 - gCameraPosition.y, 400.0);
+    [branch] if (gHigh.y > 0.0) { // cloudlets, lower, in broken fields of rows
+        const float up = max(gAbove.y - gCameraPosition.y, 400.0);
         const float2 p = (gCameraPosition.xz + ray.xz * (up / slope) - float2(0.89, 0.456) * 0.7 * gHigh.z) / 5200.0;
         const float patch = SkyFbm(p * float2(0.55, 0.8) + 27.4), field = smoothstep(0.60 - 0.13 * gHigh.y, 0.84 - 0.13 * gHigh.y, patch);
         [branch] if (field > 0.0) {

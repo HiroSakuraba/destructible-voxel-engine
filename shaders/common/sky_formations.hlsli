@@ -145,19 +145,20 @@ float3 AnvilSky(float2 p, float2 drift, float flash, float seed) {
 float3 MackerelSky(float3 ray, float2 p) {
     float2 q = p*5.9 + 0.41*SkyWarp(p*3.5);
     // Far away the cloudlets are smaller than a pixel, and only their mean is seen
-    float crisp = smoothstep(0.02,0.22,ray.y), small = smoothstep(0.08,0.36,ray.y);
+    float crisp = smoothstep(0.05,0.34,ray.y), small = smoothstep(0.17,0.52,ray.y);
     float fine = lerp(0.5,SkyFbm(p*23),small);
     float tuft = SkyFbm(q*2.7) + 0.32*(fine-0.5);
     float deck = SkyFbm(q*0.46+2.4);
     float field = 0.25*tuft+0.28*deck+0.31*lerp(0.46,SkyPuffs(q*1.27+0.73*SkyWarp(q*1.6)),crisp) + 0.16*lerp(0.46,SkyPuffs(q*2.9),small);
     float shade = CloudMask(smoothstep(0.318,0.69,field+CloudMore(0.26)));
-    float h = saturate(ray.y);
+    float h = saturate(ray.y), far = 1.0-smoothstep(0.04,0.33,h);
+    shade = lerp(shade,0.45*CloudMask(1.0),far); // the farthest run together into an even veil
     float3 sky = lerp(float3(0.086,0.17,0.377),float3(0.012,0.031,0.09),h*h);
     sky = HighClouds(sky);
     float light = SkyGlow(ray.xy,float2(-0.36,0.91),float2(0.29,0.19));
     float3 cloud = lerp(float3(0.17,0.278,0.51),float3(0.062,0.105,0.212),h*h);
-    cloud += float3(0.48,0.52,0.64)*light*shade + 0.09*tuft;
-    return lerp(sky,cloud*gClouds.w,shade);
+    cloud += float3(0.48,0.52,0.64)*light*shade + 0.09*lerp(tuft,0.5,far);
+    return lerp(lerp(sky,cloud*gClouds.w,shade),float3(0.22,0.33,0.50),0.75*exp(-13.0*h));
 }
 
 float3 Prism(float phase) {

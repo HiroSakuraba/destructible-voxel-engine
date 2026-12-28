@@ -64,13 +64,13 @@ int main() {
     wrong = {}; wrong.shadowTaps = 2U; require(!wrong.validate(), "too few taps"); wrong = {}; wrong.screenShadowMeters = -1.0F; require(!wrong.validate(), "contact shadows have a length");
     wrong = {}; wrong.cloudSteps = 2.0F; require(!wrong.validate(), "too few steps through clouds"); wrong.cloudSteps = 300.0F; require(!wrong.validate(), "too many steps through clouds"); wrong.cloudSteps = 4.0F; require(wrong.validate(), "four steps are enough");
     { // weather: every sky has its name, dials have ends, a list changes only what it names
-        for (std::uint32_t sky = 0; sky <= kWeatherSkies; ++sky) require(find_weather_sky(weather_sky_name(sky)) == sky, "the name of a sky finds it");
+        for (std::uint32_t sky = 0; sky <= kWeatherAuto; ++sky) require(find_weather_sky(weather_sky_name(sky)) == sky, "the name of a sky finds it");
         require(!find_weather_sky("frogs") && !weather_preset({}) && weather_preset(WeatherSettings{.sky = 1U}).has_value(), "unknown skies");
         for (const WeatherDial& dial : kWeatherDials) {
             wrong = {}; wrong.weather.*dial.value = dial.high; require(wrong.validate(), "a dial reaches its end");
             wrong.weather.*dial.value = dial.high + 0.1F; require(!wrong.validate(), "a dial has an end"); wrong.weather.*dial.value = dial.low - 0.1F; require(!wrong.validate(), "a dial has a beginning");
         }
-        wrong = {}; wrong.weather.sky = kWeatherSkies + 1U; require(!wrong.validate(), "no such sky");
+        wrong = {}; wrong.weather.sky = kWeatherAuto + 1U; require(!wrong.validate(), "no such sky");
         WeatherSettings w; std::string why;
         require(set_weather_dials(w, "cover=0.6,rain=0.3") && w.cover == 0.6F && w.rain == 0.3F && w.wind == 1.0F, "a list of dials");
         const WeatherSettings kept = w;

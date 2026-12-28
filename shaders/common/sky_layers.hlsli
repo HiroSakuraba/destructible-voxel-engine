@@ -25,24 +25,29 @@ float3 OpenSky(float h) {
     return sky;
 }
 
-float3 IceSky(float2 p) {
-    float2 warp = float2(SkyFbm(2.8*p),SkyFbm(3.1*p+5.4))-0.5;
-    float2 q = p + warp*0.16;
-    float fine = SkyFbm(q*float2(42,12));
-    float trail = q.x+0.48+0.23*(q.y+0.4);
-    float plume = exp(-45*trail*trail);
-    plume *= 1.0 - 0.84*smoothstep(-0.48,-0.04,p.y);
-    float streak = saturate((fine-0.37)*2.4 + 0.26*plume);
-    float veil = SkyFbm(q*float2(3,7));
-    float3 blue = lerp(float3(0.091,0.14,0.24),float3(0.157,0.214,0.298),saturate(veil+warp.y));
-    float ice = (1.0+gClouds.y)*gClouds.w*pow(gClouds.z,0.6);
-    blue += ice*(0.041*veil*streak + 0.46*plume*(0.44+0.63*streak))*float3(1,1.06,1.1);
-    float silk = SkyFbm(q*float2(6,53));
-    blue += ice*0.19*max(0.0,silk-0.28)*smoothstep(0.35,0.82,-p.x)*smoothstep(0.34,0.68,-p.y);
-    blue = HighClouds(blue);
-    float body = SkyFbm(q*4.3+12.8)+0.15*SkyFbm(q*38)+0.32*(p.y+0.46);
-    float3 white = lerp(float3(0.19,0.23,0.29),float3(0.62,0.75,0.81),saturate(veil*1.46-0.21+0.65*warp.y));
-    return lerp(blue,white*gClouds.w,CloudMask(smoothstep(0.60,0.895,body+CloudMore(0.30))));
+// Mares' tails: ice falls out of small tufts and is drawn out into long combed fibres, which bend where the wind changes on
+// their way down. `turn` is the way they point, so that two layers cross each other. 0 none .. 1 white.
+float MaresTails(float2 p, float2 turn, float fine) {
+    float2 q = float2(dot(p,turn),dot(p,float2(-turn.y,turn.x)));
+    float2 bend = float2(SkyFbm(q*0.62+3.1),SkyFbm(q*float2(0.55,0.8)+8.7))-0.5;
+    q += bend*float2(0.55,0.95);
+    float where = SkyFbm(q*float2(0.36,0.80)+5.3)+0.30*(SkyNoise(q*0.27+41.0)-0.5);
+    float patch = smoothstep(0.47,0.72,where+CloudMore(0.24));
+    [branch] if (patch<=0.0) return 0.0;
+    float2 curl = float2(SkyFbm(q*2.1+1.7),SkyFbm(q*2.3+6.1))-0.5;
+    float2 r = q+curl*float2(0.16,0.11);
+    float comb = lerp(0.49,SkyFbm(r*float2(1.1,8.5)),lerp(0.55,1.0,fine)), hair = lerp(0.49,SkyFbm(r*float2(3.1,30.0)+4.4),fine), body = SkyFbm(r*float2(1.6,3.4)+19.0);
+    float streak = smoothstep(0.34,0.70,0.66*comb+0.34*hair);
+    return patch*saturate(0.16*body+streak*(0.30+1.05*smoothstep(0.36,0.72,body)));
+}
+
+float3 IceSky(float3 ray, float2 p) {
+    float h = max(ray.y,0.0), fine = smoothstep(0.07,0.32,h);
+    float3 sky = HighClouds(lerp(float3(0.50,0.64,0.82),float3(0.035,0.125,0.36),1.0-exp(-5.2*h)));
+    float near = MaresTails(p*0.92,float2(0.83,0.56),fine), far = MaresTails(p*0.70+17.3,float2(0.97,-0.24),fine);
+    float ice = 1.0-(1.0-0.92*near)*(1.0-0.45*far);
+    float3 white = float3(0.88,0.94,1.02)*(0.90+0.85*pow(saturate(dot(ray,gSunDirection.xyz)),9.0));
+    return lerp(sky,white*gClouds.w,CloudMask(ice)*smoothstep(0.0,0.15,h));
 }
 
 float3 EveningSky(float3 ray, float2 p) {
@@ -173,7 +178,7 @@ float3 LayeredSky(float3 sky, float3 ray, float2 pixel) {
     float2 p = (gCameraPosition.xz + ray.xz*(height/slope)
                - float2(1,0.32)*CloudDrift())/CloudUnit();
     float3 result;
-    if (kind==kCirrus) result = IceSky(p);
+    if (kind==kCirrus) result = IceSky(ray,p);
     else if (kind==kDusk) result = EveningSky(ray,p);
     else if (kind==kCoastal) result = MarineSky(ray.y,p);
     else if (kind==kCumulus || kind==kHighlands) result = FairSky(ray,p,kind==kHighlands,pixel);

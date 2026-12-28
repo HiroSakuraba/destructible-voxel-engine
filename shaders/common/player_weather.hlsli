@@ -28,7 +28,7 @@ float CloudMask(float mask) {                                     // of clouds t
 float CloudBody(float3 p) {
     float h = p.y;
     p.xz += float2(16.7, 4.3);
-    p.xz -= float2(1,0.32) * (CloudDrift() * 0.001) * (1.0 + 0.16*h);
+    p.xz -= float2(1,0.32) * (0.001 * (CloudDrift() + 0.16*h * (CloudDrift() - gGrow.z))); // the wind bends them, the seed does not
     float edge = 1.05 * pow(abs(2.0*h - 0.84), 2.0) + 0.21 * saturate(1.0 - 8.0*h);
     return CloudHeap(p) + 0.42*gWeather.z + 0.095*gWeather.w*gWeather.w - 0.635 - edge + CloudMore(0.40);
 }
@@ -88,7 +88,7 @@ float3 DrawnSky(float3 sky, float3 ray, float2 pixel) {
 // The colour of the air near the horizon, sky by sky in the order of WeatherPreset; the first four take the scene's own.
 float3 HazeColor(float3 sky) {
     static const float3 air[20] = {
-        float3(0.30,0.40,0.52), float3(0.62,0.46,0.34), float3(0.65,0.78,0.83), float3(0.45,0.50,0.54), float3(0.52,0.68,0.88),
+        float3(0.50,0.64,0.82), float3(0.62,0.46,0.34), float3(0.65,0.78,0.83), float3(0.45,0.50,0.54), float3(0.52,0.68,0.88),
         float3(0.16,0.20,0.23), float3(0.10,0.105,0.14), float3(0.22,0.33,0.50), float3(0.21,0.25,0.31), float3(0.22,0.15,0.09),
         float3(0.50,0.30,0.21), float3(0.02,0.045,0.07), float3(0.55,0.36,0.24), float3(0.60,0.42,0.20), float3(0.45,0.55,0.68),
         float3(0.33,0.37,0.41), float3(0.50,0.60,0.66), float3(0.22,0.25,0.28), float3(0.58,0.64,0.69), float3(0.50,0.34,0.24)
@@ -104,7 +104,7 @@ float3 CloudSky(float3 sky, float3 ray, float2 pixel) {
     bool composed = kind>=kAnvil && kind!=kAltocumulus && kind!=kMammatus && kind!=kNimbostratus && kind!=kCirrostratus && !ShapeSky(kind) && !AboveDeck(kind);
     float3 seen = composed && gCloudPlace.y != 1.0 ? normalize(float3(ray.x, ray.y * rsqrt(gCloudPlace.y), ray.z)) : ray;
     LookAbove(seen);
-    if (kind >= 4u && ray.y < 0.0) sky = (kind == kCoastal ? float3(0.236, 0.301, 0.385) : HazeColor(sky)) * lerp(1.0, 0.6, saturate(-2.0 * ray.y)); // below the horizon lies haze of the same day
+    if ((kind >= 4u && ray.y < 0.0) || kind >= kMammatus) sky = (kind == kCoastal ? float3(0.236, 0.301, 0.385) : HazeColor(sky)) * lerp(1.0, 0.6, saturate(-2.0 * ray.y)); // below the horizon lies haze of the same day
     float3 color = DrawnSky(sky, seen, pixel);
     color = lerp(color, DeckFog(kind), InDeck(kind) * (AboveDeck(kind) ? 0.0 : 1.0));
     // More haze swallows the clouds from the horizon up.

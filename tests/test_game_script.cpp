@@ -1079,6 +1079,13 @@ void test_kinds_of_light_and_sight() {
         assert(world.set_environment_scalar("ScreenShadowMeters",0.2))
         assert(world.set_environment_scalar("GemLight",2))
         assert(world.set_environment_scalar("CloudSteps",32) and not world.set_environment_scalar("CloudSteps",2) and not world.set_environment_scalar("CloudSteps",300))
+        do -- a weather that chooses itself, and what it will be
+            local now, later = world.weather_at(0), world.weather_at(100000)
+            assert(now.weather ~= "auto" and now.weather ~= "none" and now.base_meters > 0 and now.humidity > 0 and now.humidity <= 1 and later.weather ~= nil)
+            local all = 0 for _, share in pairs(now.odds) do all = all + share end
+            assert(math.abs(all - 1) < 0.001 and world.weather_at(0).weather == now.weather and world.weather_at(1/0) == nil)
+            assert(world.set_weather("auto") and world.get_environment().weather == "auto" and world.set_weather("none"))
+        end
         assert(world.get_environment().weather=="none" and world.set_weather("none") and world.set_weather("storm") and not world.set_weather("frogs"))
         assert(world.get_environment().weather=="storm" and world.get_environment().weather_cover==1)
         assert(world.set_environment_scalar("WeatherCover",0.5) and world.set_environment_scalar("WeatherDarkness",2) and world.set_environment_scalar("WeatherRain",0.25))
@@ -1099,9 +1106,9 @@ void test_kinds_of_light_and_sight() {
     CHECK(saved.has_value());
     if (!saved) return;
     // Dials are saved in order and read back by place, so a new one goes at the end: the last ones
-    // in the blob are BakedShadowMeters, BakedCorners, GemLight, CloudSteps, then the seventeen of the weather, and a save
+    // in the blob are BakedShadowMeters, BakedCorners, GemLight, CloudSteps, then the twenty-eight of the weather, and a save
     // from before those existed still lands every value on its own dial.
-    { const float tail[21] = {0.05F, 0.5F, 2.0F, 32.0F, 0.5F, 1.0F, 2.0F, 1.0F, 1.0F, 1.0F, 0.25F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 5.0F, -1.0F, 1.0F, 1.0F, 1.0F}; bool found = false;
+    { const float tail[32] = {0.05F, 0.5F, 2.0F, 32.0F, 0.5F, 1.0F, 2.0F, 1.0F, 1.0F, 1.0F, 0.25F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 5.0F, -1.0F, 1.0F, 1.0F, 1.0F, 0.0F, 9.0F, 5.2F, 45.0F, 0.0F, 172.0F, 0.0F, -1.0F, -100.0F, 0.0F, 300.0F}; bool found = false;
       for (std::size_t i = 0; i + sizeof(tail) <= saved->size() && !found; ++i) found = std::memcmp(saved->data() + i, tail, sizeof(tail)) == 0;
       CHECK(found); }
     GameWorld nextWorld(std::make_unique<ReferenceRigidBodyWorld>());

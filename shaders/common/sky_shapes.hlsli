@@ -94,12 +94,12 @@ float3 ShapeAir(float3 ray, uint kind) {
 }
 
 // The two storms: where they stand (x, z), how wide the rain under them is
-static const float3 kStorms[2] = {float3(1.0, -11.5, 2.5), float3(-11.8, 1.5, 2.0)};
+float3 Storm(int which) { return which == 0 ? float3(gStorms.xy, 2.5) : float3(gStorms.zw, 2.0); }
 float4 StormFlash() { // x how bright now, y which storm, z a number for each strike
     const float strike = floor(gWeather.x / 8.0);
     return float4(exp(-6.5 * (gWeather.x - 8.0 * strike)), frac(strike * 0.618) < 0.62 ? 0.0 : 1.0, 11.3 * strike, 0.0);
 }
-float2 NearestStorm(int which, float2 from) { const float2 d = kStorms[which].xy - from; return d - kFieldWide * round(d / kFieldWide); }
+float2 NearestStorm(int which, float2 from) { const float2 d = Storm(which).xy - from; return d - kFieldWide * round(d / kFieldWide); }
 
 // Rain that hangs under the storms, and lightning in it
 float3 StormRain(float3 color, float3 ray, float3 origin) {
@@ -107,7 +107,7 @@ float3 StormRain(float3 color, float3 ray, float3 origin) {
     const float2 way = ray.xz / flat; const float4 flash = StormFlash(); const float ground = 0.3 - gRain.x * 0.001;
     [unroll] for (int i = 0; i < 2; ++i) {
         const float2 to = NearestStorm(i, origin.xz); const float along = dot(to, way), aside = to.x * way.y - to.y * way.x; if (along < 0.5) continue;
-        const float y = origin.y + ray.y / flat * along, wide = kStorms[i].z, under = (1.0 - smoothstep(0.28, 0.52, y)) * smoothstep(ground - 0.25, ground, y);
+        const float y = origin.y + ray.y / flat * along, wide = Storm(i).z, under = (1.0 - smoothstep(0.28, 0.52, y)) * smoothstep(ground - 0.25, ground, y);
         const float shafts = SkyFbm(float2(aside * 3.1 + 0.5 * y + 40.0 * i, y * 0.9));
         const float rain = saturate(1.25 * exp(-pow(abs(aside) / wide, 3.0)) * (0.35 + 1.1 * shafts)) * under * CloudLeft();
         color = lerp(color, float3(0.050, 0.074, 0.098), 0.88 * rain);

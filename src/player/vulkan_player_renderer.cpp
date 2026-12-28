@@ -25,6 +25,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <deque>
 #include <cstring>
 #include <future>
 #include <optional>
@@ -761,12 +762,16 @@ public:
         std::array<float, 4> cloudPlace{0.0F, 1.0F};          // metres the wind has carried them, height, more haze
         std::array<float, 4> high{};                          // high_clouds()
         std::array<float, 2> shapes{};                        // where the fields of the clouds lie (slot_of), whether they can stand before the scene
-        std::array<float, 4> grow{};                          // seconds of changing shape, how much
+        std::array<float, 4> grow{};                          // seconds of changing shape, how much, metres that the seed has moved the clouds
+        std::array<float, 4> storms{};                        // cloud_storms()
+        std::array<float, 4> above{9000.0F, 5200.0F, 0.0F, 0.0F}; // metres at which the ice clouds stand, and the cloudlets
     };
     struct Sky { std::optional<::rtp::atmo::WeatherPreset> preset{}; WeatherSettings dials{}; float wind{}; double windOffset{}; float change{1.0F}; double changeOffset{}; };
     [[nodiscard]] bool turning() const noexcept { return skyMix_ < 1.0F; }
     [[nodiscard]] float sky_turned() const noexcept { return skyMix_ * skyMix_ * (3.0F - 2.0F * skyMix_); }
-    [[nodiscard]] static double drift(const Sky& s, double seconds) noexcept { return seconds * s.wind + s.windOffset; } // metres
+    [[nodiscard]] static double drift(const Sky& s, double seconds) noexcept { return seconds * s.wind + s.windOffset + seed_way(s); } // metres
+    // Fields grow anew for each seed, and stay where they are; what is made of noise shows another part of itself
+    [[nodiscard]] static double seed_way(const Sky& s) noexcept { return !s.preset || fields_of(*s.preset, s.dials) ? 0.0 : weather_seed_meters(s.dials); }
     [[nodiscard]] static float rain_of(const Sky& s) noexcept { return !s.preset ? 0.0F : s.dials.rain < 0.0F ? ::rtp::atmo::get_weather_preset(*s.preset).rain_intensity : s.dials.rain; }
 
     // One sky turns into the next, and the ground grows wet and dries, by the clock of the weather. Where that clock stands
@@ -775,7 +780,7 @@ public:
         const WeatherSettings& dials = view.environment.weather; const Float3 loss = view.environment.waterExtinction;
         const double dt = skyStarted_ ? view.weatherSeconds - skySeconds_ : 0.0; const bool goesOn = skyStarted_ && dt > 0.0 && !view.averageFrames;
         const float wind = view.weather ? ::rtp::atmo::get_weather_preset(*view.weather).wind_mps * dials.wind : 0.0F;
-        if (!skyStarted_ || sky_now_.preset != view.weather) {
+        if (!skyStarted_ || sky_now_.preset != view.weather || weather_seed(sky_now_.dials) != weather_seed(dials)) {
             const bool gently = goesOn && dt < dials.fade && !view.environment.vision.heat() && !(loss.x > 0.0F || loss.y > 0.0F || loss.z > 0.0F) && !shader_blobs::player_cloud_ps().empty();
             if (gently && skyMix_ >= 0.5F) sky_past_ = sky_now_; // else the one before still stands
             skyMix_ = gently ? 0.0F : 1.0F;
@@ -797,18 +802,18 @@ public:
 
     // What the sky's shader wants to know of a sky.
     void sky_rows(PresentSky& to, const Sky& sky, const PlayerRenderView& view) const {
-        if (!sky.preset) { to.cameraPosition[3] = 0.0F; to.weather = {}; to.rain = {}; to.high = {}; to.shapes = {}; to.grow = {}; to.clouds = {0.0F, 0.0F, 1.0F, 1.0F}; to.cloudPlace = {0.0F, 1.0F, 0.0F, 1.0F / weather_.sky}; return; }
+        if (!sky.preset) { to.cameraPosition[3] = 0.0F; to.weather = {}; to.rain = {}; to.high = {}; to.shapes = {}; to.grow = {}; to.storms = {}; to.clouds = {0.0F, 0.0F, 1.0F, 1.0F}; to.cloudPlace = {0.0F, 1.0F, 0.0F, 1.0F / weather_.sky}; return; }
         const auto w = ::rtp::atmo::get_weather_preset(*sky.preset); const WeatherSettings& dials = sky.dials; const double carried = drift(sky, view.weatherSeconds);
         to.cameraPosition[3] = static_cast<float>(*sky.preset);
         to.weather = {static_cast<float>(view.weatherSeconds), sky.wind, w.cloud_coverage, w.cloud_darkness};
         to.rain = {w.cloud_base_m * dials.height, rain_of(sky), w.rain_intensity > 0.0F ? w.mist : 0.05F, w.haze * std::min(dials.haze, 1.0F)};
         to.clouds = {std::round(view.environment.cloudSteps), dials.cover - 1.0F, dials.density, std::exp2(1.0F - dials.darkness)};
         to.cloudPlace = {static_cast<float>(carried), dials.height, std::max(dials.haze - 1.0F, 0.0F), 1.0F / weather_.sky};
-        to.high = high_clouds(*sky.preset, dials, carried);
+        to.high = high_clouds(*sky.preset, dials, carried + weather_seed_meters(dials) - seed_way(sky));
         const bool sea = *sky.preset == ::rtp::atmo::WeatherPreset::CloudSea || *sky.preset == ::rtp::atmo::WeatherPreset::GoldenCloudSea;
         const float slot = slot_of(sky, view.camera.position.y);
         to.shapes = {slot, (slot > 0.0F && sea) || view.camera.position.y > to.rain[0] - 300.0F ? 1.0F : 0.0F};
-        to.grow = {static_cast<float>(view.weatherSeconds * sky.change + sky.changeOffset), std::min(dials.change, 1.0F), 0.0F, 0.0F};
+        to.grow = {static_cast<float>(view.weatherSeconds * sky.change + sky.changeOffset), std::min(dials.change, 1.0F), static_cast<float>(seed_way(sky)), 0.0F}; to.storms = cloud_storms(weather_seed(dials)); to.above = {1000.0F * dials.high_at, 1000.0F * dials.middle_at, 0.0F, 0.0F};
     }
 
     // Clouds take light from everything below them (dve/weather_light.hpp). A physical sky takes its share in SkySampler.
@@ -2848,7 +2853,16 @@ private:
     }
 
     // Which fields a sky is made of, if any (ShapeSky and DeckKind in shaders/common/sky_shapes.hlsli). Closed decks are painted until the camera nears them.
-    static std::optional<CloudFormation> formation_of(const Sky& sky, float eye) noexcept {
+    struct Shaped { CloudFormation formation; std::uint32_t seed; bool operator==(const Shaped&) const = default; };
+    static std::optional<Shaped> formation_of(const Sky& sky, float eye) noexcept {
+        const auto kind = kind_of(sky, eye); return kind ? std::optional<Shaped>{{*kind, weather_seed(sky.dials)}} : std::nullopt;
+    }
+    static bool fields_of(::rtp::atmo::WeatherPreset preset, const WeatherSettings& dials) noexcept {
+        using ::rtp::atmo::WeatherPreset;
+        return dials.shapes > 0.5F && (preset == WeatherPreset::SunsetTower || preset == WeatherPreset::SilverTower || preset == WeatherPreset::CloudSea || preset == WeatherPreset::GoldenCloudSea || preset == WeatherPreset::Anvil ||
+                                       preset == WeatherPreset::Lenticular || preset == WeatherPreset::Virga);
+    }
+    static std::optional<CloudFormation> kind_of(const Sky& sky, float eye) noexcept {
         using ::rtp::atmo::WeatherPreset;
         if (!sky.preset || sky.dials.shapes <= 0.5F) return std::nullopt;
         switch (*sky.preset) {
@@ -2924,8 +2938,12 @@ private:
             const auto formation = formation_of(*sky, eye); if (!formation || (sky != &sky_now_ && formation == wanted)) continue;
             std::size_t slot = slots_[0].formation == formation ? 0U : slots_[1].formation == formation ? 1U : 2U;
             if (slot == 2U) slot = !slots_[0].formation || (slots_[1].formation && sky == &sky_now_ && !(turning() && slots_[0].formation == formation_of(sky_past_, eye))) || (sky != &sky_now_ && slots_[1].formation == wanted) ? 0U : 1U;
-            Slot& s = slots_[slot]; std::vector<float>& field = bakedFields_[static_cast<std::size_t>(*formation)];
-            if (field.empty()) field = make_cloud_field(*formation);
+            Slot& s = slots_[slot]; auto baked = std::find_if(bakedFields_.begin(), bakedFields_.end(), [&](const auto& b) { return b.first == *formation; });
+            if (baked == bakedFields_.end()) { // the oldest goes when there are many
+                if (bakedFields_.size() >= 5U) bakedFields_.pop_front();
+                bakedFields_.emplace_back(*formation, make_cloud_field(formation->formation, 0U, formation->seed)); baked = std::prev(bakedFields_.end());
+            }
+            const std::vector<float>& field = baked->second;
             if (s.formation != formation) { into_slot(fieldTexels_, slot, field, kCloudFieldAcross, kCloudFieldHigh); s = {formation, {}}; shapesNew = true; }
             const float height = cloud_sun_height(*sky, toSun);
             const std::array<int, 2> light{static_cast<int>(std::lround(std::atan2(toSun.z, toSun.x) * 57.29578F / 3.0F)) + 1000, static_cast<int>(std::lround(std::atan(height) * 57.29578F / 2.0F))};
@@ -3028,7 +3046,7 @@ private:
         std::array<float, 4> rainPlace, rainFall, rainGrid;
         std::array<float, 4> reuse;
         Matrix previousViewProjection;
-        std::array<float, 4> grow;
+        std::array<float, 4> grow, storms, above;
     };
     [[nodiscard]] std::array<float, 4> seen_as() const {
         using enum RenderEnvironment::Sight; const auto& v = vision_; const float turn = static_cast<float>(frameIndex_ % 997U);
@@ -3043,7 +3061,7 @@ private:
                 presentSky_.inverseViewProjection, presentSky_.cameraPosition, presentSky_.sunDirection,
                 presentSky_.sunDisc, presentSky_.aerial, presentSky_.aerialSun, presentSky_.waterLoss, presentSky_.waterGlow,
                 presentSky_.weather, presentSky_.rain, night_, seen_as(), presentSky_.clouds, presentSky_.cloudPlace, presentSky_.high,
-                rainPlace_, rainFall_, {rainGrid_[0], rainGrid_[1], presentSky_.shapes[0], presentSky_.shapes[1]}, {}, {}, presentSky_.grow};
+                rainPlace_, rainFall_, {rainGrid_[0], rainGrid_[1], presentSky_.shapes[0], presentSky_.shapes[1]}, {}, {}, presentSky_.grow, presentSky_.storms, presentSky_.above};
     }
     // Atlas that the present shader looks for shelter in
     bool read_shadow_maps(rhi::CommandListHandle commands, bool begin, std::string* error) {
@@ -3084,7 +3102,7 @@ private:
         if (!fades) {
             const auto add = [&](const auto& row) { key.insert(key.end(), row.begin(), row.end()); };
             add(now.tintExposure); add(now.night); add(now.clouds); add(now.sunDisc); add(presentSky_.rain);
-            for (const float v : {now.skyColor[0], now.skyColor[1], now.skyColor[2], now.cameraPosition[3], now.weather[1], now.weather[2], now.weather[3], now.cloudPlace[1], now.cloudPlace[2], now.cloudPlace[3], now.high[0], now.high[1], now.rainGrid[2], now.rainGrid[3], static_cast<float>(now.options[1])}) key.push_back(v);
+            for (const float v : {now.skyColor[0], now.skyColor[1], now.skyColor[2], now.cameraPosition[3], now.weather[1], now.weather[2], now.weather[3], now.cloudPlace[1], now.cloudPlace[2], now.cloudPlace[3], now.high[0], now.high[1], now.rainGrid[2], now.rainGrid[3], static_cast<float>(now.options[1]), static_cast<float>(weather_seed(sky_now_.dials))}) key.push_back(v);
             for (std::size_t i = 0; i < 3U; ++i) key.push_back(std::round(now.sunDirection[i] * 600.0F)); // the sun may creep on
         }
         const std::array<float, 3> eye{now.cameraPosition[0], now.cameraPosition[1], now.cameraPosition[2]};
@@ -3096,7 +3114,7 @@ private:
         if (!device_->write_buffer(cloudConstants_[0], 0U, std::as_bytes(std::span(&now, 1U)), error)) return false;
         if (fades) {
             PresentConstants past = now; PresentSky before = presentSky_; sky_rows(before, sky_past_, view);
-            past.cameraPosition = before.cameraPosition; past.weather = before.weather; past.rain = before.rain; past.clouds = before.clouds; past.cloudPlace = before.cloudPlace; past.high = before.high; past.rainGrid[2] = before.shapes[0]; past.rainGrid[3] = before.shapes[1]; past.grow = before.grow; past.skyColor[3] = 1.0F;
+            past.cameraPosition = before.cameraPosition; past.weather = before.weather; past.rain = before.rain; past.clouds = before.clouds; past.cloudPlace = before.cloudPlace; past.high = before.high; past.rainGrid[2] = before.shapes[0]; past.rainGrid[3] = before.shapes[1]; past.grow = before.grow; past.storms = before.storms; past.above = before.above; past.skyColor[3] = 1.0F;
             if (!device_->write_buffer(cloudConstants_[1], 0U, std::as_bytes(std::span(&past, 1U)), error)) return false;
         }
         if (help) {
@@ -3493,8 +3511,8 @@ private:
     rhi::BindGroupHandle composeGroup_{};
     struct Shape { rhi::TextureHandle texture{}; rhi::TextureViewHandle view{}; std::array<std::uint32_t, 3> size{}; };
     std::array<Shape, 3> shapes_{}; rhi::SamplerHandle shapesSampler_{};  // ensure_shapes: density, noise, light
-    struct Slot { std::optional<CloudFormation> formation{}; std::array<int, 2> light{}; };
-    std::array<Slot, 2> slots_{}; std::array<std::vector<float>, kCloudFormations> bakedFields_{}; std::vector<std::uint16_t> fieldTexels_, sunTexels_;
+    struct Slot { std::optional<Shaped> formation{}; std::array<int, 2> light{}; };
+    std::array<Slot, 2> slots_{}; std::deque<std::pair<Shaped, std::vector<float>>> bakedFields_; std::vector<std::uint16_t> fieldTexels_, sunTexels_;
     // The sky drawn beforehand (record_clouds)
     std::array<rhi::BindGroupHandle, 4> cloudGroups_{};     // with the help of the picture before; without; its copy; the sky that fades in
     std::array<rhi::BufferHandle, 3> cloudConstants_{};       // the first is that of the first and last group

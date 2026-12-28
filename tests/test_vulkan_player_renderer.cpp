@@ -401,6 +401,19 @@ int run() {
             require(within < 8.0 && over > within + 2.0, std::string("one rises through the deck: ") + name + " " + std::to_string(within) + " " + std::to_string(over));
         }
         sky.objects = objects; sky.camera.position = eye_; sky.camera.target = originalTarget; sky.environment.weather = {}; sky.environment.weather.wet = 0.0F; sky.environment.weather.rain = 0.0F;
+        // Another seed, another sky of the same kind; the same seed, the same sky.
+        for (const char* name : {"calm", "storm", "cumulus", "highlands", "altocumulus", "coastal", "sunset-tower", "cloud-sea", "anvil", "lenticular", "virga"}) {
+            const auto seeded = [&](float seed) { sky.environment.weather.seed = seed; (void)at(name, 50.0); return at(name, 40.0); };
+            const auto drawn = seeded(0.0F), one = seeded(1.0F), two = seeded(2.0F);
+            require(drawn != one && one != two && drawn != two, std::string("every seed has a sky of its own: ") + name);
+            require(seeded(1.0F) == one && seeded(0.0F) == drawn, std::string("a seed always gives the same sky: ") + name);
+        }
+        { // while a game runs, one turns into the other
+            sky.environment.weather.seed = 3.0F; sky.environment.weather.fade = 4.0F; (void)at("silver-tower", 10.0); (void)at("silver-tower", 11.0);
+            const auto first = at("silver-tower", 11.5); sky.environment.weather.seed = 4.0F; (void)at("silver-tower", 12.0); const auto half = at("silver-tower", 13.5), full = at("silver-tower", 17.0);
+            require(half != first && half != full, "seeds fade into each other");
+            sky.environment.weather.seed = 0.0F;
+        }
         // The ground gets wet where rain can reach it, and stays dry under a roof.
         sky.objects = objects; sky.camera.position = {0.6F, 2.4F, 0.9F}; sky.camera.target = {0.0F, 0.0F, 0.0F};
         auto roofed = std::vector<GameRenderObject>(objects.begin(), objects.end()); roofed.push_back(roofed.front());

@@ -891,6 +891,12 @@ EditorSettingsRegistry EditorSettingsRegistry::make_default() {
             float_setting("weather.temperature","Rendering","Weather Place","Temperature",-100.0,-100.0,60.0,1.0,"For the sky Auto: Celsius at the ground; -100 is what is usual there."),
             float_setting("weather.mountains","Rendering","Weather Place","Mountains",0.0,0.0,1.0,0.05,"For the sky Auto: 1 is beside a high range, whose wind makes lens clouds."),
             float_setting("weather.spell","Rendering","Weather Place","Spell",300.0,10.0,36000.0,10.0,"For the sky Auto: seconds until the next weather."),
+            float_setting("weather.lightning","Rendering","Weather Lightning","Lightning",1.0,0.0,20.0,0.1,"Times as many flashes in thunderstorms; 0 is none."),
+            float_setting("weather.strikes","Rendering","Weather Lightning","Strikes",0.45,0.0,1.0,0.05,"Share of the flashes that come down to the ground."),
+            float_setting("weather.storm_km","Rendering","Weather Lightning","Distance (km)",3.0,0.02,20.0,0.1,"Half of the flashes are nearer than this. Small numbers bring them into the scene, where they strike the highest things."),
+            float_setting("weather.forks","Rendering","Weather Lightning","Forks",1.0,0.0,3.0,0.1,"Times as many branches."),
+            float_setting("weather.flicker","Rendering","Weather Lightning","Flicker",1.0,0.0,3.0,0.1,"Times as many strokes after the first; 0 is a single one."),
+            float_setting("weather.thunder","Rendering","Weather Lightning","Thunder",1.0,0.0,2.0,0.05,"How loud thunder is; it comes three seconds later for every kilometre."),
             integer_setting("render.cloud_steps","Rendering","Weather","Cloud Steps",0,0,256,4,"Steps a ray takes through ray-marched clouds: fewer are faster and grainier, more are finer; 0 is what each sky was drawn for."),
         });
     }

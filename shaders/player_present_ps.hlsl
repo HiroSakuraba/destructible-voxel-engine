@@ -30,6 +30,8 @@ DVE_LIVE_IMAGE(12,0) Texture3D<float4> gCloudNoise : register(t12);
 DVE_LIVE_IMAGE(12,0) SamplerState gCloudNoiseSampler : register(s12);
 DVE_LIVE_IMAGE(13,0) Texture3D<float4> gCloudSun : register(t13);
 DVE_LIVE_IMAGE(13,0) SamplerState gCloudSunSampler : register(s13);
+DVE_LIVE_IMAGE(14,0) Texture2D<float4> gLightning : register(t14); // player_lightning_ps.hlsl
+DVE_LIVE_IMAGE(14,0) SamplerState gLightningSampler : register(s14);
 DVE_LIVE_BIND(1,0) cbuffer PlayerPresentConstants : register(b0) {
     float4 gTintExposure;   // rgb global tint, w linear exposure multiplier
     uint4 gPresentOptions;  // x tonemap operator (255: none, write the light itself), y background: 0 none, 1 flat sky, 2 sky gradient, 3 physical sky,
@@ -54,11 +56,13 @@ DVE_LIVE_BIND(1,0) cbuffer PlayerPresentConstants : register(b0) {
     float4 gCloudPlace;     // x metres the wind has carried the clouds, y height against what was drawn, z more haze, w what brings a physical sky back to its own brightness (0: 1)
     float4 gHigh;           // clouds above the clouds (common/sky_high.hlsli)
     float4 gRainPlace, gRainFall, gRainGrid; // common/rain_shelter.hlsli; the last: xy maps across and down the atlas; zw common/sky_shapes.hlsli
-    float4 gReuse;          // for the pass that draws the sky beforehand: x 1 take what an earlier picture has, 2 only copy it; y which quarter is new, z pixels to a pixel of its own, w metres of wind since
+    float4 gReuse;          // for the pass that draws the sky beforehand: x 1 take what an earlier picture has, 2 only copy it; y which quarter is new, z pixels to a pixel of its own, w metres of wind since.
+                            // For the picture itself: x 1 there is lightning in gLightning, w how far around it the sky lights up, 1 - cosine
     float4x4 gPreviousViewProjection;
-    float4 gGrow;           // x seconds in which clouds have changed their shape, y how much they do
+    float4 gGrow;           // x seconds in which clouds have changed their shape, y how much they do, w which storm of `anvil` flashes
     float4 gStorms;         // where the two storms of `anvil` stand: x and z of each, kilometres (cloud_storms in src/player/cloud_shapes.hpp)
-    float4 gAbove;          // metres above the ground at which the clouds above the clouds stand: x ice, y cloudlets
+    float4 gAbove;          // metres above the ground at which the clouds above the clouds stand: x ice, y cloudlets; z how bright a storm of `anvil` flashes
+    float4 gStrike;         // xyz towards the brightest flash, w how bright the sky around it is
 };
 #include "common/other_eyes.hlsli"
 
@@ -181,6 +185,14 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0 {
     else if (gAerial.x > 0.5F && depth < 1.0F)
         radiance = gVision.x > 3.5F ? radiance : ApplyAerialPerspective(radiance, uv, depth);
     if (gVision.x > 3.5F && skyPixel) { const float4 w = mul(gInverseViewProjection, float4(uv.x * 2.0F - 1.0F, uv.y * 2.0F - 1.0F, 1.0F, 1.0F)); radiance = HeatSky(normalize(w.xyz / w.w)); }
+    // Lightning: clouds and rain around it light up, the bolt stands before the sky and behind what is nearer
+    const bool strikes = gStrike.w > 0.001F && gVision.x < 3.5F && gPresentOptions.y != 0u && gWaterLoss.w < 0.5F;
+    float3 bolt = 0.0F, lit = 0.0F;
+    [branch] if (strikes) {
+        const float4 w = mul(gInverseViewProjection, float4(uv.x * 2.0F - 1.0F, uv.y * 2.0F - 1.0F, 1.0F, 1.0F)); const float away = 1.0F - dot(normalize(w.xyz / w.w), gStrike.xyz);
+        const float near = gStrike.w * (exp(-away / gReuse.w) + 0.5F * exp(-6.0F * away / gReuse.w)); lit = float3(0.70F, 0.72F, 1.0F) * near;
+        [branch] if (gReuse.x > 0.5F) bolt = gLightning.SampleLevel(gLightningSampler, uv, 0.0F).rgb;
+    }
     // Background is zero on the second pass after finishing. Apply weather only once.
     if (gVision.x < 3.5F && gWeather.z > 0.0 && gPresentOptions.y != 0u && gWaterLoss.w < 0.5) {
         float4 pointWS = mul(gInverseViewProjection, float4(uv*2.0-1.0,min(depth,0.99999),1.0));
@@ -188,12 +200,15 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0 {
         float3 ray = normalize(delta);
         [branch] if (skyPixel && !reducedSky) radiance = CloudSky(radiance,ray,position.xy);
         [branch] if (!skyPixel && gRainGrid.w > 0.5) radiance = CloudsBefore(radiance,ray,length(delta),position.xy);
+        if (strikes && skyPixel) radiance = radiance * (1.0 + 0.12 * gStrike.w + 1.5 * lit) + 0.03 * lit;
+        radiance += bolt; bolt = 0.0;
         if (gRain.y > 0.0) {
             const float3 face = cross(ddy(delta), ddx(delta)); // which way the ground looks here
             radiance = RainView(radiance,ray,depth >= 1.0 ? 18000.0 : length(delta));
             [branch] if (depth < 1.0) radiance = RainSplashes(radiance,gCameraPosition.xyz + delta,length(delta),abs(face.y) * rsqrt(max(dot(face,face),1.0e-20)));
         }
     }
+    radiance += bolt; // without weather, called by a script
     if (gPresentOptions.w != 0u) {
         const float4 fog = gFog.SampleLevel(gFogSampler, uv, 0.0F);   // light, transmittance
         radiance = radiance * fog.a + fog.rgb;

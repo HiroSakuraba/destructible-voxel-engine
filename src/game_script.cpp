@@ -2172,6 +2172,11 @@ int l_set_weather(lua_State* L) {
     if (!sky) { lua_pushboolean(L, 0); lua_pushstring(L, "no weather has that name"); return 2; }
     impl_from_state(L)->environment.weather.sky = *sky; lua_pushboolean(L, 1); return 1;
 }
+// world.strike_lightning(x, z): a bolt comes down there, or on the highest thing that is near enough
+int l_strike_lightning(lua_State* L) {
+    const auto x = static_cast<float>(luaL_checknumber(L, 1)), z = static_cast<float>(luaL_checknumber(L, 2)); if (!std::isfinite(x) || !std::isfinite(z) || std::abs(x) > 1.0e6F || std::abs(z) > 1.0e6F) { lua_pushboolean(L, 0); lua_pushstring(L, "x and z in metres are needed"); return 2; }
+    auto& call = impl_from_state(L)->environment.calledLightning; ++call.count; call.x = x; call.z = z; lua_pushboolean(L, 1); return 1;
+}
 // world.weather_at(seconds): what the weather "auto" is then at the place that the scalars WeatherLatitude and so on name, for forecasts
 int l_weather_at(lua_State* L) {
     const double seconds = luaL_checknumber(L, 1); const RenderEnvironment& e = impl_from_state(L)->environment;
@@ -3322,6 +3327,7 @@ constexpr luaL_Reg kWorldFunctions[] = {
     {"set_environment_sky_mode", l_set_environment_sky_mode},
     {"set_weather", l_set_weather},
     {"weather_at", l_weather_at},
+    {"strike_lightning", l_strike_lightning},
     {"set_shadow_filter", l_set_shadow_filter},
     {"set_shadow_maps", l_set_shadow_maps},
     {"set_virtual_shadows", l_set_virtual_shadows},

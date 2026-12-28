@@ -41,6 +41,14 @@ struct WeatherSettings {
     float high_at{9.0F};     // kilometres at which the ice clouds stand
     float middle_at{5.2F};   // and the small cloudlets
 
+    // Thunderstorms (dve/lightning.hpp)
+    float lightning{1.0F};   // times as many flashes: 0 none
+    float strikes{0.45F};    // share of the flashes that come down to the ground
+    float storm_km{3.0F};    // half of them come down nearer than this many kilometres
+    float forks{1.0F};       // times as many branches
+    float flicker{1.0F};     // times as many strokes after the first
+    float thunder{1.0F};     // how loud it is: 0 silent
+
     // The place, for weather that chooses itself; the dials above then change what it chose
     float latitude{45.0F};   // degrees, south below 0
     float altitude{};        // metres that the ground lies above the sea
@@ -62,7 +70,7 @@ struct WeatherDial {
 };
 
 // Script saves keep the dials in this order: add new ones at the end.
-inline constexpr std::array<WeatherDial, 28> kWeatherDials{{
+inline constexpr std::array<WeatherDial, 34> kWeatherDials{{
     {"cover", "WeatherCover", &WeatherSettings::cover, 0.0F, 2.0F},
     {"density", "WeatherDensity", &WeatherSettings::density, 0.1F, 4.0F},
     {"darkness", "WeatherDarkness", &WeatherSettings::darkness, 0.0F, 3.0F},
@@ -91,6 +99,12 @@ inline constexpr std::array<WeatherDial, 28> kWeatherDials{{
     {"temperature", "WeatherTemperature", &WeatherSettings::temperature, -100.0F, 60.0F},
     {"mountains", "WeatherMountains", &WeatherSettings::mountains, 0.0F, 1.0F},
     {"spell", "WeatherSpell", &WeatherSettings::spell, 10.0F, 36000.0F},
+    {"lightning", "WeatherLightning", &WeatherSettings::lightning, 0.0F, 20.0F},
+    {"strikes", "WeatherStrikes", &WeatherSettings::strikes, 0.0F, 1.0F},
+    {"storm_km", "WeatherStormKm", &WeatherSettings::storm_km, 0.02F, 20.0F},
+    {"forks", "WeatherForks", &WeatherSettings::forks, 0.0F, 3.0F},
+    {"flicker", "WeatherFlicker", &WeatherSettings::flicker, 0.0F, 3.0F},
+    {"thunder", "WeatherThunder", &WeatherSettings::thunder, 0.0F, 2.0F},
 }};
 
 [[nodiscard]] inline std::uint32_t weather_seed(const WeatherSettings& w) noexcept { return w.seed > 0.5F ? static_cast<std::uint32_t>(w.seed + 0.5F) : 0U; }
@@ -145,7 +159,7 @@ inline constexpr std::uint32_t kWeatherAuto = kWeatherSkies + 1U;
         char* stop = nullptr;
         const float value = std::strtof(number.c_str(), &stop);
         if (dial == kWeatherDials.end() || number.empty() || *stop != '\0') {
-            if (error) *error = "weather dials are written as cover=0.6,rain=0.3; there are cover, density, darkness, height, wind, haze, rain, ground, shadows, shadow_size, high, middle, fade, wet, puddles, shapes, change, seed, high_at, middle_at, and for weather=auto latitude, altitude, day, sea, humidity, temperature, mountains and spell";
+            if (error) *error = "weather dials are written as cover=0.6,rain=0.3; there are cover, density, darkness, height, wind, haze, rain, ground, shadows, shadow_size, high, middle, fade, wet, puddles, shapes, change, seed, high_at, middle_at, lightning, strikes, storm_km, forks, flicker, thunder, and for weather=auto latitude, altitude, day, sea, humidity, temperature, mountains and spell";
             return false;
         }
         next.*(dial->value) = value;

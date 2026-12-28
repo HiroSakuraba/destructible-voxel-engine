@@ -28,6 +28,7 @@
 #include "dve/game_world.hpp"
 #include "dve/player/player_renderer.hpp"
 #include "dve/player/vulkan_player_renderer.hpp"
+#include "dve/lightning.hpp"
 #include "dve/voxel_object.hpp"
 #include "dve/voxel_textures.hpp"
 
@@ -246,18 +247,27 @@ int run() {
             sky.weatherSeconds = 30.0;
             require(frame() != first, "clouds move with time: " + name);
             if (name == "anvil" || name == "lightning") {
-                // Look across the horizon so the channel and the rain shaft are visible.
+                // Look across the horizon, at the next bolt that comes down there.
                 const auto target = sky.camera.target;
                 sky.camera.target = {2.6F, 3.2F, 0.0F};
-                sky.weatherSeconds = 0.0;
+                const double moment = gpu->lightning_moment(sky, 10.0);
+                require(moment > 10.0 && moment < 10000.0, "there is a next bolt: " + name);
+                sky.weatherSeconds = moment;
                 const auto strike = frame();
-                require(frame() == strike, "repeatable lightning: " + name);
-                sky.weatherSeconds = 1.0;
-                const auto after = frame();
+                require(!gpu->lightning().empty(), "its thunder is known: " + name);
+                // Thousands of strips of light are added up in half floats, whose last digit may differ: one level of 255, no more.
+                const auto again = frame(); int apartBy = 0;
+                for (std::size_t i = 0; i < strike.size(); ++i) apartBy = std::max(apartBy, std::abs(int(again[i]) - int(strike[i])));
+                require(apartBy <= 1, "repeatable lightning: " + name + " " + std::to_string(apartBy));
+                sky.environment.weather.lightning = 0.0F; sky.weatherSeconds = moment + 100.0; (void)frame(); // forgets the flash
+                sky.weatherSeconds = moment;
+                const auto without = frame();
+                require(gpu->lightning().empty(), "no flashes without the dial: " + name);
                 std::size_t brightened = 0;
                 for (std::size_t i = 0; i < strike.size(); i += 4)
-                    if (strike[i] > after[i] + 24) ++brightened;
-                require(brightened > 20, "lightning should illuminate the air then fade: " + name);
+                    if (strike[i] > without[i] + 24) ++brightened;
+                require(brightened > 20, "lightning should illuminate the air: " + name + " " + std::to_string(brightened));
+                sky.environment.weather = {};
                 sky.camera.target = target;
             }
             previous = first;

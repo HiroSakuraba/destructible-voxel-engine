@@ -3776,6 +3776,12 @@
           "register": "s13"
         },
         {
+          "name": "gLightningSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s14"
+        },
+        {
           "name": "gSceneColor",
           "kind": "sampled_texture",
           "access": "read",
@@ -3852,6 +3858,12 @@
           "kind": "sampled_texture",
           "access": "read",
           "register": "t13"
+        },
+        {
+          "name": "gLightning",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t14"
         }
       ]
     },
@@ -3947,6 +3959,12 @@
           "register": "s13"
         },
         {
+          "name": "gLightningSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s14"
+        },
+        {
           "name": "gSceneColor",
           "kind": "sampled_texture",
           "access": "read",
@@ -4023,6 +4041,12 @@
           "kind": "sampled_texture",
           "access": "read",
           "register": "t13"
+        },
+        {
+          "name": "gLightning",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t14"
         }
       ]
     },
@@ -4074,6 +4098,42 @@
           "kind": "sampled_texture",
           "access": "read",
           "register": "t2"
+        }
+      ]
+    },
+    {
+      "name": "player_lightning_vs",
+      "source": "player_lightning_vs.hlsl",
+      "stage": "vertex",
+      "entry": "main",
+      "profile": "vs_6_0",
+      "bindings": [
+        {
+          "name": "PlayerLightningConstants",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b0"
+        },
+        {
+          "name": "gPieces",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t0"
+        }
+      ]
+    },
+    {
+      "name": "player_lightning_ps",
+      "source": "player_lightning_ps.hlsl",
+      "stage": "pixel",
+      "entry": "main",
+      "profile": "ps_6_0",
+      "bindings": [
+        {
+          "name": "PlayerLightningConstants",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b0"
         }
       ]
     },

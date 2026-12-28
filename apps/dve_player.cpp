@@ -28,6 +28,8 @@
 
 #if defined(DVE_PLAYER_HAVE_AUDIO)
 #include "dve/weather_climate.hpp"
+#include "dve/lightning.hpp"
+#include "dve/thunder.hpp"
 #include "dve/vegetation.hpp"
 #include "dve/audio/mixer.hpp"
 #include "dve/audio/sdl_synth_audio_device.hpp"
@@ -190,6 +192,8 @@ window / rendering
                             the place, for --weather auto: latitude=-90..90 altitude=METRES day=0..366 sea=0..1
                             humidity=0..1 temperature=CELSIUS (left out: what is usual there) mountains=0..1
                             spell=10..36000 (seconds until the next weather)
+                            thunderstorms: lightning=0..20 (times as many flashes) strikes=0..1 (share that comes
+                            down) storm_km=0.02..20 (how far away) forks=0..3 flicker=0..3 thunder=0..2 (loudness)
   --cloud-resolution full|half   Vulkan ray-marched skies (default full)
   --cloud-reuse on|off      draw a quarter of a ray-marched sky anew per frame (default on)
   --cloud-steps N|auto      their steps along each ray, 4..256: fewer are faster and grainier
@@ -1061,6 +1065,10 @@ int run(int argc, char** argv) {
     };
     const auto effectsStart = Clock::now();
     PlayerRenderStats lastStats;
+    double stillMoment = -1.0; std::vector<std::uint64_t> flashesShown;
+#if defined(DVE_PLAYER_HAVE_AUDIO)
+    audio::Thunder thunder;
+#endif
     const auto render_frame = [&](bool captureWindow) -> bool {
         const auto frameStart = Clock::now();
         const float aspect = static_cast<float>(renderWidth) / static_cast<float>(renderHeight);
@@ -1196,9 +1204,10 @@ int run(int argc, char** argv) {
             view.environment.weather = chosen.settings;
         }
         view.weather = weather_preset(view.environment.weather);
-        // The two storm formations start at peak illumination for still captures.
+        // Stills of the two skies that are about lightning wait for the next bolt in the picture.
         const bool bolt = view.weather == ::rtp::atmo::WeatherPreset::Anvil || view.weather == ::rtp::atmo::WeatherPreset::Lightning;
-        view.weatherSeconds = options.still && bolt ? 0.0 : effectsSeconds;
+        if (options.still && bolt && stillMoment < 0.0) stillMoment = renderer->lightning_moment(view, effectsSeconds);
+        view.weatherSeconds = options.still && bolt ? stillMoment : effectsSeconds;
         if (view.weather == ::rtp::atmo::WeatherPreset::Dusk && !options.sun)
             view.environment.sunDirection = {0.12F, 0.015F, -0.993F};
         if (options.cloudSteps) view.environment.cloudSteps = *options.cloudSteps;
@@ -1250,6 +1259,18 @@ int run(int argc, char** argv) {
         }
 #endif
         if (!renderer->render(view, &error)) return false;
+        for (const LightningFlash& f : renderer->lightning()) {
+            if (std::find(flashesShown.begin(), flashesShown.end(), f.id) != flashesShown.end()) continue;
+            flashesShown.push_back(f.id); if (flashesShown.size() > 64U) flashesShown.erase(flashesShown.begin());
+            const float away = lightning_distance(f, view.camera.position);
+            if (options.headless) std::printf("dve_player: lightning: %s at %.3f s, %.0f m away, %.0f kA, %zu strokes, %zu ways%s, thunder after %.1f s\n", f.kind == LightningKind::Ground ? "ground" : f.kind == LightningKind::Air ? "air" : "cloud", f.start, static_cast<double>(away), static_cast<double>(f.kiloamperes), f.strokes.size(), f.feet.size(), f.struck ? ", struck the scene" : "", static_cast<double>(away / kSoundMetersPerSecond));
+#if defined(DVE_PLAYER_HAVE_AUDIO)
+            if (mixer) thunder.add(f, away);
+#endif
+        }
+#if defined(DVE_PLAYER_HAVE_AUDIO)
+        if (mixer) thunder.update(*mixer, view.weatherSeconds, view.camera.position, {view.camera.target.x - view.camera.position.x, 0.0F, view.camera.target.z - view.camera.position.z}, view.environment.weather.thunder);
+#endif
         if (captureWindow && blitter && options.windowScreenshot) blitter->request_screenshot(*options.windowScreenshot);
         if (!renderer->present(&error)) return false;
         const PlayerRenderStats stats = renderer->last_stats();

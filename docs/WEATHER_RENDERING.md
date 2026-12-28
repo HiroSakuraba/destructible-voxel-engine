@@ -55,6 +55,12 @@ keeps the sky as it was drawn. Only the Vulkan player draws weather; the editor'
 | `seed` | WeatherSeed | 0 to 9999 | which clouds of this kind: every whole number is another arrangement, 0 the one that each sky was drawn with. A new seed fades in like a new sky |
 | `high_at` | WeatherHighAt | 3 to 18 | kilometres at which the ice clouds above the others stand, 9 by default |
 | `middle_at` | WeatherMiddleAt | 2 to 8 | kilometres at which the fields of small cloudlets stand, 5.2 by default |
+| `lightning` | WeatherLightning | 0 to 20 | times as many flashes under `lightning`, `anvil` and `storm`: 0 none, 1 one in 4.5, 7 and 11 seconds on average |
+| `strikes` | WeatherStrikes | 0 to 1 | share of the flashes that come down to the ground, 0.45 by default |
+| `storm_km` | WeatherStormKm | 0.02 to 20 | half of the flashes are nearer than this many kilometres, 3 by default |
+| `forks` | WeatherForks | 0 to 3 | times as many branches |
+| `flicker` | WeatherFlicker | 0 to 3 | times as many strokes after the first one; 0 is a single one |
+| `thunder` | WeatherThunder | 0 to 2 | how loud thunder is: 0 silent |
 
 The later one wins: the project's settings, then the script, then the `.veg` file, then the command line. The editor's
 settings go into `game_settings.txt` with `dve_export_scene --project-root DIR --game-settings-output FILE`.
@@ -149,7 +155,7 @@ On an Arc B580 at 1280x720 the sky of `sunset-tower` took 1.7 to 2.2 ms in two r
 The sun of the towers, the seas, `anvil` and `virga` stands as high as suits them, wherever the scene's sun is; only its direction
 round the horizon counts. The lenses and the seas above decks follow the scene's sun.
 
-Lightning in `anvil` lights up the cloud from within. During the second of a flash the whole sky is drawn anew in every frame.
+A flash in `anvil` lights up its cloud from within; while it does, the whole sky is drawn anew in every frame.
 
 ## Rising through the clouds
 
@@ -178,7 +184,29 @@ A cloud never grows by more than 170 m, so the field still tells rays how far th
   below. It forgets what is more than 32 m away, and everything when the clock of the weather jumps; ground it has not seen is
   as wet as the weather says. With `wet` set to a number, in averaged frames and without shadow maps the wetness is the same everywhere.
 - Drops burst on level ground within about 10 m of the camera.
-- The flash of `lightning`, and fainter that of `anvil`, lights the ground too, in time with the sky (dial `ground`).
+
+## Lightning and thunder
+
+`lightning`, `anvil` and `storm` have flashes (`dve/lightning.hpp`, `src/player/lightning_pass.cpp`). Each is worked out from the
+seed and the clock of the weather, so the same moment always has the same bolt.
+
+- They come at uneven times. Some stay in the cloud, some crawl through the air below it, some come down (`strikes`).
+- One flash is several strokes about 60 ms apart, which is what flickers. About half of those with several strokes come down in more than one place.
+- A bolt is a crooked channel in pieces of up to 50 m with finer kinks in them, and branches with branches of their own. It is drawn as
+  light, before the clouds and behind what is nearer, the same for voxels and polygons. Branches shine in the first stroke only.
+- It strikes the highest thing near enough: a sphere of 10 x current^0.65 metres (91 m for 30 kA) rolls over the
+  scene and what it touches first is hit: objects of polygons or voxels, plants and trees. Flashes are kilometres away by default;
+  `storm_km=0.05,strikes=1` brings them into a small scene. Nothing is damaged or set on fire.
+- Each stroke lights the scene from where it is, brighter the nearer. When it outshines the sun it takes the place of
+  the sun for that moment, with its shadows (dial `ground`). With the physical sky, baked shadows or light probes only the soft light rises.
+- Thunder (`dve/thunder.hpp`) comes three seconds later for every kilometre, from the side of the bolt: a crack near by, a low roll from afar,
+  nothing beyond 16 km. It is made from the length, distance, current and number of strokes, not from the very shape of the bolt.
+- `world.strike_lightning(x, z)` brings a bolt down there at once, under any sky. It returns `false` and a reason when x or z cannot be used.
+- `--still` with `lightning` or `anvil` waits for the next bolt in the picture after `--at`.
+
+Numbers: strokes, their distance in time and the steps from Rakov and Uman, *Lightning: Physics and Effects*; ground contacts from Poelman et
+al. 2021; striking distance from Love; angles between the pieces from Hill. How many flashes come down is an
+estimate and differs from storm to storm.
 
 ## Light on the ground
 

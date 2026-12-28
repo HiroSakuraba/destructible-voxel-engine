@@ -34,6 +34,7 @@
 #include "dve/underwater_optics.hpp"
 
 namespace dve::rtp { struct RtpVolumeView; }
+namespace dve { struct LightningFlash; }
 namespace dve::vegetation { struct VegetationField; }
 
 namespace dve::player {
@@ -144,6 +145,9 @@ public:
     // Last rendered frame (tests, --hash, screenshots). May be null before the first render.
     [[nodiscard]] virtual const Rgba8Image* readback() const noexcept = 0;
     [[nodiscard]] virtual PlayerRenderStats last_stats() const noexcept = 0;
+    // Lightning of the last frame, for its thunder (dve/lightning.hpp), and the next moment at which `view` has a bolt in it, for stills.
+    [[nodiscard]] virtual std::span<const LightningFlash> lightning() const noexcept { return {}; }
+    [[nodiscard]] virtual double lightning_moment(const PlayerRenderView& view, double seconds) const { (void)view; return seconds; }
     // The window's drawable size changed. Backends that own a swapchain rebuild it; CPU
     // backends (the presenter scales the frame) ignore it.
     virtual void window_resized(std::uint32_t drawableWidth, std::uint32_t drawableHeight) {

@@ -33,47 +33,12 @@ float SkyPuffs(float2 p) {
     return saturate(1.0-nearest);
 }
 
-// Keep each channel fixed during a flash. Noise is pinned at its ends, so
-// branches remain attached as successive strokes travel down the same path.
-float2 BoltPath(float2 start, float2 end, float t, float seed) {
-    float2 axis = end-start;
-    float2 q = float2(3*t,seed);
-    float bend = SkyFbm(q) - 0.5 + 0.17*(SkyFbm(q*13.5)-0.5);
-    return lerp(start,end,t)+float2(-axis.y,axis.x)*(bend*0.50*sin(3.14159*t));
-}
-
-float Channel(float2 p, float2 a, float2 b, float seed, float width) {
-    float2 axis = b-a;
-    float t = saturate(dot(p-a,axis)/dot(axis,axis));
-    float d = length(p-BoltPath(a,b,t,seed))/width;
-    return exp(-d*d)+0.12*exp(-0.26*d);
-}
-
-float Forks(float2 p, float2 a, float2 b, float seed) {
-    if (any(abs(p-0.5*(a+b))>0.5*abs(b-a)+0.135)) return 0.0;
-    float energy = Channel(p,a,b,seed,0.00085);
-    [loop] for (int i=0; i<8; ++i) {
-        float k = seed+float(i);
-        float t = 0.11+0.091*i+0.068*frac(7.64*k);
-        float2 root = BoltPath(a,b,t,seed);
-        float2 axis = b-a;
-        float side = (i%2==0 ? 1 : -1)*(0.1+0.21*frac(k*0.635));
-        float2 tip = root + axis*(0.17+0.24*frac(k*0.762)) + float2(axis.y,-axis.x)*side;
-        if (all(abs(p-0.5*(root+tip)) < 0.5*abs(tip-root)+0.022)) {
-            energy += 0.104*Channel(p,root,tip,k+4.2,0.00039);
-            float2 node = BoltPath(root,tip,0.44,k+4.2);
-            energy += 0.046*Channel(p,node,node+axis*0.14,k+1.1,0.00032);
-        }
-    }
-    return energy;
-}
-
-float3 ElectricSky(float2 p, float2 drift, float flash, float seed) {
+float3 ElectricSky(float2 p, float2 drift) {
     float2 q = p+drift;
     float rain = SkyFbm(q*float2(43,5));
     float3 sky = float3(0.047,0.052,0.076)*(0.91+0.19*rain);
     float mist = SkyGlow(p,float2(0.48,0.31),float2(0.16,0.34));
-    sky += float3(0.118,0.124,0.164)*mist*(0.45+0.55*flash);
+    sky += float3(0.118,0.124,0.164)*mist*0.45;
     float2 v = q*float2(5,9);
     float2 ripple = SkyWarp(v);
     float swell = SkyFbm(v*0.53+0.75*ripple);
@@ -85,27 +50,10 @@ float3 ElectricSky(float2 p, float2 drift, float flash, float seed) {
     float breakLight = SkyGlow(p,float2(0.86,0.057),float2(0.06,0.067));
     ceiling += float3(0.19,0.21,0.29)*breakLight*saturate(2.8*swell+1.3*ripple.y-1.0);
     sky = lerp(sky,max(0.008,ceiling)*gClouds.w,lid*CloudDeck(q*float2(4,7)));
-    float2 a = float2(0.585,0.232), b = float2(0.38,0.18);
-    float halo = SkyGlow(p,a,float2(0.11,0.074)) + 0.48*SkyGlow(p,b,float2(0.042,0.103));
-    float2 shaft = p-float2(0.38+0.22*(p.y-0.18),0.35);
-    halo += 0.53*SkyGlow(shaft,0.0,float2(0.032,0.131));
-    float arcs = 0;
-    if (flash>0.001) {
-        float2 node = BoltPath(a,float2(0.485,0.497),0.32,seed+8.3);
-        // (source, endpoint), with a shared origin for the two ground strikes.
-        float4 paths[6] = {
-            float4(a,0.485,0.497), float4(a,0.677,0.501), float4(b,0.425,0.45),
-            float4(0.32,0.204,0.158,0.34), float4(0.729,0.218,0.91,0.31), float4(node,0.578,0.493)
-        };
-        const float offsets[6] = {8.3,23.4,12.1,18.4,13.1,31.4};
-        const float power[6] = {1.0,0.74,0.34,0.174,0.135,0.28};
-        [loop] for (int j=0; j<6; ++j)
-            arcs += power[j]*Forks(p,paths[j].xy,paths[j].zw,seed+offsets[j]);
-    }
-    return sky + flash*float3(0.77,0.83,1.0)*(arcs*3.8+halo*0.43*(0.92+0.15*rain)+1.1*SkyGlow(p,a,0.024));
+    return sky;
 }
 
-float3 AnvilSky(float2 p, float2 drift, float flash, float seed) {
+float3 AnvilSky(float2 p, float2 drift) {
     float2 v = p+drift;
     float2 warp = SkyWarp(v*6.0);
     float2 q = p+0.107*warp+0.016*SkyWarp(v*39);
@@ -130,9 +78,6 @@ float3 AnvilSky(float2 p, float2 drift, float flash, float seed) {
     float curtain = smoothstep(0.33,0.447,p.y)*smoothstep(0.16,0.55,p.x);
     sky = lerp(sky,float3(0.049,0.075,0.103),curtain*CloudLeft());
     float2 foot = float2(0.548,0.554);
-    float bolt = Channel(p,float2(0.549,0.46),foot,seed+13,0.0017);
-    float flare = SkyGlow(p,float2(0.54,0.49),float2(0.081,0.037));
-    sky += flash*(float3(1,0.45,0.15)*bolt+float3(0.44,0.113,0.029)*flare);
     float base = max(SkyLobe(q,float2(0.18,0.441),float2(0.305,0.067)),
                      SkyLobe(q,float2(0.48,0.428),float2(0.42,0.044)));
     base += 0.049*(clump-0.46)*(1-smoothstep(0.36,0.47,p.y))+CloudMore(0.05);
@@ -246,9 +191,6 @@ float3 FormationSky(float3 ray, float2 layer, uint kind) {
     float3 ambient = float3(0.048,0.076,0.12)*(1.2-0.57*ray.y+0.36*SkyFbm(layer));
     if (kind!=kNacreous) ambient = HighClouds(ambient);
     // One picture for each quarter of the horizon, every second one the other way round. Where two meet they run into each other.
-    // The strike of this moment falls in one of them.
-    float period = kind==kAnvil ? 8.0 : 6.0, strike = floor(gWeather.x/period);
-    int struck = int(4.0*frac(0.382*strike));
     float3 sum = 0.0; float weights = 0.0;
     [loop] for (int side=0; side<4; ++side) {
         float2 turned = side==0 ? ray.xz : side==1 ? float2(ray.z,-ray.x) : side==2 ? -ray.xz : float2(-ray.z,ray.x);
@@ -262,9 +204,8 @@ float3 FormationSky(float3 ray, float2 layer, uint kind) {
         if (kind==kIridescent) { if (side!=0) p = 0.5+(p-0.5)*(1.0+0.22*side)+float2(0.21*side-0.45,0.07); result = IridescentSky(p,along,side==0 ? 1.0 : 0.05); }
         else if (kind==kNacreous) result = NacreousSky(p,along);
         else {
-            float flash = side==struck ? exp(-6.5*(gWeather.x-period*strike)) : 0.0, seed = 11.3*strike;
-            if (kind==kAnvil) result = AnvilSky(p,along,flash,seed);
-            else result = ElectricSky(p,along,flash,seed);
+            if (kind==kAnvil) result = AnvilSky(p,along);
+            else result = ElectricSky(p,along);
         }
         sum += result*weight*weight; weights += weight*weight;
     }

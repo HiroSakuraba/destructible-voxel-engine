@@ -139,12 +139,4 @@ struct WeatherLight {
     return {a.ice * dials.high, a.middle * dials.middle, static_cast<float>(driftMeters * std::clamp(17.0F / wind, 1.0F, 5.0F)), a.bright};
 }
 
-// How bright a bolt lights what lies below it, against the light of the sky; the timing is that of the sky's shader.
-[[nodiscard]] inline float lightning_flash(::rtp::atmo::WeatherPreset preset, const WeatherSettings& dials, double seconds) noexcept {
-    const bool far = preset == ::rtp::atmo::WeatherPreset::Anvil;
-    if (!far && preset != ::rtp::atmo::WeatherPreset::Lightning) return 0.0F;
-    const double period = far ? 8.0 : 6.0, since = seconds - period * std::floor(seconds / period);
-    return static_cast<float>(std::exp(-6.5 * since)) * (far ? 0.4F : 1.8F) * dials.ground;
-}
-
 } // namespace dve

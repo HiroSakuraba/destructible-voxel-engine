@@ -203,10 +203,10 @@ formations are centered toward −Z. The halo follows the scene sun.
 See [cloud and rain rendering notes](WEATHER_RENDERING.md) for the reference
 coverage and proposed improvements.
 
-**Flashing light.** `anvil` and `lightning` start with a flash that fades over
-the following second and repeats every eight or six seconds respectively.
-`--still` freezes those presets at the first strike. These are sky effects only.
-They do not trigger nearby rain, thunder, damage or light on scene objects.
+**Flashing light.** `lightning`, `anvil` and `storm` have lightning that flickers: several flashes within a
+second, every few seconds, and brightest where `storm_km` brings it close. Tell players about it, and offer them
+`lightning=0` (no flashes) or `flicker=0` (one stroke each). It lights the scene and has thunder, but damages nothing.
+`--still` waits for a bolt in the picture. See [Lightning and thunder](WEATHER_RENDERING.md#lightning-and-thunder).
 The spectral colors are artistic approximations of cloud iridescence.
 
 For a custom player, set `PlayerRenderView::weather` to a `::rtp::atmo::WeatherPreset`

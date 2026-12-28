@@ -1090,6 +1090,7 @@ void test_kinds_of_light_and_sight() {
         assert(world.get_environment().weather=="storm" and world.get_environment().weather_cover==1)
         assert(world.set_environment_scalar("WeatherCover",0.5) and world.set_environment_scalar("WeatherDarkness",2) and world.set_environment_scalar("WeatherRain",0.25))
         assert(not world.set_environment_scalar("WeatherCover",3) and world.get_environment().weather_cover==0.5)
+        assert(world.strike_lightning(4,-7) and not world.strike_lightning(0/0,1))
         world.set_shadow_maps(false)
         world.set_virtual_shadows(true)
         world.set_stencil_shadows(true)
@@ -1106,9 +1107,9 @@ void test_kinds_of_light_and_sight() {
     CHECK(saved.has_value());
     if (!saved) return;
     // Dials are saved in order and read back by place, so a new one goes at the end: the last ones
-    // in the blob are BakedShadowMeters, BakedCorners, GemLight, CloudSteps, then the twenty-eight of the weather, and a save
+    // in the blob are BakedShadowMeters, BakedCorners, GemLight, CloudSteps, then the thirty-four of the weather, and a save
     // from before those existed still lands every value on its own dial.
-    { const float tail[32] = {0.05F, 0.5F, 2.0F, 32.0F, 0.5F, 1.0F, 2.0F, 1.0F, 1.0F, 1.0F, 0.25F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 5.0F, -1.0F, 1.0F, 1.0F, 1.0F, 0.0F, 9.0F, 5.2F, 45.0F, 0.0F, 172.0F, 0.0F, -1.0F, -100.0F, 0.0F, 300.0F}; bool found = false;
+    { const float tail[38] = {0.05F, 0.5F, 2.0F, 32.0F, 0.5F, 1.0F, 2.0F, 1.0F, 1.0F, 1.0F, 0.25F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 5.0F, -1.0F, 1.0F, 1.0F, 1.0F, 0.0F, 9.0F, 5.2F, 45.0F, 0.0F, 172.0F, 0.0F, -1.0F, -100.0F, 0.0F, 300.0F, 1.0F, 0.45F, 3.0F, 1.0F, 1.0F, 1.0F}; bool found = false;
       for (std::size_t i = 0; i + sizeof(tail) <= saved->size() && !found; ++i) found = std::memcmp(saved->data() + i, tail, sizeof(tail)) == 0;
       CHECK(found); }
     GameWorld nextWorld(std::make_unique<ReferenceRigidBodyWorld>());

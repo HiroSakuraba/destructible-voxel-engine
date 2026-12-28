@@ -95,16 +95,13 @@ float3 ShapeAir(float3 ray, uint kind) {
 
 // The two storms: where they stand (x, z), how wide the rain under them is
 float3 Storm(int which) { return which == 0 ? float3(gStorms.xy, 2.5) : float3(gStorms.zw, 2.0); }
-float4 StormFlash() { // x how bright now, y which storm, z a number for each strike
-    const float strike = floor(gWeather.x / 8.0);
-    return float4(exp(-6.5 * (gWeather.x - 8.0 * strike)), frac(strike * 0.618) < 0.62 ? 0.0 : 1.0, 11.3 * strike, 0.0);
-}
+float2 StormFlash() { return float2(gAbove.z, gGrow.w); } // how bright now, which storm
 float2 NearestStorm(int which, float2 from) { const float2 d = Storm(which).xy - from; return d - kFieldWide * round(d / kFieldWide); }
 
 // Rain that hangs under the storms, and lightning in it
 float3 StormRain(float3 color, float3 ray, float3 origin) {
     const float flat = length(ray.xz); if (flat < 0.05 || origin.y > 0.3) return color;
-    const float2 way = ray.xz / flat; const float4 flash = StormFlash(); const float ground = 0.3 - gRain.x * 0.001;
+    const float2 way = ray.xz / flat; const float2 flash = StormFlash(); const float ground = 0.3 - gRain.x * 0.001;
     [unroll] for (int i = 0; i < 2; ++i) {
         const float2 to = NearestStorm(i, origin.xz); const float along = dot(to, way), aside = to.x * way.y - to.y * way.x; if (along < 0.5) continue;
         const float y = origin.y + ray.y / flat * along, wide = Storm(i).z, under = (1.0 - smoothstep(0.28, 0.52, y)) * smoothstep(ground - 0.25, ground, y);
@@ -112,8 +109,7 @@ float3 StormRain(float3 color, float3 ray, float3 origin) {
         const float rain = saturate(1.25 * exp(-pow(abs(aside) / wide, 3.0)) * (0.35 + 1.1 * shafts)) * under * CloudLeft();
         color = lerp(color, float3(0.050, 0.074, 0.098), 0.88 * rain);
         [branch] if (flash.x > 0.002 && int(flash.y) == i && y < 0.6) {
-            const float2 at = float2(aside, -y) / along, top = float2(0.2 * sin(flash.z), -0.55) / along, foot = float2(0.9 * sin(1.7 * flash.z), -ground) / along;
-            color += flash.x * under * (float3(1.0, 0.72, 0.50) * 5.0 * Channel(at, top, foot, flash.z + 13.0, 0.0011) + float3(0.30, 0.22, 0.24) * exp(-dot(at - top, at - top) * along * along / 1.6));
+            const float up = y + 0.1; color += flash.x * under * float3(0.10, 0.08, 0.09) * exp(-(aside * aside + up * up) / 2.2);
         }
     }
     return color;
@@ -143,7 +139,7 @@ float4 ShapeMarch(float3 ray, float reach, float2 pixel, uint kind) {
     if (!sea && origin.y < bottom) { if (ray.y <= 0.0) return float4(0, 0, 0, 1); t = (bottom - origin.y) / ray.y; } // nothing hangs below that
     if (origin.y > top) { if (ray.y >= 0.0) return float4(0, 0, 0, 1); t = max(t, (origin.y - top) / -ray.y); }
     const Palette colors = ShapeColors(kind); const float3 key = colors.key, fill = colors.fill; const bool wholeSun = silver || kind == kLenticular || kind == kAnvil || DeckKind(kind);
-    const float4 flash = kind == kAnvil ? StormFlash() : 0.0;
+    const float2 flash = kind == kAnvil ? StormFlash() : 0.0;
     const float3 air = ShapeAir(normalize(float3(ray.x, 0.04, ray.z)), kind);
     const float ahead = dot(ray, sun), forward = saturate((ahead - 0.55) / 0.45);
     // Spread evenly, so that neighbours differ and no grain shows; not all rays start at the same depth, that would show as shells.

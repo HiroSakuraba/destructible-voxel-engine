@@ -20,7 +20,10 @@
 - Rain stops under roofs, overhangs and trees, and falls through a hole that is broken into them.
 - Rain wets the ground: it darkens, shines, and has puddles with rings, and drops burst on it; afterwards it dries. Dials `wet` and `puddles`; `wet=0` is as before.
   Each place remembers it: a floor whose roof goes after the rain is dry, and a wet one stays wet under a new roof.
-- Under closed skies plants shade less, and lightning lights the ground.
+- Under closed skies plants shade less.
+- Lightning is new under `lightning`, `anvil` and `storm`: flashes at uneven times that flicker, crooked bolts with branches, each one different. They strike the highest thing near them, light the scene
+  from where they are, with shadows, and thunder follows three seconds later for every kilometre. Dials `lightning`, `strikes`, `storm_km`, `forks`, `flicker`, `thunder`; `world.strike_lightning(x, z)` calls one.
+  Skies no longer flash at fixed times; stills wait for the next bolt.
 - Ray-marched skies draw a quarter of their pixels anew in each frame and take the rest from the frame before, moved with wind and camera (`--cloud-reuse off`: all of them).
 - A dial for the steps of ray-marched clouds, 4 to 256: `--cloud-steps`, Cloud Steps in the editor, `CloudSteps` in scripts, `cloud_steps` in `.veg` files. Left alone, every sky takes as many as before.
 

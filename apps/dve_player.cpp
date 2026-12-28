@@ -214,7 +214,7 @@ window / rendering
                             sky light from the engine's atmosphere model)
   --free-camera             Maya-style Alt+mouse orbit/pan/dolly; RMB look; WASD move
   --no-vsync                vulkan: present without waiting for vertical blank (mailbox
-                            when available, else immediate)
+                            when available, else immediate, which can tear)
   --quality fast|balanced|reference   lighting cost (default fast: hard shadows,
                             ambient GI; reference = scene environment unchanged)
   --headless                no window at all (render + readback only)

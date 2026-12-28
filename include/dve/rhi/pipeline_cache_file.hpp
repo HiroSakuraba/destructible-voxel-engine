@@ -109,6 +109,32 @@ inline bool decode(std::span<const std::byte> encoded, const Identity& gpu,
     driver.assign(blob.begin(),blob.end());
     return true;
 }
+// Reading the driver's cache back (vkGetPipelineCacheData): ask how much room it needs, then
+// fetch into that much. A compile that lands between the two makes the cache grow, and the
+// fetch then reports Incomplete instead of writing past the buffer: ask again, a few times,
+// rather than silently saving nothing. `fetch(size, data)` takes the room offered in *size
+// (0 with data null to only ask) and leaves the bytes needed or written there.
+enum class CacheFetch { Success, Incomplete, Failed };
+template <class Fetch>
+inline bool fetch_driver_cache(Fetch&& fetch, std::vector<std::byte>& bytes) {
+    bytes.clear();
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        std::size_t size = 0U;
+        if (fetch(&size, nullptr) != CacheFetch::Success ||
+            size < 32U || size > kMaximumDriverCacheBytes) return false;
+        bytes.assign(size, std::byte{});
+        const CacheFetch got = fetch(&size, bytes.data());
+        if (got == CacheFetch::Incomplete) continue; // it grew while being read
+        if (got != CacheFetch::Success || size < 32U || size > bytes.size()) {
+            bytes.clear();
+            return false;
+        }
+        bytes.resize(size);
+        return true;
+    }
+    bytes.clear();
+    return false;
+}
 // Silent miss is intentional: a corrupt/untrusted cache must never block graphics startup.
 inline bool load(const std::filesystem::path& path, const Identity& gpu,
                  std::vector<std::byte>& driver) {

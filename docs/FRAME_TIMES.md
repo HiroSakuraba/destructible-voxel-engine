@@ -16,6 +16,9 @@ Leave out the first 20 frames or so: they load things. Compare medians, a few ru
 clock when it has little to do, so the same work can show 2 ms or 13 ms in `gpu_ms`; `render_ms` and `frame_ms` are the
 ones to trust. `--hash` prints a number for the last picture: the same number, the same picture.
 
+In a window a frame takes at least as long as the screen shows it, 16.7 ms at 60 Hz. `--no-vsync` does not wait for the screen;
+without the mailbox mode, which Intel's driver for Windows does not have, pictures can tear.
+
 ## Two frames at a time
 
 The renderer prepares a frame while the card still draws the last one (`VulkanPlayerRendererOptions::overlapFrames`,

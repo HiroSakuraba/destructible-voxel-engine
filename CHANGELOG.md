@@ -2,12 +2,14 @@
 
 - Graphics drivers translate every shader the first time it is used on a computer. They now work on several at once, where each waited for the one before: the gem workshop with its opal shows its first picture after 56 seconds instead of 160 on a Core i7-4790K with an Arc B580. Later starts take 4 seconds, as before.
 - Clear crystals, cut gems and opals each have a shader of their own. The driver needs 27 seconds for the one of opals, and 73 for the one that could do them all, which is left to objects that hold several kinds. In a window the game runs on meanwhile, with the stone drawn opaque.
-- What took the driver long is saved at once, not only when the game is left.
+- What took the driver long is saved as soon as the other shaders are made, not only when the game is left.
+- If a driver will not make a crystal shader, the stone is drawn opaque and the game goes on, also without a window.
 - `DVE_PSO_TIMES=1` prints how long each shader took.
 
 # Unreleased — Processor and graphics card work at the same time (Vulkan)
 
 - The next frame is prepared while the card draws the last one; until now each waited for the other several times per frame. The picture is the same to the last bit. `--no-overlap` waits as before. docs/FRAME_TIMES.md
+- `--no-vsync` no longer waits for the screen on drivers without the mailbox mode, such as Intel's for Windows; until now it quietly kept to 60 Hz there. Pictures can tear.
 - Rainbow Run in a window, 1280 x 720 on a Core i7-4790K with an Arc B580: from 27 ms a frame to 16.5, which is all that a 60 Hz screen shows. Without a window, frame after frame takes 4 ms.
 - A picture is copied back from the card only when somebody asks for it.
 - A character that moves keeps the trees its shadows and its traced light are searched in; until now every pose built them from nothing. Together with the point above, whole frames of Rainbow Run without a window: ray-traced shadows from 41 to 9 ms, stencil 52 to 11, baked 31 to 7, planar 28 to 5, `--quality reference` 73 to 23. The pictures are the same to the last bit, but for `--quality reference`, where the grain of the light falls differently.

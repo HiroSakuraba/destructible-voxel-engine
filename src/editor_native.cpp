@@ -5662,6 +5662,7 @@ void NativeEditorController::pointer_up(PointerButton button, int x, int y, std:
 
 void NativeEditorController::pointer_wheel(float steps, int x, int y, std::uint32_t modifiers) {
     if(materialPanel_.open){auto& p=materialPanel_;const auto l=material_panel_layout();
+        if (p.mapsynthOpen && x < l.loadSlot.x) return;
         auto& first=x>=l.loadSlot.x?p.controlFirst:p.first;
         const auto total=x>=l.loadSlot.x?(p.layerMode?material_panel_layer_controls().size():material_panel_controls().size()):material_panel_entries().size();
         if(steps>0){if(first>0)--first;}else if(first+1<total)++first;return;}
@@ -7633,6 +7634,17 @@ bool NativeEditorController::dispatch_action(std::string_view actionId) {
     if (actionId == "material.open_globals") return dispatch_action("material.globals");
     // Commands that exist in the shortcut set but have no native-editor implementation yet: say
     // so (and what to use instead) instead of reporting success.
+    if (actionId == "material.mapsynth") {
+        if (!materialPanel_.open) open_material_panel();
+        if (!materialPanel_.open || longJob_) return false;
+        materialPanel_.mapsynthOpen = true;
+        materialPanel_.layerMode = materialPanel_.inspection = materialPanel_.searchFocus = false;
+        materialPanel_.editing.reset();
+        materialPanel_.layerEditing.reset();
+        materialPanel_.message = "Choose a surface, resolution and seed, then Generate or import a diffuse PNG.";
+        if (materialPanel_.mapsynthDraft) material_panel_preview();
+        return true;
+    }
     if (actionId == "material.import_mapsynth") {
         const auto* asset = assetBrowserState_.selectedId
             ? std::as_const(assetDatabase_).find(*assetBrowserState_.selectedId) : nullptr;

@@ -5,6 +5,7 @@
 #include "dve/render/material_texture_bake.hpp"
 #include "dve/editor_viewport.hpp"
 #include <cstdint>
+#include <array>
 #include <filesystem>
 #include <map>
 #include <memory>
@@ -14,10 +15,16 @@
 #include <vector>
 namespace dve::editor {
 struct MaterialPanelLayout {
+    UiRect mapsynth, resolution, seed, generate, importSet;
+    std::array<UiRect,4> surfaces{};
     UiRect panel,close,search,family,favorites,recent,backend,supported,previous,next,preview,shape,savePreset,apply,editSlot,loadSlot,reset,update,advanced,layered;
     std::vector<UiRect> rows,fields,resets;
 };
 struct MaterialPanelState {
+    bool mapsynthOpen{}, mapsynthDraft{}, editingSeed{};
+    unsigned mapsynthPreset{}, mapsynthSize{512};
+    std::uint64_t mapsynthSeed{7};
+    std::filesystem::path mapsynthSource;
     bool open{},advanced{},favoritesOnly{},recentOnly{},supportedOnly{},searchFocus{true};
     bool preferencesLoaded{};
     bool layerMode{};

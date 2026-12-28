@@ -6,8 +6,28 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <array>
+#include <functional>
 
 namespace dve {
+
+struct MapSynthPreset {
+    const char* label;
+    const char* generator;
+    const char* stem;
+    float tileMeters;
+};
+inline constexpr std::array<MapSynthPreset,4> mapsynth_presets{{
+    {"Rock face", "rock_face", "rock_face_04", 2.0F},
+    {"Willow bark", "bark", "bark_willow", 1.0F},
+    {"Forest floor", "forest_floor", "forrest_ground_01", 2.0F},
+    {"Mud and leaves", "mud_leaves", "brown_mud_leaves_01", 2.0F}
+}};
+
+// Run the optional offline generator into a fresh directory.
+[[nodiscard]] std::filesystem::path generate_mapsynth(
+    std::size_t preset, unsigned size, std::uint64_t seed, const std::filesystem::path& destination,
+    const std::function<bool()>& cancelled);
 
 // Physical tile sizes of the four built-in MapSynth generators.
 [[nodiscard]] std::optional<float> mapsynth_tile_meters(const std::filesystem::path& diffuse);

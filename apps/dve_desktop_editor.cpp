@@ -35,6 +35,7 @@ int main(int argc, char** argv) {
     bool liveMcpReadOnly = false;
     std::vector<std::string> dispatchActions;
     std::filesystem::path screenshot;
+    std::filesystem::path mapsynthDiffuse;
     std::optional<float> cliZoom;
     int initialWidth = 1280;
     int initialHeight = 800;
@@ -43,6 +44,7 @@ int main(int argc, char** argv) {
         if (argument == "--smoke") smoke = true;
         else if (argument == "--scene" && index + 1 < argc) scenePath = argv[++index];
         else if (argument == "--project-root" && index + 1 < argc) projectRoot = argv[++index];
+        else if (argument == "--mapsynth" && index + 1 < argc) mapsynthDiffuse = argv[++index];
         else if (argument == "--live-mcp") liveMcp = true;
         else if (argument == "--live-mcp-read-only") { liveMcp = true; liveMcpReadOnly = true; }
         else if (argument == "--live-mcp-runtime-dir" && index + 1 < argc) liveMcpRuntimeDirectory = argv[++index];
@@ -92,6 +94,19 @@ int main(int argc, char** argv) {
                       << controller.live_mcp_status().descriptorPath << '\n';
         }
         for (const std::string& action : dispatchActions) (void)controller.dispatch_action(action);
+        if (!mapsynthDiffuse.empty()) {
+            if (!controller.dispatch_action("material.mapsynth") ||
+                !controller.material_panel_import_mapsynth(std::filesystem::absolute(mapsynthDiffuse)))
+                throw std::runtime_error(controller.material_panel().message);
+            if (smoke && !screenshot.empty()) {
+                const auto& preview = controller.material_panel().preview;
+                const auto deadline = SDL_GetTicks() + 20000;
+                while (!preview->image() && SDL_GetTicks() < deadline) SDL_Delay(10);
+                const auto image = preview->image();
+                if (!image || !image->error.empty())
+                    throw std::runtime_error(image ? image->error : "MapSynth preview timed out");
+            }
+        }
 
         SdlApplicationHost host;
         std::string error;

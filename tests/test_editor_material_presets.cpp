@@ -3,6 +3,8 @@
 #include "dve/editor_polygon.hpp"
 #include "dve/dvox.hpp"
 #include <chrono>
+#include <png.h>
+#include <cstdlib>
 #include <cmath>
 #include <fstream>
 #include <iostream>
@@ -161,6 +163,83 @@ void texturing_controls(){
     require(n.material_panel_layer_action("rules")&&!d.find_object(2)->polygon->materials[0].layers[0].rules.enabled,"rules off");
     n.close_material_panel();
 }
+void mapsynth_workflow(){
+    NativeEditorController n{EditorWorkspace(scene()),root/"user.settings"};
+    n.resize(1280,800);
+    auto& w=n.workspace();
+    auto& d=w.document();
+    w.select_object(1);
+    w.add_to_selection(2);
+    require(n.dispatch_action("material.mapsynth"),"open MapSynth");
+    auto& panel=n.material_panel();
+    const auto layout=n.material_panel_layout();
+    auto click=[&](UiRect rect){return n.material_panel_pointer(rect.x+2,rect.y+2);};
+    require(panel.mapsynthOpen && !click(layout.apply),"prevent application of stale material");
+    require(click(layout.surfaces[1]) && panel.mapsynthPreset==1,"choose willow");
+    require(click(layout.resolution) && panel.mapsynthSize==1024,"change resolution");
+    require(click(layout.seed),"edit seed");
+    n.material_panel_text("31");
+    require(n.material_panel_key("enter",false,false,false) && panel.mapsynthSeed==31,"commit seed");
+    if (std::getenv("DVE_MAPSYNTH_EXE")) {
+        require(click(layout.generate) && n.wait_for_long_job(60),"run generator");
+        require(panel.mapsynthDraft && panel.draft.baseColorMap->width==1024 &&
+                panel.draft.textureTileMeters==1,"load generated bark");
+    }
+    const auto source=root/"rock_face_04_diff_2.png";
+    auto write=[&](const char* channel,unsigned format,const void* bytes){
+        png_image image{};
+        image.version=PNG_IMAGE_VERSION;
+        image.width=image.height=2;
+        image.format=format;
+        const auto path=root/("rock_face_04_"+std::string(channel)+"_2.png");
+        require(png_image_write_to_file(&image,path.string().c_str(),0,bytes,0,nullptr)!=0,"write map");
+    };
+    const std::uint8_t rgb[]{128,128,255,128,128,255,128,128,255,128,128,255};
+    const std::uint8_t rough[]{17,64,128,255};
+    const std::uint16_t height[]{0,16384,32768,65535};
+    write("diff",PNG_FORMAT_RGB,rgb);
+    write("nor_gl",PNG_FORMAT_RGB,rgb);
+    write("rough",PNG_FORMAT_GRAY,rough);
+    require(!n.material_panel_import_mapsynth(source),"incomplete set refused");
+    write("disp",PNG_FORMAT_LINEAR_Y,height);
+    require(n.material_panel_import_mapsynth(source),panel.message);
+    const auto fields=n.material_panel_controls();
+    require(fields.size()==5,"MapSynth controls");
+    for (std::size_t i=0; i<fields.size(); ++i) {
+        if (fields[i].property!=MaterialPresetProperty::TextureTile) continue;
+        require(click(layout.fields.at(i)),"edit tile size");
+        n.material_panel_text("3");
+        require(n.material_panel_key("enter",false,false,false),"commit tile size");
+    }
+    require(panel.draft.normalMapTileMeters==3 && panel.draft.textureTileMeters==3,"synchronized maps");
+    require(click(layout.apply),panel.message);
+    const auto* voxel=d.find_object(1);
+    require(bool(voxel->voxelMaterials.at(voxel->voxels->material_at({0,0,0})).normalMap),"voxel normal");
+    const auto& mesh=*d.find_object(2)->polygon;
+    const auto slot=mesh.submeshes.front().materialIndex;
+    const auto& binding=mesh.materialBindings.at(slot);
+    require(mesh.images.size()==4 && binding.mapping.triplanarScale==1.0F/3.0F,"polygon maps");
+    const auto save=d.save_transactional(root/"mapsynth.dvescene");
+    require(save.success,save.error);
+    std::string error;
+    auto loaded=EditorDocument::load(root/"mapsynth.dvescene",&error);
+    require(loaded && loaded->find_object(2)->polygon->images.size()==4,error);
+    require(w.commands().undo(d).success && d.find_object(2)->polygon->images.empty(),"undo maps");
+    w.select_object(2);
+    panel.slot=0;
+    require(click(layout.editSlot),panel.message);
+    require(d.find_object(2)->polygon->images.size()==4,"replace shared slot");
+    require(w.commands().undo(d).success,"undo shared slot");
+    n.set_selection_domain(SelectionDomain::Polygons);
+    require(n.set_polygon_mode(PolygonSelectionMode::Face),"face domain");
+    n.select_polygon_components({0},SelectionOperation::Replace);
+    require(click(layout.apply),panel.message);
+    std::size_t faces=0;
+    for (const auto& sub:d.find_object(2)->polygon->submeshes)
+        if (sub.materialIndex!=0) faces+=sub.indexCount/3;
+    require(faces==1,"assign only the selected face");
+    n.close_material_panel();
+}
 void native_workflow(){
     NativeEditorController n{EditorWorkspace(scene()),root/"user.settings"};n.resize(1280,800);auto& w=n.workspace();auto& d=w.document();w.select_object(1);w.add_to_selection(2);
     require(n.dispatch_action("material.library")&&n.material_panel().open,"native browser opens");n.material_panel_select("dve.glass.frosted");
@@ -184,6 +263,7 @@ void native_workflow(){
     const auto savedCount=n.material_panel().catalog.entries().size();require(n.save_material_panel_preset()&&n.material_panel().catalog.entries().size()==savedCount,"saving the same user preset is idempotent");n.close_material_panel();
     NativeEditorController next{EditorWorkspace{},root/"user.settings"};next.open_material_panel();require(next.material_panel().favorites.contains("dve.glass.clear"),"favorites persist");require(next.material_panel().catalog.find(customId),"user preset reloads from project assets");next.close_material_panel();
     for(const auto size:std::array<std::pair<int,int>,3>{{{640,480},{1280,800},{1920,1080}}}){n.resize(size.first,size.second);const auto l=n.material_panel_layout();for(const auto r:{l.close,l.search,l.apply,l.editSlot,l.preview})require(r.x>=l.panel.x&&r.y>=l.panel.y&&r.x+r.width<=l.panel.x+l.panel.width&&r.y+r.height<=l.panel.y+l.panel.height,"panel geometry stays inside bounds");}
+    mapsynth_workflow();
 }
 void component_domains(){
     NativeEditorController n{EditorWorkspace(scene())};n.resize(1280,800);auto& w=n.workspace();auto& d=w.document();

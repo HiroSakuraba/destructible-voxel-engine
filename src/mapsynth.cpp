@@ -47,9 +47,8 @@ Image read_height(const std::filesystem::path& path, std::uint32_t side) {
 
 std::optional<float> mapsynth_tile_meters(const std::filesystem::path& diffuse) {
     const auto name = diffuse.filename().string();
-    if (name.starts_with("bark_willow_diff_")) return 1;
-    if (name.starts_with("rock_face_04_diff_") || name.starts_with("forrest_ground_01_diff_") ||
-        name.starts_with("brown_mud_leaves_01_diff_")) return 2;
+    for (const auto& preset : mapsynth_presets)
+        if (name.starts_with(std::string(preset.stem) + "_diff_")) return preset.tileMeters;
     return std::nullopt;
 }
 
@@ -128,6 +127,7 @@ bool apply_mapsynth(CookedPolygonAsset& asset, std::size_t slot,
     binding.mapping.mappingMode = MaterialMappingMode::ObjectTriplanar;
     binding.mapping.triplanarScale = 1.0F / surface.textureTileMeters;
     binding.mapping.triplanarBlendSharpness = surface.textureSharpness;
+    binding.normalScale = surface.normalMapStrength;
     const auto sampler = static_cast<std::uint32_t>(updated.samplers.size());
     updated.samplers.emplace_back();
     const auto bind = [&](const Image& map, PolygonTextureBinding& channel) {

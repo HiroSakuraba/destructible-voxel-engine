@@ -6,10 +6,12 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cmath>
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include "dve/types.hpp"
@@ -112,7 +114,7 @@ struct LightningTargets {
         if (i > 0 && f.kind == LightningKind::Ground && channels < 3U && dice.one() < 0.25F) channel = channels++;
         f.strokes.push_back({at, i == 0 ? 1.0F : dice.range(0.35F, 0.85F), dice.one() < 0.16F ? dice.range(0.04F, 0.30F) : 0.0F, channel});
     }
-    const float ground = targets ? targets->ground : 0.0F, high = std::max(f.top.y - ground, 60.0F);
+    const float ground = targets ? targets->ground : 0.0F, high = std::max(f.top.y - ground, 60.0F); f.top.y = ground + high; // the cloud stands above the ground it strikes, however high that lies
     for (std::uint8_t c = 0; c < channels; ++c) {
         const float turn = dice.range(0.0F, 6.2831853F), out = f.kind == LightningKind::Ground ? (c == 0U ? 0.30F * high * dice.one() : high * dice.range(0.22F, 0.95F)) : high * dice.range(0.9F, 3.2F);
         Float3 foot{f.top.x + out * std::cos(turn), ground, f.top.z + out * std::sin(turn)};
@@ -179,11 +181,11 @@ inline void lay(std::vector<LightningPiece>& to, const std::vector<Float3>& way,
 }
 
 inline void branch(std::vector<LightningPiece>& to, const std::vector<Float3>& way, float along, float power, float radius, float channel, int order, float forks, float lowest, LightningDice& dice, float from = 0.04F) {
-    if (order > 3) return;
+    if (order > 3 || to.size() >= 24000U) return; // however many forks are asked for, a bolt stays drawable in a frame
     float length = 0.0F; std::vector<float> gone{0.0F}; for (std::size_t i = 0; i + 1U < way.size(); ++i) gone.push_back(length += reach_of(plus(way[i + 1U], way[i], -1.0F)));
     const int count = static_cast<int>(forks * (order == 1 ? 13.0F : order == 2 ? 4.0F : 2.0F) * dice.range(0.7F, 1.3F) + 0.5F);
     const float step = length / static_cast<float>(way.size() - 1U);
-    for (int k = 0; k < count; ++k) {
+    for (int k = 0; k < count && to.size() < 24000U; ++k) {
         const float s = dice.range(from, 0.95F); const auto i = static_cast<std::size_t>(s * static_cast<float>(way.size() - 1U)), back = i > 8U ? i - 8U : 0U, ahead = std::min(i + 8U, way.size() - 1U);
         if (i == 0U || i + 1U >= way.size()) continue;
         const Float3 along3 = one_long(plus(way[ahead], way[back], -1.0F)); Float3 u, v; sides(along3, u, v);
@@ -223,9 +225,11 @@ inline void lightning_finer(std::vector<LightningPiece>& pieces, const Lightning
     using namespace lightning_detail; LightningDice dice(f.dice ^ 0x5bd1e995U);
     for (int k = 0; k < 6 && pieces.size() < 40000U; ++k) {
         std::vector<LightningPiece> finer; finer.reserve(pieces.size() + 256U); bool any = false;
+        std::size_t room = 40000U - pieces.size(); // pieces a split may still add
         for (const LightningPiece& p : pieces) {
             const Float3 d = plus(p.b, p.a, -1.0F); const float length = reach_of(d), away = reach_of(plus(plus(p.a, d, 0.5F), eye, -1.0F));
-            if (length < 0.5F || length < 0.025F * away) { finer.push_back(p); continue; }
+            if (room == 0U || length < 0.5F || length < 0.025F * away) { finer.push_back(p); continue; }
+            --room;
             Float3 u, v; sides(one_long(d), u, v); const float at = dice.range(0.38F, 0.62F), much = 0.052F * length; const Float3 m = plus(plus(plus(p.a, d, at), u, much * dice.bell()), v, much * dice.bell());
             LightningPiece one = p, two = p; one.b = two.a = m; one.alongB = two.alongA = std::lerp(p.alongA, p.alongB, at); finer.push_back(one); finer.push_back(two); any = true;
         }

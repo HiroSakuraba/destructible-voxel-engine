@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <numbers>
 
@@ -169,6 +170,7 @@ namespace climate_detail {
     const auto dial = [](float v, float low, float high) { return std::clamp(v, low, high); };
     s.cover = dial(cover * w.cover, 0.0F, 2.0F); s.density = dial(density * w.density, 0.1F, 4.0F); s.darkness = dial(darkness * w.darkness, 0.0F, 3.0F); s.haze = dial(haze * w.haze, 0.0F, 8.0F);
     s.height = dial(out.baseMeters / ::rtp::atmo::get_weather_preset(sky).cloud_base_m * w.height, 0.25F, 4.0F);
+    out.baseMeters = ::rtp::atmo::get_weather_preset(sky).cloud_base_m * s.height / std::max(w.height, 0.25F); // where they will stand, once the dial has had its say
     s.wind = dial(w.wind * share(roll(8U), 0.6F, 1.5F), 0.0F, 8.0F); s.rain = w.rain >= 0.0F ? w.rain : frost ? 0.0F : rain; // snow is not drawn
     // Other clouds stand above them on most days, on their own account
     const float ice = std::max(a.ice - ground, 3000.0F) * 0.001F, middle = std::max(share(0.45F, a.middleLow, a.middleHigh) - ground, 2000.0F) * 0.001F;

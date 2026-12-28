@@ -57,7 +57,7 @@ keeps the sky as it was drawn. Only the Vulkan player draws weather; the editor'
 | `middle_at` | WeatherMiddleAt | 2 to 8 | kilometres at which the fields of small cloudlets stand, 5.2 by default |
 | `lightning` | WeatherLightning | 0 to 20 | times as many flashes under `lightning`, `anvil` and `storm`: 0 none, 1 one in 4.5, 7 and 11 seconds on average |
 | `strikes` | WeatherStrikes | 0 to 1 | share of the flashes that come down to the ground, 0.45 by default |
-| `storm_km` | WeatherStormKm | 0.02 to 20 | half of the flashes are nearer than this many kilometres, 3 by default |
+| `storm_km` | WeatherStormKm | 0.02 to 20 | half of the flashes are nearer than this many kilometres, 3 by default; under `anvil` they stay in its two storms |
 | `forks` | WeatherForks | 0 to 3 | times as many branches |
 | `flicker` | WeatherFlicker | 0 to 3 | times as many strokes after the first one; 0 is a single one |
 | `thunder` | WeatherThunder | 0 to 2 | how loud thunder is: 0 silent |

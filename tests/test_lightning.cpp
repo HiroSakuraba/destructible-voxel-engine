@@ -65,6 +65,16 @@ int main() try {
     const auto catches = [&](float tall) { scene.points = {{0.0F, tall, 0.0F}}; float d = 0.0F; while (scene.touched(d, 0.0F, 30.0F, foot)) d += 0.5F; return d; }; between(catches(5.0F), 20.0, 35.0, "metres from which 5 m are struck"); between(catches(60.0F), 75.0, 92.0, "metres from which 60 m are struck");
     { WeatherSettings close = w; close.storm_km = 0.05F; close.strikes = 1.0F; scene.points = {{eye.x, 30.0F, eye.z}}; int hits = 0, all = 0; for (int k = 0; k < 200; ++k) if (const auto g = lightning_flash(lightning_storm(Storm, close), k, 0U, eye, &scene)) { ++all; if (g->struck) { ++hits; bool there = false; for (const Float3& p : g->feet) there = there || (p.x == scene.points[0].x && p.y == scene.points[0].y); require(there, "what it struck is where it ends"); } } between(static_cast<double>(hits) / all, 0.4, 1.0, "share of close flashes that strike the tower"); }
 
+    // However high the ground lies, the cloud stands above it, and a bolt made finer stays within its pieces
+    { LightningTargets high; high.ground = 2000.0F; high.points = {{0.0F, 2025.0F, 0.0F}};
+      for (int k = 0; k < 50; ++k) if (const auto g = lightning_flash(lightning_storm(Storm, w), k, 0U, eye, &high)) {
+          require(g->top.y > high.ground, "the cloud stands above high ground");
+          for (const Float3& foot : g->feet) require(foot.y <= g->top.y, "a bolt comes down, not up");
+      }
+      auto bolt = lightning_bolt(f); lightning_finer(bolt, f, f.feet[0]); require(bolt.size() <= 40000U, "finer, within the pieces there is room for");
+      require(lightning_bolt(f, 3.0F).size() <= 25000U, "however many forks, a bolt stays drawable");
+    }
+
     // Thunder comes three seconds later for every kilometre
     f.top = {1000.0F, 900.0F, 0.0F}; f.feet = {{1000.0F, 0.0F, 0.0F}}; f.kind = LightningKind::Ground; between(lightning_distance(f, {0.0F, 2.0F, 0.0F}) / kSoundMetersPerSecond, 2.8, 3.0, "seconds until the thunder");
     std::puts("lightning tests passed"); return 0;

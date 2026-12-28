@@ -5,6 +5,7 @@
 #include <charconv>
 #include <cctype>
 #include <cmath>
+#include <iomanip>
 #include <sstream>
 #include <functional>
 #include <iterator>
@@ -119,6 +120,7 @@ std::string GameSettings::serialize() const {
         << "\ndisplayMode=" << displayMode << "\nresolutionProfile=" << resolutionProfile
         << "\nsplitScreenLayout=" << splitScreenLayout
         << "\npolygon.frustum_culling=" << polygonFrustumCulling << "\npolygon.lod_bias=" << polygonLodBias << "\n";
+    out << std::setprecision(9); // a dial keeps its value on the way through the file
     if (weather.sky != 0U) out << "weather.sky=" << weather_sky_name(weather.sky) << "\n";
     for (const WeatherDial& dial : kWeatherDials)
         if (weather.*dial.value != WeatherSettings{}.*dial.value) out << "weather." << dial.name << "=" << weather.*dial.value << "\n";

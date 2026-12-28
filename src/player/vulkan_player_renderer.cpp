@@ -28,7 +28,9 @@
 #include <deque>
 #include <cstring>
 #include <future>
+#include <iterator>
 #include <optional>
+#include <tuple>
 #include <numbers>
 #include <span>
 #include <unordered_map>
@@ -1367,8 +1369,9 @@ public:
         if (lightning_ && bolts_ && !submerged) {
             LightningPass::Frame l; l.viewProjection = camera.viewProjection; l.width = width_; l.height = height_; l.depth = depth_; l.pixelsPerMeter = 0.5F * static_cast<float>(height_) / std::tan(std::clamp(view.camera.verticalFieldOfViewRadians, 1.0e-3F, 3.1F) * 0.5F);
             l.haze = 0.04F + 0.18F * rainNow_ + 0.03F * std::max(environment.weather.haze - 1.0F, 0.0F); if (view.weather == ::rtp::atmo::WeatherPreset::Anvil) l.tint = {1.0F, 0.72F, 0.56F};
-            const auto before = lightning_->view(); if (!lightning_->record(l, error)) return stage_failed("lightning", error);
+            const auto before = lightning_->view(); const bool drawnBolt = lightning_->record(l, error);
             if (!(lightning_->view() == before) && !make_present_groups(error)) return false;
+            if (!drawnBolt) return stage_failed("lightning", error);
         }
         if (!record_finish(view, camera, error)) return stage_failed("water and bloom", error);
         if (foliageDrawn_) {
@@ -2973,8 +2976,7 @@ private:
     // Empty ones stand in until a sky first asks for fields
     bool ensure_no_shapes(std::string* error) {
         if (!shapesSampler_) { rhi::SamplerDesc linear; linear.debugName = "player cloud fields sampler"; if (!(shapesSampler_ = device_->create_sampler(linear, error))) return false; }
-        if (shapes_[0].view) return true;
-        for (std::size_t i = 0; i < 3U; ++i) if (!write_shape(i, std::vector<float>{4.0F, 0.0F, 0.0F, 0.0F}, {1U, 1U, 1U}, "player cloud fields, none", error)) return false;
+        for (std::size_t i = 0; i < 3U; ++i) if (!shapes_[i].view && !write_shape(i, std::vector<float>{4.0F, 0.0F, 0.0F, 0.0F}, {1U, 1U, 1U}, "player cloud fields, none", error)) return false;
         return true;
     }
     // The fields (cloud_shapes.hpp) of the sky that is and of the one it turns from, each baked when it is first asked for.
@@ -3035,11 +3037,9 @@ private:
 
     // What a drawn sky needs is made when the first one is asked for.
     bool ensure_clouds(std::string* error) {
-        if (!cloudPipeline_) {
-            cloudPipeline_ = screen_pipeline(rhi::TextureFormat::RGBA16Float, "player clouds", shader_blobs::player_cloud_ps(), error);
-            cloudOverPipeline_ = screen_pipeline(rhi::TextureFormat::RGBA16Float, "player clouds that fade in", shader_blobs::player_cloud_ps(), error, rhi::BlendMode::Alpha);
-            if (!cloudPipeline_ || !cloudOverPipeline_) return false;
-        }
+        if (!cloudPipeline_) cloudPipeline_ = screen_pipeline(rhi::TextureFormat::RGBA16Float, "player clouds", shader_blobs::player_cloud_ps(), error);
+        if (!cloudOverPipeline_) cloudOverPipeline_ = screen_pipeline(rhi::TextureFormat::RGBA16Float, "player clouds that fade in", shader_blobs::player_cloud_ps(), error, rhi::BlendMode::Alpha);
+        if (!cloudPipeline_ || !cloudOverPipeline_) return false;
         if (cloudView_) return true;
         const std::uint32_t part = options_.halfResolutionClouds ? 2U : 1U;
         cloudWidth_ = (width_ + part - 1U) / part; cloudHeight_ = (height_ + part - 1U) / part;

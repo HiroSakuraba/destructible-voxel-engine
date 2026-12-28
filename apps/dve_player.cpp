@@ -26,9 +26,9 @@
 #include <thread>
 #include <vector>
 
-#if defined(DVE_PLAYER_HAVE_AUDIO)
 #include "dve/weather_climate.hpp"
 #include "dve/lightning.hpp"
+#if defined(DVE_PLAYER_HAVE_AUDIO)
 #include "dve/thunder.hpp"
 #include "dve/vegetation.hpp"
 #include "dve/audio/mixer.hpp"

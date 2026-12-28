@@ -187,12 +187,15 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0 {
     if (gVision.x > 3.5F && skyPixel) { const float4 w = mul(gInverseViewProjection, float4(uv.x * 2.0F - 1.0F, uv.y * 2.0F - 1.0F, 1.0F, 1.0F)); radiance = HeatSky(normalize(w.xyz / w.w)); }
     // Lightning: clouds and rain around it light up, the bolt stands before the sky and behind what is nearer
     const bool strikes = gStrike.w > 0.001F && gVision.x < 3.5F && gPresentOptions.y != 0u && gWaterLoss.w < 0.5F;
+    // The leader that feels its way down is drawn before the first stroke lights the sky: the bolt stands on its own
+    const bool drawn = gReuse.x > 0.5F && gVision.x < 3.5F && gPresentOptions.y != 0u && gWaterLoss.w < 0.5F;
     float3 bolt = 0.0F, lit = 0.0F;
     [branch] if (strikes) {
         const float4 w = mul(gInverseViewProjection, float4(uv.x * 2.0F - 1.0F, uv.y * 2.0F - 1.0F, 1.0F, 1.0F)); const float away = 1.0F - dot(normalize(w.xyz / w.w), gStrike.xyz);
-        const float near = gStrike.w * (exp(-away / gReuse.w) + 0.5F * exp(-6.0F * away / gReuse.w)); lit = float3(0.70F, 0.72F, 1.0F) * near;
-        [branch] if (gReuse.x > 0.5F) bolt = gLightning.SampleLevel(gLightningSampler, uv, 0.0F).rgb;
+        const float wide = max(gReuse.w, 0.02F);
+        const float near = gStrike.w * (exp(-away / wide) + 0.5F * exp(-6.0F * away / wide)); lit = float3(0.70F, 0.72F, 1.0F) * near;
     }
+    [branch] if (drawn) bolt = gLightning.SampleLevel(gLightningSampler, uv, 0.0F).rgb;
     // Background is zero on the second pass after finishing. Apply weather only once.
     if (gVision.x < 3.5F && gWeather.z > 0.0 && gPresentOptions.y != 0u && gWaterLoss.w < 0.5) {
         float4 pointWS = mul(gInverseViewProjection, float4(uv*2.0-1.0,min(depth,0.99999),1.0));

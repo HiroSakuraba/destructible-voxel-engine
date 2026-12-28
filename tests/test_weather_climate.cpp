@@ -53,7 +53,8 @@ int main(int argc, char**) {
         const float sun = 2.0F * roll(12U) - 1.0F; const double when = 300.0 * n; const AutoWeather out = auto_weather(w, when, sun); std::string why;
         require(validate_weather(out.settings, &why), "valid settings: " + why); require(out.settings.sky >= 1U && out.settings.sky <= kWeatherSkies, "a sky with a name");
         const auto sky = *weather_preset(out.settings); ++seen[out.settings.sky - 1U]; ++kinds[static_cast<std::size_t>(out.kind)]; ++all; raining += out.settings.rain > 0.0F;
-        require(std::isfinite(out.baseMeters) && out.baseMeters >= 120.0F, "clouds are off the ground"); require(!(out.settings.rain > 0.0F) || out.air.celsius >= 0.0F, "it does not rain in frost");
+        require(std::isfinite(out.baseMeters) && out.baseMeters >= 120.0F, "clouds are off the ground");
+        require(near(out.baseMeters, ::rtp::atmo::get_weather_preset(sky).cloud_base_m * out.settings.height, 1.0F), "the base it names is the base that is drawn"); require(!(out.settings.rain > 0.0F) || out.air.celsius >= 0.0F, "it does not rain in frost");
         const bool evening = sky == WeatherPreset::SunsetTower || sky == WeatherPreset::CloudSea || sky == WeatherPreset::GoldenCloudSea || sky == WeatherPreset::Virga; require(!evening || (sun >= -0.06F && sun < 0.24F), "evening skies come in the evening"); require(sky != WeatherPreset::SilverTower || sun < -0.06F, "moonlit towers at night");
         if (out.kind == CloudKind::Altocumulus && w.altitude == 0.0F) require(out.baseMeters >= 2000.0F && out.baseMeters <= 8000.0F, "middle clouds stand at middle height");
         if (out.kind == CloudKind::High && w.altitude == 0.0F && sky != WeatherPreset::Nacreous) require(out.baseMeters >= 3000.0F && out.baseMeters <= 18000.0F, "ice clouds stand high");

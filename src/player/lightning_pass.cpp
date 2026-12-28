@@ -64,7 +64,7 @@ void LightningPass::release_targets() {
 }
 
 void LightningPass::begin(LightningFlash flash, const LightningStorm& storm, Float3 eye) {
-    Live l; l.base = storm.base; l.meters = lightning_distance(flash, eye); l.pieces = lightning_bolt(flash, storm.forks); lightning_finer(l.pieces, flash, eye); l.flash = std::move(flash); live_.push_back(std::move(l));
+    Live l; l.begun = ++begun_; l.base = storm.base; l.meters = lightning_distance(flash, eye); l.pieces = lightning_bolt(flash, storm.forks); lightning_finer(l.pieces, flash, eye); l.flash = std::move(flash); live_.push_back(std::move(l));
 }
 
 LightningNow LightningPass::follow(const LightningStorm& storm, double seconds, const PlayerRenderView& view) {
@@ -83,7 +83,7 @@ LightningNow LightningPass::follow(const LightningStorm& storm, double seconds, 
         }
     }
     const auto& call = view.environment.calledLightning; // one that a script asked for
-    if (call.count != called_) {
+    if (call.count > called_) { // a count that falls is a save loaded, not a call
         LightningStorm near = storm; near.every = 1.0F; near.ground = 1.0F; near.kilometers = 0.0F; near.places.reset(); if (near.base < 100.0F) near.base = 900.0F;
         near.seed += 7919U * call.count; const LightningTargets& t = scene(); std::optional<LightningFlash> f; for (std::int64_t k = 0; !f; ++k) f = lightning_flash(near, k, 0U, {call.x, 0.0F, call.z}, &t);
         f->start = seconds; f->id = ~static_cast<std::uint64_t>(call.count); begin(std::move(*f), near, eye);
@@ -155,7 +155,7 @@ bool LightningPass::record(const Frame& frame, std::string* error) {
             s.bytes = bytes + bytes / 2U;
         }
         if (!s.group) { rhi::BindGroupDesc group; group.layout = layout_; group.debugName = "player lightning group"; group.entries = {{0U, s.pieces, {}, 0U, s.bytes, {}}, {1U, s.constants, {}, 0U, sizeof(Constants), {}}}; if (!(s.group = device_->create_bind_group(group, error))) return false; }
-        const std::uint64_t is = shown[i].first->flash.id ^ static_cast<std::uint64_t>(pieces.size()) << 20U;
+        const std::uint64_t is = shown[i].first->begun; // a flash begun anew may have another shape, though its id is the same
         if (s.held != is) { if (!device_->write_buffer(s.pieces, 0U, std::as_bytes(std::span(pieces)), error)) return false; s.held = is; }
         if (!device_->write_buffer(s.constants, 0U, std::as_bytes(std::span(&shown[i].second, 1U)), error)) return false;
     }

@@ -48,12 +48,12 @@ public:
 
 private:
     static constexpr std::size_t kFrames = 4U, kDrawn = 4U; // pictures in flight; flashes that are drawn at once
-    struct Live { LightningFlash flash; std::vector<LightningPiece> pieces; float base{}, meters{}; };
+    struct Live { LightningFlash flash; std::vector<LightningPiece> pieces; float base{}, meters{}; std::uint64_t begun{}; };
     struct Slot { rhi::BufferHandle constants, pieces; std::size_t bytes{}; std::uint64_t held{~0ULL}; rhi::BindGroupHandle group; };
     [[nodiscard]] bool ready(const Frame& frame, std::string* error);
     void begin(LightningFlash flash, const LightningStorm& storm, Float3 eye);
     rhi::IDevice* device_;
-    std::vector<Live> live_; std::vector<LightningFlash> heard_; double seconds_{-1.0e30}, open_{1.0 / 60.0}; std::uint32_t called_{};
+    std::vector<Live> live_; std::vector<LightningFlash> heard_; std::uint64_t begun_{}; double seconds_{-1.0e30}, open_{1.0 / 60.0}; std::uint32_t called_{};
     rhi::BindGroupLayoutHandle layout_; rhi::GraphicsPipelineHandle pipeline_; rhi::BufferHandle indices_; std::uint32_t indexCount_{};
     rhi::TextureHandle texture_; rhi::TextureViewHandle view_; std::uint32_t width_{}, height_{};
     std::array<std::array<Slot, kDrawn>, kFrames> slots_{}; std::size_t frame_{}; bool drawn_{};

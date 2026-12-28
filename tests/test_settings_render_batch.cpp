@@ -171,6 +171,9 @@ void test_environment_completion_resolver() {
         const auto read = ui::GameSettings::parse(game.serialize(), &problem);
         require(read && read->weather == chosen.weather && read->cloudSteps == 32.0F, "a game keeps its weather");
         require(!ui::GameSettings::parse("DVE_GAME_SETTINGS=2\nweather.sky=frogs\n") && !ui::GameSettings::parse("DVE_GAME_SETTINGS=2\nweather.cover=9\n"), "wrong weather in a game's settings");
+        ui::GameSettings precise; precise.weather.latitude = 45.123456F; precise.weather.storm_km = 0.1234567F;
+        const auto kept = ui::GameSettings::parse(precise.serialize(), &problem);
+        require(kept && kept->weather == precise.weather, "a dial keeps its value in a game's settings");
     }
     // AO quality picks the ambient-occlusion ray count; off turns it off.
     require(render_environment_settings(registry).ambientOcclusionSamples == 8U, "AO medium by default: 8 rays");

@@ -565,7 +565,7 @@ std::vector<std::uint64_t> CrystalPass::prune() {
     return std::exchange(forgotten_, {});
 }
 
-rhi::PipelineBuildState CrystalPass::prepare(bool wait, const CrystalOptics& optics, std::string* error) {
+rhi::PipelineBuildState CrystalPass::prepare(bool wait, bool guide, const CrystalOptics& optics, std::string* error) {
     if (!sceneLayout_ && !create(error)) return rhi::PipelineBuildState::Failed;
     // Drivers need long for each of these shaders, so only what is there is made ready
     struct Kind { const char* name; std::span<const std::byte> (*shader)() noexcept; };
@@ -573,12 +573,11 @@ rhi::PipelineBuildState CrystalPass::prepare(bool wait, const CrystalOptics& opt
         {"clear crystals", shader_blobs::player_clear_ps}, {"gems", shader_blobs::player_gem_ps}, {"opals", shader_blobs::player_opal_ps}}};
     std::array<bool, kinds.size()> needed{};
     for (const auto& p : optics.placements) if (p.scene) needed[static_cast<std::size_t>(shading_of(*p.scene))] = true;
-    for (std::size_t i = 0; i < kinds.size(); ++i) {
-        if (!needed[i] || shadePipelines_[i]) continue;
+    const auto crystal_desc = [this](const char* name, std::span<const std::byte> fragment) {
         rhi::GraphicsPipelineDesc desc;
-        desc.debugName = kinds[i].name;
+        desc.debugName = name;
         desc.vertexBytecode = code(shader_blobs::player_crystal_vs());
-        desc.fragmentBytecode = code(kinds[i].shader());
+        desc.fragmentBytecode = code(fragment);
         desc.bindGroupLayouts = {sceneLayout_, drawLayout_};
         desc.vertexBuffer = rhi::VertexBufferLayoutDesc{32U, false};
         desc.vertexAttributes = {{0U, rhi::VertexFormat::Float4, 0U}, {1U, rhi::VertexFormat::Float4, 16U}};
@@ -587,16 +586,36 @@ rhi::PipelineBuildState CrystalPass::prepare(bool wait, const CrystalOptics& opt
         desc.cullMode = rhi::CullMode::Disabled;
         desc.depthTest = true;
         desc.depthWrite = false;
-        // Where the picture has to wait for it, submitting does so, while the driver goes on with the other shaders
-        if (!(shadePipelines_[i] = wait ? device_.create_graphics_pipeline(desc, error) : device_.create_graphics_pipeline_async(desc, error))) return rhi::PipelineBuildState::Failed;
-    }
-    auto result = rhi::PipelineBuildState::Ready;
+        return desc;
+    };
+    // All of them are started first, so the driver makes them at the same time
     for (std::size_t i = 0; i < kinds.size(); ++i) {
-        if (!needed[i]) continue;
-        const auto state = device_.graphics_pipeline_state(shadePipelines_[i], error);
-        if (state == rhi::PipelineBuildState::Failed) return state;
-        if (state == rhi::PipelineBuildState::Building && !wait) result = state;
+        if (!needed[i] || shadePipelines_[i]) continue;
+        if (!(shadePipelines_[i] = wait ? device_.create_graphics_pipeline(crystal_desc(kinds[i].name, kinds[i].shader()), error)
+                                        : device_.create_graphics_pipeline_async(crystal_desc(kinds[i].name, kinds[i].shader()), error)))
+            return rhi::PipelineBuildState::Failed;
     }
+    if (guide && !guidePipeline_ &&
+        !(guidePipeline_ = device_.create_graphics_pipeline(crystal_desc("clear crystals for a denoiser", shader_blobs::player_crystal_guide_ps()), error)))
+        return rhi::PipelineBuildState::Failed;
+    // Every pipeline draw() binds is answered for here, the picture copy and the depth one
+    // included: a driver that refuses one of these shaders is learned of now, while the
+    // object can still be drawn opaque, and not when the frame is submitted. With `wait`
+    // the answer is waited for (the compiles above already run side by side); without it,
+    // Building leaves the object opaque until a later frame.
+    auto result = rhi::PipelineBuildState::Ready;
+    const auto check = [this, wait, error, &result](rhi::GraphicsPipelineHandle pipeline) {
+        const auto state = wait ? device_.wait_graphics_pipeline(pipeline, error)
+                                : device_.graphics_pipeline_state(pipeline, error);
+        if (state == rhi::PipelineBuildState::Building) result = state;
+        if (state == rhi::PipelineBuildState::Failed && error != nullptr && error->empty())
+            *error = "the driver would not make a crystal shader";
+        return state != rhi::PipelineBuildState::Failed;
+    };
+    if (!check(copyPipeline_) || !check(depthPipeline_) || (guide && !check(guidePipeline_)))
+        return rhi::PipelineBuildState::Failed;
+    for (std::size_t i = 0; i < kinds.size(); ++i)
+        if (needed[i] && !check(shadePipelines_[i])) return rhi::PipelineBuildState::Failed;
     return result;
 }
 
@@ -779,16 +798,9 @@ bool CrystalPass::draw(const Frame& f, std::string* error) {
         transient_.push_back(made);
     }
 
-    if (f.guide && !guidePipeline_) {
-        rhi::GraphicsPipelineDesc desc;
-        desc.debugName = "clear crystals for a denoiser";
-        desc.vertexBytecode = code(shader_blobs::player_crystal_vs()); desc.fragmentBytecode = code(shader_blobs::player_crystal_guide_ps());
-        desc.bindGroupLayouts = {sceneLayout_, drawLayout_};
-        desc.vertexBuffer = rhi::VertexBufferLayoutDesc{32U, false};
-        desc.vertexAttributes = {{0U, rhi::VertexFormat::Float4, 0U}, {1U, rhi::VertexFormat::Float4, 16U}};
-        desc.colorFormat = rhi::TextureFormat::RGBA16Float; desc.depthFormat = rhi::TextureFormat::D32Float;
-        desc.cullMode = rhi::CullMode::Disabled; desc.depthTest = true; desc.depthWrite = false;
-        if (!(guidePipeline_ = device_.create_graphics_pipeline(desc, error))) return false;
+    if (f.guide && !guidePipeline_) { // prepare() makes it ready; without that there is nothing to draw with
+        if (error != nullptr) *error = "crystal guide shader was not prepared";
+        return false;
     }
     const auto first = [&](const Piece& p) { return shadePipelines_[p.scene->shading]; };
     const rhi::CommandListHandle commands = device_.begin_commands(rhi::QueueKind::Graphics, "clear crystals", error);

@@ -125,6 +125,7 @@ using GetDeviceProcAddr = VoidFunction (DVE_VKAPI_CALL*)(Device, const char*);
 inline constexpr Result Success = 0;
 inline constexpr Result NotReady = 1;
 inline constexpr Result Timeout = 2;
+inline constexpr Result Incomplete = 5;
 inline constexpr Result ErrorOutOfHostMemory = -1;
 inline constexpr Result ErrorOutOfDeviceMemory = -2;
 inline constexpr Result ErrorInitializationFailed = -3;

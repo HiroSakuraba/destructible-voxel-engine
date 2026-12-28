@@ -39,8 +39,10 @@ public:
 
     explicit CrystalPass(rhi::IDevice& device);
     // The crystal shader takes graphics drivers several seconds the first time it is used on a computer, so it is
-    // compiled beside the game; until it is Ready the objects are drawn opaque. With `wait` it is Ready at once, and submitting waits.
-    [[nodiscard]] rhi::PipelineBuildState prepare(bool wait, const CrystalOptics& optics, std::string* error); // the shaders that these crystals need
+    // compiled beside the game; until it is Ready the objects are drawn opaque. With `wait` the answer is waited
+    // for here, so a driver that refuses a shader is learned of while opaque is still possible. `guide`: the
+    // denoiser-guide shader is needed too.
+    [[nodiscard]] rhi::PipelineBuildState prepare(bool wait, bool guide, const CrystalOptics& optics, std::string* error); // the shaders that these crystals need
     ~CrystalPass();
     CrystalPass(const CrystalPass&) = delete;
     CrystalPass& operator=(const CrystalPass&) = delete;

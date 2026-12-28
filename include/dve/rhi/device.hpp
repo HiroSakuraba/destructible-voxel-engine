@@ -603,6 +603,12 @@ public:
     [[nodiscard]] virtual PipelineBuildState graphics_pipeline_state(GraphicsPipelineHandle handle, std::string* error = nullptr) {
         (void)error; return handle ? PipelineBuildState::Ready : PipelineBuildState::Failed;
     }
+    // graphics_pipeline_state(), but waits for the driver instead of answering Building. For
+    // callers that must know now whether the pipeline can be drawn with at all — a refusal
+    // learned here can still be fallen back from, where one learned at submit cannot.
+    [[nodiscard]] virtual PipelineBuildState wait_graphics_pipeline(GraphicsPipelineHandle handle, std::string* error = nullptr) {
+        return graphics_pipeline_state(handle, error);
+    }
     virtual bool destroy_graphics_pipeline(GraphicsPipelineHandle handle,
                                            std::string* error = nullptr);
 

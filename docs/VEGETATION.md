@@ -595,7 +595,18 @@ On the lower trunk the bark is a shape, with loose pieces and thorns; further up
 - `bark_relief` (1; 0 leaves the trunk smooth and light), `bark_high` (metres up to which it is a shape), `burl_high` (share of the
   tree's height that burls reach), and all dials above: `place "Coast Redwood" height=45 burls=9 burl=folded burnt=.7`
 
-Examples: `bark/trunks.veg`, `bark/burls.veg`, `bark/redwoods.veg`.
+Stone in the wood:
+
+- `heart=opal`, on whole trees with a bark: the trunk has split and its heart is solid opal. `open` (0..1: how high the great gap
+  reaches), `open_width` (of the trunk's radius), `open_side` (turns; .25 faces +z), `splits` (smaller cracks beside it) and `lips` (how
+  far the bark has rolled back). Every dial of the opals works with `opal_` before it: `opal_kind=white-opal opal_pattern=harlequin
+  opal_patch=.6 opal_effect=3 opal_dead=0`
+- `burl_stone=ocean-jasper`, on trunks, logs, stumps and whole trees: the burls are stone; also jade, malachite, rhodochrosite, tigers-eye
+  and olivine. `burl_style` (one look of ocean jasper, such as moss or leopard; without it every burl has another), `burl_polish` (0..1),
+  `burl_grain` (how large the pattern is) and `burl_side` (most of them stand near this side)
+- Presets: `opal-hearted-oak`, `opal-hearted-redwood`, `opal-hearted-maple`
+
+Examples: `bark/opal-tree.veg`, `bark/trunks.veg`, `bark/burls.veg`, `bark/redwoods.veg`.
 
 ## Fungi, moss, lichen
 

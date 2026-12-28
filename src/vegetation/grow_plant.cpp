@@ -539,7 +539,7 @@ bool grow_plant(const PlantSpec& asked, PlantAsset& out, std::string* error) {
         std::string wears; std::map<std::string, std::string> barkDials, trunkDials; bool chosen = false;
         for (auto it = spec.settings.begin(); it != spec.settings.end();) {
             if (it->first == "bark") { wears = it->second; chosen = true; it = spec.settings.erase(it); }
-            else if (it->first == "bark_relief" || it->first == "fluted" || it->first == "bark_high" || it->first.starts_with("burl") || it->first == "burnt" || it->first == "burnt_width") { trunkDials.insert(*it); it = spec.settings.erase(it); }
+            else if (it->first == "bark_relief" || it->first == "fluted" || it->first == "bark_high" || it->first.starts_with("burl") || it->first == "burnt" || it->first == "burnt_width" || it->first == "heart" || it->first == "splits" || it->first == "lips" || it->first == "open" || it->first.starts_with("open_") || it->first.starts_with("opal_")) { trunkDials.insert(*it); it = spec.settings.erase(it); }
             else if (it->first == "thorns" || it->first == "thorn_size") { barkDials.insert(*it); it = spec.settings.erase(it); }
             else if (it->first.starts_with("bark_") && it->first != "bark_colour") { barkDials.insert(*it); it = spec.settings.erase(it); } else ++it;
         }
@@ -616,7 +616,7 @@ bool grow_plant(const PlantSpec& asked, PlantAsset& out, std::string* error) {
     for (std::size_t step = 0; step < 3U && kind != "leaf" && out.levels.back().indices.size() > 900U; ++step)
         if (PlantLevel next = coarser(out.levels.back(), out.materials, kKeep[step], height / kCells[step]);
             next.indices.size() * 10U < out.levels.back().indices.size() * 8U && !next.indices.empty()) out.levels.push_back(std::move(next));
-    if (dressed) dressed->dress(out, film, spec.seed);
+    if (dressed && !dressed->dress(out, film, spec.seed, error)) return false;
     // A level is good while its smallest kept detail is about a pixel wide
     float pixels = kind == "leaf" ? (film ? 220.0F : 380.0F) : spec.species.starts_with("root:") ? (film ? 60.0F : 90.0F) : film ? 260.0F : 420.0F;
     for (std::size_t l = 0; l < out.levels.size(); ++l) { out.levels[l].minimumPixels = l + 1U == out.levels.size() ? 0.0F : pixels; pixels *= 0.42F; }

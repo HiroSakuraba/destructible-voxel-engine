@@ -14,7 +14,8 @@ VoxelMaterialDefinition material_of(const geo::SpecimenMaterial& s) {
     VoxelMaterialDefinition m; m.name = s.name; m.roughness = 0.25F; m.clearCoat = 1.0F; m.clearCoatRoughness = std::clamp(s.roughness, 0.03F, 1.0F); m.indexOfRefraction = s.ior; m.baseColor = {s.base.x, s.base.y, s.base.z, 1.0F}; m.densityKilogramsPerCubicMeter = 2650.0F; m.structuralStrength = 3.0F; m.fractureResistance = 1.2F; return m;
 }
 std::shared_ptr<const CrystalOptics> optics(const PlantCrystals& c, std::vector<std::uint8_t> clear, std::vector<std::uint32_t> of) {
-    CrystalPlacement p; p.scene = c.whole ? c.whole : c.scene; p.x = {c.unit, 0, 0}; p.y = {0, c.unit, 0}; p.z = {0, 0, c.unit}; return std::make_shared<const CrystalOptics>(CrystalOptics{{p}, std::move(clear), std::move(of), c.casts});
+    std::vector<CrystalPlacement> all; const auto add = [&](const PlantCrystals& k) { CrystalPlacement p; p.scene = k.whole ? k.whole : k.scene; p.x = {k.unit, 0, 0}; p.y = {0, k.unit, 0}; p.z = {0, 0, k.unit}; all.push_back(std::move(p)); };
+    add(c); for (const auto& k : c.more) add(*k); return std::make_shared<const CrystalOptics>(CrystalOptics{std::move(all), std::move(clear), std::move(of), c.casts});
 }
 } // namespace
 
@@ -57,16 +58,20 @@ std::shared_ptr<const PlantCrystals> crystal_scene(const std::vector<Prism>& pri
 }
 
 std::shared_ptr<const CookedPolygonAsset> crystals_to_polygons(const PlantCrystals& c, std::uint64_t id) {
-    std::vector<std::uint32_t> of; const geo::PolygonMesh mesh = geo::specimen_facet_mesh(*c.scene, &of); auto out = std::make_shared<CookedPolygonAsset>(); out->objectId = id; out->bounds = {{1e30F, 1e30F, 1e30F}, {-1e30F, -1e30F, -1e30F}};
+    std::vector<std::uint32_t> all; std::vector<std::uint8_t> clear; auto out = std::make_shared<CookedPolygonAsset>(); out->objectId = id; out->bounds = {{1e30F, 1e30F, 1e30F}, {-1e30F, -1e30F, -1e30F}};
+    const auto put = [&](const PlantCrystals& c, std::uint32_t place) {
+    std::vector<std::uint32_t> of; const geo::PolygonMesh mesh = geo::specimen_facet_mesh(*c.scene, &of); const auto base = static_cast<std::uint32_t>(out->vertices.size());
     for (std::size_t i = 0; i < mesh.positions.size(); ++i) {
         PolygonVertex p; const geo::Vec3 q = mesh.positions[i] * c.unit, n = mesh.normals[i]; const geo::CrystalFrame f = geo::crystal_frame(n); p.position = {q.x, q.y, q.z}; p.normal = {n.x, n.y, n.z}; p.tangent = {f.u.x, f.u.y, f.u.z, 1.0F}; p.texcoord = {q.x, q.y}; const geo::Vec3 k = mesh.looks[i].color; p.color = {std::clamp(k.x, 0.0F, 1.0F), std::clamp(k.y, 0.0F, 1.0F), std::clamp(k.z, 0.0F, 1.0F), 1.0F}; if (const std::uint32_t k = i < of.size() ? of[i] : 0xFFFFFFFFU; k < c.scene->crystals.size() && c.scene->crystals[k].skin) p.texcoord1 = {mesh.looks[i].roughness, 0.0F}; out->vertices.push_back(p);
         out->bounds.minimum = {std::min(out->bounds.minimum.x, q.x), std::min(out->bounds.minimum.y, q.y), std::min(out->bounds.minimum.z, q.z)}; out->bounds.maximum = {std::max(out->bounds.maximum.x, q.x), std::max(out->bounds.maximum.y, q.y), std::max(out->bounds.maximum.z, q.z)};
     }
     for (std::size_t m = 0; m < c.scene->materials.size(); ++m) {
-        const auto first = static_cast<std::uint32_t>(out->indices.size()); for (std::size_t i = 0; i + 2U < mesh.triangles.size(); i += 3U) if (mesh.looks[mesh.triangles[i]].tag == m + 1U) out->indices.insert(out->indices.end(), {mesh.triangles[i], mesh.triangles[i + 1U], mesh.triangles[i + 2U]});
-        const auto count = static_cast<std::uint32_t>(out->indices.size()) - first; VoxelMaterialDefinition d = material_of(c.scene->materials[m]); d.baseColor = {1, 1, 1, 1}; if (count > 0U) out->submeshes.push_back({d.name, first, count, static_cast<std::uint32_t>(m)}); out->materials.push_back(std::move(d)); out->materialBindings.emplace_back();
+        const auto first = static_cast<std::uint32_t>(out->indices.size()); for (std::size_t i = 0; i + 2U < mesh.triangles.size(); i += 3U) if (mesh.looks[mesh.triangles[i]].tag == m + 1U) out->indices.insert(out->indices.end(), {base + mesh.triangles[i], base + mesh.triangles[i + 1U], base + mesh.triangles[i + 2U]});
+        const auto count = static_cast<std::uint32_t>(out->indices.size()) - first; VoxelMaterialDefinition d = material_of(c.scene->materials[m]); d.baseColor = {1, 1, 1, 1}; if (count > 0U) out->submeshes.push_back({d.name, first, count, static_cast<std::uint32_t>(out->materials.size())}); out->materials.push_back(std::move(d)); out->materialBindings.emplace_back();
     }
-    out->crystals = optics(c, std::vector<std::uint8_t>(c.scene->materials.size(), 1U), std::move(of)); out->contentHash = polygon_asset_content_hash(*out); return out;
+    clear.resize(out->materials.size(), 1U); of.resize(mesh.positions.size(), CrystalOptics::kNone); for (const std::uint32_t i : of) all.push_back(i == CrystalOptics::kNone ? i : i | place << CrystalOptics::kCrystalBits);
+    }; put(c, 0U); for (std::size_t i = 0; i < c.more.size(); ++i) put(*c.more[i], static_cast<std::uint32_t>(i) + 1U);
+    out->crystals = optics(c, std::move(clear), std::move(all)); out->contentHash = polygon_asset_content_hash(*out); return out;
 }
 
 std::shared_ptr<const CookedPolygonAsset> scaled_crystal_polygons(
@@ -88,18 +93,22 @@ std::shared_ptr<const CookedPolygonAsset> scaled_crystal_polygons(
     return out;
 }
 
-std::shared_ptr<const CookedVoxelAsset> crystals_to_voxels(const PlantCrystals& c, float voxel, std::uint64_t id, std::uint64_t mostFaces) {
+std::shared_ptr<const CookedVoxelAsset> crystals_to_voxels(const PlantCrystals& main, float voxel, std::uint64_t id, std::uint64_t mostFaces) {
+    const PlantCrystals& c = main;
     // Crystals metres long would fill the memory: they get larger cubes than was asked for
     if (!c.keep && mostFaces > 0U) { // a convex body of cubes never has more outer faces than the box round it
         float area = 0.0F; for (const geo::SpecimenCrystal& q : c.scene->crystals) { const geo::Vec3 s = q.hi - q.lo; area += 2.0F * (s.x * s.y + s.y * s.z + s.z * s.x); } voxel = std::max(voxel, c.unit * std::sqrt(area / static_cast<float>(mostFaces)));
+    } else if (main.share > 0.0F) { // stones in a plant: below two million cubes, where shadows are as fine as the cubes
+        float filled = 0.0F; const auto add = [&](const PlantCrystals& k) { for (const geo::SpecimenCrystal& q : k.scene->crystals) filled += 0.6F * (q.hi.x - q.lo.x) * (q.hi.y - q.lo.y) * (q.hi.z - q.lo.z) * k.unit * k.unit * k.unit; }; add(main); for (const auto& k : main.more) add(*k); voxel = std::max(voxel, std::cbrt(filled / 1.7e6F));
     } else if (!c.keep) { float filled = 0.0F; for (const geo::SpecimenCrystal& q : c.scene->crystals) filled += (q.hi.x - q.lo.x) * (q.hi.y - q.lo.y) * (q.hi.z - q.lo.z); voxel = std::max(voxel, c.unit * std::cbrt(filled / 4.0e7F)); }
-    auto out = std::make_shared<CookedVoxelAsset>(id); out->voxelSizeMeters = voxel; VoxelMaterialDefinition air; air.name = "Air"; out->materials.push_back(air); for (const auto& m : c.scene->materials) out->materials.push_back(material_of(m));
+    auto out = std::make_shared<CookedVoxelAsset>(id); out->voxelSizeMeters = voxel; VoxelMaterialDefinition air; air.name = "Air"; out->materials.push_back(air);
+    const auto put_in = [&](const PlantCrystals& c) { const auto before = out->materials.size() - 1U; for (const auto& m : c.scene->materials) out->materials.push_back(material_of(m));
     const float k = voxel / c.unit; const auto cell = [&](float x) { return static_cast<std::int32_t>(std::floor(x / k)); };
     // Brick by brick: those outside are left out, those inside are filled at once, and near the faces only the planes close by are looked at
     constexpr auto edge = static_cast<std::int32_t>(kBrickDim); const float reach = 0.87F * static_cast<float>(edge) * k; // from the middle of a brick to its corners
     const auto brick_of = [](std::int32_t v) { return v >= 0 ? v / edge : -((edge - 1 - v) / edge); };
     for (const geo::SpecimenCrystal& q : c.scene->crystals) {
-        const Int3 a{cell(q.lo.x), cell(q.lo.y), cell(q.lo.z)}, b{cell(q.hi.x), cell(q.hi.y), cell(q.hi.z)}; const auto material = static_cast<MaterialId>(q.material + 1U);
+        const Int3 a{cell(q.lo.x), cell(q.lo.y), cell(q.lo.z)}, b{cell(q.hi.x), cell(q.hi.y), cell(q.hi.z)}; const auto material = static_cast<MaterialId>(before + q.material + 1U);
         const bool flat = !q.form.empty() && !q.skin && q.dome.x <= 0.0F && std::none_of(q.flaws.begin(), q.flaws.end(), [](const auto& f) { return f.kind == geo::FlawKind::Chip; });
         struct Plane { geo::Vec3 n; float d; }; std::vector<Plane> planes, beside;
         if (flat) for (const auto& f : q.form) { const geo::Vec3 n = q.frame.u * f.n.x + q.frame.axis * f.n.y + q.frame.v * f.n.z; planes.push_back({n, geo::dot3(n, q.center) + f.d}); }
@@ -119,6 +128,7 @@ std::shared_ptr<const CookedVoxelAsset> crystals_to_voxels(const PlantCrystals& 
             if (!put.writes.empty()) (void)out->object.apply({bx, by, bz}, put);
         }
     }
+    }; put_in(main); for (const auto& k : main.more) put_in(*k);
     std::vector<std::uint8_t> clear(out->materials.size(), 1U); clear[0] = 0U; out->crystals = optics(c, std::move(clear), {}); return out;
 }
 } // namespace dve::vegetation

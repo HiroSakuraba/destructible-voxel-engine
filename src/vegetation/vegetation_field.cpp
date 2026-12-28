@@ -412,7 +412,7 @@ std::unique_ptr<VegetationField> load_vegetation(std::string_view text, std::opt
             bool ok = grow_plant(spec, *plant, &why);
             if (ok && !fitted.empty()) {
                 Float3 low = plant->minimum, high = plant->maximum; const auto add = [&](Float3 p) { low = {std::min(low.x, p.x), std::min(low.y, p.y), std::min(low.z, p.z)}; high = {std::max(high.x, p.x), std::max(high.y, p.y), std::max(high.z, p.z)}; };
-                if (plant->crystals) for (const auto& c : plant->crystals->scene->crystals) { const float u = plant->crystals->unit; add({c.lo.x * u, c.lo.y * u, c.lo.z * u}); add({c.hi.x * u, c.hi.y * u, c.hi.z * u}); }
+                const auto stones = [&](const PlantCrystals& k) { for (const auto& c : k.scene->crystals) { const float u = k.unit; add({c.lo.x * u, c.lo.y * u, c.lo.z * u}); add({c.hi.x * u, c.hi.y * u, c.hi.z * u}); } }; if (plant->crystals) { stones(*plant->crystals); for (const auto& k : plant->crystals->more) stones(*k); }
                 const std::scoped_lock lock(mutex); extents[i] = {low, high};
             }
             std::shared_ptr<CookedVoxelAsset> cooked;
@@ -421,7 +421,7 @@ std::unique_ptr<VegetationField> load_vegetation(std::string_view text, std::opt
             std::shared_ptr<const CookedPolygonAsset> crystalPolygons; std::shared_ptr<const CookedVoxelAsset> crystalVoxels;
             if (ok && plant->crystals) { // finer voxels than the rock, or crystals would be single cubes
                 if (tiny > 0.0F) crystalVoxels = crystals_to_voxels(*plant->crystals, plant->crystals->fine > 0.0F ? std::min(tiny, plant->crystals->fine) : tiny, 0x56480000ULL + i, mineralFaces);
-                else if (cube > 0.0F) crystalVoxels = crystals_to_voxels(*plant->crystals, plant->crystals->keep ? cube : plant->crystals->fine > 0.0F ? std::min(cube, plant->crystals->fine) : std::clamp(0.2F * cube, 0.001F, 0.012F), 0x56480000ULL + i);
+                else if (cube > 0.0F) crystalVoxels = crystals_to_voxels(*plant->crystals, plant->crystals->keep ? cube : plant->crystals->share > 0.0F ? plant->crystals->share * cube : plant->crystals->fine > 0.0F ? std::min(cube, plant->crystals->fine) : std::clamp(0.2F * cube, 0.001F, 0.012F), 0x56480000ULL + i);
                 else crystalPolygons = crystals_to_polygons(*plant->crystals, 0x56480000ULL + i);
             }
             if (ok && cube > 0.0F && !(plant->crystals && plant->crystals->fine > 0.0F)) { // of a cut stone the crystals above are all there is

@@ -130,6 +130,8 @@ struct PlantCrystals {
     std::shared_ptr<const geo::SpecimenScene> whole; // the same crystals first, then the rock and the crystals that light does not pass; null: there are none
     bool casts{};  // it throws a shadow, with the light that comes through it; else all light passes, as through water
     float fine{}; // cut stones: their largest voxel, metres; larger ones would lose the facets
+    float share{}; // stones grown into a plant: how wide their cubes are against those of the plant; 0: a fifth, up to 12 mm
+    std::vector<std::shared_ptr<const PlantCrystals>> more; // other stones of the same thing, each set drawn by the shader of its kind
 };
 // How a point of a place with gathered light is lit
 struct PlantLit { float all{}, sky{}; bool ice{}; Float3 glow{}; std::uint32_t code{}; }; // ice: the light that comes through it, and the whole `shade` of its vertex

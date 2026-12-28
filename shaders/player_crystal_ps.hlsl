@@ -266,7 +266,9 @@ float4 main(CrystalPoint p) : SV_Target0 {
         gBroken = true; gCut = smoothstep(.90F, .97F, code); gRidge = gCut > 0 ? 0 : clamp((code - .45F) * 2.5F, -1, 1); gSkinN = sm;
     } else
 #endif
-    if (m.edge.w > 0) sm = RoundEdges(first, onFace, sm, m.edge.w);
+    if (m.seamFrom.w < -.5F) { // a free shape: its own surface, not the block round it
+        sm = g; onFace = x; if (voxels_) { const uint k = uint(p.more + .5F); const float2 a = float2(k >> 16, k >> 8 & 255u) / 255.0F * 2 - 1; sm = float3(a, 1 - abs(a.x) - abs(a.y)); const float t = saturate(-sm.z); sm.xy -= t * (step(0, sm.xy) * 2 - 1); sm = normalize(sm); if (dot(sm, d) >= -.02F) sm = normalize(sm - d * (dot(sm, d) + .02F)); }
+    } else if (m.edge.w > 0) sm = RoundEdges(first, onFace, sm, m.edge.w);
     float3 n = ReliefNormal(m, first, onFace, sm); if (dot(n, d) >= -.02F) n = sm;
     const float rough = m.surface.x; float ior = m.zoneA.w, stain = StainAmount(m, x);
     if (Dusty(m, lp)) { stain = max(stain, .75F * saturate(.0044F / max(gPixel, 1e-6F))); m.stain.xyz = DustColor(m); } // specks fade when smaller than a pixel

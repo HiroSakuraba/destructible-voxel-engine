@@ -244,7 +244,7 @@ bool grow_growth(const PlantSpec& spec, std::map<std::string, std::string>& sett
         };
         out.materials.push_back(bark->material()); out.materials.push_back(make_cut(bark->wood, bark->core, std::clamp(size / 2U, 128U, 1024U), rot, salt + 77U));
         PlantMaterial loose = out.materials.front(); loose.leaf = true; loose.ages = false; loose.roughness = 0.8F; out.materials.push_back(std::move(loose)); PlantMaterial thorn; thorn.leaf = true; thorn.ages = false; thorn.roughness = 0.45F; thorn.wax = 0.35F; out.materials.push_back(std::move(thorn)); hostParts = 2U;
-        if (!burls->empty()) { const float side = stump ? -1.0F : 1.0F; const auto skin = [=](float u, float v) { return trunk(u, v, 0.0F); }; burls->seat(skin, [=](float u, float v) { return unit3(cross3(trunk(u + 0.01F, v, 0.0F) - trunk(u - 0.01F, v, 0.0F), trunk(u, std::min(v + 0.01F, 1.0F), 0.0F) - trunk(u, std::max(v - 0.01F, 0.0F), 0.0F))) * side; }, *bark); out.materials.push_back(burls->material(film, salt)); }
+        if (!burls->empty()) { const float side = stump ? -1.0F : 1.0F; const auto skin = [=](float u, float v) { return trunk(u, v, 0.0F); }; burls->seat(skin, [=](float u, float v) { return unit3(cross3(trunk(u + 0.01F, v, 0.0F) - trunk(u - 0.01F, v, 0.0F), trunk(u, std::min(v + 0.01F, 1.0F), 0.0F) - trunk(u, std::max(v - 0.01F, 0.0F), 0.0F))) * side; }, *bark); out.materials.push_back(burls->material(film, salt)); if (burls->of_stone() && !burls->petrify(out, R, film, spec.seed, error)) return false; }
         out.inside = [=](Float3 p) { // inner bark, pale sapwood, dark heart with its rings
             const float s = std::clamp(stump ? p.y / L : p.x / L + 0.5F, 0.0F, 1.0F); const Float3 middle = (trunk(0.0F, s, 0.0F) + trunk(0.5F, s, 0.0F) + trunk(0.25F, s, 0.0F) + trunk(0.75F, s, 0.0F)) * 0.25F; const float x = stump ? p.x - middle.x : p.y - middle.y, z = p.z - middle.z, u = std::atan2(z, x) / kTurn, r = std::sqrt(x * x + z * z); const Float3 rim = trunk(u, s, 0.0F) - middle; const float whole = std::max(1.0e-4F, stump ? std::sqrt(rim.x * rim.x + rim.z * rim.z) : std::sqrt(rim.y * rim.y + rim.z * rim.z)), q = r / whole;
             if (q > 0.93F) return PlantInside{bark->inside * 0.85F}; const float ring = 0.86F + 0.18F * std::sin(q * 70.0F + 2.0F * noise3({x / R, s * 3.0F, z / R}, salt + 91U)); return PlantInside{mix(bark->core, bark->wood, soft(0.38F, 0.55F, q)) * ring};
@@ -270,7 +270,7 @@ bool grow_growth(const PlantSpec& spec, std::map<std::string, std::string>& sett
                     return p - out0 * worn;
                 }, white, [&](float u, float v) { const float q = (end == 1) != stump ? 1.0F - u : u; return std::array<float, 2>{0.5F + 0.485F * v * std::cos(kTurn * q), 0.5F + 0.485F * v * std::sin(kTurn * q)}; });
             }
-            burls->build(b, kBurl, level, film);
+            if (!burls->of_stone()) burls->build(b, kBurl, level, film);
             if (level == 3) return;
             // Loose pieces: each holds along one edge, rises and rolls. Both faces and the edge between them are made.
             const std::size_t step = level == 0 ? 1U : level == 1 ? 1U : 3U; const int pu = level == 0 ? (film ? 18 : 6) : level == 1 ? 6 : 3, pv = level == 0 ? (film ? 12 : 4) : level == 1 ? 4 : 1;

@@ -215,6 +215,7 @@ float4 ShadeGem(uint first, Prim c, Material m, float3 x, float3 d, float3 n, fl
     [loop] for (int i = 0; i < rays + gMore; ++i) {
         const float2 j = frac(float2(.7548777F, .5698403F) * float(i + 1)) - .5F; const float3 e = normalize(x + dx * j.x + dy * j.y - eye); Hit h = (Hit)0; h.t = 1e30F; h.prim = kNoPrim; HitPrim(first, eye, e, h);
         float3 at = x, f = n, w = d; if (h.prim != kNoPrim) { at = eye + e * h.t; f = blur > .02F ? n : ReliefNormal(m, first, at, h.n); w = e; } if (dot(f, w) > -.005F) f = normalize(f - w * (dot(f, w) + .005F));
+        if (m.seamFrom.w < -.5F) { at = x + dx * j.x + dy * j.y; f = dot(n, d) < -.02F ? n : normalize(n - d * (dot(n, d) + .02F)); w = d; } // a free shape inside its block
         if (cubes) { at = PushInside(first, x); f = dot(n, d) < -.02F ? n : normalize(n - d * (dot(n, d) + .02F)); w = d; }
         // The only call: drivers copy the whole of it to every place it is called from, and need as much longer
         const float3 one = GemRay(first, c, m, at, w, f, ior, blur); if (cubes) return float4(max(one, 0), 1);

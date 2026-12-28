@@ -1,3 +1,11 @@
+# Unreleased — Trees with stone in them
+
+- `heart=opal` splits the trunk of any tree with bark and fills it with solid opal, with torn wood in the walls of the gap. All dials of the opals work, with `opal_` before them.
+- `burl_stone=ocean-jasper` makes burls of stone, on trees, trunks, logs and stumps; also jade, malachite, rhodochrosite, tiger's eye and olivine. docs/VEGETATION.md
+- One plant can hold several kinds of stone, each drawn by the shader of its kind (`PlantCrystals::more`), as polygons and as voxels.
+- Polished parts of stones made of cubes no longer turn dark on the sides that face one way: a rounding error of the card made them the deepest grooves.
+- Presets `opal-hearted-oak`, `opal-hearted-redwood` and `opal-hearted-maple`.
+
 # Unreleased — The first start on a computer (Vulkan)
 
 - Graphics drivers translate every shader the first time it is used on a computer. They now work on several at once, where each waited for the one before: the gem workshop with its opal shows its first picture after 56 seconds instead of 160 on a Core i7-4790K with an Arc B580. Later starts take 4 seconds, as before.

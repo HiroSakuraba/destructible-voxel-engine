@@ -1,4 +1,5 @@
 #include "dve/game_ui.hpp"
+#include "dve/scene_looks.hpp"
 
 #include <algorithm>
 #include <array>
@@ -121,6 +122,7 @@ std::string GameSettings::serialize() const {
         << "\nsplitScreenLayout=" << splitScreenLayout
         << "\npolygon.frustum_culling=" << polygonFrustumCulling << "\npolygon.lod_bias=" << polygonLodBias << "\n";
     out << std::setprecision(9); // a dial keeps its value on the way through the file
+    if (!look.empty()) out << "render.look=" << look << "\n";
     if (weather.sky != 0U) out << "weather.sky=" << weather_sky_name(weather.sky) << "\n";
     for (const WeatherDial& dial : kWeatherDials)
         if (weather.*dial.value != WeatherSettings{}.*dial.value) out << "weather." << dial.name << "=" << weather.*dial.value << "\n";
@@ -153,6 +155,11 @@ std::optional<GameSettings> GameSettings::parse(std::string_view text, std::stri
         !number("polygon.lod_bias", result.polygonLodBias) || !number("render.cloud_steps", result.cloudSteps)) return fail("invalid game-settings value");
     for (const WeatherDial& dial : kWeatherDials)
         if (!number(std::string("weather.") + dial.name, result.weather.*dial.value)) return fail("invalid game-settings value");
+    if (const auto it = values.find("render.look"); it != values.end()) {
+        std::size_t which{}; LookMake make{};
+        if (!parse_scene_look(it->second, which, make)) return fail("unknown look");
+        result.look = it->second;
+    }
     if (const auto it = values.find("weather.sky"); it != values.end()) {
         const auto sky = find_weather_sky(it->second);
         if (!sky) return fail("unknown weather");

@@ -47,6 +47,7 @@
 #include "dve/rtp_plugin.hpp"
 #endif
 #include "dve/player/player_renderer.hpp"
+#include "dve/scene_looks.hpp"
 #if defined(DVE_PLAYER_HAVE_VULKAN)
 #include "dve/player/vulkan_player_renderer.hpp"
 #endif
@@ -202,6 +203,10 @@ window / rendering
   --cloud-reuse on|off      draw a quarter of a ray-marched sky anew per frame (default on)
   --cloud-steps N|auto      their steps along each ray, 4..256: fewer are faster and grainier
                             (auto: 20, 48 or 76, whatever the sky was drawn for)
+  --look <name>[:film]      sun, sky, weather, air and shadows that go together: fair-day, golden-hour, blue-hour,
+                            pink-cloud-sea, golden-cloud-sea, soft-overcast, misty-morning, storm-light,
+                            moonlit-night, studio. Drawn for games, or with :film for stills (docs/SCENE_LOOKS.md);
+                            --sun, --weather, --exposure and the rest still change it
   --sky colors|physical     override the scene's sky model (physical: atmosphere sky, sun colour and
                             sky light from the engine's atmosphere model)
   --free-camera             Maya-style Alt+mouse orbit/pan/dolly; RMB look; WASD move
@@ -284,6 +289,8 @@ struct Options {
     bool halfResolutionClouds{};
     bool reuseClouds{true};
     std::optional<float> cloudSteps;
+    std::optional<std::size_t> look; LookMake lookMake{};
+    bool qualityGiven{};
     std::string skyOverride;        // "" (scene), colors | physical
     std::optional<RenderEnvironment::LightKind> light;
     std::optional<RenderEnvironment::Sight> sight;
@@ -382,6 +389,7 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
         } else if (argument == "--quality") {
             if (!(v = value()) || !parse_cpu_render_quality(*v, options.quality))
                 return bad("--quality must be fast, balanced or reference");
+            options.qualityGiven = true;
         } else if (argument == "--renderer") {
             if (!(v = value()) || (*v != "cpu" && *v != "vulkan")) return bad("--renderer must be cpu or vulkan");
 #if !defined(DVE_PLAYER_HAVE_VULKAN)
@@ -430,6 +438,10 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
             if (!(v = value()) || (*v != "split-sum" && *v != "she"))
                 return bad("--ibl must be split-sum or she");
             options.sheGlossyReflections = *v == "she";
+        } else if (argument == "--look") {
+            std::size_t look{};
+            if (!(v = value()) || !parse_scene_look(*v, look, options.lookMake)) return bad("--look is one of " + scene_look_names() + ", with :film behind it for stills");
+            options.look = look;
         } else if (argument == "--weather") {
             if (!(v = value()) || !(options.weather = find_weather_sky(*v)))
                 return bad("--weather needs a preset name (see --help)");
@@ -611,6 +623,10 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
         }
     }
     if (options.headless && options.windowScreenshot) return bad("--window-screenshot needs a window");
+    if (options.look && options.lookMake == LookMake::Film) { // what a look itself cannot ask for, unless something else was asked for
+        if (!options.qualityGiven) options.quality = CpuRenderQuality::Balanced;
+        if (!options.antiAliasing && options.vulkan) options.antiAliasing = true;
+    }
     if (options.halfResolutionClouds && !options.vulkan) return bad("--cloud-resolution half needs --renderer vulkan");
     if (options.cloudSteps && !options.vulkan) return bad("--cloud-steps needs --renderer vulkan");
     if ((options.weather.value_or(0U) != 0U || !options.weatherDials.empty()) && !options.vulkan) return bad("--weather needs --renderer vulkan");
@@ -1209,6 +1225,11 @@ int run(int argc, char** argv) {
                 view.camera.verticalFieldOfViewRadians = plantView->verticalFieldOfViewRadians;
                 view.camera.nearPlane = 0.02F; view.camera.farPlane = 1500.0F;
             }
+        }
+        if (options.look) {
+            const Float3 chosen = view.environment.sunDirection;
+            apply_scene_look(*options.look, options.lookMake, view.environment);
+            view.environment.exposure *= options.exposure; if (options.sun) view.environment.sunDirection = chosen;
         }
         if (options.weather) view.environment.weather.sky = *options.weather;
         if (!options.weatherDials.empty()) (void)set_weather_dials(view.environment.weather, options.weatherDials);

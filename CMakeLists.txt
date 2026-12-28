@@ -213,6 +213,7 @@ add_library(dve_core
     src/gpu_material_surface_detail.cpp
     src/gpu_material_mapping.cpp
     src/render_environment.cpp
+    src/scene_looks.cpp
     src/material_bake_options.cpp
     src/gpu_render_environment.cpp
     src/dvox.cpp
@@ -2779,6 +2780,10 @@ if(DVE_BUILD_TESTS)
     add_executable(dve_render_environment_tests tests/test_render_environment.cpp)
     target_link_libraries(dve_render_environment_tests PRIVATE dve::core)
     add_test(NAME dve_render_environment_tests COMMAND dve_render_environment_tests)
+
+    add_executable(dve_scene_looks_tests tests/test_scene_looks.cpp)
+    target_link_libraries(dve_scene_looks_tests PRIVATE dve::core)
+    add_test(NAME dve_scene_looks_tests COMMAND dve_scene_looks_tests)
 
     if(DVE_BUILD_AUDIO_SYNTH)
         add_executable(dve_audio_synth_tests tests/test_audio_synth.cpp)

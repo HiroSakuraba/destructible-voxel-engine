@@ -1,3 +1,10 @@
+# Unreleased — Looks: the light of a scene by one name (Vulkan)
+
+- Ten looks that set sun, sky, weather, air, exposure and shadows together: fair-day, golden-hour, blue-hour, pink-cloud-sea, golden-cloud-sea, soft-overcast, misty-morning, storm-light, moonlit-night, studio. docs/SCENE_LOOKS.md
+- Each comes for games and for film. The film make has the same light with softer shadows, contact shadows, more samples and light in the mist.
+- `--look golden-hour:film`, `world.set_look("golden-hour", "film")`, `render.look` in `game_settings.txt`, and Rendering, Look in the editor. Every dial can be turned after it.
+- Saved games keep the studio lamps, and a game saved with the tonemap `agx` or `pbr_neutral` can be loaded again; until now loading refused it.
+
 # Unreleased — Faster frames with moving characters (Vulkan)
 
 - A character that moves keeps its materials and textures on the graphics card; only its corners are sent. Until now every pose was treated as a new model, checksum and pictures included.

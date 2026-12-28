@@ -12,6 +12,7 @@
 #include "dve/game_save.hpp"
 #include "dve/solid_graph_asset.hpp"
 #include "dve/surface_marks.hpp"
+#include "dve/scene_looks.hpp"
 #include "dve/weather_climate.hpp"
 #include "dve/weathering.hpp"
 
@@ -2172,6 +2173,13 @@ int l_set_weather(lua_State* L) {
     if (!sky) { lua_pushboolean(L, 0); lua_pushstring(L, "no weather has that name"); return 2; }
     impl_from_state(L)->environment.weather.sky = *sky; lua_pushboolean(L, 1); return 1;
 }
+// world.set_look("golden-hour"), world.set_look("golden-hour", "film"): sun, sky, weather, air and shadows that go together (docs/SCENE_LOOKS.md)
+int l_set_look(lua_State* L) {
+    std::string name = luaL_checkstring(L, 1); if (!lua_isnoneornil(L, 2)) name += std::string(":") + luaL_checkstring(L, 2);
+    std::size_t look{}; LookMake make{};
+    if (!parse_scene_look(name, look, make)) { lua_pushboolean(L, 0); lua_pushstring(L, ("a look is one of " + scene_look_names() + "; its make game or film").c_str()); return 2; }
+    apply_scene_look(look, make, impl_from_state(L)->environment); lua_pushboolean(L, 1); return 1;
+}
 // world.strike_lightning(x, z): a bolt comes down there, or on the highest thing that is near enough
 int l_strike_lightning(lua_State* L) {
     const auto x = static_cast<float>(luaL_checknumber(L, 1)), z = static_cast<float>(luaL_checknumber(L, 2)); if (!std::isfinite(x) || !std::isfinite(z) || std::abs(x) > 1.0e6F || std::abs(z) > 1.0e6F) { lua_pushboolean(L, 0); lua_pushstring(L, "x and z in metres are needed"); return 2; }
@@ -2950,7 +2958,7 @@ bool read_environment(ScriptStateReader& r, RenderEnvironment& e) {
     std::uint32_t tonemap{}, gi{}, shadow{};
     if (!(r.u32(tonemap) && r.u32(gi) && r.u32(e.globalIlluminationSamples) && r.u32(shadow) && r.u32(e.shadowSamples)))
         return false;
-    if (tonemap > 2U || gi > 3U || shadow > 4U) return r.bad("script state has an invalid environment mode");
+    if (tonemap > static_cast<std::uint32_t>(TonemapOperator::PBRNeutral) || gi > 3U || shadow > 4U) return r.bad("script state has an invalid environment mode");
     e.tonemapOperator = static_cast<TonemapOperator>(tonemap);
     e.globalIlluminationMode = static_cast<GlobalIlluminationMode>(gi);
     e.shadowMode = static_cast<ShadowMode>(shadow);
@@ -3032,7 +3040,7 @@ bool read_environment_volumetric_fog(ScriptStateReader& r, RenderEnvironment& e)
 struct SavedLights { std::array<std::uint32_t, 10> choices{}; std::array<float, 18> places{}; std::vector<float> dials; bool operator==(const SavedLights&) const = default; };
 SavedLights lights_of(RenderEnvironment e) {
     SavedLights s; const auto& l = e.lamp; const auto& b = e.blackLight;
-    s.choices = {static_cast<std::uint32_t>(e.lightKind), static_cast<std::uint32_t>(e.vision.sight), l.atEye ? 1U : 0U, b.atEye ? 1U : 0U, static_cast<std::uint32_t>(e.shadowFilter), e.shadowTaps, 0U, 0U, 0U, (e.shadowMaps ? 1U : 0U) | (e.virtualShadows ? 2U : 0U) | (e.stencilShadows ? 4U : 0U) | (e.rayTracedShadows ? 8U : 0U) | (e.shadowRays & 0xFFU) << 8U | (e.weather.sky & 0xFFU) << 16U};
+    s.choices = {static_cast<std::uint32_t>(e.lightKind), static_cast<std::uint32_t>(e.vision.sight), l.atEye ? 1U : 0U, b.atEye ? 1U : 0U, static_cast<std::uint32_t>(e.shadowFilter), e.shadowTaps, 0U, 0U, 0U, (e.shadowMaps ? 1U : 0U) | (e.virtualShadows ? 2U : 0U) | (e.stencilShadows ? 4U : 0U) | (e.rayTracedShadows ? 8U : 0U) | (e.shadowRays & 0xFFU) << 8U | (e.weather.sky & 0xFFU) << 16U | (e.studioLamps ? 1U << 24U : 0U) | (e.jewelLamps ? 1U << 25U : 0U)};
     s.places = {l.place.x, l.place.y, l.place.z, l.beside.x, l.beside.y, l.beside.z, b.place.x, b.place.y, b.place.z};
     for (std::size_t i = 0; i < e.moreLamps.size(); ++i) { const auto& m = e.moreLamps[i]; s.choices[6U + i] = static_cast<std::uint32_t>(m.kind); s.places[9U + 3U * i] = m.lamp.place.x; s.places[10U + 3U * i] = m.lamp.place.y; s.places[11U + 3U * i] = m.lamp.place.z; }
     for (const auto& [name, dial] : light_dials(e)) s.dials.push_back(*dial);
@@ -3051,7 +3059,7 @@ bool read_environment_lights(ScriptStateReader& r, RenderEnvironment& e) {
     if (!r.u32(kind) || !r.u32(sight) || !r.u32(lampAtEye) || !r.u32(blackAtEye) || !r.u32(filter) || !r.u32(taps)) return false;
     for (auto& m : e.moreLamps) { std::uint32_t other{}; if (!r.u32(other)) return false; m.kind = static_cast<RenderEnvironment::LightKind>(other); m.lamp.atEye = false; }
     std::uint32_t maps{}; if (!r.u32(maps)) return false;
-    e.shadowMaps = (maps & 1U) != 0U; e.virtualShadows = (maps & 2U) != 0U; e.stencilShadows = (maps & 4U) != 0U; e.rayTracedShadows = (maps & 8U) != 0U; if (const std::uint32_t rays = (maps >> 8U) & 0xFFU; rays != 0U) e.shadowRays = std::min(rays, 64U); e.weather.sky = (maps >> 16U) & 0xFFU;
+    e.shadowMaps = (maps & 1U) != 0U; e.virtualShadows = (maps & 2U) != 0U; e.stencilShadows = (maps & 4U) != 0U; e.rayTracedShadows = (maps & 8U) != 0U; if (const std::uint32_t rays = (maps >> 8U) & 0xFFU; rays != 0U) e.shadowRays = std::min(rays, 64U); e.weather.sky = (maps >> 16U) & 0xFFU; e.studioLamps = (maps >> 24U & 1U) != 0U; e.jewelLamps = (maps >> 25U & 1U) != 0U;
     if (kind > static_cast<std::uint32_t>(RenderEnvironment::LightKind::Infrared) || sight > static_cast<std::uint32_t>(RenderEnvironment::Sight::HeatRainbow)) return r.bad("script state has an invalid light or sight");
     e.lightKind = static_cast<RenderEnvironment::LightKind>(kind); e.vision.sight = static_cast<RenderEnvironment::Sight>(sight); e.lamp.atEye = lampAtEye != 0U; e.blackLight.atEye = blackAtEye != 0U; e.shadowFilter = static_cast<RenderEnvironment::ShadowFilter>(filter); e.shadowTaps = taps;
     for (Float3* place : {&e.lamp.place, &e.lamp.beside, &e.blackLight.place, &e.moreLamps[0].lamp.place, &e.moreLamps[1].lamp.place, &e.moreLamps[2].lamp.place}) for (float* v : {&place->x, &place->y, &place->z}) { if (!r.u32(raw)) return false; *v = std::bit_cast<float>(raw); }
@@ -3326,6 +3334,7 @@ constexpr luaL_Reg kWorldFunctions[] = {
     {"set_environment_shadow_mode", l_set_environment_shadow_mode},
     {"set_environment_sky_mode", l_set_environment_sky_mode},
     {"set_weather", l_set_weather},
+    {"set_look", l_set_look},
     {"weather_at", l_weather_at},
     {"strike_lightning", l_strike_lightning},
     {"set_shadow_filter", l_set_shadow_filter},

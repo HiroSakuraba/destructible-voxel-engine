@@ -20,13 +20,25 @@ DVE_LIVE_IMAGE(7,0) Texture2D<float4> gFog : register(t7);
 DVE_LIVE_IMAGE(7,0) SamplerState gFogSampler : register(s7);
 DVE_LIVE_IMAGE(8,0) Texture2D<float4> gCloudSky : register(t8);
 DVE_LIVE_IMAGE(8,0) SamplerState gCloudSkySampler : register(s8);
+DVE_LIVE_IMAGE(9,0) Texture2D<float> gRainStill : register(t9);
+DVE_LIVE_IMAGE(9,0) SamplerState gRainStillSampler : register(s9);
+DVE_LIVE_IMAGE(10,0) Texture2D<float> gRainMoving : register(t10);
+DVE_LIVE_IMAGE(10,0) SamplerState gRainMovingSampler : register(s10);
+DVE_LIVE_IMAGE(11,0) Texture3D<float4> gCloudField : register(t11);
+DVE_LIVE_IMAGE(11,0) SamplerState gCloudFieldSampler : register(s11);
+DVE_LIVE_IMAGE(12,0) Texture3D<float4> gCloudNoise : register(t12);
+DVE_LIVE_IMAGE(12,0) SamplerState gCloudNoiseSampler : register(s12);
+DVE_LIVE_IMAGE(13,0) Texture3D<float4> gCloudSun : register(t13);
+DVE_LIVE_IMAGE(13,0) SamplerState gCloudSunSampler : register(s13);
+DVE_LIVE_IMAGE(14,0) Texture2D<float4> gLightning : register(t14); // player_lightning_ps.hlsl
+DVE_LIVE_IMAGE(14,0) SamplerState gLightningSampler : register(s14);
 DVE_LIVE_BIND(1,0) cbuffer PlayerPresentConstants : register(b0) {
     float4 gTintExposure;   // rgb global tint, w linear exposure multiplier
     uint4 gPresentOptions;  // x tonemap operator (255: none, write the light itself), y background: 0 none, 1 flat sky, 2 sky gradient, 3 physical sky,
                             // z 1: composite the RealTimeParticle volume, 2: lay gRtpVolume over the finished picture instead,
                             // w 1: composite the fog
-    float4 gSkyColor;       // xyz scene sky radiance, w use the half-resolution sky
-    float4x4 gInverseViewProjection;
+    float4 gSkyColor;       // xyz scene sky radiance, w use the sky drawn beforehand; in the pass that draws it: how much of it is laid over the sky before
+    float4x4 gInverseViewProjection; // to metres from the camera, not from the origin of the world: high up, their difference would be all rounding
     float4 gCameraPosition;  // xyz metres, w WeatherPreset id
     float4 gSunDirection;   // xyz toward the sun, w cos of the sun disc's angular radius
     float4 gSunDisc;        // rgb radiance added inside the disc
@@ -39,6 +51,18 @@ DVE_LIVE_BIND(1,0) cbuffer PlayerPresentConstants : register(b0) {
     float4 gNight;          // xyz towards the moon (0: none), w brightness of the stars
     float4 gVision;         // x 0 an ordinary eye, 1 black and white, 2 green phosphor, 3 white phosphor, 4 heat white-hot, 5 black-hot, 6 ironbow, 7 rainbow;
                             // y gain or lowest Celsius, z grain or highest Celsius, w changes every frame; for heat gCameraPosition.w is the sky's Celsius
+    float4 gClouds;         // x steps through ray-marched clouds, 0: as many as each sky was drawn for; the dials of the weather: y cover, 0 as drawn, -1 none .. 1 more,
+                            // z density, w brightness of the clouds
+    float4 gCloudPlace;     // x metres the wind has carried the clouds, y height against what was drawn, z more haze, w what brings a physical sky back to its own brightness (0: 1)
+    float4 gHigh;           // clouds above the clouds (common/sky_high.hlsli)
+    float4 gRainPlace, gRainFall, gRainGrid; // common/rain_shelter.hlsli; the last: xy maps across and down the atlas; zw common/sky_shapes.hlsli
+    float4 gReuse;          // for the pass that draws the sky beforehand: x 1 take what an earlier picture has, 2 only copy it; y which quarter is new, z pixels to a pixel of its own, w metres of wind since.
+                            // For the picture itself: x 1 there is lightning in gLightning, w how far around it the sky lights up, 1 - cosine
+    float4x4 gPreviousViewProjection;
+    float4 gGrow;           // x seconds in which clouds have changed their shape, y how much they do, w which storm of `anvil` flashes
+    float4 gStorms;         // where the two storms of `anvil` stand: x and z of each, kilometres (cloud_storms in src/player/cloud_shapes.hpp)
+    float4 gAbove;          // metres above the ground at which the clouds above the clouds stand: x ice, y cloudlets; z how bright a storm of `anvil` flashes
+    float4 gStrike;         // xyz towards the brightest flash, w how bright the sky around it is
 };
 #include "common/other_eyes.hlsli"
 
@@ -65,7 +89,7 @@ float3 AerialLookup(Texture2D<float4> table, SamplerState tableSampler, float3 d
 
 float3 ApplyAerialPerspective(float3 radiance, float2 uv, float depth) {
     const float4 world4 = mul(gInverseViewProjection, float4(uv.x * 2.0F - 1.0F, uv.y * 2.0F - 1.0F, depth, 1.0F));
-    const float3 offset = world4.xyz / world4.w - gCameraPosition.xyz;
+    const float3 offset = world4.xyz / world4.w;
     const float distanceMeters = length(offset);
     if (distanceMeters < 1.0e-3F) return radiance;
     const float3 direction = offset / distanceMeters;
@@ -78,11 +102,12 @@ float3 ApplyAerialPerspective(float3 radiance, float2 uv, float depth) {
 // (CpuPlayerRenderer::clear_background): skyColor, or its screen-space zenith gradient.
 float3 PhysicalBackground(float2 uv) {
     const float4 world = mul(gInverseViewProjection, float4(uv.x * 2.0F - 1.0F, uv.y * 2.0F - 1.0F, 1.0F, 1.0F));
-    const float3 direction = normalize(world.xyz / world.w - gCameraPosition.xyz);
+    const float3 direction = normalize(world.xyz / world.w);
     const float pi = 3.14159265358979F;
     const float2 skyUv = float2(atan2(direction.z, direction.x) * (0.5F / pi) + 0.5F,
                                 acos(clamp(direction.y, -1.0F, 1.0F)) / pi);
     float3 sky = gSkyBackground.SampleLevel(gSkyBackgroundSampler, skyUv, 0.0F).rgb;
+    if (gCloudPlace.w > 0.0F) sky *= gCloudPlace.w; // its picture holds the light that the clouds let through
     if (dot(direction, gSunDirection.xyz) >= gSunDirection.w) sky += gSunDisc.rgb;
     return sky;
 }
@@ -96,7 +121,7 @@ float3 Stars(float3 d, float cells, float salt) {
     return bright * exp(-r * r / (size * size)) * lerp(float3(1.0F, 0.82F, 0.62F), float3(0.72F, 0.84F, 1.0F), frac(h.z * 37.0F));
 }
 float3 NightLights(float2 uv) {
-    const float4 w = mul(gInverseViewProjection, float4(uv.x * 2.0F - 1.0F, uv.y * 2.0F - 1.0F, 1.0F, 1.0F)); const float3 d = normalize(w.xyz / w.w - gCameraPosition.xyz); if (d.y < -0.02F) return 0.0F.xxx;
+    const float4 w = mul(gInverseViewProjection, float4(uv.x * 2.0F - 1.0F, uv.y * 2.0F - 1.0F, 1.0F, 1.0F)); const float3 d = normalize(w.xyz / w.w); if (d.y < -0.02F) return 0.0F.xxx;
     const float3 turned = float3(0.36F * d.x + 0.48F * d.y - 0.80F * d.z, -0.80F * d.x + 0.60F * d.y, 0.48F * d.x + 0.64F * d.y + 0.60F * d.z); // the grids do not line up with each other
     float3 light = gNight.w * (Stars(d, 31.0F, 0.0F) + 0.6F * Stars(turned, 53.0F, 9.0F)) * saturate(d.y * 5.0F + 0.1F);
     if (any(gNight.xyz != 0.0F)) { const float c = dot(d, gNight.xyz); light += float3(1.0F, 0.96F, 0.88F) * (1.6F * smoothstep(0.999985F, 0.999991F, c)) + float3(0.6F, 0.75F, 1.0F) * 0.035F * pow(saturate(c), 900.0F); }
@@ -112,10 +137,37 @@ float3 Background(float2 uv) {
 }
 
 #ifdef DVE_CLOUD_PASS
+// Alpha 0 marks what was not drawn because something stands before it.
+bool SkyShows(float2 pixel) {
+    if (gReuse.z < 1.5) return gSceneDepth.Load(int3(pixel, 0)) >= 1.0;
+    uint width, height; gSceneDepth.GetDimensions(width, height);
+    const int2 first = int2(pixel) * 2 - 1; float most = 0.0; // its own four pixels and those round them, which blend with it
+    [unroll] for (int y = 0; y < 4; ++y) [unroll] for (int x = 0; x < 4; ++x) most = max(most, gSceneDepth.Load(int3(clamp(first + int2(x, y), 0, int2(width, height) - 1), 0)));
+    return most >= 1.0;
+}
+
 float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0 {
+    [branch] if (gReuse.x > 1.5) return gCloudSky.Load(int3(position.xy, 0));
+    [branch] if (!SkyShows(floor(position.xy))) return 0.0;
     float4 world = mul(gInverseViewProjection, float4(uv*2.0-1.0,0.99999,1.0));
-    float3 ray = normalize(world.xyz/world.w-gCameraPosition.xyz);
-    return float4(CloudSky(Background(uv),ray,position.xy*2.0),1.0);
+    float3 ray = normalize(world.xyz / world.w);
+    [branch] if (gReuse.x > 0.5) {
+        // One tile of four is new in each frame, each at every fourth. The others are looked up where this piece of cloud was in the picture before.
+        const uint2 tile = uint2(position.xy) / 32u;
+        if ((tile.x & 1u) + 2u * ((tile.x ^ tile.y) & 1u) != uint(gReuse.y)) {
+            const float rise = gRain.x - gCameraPosition.y, far = ShapeSky(uint(gCameraPosition.w)) ? 9000.0 : clamp(rise / max(ray.y, 0.03), 500.0, 40000.0);
+            const float4 before = mul(gPreviousViewProjection, float4(gCameraPosition.xyz + ray*far - float3(1,0,0.32)*gReuse.w, 1.0));
+            const float2 at = before.xy / max(before.w, 1.0e-4) * 0.5 + 0.5;
+            uint width, height; gCloudSky.GetDimensions(width, height); const float2 margin = 0.5 / float2(width, height);
+            if (before.w > 0.0 && all(at >= margin) && all(at <= 1.0 - margin)) {
+                const float4 old = gCloudSky.SampleLevel(gCloudSkySampler, at, 0.0);
+                if (old.a > 0.995) return old;
+            }
+        }
+    }
+    float3 sky = Background(uv);
+    if (gWeather.z > 0.0) sky = CloudSky(sky,ray,position.xy*gReuse.z);
+    return float4(sky,gSkyColor.w);
 }
 #else
 static const uint kPresentTonemapACES = 0u;
@@ -132,22 +184,41 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0 {
         radiance = reducedSky ? gCloudSky.SampleLevel(gCloudSkySampler, uv, 0.0F).rgb : Background(uv);
     else if (gAerial.x > 0.5F && depth < 1.0F)
         radiance = gVision.x > 3.5F ? radiance : ApplyAerialPerspective(radiance, uv, depth);
-    if (gVision.x > 3.5F && skyPixel) { const float4 w = mul(gInverseViewProjection, float4(uv.x * 2.0F - 1.0F, uv.y * 2.0F - 1.0F, 1.0F, 1.0F)); radiance = HeatSky(normalize(w.xyz / w.w - gCameraPosition.xyz)); }
-    // Background is zero on the second pass after finishing. Apply weather only once.
-    if (gVision.x < 3.5F && gWeather.z > 0.0 && gPresentOptions.y != 0u && gWaterLoss.w < 0.5 && (gRain.y > 0.0 || (skyPixel && !reducedSky))) {
-        float4 pointWS = mul(gInverseViewProjection, float4(uv*2.0-1.0,min(depth,0.99999),1.0));
-        float3 delta = pointWS.xyz / pointWS.w - gCameraPosition.xyz;
-        float3 ray = normalize(delta);
-        if (skyPixel && !reducedSky) radiance = CloudSky(radiance,ray,position.xy);
-        if (gRain.y > 0.0) radiance = RainView(radiance,ray,depth >= 1.0 ? 18000.0 : length(delta));
+    if (gVision.x > 3.5F && skyPixel) { const float4 w = mul(gInverseViewProjection, float4(uv.x * 2.0F - 1.0F, uv.y * 2.0F - 1.0F, 1.0F, 1.0F)); radiance = HeatSky(normalize(w.xyz / w.w)); }
+    // Lightning: clouds and rain around it light up, the bolt stands before the sky and behind what is nearer
+    const bool strikes = gStrike.w > 0.001F && gVision.x < 3.5F && gPresentOptions.y != 0u && gWaterLoss.w < 0.5F;
+    // The leader that feels its way down is drawn before the first stroke lights the sky: the bolt stands on its own
+    const bool drawn = gReuse.x > 0.5F && gVision.x < 3.5F && gPresentOptions.y != 0u && gWaterLoss.w < 0.5F;
+    float3 bolt = 0.0F, lit = 0.0F;
+    [branch] if (strikes) {
+        const float4 w = mul(gInverseViewProjection, float4(uv.x * 2.0F - 1.0F, uv.y * 2.0F - 1.0F, 1.0F, 1.0F)); const float away = 1.0F - dot(normalize(w.xyz / w.w), gStrike.xyz);
+        const float wide = max(gReuse.w, 0.02F);
+        const float near = gStrike.w * (exp(-away / wide) + 0.5F * exp(-6.0F * away / wide)); lit = float3(0.70F, 0.72F, 1.0F) * near;
     }
+    [branch] if (drawn) bolt = gLightning.SampleLevel(gLightningSampler, uv, 0.0F).rgb;
+    // Background is zero on the second pass after finishing. Apply weather only once.
+    if (gVision.x < 3.5F && gWeather.z > 0.0 && gPresentOptions.y != 0u && gWaterLoss.w < 0.5) {
+        float4 pointWS = mul(gInverseViewProjection, float4(uv*2.0-1.0,min(depth,0.99999),1.0));
+        float3 delta = pointWS.xyz / pointWS.w;
+        float3 ray = normalize(delta);
+        [branch] if (skyPixel && !reducedSky) radiance = CloudSky(radiance,ray,position.xy);
+        [branch] if (!skyPixel && gRainGrid.w > 0.5) radiance = CloudsBefore(radiance,ray,length(delta),position.xy);
+        if (strikes && skyPixel) radiance = radiance * (1.0 + 0.12 * gStrike.w + 1.5 * lit) + 0.03 * lit;
+        radiance += bolt; bolt = 0.0;
+        if (gRain.y > 0.0) {
+            const float3 face = cross(ddy(delta), ddx(delta)); // which way the ground looks here
+            radiance = RainView(radiance,ray,depth >= 1.0 ? 18000.0 : length(delta));
+            [branch] if (depth < 1.0) radiance = RainSplashes(radiance,gCameraPosition.xyz + delta,length(delta),abs(face.y) * rsqrt(max(dot(face,face),1.0e-20)));
+        }
+    }
+    radiance += bolt; // without weather, called by a script
     if (gPresentOptions.w != 0u) {
         const float4 fog = gFog.SampleLevel(gFogSampler, uv, 0.0F);   // light, transmittance
         radiance = radiance * fog.a + fog.rgb;
     }
     if (gWaterLoss.w > 0.5F) { // everything is under water: red goes first, and far things sink into its own colour
         const float4 world = mul(gInverseViewProjection, float4(uv.x * 2.0F - 1.0F, uv.y * 2.0F - 1.0F, min(depth, 0.99999F), 1.0F));
-        const float3 kept = exp(-gWaterLoss.rgb * min(length(world.xyz / world.w - gCameraPosition.xyz), 200.0F));
+        const float3 kept = exp(-gWaterLoss.rgb * min(length(world.xyz / world.w), 200.0F));
         radiance = (depth >= 1.0F ? 0.0F.xxx : radiance * kept) + gWaterGlow.rgb * (depth >= 1.0F ? 1.0F.xxx : 1.0F - kept);
     }
     if (gPresentOptions.z == 1u) {

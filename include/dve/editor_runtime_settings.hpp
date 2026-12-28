@@ -29,6 +29,37 @@ private:
     const EditorSettingsRegistry& registry_;
 };
 
+inline WeatherSettings weather_settings(const EditorSettingsRegistry& registry) {
+    const RuntimeSettingsReader s(registry);
+    WeatherSettings w;
+    w.sky = find_weather_sky(s.get<std::string>("weather.sky")).value_or(0U);
+    w.cover = s.number("weather.cover");
+    w.density = s.number("weather.density");
+    w.darkness = s.number("weather.darkness");
+    w.height = s.number("weather.height");
+    w.wind = s.number("weather.wind");
+    w.haze = s.number("weather.haze");
+    w.rain = s.number("weather.rain");
+    w.ground = s.number("weather.ground");
+    w.shadows = s.number("weather.shadows");
+    w.shadow_size = s.number("weather.shadow_size");
+    w.high = s.number("weather.high");
+    w.middle = s.number("weather.middle");
+    w.fade = s.number("weather.fade");
+    w.wet = s.number("weather.wet");
+    w.puddles = s.number("weather.puddles");
+    w.shapes = s.number("weather.shapes"); w.change = s.number("weather.change"); w.seed = s.number("weather.seed");
+    w.high_at = s.number("weather.high_at"); w.middle_at = s.number("weather.middle_at");
+    w.latitude = s.number("weather.latitude"); w.altitude = s.number("weather.altitude"); w.day = s.number("weather.day"); w.sea = s.number("weather.sea");
+    w.humidity = s.number("weather.humidity"); w.temperature = s.number("weather.temperature"); w.mountains = s.number("weather.mountains"); w.spell = s.number("weather.spell");
+    w.lightning = s.number("weather.lightning"); w.strikes = s.number("weather.strikes"); w.storm_km = s.number("weather.storm_km"); w.forks = s.number("weather.forks"); w.flicker = s.number("weather.flicker"); w.thunder = s.number("weather.thunder");
+    return w;
+}
+inline float cloud_steps_setting(const EditorSettingsRegistry& registry) {
+    const auto steps = RuntimeSettingsReader(registry).integer("render.cloud_steps");
+    return steps <= 0 ? 0.0F : static_cast<float>(steps < 4 ? 4 : steps);
+}
+
 // Project policy is exported into the game's existing settings file; the CPU
 // player resolves it into PolygonRenderOptions each frame, without editor linkage.
 inline ui::GameSettings polygon_game_settings(const EditorSettingsRegistry& registry,
@@ -36,6 +67,8 @@ inline ui::GameSettings polygon_game_settings(const EditorSettingsRegistry& regi
     const RuntimeSettingsReader s(registry);
     settings.polygonFrustumCulling=s.get<bool>("polygon.frustum_culling");
     settings.polygonLodBias=s.number("polygon.lod_bias");
+    settings.weather=weather_settings(registry);
+    settings.cloudSteps=cloud_steps_setting(registry);
     return settings;
 }
 
@@ -86,6 +119,8 @@ inline RenderEnvironment render_environment_settings(const EditorSettingsRegistr
     environment.shadowRays = s.integer("render.shadow_rays");
     { const float meters = s.number("render.light_probes"); environment.lightProbeMeters = meters < 0.05F ? 0.0F : meters; }
     environment.gemLight = s.number("render.gem_light");
+    environment.weather = weather_settings(registry);
+    environment.cloudSteps = cloud_steps_setting(registry);
     { const auto texels = s.integer("render.gem_light_texels"); environment.gemLightTexels = texels <= 0 ? 0U : texels < 64 ? 64U : static_cast<std::uint32_t>(texels); }
     environment.planarShadows = s.number("render.planar_shadows");
     environment.planarShadowHeight = s.number("render.planar_shadow_height");

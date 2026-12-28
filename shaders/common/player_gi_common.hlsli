@@ -3,6 +3,7 @@
 // Shared by the player's traced indirect-light passes (one-bounce and radiance cascades):
 // the sky/ground colour blend and the one-bounce radiance of a voxel hit.
 #include "player_screen_geometry.hlsli"
+#include "cloud_shade.hlsli"
 #include "scene_voxel_trace.hlsli"
 
 static const float kPi = 3.14159265358979F;
@@ -40,7 +41,7 @@ float3 BounceRadiance(float3 hitPoint, GridHit hit, float lift) {
     if (gSunDirection.w > 0.0F && ndotl > 0.0F) {
         GridHit blocker;
         const bool occluded = TraceSceneGrid(hitPoint + hit.normal * lift, sun, gSunColor.w, blocker);
-        if (!occluded) incident += gSunColor.rgb * (gSunDirection.w * ndotl / kPi);
+        if (!occluded) incident += gSunColor.rgb * (gSunDirection.w * ndotl / kPi * CloudShade(hitPoint, gCloudShade, gCloudField));
     }
     return emissive + albedoMetallic.rgb * incident * (1.0F - saturate(albedoMetallic.w));
 }

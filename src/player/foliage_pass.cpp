@@ -295,7 +295,7 @@ void FoliagePass::select(const vegetation::VegetationField& field, const Foliage
         const Plant& plant = plants_[p]; const auto& group = field.groups[p];
         const float measure = view.pixelsPerMeter * plant.size;
         const auto looks = static_cast<std::uint32_t>(plant.drips >= 0 ? static_cast<std::size_t>(plant.drips) : plant.levels.size());
-        const bool dripping = plant.drips >= 0 && (plant.always || field.rain > 0.0F || field.wetness > 0.15F);
+        const bool dripping = plant.drips >= 0 && (plant.always || std::max(field.rain, view.rain) > 0.0F || std::max(field.wetness, view.wetness) > 0.15F);
         const auto seen = [&](const Level& l, float pixels) { return pixels >= l.smallest && pixels < l.largest * kFade; };
         for (std::size_t c = 0; c < group.cells.size(); ++c) {
             const auto& cell = group.cells[c];
@@ -433,7 +433,7 @@ bool FoliagePass::prepare(const vegetation::VegetationField& field, const Foliag
     if (!chosen_.empty() && !device_->write_buffer(chosenBuffer_, chosenBase_ * sizeof(PlantInstance), std::as_bytes(std::span(chosen_)), error)) return false;
     const FrameConstants c{{view.pixelsPerMeter, static_cast<float>(std::fmod(view.seconds, 3600.0)), view.resolvedOverTime ? static_cast<float>(view.frame % 64U) : 0.0F, view.resolvedOverTime ? 1.0F : 0.0F},
                            {std::cos(field.wind.directionRadians), std::sin(field.wind.directionRadians), field.wind.speed, field.wind.gust},
-                           {field.leafLight, field.wetness, field.rain, field.season}};
+                           {field.leafLight, std::max(field.wetness, view.wetness), std::max(field.rain, view.rain), field.season}};
     return device_->write_buffer(frameConstants_, 0U, std::as_bytes(std::span(&c, 1U)), error);
 }
 

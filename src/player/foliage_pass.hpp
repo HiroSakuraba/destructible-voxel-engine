@@ -20,6 +20,7 @@ struct FoliageView {
     double seconds{};
     std::uint32_t frame{};
     bool resolvedOverTime{};                 // edges may be dithered
+    float wetness{}, rain{};                 // of the weather, where it is more than the field's own
 };
 struct FoliageStats { std::uint64_t copies{}, triangles{}, draws{}, shadowTriangles{}; double selectMilliseconds{}; };
 

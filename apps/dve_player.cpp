@@ -26,7 +26,10 @@
 #include <thread>
 #include <vector>
 
+#include "dve/weather_climate.hpp"
+#include "dve/lightning.hpp"
 #if defined(DVE_PLAYER_HAVE_AUDIO)
+#include "dve/thunder.hpp"
 #include "dve/vegetation.hpp"
 #include "dve/audio/mixer.hpp"
 #include "dve/audio/sdl_synth_audio_device.hpp"
@@ -177,7 +180,24 @@ window / rendering
                             lightning, altocumulus, iridescent, nacreous, sunset-tower,
                             silver-tower, cloud-sea, golden-cloud-sea, asperitas,
                             mammatus, lenticular, nimbostratus, cirrostratus, virga
+                            (or none; before what the scene, its settings or scripts ask for),
+                            auto: one after another, as they are likely at a place on Earth
+  --weather-dials LIST      change it: cover=0..2 density=0.1..4 darkness=0..3 height=0.25..4 wind=0..8
+                            haze=0..8 (1: as drawn) rain=0..1, with commas: cover=0.6,rain=0.3; on the ground:
+                            ground=0..2 (how much the clouds dim its light) shadows=0..2 shadow_size=0.01..4
+                            shapes=0|1 (clouds that stand in the world, or painted), change=0..20 (how fast they swell);
+                            wet=0..1 (-1: as it rains) puddles=0..2; higher clouds: high=0..2 middle=0..2;
+                            fade=0..120 (seconds from one sky to another) seed=0..9999 (other clouds of the same kind)
+                            high_at=3..18 middle_at=2..8 (kilometres at which the higher clouds stand)
+                            the place, for --weather auto: latitude=-90..90 altitude=METRES day=0..366 sea=0..1
+                            humidity=0..1 temperature=CELSIUS (left out: what is usual there) mountains=0..1
+                            spell=10..36000 (seconds until the next weather)
+                            thunderstorms: lightning=0..20 (times as many flashes) strikes=0..1 (share that comes
+                            down) storm_km=0.02..20 (how far away) forks=0..3 flicker=0..3 thunder=0..2 (loudness)
   --cloud-resolution full|half   Vulkan ray-marched skies (default full)
+  --cloud-reuse on|off      draw a quarter of a ray-marched sky anew per frame (default on)
+  --cloud-steps N|auto      their steps along each ray, 4..256: fewer are faster and grainier
+                            (auto: 20, 48 or 76, whatever the sky was drawn for)
   --sky colors|physical     override the scene's sky model (physical: atmosphere sky, sun colour and
                             sky light from the engine's atmosphere model)
   --free-camera             Maya-style Alt+mouse orbit/pan/dolly; RMB look; WASD move
@@ -253,8 +273,11 @@ struct Options {
     bool rtpImpacts{};
     std::string giMode{"ambient"};  // vulkan: ambient | bounce | cascades
     std::uint32_t giRays{32};       // vulkan: rays per traced-GI texel
-    std::optional<::rtp::atmo::WeatherPreset> weather;
+    std::optional<std::uint32_t> weather;   // WeatherSettings::sky
+    std::string weatherDials;
     bool halfResolutionClouds{};
+    bool reuseClouds{true};
+    std::optional<float> cloudSteps;
     std::string skyOverride;        // "" (scene), colors | physical
     std::optional<RenderEnvironment::LightKind> light;
     std::optional<RenderEnvironment::Sight> sight;
@@ -397,12 +420,29 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
                 return bad("--ibl must be split-sum or she");
             options.sheGlossyReflections = *v == "she";
         } else if (argument == "--weather") {
-            if (!(v = value()) || !(options.weather = ::rtp::atmo::parse_weather_preset_arg(*v)))
+            if (!(v = value()) || !(options.weather = find_weather_sky(*v)))
                 return bad("--weather needs a preset name (see --help)");
+        } else if (argument == "--weather-dials") {
+            WeatherSettings tried; std::string problem;
+            if (!(v = value())) return bad("--weather-dials needs a list such as cover=0.6,rain=0.3");
+            if (!set_weather_dials(tried, *v, &problem)) return bad("--weather-dials: " + problem);
+            options.weatherDials = *v;
         } else if (argument == "--cloud-resolution") {
             if (!(v = value()) || (*v != "full" && *v != "half"))
                 return bad("--cloud-resolution must be full or half");
             options.halfResolutionClouds = *v == "half";
+        } else if (argument == "--cloud-reuse") {
+            if (!(v = value()) || (*v != "on" && *v != "off")) return bad("--cloud-reuse must be on or off");
+            options.reuseClouds = *v == "on";
+        } else if (argument == "--cloud-steps") {
+            if (!(v = value())) return bad("--cloud-steps must be auto or 4..256");
+            unsigned long steps = 0;
+            if (*v != "auto") {
+                char* end = nullptr;
+                steps = std::strtoul(v->c_str(), &end, 10);
+                if (*end != '\0' || steps < 4UL || steps > 256UL) return bad("--cloud-steps must be auto or 4..256");
+            }
+            options.cloudSteps = static_cast<float>(steps);
         } else if (argument == "--sky") {
             if (!(v = value()) || (*v != "colors" && *v != "physical")) return bad("--sky must be colors or physical");
             options.skyOverride = *v;
@@ -561,7 +601,8 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
     }
     if (options.headless && options.windowScreenshot) return bad("--window-screenshot needs a window");
     if (options.halfResolutionClouds && !options.vulkan) return bad("--cloud-resolution half needs --renderer vulkan");
-    if (options.weather && !options.vulkan) return bad("--weather needs --renderer vulkan");
+    if (options.cloudSteps && !options.vulkan) return bad("--cloud-steps needs --renderer vulkan");
+    if ((options.weather.value_or(0U) != 0U || !options.weatherDials.empty()) && !options.vulkan) return bad("--weather needs --renderer vulkan");
     if (!options.denoise.empty() && !options.vulkan) return bad("--denoise needs --renderer vulkan");
     return options;
 }
@@ -927,6 +968,7 @@ int run(int argc, char** argv) {
     if (options.vulkan) {
         VulkanPlayerRendererOptions vulkanOptions;
         vulkanOptions.halfResolutionClouds = options.halfResolutionClouds && !options.still;
+        vulkanOptions.reuseClouds = options.reuseClouds;
         vulkanOptions.quality = options.quality;
         vulkanOptions.globalIlluminationRays = options.giRays;
         vulkanOptions.sheGlossyReflections = options.sheGlossyReflections;
@@ -1009,6 +1051,7 @@ int run(int argc, char** argv) {
     std::uint64_t framesRendered = 0;
     // Opt-in fly camera, independent of gameplay and the saved scene camera.
     auto chosenLight = options.light; auto chosenSight = options.sight; // by option, then by key
+    float autoWeatherShown = -1.0F;
     RenderEnvironment::LightKind shownLight{}; RenderEnvironment::Sight shownSight{};
     bool cameraReady = false, forwardKey = false, backKey = false, leftKey = false, rightKey = false;
     bool upKey = false, downKey = false;
@@ -1022,6 +1065,10 @@ int run(int argc, char** argv) {
     };
     const auto effectsStart = Clock::now();
     PlayerRenderStats lastStats;
+    double stillMoment = -1.0; std::vector<std::uint64_t> flashesShown;
+#if defined(DVE_PLAYER_HAVE_AUDIO)
+    audio::Thunder thunder;
+#endif
     const auto render_frame = [&](bool captureWindow) -> bool {
         const auto frameStart = Clock::now();
         const float aspect = static_cast<float>(renderWidth) / static_cast<float>(renderHeight);
@@ -1043,11 +1090,6 @@ int run(int argc, char** argv) {
         if (!options.bakedShadows.empty()) view.bakedShadowFolder = &options.bakedShadows;
         const double effectsSeconds = options.still ? options.at : deterministic ? static_cast<double>(framesRendered) * options.fixedDt
                                                                          : std::chrono::duration<double>(frameStart - effectsStart).count();
-        view.weather = options.weather;
-        // The two storm formations start at peak illumination for still captures.
-        const bool bolt = view.weather == ::rtp::atmo::WeatherPreset::Anvil ||
-                          view.weather == ::rtp::atmo::WeatherPreset::Lightning;
-        view.weatherSeconds = options.still && bolt ? 0.0 : effectsSeconds;
         if (options.freeCamera && !options.headless) {
             if (!cameraReady) {
                 cameraPosition = view.camera.position;
@@ -1098,6 +1140,8 @@ int run(int argc, char** argv) {
             if (light.mist > 0.0F) { view.environment.fogDensityPerMeter = light.mist; view.environment.fogStartMeters = 0.0F; view.environment.fogColor = light.mistColor; }
             if (light.studio) { view.environment.skyMode = SkyMode::Colors; view.environment.studioLamps = true; view.environment.skyColor = {0.30F, 0.31F, 0.33F}; view.environment.groundColor = {0.15F, 0.148F, 0.145F}; view.environment.sunColor = {1.0F, 0.97F, 0.93F}; }
             view.environment.studioLevel = light.roomLamps;
+            if (light.weather != WeatherSettings{}) view.environment.weather = light.weather;
+            if (light.cloudSteps > 0.0F) view.environment.cloudSteps = light.cloudSteps;
             if (light.jewel) { view.environment.jewelLamps = true; view.environment.skyColor = {0.17F, 0.175F, 0.185F}; view.environment.groundColor = {0.20F, 0.20F, 0.205F}; if (!light.azimuthDegrees) view.environment.sunDirection = {0.26F, 0.88F, 0.40F}; }
             view.environment.blackLight = light.uv; if (!light.uv.atEye) view.environment.blackLight.place = {light.uv.place.x, plants->height_at(light.uv.place.x, light.uv.place.z) + light.uv.place.y, light.uv.place.z};
             view.environment.vision = light.vision;
@@ -1148,8 +1192,25 @@ int run(int argc, char** argv) {
                 view.camera.nearPlane = 0.02F; view.camera.farPlane = 1500.0F;
             }
         }
+        if (options.weather) view.environment.weather.sky = *options.weather;
+        if (!options.weatherDials.empty()) (void)set_weather_dials(view.environment.weather, options.weatherDials);
+        if (view.environment.weather.sky == kWeatherAuto) { // one that suits the place
+            const AutoWeather chosen = auto_weather(view.environment.weather, effectsSeconds, view.environment.sunDirection.y);
+            if (chosen.settings.seed != autoWeatherShown) {
+                autoWeatherShown = chosen.settings.seed;
+                const std::string clouds = chosen.kind == CloudKind::Clear ? "clear" : std::string(kCloudKindNames[static_cast<std::size_t>(chosen.kind)]) + " at " + std::to_string(std::lround(chosen.baseMeters)) + " m";
+                std::printf("dve_player: weather: %s, %.0f C, humidity %.0f %%, rain %.2f, sky %s\n", clouds.c_str(), static_cast<double>(chosen.air.celsius), 100.0 * static_cast<double>(chosen.air.humidity), static_cast<double>(chosen.settings.rain), weather_sky_name(chosen.settings.sky));
+            }
+            view.environment.weather = chosen.settings;
+        }
+        view.weather = weather_preset(view.environment.weather);
+        // Stills of the two skies that are about lightning wait for the next bolt in the picture.
+        const bool bolt = view.weather == ::rtp::atmo::WeatherPreset::Anvil || view.weather == ::rtp::atmo::WeatherPreset::Lightning;
+        if (options.still && bolt && stillMoment < 0.0) stillMoment = renderer->lightning_moment(view, effectsSeconds);
+        view.weatherSeconds = options.still && bolt ? stillMoment : effectsSeconds;
         if (view.weather == ::rtp::atmo::WeatherPreset::Dusk && !options.sun)
             view.environment.sunDirection = {0.12F, 0.015F, -0.993F};
+        if (options.cloudSteps) view.environment.cloudSteps = *options.cloudSteps;
         if (chosenLight) view.environment.lightKind = *chosenLight;
         if (chosenSight) view.environment.vision.sight = *chosenSight;
         shownLight = view.environment.lightKind; shownSight = view.environment.vision.sight;
@@ -1198,6 +1259,18 @@ int run(int argc, char** argv) {
         }
 #endif
         if (!renderer->render(view, &error)) return false;
+        for (const LightningFlash& f : renderer->lightning()) {
+            if (std::find(flashesShown.begin(), flashesShown.end(), f.id) != flashesShown.end()) continue;
+            flashesShown.push_back(f.id); if (flashesShown.size() > 64U) flashesShown.erase(flashesShown.begin());
+            const float away = lightning_distance(f, view.camera.position);
+            if (options.headless) std::printf("dve_player: lightning: %s at %.3f s, %.0f m away, %.0f kA, %zu strokes, %zu ways%s, thunder after %.1f s\n", f.kind == LightningKind::Ground ? "ground" : f.kind == LightningKind::Air ? "air" : "cloud", f.start, static_cast<double>(away), static_cast<double>(f.kiloamperes), f.strokes.size(), f.feet.size(), f.struck ? ", struck the scene" : "", static_cast<double>(away / kSoundMetersPerSecond));
+#if defined(DVE_PLAYER_HAVE_AUDIO)
+            if (mixer) thunder.add(f, away);
+#endif
+        }
+#if defined(DVE_PLAYER_HAVE_AUDIO)
+        if (mixer) thunder.update(*mixer, view.weatherSeconds, view.camera.position, {view.camera.target.x - view.camera.position.x, 0.0F, view.camera.target.z - view.camera.position.z}, view.environment.weather.thunder);
+#endif
         if (captureWindow && blitter && options.windowScreenshot) blitter->request_screenshot(*options.windowScreenshot);
         if (!renderer->present(&error)) return false;
         const PlayerRenderStats stats = renderer->last_stats();

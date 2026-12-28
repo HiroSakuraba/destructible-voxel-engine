@@ -1,3 +1,32 @@
+# Unreleased — Weather in scenes, scripts and the editor (Vulkan)
+
+- Weather can be chosen in the editor (Rendering, Weather), in `game_settings.txt`, in scripts (`world.set_weather("storm")`) and in `.veg` files, not only with `--weather`. Saved games keep it.
+- The weather lights the ground: storms and closed clouds dim and grey the light of sun and sky, and single clouds draw shadows that wander with the wind, over polygons, voxels, plants, crystals and fog.
+  Dials `ground`, `shadows` and `shadow_size`; `ground=0,shadows=0` is the light as before. Scenes that already used a weather look different.
+- Seven dials that every sky answers to: cloud cover, density, darkness, height, wind, haze and rain (`--weather-dials cover=0.6,rain=0.3`). Left alone, the skies look as before.
+- Clouds go on from where they are when the wind changes.
+- Every sky has clouds above its clouds: ice clouds high up and fields of small cloudlets, each with a wind of its own. Dials `high` and `middle`; `high=0,middle=0` is as before.
+- Towers and seas of clouds (`sunset-tower`, `silver-tower`, `cloud-sea`, `golden-cloud-sea`) are density and distance fields that stand in the world: they can be seen from all sides, from above and from within, and stand before the scene when it is among them. Dial `shapes`; `shapes=0` is the painted picture as before.
+- `anvil`, `lenticular` and `virga` are such fields, too, and the other skies that faced one way go all round. The storms have lightning inside, and shafts of rain.
+- One can rise through every sky: closed decks open into a sea of clouds, thin layers lie below as a veil.
+- Clouds slowly change their shape: dial `change`, 0 to stop it, 20 for a time lapse.
+- A seed for the clouds: dial `seed`, 0 to 9999. Towers, storms, lenses, virga and seas grow anew for each one, the other skies show another part of themselves. 0 is as before.
+- Weather that chooses itself, for planets like the Earth: `--weather auto`, by latitude, altitude, day of the year, sea, humidity, temperature and mountains, from measured shares and heights of clouds. `world.weather_at(seconds)` looks ahead.
+- Dials for the altitude of the clouds above the clouds: `high_at`, `middle_at`.
+- `cirrus` is drawn anew: long combed fibres in two layers on a blue sky, not a rippled sheet. `altocumulus` runs into an even veil towards the horizon instead of grain.
+- Below the horizon the skies with formations of their own end in haze, no longer in the bright band of the plain sky.
+- Skies stay smooth when the camera is kilometres above the ground.
+- One sky fades into the next, with its light, rain and wind, instead of changing at once: dial `fade`, in seconds.
+- Rain stops under roofs, overhangs and trees, and falls through a hole that is broken into them.
+- Rain wets the ground: it darkens, shines, and has puddles with rings, and drops burst on it; afterwards it dries. Dials `wet` and `puddles`; `wet=0` is as before.
+  Each place remembers it: a floor whose roof goes after the rain is dry, and a wet one stays wet under a new roof.
+- Under closed skies plants shade less.
+- Lightning is new under `lightning`, `anvil` and `storm`: flashes at uneven times that flicker, crooked bolts with branches, each one different. They strike the highest thing near them, light the scene
+  from where they are, with shadows, and thunder follows three seconds later for every kilometre. Dials `lightning`, `strikes`, `storm_km`, `forks`, `flicker`, `thunder`; `world.strike_lightning(x, z)` calls one.
+  Skies no longer flash at fixed times; stills wait for the next bolt.
+- Ray-marched skies draw a quarter of their pixels anew in each frame and take the rest from the frame before, moved with wind and camera (`--cloud-reuse off`: all of them).
+- A dial for the steps of ray-marched clouds, 4 to 256: `--cloud-steps`, Cloud Steps in the editor, `CloudSteps` in scripts, `cloud_steps` in `.veg` files. Left alone, every sky takes as many as before.
+
 # Unreleased — Player lighting shader quality (Vulkan)
 
 - Sun shadows without soft edges: 12 samples on a disk that turns from pixel to pixel, instead of a 3x3 box; one cascade fades into the next instead of ending in a line.

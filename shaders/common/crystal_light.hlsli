@@ -33,7 +33,7 @@ DVE_NOINLINE float3 LightThroughCrystals(float3 p, float3 n) {
         const float2 rim = saturate(min(uv, 1.0F - uv) * 10.0F); const float facing = lerp(1.0F, clamp(dot(n, -main_) / max(-main_.y, 0.2F), 0.0F, 2.0F), 0.75F) * saturate(4.0F * dot(n, -main_) + 0.5F);
         const float3 here = CrystalTexels((uint)q.words.x, (uint)q.words.y, uv) * (rim.x * rim.y * facing * q.words.z * saturate(3.0F - abs(over) / q.middle.w)); if (!any(here > 0.0005F)) continue;
         const float3 lit = q.middle.xyz - main_ * (1.05F * q.middle.w); float3 shine;
-        if (light == 0u) shine = gSunColorShadowStrength.rgb * (gSunDirectionIntensity.w * saturate(gSunColorShadowStrength.w) * LiveSunMaps(lit, -main_));
+        if (light == 0u) shine = gSunColorShadowStrength.rgb * (gSunDirectionIntensity.w * saturate(gSunColorShadowStrength.w) * LiveSunMaps(lit, -main_) * CloudShade(p, gCloudShade, gCloudField));
         else {
             const uint k = light - 1u; const float4 color = gLamp[k * 4u + 2u];
             shine = color.rgb * (UltravioletAt(gLamp[k * 4u], gLamp[k * 4u + 1u], float4(0, 0, -1, color.w), q.middle.xyz, -main_, 0.0F) *

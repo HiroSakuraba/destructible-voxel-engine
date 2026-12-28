@@ -76,8 +76,9 @@ struct alignas(16) GpuLiveSunConstants {
     std::array<std::array<float, 4>, 4> cascadeForward{};
     std::array<std::array<float, 4>, 4> cascadeDepth{};
     std::array<std::array<float, 4>, 4> cascadeAtlasScaleOffset{};
+    std::array<float, 4> cloudShade{}, cloudField{};  // shadows of the clouds (dve/weather_light.hpp); zero: none
 };
-static_assert(sizeof(GpuLiveSunConstants) == 464U);
+static_assert(sizeof(GpuLiveSunConstants) == 496U);
 inline constexpr std::size_t kLiveSunConstantsOffset = 96U;
 // Up to four unshadowed point lights after the sun block. All zero = none.
 struct alignas(16) GpuLivePointLights {
@@ -95,8 +96,9 @@ struct alignas(16) GpuLiveOtherLight {
     std::array<float, 64> lamps{};       // four lamps: place and strength, way and cone, colour and reach, shadow maps (shaders/common/lamp_maps.hlsli)
     std::array<float, 4> blackShadow{};  // shadow maps of the black light
     std::array<float, 4> shadowGrid{};   // maps across and down the atlas, nearest metres of a lamp's maps
+    std::array<float, 4> wet{}, rainPlace{}, rainFall{}, wetPlace{};  // rain on the ground: shaders/common/wet_ground.hlsli, rain_shelter.hlsli
 };
-static_assert(sizeof(GpuLiveOtherLight) == 368U);
+static_assert(sizeof(GpuLiveOtherLight) == 432U);
 inline constexpr std::size_t kLiveOtherLightOffset = kLivePointLightsOffset + sizeof(GpuLivePointLights);
 inline constexpr std::size_t kLiveFrameConstantBytes = kLiveOtherLightOffset + sizeof(GpuLiveOtherLight);
 
@@ -242,6 +244,7 @@ struct LiveEnvironmentFrameDesc {
     bool shadowMapsOnly{false};
     // Screen-sized RGBA8 view whose .r scales the image-based ambient light; empty = no AO.
     rhi::TextureViewHandle ambientOcclusion{};
+    rhi::TextureViewHandle wetMap{};   // how wet each place is, or none: as wet as GpuLiveOtherLight::wet says
     // Screen-sized view of traced indirect diffuse light (see LiveEnvironmentRendererResources::
     // giFallback); empty = image-based ambient only.
     rhi::TextureViewHandle indirectLight{};

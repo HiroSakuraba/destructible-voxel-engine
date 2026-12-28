@@ -54,6 +54,8 @@ DVE_LIVE_IMAGE(1,0) SamplerState gAmbientOcclusionSampler : register(s13);
 // environment's diffuse integral. The 1x1 fallback has .a = 0.
 DVE_LIVE_IMAGE(2,0) Texture2D<float4> gIndirectLight : register(t42);
 DVE_LIVE_IMAGE(2,0) SamplerState gIndirectLightSampler : register(s14);
+DVE_LIVE_IMAGE(10,0) Texture2D<float4> gWetMap : register(t62); // how wet each place is (player_wet_map_ps.hlsl); a single pixel: as wet as gWet says
+DVE_LIVE_IMAGE(10,0) SamplerState gWetMapSampler : register(s24);
 DVE_LIVE_BIND(0,0) cbuffer LiveEnvironmentFrameConstants : register(b8) {
     float4x4 gViewProjection;float4 gEnvironmentParameters;float4 gCameraWorldPosition;
     // Direct sunlight and cascaded shadows (GpuLiveSunConstants). All zero = IBL only, the
@@ -69,6 +71,7 @@ DVE_LIVE_BIND(0,0) cbuffer LiveEnvironmentFrameConstants : register(b8) {
     float4 gCascadeForward[4];
     float4 gCascadeDepth[4];            // x minimum, y maximum absolute light depth
     float4 gCascadeAtlasScaleOffset[4]; // xy tile scale, zw tile offset in atlas UV
+    float4 gCloudShade, gCloudField;    // shadows of the clouds (common/cloud_shade.hlsli); zero: none
     // Unshadowed point lights (GpuLivePointLights); a zero count adds nothing.
     float4 gPointLightCount;            // x; for the tracing pass: y strength of the sky's light, z 1: write the shade of plants
     float4 gPointLightPosition[4];      // xyz metres, w source radius
@@ -76,7 +79,10 @@ DVE_LIVE_BIND(0,0) cbuffer LiveEnvironmentFrameConstants : register(b8) {
     float4 gUvPlace, gUvWay, gUvMore;   // the black light (GpuLiveOtherLight): common/black_light.hlsli
     float4 gBand, gBandMore;            // what the eye takes in
     float4 gLamp[16], gUvShadow, gShadowGrid; // four lamps of four rows (place and strength, way and cone, colour and reach, shadow maps); the black light's maps; common/lamp_maps.hlsli
+    float4 gWet, gRainPlace, gRainFall, gWetPlace; // rain on the ground: common/wet_ground.hlsli
 };
+#include "common/cloud_shade.hlsli"
+#include "common/wet_ground.hlsli"
 #include "common/black_light.hlsli"
 #include "common/other_light.hlsli"
 float InfraredLamp(float3 p, float3 n, float wrap) {
@@ -155,7 +161,7 @@ float LiveSunMaps(float3 worldPosition, float3 geometricNormal) {
     return nextCovered ? lerp(lit, next, w) : lit;
 }
 float LiveSunVisibility(float3 worldPosition, float3 geometricNormal) {
-    return lerp(1.0F, min(LiveSunMaps(worldPosition, geometricNormal), gScreenShade.g), saturate(gSunColorShadowStrength.w));
+    return lerp(1.0F, min(LiveSunMaps(worldPosition, geometricNormal), gScreenShade.g) * CloudShade(worldPosition, gCloudShade, gCloudField), saturate(gSunColorShadowStrength.w));
 }
 #define gLampPlace gLamp[0]
 #define gLampWay gLamp[1]
@@ -386,6 +392,7 @@ float4 main(float4 position : SV_Position, float3 worldPosition : TEXCOORD0,
         }
         baseColor = s.baseColor; alpha = s.opacity; shadingNormal = s.normal; metallic = s.metallic; roughness = s.roughness; specular = s.specular; emissive = s.emissive;
     }
+    [branch] if (gWet.x > 0.0F) WetGround(baseColor, roughness, shadingNormal, specular, metallic, worldPosition, faceNormal, distance(gCameraWorldPosition.xyz, worldPosition));
     float infrared = 0.0F;
     if (gBand.x > 0.5F && gBand.x < 1.5F) { infrared = InfraredOf(baseColor, 0.0F, -1.0F); baseColor = InfraredChannels(infrared, baseColor); emissive = InfraredChannels(max(emissive.r, max(emissive.g, emissive.b)), emissive); }
     // For the pass that traces light (player_effects_ps): which surface this is, and the way its triangle faces

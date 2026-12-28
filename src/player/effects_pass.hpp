@@ -14,9 +14,9 @@ namespace dve::player {
 // cbuffer PlayerEffectsConstants in player_effects_ps.hlsl.
 struct alignas(16) EffectsConstants {
     std::array<float, 16> inverseViewProjection{};
-    std::array<float, 4> eye{}, forward{}, viewport{}, sun{}, sunLight{}, shadow{}, budget{}, indirect{}, sky{}, ground{}, under{};
+    std::array<float, 4> eye{}, forward{}, viewport{}, sun{}, sunLight{}, shadow{}, budget{}, indirect{}, sky{}, ground{}, under{}, cloudShade{}, cloudField{};
 };
-static_assert(sizeof(EffectsConstants) == 64U + 11U * 16U);
+static_assert(sizeof(EffectsConstants) == 64U + 13U * 16U);
 
 struct EffectsFrame {
     EffectsConstants constants;

@@ -213,9 +213,13 @@ bool FinishPass::record(const PlayerRenderView& view, const FinishFrame& frame, 
         return draw(to, pipeline_, group);
     };
     result_ = 0U;
+    const auto maps = [&](ResourceState from, ResourceState to) {
+        for (const rhi::TextureHandle map : frame.shadowMaps) if (map && !device_->transition_texture(commands, map, from, to, error)) return false;
+        return true;
+    };
     if (!device_->transition_texture(commands, frame.hdr, ResourceState::RenderTarget, ResourceState::ShaderRead, error) ||
         !device_->transition_texture(commands, frame.depth, ResourceState::DepthWrite, ResourceState::ShaderRead, error) ||
-        !draw(0U, frame.compose, frame.composeGroup)) return false;
+        !maps(ResourceState::DepthWrite, ResourceState::ShaderRead) || !draw(0U, frame.compose, frame.composeGroup) || !maps(ResourceState::ShaderRead, ResourceState::DepthWrite)) return false;
     if (under) { if (!step(1U, 0U, 1U, frame.volumeView, frame.volume)) return false; result_ = 1U; }
     if (bloom) { if (!step(2U, result_, 2U, frame.volumeView, false) || !step(3U, 2U, 1U - result_, views_[result_], false)) return false; result_ = 1U - result_; }
     overlayDrawn_ = over;

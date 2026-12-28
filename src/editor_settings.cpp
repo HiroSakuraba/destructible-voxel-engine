@@ -1,4 +1,5 @@
 #include "dve/editor_settings.hpp"
+#include "dve/weather_settings.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -853,6 +854,52 @@ EditorSettingsRegistry EditorSettingsRegistry::make_default() {
         boolean_setting("plugins.ffmpeg_import","Plugins","Media","FFmpeg Import",true,"Use FFmpeg for broad authoring-time media import.",SettingCapabilityAudio),
         boolean_setting("plugins.reload_on_change","Plugins","Development","Reload Changed Plugins",false,"Rescan compatible plugins during development.",SettingCapabilityNone,true),
     });
+    { // the weather of the exported game (dve/weather_settings.hpp); the editor's own view does not draw it
+        std::vector<SettingChoice> skies{{"none", "None"}};
+        for (std::uint32_t sky = 1U; sky <= kWeatherAuto; ++sky) {
+            std::string label = weather_sky_name(sky); bool first = true;
+            for (char& c : label) { if (c == '-') { c = ' '; first = true; } else { if (first) c = static_cast<char>(c - 'a' + 'A'); first = false; } }
+            skies.push_back({weather_sky_name(sky), label});
+        }
+        add_all(result, {
+            enum_setting("weather.sky","Rendering","Weather","Sky","none",std::move(skies),"Clouds and rain that the exported game begins with (Vulkan player). The editor view does not show them."),
+            float_setting("weather.cover","Rendering","Weather","Cloud Cover",1.0,0.0,2.0,0.05,"How much of the sky is cloud: 0 is none, 1 as the sky was drawn, 2 much more."),
+            float_setting("weather.density","Rendering","Weather","Cloud Density",1.0,0.1,4.0,0.05,"How solid the clouds are: below 1 they are thin and see-through."),
+            float_setting("weather.darkness","Rendering","Weather","Cloud Darkness",1.0,0.0,3.0,0.05,"0 is twice as bright, 1 as the sky was drawn, 2 half as bright."),
+            float_setting("weather.height","Rendering","Weather","Cloud Height",1.0,0.25,4.0,0.05,"Times the height of the clouds; higher ones look smaller."),
+            float_setting("weather.wind","Rendering","Weather","Wind",1.0,0.0,8.0,0.1,"Times the wind that moves clouds and rain."),
+            float_setting("weather.haze","Rendering","Weather","Cloud Haze",1.0,0.0,8.0,0.1,"Above 1 the clouds sink into haze towards the horizon."),
+            float_setting("weather.rain","Rendering","Weather","Rain",-1.0,-1.0,1.0,0.05,"0 is none, 1 pouring; below 0 is what the sky was drawn with."),
+            float_setting("weather.ground","Rendering","Weather","Light on the Ground",1.0,0.0,2.0,0.05,"How much the clouds dim the light of sun and sky on everything below: 0 is not at all."),
+            float_setting("weather.shadows","Rendering","Weather","Cloud Shadows",1.0,0.0,2.0,0.05,"How dark the shadows are that single clouds draw over the ground: 0 is none."),
+            float_setting("weather.shadow_size","Rendering","Weather","Cloud Shadow Size",1.0,0.01,4.0,0.01,"1 is as large as the clouds that cast them, a kilometre or so; smaller shadows suit small scenes."),
+            float_setting("weather.high","Rendering","Weather","High Clouds",1.0,0.0,2.0,0.05,"Ice clouds far above the others: 0 is none, 1 as suits the sky."),
+            float_setting("weather.middle","Rendering","Weather","Middle Clouds",1.0,0.0,2.0,0.05,"Fields of small cloudlets between the high clouds and the low ones: 0 is none."),
+            float_setting("weather.fade","Rendering","Weather","Change of Sky",5.0,0.0,120.0,0.5,"Seconds in which one sky turns into another; 0 is at once."),
+            float_setting("weather.wet","Rendering","Weather","Wet Ground",-1.0,-1.0,1.0,0.05,"0 is dry, 1 soaked; below 0 the ground follows the rain and dries afterwards."),
+            float_setting("weather.puddles","Rendering","Weather","Puddles",1.0,0.0,2.0,0.05,"How much water stands in hollows of wet, level ground: 0 is none."),
+            float_setting("weather.shapes","Rendering","Weather","Cloud Shapes",1.0,0.0,1.0,1.0,"Towers, storms, lenses, virga and seas of clouds: 1 stand in the world and can be seen from all sides, 0 are painted."),
+            float_setting("weather.change","Rendering","Weather","Cloud Change",1.0,0.0,20.0,0.5,"How fast clouds swell and shrink: 0 they keep their shape, 1 as in nature, 20 as in a time lapse."),
+            float_setting("weather.seed","Rendering","Weather","Cloud Seed",0.0,0.0,9999.0,1.0,"Another arrangement of the same kind of clouds for every whole number; 0 is the one each sky was drawn with."),
+            float_setting("weather.high_at","Rendering","Weather","High Cloud Altitude",9.0,3.0,18.0,0.1,"Kilometres at which ice clouds stand: about 7 near the poles, 9.5 in temperate regions, 13.5 at the equator."),
+            float_setting("weather.middle_at","Rendering","Weather","Middle Cloud Altitude",5.2,2.0,8.0,0.1,"Kilometres at which fields of small cloudlets stand."),
+            float_setting("weather.latitude","Rendering","Weather Place","Latitude",45.0,-90.0,90.0,1.0,"For the sky Auto: degrees north of the equator, south below 0. Sets temperature, humidity and which clouds are likely."),
+            float_setting("weather.altitude","Rendering","Weather Place","Ground Altitude",0.0,-430.0,8850.0,50.0,"For the sky Auto: metres that the ground lies above the sea. Higher is colder and drier, and low clouds can lie below."),
+            float_setting("weather.day","Rendering","Weather Place","Day of the Year",172.0,0.0,366.0,1.0,"For the sky Auto: 15 is mid January, 196 mid July."),
+            float_setting("weather.sea","Rendering","Weather Place","Sea",0.0,0.0,1.0,0.05,"For the sky Auto: 0 is far inland, 1 the open sea."),
+            float_setting("weather.humidity","Rendering","Weather Place","Humidity",-1.0,-1.0,1.0,0.05,"For the sky Auto: of the air at the ground, 0 to 1; below 0 is what is usual there. Humid air has more and lower clouds, and rain."),
+            float_setting("weather.temperature","Rendering","Weather Place","Temperature",-100.0,-100.0,60.0,1.0,"For the sky Auto: Celsius at the ground; -100 is what is usual there."),
+            float_setting("weather.mountains","Rendering","Weather Place","Mountains",0.0,0.0,1.0,0.05,"For the sky Auto: 1 is beside a high range, whose wind makes lens clouds."),
+            float_setting("weather.spell","Rendering","Weather Place","Spell",300.0,10.0,36000.0,10.0,"For the sky Auto: seconds until the next weather."),
+            float_setting("weather.lightning","Rendering","Weather Lightning","Lightning",1.0,0.0,20.0,0.1,"Times as many flashes in thunderstorms; 0 is none."),
+            float_setting("weather.strikes","Rendering","Weather Lightning","Strikes",0.45,0.0,1.0,0.05,"Share of the flashes that come down to the ground."),
+            float_setting("weather.storm_km","Rendering","Weather Lightning","Distance (km)",3.0,0.02,20.0,0.1,"Half of the flashes are nearer than this. Small numbers bring them into the scene, where they strike the highest things. Under Anvil they stay in its two storms."),
+            float_setting("weather.forks","Rendering","Weather Lightning","Forks",1.0,0.0,3.0,0.1,"Times as many branches."),
+            float_setting("weather.flicker","Rendering","Weather Lightning","Flicker",1.0,0.0,3.0,0.1,"Times as many strokes after the first; 0 is a single one."),
+            float_setting("weather.thunder","Rendering","Weather Lightning","Thunder",1.0,0.0,2.0,0.05,"How loud thunder is; it comes three seconds later for every kilometre."),
+            integer_setting("render.cloud_steps","Rendering","Weather","Cloud Steps",0,0,256,4,"Steps a ray takes through ray-marched clouds: fewer are faster and grainier, more are finer; 0 is what each sky was drawn for."),
+        });
+    }
     const std::vector<std::string> physicalDependents{"camera.focal_length_mm","camera.sensor_preset","camera.gate_fit","camera.aperture","camera.focus_distance","camera.depth_of_field","camera.show_focus_planes"};
     for(const std::string& id:physicalDependents) (void)result.set_dependencies(id,{{"camera.physical_lens",true,"Enable Use Physical Lens to edit this option."}});
     // World creation and script-host lifecycle controls apply to the next Play/Simulate.

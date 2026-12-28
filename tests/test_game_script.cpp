@@ -1078,6 +1078,19 @@ void test_kinds_of_light_and_sight() {
         assert(world.set_shadow_filter("pcss",24) and not world.set_shadow_filter("vsm") and not world.set_shadow_filter("pcf",2))
         assert(world.set_environment_scalar("ScreenShadowMeters",0.2))
         assert(world.set_environment_scalar("GemLight",2))
+        assert(world.set_environment_scalar("CloudSteps",32) and not world.set_environment_scalar("CloudSteps",2) and not world.set_environment_scalar("CloudSteps",300))
+        do -- a weather that chooses itself, and what it will be
+            local now, later = world.weather_at(0), world.weather_at(100000)
+            assert(now.weather ~= "auto" and now.weather ~= "none" and now.base_meters > 0 and now.humidity > 0 and now.humidity <= 1 and later.weather ~= nil)
+            local all = 0 for _, share in pairs(now.odds) do all = all + share end
+            assert(math.abs(all - 1) < 0.001 and world.weather_at(0).weather == now.weather and world.weather_at(1/0) == nil)
+            assert(world.set_weather("auto") and world.get_environment().weather == "auto" and world.set_weather("none"))
+        end
+        assert(world.get_environment().weather=="none" and world.set_weather("none") and world.set_weather("storm") and not world.set_weather("frogs"))
+        assert(world.get_environment().weather=="storm" and world.get_environment().weather_cover==1)
+        assert(world.set_environment_scalar("WeatherCover",0.5) and world.set_environment_scalar("WeatherDarkness",2) and world.set_environment_scalar("WeatherRain",0.25))
+        assert(not world.set_environment_scalar("WeatherCover",3) and world.get_environment().weather_cover==0.5)
+        assert(world.strike_lightning(4,-7) and not world.strike_lightning(0/0,1))
         world.set_shadow_maps(false)
         world.set_virtual_shadows(true)
         world.set_stencil_shadows(true)
@@ -1093,10 +1106,10 @@ void test_kinds_of_light_and_sight() {
     const auto saved = host.save_state(&error);
     CHECK(saved.has_value());
     if (!saved) return;
-    // Dials are saved in order and read back by place, so a new one goes at the end: the last three
-    // in the blob are BakedShadowMeters, BakedCorners, then GemLight, and a save from before GemLight
-    // existed (56 dials) still lands every value on its own dial.
-    { const float tail[3] = {0.05F, 0.5F, 2.0F}; bool found = false;
+    // Dials are saved in order and read back by place, so a new one goes at the end: the last ones
+    // in the blob are BakedShadowMeters, BakedCorners, GemLight, CloudSteps, then the thirty-four of the weather, and a save
+    // from before those existed still lands every value on its own dial.
+    { const float tail[38] = {0.05F, 0.5F, 2.0F, 32.0F, 0.5F, 1.0F, 2.0F, 1.0F, 1.0F, 1.0F, 0.25F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 5.0F, -1.0F, 1.0F, 1.0F, 1.0F, 0.0F, 9.0F, 5.2F, 45.0F, 0.0F, 172.0F, 0.0F, -1.0F, -100.0F, 0.0F, 300.0F, 1.0F, 0.45F, 3.0F, 1.0F, 1.0F, 1.0F}; bool found = false;
       for (std::size_t i = 0; i + sizeof(tail) <= saved->size() && !found; ++i) found = std::memcmp(saved->data() + i, tail, sizeof(tail)) == 0;
       CHECK(found); }
     GameWorld nextWorld(std::make_unique<ReferenceRigidBodyWorld>());
@@ -1106,11 +1119,12 @@ void test_kinds_of_light_and_sight() {
     CHECK(e.lightKind == RenderEnvironment::LightKind::Candle && e.vision.sight == RenderEnvironment::Sight::HeatIron);
     CHECK(e.lamp.kelvin == 2100.0F && e.blackLight.strength == 3.0F && e.nightBlue == 0.8F && !e.lamp.atEye && e.lamp.place.y == 2.0F);
     CHECK(e.shadowFilter == RenderEnvironment::ShadowFilter::Pcss && e.shadowTaps == 24U && e.screenShadowMeters == 0.2F);
-    CHECK(e.gemLight == 2.0F);
+    CHECK(e.gemLight == 2.0F && e.cloudSteps == 32.0F);
+    CHECK(std::string(weather_sky_name(e.weather.sky)) == "storm" && e.weather.cover == 0.5F && e.weather.darkness == 2.0F && e.weather.rain == 0.25F && e.weather.wind == 1.0F);
     CHECK(e.stencilShadows && e.rayTracedShadows && e.shadowRays == 8U && e.bakedShadowMeters == 0.05F && e.bakedCorners == 0.5F);
     CHECK(e.virtualShadows && e.virtualShadowDetail == 2.0F && !e.shadowMaps && e.fieldShadowMeters == 80.0F && e.blobShadows == 0.5F);
     CHECK(e.more_lamps() == 1U && e.moreLamps[1].kind == RenderEnvironment::LightKind::Limelight && !e.moreLamps[1].lamp.atEye && e.moreLamps[1].lamp.place.z == 6.0F && e.moreLamps[1].lamp.turnDegrees == 90.0F);
-    CHECK(next.load_state(*before, &error) && next.environment().lightKind == RenderEnvironment::LightKind::Scene);
+    CHECK(next.load_state(*before, &error) && next.environment().lightKind == RenderEnvironment::LightKind::Scene && next.environment().weather == WeatherSettings{});
 }
 
 } // namespace

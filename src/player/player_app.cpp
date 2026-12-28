@@ -181,6 +181,9 @@ bool PlayerApp::Impl::build_session(PlayerSession& out, const std::string& scene
     if (options.enableScripts) {
         out.script = std::make_unique<GameScriptHost>(*out.world);
         out.script->set_content_source(content.get());
+        RenderEnvironment begins = out.script->environment();
+        begins.weather = settings.weather; begins.cloudSteps = settings.cloudSteps;
+        if (!out.script->set_environment(begins, &stepError)) return fail("weather: " + stepError);
         out.script->set_log_sink([callback = options.log](bool isError, std::string message) {
             if (callback) callback(std::string(isError ? "lua error: " : "lua: ") + message);
         });
@@ -416,6 +419,8 @@ render::PolygonCamera PlayerApp::camera(float aspect) const {
 
 RenderEnvironment PlayerApp::environment(float interpolationAlpha) const {
   RenderEnvironment result;
+  result.weather = impl_->settings.weather;
+  result.cloudSteps = impl_->settings.cloudSteps;
 #if defined(DVE_HAVE_LUA)
     if (impl_->session.script)
     result = impl_->session.script->environment();

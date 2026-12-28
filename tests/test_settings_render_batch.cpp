@@ -9,6 +9,7 @@
 #include "dve/render/polygon_renderer.hpp"
 #include "dve/rhi/null_device.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <iostream>
@@ -152,6 +153,28 @@ void test_environment_completion_resolver() {
             "subsurface off must zero the transmission distance");
     require(render_environment_settings(registry).validate(nullptr),
             "resolved environment must validate");
+    // Weather: as drawn by default, every sky can be chosen, every dial arrives, and a game's settings file keeps them.
+    require(render_environment_settings(registry).weather == WeatherSettings{}, "no weather by default");
+    require(ui::GameSettings{}.serialize().find("weather") == std::string::npos, "settings without weather stay as they were");
+    for (std::uint32_t sky = 0; sky <= kWeatherAuto; ++sky) {
+        set(registry, "weather.sky", std::string(weather_sky_name(sky)));
+        require(render_environment_settings(registry).weather.sky == sky, "a sky of the editor");
+    }
+    for (const WeatherDial& dial : kWeatherDials) set(registry, std::string("weather.") + dial.name, static_cast<double>(std::clamp(0.75F, dial.low, dial.high)));
+    set(registry, "render.cloud_steps", std::int64_t{32});
+    {
+        const auto chosen = render_environment_settings(registry);
+        for (const WeatherDial& dial : kWeatherDials) require(chosen.weather.*dial.value == std::clamp(0.75F, dial.low, dial.high), "a weather dial of the editor");
+        require(chosen.cloudSteps == 32.0F && chosen.validate(nullptr), "cloud steps of the editor");
+        const auto game = polygon_game_settings(registry);
+        std::string problem;
+        const auto read = ui::GameSettings::parse(game.serialize(), &problem);
+        require(read && read->weather == chosen.weather && read->cloudSteps == 32.0F, "a game keeps its weather");
+        require(!ui::GameSettings::parse("DVE_GAME_SETTINGS=2\nweather.sky=frogs\n") && !ui::GameSettings::parse("DVE_GAME_SETTINGS=2\nweather.cover=9\n"), "wrong weather in a game's settings");
+        ui::GameSettings precise; precise.weather.latitude = 45.123456F; precise.weather.storm_km = 0.1234567F;
+        const auto kept = ui::GameSettings::parse(precise.serialize(), &problem);
+        require(kept && kept->weather == precise.weather, "a dial keeps its value in a game's settings");
+    }
     // AO quality picks the ambient-occlusion ray count; off turns it off.
     require(render_environment_settings(registry).ambientOcclusionSamples == 8U, "AO medium by default: 8 rays");
     set(registry, "render.ao_quality", std::string("off"));

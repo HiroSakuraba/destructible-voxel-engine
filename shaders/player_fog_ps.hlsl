@@ -38,7 +38,9 @@ DVE_LIVE_BIND(1,0) cbuffer PlayerFogConstants : register(b0) {
     float4 gCascadeAtlasScaleOffset[4];
     float4 gLamp[16], gUvShadow, gShadowGrid; // four lamps of four rows (place and strength, way and cone, colour and reach, shadow maps); the black light's maps; common/lamp_maps.hlsli
     float4 gUvPlace, gUvWay, gUvMore;                     // the black light: common/black_light.hlsli
+    float4 gCloudShade, gCloudField;                      // shadows of the clouds: common/cloud_shade.hlsli
 };
+#include "common/cloud_shade.hlsli"
 #include "common/black_light.hlsli"
 #include "common/lamp_maps.hlsli"
 #include "common/scene_voxel_trace.hlsli"
@@ -65,7 +67,7 @@ bool GridBlocks(float3 p, float3 direction, float reach) {
 }
 
 // Share of the sun that reaches a point in the air: 1 lit, 1 - strength in shadow.
-float SunVisibility(float3 p) {
+float SunPastThings(float3 p) {
     if (gViewport.w < 0.5F) return 1.0F;
     const uint count = min((uint)gShadowForwardCount.w, 4u);
     const float viewDepth = dot(p - gCameraPosition.xyz, gShadowForwardCount.xyz);
@@ -87,6 +89,7 @@ float SunVisibility(float3 p) {
     }
     return GridBlocks(p, gSunDirection.xyz, gSunDirection.w) ? 1.0F - gVolumetricSun.w : 1.0F;
 }
+float SunVisibility(float3 p) { return SunPastThings(p) * (gViewport.w < 0.5F ? 1.0F : lerp(1.0F, CloudShade(p, gCloudShade, gCloudField), gVolumetricSun.w)); }
 
 float HenyeyGreenstein(float cosine, float g) {
     const float denominator = max(1.0e-6F, 1.0F + g * g - 2.0F * g * cosine);

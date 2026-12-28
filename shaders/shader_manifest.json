@@ -2213,6 +2213,12 @@
           "register": "s16"
         },
         {
+          "name": "gWetMapSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s24"
+        },
+        {
           "name": "gDiffuseIrradiance",
           "kind": "sampled_texture",
           "access": "read",
@@ -2355,6 +2361,12 @@
           "kind": "storage_buffer",
           "access": "read",
           "register": "t50"
+        },
+        {
+          "name": "gWetMap",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t62"
         }
       ],
       "vulkan_bindings": [
@@ -3734,6 +3746,42 @@
           "register": "s8"
         },
         {
+          "name": "gRainStillSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s9"
+        },
+        {
+          "name": "gRainMovingSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s10"
+        },
+        {
+          "name": "gCloudFieldSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s11"
+        },
+        {
+          "name": "gCloudNoiseSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s12"
+        },
+        {
+          "name": "gCloudSunSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s13"
+        },
+        {
+          "name": "gLightningSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s14"
+        },
+        {
           "name": "gSceneColor",
           "kind": "sampled_texture",
           "access": "read",
@@ -3780,6 +3828,42 @@
           "kind": "sampled_texture",
           "access": "read",
           "register": "t8"
+        },
+        {
+          "name": "gRainStill",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t9"
+        },
+        {
+          "name": "gRainMoving",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t10"
+        },
+        {
+          "name": "gCloudField",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t11"
+        },
+        {
+          "name": "gCloudNoise",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t12"
+        },
+        {
+          "name": "gCloudSun",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t13"
+        },
+        {
+          "name": "gLightning",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t14"
         }
       ]
     },
@@ -3845,6 +3929,42 @@
           "register": "s8"
         },
         {
+          "name": "gRainStillSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s9"
+        },
+        {
+          "name": "gRainMovingSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s10"
+        },
+        {
+          "name": "gCloudFieldSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s11"
+        },
+        {
+          "name": "gCloudNoiseSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s12"
+        },
+        {
+          "name": "gCloudSunSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s13"
+        },
+        {
+          "name": "gLightningSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s14"
+        },
+        {
           "name": "gSceneColor",
           "kind": "sampled_texture",
           "access": "read",
@@ -3891,6 +4011,129 @@
           "kind": "sampled_texture",
           "access": "read",
           "register": "t8"
+        },
+        {
+          "name": "gRainStill",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t9"
+        },
+        {
+          "name": "gRainMoving",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t10"
+        },
+        {
+          "name": "gCloudField",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t11"
+        },
+        {
+          "name": "gCloudNoise",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t12"
+        },
+        {
+          "name": "gCloudSun",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t13"
+        },
+        {
+          "name": "gLightning",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t14"
+        }
+      ]
+    },
+    {
+      "name": "player_wet_map_ps",
+      "source": "player_wet_map_ps.hlsl",
+      "stage": "pixel",
+      "entry": "main",
+      "profile": "ps_6_0",
+      "bindings": [
+        {
+          "name": "PlayerWetMapConstants",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b0"
+        },
+        {
+          "name": "gStillSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s0"
+        },
+        {
+          "name": "gMovingSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s1"
+        },
+        {
+          "name": "gBeforeSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s2"
+        },
+        {
+          "name": "gStill",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t0"
+        },
+        {
+          "name": "gMoving",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t1"
+        },
+        {
+          "name": "gBefore",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t2"
+        }
+      ]
+    },
+    {
+      "name": "player_lightning_vs",
+      "source": "player_lightning_vs.hlsl",
+      "stage": "vertex",
+      "entry": "main",
+      "profile": "vs_6_0",
+      "bindings": [
+        {
+          "name": "PlayerLightningConstants",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b0"
+        },
+        {
+          "name": "gPieces",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t0"
+        }
+      ]
+    },
+    {
+      "name": "player_lightning_ps",
+      "source": "player_lightning_ps.hlsl",
+      "stage": "pixel",
+      "entry": "main",
+      "profile": "ps_6_0",
+      "bindings": [
+        {
+          "name": "PlayerLightningConstants",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b0"
         }
       ]
     },
@@ -5865,6 +6108,12 @@
           "register": "s23"
         },
         {
+          "name": "gWetMapSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s24"
+        },
+        {
           "name": "gDiffuseIrradiance",
           "kind": "sampled_texture",
           "access": "read",
@@ -6019,6 +6268,12 @@
           "kind": "storage_buffer",
           "access": "read",
           "register": "t61"
+        },
+        {
+          "name": "gWetMap",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t62"
         },
         {
           "name": "gLeafColor",

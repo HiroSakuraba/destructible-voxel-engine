@@ -202,6 +202,13 @@ bool take_light(Taker& take, VegetationLight& light, std::string& problem) {
         if (light.bakedCell > 0.0F && light.bakedCell < 0.002F) { take.problem = "baked_shadows is 0 or at least 0.002"; return false; }
         light.shadowTaps = taps < 0.5F ? 0U : static_cast<std::uint32_t>(std::clamp(taps, 4.0F, 64.0F));
     }
+    { // clouds and rain; a view keeps what the light line said
+        const auto sky = find_weather_sky(take.text("weather", weather_sky_name(light.weather.sky))); if (!sky) { take.problem = "weather is none or a sky of docs/WEATHER_RENDERING.md"; return false; }
+        light.weather.sky = *sky;
+        for (const WeatherDial& dial : kWeatherDials) if (!take.number((std::string("weather_") + dial.name).c_str(), light.weather.*dial.value, dial.low, dial.high)) return false;
+        if (!take.number("cloud_steps", light.cloudSteps, 0.0F, 256.0F)) return false;
+        if (light.cloudSteps > 0.0F && light.cloudSteps < 4.0F) { take.problem = "cloud_steps is 0 or at least 4"; return false; }
+    }
     { // the black light
         auto& u = light.uv; const bool stands = take.options.contains("uv_x") || take.options.contains("uv_z") || take.options.contains("uv_height"); if (stands) u.atEye = false;
         if (!take.number("uv", u.strength, 0.0F, 100.0F) || !take.number("uv_x", u.place.x, -2000.0F, 2000.0F) || !take.number("uv_height", u.place.y, -100.0F, 2000.0F) || !take.number("uv_z", u.place.z, -2000.0F, 2000.0F) || !take.number("uv_turn", u.turnDegrees, -360.0F, 360.0F) ||

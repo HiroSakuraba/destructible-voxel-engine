@@ -124,6 +124,13 @@ struct PlayerRenderStats {
     double vegetationSelectMilliseconds{};
     std::uint64_t scaledPolygonAssets{};
     std::uint64_t scaledPolygonCopies{};
+    // Vulkan: draw calls of objects (plants apart) in the picture and in the shadow maps, surfaces that were left out
+    // because nothing could see them, and what was sent to the graphics card for this frame
+    std::uint64_t objectDraws{};
+    std::uint64_t shadowDraws{};
+    std::uint64_t hiddenSurfaces{};
+    std::uint64_t uploadedBytes{};
+    std::uint64_t submissions{};
     GpuPassTimings gpu;
 };
 

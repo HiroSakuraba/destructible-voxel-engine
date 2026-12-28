@@ -1,7 +1,9 @@
 #pragma once
 
+#include <compare>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -27,6 +29,7 @@ struct MaterialResourceResidencyStats {
     std::uint64_t assetReleaseCalls{};
     std::uint64_t assetEvictions{};
     std::uint64_t imagesUploaded{};
+    std::uint64_t imagesShared{};   // the same picture was already there, from another model
     std::uint64_t mipLevelsUploaded{};
     std::uint64_t imageBytesUploaded{};
     std::size_t residentImageBytes{};
@@ -118,6 +121,13 @@ private:
         }
     };
     using ImageResource = MaterialResidentImage;
+    // Pictures that hold the same are on the card once, whichever models they came with
+    struct ContentKey {
+        std::uint64_t low{}, high{}, size{}, interpretation{};
+        friend auto operator<=>(const ContentKey&, const ContentKey&) = default;
+    };
+    struct SharedImage { ImageResource image; std::uint32_t users{}; };
+    [[nodiscard]] static ContentKey content_key(const PolygonImage& image, MaterialImageInterpretation interpretation) noexcept;
 
     bool destroy_asset_resources(std::uint64_t assetContentHash,
                                  std::string* error) noexcept;
@@ -126,6 +136,8 @@ private:
     MaterialSamplerPolicy samplerPolicy_{};
     std::unordered_map<std::uint64_t, std::uint32_t> assetReferences_;
     std::unordered_map<ImageKey, ImageResource, KeyHash> images_;
+    std::unordered_map<ImageKey, ContentKey, KeyHash> contents_;
+    std::map<ContentKey, SharedImage> shared_;
     std::unordered_map<SamplerKey, rhi::SamplerHandle, KeyHash> samplers_;
     MaterialResourceResidencyStats stats_{};
 };

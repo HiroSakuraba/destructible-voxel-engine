@@ -124,6 +124,9 @@ struct CookedPolygonAsset {
     std::vector<PolygonSubmesh> submeshes;
     PolygonBounds bounds{};
     std::uint64_t contentHash{};
+    // A bent copy of a mesh (a rig in a pose): the corners have moved, faces, materials and pictures are those of the mesh
+    // it was bent from, and so is contentHash. Every pose has a number of its own. 0: as cooked. Not stored in .dmesh.
+    std::uint64_t deformation{};
     std::shared_ptr<const CrystalOptics> crystals; // see-through crystals of a solid graph; not stored in .dmesh
 };
 
@@ -178,6 +181,11 @@ struct PolygonAssetReadResult {
 };
 
 [[nodiscard]] std::uint64_t polygon_asset_content_hash(const CookedPolygonAsset& asset) noexcept;
+// Tells shapes apart, where contentHash of a bent copy only tells materials and faces apart: for whatever keeps something
+// that was made from the corners.
+[[nodiscard]] std::uint64_t polygon_geometry_key(const CookedPolygonAsset& asset) noexcept;
+// Call after moving the corners of a copy of `source` whose faces are still the same ones.
+void mark_polygon_asset_bent(const CookedPolygonAsset& source, CookedPolygonAsset& bent) noexcept;
 [[nodiscard]] PolygonAssetValidationResult validate_polygon_asset(const CookedPolygonAsset& asset) noexcept;
 [[nodiscard]] CookedPolygonAsset cook_polygon_scene(
     const ImportedScene& scene,

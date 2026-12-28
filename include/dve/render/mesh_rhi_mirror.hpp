@@ -46,6 +46,9 @@ public:
     MeshRhiMirror& operator=(const MeshRhiMirror&) = delete;
 
     bool upload(const CookedPolygonAsset& asset, std::string* error = nullptr);
+    // The same mesh in another pose: only the corners are sent. A mesh whose content hash is not that of the
+    // last upload(), or that has none, goes the long way.
+    bool upload_vertices(const CookedPolygonAsset& asset, std::string* error = nullptr);
     [[nodiscard]] bool readback_matches(const CookedPolygonAsset& asset,
                                         std::string* error = nullptr);
     void reset() noexcept;
@@ -54,6 +57,8 @@ public:
     [[nodiscard]] rhi::BufferHandle index_buffer() const noexcept { return indexBuffer_; }
     [[nodiscard]] rhi::BufferHandle draw_buffer() const noexcept { return drawBuffer_; }
     [[nodiscard]] rhi::BufferHandle material_buffer() const noexcept { return materialBuffer_; }
+    // Of the corners as they were sent.
+    [[nodiscard]] const PolygonBounds& bounds() const noexcept { return bounds_; }
     [[nodiscard]] const MeshRhiMirrorStats& stats() const noexcept { return stats_; }
 
 private:
@@ -70,6 +75,8 @@ private:
     std::size_t indexBytes_{};
     std::size_t drawBytes_{};
     std::size_t materialBytes_{};
+    std::uint64_t contentHash_{}; // of the last upload()
+    PolygonBounds bounds_{};
     MeshRhiMirrorStats stats_{};
 };
 

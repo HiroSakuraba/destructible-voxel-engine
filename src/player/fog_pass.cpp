@@ -237,12 +237,12 @@ bool FogPass::record(const PlayerRenderView& view, const FogFrame& frame, std::s
     const std::size_t bytes = packer_.words().size() * sizeof(FogFloat4);
     const bool larger = slot.dataBytes < bytes;
     if (slot.group && (larger || !(slot.gridCells == gridCells) || slot.gridCellBytes != gridCellBytes || !(slot.atlas == frame.atlas->depthAtlasView))) {
-        device_->wait_idle();
+        device_->before_reuse();
         (void)device_->destroy_bind_group(slot.group, &ignored);
         slot.group = {};
     }
     if (larger) {
-        if (slot.data) { device_->wait_idle(); (void)device_->destroy_buffer(slot.data, &ignored); slot.data = {}; slot.dataBytes = 0U; }
+        if (slot.data) { device_->before_reuse(); (void)device_->destroy_buffer(slot.data, &ignored); slot.data = {}; slot.dataBytes = 0U; }
         const std::size_t capacity = std::max<std::size_t>(bytes + bytes / 2U, 1024U);
         slot.data = device_->create_buffer({capacity, rhi::BufferUsage::Storage, rhi::MemoryDomain::Upload, "player fog volumes", rhi::ResourceState::ShaderRead}, error);
         if (!slot.data) return false;

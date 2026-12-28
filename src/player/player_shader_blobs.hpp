@@ -32,6 +32,9 @@ namespace dve::player::shader_blobs {
 [[nodiscard]] std::span<const std::byte> player_crystal_vs() noexcept;
 [[nodiscard]] std::span<const std::byte> player_crystal_ps() noexcept;
 [[nodiscard]] std::span<const std::byte> player_stone_ps() noexcept;
+[[nodiscard]] std::span<const std::byte> player_clear_ps() noexcept;
+[[nodiscard]] std::span<const std::byte> player_gem_ps() noexcept;
+[[nodiscard]] std::span<const std::byte> player_opal_ps() noexcept;
 [[nodiscard]] std::span<const std::byte> player_crystal_light_cs() noexcept;
 [[nodiscard]] std::span<const std::byte> player_crystal_guide_ps() noexcept;
 [[nodiscard]] std::span<const std::byte> player_crystal_depth_ps() noexcept;

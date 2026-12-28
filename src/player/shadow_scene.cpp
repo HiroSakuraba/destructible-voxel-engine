@@ -14,7 +14,7 @@ constexpr std::uint64_t kSettled = 45U; // calls after which something that move
 std::uint64_t mix(std::uint64_t h, std::uint64_t v) noexcept { h ^= v + 0x9E3779B97F4A7C15ULL + (h << 6U) + (h >> 2U); return h * 0xFF51AFD7ED558CCDULL; }
 std::uint64_t bits(float v) noexcept { return std::bit_cast<std::uint32_t>(v); }
 std::uint64_t stamp_of(const CookedPolygonAsset& a) noexcept { // the same place in memory may come to hold another shape
-    std::uint64_t h = mix(a.contentHash, a.indices.size()); const std::size_t step = std::max<std::size_t>(a.vertices.size() / 97U, 1U);
+    std::uint64_t h = mix(mix(a.contentHash, a.deformation), a.indices.size()); const std::size_t step = std::max<std::size_t>(a.vertices.size() / 97U, 1U);
     for (std::size_t i = 0; i < a.vertices.size(); i += step) { const Float3 p = a.vertices[i].position; h = mix(mix(mix(h, bits(p.x)), bits(p.y)), bits(p.z)); }
     return h;
 }
@@ -35,6 +35,9 @@ struct Taking {
     explicit Taking(std::size_t corners) : renamed(corners, 0U) {}
     std::uint32_t corner(std::uint32_t i, Float3 p, std::array<float, 2> uv) { if (renamed[i] == 0U) { shape.corners.push_back(p); shape.uvs.push_back(uv); renamed[i] = static_cast<std::uint32_t>(shape.corners.size()); } return renamed[i] - 1U; }
     std::shared_ptr<const render::ShadowShape> done() { if (shape.pictures.empty()) { shape.uvs.clear(); shape.cut.clear(); } return kept(std::move(shape)); }
+    // Which corner of the mesh each of its own is
+    std::vector<std::uint32_t> from() const { std::vector<std::uint32_t> f(shape.corners.size()); for (std::uint32_t i = 0; i < renamed.size(); ++i) if (renamed[i] != 0U) f[renamed[i] - 1U] = i; return f; }
+    std::shared_ptr<render::ShadowShape> bends() { if (shape.pictures.empty()) { shape.uvs.clear(); shape.cut.clear(); } return render::finish_bending_shape(shape) ? std::make_shared<render::ShadowShape>(std::move(shape)) : nullptr; }
 };
 } // namespace
 
@@ -46,13 +49,28 @@ bool ShadowScene::still(const render::LivePolygonDraw& d) const {
     const auto at = seen_.find(place_key(d)); return at != seen_.end() && (at->second.since <= 1U || at->second.since + kSettled <= call_);
 }
 
+std::shared_ptr<const render::ShadowShape> ShadowScene::next_pose(Bending::Part& part, const CookedPolygonAsset& a) {
+    if (part.poses.empty()) return nullptr;
+    auto free = std::find_if(part.poses.begin(), part.poses.end(), [](const auto& p) { return p.use_count() == 1; });
+    if (free == part.poses.end()) { part.poses.push_back(std::make_shared<render::ShadowShape>(*part.poses.front())); free = part.poses.end() - 1; }
+    render::ShadowShape& s = **free; for (std::size_t i = 0; i < part.from.size(); ++i) s.corners[i] = a.vertices[part.from[i]].position;
+    return render::bend_shadow_shape(s) ? *free : nullptr;
+}
+
 std::vector<render::ShadowThing> ShadowScene::gather(const PlayerRenderView& view, std::span<const render::LivePolygonDraw> draws, std::size_t most, const ShadowLook* look) {
     ++call_; std::vector<render::ShadowThing> things;
     for (const auto& d : draws) {
         if (d.asset == nullptr || d.asset->vertices.empty() || d.instanceCount != 1U || (d.shadowOnly && !d.castsShadow)) continue;
         const auto& a = *d.asset; const std::uint64_t key = place_key(d); auto& seen = seen_[key]; if (seen.last == 0U || seen.last + 2U < call_) seen.since = call_; seen.last = call_;
         const auto [at, fresh] = shapes_.try_emplace(std::pair<const void*, std::uint64_t>{&a, stamp_of(a)}); at->second.used = call_;
-        if (fresh) {
+        Bending* bends = nullptr; bool known = false;
+        if (fresh && a.deformation != 0U && a.contentHash != 0U) {
+            // A pose of an earlier frame is not asked for again
+            std::erase_if(shapes_, [&, now = &at->second](const auto& s) { return s.first.first == &a && &s.second != now && s.second.used + 2U < call_; });
+            bends = &bending_[{&a, mix(mix(a.contentHash, a.vertices.size()), a.indices.size())}]; known = bends->used != 0U; bends->used = call_;
+            if (known) { at->second.solid = next_pose(bends->solid, a); at->second.leaves = next_pose(bends->leaves, a); }
+        }
+        if (fresh && !known) {
             Taking solid(a.vertices.size()), leaves(a.vertices.size());
             for (const auto& sub : a.submeshes) {
                 const bool bound = sub.materialIndex < a.materialBindings.size(); const auto* binding = bound ? &a.materialBindings[sub.materialIndex] : nullptr; const bool both = bound && binding->doubleSided; Taking& to = both ? leaves : solid; to.shape.thin = both;
@@ -66,7 +84,10 @@ std::vector<render::ShadowThing> ShadowScene::gather(const PlayerRenderView& vie
                     to.shape.cut.push_back(cut);
                 }
             }
-            at->second.solid = solid.done(); at->second.leaves = leaves.done();
+            if (bends != nullptr) {
+                bends->solid.from = solid.from(); bends->leaves.from = leaves.from(); if (auto s = solid.bends()) bends->solid.poses.push_back(s); if (auto l = leaves.bends()) bends->leaves.poses.push_back(l);
+                at->second.solid = bends->solid.poses.empty() ? nullptr : bends->solid.poses.front(); at->second.leaves = bends->leaves.poses.empty() ? nullptr : bends->leaves.poses.front();
+            } else { at->second.solid = solid.done(); at->second.leaves = leaves.done(); }
         }
         const bool stands = seen.since <= 1U || seen.since + kSettled <= call_; const auto m = rows_of(d.objectToWorld);
         if (at->second.solid) things.push_back({at->second.solid, m, stands, d.castsShadow, !d.shadowOnly});
@@ -108,7 +129,7 @@ std::vector<render::ShadowThing> ShadowScene::gather(const PlayerRenderView& vie
             if (parts.leaves && group.castsShadow) things.push_back({parts.leaves, m, true, true, false});
         }
     }
-    std::erase_if(shapes_, [&](const auto& s) { return s.second.used + 600U < call_; });
+    std::erase_if(shapes_, [&](const auto& s) { return s.second.used + 600U < call_; }); std::erase_if(bending_, [&](const auto& b) { return b.second.used + 600U < call_; });
     if (seen_.size() > 2U * draws.size() + 4096U) std::erase_if(seen_, [&](const auto& s) { return s.second.last + 2U < call_; });
     return things;
 }

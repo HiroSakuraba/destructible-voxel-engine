@@ -209,7 +209,8 @@ RiggedModelAsset cook_rigged_scene(const ImportedScene& scene, const RigCookOpti
         const std::string separateNode = wants_own_part(node.name) ? node.name : std::string{};
         for (const ImportedTriangle& triangle : mesh.triangles) {
             const int joint = follows(triangle.indices[0]);
-            const bool rigid = joint != -2 && joint == follows(triangle.indices[1]) && joint == follows(triangle.indices[2]);
+            const bool stays = options.whole && joint != -1 && separateNode.empty() && !wants_own_part(scene.materials[triangle.materialIndex].name);
+            const bool rigid = !stays && joint != -2 && joint == follows(triangle.indices[1]) && joint == follows(triangle.indices[2]);
             Bucket* bucket = &smooth;
             const AffineTransform* move = nullptr;
             if (rigid) {

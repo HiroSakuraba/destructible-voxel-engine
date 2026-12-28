@@ -24,10 +24,15 @@ struct ShadowShape {
     struct Side { Float3 a{}, u{}, v{}; std::uint32_t which{}; };
     std::vector<Node> nodes; std::vector<Side> sides;
     Float3 low{}, high{}; std::uint64_t stamp{};     // stamp: of all it holds, the same in every run
+    std::uint64_t layout{};                          // of something that bends: what all its poses have in common, 0 for others
     [[nodiscard]] std::size_t triangles() const noexcept { return indices.size() / 3U; }
 };
 // Bounds, stamp and tree. False when an index points nowhere or nothing is left.
 [[nodiscard]] bool finish_shadow_shape(ShadowShape& shape);
+// The same for a shape that bends: its stamp depends on nothing but the pose, not on which pose came first.
+[[nodiscard]] bool finish_bending_shape(ShadowShape& shape);
+// After its corners have been moved: bounds, stamp and the boxes of the tree. The tree keeps its form.
+[[nodiscard]] bool bend_shadow_shape(ShadowShape& shape);
 
 struct ShadowThing {
     std::shared_ptr<const ShadowShape> shape;

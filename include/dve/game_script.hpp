@@ -148,6 +148,7 @@ class ContentSource;
 //     names: SunDirection, SunColor, SkyColor, GroundColor, GlobalTint
 //   world.set_environment_tonemap_operator("aces" | "reinhard" | "clamp") -> bool (or false, errorString)
 //   world.set_environment_gi_mode("off" | "ambient" | "voxel_one_bounce" | "radiance_cascades") -> bool
+//   world.set_look("golden-hour" | ... [, "game" | "film"]) -> bool (or false, errorString): docs/SCENE_LOOKS.md; turn dials after it
 //   world.set_weather("storm" | ... | "none") -> bool (or false, errorString); dials: WeatherCover ... with set_environment_scalar
 //   world.set_environment_shadow_mode("off" | "hard" | "soft" | "contact" | "hybrid") -> bool
 //   world.get_environment() -> table snapshot of every current environment value

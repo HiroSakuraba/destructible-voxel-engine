@@ -50,6 +50,7 @@ struct GameSettings {
     // The weather a game begins with, and the steps through its clouds; scripts may change both.
     WeatherSettings weather{};
     float cloudSteps{};
+    std::string look; // a name of dve/scene_looks.hpp that the game begins with, "golden-hour" or "golden-hour:film"; empty: none
 
     [[nodiscard]] bool validate(std::string* error = nullptr) const;
     [[nodiscard]] std::string serialize() const;

@@ -51,7 +51,7 @@ LightningTargets lightning_targets(const PlayerRenderView& view) {
 }
 
 LightningPass::~LightningPass() {
-    std::string ignored; device_->wait_idle(); release_targets();
+    std::string ignored; device_->before_reuse(); release_targets();
     for (auto& frame : slots_) for (Slot& s : frame) { if (s.group) (void)device_->destroy_bind_group(s.group, &ignored); if (s.constants) (void)device_->destroy_buffer(s.constants, &ignored); if (s.pieces) (void)device_->destroy_buffer(s.pieces, &ignored); }
     if (indices_) (void)device_->destroy_buffer(indices_, &ignored);
     if (pipeline_) (void)device_->destroy_graphics_pipeline(pipeline_, &ignored);
@@ -114,7 +114,7 @@ bool LightningPass::ready(const Frame& frame, std::string* error) {
         if (!(pipeline_ = device_->create_graphics_pipeline(desc, error))) return false;
     }
     if (!texture_ || width_ != frame.width || height_ != frame.height) {
-        device_->wait_idle(); release_targets(); rhi::TextureDesc d; d.format = rhi::TextureFormat::RGBA16Float; d.width = frame.width; d.height = frame.height; d.usage = rhi::TextureUsage::RenderTarget | rhi::TextureUsage::Sampled;
+        device_->before_reuse(); release_targets(); rhi::TextureDesc d; d.format = rhi::TextureFormat::RGBA16Float; d.width = frame.width; d.height = frame.height; d.usage = rhi::TextureUsage::RenderTarget | rhi::TextureUsage::Sampled;
         d.initialState = rhi::ResourceState::ShaderRead; d.debugName = "player lightning";
         if (!(texture_ = device_->create_texture(d, error)) || !(view_ = device_->create_texture_view({texture_, 0U, 1U, 0U, 1U, "player lightning"}, error))) return false;
         width_ = frame.width; height_ = frame.height;
@@ -140,7 +140,7 @@ bool LightningPass::record(const Frame& frame, std::string* error) {
     std::size_t most = 0; for (const auto& s : shown) most = std::max(most, s.first->pieces.size());
     std::string ignored;
     if (indexCount_ < most * 6U) {
-        device_->wait_idle(); if (indices_) (void)device_->destroy_buffer(indices_, &ignored); indices_ = {}; indexCount_ = 0U;
+        device_->before_reuse(); if (indices_) (void)device_->destroy_buffer(indices_, &ignored); indices_ = {}; indexCount_ = 0U;
         std::vector<std::uint32_t> numbers(std::max<std::size_t>(most * 6U + most * 3U, 36864U)); for (std::size_t i = 0; i < numbers.size(); ++i) numbers[i] = static_cast<std::uint32_t>(i);
         if (!(indices_ = device_->create_buffer({numbers.size() * 4U, rhi::BufferUsage::Index, rhi::MemoryDomain::Upload, "player lightning indices", rhi::ResourceState::ShaderRead}, error)) || !device_->write_buffer(indices_, 0U, std::as_bytes(std::span(numbers)), error)) return false;
         indexCount_ = static_cast<std::uint32_t>(numbers.size());
@@ -150,7 +150,7 @@ bool LightningPass::record(const Frame& frame, std::string* error) {
         Slot& s = slots_[frame_][i]; const auto& pieces = shown[i].first->pieces; const std::size_t bytes = pieces.size() * sizeof(LightningPiece);
         if (!s.constants && !(s.constants = device_->create_buffer({sizeof(Constants), rhi::BufferUsage::Constant, rhi::MemoryDomain::Upload, "player lightning constants", rhi::ResourceState::ShaderRead}, error))) return false;
         if (s.bytes < bytes) {
-            device_->wait_idle(); if (s.group) (void)device_->destroy_bind_group(s.group, &ignored); if (s.pieces) (void)device_->destroy_buffer(s.pieces, &ignored); s.group = {}; s.pieces = {}; s.bytes = 0U; s.held = ~0ULL;
+            device_->before_reuse(); if (s.group) (void)device_->destroy_bind_group(s.group, &ignored); if (s.pieces) (void)device_->destroy_buffer(s.pieces, &ignored); s.group = {}; s.pieces = {}; s.bytes = 0U; s.held = ~0ULL;
             if (!(s.pieces = device_->create_buffer({bytes + bytes / 2U, rhi::BufferUsage::Storage, rhi::MemoryDomain::Upload, "player lightning pieces", rhi::ResourceState::ShaderRead}, error))) return false;
             s.bytes = bytes + bytes / 2U;
         }

@@ -1,10 +1,12 @@
 #include "dve/game_ui.hpp"
+#include "dve/scene_looks.hpp"
 
 #include <algorithm>
 #include <array>
 #include <charconv>
 #include <cctype>
 #include <cmath>
+#include <cstddef>
 #include <iomanip>
 #include <sstream>
 #include <functional>
@@ -90,6 +92,7 @@ bool GameSettings::validate(std::string* error) const {
     if (!std::isfinite(polygonLodBias) || polygonLodBias < -4.0F || polygonLodBias > 4.0F) return fail("polygon LOD bias is invalid");
     if (std::string problem; !validate_weather(weather, &problem)) return fail(problem);
     if (!std::isfinite(cloudSteps) || (cloudSteps != 0.0F && (cloudSteps < 4.0F || cloudSteps > 256.0F))) return fail("cloud steps are 0 or 4 to 256");
+    if (std::size_t which{}; !look.empty()) { LookMake make{}; if (!parse_scene_look(look, which, make)) return fail("unknown look"); }
     auto unit = [&](float value) { return std::isfinite(value) && value >= 0.0F && value <= 1.0F; };
     if (!unit(masterVolume) || !unit(effectsVolume) || !unit(musicVolume) || !unit(screenShake)) return fail("volume or screen-shake value is invalid");
     if (!std::isfinite(fieldOfViewDegrees) || fieldOfViewDegrees < 60.0F || fieldOfViewDegrees > 130.0F) return fail("field of view is invalid");
@@ -121,6 +124,7 @@ std::string GameSettings::serialize() const {
         << "\nsplitScreenLayout=" << splitScreenLayout
         << "\npolygon.frustum_culling=" << polygonFrustumCulling << "\npolygon.lod_bias=" << polygonLodBias << "\n";
     out << std::setprecision(9); // a dial keeps its value on the way through the file
+    if (!look.empty()) out << "render.look=" << look << "\n";
     if (weather.sky != 0U) out << "weather.sky=" << weather_sky_name(weather.sky) << "\n";
     for (const WeatherDial& dial : kWeatherDials)
         if (weather.*dial.value != WeatherSettings{}.*dial.value) out << "weather." << dial.name << "=" << weather.*dial.value << "\n";
@@ -153,6 +157,10 @@ std::optional<GameSettings> GameSettings::parse(std::string_view text, std::stri
         !number("polygon.lod_bias", result.polygonLodBias) || !number("render.cloud_steps", result.cloudSteps)) return fail("invalid game-settings value");
     for (const WeatherDial& dial : kWeatherDials)
         if (!number(std::string("weather.") + dial.name, result.weather.*dial.value)) return fail("invalid game-settings value");
+    if (const auto it = values.find("render.look"); it != values.end() && it->second != "none") {
+        if (it->second.empty()) return fail("unknown look");
+        result.look = it->second; // validate() knows the names
+    }
     if (const auto it = values.find("weather.sky"); it != values.end()) {
         const auto sky = find_weather_sky(it->second);
         if (!sky) return fail("unknown weather");

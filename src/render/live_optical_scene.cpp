@@ -169,7 +169,7 @@ bool set_live_optical_camera(LiveOpticalSceneData& scene,Float3 camera,std::stri
 
 LiveOpticalSceneGpu::~LiveOpticalSceneGpu(){clear();}
 void LiveOpticalSceneGpu::clear() noexcept{
-    device_.wait_idle();if(group_)(void)device_.destroy_bind_group(group_,nullptr);group_={};
+    device_.before_reuse();if(group_)(void)device_.destroy_bind_group(group_,nullptr);group_={};
     for(auto& b:buffers_){if(b)(void)device_.destroy_buffer(b,nullptr);b={};}
     if(layout_)(void)device_.destroy_bind_group_layout(layout_,nullptr);
     layout_={};key_.clear();data_={};cameraValid_=false;
@@ -183,14 +183,14 @@ bool LiveOpticalSceneGpu::initialize(std::string* error){
 bool LiveOpticalSceneGpu::prepare(std::span<const LiveOpticalInstance> instances,Float3 camera,std::string* error){
     if(!initialize(error))return false;
     std::vector<std::uint64_t> key;
-    for(const auto& instance:instances){if(!instance.asset)return fail(error,"Missing GPU optical asset");key.push_back(instance.asset->contentHash);
+    for(const auto& instance:instances){if(!instance.asset)return fail(error,"Missing GPU optical asset");key.push_back(polygon_geometry_key(*instance.asset));
         for(float f:instance.objectToWorld)key.push_back(std::bit_cast<std::uint32_t>(f));}
     const bool rebuild=key!=key_||!group_;
     if(!rebuild){
         if(cameraValid_&&camera.x==camera_.x&&camera.y==camera_.y&&camera.z==camera_.z)return true;
         const auto previous=data_.settings;
         if(!set_live_optical_camera(data_,camera,error))return false;
-        device_.wait_idle();
+        device_.before_reuse();
         if(!device_.write_buffer(buffers_[3],0,std::as_bytes(std::span(&data_.settings,1)),error)){data_.settings=previous;return false;}
         camera_=camera;cameraValid_=true;return true;
     }
@@ -199,7 +199,7 @@ bool LiveOpticalSceneGpu::prepare(std::span<const LiveOpticalInstance> instances
     if(!set_live_optical_camera(next,camera,error))return false;
     // The live renderer already serializes uniform reuse between frames. Keep this
     // resource owner safe independently too: no in-flight descriptors are overwritten.
-    device_.wait_idle();
+    device_.before_reuse();
     std::array<rhi::BufferHandle,4> created{};rhi::BindGroupHandle group;
     const auto cleanup=[&](){if(group)(void)device_.destroy_bind_group(group,nullptr);for(auto b:created)if(b)(void)device_.destroy_buffer(b,nullptr);};
     const auto upload=[&](unsigned index,std::span<const std::byte> bytes){

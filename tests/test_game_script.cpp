@@ -6,6 +6,7 @@
 #include <iostream>
 #include <memory>
 
+#include "dve/scene_looks.hpp"
 #include "dve/dvox.hpp"
 #include "dve/camera_sequence.hpp"
 #include "dve/game_script.hpp"
@@ -1129,7 +1130,32 @@ void test_kinds_of_light_and_sight() {
 
 } // namespace
 
+// Every look by its name, and a saved game that keeps it
+void test_looks_from_lua() {
+    GameWorld world(std::make_unique<ReferenceRigidBodyWorld>());
+    GameScriptHost host(world);
+    std::string error;
+    CHECK(run_ok(host, R"(
+        assert(not world.set_look("frogs") and not world.set_look("studio","best"))
+        assert(world.set_look("pink-cloud-sea") and world.get_environment().weather=="cloud-sea")
+    )", "looks"));
+    for (std::size_t i = 0; i < kSceneLooks.size(); ++i) for (const LookMake make : {LookMake::Game, LookMake::Film}) {
+        CHECK(run_ok(host, std::string("assert(world.set_look('") + kSceneLooks[i].name + (make == LookMake::Film ? "','film'))" : "'))"), "look"));
+        const auto saved = host.save_state(&error); CHECK(saved.has_value()); if (!saved) return;
+        GameWorld nextWorld(std::make_unique<ReferenceRigidBodyWorld>()); GameScriptHost next(nextWorld);
+        CHECK(next.load_state(*saved, &error));
+        RenderEnvironment want = host.environment(); const RenderEnvironment& e = next.environment();
+        CHECK(e.skyMode == want.skyMode && e.sunIntensity == want.sunIntensity && e.exposure == want.exposure && e.tonemapOperator == want.tonemapOperator && e.weather == want.weather);
+        CHECK(e.sunDirection.y == want.sunDirection.y && e.skyColor.z == want.skyColor.z && e.sunColor.y == want.sunColor.y && e.groundColor.x == want.groundColor.x);
+        CHECK(e.shadowMode == want.shadowMode && e.shadowStrength == want.shadowStrength && e.shadowSoftnessRadians == want.shadowSoftnessRadians && e.shadowFilter == want.shadowFilter && e.shadowTaps == want.shadowTaps);
+        CHECK(e.bloomIntensity == want.bloomIntensity && e.fogDensityPerMeter == want.fogDensityPerMeter && e.fogStartMeters == want.fogStartMeters && e.fogHeightFalloffPerMeter == want.fogHeightFalloffPerMeter);
+        CHECK(e.volumetricFogDensityPerMeter == want.volumetricFogDensityPerMeter && e.screenShadowMeters == want.screenShadowMeters && e.lightKind == want.lightKind && e.lightLevel == want.lightLevel);
+        CHECK(e.studioLamps == want.studioLamps && e.ambientOcclusionSamples == want.ambientOcclusionSamples && e.shadowSamples == want.shadowSamples && e.atmosphereMieScale == want.atmosphereMieScale);
+    }
+}
+
 int main() {
+    test_looks_from_lua();
     test_kinds_of_light_and_sight();
     test_syntax_and_runtime_errors();
     test_spawn_and_position_roundtrip();

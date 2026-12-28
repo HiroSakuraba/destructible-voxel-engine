@@ -1,5 +1,6 @@
 #include "dve/editor_settings.hpp"
 #include "dve/weather_settings.hpp"
+#include "dve/scene_looks.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -854,6 +855,14 @@ EditorSettingsRegistry EditorSettingsRegistry::make_default() {
         boolean_setting("plugins.ffmpeg_import","Plugins","Media","FFmpeg Import",true,"Use FFmpeg for broad authoring-time media import.",SettingCapabilityAudio),
         boolean_setting("plugins.reload_on_change","Plugins","Development","Reload Changed Plugins",false,"Rescan compatible plugins during development.",SettingCapabilityNone,true),
     });
+    { // the look of the exported game (dve/scene_looks.hpp)
+        std::vector<SettingChoice> looks{{"none", "None"}};
+        for (const SceneLook& look : kSceneLooks) for (const char* make : {"", ":film"}) {
+            std::string label = look.name; label[0] = static_cast<char>(label[0] - 'a' + 'A'); std::replace(label.begin(), label.end(), '-', ' ');
+            looks.push_back({std::string(look.name) + make, label + (*make ? ", film" : "")});
+        }
+        add_all(result, {enum_setting("render.look","Rendering","Look","Look","none",std::move(looks),"Sun, sky, weather, air and shadows that the exported game begins with, all at once. Film looks take more time. The editor view does not show them.")});
+    }
     { // the weather of the exported game (dve/weather_settings.hpp); the editor's own view does not draw it
         std::vector<SettingChoice> skies{{"none", "None"}};
         for (std::uint32_t sky = 1U; sky <= kWeatherAuto; ++sky) {

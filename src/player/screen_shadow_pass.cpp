@@ -69,7 +69,7 @@ void ScreenShadowPass::release_targets() {
 
 bool ScreenShadowPass::resize(std::uint32_t width, std::uint32_t height, std::string* error) {
     if (texture_ && width == width_ && height == height_) return true;
-    if (texture_) device_->wait_idle();
+    if (texture_) device_->before_reuse();
     release_targets();
     rhi::TextureDesc desc; desc.format = rhi::TextureFormat::RGBA8Unorm; desc.width = width; desc.height = height;
     desc.usage = rhi::TextureUsage::RenderTarget | rhi::TextureUsage::Sampled; desc.initialState = rhi::ResourceState::ShaderRead; desc.debugName = "player screen shadows";
@@ -103,7 +103,7 @@ ScreenShadowPass::Scene ScreenShadowPass::gather(const PlayerRenderView& view, c
         const auto& a = *draw.asset; Float3 lo{1.0e30F, 1.0e30F, 1.0e30F}, hi{-1.0e30F, -1.0e30F, -1.0e30F};
         for (const auto& v : a.vertices) { lo = {std::min(lo.x, v.position.x), std::min(lo.y, v.position.y), std::min(lo.z, v.position.z)}; hi = {std::max(hi.x, v.position.x), std::max(hi.y, v.position.y), std::max(hi.z, v.position.z)}; }
         const float size = std::max({hi.x - lo.x, hi.y - lo.y, hi.z - lo.z});
-        add(strew(&a, a.contentHash != 0U ? a.contentHash : a.vertices.size(), a.indices.size() / 3U, size, [&](std::size_t t) { std::array<Float3, 3> c; for (std::size_t k = 0; k < 3U; ++k) c[k] = a.vertices[a.indices[3U * t + k]].position; return c; },
+        add(strew(&a, a.contentHash != 0U ? polygon_geometry_key(a) : a.vertices.size(), a.indices.size() / 3U, size, [&](std::size_t t) { std::array<Float3, 3> c; for (std::size_t k = 0; k < 3U; ++k) c[k] = a.vertices[a.indices[3U * t + k]].position; return c; },
             [&, parts = std::vector<Float3>{}, thin = std::vector<bool>{}](std::size_t t) mutable {
                 if (parts.empty()) for (const auto& sub : a.submeshes) {
                     const auto& m = a.materials[sub.materialIndex]; Float3 c{m.baseColor.x, m.baseColor.y, m.baseColor.z}; bool both = false;
@@ -210,8 +210,8 @@ bool ScreenShadowPass::record(const PlayerRenderView& view, const ScreenShadowFr
     slot_ = (slot_ + 1U) % kFrames; Slot& slot = slots_[slot_]; std::string ignored;
     const auto room = [&](rhi::BufferHandle& buffer, std::size_t& has, std::size_t wants, const char* name) {
         if (buffer && has >= wants) return true;
-        if (slot.group) { device_->wait_idle(); (void)device_->destroy_bind_group(slot.group, &ignored); slot.group = {}; }
-        if (buffer) { device_->wait_idle(); (void)device_->destroy_buffer(buffer, &ignored); buffer = {}; }
+        if (slot.group) { device_->before_reuse(); (void)device_->destroy_bind_group(slot.group, &ignored); slot.group = {}; }
+        if (buffer) { device_->before_reuse(); (void)device_->destroy_buffer(buffer, &ignored); buffer = {}; }
         buffer = device_->create_buffer({wants, rhi::BufferUsage::Storage, rhi::MemoryDomain::Upload, name, rhi::ResourceState::ShaderRead}, error); has = buffer ? wants : 0U; slot.revision = 0U;
         return static_cast<bool>(buffer);
     };
@@ -222,7 +222,7 @@ bool ScreenShadowPass::record(const PlayerRenderView& view, const ScreenShadowFr
     const rhi::TextureViewHandle still = pool ? pool->depthAtlasView : noDepthView_;
     const bool baked = frame.baked != nullptr && frame.baked->ready(); const rhi::BufferHandle bakedCells = baked ? frame.baked->cells() : none_;
     const rhi::TextureViewHandle exact = frame.exact ? frame.exact : whiteView_;
-    if (slot.group && !(slot.exact == exact && slot.bakedCells == bakedCells && slot.before == before && slot.planar == planar && slot.depth == frame.depthView && slot.virtualStill == still && slot.virtualConstants == pages)) { device_->wait_idle(); (void)device_->destroy_bind_group(slot.group, &ignored); slot.group = {}; }
+    if (slot.group && !(slot.exact == exact && slot.bakedCells == bakedCells && slot.before == before && slot.planar == planar && slot.depth == frame.depthView && slot.virtualStill == still && slot.virtualConstants == pages)) { device_->before_reuse(); (void)device_->destroy_bind_group(slot.group, &ignored); slot.group = {}; }
     if (!slot.group) {
         rhi::BindGroupDesc group; group.layout = layout_; group.debugName = "player screen shadow group";
         group.entries = {{0U, {}, frame.depthView, 0U, 0U, frame.sampler}, {1U, frame.screenConstants, {}, 0U, frame.screenConstantBytes, {}}, {2U, slot.constants, {}, 0U, sizeof(ScreenShadowConstants), {}}, {3U, slot.cells, {}, 0U, slot.cellBytes, {}},

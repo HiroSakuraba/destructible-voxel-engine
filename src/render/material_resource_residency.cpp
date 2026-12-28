@@ -2,7 +2,9 @@
 #include "dve/render/polygon_renderer.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <span>
 #include <utility>
@@ -52,6 +54,13 @@ bool MaterialResourceResidency::destroy_asset_resources(std::uint64_t assetConte
             ++it;
             continue;
         }
+        if (const auto content = contents_.find(it->first); content != contents_.end()) {
+            const auto shared = shared_.find(content->second); contents_.erase(content);
+            if (shared != shared_.end()) {
+                if (--shared->second.users != 0U) { it = images_.erase(it); continue; } // another model still shows it
+                shared_.erase(shared);
+            }
+        }
         if (it->second.view && !device_.destroy_texture_view(it->second.view, &local)) {
             ok = false;
             if (error && error->empty()) *error = local;
@@ -94,6 +103,16 @@ bool MaterialResourceResidency::release_asset(std::uint64_t assetContentHash,
     return destroy_asset_resources(assetContentHash, error);
 }
 
+MaterialResourceResidency::ContentKey MaterialResourceResidency::content_key(const PolygonImage& image, MaterialImageInterpretation interpretation) noexcept {
+    // Four strands of eight bytes at a time: a 2K picture in a few milliseconds
+    std::array<std::uint64_t, 4> h{0x9E3779B97F4A7C15ULL, 0xC2B2AE3D27D4EB4FULL, 0x165667B19E3779F9ULL, 0x27D4EB2F165667C5ULL};
+    const auto stir = [](std::uint64_t a, std::uint64_t v) { a = (a ^ v) * 0xFF51AFD7ED558CCDULL; return a ^ (a >> 32U); };
+    const std::uint8_t* p = image.rgba8.data(); const std::size_t bytes = image.rgba8.size(); std::size_t i = 0;
+    for (; i + 32U <= bytes; i += 32U) for (std::size_t k = 0; k < 4U; ++k) { std::uint64_t v; std::memcpy(&v, p + i + 8U * k, 8U); h[k] = stir(h[k], v); }
+    for (; i < bytes; ++i) h[i % 4U] = stir(h[i % 4U], p[i]);
+    return {stir(stir(stir(h[0], h[1]), h[2]), h[3]), stir(stir(stir(h[3] * 0xC4CEB9FE1A85EC53ULL, h[2]), h[1]), h[0]), static_cast<std::uint64_t>(image.width) << 32U | image.height, static_cast<std::uint64_t>(interpretation)};
+}
+
 bool MaterialResourceResidency::ensure_image(const CookedPolygonAsset& asset,
                                               std::uint32_t imageIndex,
                                               rhi::TextureViewHandle& view,
@@ -121,6 +140,13 @@ bool MaterialResourceResidency::ensure_image(const CookedPolygonAsset& asset,
     if (image.width == 0U || image.height == 0U || image.rgba8.size() != required) {
         set_error(error, "material image payload is invalid");
         return false;
+    }
+
+    const ContentKey content = content_key(image, interpretation);
+    if (const auto known = shared_.find(content); known != shared_.end()) {
+        ++known->second.users; contents_.emplace(key, content); images_.emplace(key, known->second.image);
+        view = known->second.image.view; ++stats_.imagesShared;
+        return true;
     }
 
     std::string local;
@@ -161,7 +187,7 @@ bool MaterialResourceResidency::ensure_image(const CookedPolygonAsset& asset,
         return false;
     }
     view = created.view;
-    images_.emplace(key, created);
+    images_.emplace(key, created); contents_.emplace(key, content); shared_.emplace(content, SharedImage{created, 1U});
     ++stats_.imagesUploaded;
     stats_.mipLevelsUploaded+=desc.mipLevels;
     stats_.imageBytesUploaded+=created.bytes;
@@ -256,7 +282,7 @@ MaterialResourceResidencyStats MaterialResourceResidency::stats() const noexcept
     result.retainedAssetCount = assetReferences_.size();
     result.imageResourceCount = images_.size();
     result.samplerResourceCount = samplers_.size();
-    for(const auto& [key,image]:images_){(void)key;result.residentImageBytes+=image.bytes;}
+    for(const auto& [key,shared]:shared_){(void)key;result.residentImageBytes+=shared.image.bytes;}
     for (const auto& [asset, references] : assetReferences_) {
         (void)asset;
         result.assetReferenceCount += references;
@@ -265,12 +291,13 @@ MaterialResourceResidencyStats MaterialResourceResidency::stats() const noexcept
 }
 
 void MaterialResourceResidency::clear() noexcept {
-    for (auto& [key, resource] : images_) {
+    for (auto& [key, shared] : shared_) {
         (void)key;
+        auto& resource = shared.image;
         if (resource.view) (void)device_.destroy_texture_view(resource.view, nullptr);
         if (resource.texture) (void)device_.destroy_texture(resource.texture, nullptr);
     }
-    images_.clear();
+    images_.clear(); contents_.clear(); shared_.clear();
     for (auto& [key, sampler] : samplers_) {
         (void)key;
         if (sampler) (void)device_.destroy_sampler(sampler, nullptr);

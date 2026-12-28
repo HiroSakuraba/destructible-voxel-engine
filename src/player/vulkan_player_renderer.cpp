@@ -332,7 +332,7 @@ public:
 
     ~VulkanPlayerRenderer() override {
         if (!device_) return;
-        device_->wait_idle();
+        device_->before_reuse();
         std::string ignored;
         crystals_.reset(); crystalLight_.reset();
         voxelMeshes_.clear();
@@ -412,10 +412,12 @@ public:
             return false;
         }
         device_ = options_.pipelineCacheFile.empty() ? std::make_unique<rhi::VulkanDevice>() : std::make_unique<rhi::VulkanDevice>(options_.pipelineCacheFile);
+        device_->build_pipelines_in_background(true); // the first start of a game waits for the slowest shader, not for all of them in turn
         if (device_->status() != rhi::DeviceStatus::Ready) {
             set_error(error, "Vulkan device unavailable: " + std::string(device_->device_loss_reason()));
             return false;
         }
+        if (options_.overlapFrames) (void)device_->set_overlap(true);
         if (options_.surface.kind != platform::NativeSurfaceKind::Unavailable) {
             rhi::SwapchainDesc desc;
             desc.surface = options_.surface;
@@ -615,7 +617,7 @@ public:
             return false;
         }
         if (width == width_ && height == height_ && hdr_) return true;
-        device_->wait_idle();
+        device_->before_reuse();
         destroy_targets();
         width_ = width;
         height_ = height;
@@ -715,7 +717,7 @@ public:
         if (options_.temporalAntiAliasing && !create_aa_targets(error)) return false;
         frame_.width = width; frame_.height = height;
         frame_.pixels.assign(static_cast<std::size_t>(width) * height * 4U, 0U);
-        rendered_ = false;
+        rendered_ = captured_ = unread_ = false;
         return true;
     }
 
@@ -726,6 +728,7 @@ public:
     }
 
     bool render(const PlayerRenderView& view, std::string* error) override {
+        device_->begin_frame();
         pass_weather(view); follow_lightning(view); skySun_.reset();
         if (!bolts_ && view.environment.lightKind == RenderEnvironment::LightKind::Scene && view.environment.more_lamps() == 0U && view.environment.vision.sight == RenderEnvironment::Sight::Visible && !view.weather && skyMix_ >= 1.0F && wet_ <= 0.0F) { weather_ = {}; flash_ = 0.0F; return render_seen(view, error); }
         PlayerRenderView other = view; RenderEnvironment& e = other.environment;
@@ -887,6 +890,7 @@ public:
         if (!hdr_) { set_error(error, "renderer has no size; call resize() first"); return false; }
         const auto start = Clock::now();
         stats_ = {};
+        const std::uint64_t uploadedBefore = device_->statistics().uploadedBytes, submittedBefore = device_->statistics().commandListsSubmitted;
         ++frameIndex_;
         const RenderEnvironment& environment = view.environment;
         if (!environment.validate(error)) return false;
@@ -1051,7 +1055,7 @@ public:
         }
         if (!atlas_.valid() || atlas_.width != plan.atlasWidth || atlas_.height != plan.atlasHeight) {
             if (atlas_.valid()) { // its bind groups go with it
-                device_->wait_idle();
+                device_->before_reuse();
                 if (live_.valid() && !render::destroy_live_environment_renderer(*device_, live_, error)) return stage_failed("live renderer", error);
             }
             if (!render::create_cascaded_shadow_atlas(*device_, plan, atlas_, error) || !make_present_groups(error)) return stage_failed("shadow atlas creation", error);
@@ -1202,7 +1206,7 @@ public:
             if (bakedOn) f.baked = bakedShadows_.get();
             if (virtualOn) {
                 if (!virtualShadows_) virtualShadows_ = std::make_unique<VirtualShadowPass>(*device_);
-                VirtualShadowFrame v; v.cameraPosition = camera.position; v.pixelMeters = 2.0F * std::tan(std::clamp(view.camera.verticalFieldOfViewRadians, 1.0e-3F, 3.1F) * 0.5F) / static_cast<float>(height_); v.width = width_; v.height = height_;
+                VirtualShadowFrame v; v.skipHidden = options_.skipHidden; v.cameraPosition = camera.position; v.pixelMeters = 2.0F * std::tan(std::clamp(view.camera.verticalFieldOfViewRadians, 1.0e-3F, 3.1F) * 0.5F) / static_cast<float>(height_); v.width = width_; v.height = height_;
                 v.draws = draws_; v.plants = foliageDrawn_ ? foliage_.get() : nullptr; v.depth = depth_; v.depthView = depthView_; v.sampler = depthSampler_; v.screenConstants = aoConstants_; v.screenConstantBytes = 512U;
                 v.frameConstants = constants; v.lighting = &lighting_; v.live = &live_;
                 if (!virtualShadows_->record(view, v, error)) return stage_failed("virtual shadow maps", error);
@@ -1274,6 +1278,7 @@ public:
         frame.drawMaterials = true;
         frame.drawShadowCasters = shadowsOn;
         frame.refreshStaticShadowCasters = true;
+        frame.skipHidden = frame.keepStillShadows = options_.skipHidden;
         if (foliageDrawn_) {
             frame.extraGeometry = foliage_.get();
             // The pre-pass has the same depth, unless something in it was drawn without its holes
@@ -1313,12 +1318,12 @@ public:
                 std::memcpy(constants.data() + 17U * sizeof(float), &kind, sizeof(kind));
                 frame.frameConstants = constants; frame.drawShadowCasters = false; frame.measureGpuTimestamps = false;
                 render::LiveEnvironmentFrameStats unused; rhi::FenceHandle done;
-                device_->wait_idle();
+                device_->before_reuse();
                 if (!render::record_live_environment_frame(*device_, lighting_, plan, atlas_, live_, frame, unused, &done, error)) return stage_failed("denoiser guides", error);
                 if (crystals_ && crystals_->anything_to_draw() && !draw_crystals(view, camera, constants, error, true)) return stage_failed("denoiser guides of crystals", error);
                 if (!read_half(hdr_, guidePictures_[k], error)) return stage_failed("reading the denoiser guides", error);
             }
-            device_->wait_idle();
+            device_->before_reuse();
             constants = drawn;
             guideDepth_.resize(static_cast<std::size_t>(width_) * height_);
             if (!device_->read_texture(depth_, 0U, 0U, std::as_writable_bytes(std::span(guideDepth_)), static_cast<std::size_t>(width_) * sizeof(float), error) ||
@@ -1381,6 +1386,9 @@ public:
         }
         stats_.polygons.submittedInstances = draws_.size();
         stats_.polygons.submittedTriangles = liveStats.materialTriangles;
+        stats_.objectDraws = liveStats.materialDraws; stats_.shadowDraws = liveStats.shadowDraws; stats_.hiddenSurfaces = liveStats.hiddenSubmeshes;
+        const rhi::DeviceStatistics now = device_->statistics();
+        stats_.uploadedBytes = now.uploadedBytes - uploadedBefore; stats_.submissions = now.commandListsSubmitted - submittedBefore;
         stats_.renderMilliseconds = milliseconds_since(start);
         rendered_ = true;
         return true;
@@ -1460,7 +1468,7 @@ public:
             const bool drawn = render::record_live_environment_frame(*device_, lighting_, plan, atlas_, live_, frame, unused, &done, error);
             for (std::size_t i = 0; i < draws_.size(); ++i) draws_[i].castsShadow = cast[i];
             if (!drawn) return false;
-            device_->wait_idle();
+            device_->before_reuse();
         }
         frame.drawShadowCasters = casters;
         kind(traced_.bounces > 0U ? -5.0F : -4.0F);
@@ -1521,13 +1529,14 @@ public:
         options.rays = traced_.on; options.caustics = traced_.caustics; options.causticResolution = options_.causticResolution;
         if (!effectsScene_.build(view, traced_.on ? traced_.environment : environment, sceneInstances_, options, error)) return false;
         for (std::size_t i = 0; i < draws_.size(); ++i) draws_[i].firstSurfaceRecord = effectsScene_.first_surface(i);
-        device_->wait_idle();
+        device_->before_reuse();
         if (!effects_buffer(effectsFrame_, effectsFrameBytes_, effectsScene_.frame(), "player surface records", error)) return false;
         if (effectsBulkRevision_ != effectsScene_.bulk_revision()) {
             const std::span<const EffectsRow> rows = effectsScene_.bulk();
             const std::size_t first = effectsScene_.bulk_first_new();
             if (first > 0U && effectsBulk_ && rows.size_bytes() <= effectsBulkBytes_ && effectsBulkRevision_ + 1U == effectsScene_.bulk_revision()) {
-                if (!device_->write_buffer(effectsBulk_, first * sizeof(EffectsRow), std::as_bytes(rows.subspan(first)), error)) return false;
+                for (const auto& [from, count] : effectsScene_.bulk_changed()) if (!device_->write_buffer(effectsBulk_, from * sizeof(EffectsRow), std::as_bytes(rows.subspan(from, count)), error)) return false;
+                if (first < rows.size() && !device_->write_buffer(effectsBulk_, first * sizeof(EffectsRow), std::as_bytes(rows.subspan(first)), error)) return false;
             } else if (!effects_buffer(effectsBulk_, effectsBulkBytes_, rows, "player surface pictures", error)) return false;
             effectsBulkRevision_ = effectsScene_.bulk_revision();
         }
@@ -1568,7 +1577,7 @@ public:
             if (!frame.constants) return false;
         }
         if (frame.cellBytes < bytes) {
-            device_->wait_idle();
+            device_->before_reuse();
             std::string ignored;
             if (frame.group) { (void)device_->destroy_bind_group(frame.group, &ignored); frame.group = {}; }
             if (frame.cells) (void)device_->destroy_buffer(frame.cells, &ignored);
@@ -1648,12 +1657,12 @@ public:
         struct PrepareSurface {V origin;std::array<std::uint32_t,4> slots;std::array<std::uint32_t,4> sampleInfo;};
         struct Stage {rhi::BindGroupLayoutHandle layout; rhi::BindGroupHandle group; rhi::ComputePipelineHandle pipeline;};
         std::vector<Stage> stages;
-        const auto clean=[&](){device_->wait_idle();std::string ignored;for(auto s:stages)if(s.group)(void)device_->destroy_bind_group(s.group,&ignored);};
+        const auto clean=[&](){device_->before_reuse();std::string ignored;for(auto s:stages)if(s.group)(void)device_->destroy_bind_group(s.group,&ignored);};
         const auto fail=[&](){clean();return false;};
         const auto cachedBuffer=[&](std::size_t bytes,const std::string& name,rhi::MemoryDomain domain){
             bytes=std::max<std::size_t>(bytes,16U);auto it=splitBufferCache_.find(name);
             if(it!=splitBufferCache_.end()&&it->second.bytes>=bytes)return it->second.buffer;
-            if(it!=splitBufferCache_.end()){device_->wait_idle();std::string ignored;(void)device_->destroy_buffer(it->second.buffer,&ignored);splitBufferCache_.erase(it);}
+            if(it!=splitBufferCache_.end()){device_->before_reuse();std::string ignored;(void)device_->destroy_buffer(it->second.buffer,&ignored);splitBufferCache_.erase(it);}
             const auto b=device_->create_buffer({bytes,rhi::BufferUsage::Storage|rhi::BufferUsage::CopySource|rhi::BufferUsage::CopyDestination,domain,name.c_str(),ResourceState::ShaderRead},error);
             if(b)splitBufferCache_.emplace(name,SplitCachedBuffer{b,bytes});return b;};
         const auto make=[&](std::size_t bytes,const std::string& name){return cachedBuffer(bytes,name,rhi::MemoryDomain::Upload);};
@@ -1739,7 +1748,7 @@ public:
             if(!device_->bind_compute_bind_group(cmd,0U,st.group,error)||!device_->dispatch(cmd,st.pipeline,groups,1U,1U,error))return false;
             if(wantGpuTs && !device_->write_timestamp(cmd,gpuTimestamps_,1U,error))return false;
             const auto fence=device_->submit(cmd,error);
-            if(!fence||!device_->fence_complete(fence))return false;
+            if(!fence||!device_->wait(fence, error))return false;
             if(wantGpuTs){
                 double ms=0.0;
                 if(!resolve_timestamp_pair(0U,1U,ms,error))return false;
@@ -1762,7 +1771,7 @@ public:
                (!wantGpuTs||device_->write_timestamp(cmd,gpuTimestamps_,1U,error))&&
                device_->transition_texture(cmd,depth_,ResourceState::ShaderRead,ResourceState::DepthWrite,error)){
                 const auto fence=device_->submit(cmd,error);
-                traceOk=fence&&device_->fence_complete(fence)&&(!wantGpuTs||resolve_timestamp_pair(0U,1U,gpuTraceMs,error));
+                traceOk=fence&&device_->wait(fence, error)&&(!wantGpuTs||resolve_timestamp_pair(0U,1U,gpuTraceMs,error));
             }}
         {std::string ignored;(void)device_->destroy_bind_group(traceGroup,&ignored);}if(!traceOk)return fail();
         mark("trace", wantGpuTs ? gpuTraceMs : -1.0);
@@ -1791,7 +1800,7 @@ public:
            (wantGpuTs && !device_->write_timestamp(cmd,gpuTimestamps_,1U,error))||
            !device_->transition_texture(cmd,giTexture_,ResourceState::ShaderWrite,ResourceState::ShaderRead,error)||
            !device_->transition_texture(cmd,depth_,ResourceState::ShaderRead,ResourceState::DepthWrite,error))return fail();
-        const auto upFence=device_->submit(cmd,error);if(!upFence||!device_->fence_complete(upFence))return fail();
+        const auto upFence=device_->submit(cmd,error);if(!upFence||!device_->wait(upFence, error))return fail();
         if(wantGpuTs && !resolve_timestamp_pair(0U,1U,gpuUpsampleMs,error))return fail();
         mark("GPU gather and upsample", wantGpuTs ? (gpuGatherMs + gpuUpsampleMs) : -1.0);
         if(wantGpuTs){
@@ -1860,7 +1869,7 @@ public:
         rhi::BindGroupHandle group{};bool ok=input&&table&&result&&diag;
         if(ok)ok=device_->write_buffer(input,0U,std::as_bytes(std::span(candidates)),error)&&device_->write_buffer(table,0U,std::as_bytes(std::span(empty)),error)&&device_->write_buffer(diag,0U,std::as_bytes(std::span(counters)),error);
         if(ok){rhi::BindGroupDesc gd;gd.layout=splitProbeLayout_;gd.entries={{0U,input,{},0U,inputBytes,{}},{1U,table,{},0U,slotBytes,{}},{2U,result,{},0U,resultBytes,{}},{3U,diag,{},0U,sizeof(counters),{}}};group=device_->create_bind_group(gd,error);ok=static_cast<bool>(group);}
-        if(ok){const auto cmd=device_->begin_commands(rhi::QueueKind::Compute,"split RC player probes",error);ok=static_cast<bool>(cmd)&&device_->bind_compute_bind_group(cmd,0U,group,error)&&device_->dispatch(cmd,splitProbePipeline_,static_cast<std::uint32_t>((candidates.size()+63U)/64U),1U,1U,error);if(ok){const auto fence=device_->submit(cmd,error);ok=static_cast<bool>(fence)&&device_->fence_complete(fence);}}
+        if(ok){const auto cmd=device_->begin_commands(rhi::QueueKind::Compute,"split RC player probes",error);ok=static_cast<bool>(cmd)&&device_->bind_compute_bind_group(cmd,0U,group,error)&&device_->dispatch(cmd,splitProbePipeline_,static_cast<std::uint32_t>((candidates.size()+63U)/64U),1U,1U,error);if(ok){const auto fence=device_->submit(cmd,error);ok=static_cast<bool>(fence)&&device_->wait(fence, error);}}
         if(ok)ok=device_->read_buffer(table,0U,std::as_writable_bytes(std::span(keys)),error)&&device_->read_buffer(result,0U,std::as_writable_bytes(std::span(assignments)),error)&&device_->read_buffer(diag,0U,std::as_writable_bytes(std::span(counters)),error);
         if(ok){const auto occupied=std::count_if(keys.begin(),keys.end(),[](std::uint32_t key){return key!=0U;});
             std::array<std::size_t,4> levels{};std::size_t directionBins=0;
@@ -1906,7 +1915,7 @@ public:
                device_->bind_compute_bind_group(cmd,0U,aoGroup_,error)&&device_->bind_compute_bind_group(cmd,1U,group,error)&&
                device_->dispatch(cmd,splitTracePipeline_,static_cast<std::uint32_t>((rays.size()+63U)/64U),1U,1U,error)&&
                device_->transition_texture(cmd,depth_,ResourceState::ShaderRead,ResourceState::DepthWrite,error);
-            if(ok){const auto fence=device_->submit(cmd,error);ok=static_cast<bool>(fence)&&device_->fence_complete(fence);}}
+            if(ok){const auto fence=device_->submit(cmd,error);ok=static_cast<bool>(fence)&&device_->wait(fence, error);}}
         std::vector<SplitTraceOutput> results(rays.size());if(ok)ok=device_->read_buffer(output,0U,std::as_writable_bytes(std::span(results)),error);
         if(ok){std::size_t hits=0,invalid=0;for(const auto& result:results){if(result.hit[3]>=0)++hits;
                 for(unsigned channel=0;channel<3;++channel)if(!std::isfinite(result.hit[channel])||!std::isfinite(result.sky[channel]))++invalid;}
@@ -1954,7 +1963,7 @@ public:
         if (!replacement) return false;
         std::string ignored;
         if (gridBuffer_) {
-            device_->wait_idle();
+            device_->before_reuse();
             if (aoGroup_) { (void)device_->destroy_bind_group(aoGroup_, &ignored); aoGroup_ = {}; }
             (void)device_->destroy_buffer(gridBuffer_, &ignored);
         }
@@ -2094,11 +2103,11 @@ public:
             if (top > floor + 0.02F && std::max(x1 - x0, z1 - z0) < 24.0F * (top - floor)) casters.push_back(draw);
         }
         render::LiveEnvironmentFrameDesc pass; pass.depthTarget = planarDepth_; pass.width = width_; pass.height = height_; pass.frameConstants = pressed; pass.polygonDraws = casters; pass.cameraWorldPosition = camera.position;
-        pass.drawSkybox = false; pass.drawMaterials = false; pass.drawShadowCasters = false; pass.depthPrepassOnly = true; if (foliageDrawn_) pass.extraGeometry = foliage_.get();
+        pass.drawSkybox = false; pass.drawMaterials = false; pass.drawShadowCasters = false; pass.depthPrepassOnly = true; pass.skipHidden = options_.skipHidden; if (foliageDrawn_) pass.extraGeometry = foliage_.get();
         // The passes of a frame share one buffer of camera and object constants, and this one needs its own values in it
-        device_->wait_idle();
+        device_->before_reuse();
         render::LiveEnvironmentFrameStats unused; const bool drawn = render::record_live_environment_frame(*device_, lighting_, plan, atlas_, live_, pass, unused, nullptr, error);
-        device_->wait_idle(); return drawn;
+        device_->before_reuse(); return drawn;
     }
 
     // Depth pre-pass, then the screen-sized passes that read it: ambient occlusion (aoTexture_)
@@ -2148,6 +2157,7 @@ public:
         prepass.drawMaterials = false;
         prepass.drawShadowCasters = false;
         prepass.depthPrepassOnly = true;
+        prepass.skipHidden = options_.skipHidden;
         if (foliageDrawn_) prepass.extraGeometry = foliage_.get();
         const bool gpuTs = gpu_timestamps_enabled();
         prepass.measureGpuTimestamps = gpuTs;
@@ -2368,7 +2378,7 @@ public:
         const auto fence = device_->submit(commands, error);
         if (!fence) return false;
         if (!timedSpans.empty()) {
-            if (!device_->fence_complete(fence)) return false;
+            if (!device_->wait(fence, error)) return false;
             std::vector<std::uint64_t> ticks(nextTsSlot);
             if (!device_->resolve_timestamps(gpuTimestamps_, 0U, ticks, error)) return false;
             stats_.gpu.valid = true;
@@ -2377,7 +2387,7 @@ public:
         }
         if (captureSurfaces) {
             std::vector<SplitSurfaceSample> samples(splitSurfaceCount_);
-            if (!device_->fence_complete(fence) || !device_->read_buffer(splitSurfaceBuffer_, 0U,
+            if (!device_->wait(fence, error) || !device_->read_buffer(splitSurfaceBuffer_, 0U,
                     std::as_writable_bytes(std::span(samples)), error)) return false;
             const auto visible=std::count_if(samples.begin(), samples.end(), [](const SplitSurfaceSample& surface) {
                 return surface.position[3] > 0.5F && std::isfinite(surface.position[0]) &&
@@ -2417,8 +2427,17 @@ public:
         return true;
     }
 
+    // Read from the card when someone asks, not after every frame
     [[nodiscard]] const Rgba8Image* readback() const noexcept override {
-        return rendered_ && captured_ ? &frame_ : nullptr;
+        if (!rendered_ || !captured_) return nullptr;
+        if (unread_) {
+            std::string why;
+            if (!device_->read_texture(capture_, 0U, 0U, std::as_writable_bytes(std::span(frame_.pixels)), static_cast<std::size_t>(frame_.width) * 4U, &why)) {
+                std::fprintf(stderr, "dve_player: cannot read the frame back: %s\n", why.c_str()); return nullptr;
+            }
+            unread_ = false;
+        }
+        return &frame_;
     }
     [[nodiscard]] PlayerRenderStats last_stats() const noexcept override { return stats_; }
 
@@ -2436,6 +2455,7 @@ private:
     };
     struct PolygonMesh {
         std::uint64_t contentHash{};
+        std::uint64_t deformation{};
         std::unique_ptr<render::MeshRhiMirror> mirror;
         std::uint64_t lastFrame{};
         std::unique_ptr<CookedPolygonAsset> bound;   // a copy whose materials' own pictures are bound as textures
@@ -2516,7 +2536,7 @@ private:
         if(unchanged)return true;
         // Cubemap views can be referenced by multiple queued frames: retire
         // their work before swapping. Nothing is uploaded on steady frames.
-        device_->wait_idle();
+        device_->before_reuse();
         // Retire descriptor sets before destroying views they reference.
         // The live renderer normally reclaims these on its next frame,
         // but capture replacement happens before that call.
@@ -2645,7 +2665,7 @@ private:
                         inscatter[texel] = float_to_half(in.x); inscatter[texel + 1U] = float_to_half(in.y);
                         inscatter[texel + 2U] = float_to_half(in.z); inscatter[texel + 3U] = float_to_half(1.0F);
                     }
-            device_->wait_idle();
+            device_->before_reuse();
             if (!device_->write_texture(aerialTransmittance_, 0U, 0U, std::as_bytes(std::span(transmittance)),
                                         static_cast<std::size_t>(width) * 8U, error) ||
                 !device_->write_texture(aerialInscatter_, 0U, 0U, std::as_bytes(std::span(inscatter)),
@@ -2671,7 +2691,7 @@ private:
                 if(fit && fit->coefficients.validate()) {
                     // The fit never mutates GPU state. Swap its completed result
                     // only when all previously submitted draws have retired.
-                    device_->wait_idle();
+                    device_->before_reuse();
                     if(!render::update_environment_she_probe(
                            *device_, &fit->coefficients, lighting_, error))return false;
                 } else {
@@ -2714,7 +2734,7 @@ private:
             key.insert(key.end(), {sunLight.x, sunLight.y, sunLight.z, environment.sunDisc});
         }
         if (lighting_.valid() && key == skyKey_) return poll_she_fit(error);
-        device_->wait_idle();
+        device_->before_reuse();
         const bool studio = environment.studioLamps && !physical, sameSize = studio == bakedStudio_;
         const EnvironmentLightingAsset asset = sky_environment_asset(sky_, studio);
         bakedStudio_ = studio;
@@ -2795,19 +2815,37 @@ private:
         return &mesh;
     }
 
+    // What the materials of a mesh with its pictures bound to it are kept under. A bent mesh stands for the one it was bent
+    // from, so characters of one model share their pictures, whichever pose each of them is seen in first.
+    static std::uint64_t bound_content_hash(const CookedPolygonAsset& asset, CookedPolygonAsset& bound) {
+        if (asset.deformation == 0U) return polygon_asset_content_hash(bound);
+        std::vector<PolygonVertex> pose; pose.swap(bound.vertices);
+        const PolygonBounds bounds = std::exchange(bound.bounds, PolygonBounds{});
+        const std::uint64_t pictures = polygon_asset_content_hash(bound);
+        bound.vertices.swap(pose); bound.bounds = bounds;
+        return pictures ^ (asset.contentHash * 0x9E3779B97F4A7C15ULL);
+    }
+
     PolygonMesh* polygon_mesh(const CookedPolygonAsset& asset, std::string* error) {
         auto& mesh = polygonMeshes_[&asset];
         mesh.lastFrame = frameIndex_;
-        if (mesh.mirror && mesh.contentHash == asset.contentHash) return &mesh;
-        if (mesh.contentHash != 0U) forget_asset(mesh.bound ? mesh.bound->contentHash : mesh.contentHash);
+        if (mesh.mirror && mesh.contentHash == asset.contentHash) {
+            if (mesh.deformation == asset.deformation) return &mesh;
+            // Another pose of the same mesh: its materials and pictures stay where they are
+            if (mesh.bound) { mesh.bound->vertices = asset.vertices; mesh.bound->bounds = asset.bounds; mesh.bound->deformation = asset.deformation; }
+            if (!mesh.mirror->upload_vertices(mesh.bound ? *mesh.bound : asset, error)) return nullptr;
+            mesh.deformation = asset.deformation;
+            return &mesh;
+        }
+        if (mesh.contentHash != 0U) forget_polygon_materials(mesh);
         if (!mesh.mirror) mesh.mirror = std::make_unique<render::MeshRhiMirror>(*device_);
         mesh.bound.reset();
         if (std::any_of(asset.materials.begin(), asset.materials.end(), [](const VoxelMaterialDefinition& m) { return m.baseColorMap || m.ormMap || m.emissiveMap || m.normalMap; })) {
             auto copy = std::make_unique<CookedPolygonAsset>(asset);
-            if (render::bind_voxel_texture_maps(*copy)) { copy->contentHash = polygon_asset_content_hash(*copy); mesh.bound = std::move(copy); }
+            if (render::bind_voxel_texture_maps(*copy)) { copy->contentHash = bound_content_hash(asset, *copy); mesh.bound = std::move(copy); }
         }
         if (!mesh.mirror->upload(mesh.bound ? *mesh.bound : asset, error)) return nullptr;
-        mesh.contentHash = asset.contentHash;
+        mesh.contentHash = asset.contentHash; mesh.deformation = asset.deformation;
         return &mesh;
     }
 
@@ -2820,7 +2858,8 @@ private:
         std::string why;
         // Pictures that are kept or compared must not depend on how fast the driver is
         const bool wait = options_.captureFrames || options_.surface.kind == platform::NativeSurfaceKind::Unavailable;
-        const rhi::PipelineBuildState state = crystals_->prepare(wait, *object.crystals, &why);
+        const bool guide = options_.denoiser != nullptr && options_.temporalAntiAliasing;
+        const rhi::PipelineBuildState state = crystals_->prepare(wait, guide, *object.crystals, &why);
         if (state == rhi::PipelineBuildState::Building) return false;
         CrystalPass::Split* split = state == rhi::PipelineBuildState::Failed ? nullptr : crystals_->split(object, cell, matrix, materials, &why);
         if (split == nullptr) {
@@ -2872,19 +2911,27 @@ private:
         if (live_.shadowMaterials) (void)live_.shadowMaterials->invalidate_asset(contentHash, &ignored);
     }
 
+    // Characters of one model share the materials of the mesh they were bent from
+    void forget_polygon_materials(const PolygonMesh& mesh) {
+        const auto key = [](const PolygonMesh& m) { return m.bound ? m.bound->contentHash : m.contentHash; };
+        const std::uint64_t hash = key(mesh);
+        for (const auto& [asset, other] : polygonMeshes_) if (&other != &mesh && other.mirror && key(other) == hash) return;
+        forget_asset(hash);
+    }
+
     void prune_caches() {
         bool idle = false;
         if (crystals_) for (const std::uint64_t hash : crystals_->prune()) forget_asset(hash);
         for (auto it = voxelMeshes_.begin(); it != voxelMeshes_.end();) {
             if (it->second.lastFrame == frameIndex_) { ++it; continue; }
-            if (!idle) { device_->wait_idle(); idle = true; }
+            if (!idle) { device_->before_reuse(); idle = true; }
             forget_asset(it->second.asset.contentHash);
             it = voxelMeshes_.erase(it);
         }
         for (auto it = polygonMeshes_.begin(); it != polygonMeshes_.end();) {
             if (it->second.lastFrame == frameIndex_) { ++it; continue; }
-            if (!idle) { device_->wait_idle(); idle = true; }
-            forget_asset(it->second.bound ? it->second.bound->contentHash : it->second.contentHash);
+            if (!idle) { device_->before_reuse(); idle = true; }
+            forget_polygon_materials(it->second);
             it = polygonMeshes_.erase(it);
         }
     }
@@ -3001,7 +3048,7 @@ private:
             if (s.light != light) { into_slot(sunTexels_, slot, make_cloud_sun(field, cloud_sun_way(toSun, height)), kCloudSunAcross, kCloudSunHigh); s.light = light; lightNew = true; }
         }
         if (!shapesNew && !lightNew) return true;
-        device_->wait_idle(); cloudKey_.clear();
+        device_->before_reuse(); cloudKey_.clear();
         const bool first = shapes_[0].size[0] == 1U; if (first) drop_present_groups();
         if (first && !write_shape(1U, make_cloud_noise(), {kCloudFieldAcross, kCloudFieldHigh, kCloudFieldAcross}, "player cloud noise", error)) return false;
         if (shapesNew && !write_shape(0U, fieldTexels_, {kCloudFieldAcross, 2U * kCloudFieldHigh, kCloudFieldAcross}, "player cloud field", error)) return false;
@@ -3024,7 +3071,7 @@ private:
     }
     // Anew whenever the shadow atlas or the picture of the sky is another one. Those of a finished picture follow when they are needed.
     bool make_present_groups(std::string* error) {
-        if (presentGroup_) device_->wait_idle();
+        if (presentGroup_) device_->before_reuse();
         drop_present_groups();
         if (!ensure_no_shapes(error)) return false;
         presentGroup_ = present_group(hdrView_, presentConstants_, rtpView_, error);
@@ -3196,7 +3243,7 @@ private:
         const auto fence = device_->submit(commands, error);
         if (!fence) return false;
         if (timing) {
-            if (!device_->fence_complete(fence) || !resolve_timestamp_pair(0U, 1U, stats_.gpu.cloudMs, error)) return false;
+            if (!device_->wait(fence, error) || !resolve_timestamp_pair(0U, 1U, stats_.gpu.cloudMs, error)) return false;
             stats_.gpu.valid = true;
             recompute_gpu_total();
         }
@@ -3263,27 +3310,20 @@ private:
         if (!device_->transition_texture(commands, hdr_, ResourceState::ShaderRead, ResourceState::RenderTarget, error) ||
             !device_->transition_texture(commands, depth_, ResourceState::ShaderRead, ResourceState::DepthWrite, error) || !read_shadow_maps(commands, false, error))
             return false;
-        const ResourceState after = readBack ? ResourceState::CopySource : targetState;
-        if (after != ResourceState::RenderTarget &&
-            !device_->transition_texture(commands, target, ResourceState::RenderTarget, after, error)) return false;
+        if (targetState != ResourceState::RenderTarget &&
+            !device_->transition_texture(commands, target, ResourceState::RenderTarget, targetState, error)) return false;
         const rhi::FenceHandle fence = device_->submit(commands, error);
         if (!fence) return false;
         if (tonemapGpuTs) {
             double tonemapMs = 0.0;
-            if (!device_->fence_complete(fence) || !resolve_timestamp_pair(0U, 1U, tonemapMs, error)) return false;
+            if (!device_->wait(fence, error) || !resolve_timestamp_pair(0U, 1U, tonemapMs, error)) return false;
             stats_.gpu.valid = true;
             stats_.gpu.tonemapMs = tonemapMs;
             recompute_gpu_total();
         }
         lastFence_ = fence;
-        if (!readBack) return true;
-        if (!device_->read_texture(target, 0U, 0U, std::as_writable_bytes(std::span(frame_.pixels)),
-                                   static_cast<std::size_t>(width) * 4U, error)) return false;
-        captured_ = true;
-        const rhi::CommandListHandle back = device_->begin_commands(rhi::QueueKind::Graphics, "capture reset", error);
-        if (!back || !device_->transition_texture(back, target, ResourceState::CopySource, targetState, error))
-            return false;
-        return static_cast<bool>(device_->submit(back, error));
+        if (readBack) captured_ = unread_ = true; // readback() fetches it
+        return true;
     }
 
     bool create_aa_pipelines(std::string* error) {
@@ -3745,9 +3785,10 @@ private:
     Float3 skyColor_{};
     bool bakedStudio_{};
     std::uint32_t tonemapOperator_{};
-    Rgba8Image frame_;
+    mutable Rgba8Image frame_;
     bool rendered_{};
     bool captured_{};
+    mutable bool unread_{};    // the card has a newer picture than frame_
     // RealTimeParticle volume: light and transmittance at render size, composited by the present
     // pass. Cell buffers rotate so a frame still in flight keeps the cells it was recorded with.
     static constexpr std::size_t kRtpFrames = 3U;

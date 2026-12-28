@@ -163,6 +163,13 @@ enum class FrontFace : std::uint8_t { CounterClockwise, Clockwise };
 enum class CompareOp : std::uint8_t { NeverPass, Less, LessEqual, Equal, GreaterEqual, Greater, AlwaysPass };
 enum class BlendMode : std::uint8_t { Opaque, Alpha, Additive, Multiply };
 enum class PresentMode : std::uint8_t { Immediate, Mailbox, Fifo };
+// What to show pictures with, of what a surface offers. Who does not want to wait for the screen gets the other mode that
+// does not wait before Fifo, which every surface has: Intel's driver for Windows has no Mailbox.
+[[nodiscard]] constexpr PresentMode choose_present_mode(PresentMode wanted, bool hasImmediate, bool hasMailbox) noexcept {
+    if (wanted == PresentMode::Fifo || (!hasImmediate && !hasMailbox)) return PresentMode::Fifo;
+    if (wanted == PresentMode::Mailbox) return hasMailbox ? PresentMode::Mailbox : PresentMode::Immediate;
+    return hasImmediate ? PresentMode::Immediate : PresentMode::Mailbox;
+}
 enum class DeviceStatus : std::uint8_t { Ready, Lost };
 enum class PresentResult : std::uint8_t { Presented, Suboptimal, OutOfDate, DeviceLost, Error };
 
@@ -590,8 +597,17 @@ public:
     // Destroying it (or the device) first waits for the compiler. Devices without this compile at once.
     [[nodiscard]] virtual GraphicsPipelineHandle create_graphics_pipeline_async(
         const GraphicsPipelineDesc& desc, std::string* error = nullptr) { return create_graphics_pipeline(desc, error); }
+    // From now on create_graphics_pipeline() does not wait for the driver either, so that several shaders are translated at the
+    // same time. Such pipelines can be bound at once: submitting waits for the ones it draws with, and reports what went wrong.
+    virtual void build_pipelines_in_background(bool on) noexcept { (void)on; }
     [[nodiscard]] virtual PipelineBuildState graphics_pipeline_state(GraphicsPipelineHandle handle, std::string* error = nullptr) {
         (void)error; return handle ? PipelineBuildState::Ready : PipelineBuildState::Failed;
+    }
+    // graphics_pipeline_state(), but waits for the driver instead of answering Building. For
+    // callers that must know now whether the pipeline can be drawn with at all — a refusal
+    // learned here can still be fallen back from, where one learned at submit cannot.
+    [[nodiscard]] virtual PipelineBuildState wait_graphics_pipeline(GraphicsPipelineHandle handle, std::string* error = nullptr) {
+        return graphics_pipeline_state(handle, error);
     }
     virtual bool destroy_graphics_pipeline(GraphicsPipelineHandle handle,
                                            std::string* error = nullptr);
@@ -662,6 +678,17 @@ public:
     [[nodiscard]] virtual bool fence_complete(FenceHandle fence) const noexcept = 0;
     virtual bool wait(FenceHandle fence, std::string* error = nullptr) = 0;
     virtual void wait_idle() noexcept = 0;
+
+    // Overlap: submit() returns while the card still works, and the processor prepares the next frame meanwhile. All other
+    // calls mean the same as without it: a write reaches a buffer after the work submitted before it and ahead of the work
+    // submitted after it, what is destroyed is freed once the card is done with it, and reading back waits.
+    // False: this device always finishes a submission before it returns.
+    virtual bool set_overlap(bool on) { (void)on; return false; }
+    // Called once at the start of a frame; with overlap it waits until the frame before the last one is done.
+    virtual void begin_frame() noexcept {}
+    // Before a resource is written again or destroyed. Without overlap the same as wait_idle(); with it the device keeps
+    // track by itself and nothing has to wait.
+    virtual void before_reuse() noexcept { wait_idle(); }
 };
 
 [[nodiscard]] std::string_view backend_name(Backend backend) noexcept;

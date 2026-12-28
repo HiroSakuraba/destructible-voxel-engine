@@ -29,14 +29,14 @@ bool CrystalLightPass::supported() { return !shader_blobs::player_crystal_light_
 
 void CrystalLightPass::release_groups() {
     std::string ignored;
-    if (fence_) (void)device_.wait(fence_, &ignored);
+    if (fence_) device_.before_reuse();
     fence_ = {};
     for (const rhi::BindGroupHandle g : groups_) (void)device_.destroy_bind_group(g, &ignored);
     groups_.clear();
 }
 
 CrystalLightPass::~CrystalLightPass() {
-    device_.wait_idle(); release_groups(); std::string ignored;
+    device_.before_reuse(); release_groups(); std::string ignored;
     for (const rhi::BufferHandle b : {light_, constants_, tables_[0], tables_[1], tables_[2]}) if (b) (void)device_.destroy_buffer(b, &ignored);
     if (pipeline_) (void)device_.destroy_compute_pipeline(pipeline_, &ignored);
     for (const rhi::BindGroupLayoutHandle l : {specimenLayout_, workLayout_}) if (l) (void)device_.destroy_bind_group_layout(l, &ignored);
@@ -56,7 +56,7 @@ bool CrystalLightPass::make(std::uint32_t texels, std::size_t squares, std::stri
     if (!constants_ && !(constants_ = device_.create_buffer({2U * kSquares * kStride, BufferUsage::Constant, rhi::MemoryDomain::Upload, "crystal light work", ResourceState::ShaderRead}, error))) return false;
     if (light_ && texels == texels_ && squares <= room_) return true;
     std::size_t room = 4U; while (room < squares) room *= 2U;
-    device_.wait_idle(); release_groups(); std::string ignored; if (light_) (void)device_.destroy_buffer(light_, &ignored);
+    device_.before_reuse(); release_groups(); std::string ignored; if (light_) (void)device_.destroy_buffer(light_, &ignored);
     texels_ = texels; room_ = std::min(room, kSquares); held_.assign(room_, {}); lightBytes_ = room_ * texels * texels * 12U;
     light_ = device_.create_buffer({lightBytes_, BufferUsage::Storage, rhi::MemoryDomain::DeviceLocal, "light through crystals", ResourceState::ShaderRead}, error);
     return static_cast<bool>(light_);

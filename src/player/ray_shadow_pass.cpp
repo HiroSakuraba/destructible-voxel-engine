@@ -40,7 +40,7 @@ void RayShadowPass::release_groups() { std::string ignored; for (Slot& s : slots
 void RayShadowPass::release_target() { std::string ignored; if (maskView_) (void)device_->destroy_texture_view(maskView_, &ignored); if (mask_) (void)device_->destroy_texture(mask_, &ignored); maskView_ = {}; mask_ = {}; }
 
 RayShadowPass::~RayShadowPass() {
-    device_->wait_idle(); std::string ignored; release_groups(); release_target();
+    device_->before_reuse(); std::string ignored; release_groups(); release_target();
     for (Slot& s : slots_) if (s.constants) (void)device_->destroy_buffer(s.constants, &ignored);
     if (holes_) (void)device_->destroy_buffer(holes_, &ignored);
     if (rays_) (void)device_->destroy_ray_structure(rays_, &ignored);
@@ -59,7 +59,7 @@ bool RayShadowPass::prepare(const RayShadowFrame& frame, std::string* error) {
         d.colorFormat = TextureFormat::RGBA8Unorm; d.depthFormat = std::nullopt; d.cullMode = CullMode::Disabled; d.depthTest = false; d.depthWrite = false; if (!(pipeline_ = device_->create_graphics_pipeline(d, error))) return false;
     }
     if (!mask_ || width_ != frame.width || height_ != frame.height) {
-        if (mask_) device_->wait_idle(); release_target(); width_ = frame.width; height_ = frame.height;
+        if (mask_) device_->before_reuse(); release_target(); width_ = frame.width; height_ = frame.height;
         TextureDesc m; m.format = TextureFormat::RGBA8Unorm; m.width = width_; m.height = height_; m.usage = TextureUsage::RenderTarget | TextureUsage::Sampled; m.initialState = ResourceState::ShaderRead; m.debugName = "ray-traced shadows";
         if (!(mask_ = device_->create_texture(m, error)) || !(maskView_ = device_->create_texture_view({mask_, 0U, 1U, 0U, 1U, "ray-traced shadow view"}, error))) return false;
     }
@@ -69,7 +69,7 @@ bool RayShadowPass::prepare(const RayShadowFrame& frame, std::string* error) {
 bool RayShadowPass::update_scene(const std::vector<render::ShadowThing>& things, std::string* error) {
     std::uint64_t key = 1U; for (const auto& t : things) if (t.casts) { key = mix(key, t.shape->stamp * 2U + (t.dissolves ? 1U : 0U)); for (const float v : t.toWorld) key = mix(key, std::bit_cast<std::uint32_t>(v)); }
     if (rays_ && key == key_) return true;
-    device_->wait_idle(); std::string ignored; release_groups(); // they hold what changes now
+    device_->before_reuse(); std::string ignored; release_groups(); // they hold what changes now
     std::vector<rhi::RayInstance> instances; std::vector<std::uint32_t> table, words; std::map<std::uint64_t, std::uint32_t> placed;
     std::size_t count = 0U; for (const auto& t : things) if (t.casts) ++count; count = std::min<std::size_t>(count, 0x7FFFFFU); table.reserve(count);
     for (const auto& t : things) {
@@ -115,7 +115,7 @@ bool RayShadowPass::record(const PlayerRenderView& view, const RayShadowFrame& f
     c.rays = {static_cast<float>(std::clamp(frame.rays, 1U, 64U)), things.empty() ? 1.0F : std::sqrt((high.x - low.x) * (high.x - low.x) + (high.y - low.y) * (high.y - low.y) + (high.z - low.z) * (high.z - low.z)) + 1.0F, 0.0F, 0.0F};
     for (std::size_t i = 0; i < 3U; ++i) { const ExactShadowLight& l = frame.lights.lights[i]; c.lights[i] = {l.at.x, l.at.y, l.at.z, l.on ? std::max(l.radius, 0.0F) : -1.0F}; }
     if (!device_->write_buffer(slot.constants, 0U, std::as_bytes(std::span(&c, 1U)), error)) return false;
-    if (slot.group && !(slot.depth == frame.depthView)) { device_->wait_idle(); (void)device_->destroy_bind_group(slot.group, &ignored); slot.group = {}; }
+    if (slot.group && !(slot.depth == frame.depthView)) { device_->before_reuse(); (void)device_->destroy_bind_group(slot.group, &ignored); slot.group = {}; }
     if (!slot.group) {
         rhi::BindGroupDesc g; g.layout = layout_; g.debugName = "ray-traced shadows"; rhi::BindGroupEntry scene; scene.binding = 3U; scene.rays = rays_;
         g.entries = {{0U, {}, frame.depthView, 0U, 0U, frame.sampler}, {1U, frame.screenConstants, {}, 0U, frame.screenConstantBytes, {}}, {2U, slot.constants, {}, 0U, sizeof(Constants), {}}, scene, {4U, holes_, {}, 0U, holeBytes_, {}}};

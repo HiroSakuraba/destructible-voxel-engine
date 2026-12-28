@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <optional>
@@ -616,7 +617,7 @@ private:
     const CookedPolygonAsset* scaled_polygon(const CookedPolygonAsset& source, float scale) {
         // GameWorld supplies immutable cooked assets. A content change publishes
         // a new hash; unhashed caller assets are fingerprinted here each frame.
-        const auto hash=source.contentHash ? source.contentHash : polygon_asset_content_hash(source);
+        const auto hash=polygon_geometry_key(source);
         auto [it,inserted]=polygonCache_.try_emplace(hash);
         auto& entry=it->second;
         if (inserted) {
@@ -627,7 +628,9 @@ private:
             entry.asset.bounds.minimum = multiply(entry.asset.bounds.minimum, scale);
             entry.asset.bounds.maximum = multiply(entry.asset.bounds.maximum, scale);
             // Preserve hash validation after converting vertices into voxel units.
-            entry.asset.contentHash = polygon_asset_content_hash(entry.asset);
+            // A bent copy has the pictures of every other pose, and keeps what was made from them.
+            if (source.deformation != 0U) entry.asset.contentHash = source.contentHash ^ (0x9E3779B97F4A7C15ULL * (1U + std::uint64_t{std::bit_cast<std::uint32_t>(scale)}));
+            else entry.asset.contentHash = polygon_asset_content_hash(entry.asset);
         }
         entry.lastFrame=polygonFrame_;
         return &entry.asset;

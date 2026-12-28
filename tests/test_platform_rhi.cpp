@@ -15,6 +15,16 @@ void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
 
+// Without waiting for the screen: whichever of the two modes a driver has, and Fifo only where it has neither.
+void test_present_mode_choice() {
+    using namespace dve::rhi; using enum PresentMode;
+    for (const bool immediate : {false, true}) for (const bool mailbox : {false, true}) {
+        require(choose_present_mode(Fifo, immediate, mailbox) == Fifo, "waiting for the screen was not kept");
+        require(choose_present_mode(Mailbox, immediate, mailbox) == (mailbox ? Mailbox : immediate ? Immediate : Fifo), "wrong mode in place of mailbox");
+        require(choose_present_mode(Immediate, immediate, mailbox) == (immediate ? Immediate : mailbox ? Mailbox : Fifo), "wrong mode in place of immediate");
+    }
+}
+
 void test_headless_host_contract() {
     using namespace dve::platform;
     HeadlessApplicationHost host;
@@ -321,6 +331,7 @@ void test_brickmap_rhi_publication() {
 
 int main() {
     try {
+        test_present_mode_choice();
         test_headless_host_contract();
         test_null_rhi_lifetime_and_copy();
         test_null_rhi_bind_group_contract();

@@ -84,6 +84,34 @@ bool finish_shadow_shape(ShadowShape& s) {
     return true;
 }
 
+namespace {
+std::uint64_t pose_stamp(const ShadowShape& s) noexcept {
+    std::uint64_t h = mix(s.layout, s.corners.size()); for (const Float3& p : s.corners) h = mix(mix(h, static_cast<std::uint64_t>(std::bit_cast<std::uint32_t>(p.x)) << 32U | std::bit_cast<std::uint32_t>(p.y)), std::bit_cast<std::uint32_t>(p.z));
+    return h;
+}
+}
+
+bool finish_bending_shape(ShadowShape& s) {
+    if (!finish_shadow_shape(s)) return false;
+    std::uint64_t h = mix(s.indices.size(), s.thin ? 3U : 2U); for (const std::uint32_t i : s.indices) h = mix(h, i);
+    for (const std::uint8_t c : s.cut) h = mix(h, c);
+    for (const auto& uv : s.uvs) h = mix(h, static_cast<std::uint64_t>(std::bit_cast<std::uint32_t>(uv[0])) << 32U | std::bit_cast<std::uint32_t>(uv[1]));
+    for (const auto& p : s.pictures) { h = mix(h, static_cast<std::uint64_t>(p.width) << 32U | p.height); for (const std::uint8_t c : p.cover) h = mix(h, c); }
+    s.layout = std::max<std::uint64_t>(h, 1U); s.stamp = pose_stamp(s); return true;
+}
+
+bool bend_shadow_shape(ShadowShape& s) {
+    for (const Float3& p : s.corners) if (!std::isfinite(p.x + p.y + p.z)) return false;
+    for (auto& side : s.sides) { const std::size_t t = 3U * static_cast<std::size_t>(side.which); const Float3 a = s.corners[s.indices[t]]; side.a = a; side.u = minus(s.corners[s.indices[t + 1U]], a); side.v = minus(s.corners[s.indices[t + 2U]], a); }
+    for (std::size_t n = s.nodes.size(); n-- > 0U;) { // halves come after what they are halves of
+        Node& node = s.nodes[n]; Box all;
+        if (node.count == 0U) for (std::uint32_t k = 0; k < 2U; ++k) all.add({s.nodes[node.first + k].low, s.nodes[node.first + k].high});
+        else for (std::uint32_t i = node.first; i < node.first + node.count; ++i) for (std::size_t k = 0; k < 3U; ++k) { const Float3 p = s.corners[s.indices[3U * static_cast<std::size_t>(s.sides[i].which) + k]]; all.add({p, p}); }
+        node.low = all.low; node.high = all.high;
+    }
+    s.low = s.nodes[0].low; s.high = s.nodes[0].high; s.stamp = pose_stamp(s); return true;
+}
+
 ShadowTriangles::ShadowTriangles(std::vector<ShadowThing> things) : things_(std::move(things)) {
     std::erase_if(things_, [](const ShadowThing& t) { return t.shape == nullptr || t.shape->nodes.empty(); });
     std::vector<Box> boxes; Box all;

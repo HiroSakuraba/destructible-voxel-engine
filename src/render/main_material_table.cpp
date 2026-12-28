@@ -438,7 +438,7 @@ bool MainMaterialDescriptorTable::publish_normal_binding(
     // reference the previous bind group. Frames are fenced asynchronously by the renderer, so
     // the format flag, the view and the old group may only change once the GPU is idle;
     // otherwise an in-flight frame could decode an RGBA view as BC5 (or use a destroyed set).
-    device_.wait_idle();
+    device_.before_reuse();
     if (!device_.write_buffer(descriptor.mappingRecordBuffer, descriptor.mappingRecordOffset,
                               std::as_bytes(std::span(&updated, 1U)), &local)) {
         (void)device_.destroy_bind_group(next, nullptr);

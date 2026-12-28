@@ -213,6 +213,7 @@ add_library(dve_core
     src/gpu_material_surface_detail.cpp
     src/gpu_material_mapping.cpp
     src/render_environment.cpp
+    src/scene_looks.cpp
     src/material_bake_options.cpp
     src/gpu_render_environment.cpp
     src/dvox.cpp
@@ -2138,7 +2139,7 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
             set(_dve_player_spv)
             foreach(_shader IN ITEMS live_ibl_material_vs live_ibl_material_ps live_environment_skybox_vs
                                      live_environment_skybox_ps live_csm_caster_vs live_csm_caster_ps
-                                     player_present_vs player_present_ps player_cloud_ps player_wet_map_ps player_lightning_vs player_lightning_ps player_rtp_volume_ps player_fog_ps player_screen_shadow_ps player_ray_shadow_ps player_stencil_volume_vs player_stencil_depth_ps player_stencil_mark_ps player_virtual_shadow_pages_cs player_crystal_light_cs player_finish_ps player_effects_ps player_crystal_vs player_crystal_ps player_stone_ps player_crystal_guide_ps player_crystal_depth_ps player_crystal_copy_ps player_ssao_ps player_traced_ao_ps player_traced_gi_ps player_rc_cascade_ps player_rc_gather_ps player_gi_temporal_ps player_gi_upsample_ps player_split_rc_surface_cs player_split_rc_trace_cs player_split_rc_upsample_cs player_split_rc_clear_cs player_split_rc_prepare_cs player_split_rc_weighted_merge_cs split_rc_probe_assign_cs split_rc_intervals_cs split_rc_compact_offsets_cs split_rc_build_queries_cs split_rc_accumulate_cs split_rc_resolve_cs split_rc_spatial_merge_cs split_rc_scatter_cs split_rc_diffuse_gather_cs player_foliage_vs player_foliage_shadow_vs player_foliage_depth_ps player_foliage_ps player_temporal_aa_ps)
+                                     player_present_vs player_present_ps player_cloud_ps player_wet_map_ps player_lightning_vs player_lightning_ps player_rtp_volume_ps player_fog_ps player_screen_shadow_ps player_ray_shadow_ps player_stencil_volume_vs player_stencil_depth_ps player_stencil_mark_ps player_virtual_shadow_pages_cs player_crystal_light_cs player_finish_ps player_effects_ps player_crystal_vs player_crystal_ps player_stone_ps player_clear_ps player_gem_ps player_opal_ps player_crystal_guide_ps player_crystal_depth_ps player_crystal_copy_ps player_ssao_ps player_traced_ao_ps player_traced_gi_ps player_rc_cascade_ps player_rc_gather_ps player_gi_temporal_ps player_gi_upsample_ps player_split_rc_surface_cs player_split_rc_trace_cs player_split_rc_upsample_cs player_split_rc_clear_cs player_split_rc_prepare_cs player_split_rc_weighted_merge_cs split_rc_probe_assign_cs split_rc_intervals_cs split_rc_compact_offsets_cs split_rc_build_queries_cs split_rc_accumulate_cs split_rc_resolve_cs split_rc_spatial_merge_cs split_rc_scatter_cs split_rc_diffuse_gather_cs player_foliage_vs player_foliage_shadow_vs player_foliage_depth_ps player_foliage_ps player_temporal_aa_ps)
                 if(_shader MATCHES "_vs$")
                     set(_profile vs_6_0)
                 elseif(_shader MATCHES "_cs$")
@@ -2155,7 +2156,7 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
                     list(APPEND _shader_defines -DDVE_SPLIT_RC_DXC=1)
                 endif()
                 set(_shader_headers ${_dve_player_shader_headers})
-                if(_shader MATCHES "^player_crystal_" OR _shader STREQUAL "player_stone_ps")
+                if(_shader MATCHES "^player_(crystal_|(clear|gem|opal|stone)_ps$)")
                     list(APPEND _shader_headers ${_dve_player_crystal_headers} "${CMAKE_CURRENT_SOURCE_DIR}/shaders/player_crystal_ps.hlsl")
                     if(NOT _shader STREQUAL "player_stone_ps") # the only one that has the solid stones
                         list(REMOVE_ITEM _shader_headers "${CMAKE_CURRENT_SOURCE_DIR}/shaders/crystal/player_stone.hlsli")
@@ -2780,6 +2781,10 @@ if(DVE_BUILD_TESTS)
     target_link_libraries(dve_render_environment_tests PRIVATE dve::core)
     add_test(NAME dve_render_environment_tests COMMAND dve_render_environment_tests)
 
+    add_executable(dve_scene_looks_tests tests/test_scene_looks.cpp)
+    target_link_libraries(dve_scene_looks_tests PRIVATE dve::core)
+    add_test(NAME dve_scene_looks_tests COMMAND dve_scene_looks_tests)
+
     if(DVE_BUILD_AUDIO_SYNTH)
         add_executable(dve_audio_synth_tests tests/test_audio_synth.cpp)
         target_link_libraries(dve_audio_synth_tests PRIVATE dve::audio_synth)
@@ -3346,6 +3351,10 @@ if(DVE_BUILD_TESTS)
             target_link_libraries(dve_player_water_tests PRIVATE dve::player_runtime)
             add_test(NAME dve_player_water_tests COMMAND dve_player_water_tests)
             set_tests_properties(dve_player_water_tests PROPERTIES FAIL_REGULAR_EXPRESSION "\\[dve vulkan error\\]")
+            add_executable(dve_crystal_pass_prepare_tests tests/test_crystal_pass_prepare.cpp)
+            target_link_libraries(dve_crystal_pass_prepare_tests PRIVATE dve::player_runtime)
+            target_include_directories(dve_crystal_pass_prepare_tests PRIVATE src/player)
+            add_test(NAME dve_crystal_pass_prepare_tests COMMAND dve_crystal_pass_prepare_tests)
             add_executable(dve_effects_scene_tests tests/test_effects_scene.cpp)
             target_link_libraries(dve_effects_scene_tests PRIVATE dve::player_runtime)
             add_test(NAME dve_effects_scene_tests COMMAND dve_effects_scene_tests)

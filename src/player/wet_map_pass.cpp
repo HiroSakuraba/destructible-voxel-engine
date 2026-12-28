@@ -8,14 +8,14 @@
 namespace dve::player {
 
 void WetMapPass::release_textures() {
-    std::string ignored; device_->wait_idle(); ready_ = false; across_ = 0U;
+    std::string ignored; device_->before_reuse(); ready_ = false; across_ = 0U;
     for (Slot& s : slots_) if (s.group) { (void)device_->destroy_bind_group(s.group, &ignored); s.group = {}; }
     for (auto& v : views_) if (v) { (void)device_->destroy_texture_view(v, &ignored); v = {}; }
     for (auto& t : textures_) if (t) { (void)device_->destroy_texture(t, &ignored); t = {}; }
 }
 
 WetMapPass::~WetMapPass() {
-    std::string ignored; device_->wait_idle();
+    std::string ignored; device_->before_reuse();
     for (Slot& s : slots_) { if (s.group) (void)device_->destroy_bind_group(s.group, &ignored); if (s.constants) (void)device_->destroy_buffer(s.constants, &ignored); }
     release_textures();
     if (pipeline_) (void)device_->destroy_graphics_pipeline(pipeline_, &ignored);
@@ -44,7 +44,7 @@ bool WetMapPass::record(const WetMapFrame& frame, std::string* error) {
     }
     const std::size_t next = 1U - latest_; slot_ = (slot_ + 1U) % kFrames; Slot& slot = slots_[slot_]; std::string ignored;
     if (!slot.constants && !(slot.constants = device_->create_buffer({sizeof(Constants), rhi::BufferUsage::Constant, rhi::MemoryDomain::Upload, "player wet map constants", rhi::ResourceState::ShaderRead}, error))) return false;
-    if (slot.group && !(slot.still == frame.stillView && slot.moving == frame.movingView && slot.before == views_[latest_])) { device_->wait_idle(); (void)device_->destroy_bind_group(slot.group, &ignored); slot.group = {}; }
+    if (slot.group && !(slot.still == frame.stillView && slot.moving == frame.movingView && slot.before == views_[latest_])) { device_->before_reuse(); (void)device_->destroy_bind_group(slot.group, &ignored); slot.group = {}; }
     if (!slot.group) {
         rhi::BindGroupDesc group; group.layout = layout_; group.debugName = "player wet map group";
         group.entries = {{0U, slot.constants, {}, 0U, sizeof(Constants), {}}, {1U, {}, frame.stillView, 0U, 0U, frame.sampler}, {2U, {}, frame.movingView, 0U, 0U, frame.sampler}, {3U, {}, views_[latest_], 0U, 0U, frame.sampler}};

@@ -71,6 +71,46 @@ void test() {
     check(load(path,gpu,loaded)&&loaded==source,"second save corrupted the cache");
     std::error_code ec;
     std::filesystem::remove_all(dir,ec);
+
+    // Reading the cache back while another compile lands in it: the fetch is refused for
+    // want of room (VK_INCOMPLETE) and must be asked again, not silently save nothing.
+    std::vector<std::byte> fetched;
+    int asks = 0;
+    const auto grows_once = [&](std::size_t* size, std::byte* data) {
+        ++asks;
+        if (data == nullptr) { *size = asks < 3 ? 64U : 96U; return CacheFetch::Success; }
+        if (*size < 96U) { *size = 96U; return CacheFetch::Incomplete; }
+        for (std::size_t i = 0; i < 96U; ++i) data[i] = static_cast<std::byte>(i);
+        *size = 96U;
+        return CacheFetch::Success;
+    };
+    check(fetch_driver_cache(grows_once, fetched) && fetched.size() == 96U &&
+          fetched[95] == static_cast<std::byte>(95), "grown cache was not fetched on the retry");
+    const auto shrinks = [](std::size_t* size, std::byte* data) {
+        if (data == nullptr) { *size = 128U; return CacheFetch::Success; }
+        for (std::size_t i = 0; i < 40U; ++i) data[i] = std::byte{7};
+        *size = 40U;
+        return CacheFetch::Success;
+    };
+    check(fetch_driver_cache(shrinks, fetched) && fetched.size() == 40U,
+          "cache that shrank while being read was not trimmed");
+    int incomplete_fetches = 0;
+    const auto always_grows = [&](std::size_t* size, std::byte* data) {
+        if (data == nullptr) { *size = 64U; return CacheFetch::Success; }
+        ++incomplete_fetches;
+        *size = 128U;
+        return CacheFetch::Incomplete;
+    };
+    check(!fetch_driver_cache(always_grows, fetched) && fetched.empty() &&
+          incomplete_fetches > 1 && incomplete_fetches <= 4,
+          "cache that never stops growing was not given up on, bounded");
+    const auto refused = [](std::size_t*, std::byte*) { return CacheFetch::Failed; };
+    check(!fetch_driver_cache(refused, fetched) && fetched.empty(), "refused cache fetch accepted");
+    const auto oversized = [](std::size_t* size, std::byte*) {
+        *size = kMaximumDriverCacheBytes + 1U;
+        return CacheFetch::Success;
+    };
+    check(!fetch_driver_cache(oversized, fetched) && fetched.empty(), "oversized cache fetch accepted");
 }
 }
 int main(){try{test();std::cout<<"PSO-1 cache validation PASS\n";return 0;}

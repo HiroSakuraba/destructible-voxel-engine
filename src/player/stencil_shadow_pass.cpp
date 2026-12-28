@@ -17,7 +17,7 @@ std::vector<std::byte> bytes(std::span<const std::byte> s) { return {s.begin(), 
 bool StencilShadowPass::supported(const rhi::IDevice& device) { return device.capabilities().depthClamp && device.texture_format_capabilities(rhi::TextureFormat::D32FloatS8Uint).depthStencil && !shader_blobs::player_stencil_volume_vs().empty(); }
 
 StencilShadowPass::~StencilShadowPass() {
-    device_->wait_idle(); std::string ignored; release_targets();
+    device_->before_reuse(); std::string ignored; release_targets();
     for (Slot& s : slots_) { if (s.group) (void)device_->destroy_bind_group(s.group, &ignored); for (const rhi::BufferHandle b : {s.corners, s.indices, s.constants}) if (b) (void)device_->destroy_buffer(b, &ignored); }
     for (const rhi::BindGroupHandle g : marks_) if (g) (void)device_->destroy_bind_group(g, &ignored);
     for (const rhi::BufferHandle b : keeps_) if (b) (void)device_->destroy_buffer(b, &ignored);
@@ -55,13 +55,13 @@ bool StencilShadowPass::prepare(const StencilShadowFrame& frame, std::string* er
         BindGroupDesc g; g.layout = markLayout_; g.debugName = "stencil shadow mark"; g.entries = {{0U, keeps_[i], {}, 0U, sizeof(keeps), {}}}; if (!(marks_[i] = device_->create_bind_group(g, error))) return false;
     }
     if (!mask_ || width_ != frame.width || height_ != frame.height) {
-        if (mask_) device_->wait_idle(); release_targets(); width_ = frame.width; height_ = frame.height;
+        if (mask_) device_->before_reuse(); release_targets(); width_ = frame.width; height_ = frame.height;
         TextureDesc d; d.format = TextureFormat::D32FloatS8Uint; d.width = width_; d.height = height_; d.usage = TextureUsage::DepthStencil; d.initialState = ResourceState::DepthWrite; d.debugName = "stencil shadow counts"; if (!(depth_ = device_->create_texture(d, error))) return false;
         TextureDesc m; m.format = TextureFormat::RGBA8Unorm; m.width = width_; m.height = height_; m.usage = TextureUsage::RenderTarget | TextureUsage::Sampled; m.initialState = ResourceState::ShaderRead; m.debugName = "stencil shadows"; if (!(mask_ = device_->create_texture(m, error))) return false;
         if (!(maskView_ = device_->create_texture_view({mask_, 0U, 1U, 0U, 1U, "stencil shadow view"}, error))) return false;
     }
     if (!depthGroup_ || !(depthGroupFor_ == frame.depthView)) {
-        std::string ignored; if (depthGroup_) { device_->wait_idle(); (void)device_->destroy_bind_group(depthGroup_, &ignored); }
+        std::string ignored; if (depthGroup_) { device_->before_reuse(); (void)device_->destroy_bind_group(depthGroup_, &ignored); }
         BindGroupDesc g; g.layout = depthLayout_; g.debugName = "stencil shadow depth"; g.entries = {{0U, {}, frame.depthView, 0U, 0U, frame.sampler}}; if (!(depthGroup_ = device_->create_bind_group(g, error))) return false;
         depthGroupFor_ = frame.depthView;
     }
@@ -70,8 +70,14 @@ bool StencilShadowPass::prepare(const StencilShadowFrame& frame, std::string* er
 
 std::shared_ptr<const render::ShadowEdges> StencilShadowPass::edges(const std::shared_ptr<const render::ShadowShape>& shape) {
     const std::uint64_t key = mix(shape->stamp, shape->thin ? 1U : 0U); auto& e = edges_[key]; e.second = call_;
-    if (!e.first) e.first = std::make_shared<const render::ShadowEdges>(render::find_shadow_edges(*shape));
-    return e.first;
+    if (e.first) return e.first;
+    if (shape->layout == 0U) { e.first = std::make_shared<const render::ShadowEdges>(render::find_shadow_edges(*shape)); return e.first; }
+    // Another pose of something that bends: the edges of the last one with the corners of this one
+    auto& last = bent_[mix(shape->layout, shape->thin ? 1U : 0U)]; std::shared_ptr<render::ShadowEdges> now;
+    if (last.first) { if (const auto old = edges_.find(last.second); old != edges_.end() && old->second.second < call_) edges_.erase(old); now = last.first.use_count() == 1 ? std::move(last.first) : std::make_shared<render::ShadowEdges>(*last.first); }
+    if (!now || !render::bend_shadow_edges(*shape, *now)) now = std::make_shared<render::ShadowEdges>(render::find_shadow_edges(*shape));
+    if (bent_.size() > 256U) bent_.clear();
+    bent_[mix(shape->layout, shape->thin ? 1U : 0U)] = {now, key}; e.first = now; return e.first;
 }
 
 bool StencilShadowPass::record(const PlayerRenderView& view, const StencilShadowFrame& frame, std::string* error) {
@@ -125,7 +131,7 @@ bool StencilShadowPass::record(const PlayerRenderView& view, const StencilShadow
     if (slot.key != key) {
         const auto room = [&](rhi::BufferHandle& b, std::size_t& has, std::size_t wants, rhi::BufferUsage usage, const char* name) {
             if (b && has >= wants) return true;
-            if (b) { device_->wait_idle(); (void)device_->destroy_buffer(b, &ignored); }
+            if (b) { device_->before_reuse(); (void)device_->destroy_buffer(b, &ignored); }
             has = wants + wants / 4U + 1024U; has -= has % 12U; b = device_->create_buffer({has, usage, rhi::MemoryDomain::Upload, name, ResourceState::ShaderRead}, error); return static_cast<bool>(b);
         };
         slot.key = 0U; if (!room(slot.corners, slot.cornerBytes, cornerCount * sizeof(Float3), rhi::BufferUsage::Vertex, "stencil shadow corners") || !room(slot.indices, slot.indexBytes, indexCount * 4U, rhi::BufferUsage::Index, "stencil shadow indices")) return false;

@@ -40,7 +40,7 @@ bool VirtualShadowPass::make(std::string* error) {
 }
 
 bool VirtualShadowPass::make_pool(std::uint32_t across, std::uint32_t down, std::string* error) {
-    if (pool_.valid()) { device_->wait_idle(); if (!render::destroy_cascaded_shadow_atlas(*device_, pool_, error)) return false; }
+    if (pool_.valid()) { device_->before_reuse(); if (!render::destroy_cascaded_shadow_atlas(*device_, pool_, error)) return false; }
     pages_.resize(across, down); render::CascadedShadowPlan plan; plan.settings.cascadeResolution = render::kVirtualShadowPageTexels; plan.settings.cascadeCount = 1U;
     plan.atlasWidth = across * render::kVirtualShadowPageTexels; plan.atlasHeight = down * render::kVirtualShadowPageTexels; plan.cascades = {pages_.map({}, render::place_virtual_shadow({}, {0.0F, 1.0F, 0.0F}), 0U)}; plan.lampMaps = 1U;
     return render::create_cascaded_shadow_atlas(*device_, plan, pool_, error);
@@ -48,7 +48,7 @@ bool VirtualShadowPass::make_pool(std::uint32_t across, std::uint32_t down, std:
 
 // Which pages the picture looks at, into bits_
 bool VirtualShadowPass::ask(const VirtualShadowFrame& frame, std::string* error) {
-    if (group_ && !(groupDepth_ == frame.depthView)) { std::string ignored; device_->wait_idle(); (void)device_->destroy_bind_group(group_, &ignored); group_ = {}; }
+    if (group_ && !(groupDepth_ == frame.depthView)) { std::string ignored; device_->before_reuse(); (void)device_->destroy_bind_group(group_, &ignored); group_ = {}; }
     if (!group_) {
         rhi::BindGroupDesc g; g.layout = layout_; g.debugName = "virtual shadow page group";
         g.entries = {{0U, {}, frame.depthView, 0U, 0U, frame.sampler}, {1U, frame.screenConstants, {}, 0U, frame.screenConstantBytes, {}}, {2U, constants_, {}, 0U, sizeof(VirtualShadowConstants), {}}, {3U, asked_, {}, 0U, render::kVirtualShadowEntries / 8U, {}}};
@@ -59,7 +59,7 @@ bool VirtualShadowPass::ask(const VirtualShadowFrame& frame, std::string* error)
     using rhi::ResourceState; const auto commands = device_->begin_commands(rhi::QueueKind::Graphics, "virtual shadow pages", error);
     if (!commands || !device_->transition_texture(commands, frame.depth, ResourceState::DepthWrite, ResourceState::ShaderRead, error) || !device_->bind_compute_bind_group(commands, 0U, group_, error) ||
         !device_->dispatch(commands, pipeline_, (frame.width + 7U) / 8U, (frame.height + 7U) / 8U, 1U, error) || !device_->transition_texture(commands, frame.depth, ResourceState::ShaderRead, ResourceState::DepthWrite, error) || !device_->submit(commands, error)) return false;
-    device_->wait_idle(); return device_->read_buffer(asked_, 0U, std::as_writable_bytes(std::span(bits_)), error);
+    device_->before_reuse(); return device_->read_buffer(asked_, 0U, std::as_writable_bytes(std::span(bits_)), error);
 }
 
 bool VirtualShadowPass::draw(const PlayerRenderView& view, const VirtualShadowFrame& frame, std::span<const render::LivePolygonDraw> draws, std::vector<render::VirtualShadowPage> pages, bool whole, std::string* error) {
@@ -86,9 +86,9 @@ bool VirtualShadowPass::draw(const PlayerRenderView& view, const VirtualShadowFr
         }
         if (frame.plants != nullptr && view.vegetation != nullptr) frame.plants->select_pages(*view.vegetation, plan);
         render::LiveEnvironmentFrameDesc pass; pass.depthTarget = frame.depth; pass.width = frame.width; pass.height = frame.height; pass.frameConstants = frame.frameConstants; pass.polygonDraws = near; pass.cameraWorldPosition = frame.cameraPosition;
-        pass.drawSkybox = false; pass.drawMaterials = false; pass.shadowMapsOnly = true; pass.refreshStaticShadowCasters = whole; if (frame.plants != nullptr) pass.extraGeometry = frame.plants;
+        pass.drawSkybox = false; pass.drawMaterials = false; pass.shadowMapsOnly = true; pass.skipHidden = frame.skipHidden; pass.refreshStaticShadowCasters = whole; if (frame.plants != nullptr) pass.extraGeometry = frame.plants;
         render::LiveEnvironmentFrameStats unused; const bool drawn = render::record_live_environment_frame(*device_, *frame.lighting, plan, pool_, *frame.live, pass, unused, nullptr, error);
-        device_->wait_idle(); // the next ones write their own values into the same buffers
+        device_->before_reuse(); // the next ones write their own values into the same buffers
         if (!drawn) return false;
     }
     return true;
@@ -96,14 +96,14 @@ bool VirtualShadowPass::draw(const PlayerRenderView& view, const VirtualShadowFr
 
 bool VirtualShadowPass::record(const PlayerRenderView& view, const VirtualShadowFrame& frame, std::string* error) {
     const RenderEnvironment& e = view.environment; const auto start = std::chrono::steady_clock::now();
-    device_->wait_idle(); if (!make(error) || (!pool_.valid() && !make_pool(16U, 16U, error))) return false;
+    device_->before_reuse(); if (!make(error) || (!pool_.valid() && !make_pool(16U, 16U, error))) return false;
     ++frame_;
 
     // What has stood still for a while is drawn once; what moves, and plants, by themselves
     std::vector<render::LivePolygonDraw> draws; std::uint64_t still = 1U, moving = 1U, sway = 1U;
     for (const auto& d : frame.draws) {
         if (!d.castsShadow || d.asset == nullptr) continue;
-        std::uint64_t key = mix(reinterpret_cast<std::uintptr_t>(d.asset), d.asset->contentHash); key = mix(key, d.asset->indices.size()); for (const float v : d.objectToWorld) key = mix(key, std::bit_cast<std::uint32_t>(v));
+        std::uint64_t key = mix(reinterpret_cast<std::uintptr_t>(d.asset), d.asset->contentHash); key = mix(mix(key, d.asset->deformation), d.asset->indices.size()); for (const float v : d.objectToWorld) key = mix(key, std::bit_cast<std::uint32_t>(v));
         const auto [at, fresh] = seen_.try_emplace(key, frame_); draws.push_back(d); draws.back().staticShadowCaster = frame_ == 1U || at->second == 1U || at->second + 3U <= frame_;
         if (draws.back().staticShadowCaster) still += mix(key, 1U); else moving += mix(key, 1U);
     }

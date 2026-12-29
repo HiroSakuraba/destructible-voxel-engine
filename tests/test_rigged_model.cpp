@@ -474,6 +474,17 @@ void test_ground(const std::shared_ptr<RiggedModelAsset>& model) {
     const auto ground = rig.clip_ground("Sink"), bend = rig.clip_ground("Bend");
     CHECK(ground && std::abs(*ground - 0.5F) < 1.0e-3F);
     CHECK(bend && std::abs(*bend) < 1.0e-3F);
+    RiggedClip dip;
+    dip.clip.name = "Dip";
+    dip.clip.durationSeconds = 1.0F;
+    BoneAnimationTrack sharp;
+    sharp.bone = *base;
+    sharp.translations = {{0.5F, at}, {0.515625F, {at.x, at.y - 50.0F, at.z}}, {0.53125F, at}}; // between the even moments
+    dip.clip.tracks.push_back(sharp);
+    sinking->clips.push_back(dip);
+    RigInstance dipping(sinking);
+    const auto dipGround = dipping.clip_ground("Dip");
+    CHECK(dipGround && std::abs(*dipGround - 0.5F) < 1.0e-3F);                  // a sharp key is not missed
     CHECK(rig.layer("Sink") == nullptr);                                        // asking does not play anything
     CHECK(!rig.clip_ground("Nothing"));
 }

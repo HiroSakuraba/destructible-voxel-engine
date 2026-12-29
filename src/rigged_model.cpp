@@ -1013,9 +1013,20 @@ std::optional<float> RigInstance::clip_ground(std::string_view name) {
     const float rest = trial.lowest_point();
     if (rest == std::numeric_limits<float>::max() || !trial.play(clip->clip.name, {.speed = 0.0F})) return std::nullopt;
     constexpr int kMoments = 32;
+    // Evenly spaced moments, and every keyframe moment too: a dip that lives between two even
+    // moments (a sharp key) would otherwise be missed and the lift understated.
+    std::vector<float> moments;
+    for (int i = 0; i <= kMoments; ++i) moments.push_back(clip->clip.durationSeconds * static_cast<float>(i) / static_cast<float>(kMoments));
+    for (const BoneAnimationTrack& track : clip->clip.tracks) {
+        for (const TranslationKey& key : track.translations) moments.push_back(key.timeSeconds);
+        for (const RotationKey& key : track.rotations) moments.push_back(key.timeSeconds);
+    }
+    std::sort(moments.begin(), moments.end());
+    moments.erase(std::unique(moments.begin(), moments.end()), moments.end());
+    const std::size_t stride = moments.size() > 512U ? (moments.size() + 511U) / 512U : 1U; // a dense capture stays bounded
     float lowest = std::numeric_limits<float>::max();
-    for (int i = 0; i <= kMoments; ++i) {
-        trial.layers_.front().time = clip->clip.durationSeconds * static_cast<float>(i) / static_cast<float>(kMoments);
+    for (std::size_t i = 0; i < moments.size(); i += stride) {
+        trial.layers_.front().time = std::clamp(moments[i], 0.0F, clip->clip.durationSeconds);
         trial.dirty_ = true;
         lowest = std::min(lowest, trial.lowest_point());
     }

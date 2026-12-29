@@ -571,6 +571,7 @@ public:
     std::optional<std::uint64_t> shatter(GameObjectId id, Float3 worldCenter, float radius, const ShatterSettings& settings);
     // For pictures only: a voxel object shrinks away as the camera nears it, so that debris and passing scraps do not fill
     // the view. Full size from `meters` away, gone nearer than a third of that. 0 turns it off. False without such an object.
+    // Cosmetic: not saved, so a game that wants it after a load sets it again (a startup script does).
     bool set_near_fade(GameObjectId id, float meters);
     // The middle of the object's shape, from its origin, before it is turned: for turning a thing about its middle.
     // Nothing for objects without a voxel or polygon shape.
@@ -763,7 +764,7 @@ private:
     void dispatch_tick_listeners(float dt);
     bool framePresentation_{};
     // Meshes read from asset bytes, kept by content so that spawning another copy costs no reading.
-    std::unordered_map<std::size_t, std::shared_ptr<const SharedPolygon>> polygonCache_{};
+    std::map<std::pair<std::size_t, std::size_t>, std::shared_ptr<const SharedPolygon>> polygonCache_{};
     std::array<double, 9> tickPhaseMs_{};
     bool inTick_{};
     std::map<GameObjectId, RigidTransform> presentationPrevious_;

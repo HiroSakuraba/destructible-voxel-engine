@@ -616,7 +616,7 @@ GameObjectId GameWorld::spawn_asset_from_bytes(
             if (error) *error = "this build profile does not enable polygon gameplay objects";
             return kInvalidGameObjectId;
         }
-        const std::size_t key = std::hash<std::string_view>{}({reinterpret_cast<const char*>(bytes.data()), bytes.size()});
+        const std::pair key{bytes.size(), std::hash<std::string_view>{}({reinterpret_cast<const char*>(bytes.data()), bytes.size()})};
         std::shared_ptr<const SharedPolygon> geometry;
         if (const auto kept = polygonCache_.find(key); kept != polygonCache_.end()) geometry = kept->second;
         else {
@@ -626,7 +626,7 @@ GameObjectId GameWorld::spawn_asset_from_bytes(
                 return kInvalidGameObjectId;
             }
             geometry = prepare_polygon(std::move(result.asset), error);
-            if (geometry) polygonCache_.emplace(key, geometry);
+            if (geometry) { if (polygonCache_.size() >= 128U) polygonCache_.clear(); polygonCache_.emplace(key, geometry); }
         }
         return spawn_shared_polygon(std::move(geometry), std::move(name), transform, dynamic, structural, visualOnly, error);
     }

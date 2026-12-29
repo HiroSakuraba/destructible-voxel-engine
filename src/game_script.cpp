@@ -418,7 +418,11 @@ int l_set_middle(lua_State* L) {
         const bool turn = !lua_isnoneornil(L, 5);
         const Quaternion rotation = turn ? quaternion_from_euler_xyz(multiply(check_float3(L, 5), 0.017453292519943295F)) : at->rotation;
         const Float3 turned = rotate(rotation, *local);
-        placed = (!turn || world.set_rotation(id, rotation)) && world.set_position(id, {middle.x - turned.x, middle.y - turned.y, middle.z - turned.z});
+        placed = !turn || world.set_rotation(id, rotation);
+        if (placed && !world.set_position(id, {middle.x - turned.x, middle.y - turned.y, middle.z - turned.z})) {
+            if (turn) (void)world.set_rotation(id, at->rotation); // not half-placed
+            placed = false;
+        }
     }
     lua_pushboolean(L, placed);
     return 1;
@@ -610,6 +614,8 @@ int l_rig_bone(lua_State* L) {
 int l_rig_spring(lua_State* L) {
     RigInstance* rig = rig_argument(L);
     const char* name = luaL_checkstring(L, 2);
+    if (!lua_istable(L, 3) && !lua_isnoneornil(L, 3) && !lua_isboolean(L, 3))
+        return rig_failed(L, "rig_spring takes a table of settings, true, or false to still the bone");
     std::optional<RigSpring> spring;
     if (lua_istable(L, 3) || lua_isnoneornil(L, 3) || lua_toboolean(L, 3)) spring.emplace();
     if (spring && lua_istable(L, 3)) {
@@ -3632,7 +3638,7 @@ void report_spike(lua_State* L, double total, double limit) {
     auto times = call_times();
     std::sort(times.begin(), times.end(), [](const CallTime& a, const CallTime& b) { return a.ms > b.ms; });
     double inCalls = 0.0; for (const CallTime& time : times) inCalls += time.ms;
-    std::printf("script_spike ms=%.1f own_lua=%.1f memory_kb=%d", total, total - inCalls, lua_gc(L, LUA_GCCOUNT, 0));
+    std::printf("script_spike ms=%.1f own_lua=%.1f memory_kb=%d", total, std::max(0.0, total - inCalls), lua_gc(L, LUA_GCCOUNT, 0));
     for (std::size_t i = 0; i < times.size() && i < 6U; ++i) std::printf(" %s=%.1fms/%u", times[i].name, times[i].ms, times[i].calls);
     std::printf("\n");
 }

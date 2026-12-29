@@ -4,9 +4,9 @@
 #include "dve/game_scene_loader.hpp"
 #include "dve/prototype_game.hpp"
 
+#include "dve/transform.hpp"
 #if defined(DVE_HAVE_LUA)
 #include "dve/game_script.hpp"
-#include "dve/transform.hpp"
 #endif
 
 #include <algorithm>

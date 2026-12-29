@@ -1169,6 +1169,8 @@ int run(int argc, char** argv) {
     std::vector<GpuPassTimings> gpuFrames;
     std::uint64_t framesRendered = 0;
     VideoWriter video;
+    bool recordFrames = true; // off for the --load frame shown before the first step: each recorded frame is one fixed step
+    bool recordFailed = false;
     const auto videoRate = static_cast<unsigned>(std::max(1.0F, std::round(1.0F / options.fixedDt)));
     const auto* traceFlag = std::getenv("DVE_FRAME_TRACE");
     const bool traceFrames = traceFlag && *traceFlag && std::strcmp(traceFlag, "0") != 0;
@@ -1436,7 +1438,7 @@ int run(int argc, char** argv) {
         if (captureWindow && blitter && options.windowScreenshot) blitter->request_screenshot(*options.windowScreenshot);
         if (!renderer->present(&error)) return false;
         const auto pictureStart = Clock::now();
-        if (options.record) {
+        if (options.record && recordFrames) {
             const Rgba8Image* picture = renderer->readback(); std::string why = "there is no frame to record";
             if (picture == nullptr || !video.write(*options.record, videoRate, *picture, why)) { error = "--record: " + why; return false; }
         }
@@ -1582,7 +1584,10 @@ int run(int argc, char** argv) {
     if (options.load) {
         // Show the loaded state before the first step, so it can be compared with the frame the
         // saving run rendered right after its save.
-        if (!render_frame(false)) {
+        recordFrames = false;
+        const bool shown = render_frame(false);
+        recordFrames = true;
+        if (!shown) {
             std::cerr << "dve_player: render failed: " << error << '\n';
             return kExitRuntimeError;
         }
@@ -1672,9 +1677,12 @@ int run(int argc, char** argv) {
         }
     }
 
-    if (video.open()) {
+    if (options.record && !video.open()) {
+        std::cerr << "dve_player: --record: no frame was recorded to " << options.record->string() << '\n';
+        recordFailed = true;
+    } else if (video.open()) {
         if (video.end()) std::cout << "record=" << options.record->string() << '\n';
-        else std::cerr << "dve_player: --record: ffmpeg could not finish " << options.record->string() << '\n';
+        else { std::cerr << "dve_player: --record: ffmpeg could not finish " << options.record->string() << '\n'; recordFailed = true; }
     }
 
     // --- Report -----------------------------------------------------------------------------
@@ -1831,6 +1839,7 @@ int run(int argc, char** argv) {
             }
         }
     }
+    if (recordFailed) return kExitRuntimeError;
     if (deterministic) std::cout << "dve_player: PASS\n";
     return kExitOk;
 }

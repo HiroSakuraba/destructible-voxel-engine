@@ -21,7 +21,12 @@ public:
         if (pipe_ == nullptr) {
             const std::string name = file.string();
             // The name goes into a command line, so characters a shell reads are refused.
-            if (name.empty() || name.front() == '-' || name.find_first_of("\"'`$%&|<>;!^\n\r") != std::string::npos) { error = "the video file name cannot hold quotes or shell characters"; return false; }
+#if defined(_WIN32)
+            const bool shellish = name.find_first_of("\"'`$%&|<>;!^\n\r") != std::string::npos;
+#else
+            const bool shellish = name.find_first_of("\"'`$%&|<>;!^\\\n\r") != std::string::npos; // a backslash could escape the closing quote
+#endif
+            if (name.empty() || name.front() == '-' || shellish) { error = "the video file name cannot hold quotes or shell characters"; return false; }
             width_ = frame.width; height_ = frame.height;
             const std::string command = "ffmpeg -hide_banner -loglevel error -y -f rawvideo -pix_fmt rgba -s " + std::to_string(width_) + "x" + std::to_string(height_) +
                                         " -r " + std::to_string(framesPerSecond) + " -i - -vf \"pad=ceil(iw/2)*2:ceil(ih/2)*2\" -pix_fmt yuv420p -crf 18 \"" + name + "\"";

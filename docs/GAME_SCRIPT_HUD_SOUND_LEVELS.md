@@ -65,7 +65,8 @@ gone after `life` seconds. The pieces hit nothing. Things without collision also
 radii further out). In C++: `GameWorld::shatter`.
 
 The pieces shrink away as the camera nears them (`near_fade`, 5 m; 0 keeps them whole). `world.set_near_fade(id, meters)`
-gives any voxel object the same: full size from `meters` away, gone nearer than a third of that.
+gives any voxel object the same: full size from `meters` away, gone nearer than a third of that. It is cosmetic and not
+saved: set it again after a load (a startup script does).
 
 ## Turning things about their middle
 

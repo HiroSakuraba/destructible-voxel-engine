@@ -21,10 +21,11 @@ without the mailbox mode, which Intel's driver for Windows does not have, pictur
 
 ## What took the time
 
-Further columns, all in milliseconds unless said: `step_ms` (the game tick or ticks before the frame) and inside it `script_ms`,
-`physics_ms`, `animation_ms`; `view_ms` (gathering what to draw, the HUD included), `resolve_ms`, `present_ms`, `picture_ms`
-(saving `world.take_picture` pictures: leave those frames out); `gpu_wait_ms` and `idle_wait_ms` (waiting for the card; need
-`DVE_FRAME_TRACE=1`, else 0); `mesh_ms`, `meshes`, `invalidations` (meshes built and caches dropped); `gpu_scene_ms`,
+Further columns, all in milliseconds unless said: `step_ms` (the game tick or ticks before the frame) and inside it `script_ms`
+(timers and tick listeners, Lua included), `physics_ms`, `animation_ms`; `view_ms` (gathering what to draw, the HUD included),
+`resolve_ms`, `present_ms`, `picture_ms` (saving `world.take_picture` pictures and writing `--record` frames: leave those
+frames out); `gpu_wait_ms` and `idle_wait_ms` (waiting for the card; filled in while `--frame-times` is on, on Vulkan);
+`mesh_ms`, `meshes`, `invalidations` (meshes built and caches dropped); `gpu_scene_ms`,
 `gpu_cloud_ms`, `gpu_tonemap_ms` (need `DVE_GPU_TIMESTAMPS=1`); `thread_mcycles` (millions of cycles the main thread ran;
 Windows only, else 0). A slow frame with the usual cycles waited or was set aside; one with more cycles computed.
 

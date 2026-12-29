@@ -416,7 +416,12 @@ render::PolygonCamera PlayerApp::camera(float aspect) const {
     const float horizontal = impl_->settings.fieldOfViewDegrees * 0.017453292519943295F;
     camera.verticalFieldOfViewRadians = 2.0F * std::atan(std::tan(horizontal * 0.5F) / safeAspect);
     camera.nearPlane = 0.05F;
-    camera.farPlane = 500.0F;
+    // A terrain overview can place even the look target kilometres from the eye.
+    const auto distance = std::hypot(camera.position.x - camera.target.x,
+                                     camera.position.y - camera.target.y,
+                                     camera.position.z - camera.target.z);
+    camera.farPlane = std::max(500.0F, 2.0F * distance);
+    camera.nearPlane = std::max(camera.nearPlane, camera.farPlane / 100000.0F);
     return camera;
 }
 

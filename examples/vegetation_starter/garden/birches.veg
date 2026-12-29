@@ -1,0 +1,24 @@
+DVE_VEGETATION 1
+# Birches: nine barks in a row, and whole trees. Run: dve_player examples/vegetation_starter --vegetation garden/birches.veg
+field size=70 spacing=0.5 seed=2 quality=film
+wind speed=0.6
+light sky=physical azimuth=215 height=42 shadow_filter=pcss
+ground soil=litter
+place trunk:birch x=-2.32 z=18 radius=.16 length=1.6 seed=2
+place trunk:old-birch x=-1.74 z=18 radius=.2 length=1.6 seed=2
+place trunk:golden-birch x=-1.16 z=18 radius=.16 length=1.6 seed=2
+place trunk:yellow-birch x=-0.58 z=18 radius=.2 length=1.6 seed=2
+place trunk:old-yellow-birch x=0.00 z=18 radius=.2 length=1.6 seed=2
+place trunk:black-birch x=0.58 z=18 radius=.2 length=1.6 seed=2
+place trunk:paper-birch x=1.16 z=18 radius=.2 length=1.6 seed=2
+place trunk:gray-birch x=1.74 z=18 radius=.2 length=1.6 seed=2
+place trunk:river-birch x=2.32 z=18 radius=.2 length=1.6 seed=2
+place woodland:silver-birch x=-15 z=-2 seed=3
+place woodland:old-silver-birch x=-5 z=-6 seed=2
+place woodland:river-birch x=5 z=-3 seed=4
+place woodland:gray-birch x=12.5 z=0 seed=2
+place woodland:black-birch x=19 z=-6 seed=5
+place woodland:paper-birch x=-24 z=-8 seed=3
+view trunks x=0 z=22.4 eye=1.25 to_x=0 to_z=18 to_eye=0.85 fov=44
+view trees x=-1 z=30 eye=2 to_x=-1 to_z=-4 to_eye=8 fov=52
+view foot x=-3.4 z=-2.2 eye=1.6 to_x=-5 to_z=-6 to_eye=1.7 fov=46

@@ -73,8 +73,10 @@ ObjectTrace trace_object_field(ObjectField field, StructuredBuffer<int> pages,
     [loop] for (uint step=0; step<budget && t<end; ++step) {
         float3 p = o + t*direction;
         float3 coord = clamp(p/span, 0.0, float3(field.dimensions));
-        int3 cell = clamp(int3(select(direction < 0, ceil(coord)-1, floor(coord))),
-                          int3(0,0,0), int3(field.dimensions)-1);
+        float3 picked = float3(direction.x < 0 ? ceil(coord.x)-1 : floor(coord.x),
+                               direction.y < 0 ? ceil(coord.y)-1 : floor(coord.y),
+                               direction.z < 0 ? ceil(coord.z)-1 : floor(coord.z));
+        int3 cell = clamp(int3(picked), int3(0,0,0), int3(field.dimensions)-1);
         float stop = end;
         [unroll] for (int axis=0; axis<3; ++axis) {
             if (direction[axis] != 0) {

@@ -74,7 +74,7 @@ make trunk:cedar
 voxel 0.01
 
 preset peeling-river-birch-trunk
-about Salmon-coloured bark peeling in papery curls
+about Salmon skin peeling in papery curls under grey scaly plates
 tags bark tree curls
 make trunk:river-birch
 voxel 0.01
@@ -86,7 +86,7 @@ make trunk:paperbark-maple
 voxel 0.01
 
 preset white-birch-trunk
-about White birch bark with dark marks
+about Young silver birch: white paper with fine level lines and a few dark tears
 tags bark tree white
 make trunk:birch
 voxel 0.01
@@ -98,7 +98,7 @@ make trunk:cherry
 voxel 0.01
 
 preset aspen-trunk
-about Smooth pale green-white aspen bark with black eyes
+about Chalky quaking aspen with black eyes, brows and flecks
 tags bark tree white
 make trunk:aspen
 voxel 0.01
@@ -222,7 +222,7 @@ make trunk:hackberry
 voxel 0.01
 
 preset old-cracked-birch-trunk
-about Old birch bark split by deep black cracks
+about Old silver birch: white paper torn open over thick grey cork
 tags bark tree white old
 make trunk:old-birch
 voxel 0.01
@@ -315,4 +315,52 @@ preset cherry-stump
 about A cherry stump with a red-brown heart
 tags cut forest
 make stump:cherry
+voxel 0.01
+
+preset golden-birch-trunk
+about Satin golden birch with raised level lines and one long split
+tags bark tree gold
+make trunk:golden-birch
+voxel 0.01
+
+preset shaggy-yellow-birch-trunk
+about Yellow birch with rows of small ragged curls
+tags bark tree gold curls
+make trunk:yellow-birch
+voxel 0.01
+
+preset old-yellow-birch-trunk
+about Old yellow birch under thin grey-brown level flakes
+tags bark tree old curls
+make trunk:old-yellow-birch
+voxel 0.01
+
+preset black-birch-trunk
+about Black birch: brown, no paper, long plates that lift along dark upright cracks
+tags bark tree brown
+make trunk:black-birch
+voxel 0.01
+
+preset paper-birch-trunk
+about Paper birch: grey-white sheets torn off along level lines
+tags bark tree white curls
+make trunk:paper-birch
+voxel 0.01
+
+preset gray-birch-trunk
+about Gray birch: chalk white with wide dark brows under the old limbs
+tags bark tree white
+make trunk:gray-birch
+voxel 0.01
+
+preset young-aspen-trunk
+about Young aspen: cool white with raised level rings
+tags bark tree white
+make trunk:young-aspen
+voxel 0.01
+
+preset old-aspen-trunk
+about Old aspen: rows of dark darts that join into furrows and grey corky bark
+tags bark tree old
+make trunk:old-aspen
 voxel 0.01

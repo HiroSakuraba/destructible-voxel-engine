@@ -888,6 +888,7 @@ if(DVE_BUILD_ASSET_COOKER OR DVE_BUILD_BENCHMARK OR DVE_BUILD_EDITOR OR
         src/mapsynth.cpp
         src/mapsynth_relief.cpp
         src/peel.cpp
+        src/scratch_finish.cpp
         src/mapsynth_generator.cpp
         src/editor_materials.cpp
         src/polygon_cooker.cpp
@@ -2022,6 +2023,7 @@ add_library(dve_vegetation
     src/vegetation/leaf_blade.cpp
     src/vegetation/leaf_plant.cpp
     src/vegetation/bark.cpp
+    src/vegetation/bark_birch.cpp
     src/vegetation/granite.cpp
     src/vegetation/marble.cpp
     src/vegetation/slab.cpp
@@ -2036,6 +2038,10 @@ add_library(dve_vegetation
     src/vegetation/bank.cpp
     src/vegetation/burl.cpp
     src/vegetation/tree_bark.cpp
+    src/vegetation/opal_heart.cpp
+    src/vegetation/stone_guest.cpp
+    src/vegetation/vessel.cpp
+    src/vegetation/studio.cpp
     src/vegetation/roots.cpp
     src/vegetation/root_parts.cpp
     src/vegetation/pocket.cpp
@@ -2064,12 +2070,19 @@ add_library(dve_vegetation
     src/vegetation/bush_climbers.cpp
     src/vegetation/bush_parts.cpp
     src/vegetation/plants_crop.cpp
+    src/vegetation/plants_agave.cpp
+    src/vegetation/plants_dragonfruit.cpp
+    src/vegetation/plants_woodland.cpp
     src/vegetation/plants_desert.cpp
     src/vegetation/plants_sea.cpp
     src/vegetation/plants_orchard.cpp
+    src/vegetation/cork.cpp
     src/vegetation/produce.cpp
     src/vegetation/produce_fruit.cpp
     src/vegetation/produce_nuts.cpp
+    src/vegetation/produce_dragonfruit.cpp
+    src/vegetation/produce_kiwi.cpp
+    src/vegetation/produce_pineapple.cpp
     src/vegetation/produce_vegetables.cpp
     src/vegetation/fungus.cpp
     src/vegetation/moss_lichen.cpp
@@ -2283,6 +2296,8 @@ if(DVE_BUILD_ASSET_COOKER)
     target_link_libraries(dve_cook_mesh PRIVATE dve::asset_pipeline)
     add_executable(dve_cook_mapsynth apps/dve_cook_mapsynth.cpp)
     target_link_libraries(dve_cook_mapsynth PRIVATE dve::asset_pipeline)
+    add_executable(dve_cook_scratches apps/dve_cook_scratches.cpp)
+    target_link_libraries(dve_cook_scratches PRIVATE dve::asset_pipeline)
     add_executable(dve_cook_rig apps/dve_cook_rig.cpp)
     target_link_libraries(dve_cook_rig PRIVATE dve::asset_pipeline)
     add_executable(dve_remesh_mesh apps/dve_remesh_mesh.cpp)
@@ -4654,7 +4669,7 @@ endif()
 if(DVE_BUILD_TESTS)
     add_executable(dve_vegetation_tests tests/test_vegetation.cpp)
     target_link_libraries(dve_vegetation_tests PRIVATE dve::vegetation)
-    foreach(part forms closed repeats dials lights gem-cuts lapidary facets gems jaspers cliffs columns crystals pockets metals ores ore-dials lodes lode-dials walls wall-dials wall-looks quarries quarry-dials quarry-looks drips caves cave-dials hollows hollow-dials cave-rocks cave-rock-dials slabs slab-dials marbles marble-dials ice ice-dials soil soil-dials roots burls tree-bark presets mistakes scenes)
+    foreach(part forms closed repeats dials lights gem-cuts lapidary facets gems jaspers cliffs columns crystals pockets metals ores ore-dials lodes lode-dials walls wall-dials wall-looks quarries quarry-dials quarry-looks drips caves cave-dials hollows hollow-dials cave-rocks cave-rock-dials slabs slab-dials marbles marble-dials ice ice-dials soil soil-dials roots burls stone-trees stone-guests vessels tree-bark presets mistakes scenes)
         add_test(NAME dve_vegetation_${part}_tests COMMAND dve_vegetation_tests ${part})
     endforeach()
     foreach(part RANGE 3)
@@ -4669,6 +4684,8 @@ if(DVE_BUILD_TESTS)
         add_test(NAME dve_vegetation_bends_${part}_tests COMMAND dve_vegetation_tests bends ${part} 4)
         add_test(NAME dve_vegetation_produce_${part}_tests COMMAND dve_vegetation_tests produce ${part} 4)
         add_test(NAME dve_vegetation_produce-dials_${part}_tests COMMAND dve_vegetation_tests produce-dials ${part} 4)
+        add_test(NAME dve_vegetation_corks_${part}_tests COMMAND dve_vegetation_tests corks ${part} 4)
+        add_test(NAME dve_vegetation_woodland_${part}_tests COMMAND dve_vegetation_tests woodland ${part} 4)
         add_test(NAME dve_vegetation_orchards_${part}_tests COMMAND dve_vegetation_tests orchards ${part} 4)
     endforeach()
     foreach(part RANGE 2) # the slowest ones, in thirds

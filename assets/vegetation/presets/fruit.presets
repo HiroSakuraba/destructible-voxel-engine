@@ -361,9 +361,51 @@ make fruit:cashew-apple
 voxel 0.003
 
 preset dragon-fruit
-about Dragon fruit with green tipped scales
+about Red dragon fruit with long green tipped scales and white flesh, one cut open
 tags food market kitchen harvest dragon fruit
-make fruit:dragon-fruit
+make fruit:dragon-fruit cut=half cut_share=0.5
+voxel 0.003
+
+preset red-dragon-fruit
+about Rose red dragon fruit with short scales and bright magenta flesh, one cut open
+tags food market kitchen harvest dragon fruit
+make fruit:red-dragon-fruit count=3 cut=half cut_share=0.4
+voxel 0.003
+
+preset magenta-dragon-fruit
+about Magenta dragon fruit with long rolled scales and dark purple flesh, one cut open
+tags food market kitchen harvest dragon fruit
+make fruit:magenta-dragon-fruit cut=half cut_share=0.5
+voxel 0.003
+
+preset yellow-dragon-fruit
+about Yellow dragon fruit with knobs and thorns, clear flesh and large seeds, one cut open
+tags food market kitchen harvest dragon fruit
+make fruit:yellow-dragon-fruit cut=half cut_share=0.5
+voxel 0.003
+
+preset violet-dragon-fruit
+about Violet dragon fruit with white flesh, one cut open
+tags food market kitchen harvest dragon fruit
+make fruit:violet-dragon-fruit cut=half cut_share=0.5
+voxel 0.003
+
+preset dragon-fruit-standing
+about A red dragon fruit that stands on its stem end
+tags food market kitchen harvest dragon fruit
+make fruit:dragon-fruit count=1 upright=1
+voxel 0.003
+
+preset dragon-fruit-slice
+about A slice of dragon fruit with white flesh, to put a light behind
+tags food market kitchen harvest dragon fruit
+make fruit:dragon-fruit cut=slice count=1 cut_share=1
+voxel 0.003
+
+preset magenta-dragon-fruit-slice
+about A slice of dragon fruit with dark purple flesh, to put a light behind
+tags food market kitchen harvest dragon fruit
+make fruit:magenta-dragon-fruit cut=slice count=1 cut_share=1
 voxel 0.003
 
 preset lychees
@@ -521,3 +563,59 @@ about A bunch of red grapes, some less ripe
 tags food market kitchen harvest red grapes
 make fruit:red-grapes
 voxel 0.003
+
+preset orange-slice
+about A slice of orange on its edge; put the sun behind it and it glows
+tags fruit citrus slice cut backlit glow orange
+make fruit:navel-orange cut=slice count=1
+voxel 0.002
+ground soil=loam hills=0 bumps=0
+
+preset grapefruit-slice
+about A slice of ruby grapefruit that glows red against the sun
+tags fruit citrus slice cut backlit glow red pink
+make fruit:ruby-grapefruit cut=slice count=1
+voxel 0.002
+ground soil=loam hills=0 bumps=0
+
+preset lemon-slice
+about A thin slice of lemon, nearly clear against the light
+tags fruit citrus slice cut backlit glow yellow
+make fruit:lemon cut=slice count=1
+voxel 0.002
+ground soil=loam hills=0 bumps=0
+
+preset lime-slice
+about A slice of lime with green oil beads in its peel
+tags fruit citrus slice cut backlit glow green
+make fruit:lime cut=slice count=1
+voxel 0.002
+ground soil=loam hills=0 bumps=0
+
+preset blood-orange-slice
+about A slice of blood orange, dark red with bright streaks
+tags fruit citrus slice cut backlit glow red orange
+make fruit:blood-orange cut=slice count=1
+voxel 0.002
+ground soil=loam hills=0 bumps=0
+
+preset pineapple-slice
+about A slice of pineapple with its pits, fibres and pale core; put the sun or a light box behind it and it glows
+tags fruit slice cut backlit glow yellow pineapple tropical
+make fruit:pineapple cut=slice count=1 thick=0.012
+voxel 0.002
+ground soil=loam hills=0 bumps=0
+
+preset kiwi-slice
+about A slice of kiwi: pale core, black seeds in dark clear chambers, a rim of golden hairs; glows with a light behind it
+tags fruit slice cut backlit glow green kiwi seeds
+make fruit:kiwi cut=slice count=1 thick=0.007
+voxel 0.002
+ground soil=loam hills=0 bumps=0
+
+preset kiwi-with-its-hairs
+about One kiwi close by, olive skin under curled golden hairs, the dry tuft of the flower at its end
+tags fruit whole fuzzy hairs brown kiwi
+make fruit:kiwi count=1
+voxel 0.002
+ground soil=loam hills=0 bumps=0

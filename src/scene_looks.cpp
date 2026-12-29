@@ -60,7 +60,7 @@ void apply_scene_look(std::size_t look, LookMake make, RenderEnvironment& e) noe
     e.lightKind = RenderEnvironment::LightKind::Scene; e.lightLevel = 1.0F; e.lightWhiteKelvin = 0.0F; e.lightFill = 1.0F;
     e.skyMode = fresh.skyMode; e.sunColor = fresh.sunColor; e.sunIntensity = fresh.sunIntensity; e.skyColor = fresh.skyColor; e.groundColor = fresh.groundColor;
     e.volumetricFogHeightFalloffPerMeter = fresh.volumetricFogHeightFalloffPerMeter; e.volumetricFogAnisotropy = fresh.volumetricFogAnisotropy; e.volumetricFogMaxDistanceMeters = fresh.volumetricFogMaxDistanceMeters; e.fogColor = fresh.fogColor; e.volumetricFogAlbedo = fresh.volumetricFogAlbedo;
-    e.studioLamps = e.jewelLamps = false; e.weather = WeatherSettings{}; e.globalTint = {1.0F, 1.0F, 1.0F};
+    e.studioLamps = e.jewelLamps = e.lightBox = false; e.weather = WeatherSettings{}; e.globalTint = {1.0F, 1.0F, 1.0F};
     e.fogDensityPerMeter = 0.0F; e.fogStartMeters = 0.0F; e.fogHeightFalloffPerMeter = 0.0F; e.volumetricFogDensityPerMeter = 0.0F;
     e.atmosphereMieScale = e.atmosphereRayleighScale = e.atmosphereOzoneScale = 1.0F; e.aerialPerspectiveScale = 1.0F; e.sunDisc = 1.0F;
     // Colours stay as painted up to white, where it rolls off; the usual film curve greys bright, colourful scenes

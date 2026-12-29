@@ -45,7 +45,7 @@ Sight next_sight(Sight sight) noexcept { return static_cast<Sight>((static_cast<
 
 void use_light(RenderEnvironment& e) noexcept {
     const float level = e.lightLevel; float white = 5000.0F; // what the camera takes for white
-    const auto night = [&](Float3 sky, Float3 ground) { e.skyMode = SkyMode::Colors; e.studioLamps = e.jewelLamps = false; e.skyColor = sky; e.groundColor = ground; e.aerialPerspectiveScale = 0.0F; e.fogColor = times(sky, 0.8F); };
+    const auto night = [&](Float3 sky, Float3 ground) { e.skyMode = SkyMode::Colors; e.studioLamps = e.jewelLamps = e.lightBox = false; e.skyColor = sky; e.groundColor = ground; e.aerialPerspectiveScale = 0.0F; e.fogColor = times(sky, 0.8F); };
     const auto settle = [&](RenderEnvironment::Lamp& l, const LampKind& k, float bright) {
         const float kelvin = l.kelvin > 0.0F ? l.kelvin : k.kelvin;
         l.color = lamp_color(kelvin, e.lightWhiteKelvin > 0.0F ? e.lightWhiteKelvin : white); // eyes and cameras get used to most of the colour

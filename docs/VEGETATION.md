@@ -28,7 +28,7 @@ One thing per line, `key=value` options, `#` starts a comment. The first line is
 | --- | --- |
 | `field` | seed, size, spacing, quality, voxels, detail, leaf_light, wetness, rain, season |
 | `wind` | speed, gust, direction |
-| `light` | sky=physical\|scene\|studio\|jewel\|cave, azimuth, height, exposure, sun, haze, haze_color, fog, fog_falloff, fog_base, fog_forward, mist, mist_color, and the dials of "Kinds of light", "Shadows", "Black light" and "Other eyes" below |
+| `light` | sky=physical\|scene\|studio\|jewel\|lightbox\|cave, azimuth, height, exposure, sun, haze, haze_color, fog, fog_falloff, fog_base, fog_forward, mist, mist_color, and the dials of "Kinds of light", "Shadows", "Black light" and "Other eyes" below |
 | `ground` | soil, hills, hill_size, bumps, tile, clearing, shade, cover, red, green, blue; `ground none` for none |
 | `layer NAME` | density, spacing, footprint, scale=a..b, slope, height, tilt, align, sink, clumps, clump_radius, clump_spacing, patches, patch_size, avoid=layer:metres |
 | `plant SPECIES` | belongs to the layer above: weight, variants, seed, height, distance, shadow, voxels, and the maker's dials |
@@ -498,6 +498,12 @@ If less than that was asked for, the cubes are the smallest that fit, and dve_pl
     they show where the cut meets them, cut past them and they are gone. `flawed` 0 to 1 spoils the stone as nature does: bars thin out and break off, fingers of the
     host rock reach in, cracks run in from one side and dark specks sit inside, no two seeds alike. For `cut=rough`: `broken` (0 a lump, 1 a splinter), `rock` (how much crust is left), `crust` (any
     kind of `stone:`, or none; usually volcanic tuff, sandstone or ironstone, whatever that opal grows in), `rock_color` and every dial of a stone behind `crust_`, as in `crust_cracks=0.6`.
+  - Something inside: `inside=navel-orange` grows a rough stone round an orange and breaks it open there. Any `fruit:`, `vegetable:` or `nut:` will do, in opals and in stones that
+    are not clear (jade, malachite, ocean jasper ...), always with `cut=rough`. `inside_size` 0.2 to 1 (of the room there is), `inside_out` (0 buried, 1 it stands out to its middle),
+    `inside_room` (air round it), `inside_tip` (0 its stem looks at you, 1 the other end), `inside_turn`, `inside_cut=across|half`, which saws stone and fruit through together, and
+    `inside_cut=slice`, which takes a slab out of both (`inside_thick`, metres) that light shines through.
+    Every dial of the fruit works behind `inside_`, as in `inside_ripe=0.4`. Without `size` the fruit is as large as in life. Presets `opal-with-an-orange`, `opal-with-an-orange-sawn`;
+    example `rocks/opal_orange.veg`.
   - `polish` (0 as sawn, 1 a mirror) and `wet` (water on a ground face shows what polish will bring).
   - Star: `rays` (4, 6 or 12). The star and the band of a cat's-eye follow the sun.
   - Alexandrite: `warm` (0 green daylight, 1 red candle light). Without it the light of the scene decides.
@@ -567,10 +573,12 @@ Dials: `size`, `ore` (share of bare ore), `crystals`, `crystal_size`, `rust`, `r
 Metals and ores stay metal as voxels: the cubes take the slope that they form together, so that crystal faces still catch the light.
 
 Metals need bright and dark things to reflect. `light sky=studio` puts soft lamps in a dark room, for looking at one piece.
+`light sky=lightbox` puts a wide white panel behind everything (towards -z), for thin things that light shines through. `studio:sweep` is a roll of paper
+that bends from the table up the wall: `color`, `width`, `front`, `back`, `tall`, `bend` (metres), `rough`.
 
 ## Bark: `trunk:NAME`, `stump:NAME`, `log:NAME`, `twig:NAME`
 
-oak, willow, ash, fir, cork-oak, honey-locust, red-maple, silver-maple, sugar-maple, norway-maple, box-elder, striped-maple, dogwood, black-gum, pine, spruce, sycamore, aleppo-pine, shagbark, cedar, river-birch, paperbark-maple, birch, cherry, aspen, beech, redwood, sequoia, hackberry, old-birch, eucalyptus, rainbow-eucalyptus, rotten, driftwood
+oak, willow, ash, fir, cork-oak, honey-locust, red-maple, silver-maple, sugar-maple, norway-maple, box-elder, striped-maple, dogwood, black-gum, pine, spruce, sycamore, aleppo-pine, shagbark, cedar, river-birch, paperbark-maple, birch, old-birch, golden-birch, yellow-birch, old-yellow-birch, black-birch, paper-birch, gray-birch, cherry, aspen, young-aspen, old-aspen, beech, redwood, sequoia, hackberry, eucalyptus, rainbow-eucalyptus, rotten, driftwood
 
 Splits open where the skin is pulled hardest and ease the pull beside them, which spaces them. The grain runs round knots.
 Plates fall off layer by layer and show the fresh colour. Loose pieces are real sheets that hold along one edge and curl.
@@ -595,7 +603,18 @@ On the lower trunk the bark is a shape, with loose pieces and thorns; further up
 - `bark_relief` (1; 0 leaves the trunk smooth and light), `bark_high` (metres up to which it is a shape), `burl_high` (share of the
   tree's height that burls reach), and all dials above: `place "Coast Redwood" height=45 burls=9 burl=folded burnt=.7`
 
-Examples: `bark/trunks.veg`, `bark/burls.veg`, `bark/redwoods.veg`.
+Stone in the wood:
+
+- `heart=opal`, on whole trees with a bark: the trunk has split and its heart is solid opal. `open` (0..1: how high the great gap
+  reaches), `open_width` (of the trunk's radius), `open_side` (turns; .25 faces +z), `splits` (smaller cracks beside it) and `lips` (how
+  far the bark has rolled back). Every dial of the opals works with `opal_` before it: `opal_kind=white-opal opal_pattern=harlequin
+  opal_patch=.6 opal_effect=3 opal_dead=0`
+- `burl_stone=ocean-jasper`, on trunks, logs, stumps and whole trees: the burls are stone; also jade, malachite, rhodochrosite, tigers-eye
+  and olivine. `burl_style` (one look of ocean jasper, such as moss or leopard; without it every burl has another), `burl_polish` (0..1),
+  `burl_grain` (how large the pattern is) and `burl_side` (most of them stand near this side)
+- Presets: `opal-hearted-oak`, `opal-hearted-redwood`, `opal-hearted-maple`
+
+Examples: `bark/opal-tree.veg`, `bark/trunks.veg`, `bark/burls.veg`, `bark/redwoods.veg`.
 
 ## Fungi, moss, lichen
 
@@ -619,7 +638,8 @@ Each kind is built part by part from photographs: petals, stamens, leaves with t
 
 - `flower:` daffodil, snowdrop, crocus, yellow-iris, siberian-iris, foxglove, lupine, coneflower, black-eyed-susan, cornflower, columbine, trillium, lily-of-the-valley, buttercup, marsh-marigold, fireweed, edelweiss, red-hot-poker, fritillary, moth-orchid, corsage-orchid, bromeliad, bird-of-paradise, heliconia, banana, lotus, water-hyacinth, pitcher-plant, monkey-cup, flytrap, sundew
 - `bush:` lilac, camellia, forsythia, azalea, rosemary, sagebrush, red-dogwood, creeping-juniper, gorse, king-protea, bottlebrush, oleander, dog-rose, beautyberry, blueberry, pussy-willow, hibiscus, winterberry, box-hedge, yew-hedge, spiral-topiary, wisteria, grapevine, clematis, honeysuckle, liana, spanish-moss, apple, orange, lemon, peach, cocoa
-- `desert:` saguaro, prickly-pear, old-man-cactus, aloe-vera, tree-aloe, ocotillo, madagascar-palm, living-stones
+- `desert:` saguaro, prickly-pear, old-man-cactus, aloe-vera, tree-aloe, ocotillo, madagascar-palm, living-stones; the agaves parrys-agave, artichoke-agave, silver-agave, blue-agave, century-plant, and what the harvest makes of them: agave-heart, harvested-agave. `support=1` puts the artichoke agave in a nursery pot and the silver agave in an iron bowl of stones; for the century plant it is the height of the trimmed trunk (0: none), and `flowers=0` takes its flower stalk away; dragon-fruit-plant, a climbing cactus on a post, whose fruit
+`variety=violet-dragon-fruit` changes
 - `crop:` potato, lettuce, onion, bell-pepper, sugarcane, cotton, rhubarb
 - `sea:` kelp, sea-lettuce, bladderwrack, staghorn-coral, barrel-sponge, tube-sponge
 
@@ -642,14 +662,16 @@ Examples: `examples/vegetation_starter/garden/flowers.veg`, `garden/bends.veg`.
 A heap of one kind, as it lies on a table. No two are alike: size, shape, ripeness, the side that saw the sun, streaks, dots, rust and scars all
 differ, and another `seed` gives another heap. As polygons or voxels.
 
-- `fruit:` (78) fuji-apple, gala-apple, granny-smith-apple, golden-delicious-apple, red-delicious-apple, honeycrisp-apple, mcintosh-apple, pink-lady-apple, braeburn-apple, cox-orange-apple, russet-apple, arkansas-black-apple, wild-apple, crab-apple, bartlett-pear, bosc-pear, red-anjou-pear, asian-pear, quince, navel-orange, valencia-orange, blood-orange, mandarin, lemon, meyer-lemon, lime, key-lime, kaffir-lime, white-grapefruit, ruby-grapefruit, pomelo, citron, yuzu, kumquat, peach, white-peach, nectarine, apricot, purple-plum, yellow-plum, greengage, sweet-cherry, rainier-cherry, sour-cherry, green-olive, black-olive, mango, papaya, avocado, kiwi, passion-fruit, cashew-apple, dragon-fruit, lychee, rambutan, mangosteen, guava, starfruit, durian, pineapple, coconut, bananas, banana, fig, date, persimmon, pomegranate, watermelon, cantaloupe, honeydew, strawberry, raspberry, blackberry, blueberry, gooseberry, red-currants, green-grapes, red-grapes
+- `fruit:` (82) fuji-apple, gala-apple, granny-smith-apple, golden-delicious-apple, red-delicious-apple, honeycrisp-apple, mcintosh-apple, pink-lady-apple, braeburn-apple, cox-orange-apple, russet-apple, arkansas-black-apple, wild-apple, crab-apple, bartlett-pear, bosc-pear, red-anjou-pear, asian-pear, quince, navel-orange, valencia-orange, blood-orange, mandarin, lemon, meyer-lemon, lime, key-lime, kaffir-lime, white-grapefruit, ruby-grapefruit, pomelo, citron, yuzu, kumquat, peach, white-peach, nectarine, apricot, purple-plum, yellow-plum, greengage, sweet-cherry, rainier-cherry, sour-cherry, green-olive, black-olive, mango, papaya, avocado, kiwi, passion-fruit, cashew-apple, dragon-fruit, red-dragon-fruit, magenta-dragon-fruit, yellow-dragon-fruit, violet-dragon-fruit, lychee, rambutan, mangosteen, guava, starfruit, durian, pineapple, coconut, bananas, banana, fig, date, persimmon, pomegranate, watermelon, cantaloupe, honeydew, strawberry, raspberry, blackberry, blueberry, gooseberry, red-currants, green-grapes, red-grapes
 - `vegetable:` (57) tomato, beefsteak-tomato, purple-heirloom-tomato, yellow-tomato, cherry-tomato, plum-tomato, eggplant, striped-eggplant, white-eggplant, red-pepper, yellow-pepper, green-pepper, orange-pepper, chili, jalapeno, habanero, okra, cucumber, gherkin, zucchini, yellow-squash, pumpkin, butternut-squash, acorn-squash, turban-squash, potato, russet-potato, red-potato, purple-potato, sweet-potato, carrot, purple-carrot, parsnip, beet, turnip, radish, daikon, yellow-onion, red-onion, white-onion, garlic, ginger, sweetcorn, indian-corn, peas, green-beans, broccoli, cauliflower, romanesco, cabbage, red-cabbage, savoy-cabbage, brussels-sprouts, asparagus, artichoke, leek, celery
 - `nut:` (26) walnut, walnut-kernel, black-walnut, green-walnut, green-almond, green-pecan, green-pistachio, green-macadamia, green-chestnut, almond, almond-kernel, hazelnut, pecan, pecan-half, pistachio, macadamia, brazil-nut, cashew, chestnut, chestnut-burr, acorn, peanut, pine-nut, pine-cone, nutmeg, ginkgo-nut
 
 | Dial | Range | What it does |
 | --- | --- | --- |
 | count, heap, spread | 1 .. 200, 0 .. 1, 0.8 .. 6 | how many, whether some lie on top of others, how far apart |
-| cut, cut_share | whole, half, across, wedge; 0 .. 1 | cuts some of them open, and how many |
+| cut, cut_share | whole, half, across, wedge, slice; 0 .. 1 | cuts some of them open, and how many |
+| thick, stand | metres (0.006); 0 .. 1 | of `cut=slice`: how thick, and whether it lies flat (0) or stands on its edge (1) |
+| upright | 0, 1 | whole fruits and halves stand on their stem end instead of lying |
 | fruit_size, longer, fruit_bend, ribs, bumps | | size, length, bend, ribs and the bumps of the peel |
 | fruit_vary | 0 .. 4 | how much they differ |
 | ripe | 0 .. 1.3 | from green to overripe |
@@ -662,6 +684,60 @@ differ, and another `seed` gives another heap. As polygons or voxels.
 Skins are lit in their own way. Colours stay within what pigments can throw back: a ripe tomato about a third of the red light and one part in
 thirty of the green. Light that enters the skin comes out a little beside, red farthest, and is missing where it went in, so nothing glows.
 The shine is that of thin wax, broken up by smudges and small dents. With `skin_color` and the like your colour is taken as it is.
+
+Light goes through what is cut. Put the sun or a lamp behind a slice and the juice glows, pith and walls stand in it in cream and the oil in the
+peel lights up in beads. Presets `orange-slice`, `grapefruit-slice`, `lemon-slice`, `lime-slice`, `blood-orange-slice`,
+`pineapple-slice`, `kiwi-slice`; examples `garden/backlit_slices.veg`, `garden/pineapple_backlit.veg`, `garden/pineapple_studio.veg`, `garden/kiwi_backlit.veg`
+and `garden/kiwi_studio.veg`. The hairs of a kiwi are real ones that curl over its skin; `down` sets how many (0 .. 4).
+
+The five dragon fruits differ in their scales, their flesh and the number and size of their seeds; `leaves` sets how long the green scales are and
+`bumps` how far they stand out. Examples `garden/dragonfruit_studio.veg` and `garden/dragonfruit_plant.veg`.
+
+## Bowls: `vessel:crystal-bowl`, `vessel:glass-bowl`
+
+Solid clear bodies with a round, polished hollow. Sunlight and lamps are bent by both walls and thrown on what the bowl stands on, split into
+colours at the edges. Polygons and voxels (`gem_voxels=0.0015` for small cubes).
+
+| Dial | Range | What it does |
+| --- | --- | --- |
+| size, deep, wall | metres (0.15); 0.25 .. 0.85; 0.03 .. 0.25 | width of the rim; depth and wall as shares of half the width |
+| cuts, rows | 6 .. 32, 1 .. 5 | facets round the crystal bowl, and rows of them |
+| fire, color | 0 .. 4 | how far the glass splits light into colours, and its tint |
+| holds | a fruit, a vegetable or a nut | `holds=navel-orange` leans a slice of orange on the wall; `holds_cut=whole` puts the fruit in |
+| holds_lean, holds_turn, holds_thick | 0 .. 85, degrees, metres | how the slice lies; every other dial of the fruit works behind `holds_` too |
+
+Light that has gone through the slice reaches the table in the colour of its juice. The patterns are worked out once for each light and place and cost
+next to nothing afterwards; `light gem_light_texels=1024` draws them finer. Preset `crystal-bowl-with-orange-slice`; example `scenes/crystal_bowl.veg`.
+
+## Cork oaks: `cork:NAME`
+
+The bark is a solid of its own round the wood, not a relief on a trunk: thick cork with furrows that run in under its plates, hollows that go
+into it, and the edge where people cut it off and left the inner bark bare. As voxels it is cut open to cork, inner bark and ringed wood.
+
+- `cork:` (4) untouched-oak, stripped-oak, weathered-oak (orange with golden flakes and dark runs), maroon-oak (deep red under silver cork full of holes)
+
+| Dial | Range | What it does |
+| --- | --- | --- |
+| strip, strip_foot | 0 .. 6, 0 .. 2 | metres of trunk without cork; cork left at the foot |
+| strip_age | 0 .. 1 | 0 just stripped (orange), 1 years ago (red-brown, flaked, cracked) |
+| cork, trunk | 0.005 .. 0.15, 0.06 .. 1.2 | metres of cork; radius of the wood |
+| furrows, layers | 0 .. 2, 0 .. 3 | depth of the furrows; how far the sheets of cork stand out |
+| holes, hole_size | 0 .. 4, 0.3 .. 3 | hollows in the cork |
+| ragged, overhang | 0 .. 4, -3 .. 3 | the cut edge; how far its outer side stands above the inner one |
+| pits, cracks, stains, flakes, muscle | 0 .. 3 | the bared bark: pores, cracks, dark runs of water, golden flakes, swellings |
+| lichen, silver | 0 .. 2, 0 .. 1 | growth on the cork; how grey the weather has made it |
+| cork_color, cork_deep, cut_color, inner_color, aged_color | colour | outside, in the furrows, cut face, inner bark when fresh and when old |
+
+The dials of shrubs and bends work as well. Example: `examples/vegetation_starter/garden/cork_oaks.veg`.
+
+## Birches and aspens: `woodland:NAME`
+
+Slender trunks with fine limbs, long thin twigs and small leaves with air between them. The bark of each is worked after photos and is a shape on the lower trunk.
+
+- `woodland:` (10) silver-birch, old-silver-birch, paper-birch, yellow-birch, black-birch, river-birch, gray-birch, quaking-aspen, young-aspen, old-aspen
+
+`leaves`, `leaf_size`, `branches` and `shoots` make the crown fuller or thinner, `droop` lets the twigs hang more or less, `stems` makes the trunk thicker,
+`fruit` is for the catkins (0: none). The dials of the bark (`bark_age`, `bark_shed`, `bark_depth`, `bark_relief` ...) and of burls work on them, and so do `autumn` and `height`. Examples: `examples/vegetation_starter/garden/birches.veg` and `aspens.veg`.
 
 ## Fruit and nut trees: `orchard:NAME`, `wild:NAME`
 

@@ -91,7 +91,7 @@ bool CrystalLightPass::record(const CrystalLightFrame& f, std::string* error) {
             w.level[0] = low.y; w.level[1] = a0 * ax - b0 * az; w.level[2] = a0 * az + b0 * ax; w.axis[0] = ax; w.axis[1] = az; w.axis[2] = 1.0F / la; w.axis[3] = 1.0F / lb;
             w.work[1] = texels; w.work[2] = rays; w.work[3] = 1U; w.more[0] = kReflections; w.more[1] = s.crystals;
             q.key = mix(1U, s.specimen); std::array<std::uint32_t, 52> words{}; std::memcpy(words.data(), &w, 48U * 4U); for (const std::uint32_t v : words) q.key = mix(q.key, v);
-            put(reinterpret_cast<float(&)[4]>(q.row[0]), middle, radius); q.row[4] = low.y; q.row[5] = w.level[1]; q.row[6] = w.level[2]; q.row[7] = static_cast<float>(l); std::memcpy(q.row + 8, w.axis, 16U); q.row[13] = static_cast<float>(texels); q.row[14] = f.strength;
+            put(reinterpret_cast<float(&)[4]>(q.row[0]), middle, radius); q.row[4] = low.y; q.row[5] = w.level[1]; q.row[6] = w.level[2]; q.row[7] = static_cast<float>(l); std::memcpy(q.row + 8, w.axis, 16U); q.row[13] = static_cast<float>(texels); q.row[14] = f.strength; q.row[15] = s.hollow ? 1.0F : 0.0F;
             const Float3 off = less(middle, f.camera); q.distance = std::sqrt(dot3(off, off)) / radius; squares.push_back(q);
         }
     }

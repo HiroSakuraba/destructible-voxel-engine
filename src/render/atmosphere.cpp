@@ -514,6 +514,7 @@ Float3 colour_blend(const RenderEnvironment& environment, Float3 direction) noex
         const auto edge = [](float x, float size) { const float s = std::clamp((size * 1.12F - x) / (size * 0.24F), 0.0F, 1.0F); return s * s * (3.0F - 2.0F * s); };
         return bright * edge(a, wide) * edge(b, high);
     };
+    if (environment.lightBox) { const float s = std::clamp((-d.z + 0.10F) / 0.45F, 0.0F, 1.0F), panel = 1.3F * environment.studioLevel * s * s * (3.0F - 2.0F * s); return add(room, Float3{panel, panel, panel}); }
     if (environment.jewelLamps) { // cut stones need sharp contrast: small lamps to sparkle with, two soft cards, and dark between them
         float glow = lamp({-1.0F, 0.75F, -0.35F}, 0.42F, 0.34F, 2.6F) + lamp({0.75F, 0.8F, -1.0F}, 0.30F, 0.36F, 2.2F) + lamp({1.0F, 0.35F, 0.5F}, 0.16F, 0.45F, 1.5F);
         for (int i = 0; i < 15; ++i) { const float a = 2.399963F * static_cast<float>(i) + 0.6F, y = 0.30F + 0.62F * static_cast<float>((i * 7) % 15) / 14.0F, r = std::sqrt(1.0F - y * y); const float to = d.x * r * std::cos(a) + d.y * y + d.z * r * std::sin(a), s = std::clamp((to - 0.9970F) / 0.0014F, 0.0F, 1.0F); glow += (i % 3 == 0 ? 22.0F : 13.0F) * s * s * (3.0F - 2.0F * s); }

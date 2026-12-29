@@ -901,7 +901,7 @@ inline void carve_chips(PolygonMesh& m, const SpecimenCrystal& c, ChipDetail det
         if (f.kind != FlawKind::Chip) break;
         const Vec3 o = c.center + c.frame.to_world(f.p);
         if (f.r < detail.coarse) continue;
-        const float fine = (f.r < detail.fine ? 0.45f : 0.24f) * f.r;
+        const float fine = (f.r > 0.75f * c.half_width ? 0.040f : f.r < detail.fine ? 0.45f : 0.24f) * f.r; // the hollow of a bowl is smooth
         const auto split = [&](Vec3 a, Vec3 b) { // the same answer from both sides of an edge
             const Vec3 e = b - a;
             const float len2 = dot3(e, e);

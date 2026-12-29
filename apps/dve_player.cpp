@@ -1194,6 +1194,7 @@ int run(int argc, char** argv) {
             view.environment.studioLevel = light.roomLamps;
             if (light.weather != WeatherSettings{}) view.environment.weather = light.weather;
             if (light.cloudSteps > 0.0F) view.environment.cloudSteps = light.cloudSteps;
+            if (light.lightBox) { view.environment.lightBox = true; view.environment.sunIntensity *= 0.25F; view.environment.skyColor = {0.16F, 0.16F, 0.16F}; view.environment.groundColor = {0.12F, 0.12F, 0.12F}; if (!light.azimuthDegrees) view.environment.sunDirection = {0.05F, 0.30F, -0.95F}; }
             if (light.jewel) { view.environment.jewelLamps = true; view.environment.skyColor = {0.17F, 0.175F, 0.185F}; view.environment.groundColor = {0.20F, 0.20F, 0.205F}; if (!light.azimuthDegrees) view.environment.sunDirection = {0.26F, 0.88F, 0.40F}; }
             view.environment.blackLight = light.uv; if (!light.uv.atEye) view.environment.blackLight.place = {light.uv.place.x, plants->height_at(light.uv.place.x, light.uv.place.z) + light.uv.place.y, light.uv.place.z};
             view.environment.vision = light.vision;

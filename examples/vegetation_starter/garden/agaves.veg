@@ -1,0 +1,24 @@
+DVE_VEGETATION 1
+# Agaves, each a variety of its own, and what the harvest makes of them
+field size=60 spacing=0.5 seed=1 quality=film
+wind speed=0
+light sky=physical azimuth=150 height=52 exposure=1.0 shadow_filter=pcss shadow_taps=32 sun_size=1.2
+ground soil=gravel hills=0 bumps=0.01 tile=1.2 shade=0.5 cover=0
+place desert:harvested-agave x=-12 z=0 seed=3
+place desert:harvested-agave x=-11.2 z=-0.9 seed=8
+place desert:parrys-agave x=-8 z=0 seed=3
+place desert:artichoke-agave x=-4 z=0 seed=2 support=1
+place desert:artichoke-agave x=-4.65 z=-0.55 seed=5 support=1
+place desert:artichoke-agave x=-3.3 z=-0.5 seed=7 support=1
+place desert:artichoke-agave x=-3.95 z=-1.0 seed=9 support=1
+place desert:silver-agave x=0 z=0 seed=4 support=1
+place desert:blue-agave x=4.5 z=-1.6 seed=2
+place desert:agave-heart x=4.16 z=0 seed=2
+place desert:agave-heart x=4.84 z=0.1 seed=6
+place desert:century-plant x=9 z=0 seed=3
+view harvest x=-12.6 z=1.9 eye=0.95 to_x=-11.7 to_z=-0.2 to_eye=0.25 fov=34
+view parry x=-7.9 z=1.35 eye=0.68 to_x=-8 to_z=0 to_eye=0.20 fov=38
+view artichoke x=-3.95 z=1.15 eye=0.85 to_x=-4 to_z=0 to_eye=0.36 fov=34
+view silver x=0.1 z=2.1 eye=1.10 to_x=0 to_z=0 to_eye=0.42 fov=36
+view hearts x=4.5 z=2.4 eye=0.75 to_x=4.5 to_z=0 to_eye=0.42 fov=36
+view century x=9 z=5.6 eye=1.5 to_x=9 to_z=0 to_eye=1.45 fov=38

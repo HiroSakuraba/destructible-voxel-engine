@@ -902,6 +902,7 @@ public:
         tonemapOperator_ = static_cast<std::uint32_t>(environment.tonemapOperator);
         const bool skies = !environment.vision.heat() && (view.weather || turning());
         skyColor_ = skies ? drawnSky_ : environment.skyColor; // the clouds are drawn over the sky as it is without them
+        if (environment.studioLamps && environment.lightBox) skyColor_ = {1.6F * environment.studioLevel, 1.6F * environment.studioLevel, 1.58F * environment.studioLevel}; // the panel itself
         if (night(environment)) skyColor_ = {0.16F * skyColor_.x, 0.18F * skyColor_.y, 0.22F * skyColor_.z}; // eyes used to the dark see things better than a camera set for the sky
         if (lamplight(environment)) skyColor_ = {0.0035F, 0.0045F, 0.0075F}; // the sky colour stands for what a lamp lights all around; the sky itself is night
         presentSky_ = {};
@@ -2737,7 +2738,7 @@ private:
         const bool physical = sky_.physical;
         std::vector<float> key{environment.skyColor.x, environment.skyColor.y, environment.skyColor.z,
                                environment.groundColor.x, environment.groundColor.y, environment.groundColor.z,
-                               physical ? 1.0F : 0.0F, environment.studioLamps && !physical ? environment.jewelLamps ? 2.0F : 1.0F : 0.0F, environment.studioLamps && !physical ? environment.studioLevel : 1.0F};
+                               physical ? 1.0F : 0.0F, environment.studioLamps && !physical ? environment.lightBox ? 3.0F : environment.jewelLamps ? 2.0F : 1.0F : 0.0F, environment.studioLamps && !physical ? environment.studioLevel : 1.0F};
         if (physical) {
             // The physical sky depends on the sun, the atmosphere and the observer: sample it.
             static constexpr std::array<Float3, 7> kProbes{{{0.0F, 1.0F, 0.0F}, {1.0F, 0.3F, 0.0F}, {-1.0F, 0.1F, 0.4F},

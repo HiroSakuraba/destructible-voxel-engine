@@ -1,11 +1,16 @@
 #include "bush.hpp"
 #include "bark.hpp"
+#include "cork.hpp"
 #include "produce.hpp"
+#include "tree_bark.hpp"
+
+#include <mutex>
 
 namespace dve::vegetation {
 using namespace flowers;
 namespace {
 constexpr Float3 kUp{0, 1, 0};
+constexpr float kTileTall = 2.3F; // the bark of a tree repeats after so many times its width
 // How far it is from a point to the skin of the crown, an egg on its bottom
 float to_skin(Float3 p, Float3 way, Float3 middle, float reach, float half) {
     const Float3 q{(p.x - middle.x) / reach, (p.y - middle.y) / half, (p.z - middle.z) / reach}, d{way.x / reach, way.y / half, way.z / reach}; const float a = dot3(d, d), b = dot3(q, d), c = dot3(q, q) - 1.0F, s = b * b - a * c; return s <= 0.0F ? 0.0F : std::max(0.0F, (-b + std::sqrt(s)) / a);
@@ -37,7 +42,7 @@ void BushKit::build(const BushForm& f) {
 
 void BushKit::limb(const Line& line, float r0, float r1, Float3 low, Float3 high, bool bark) {
     float length = 0.0F; for (std::size_t i = 1; i < line.points.size(); ++i) length += length3(line.points[i] - line.points[i - 1U]);
-    const float round = std::max(1.0F, std::round(kTurn * r0 / 0.30F)), along = std::max(1.0F, length / 0.5F); const int sides = r0 > 0.03F ? cut(20, 5) : r0 > 0.008F ? cut(10, 3) : 3, steps = cut(std::clamp(static_cast<int>(length / std::max(0.8F * r0, 0.012F)), 4, line.points.size() > 40U ? 150 : 40), 2); const Float3 way = unit3(line.at(1.0F) - line.at(0.0F)), ref = unit3(cross3(way, std::abs(way.y) < 0.9F ? kUp : Float3{1, 0, 0}));
+    const float round = std::max(1.0F, std::round(kTurn * r0 / barkWide)), along = barkWide > 0.5F ? length / (barkTall * std::clamp(kTurn * r0 / barkWide, 0.25F, 1.0F)) : std::max(1.0F, length / 0.5F); /* on a thin limb the map shrinks both ways */ const int sides = r0 > 0.03F ? cut(20, 5) : r0 > 0.008F ? cut(10, 3) : 3, steps = cut(std::clamp(static_cast<int>(length / (std::max(0.8F * r0, 0.012F) * (r0 < 0.03F ? coarse : std::min(coarse, 2.0F)))), 4, line.points.size() > 40U ? 150 : 40), 2); const Float3 way = unit3(line.at(1.0F) - line.at(0.0F)), ref = unit3(cross3(way, std::abs(way.y) < 0.9F ? kUp : Float3{1, 0, 0}));
     b.sheet(bark ? static_cast<std::uint32_t>(kBark) : static_cast<std::uint32_t>(kPlainSkin), sides, steps, phase, [&](float u, float v) { const Float3 t = line.way(v), x = unit3(ref - t * dot3(ref, t)), y = cross3(t, x); const float rr = std::lerp(r0, r1, v) * (tier < 2 ? 1.0F : 1.15F); return line.at(v) + (x * std::cos(kTurn * u) + y * std::sin(kTurn * u)) * rr; },
         [&](float, float v) { return paint(mix(low, high, v), 0.0F); }, [&](float u, float v) { return std::array<float, 2>{round * u, along * v}; });
 }
@@ -72,7 +77,7 @@ std::vector<const Shoot*> BushKit::pick(int count, float deepest, float lowest) 
 
 namespace {
 struct Family { const char* prefix; const char* noun; std::vector<const std::vector<BushKind>*> kinds; };
-const std::vector<Family>& families() { static const std::vector<Family> all{{"bush:", "bush", {&shrubs(), &climbers_and_fruit()}}, {"desert:", "desert plant", {&desert_plants()}}, {"crop:", "crop", {&crop_plants()}}, {"sea:", "sea life", {&sea_life()}}, {"orchard:", "orchard tree", {&orchard_trees()}}, {"wild:", "wild fruit tree", {&wild_trees()}}}; return all; }
+const std::vector<Family>& families() { static const std::vector<Family> all{{"bush:", "bush", {&shrubs(), &climbers_and_fruit()}}, {"desert:", "desert plant", {&desert_plants(), &agaves(), &dragon_fruit_plants()}}, {"crop:", "crop", {&crop_plants()}}, {"sea:", "sea life", {&sea_life()}}, {"orchard:", "orchard tree", {&orchard_trees()}}, {"wild:", "wild fruit tree", {&wild_trees()}}, {"woodland:", "woodland tree", {&woodland_trees()}}, {"cork:", "cork tree", {&cork_oaks()}}}; return all; }
 
 // The sixth skin. The colour comes from the plant; this adds the grain, the relief and the gloss.
 PlantMaterial hide_skin(Hide hide, std::uint32_t texels, std::uint32_t salt, float veins) {
@@ -107,14 +112,21 @@ bool grow_bush(const PlantSpec& spec, std::map<std::string, std::string>& settin
     std::string known; for (const auto* list : home->kinds) for (const BushKind& q : *list) { if (name == q.name) kind = &q; known += (known.empty() ? "" : ", ") + std::string(q.name); }
     if (kind == nullptr) { set_error(error, std::string("no ") + home->noun + " is called '" + name + "'; there are " + known); return false; }
     const bool film = spec.quality == PlantQuality::Film; FlowerDials d; d.bends = bends; BushDials w; d.leaves = kind->leaves; float map = film ? 1024.0F : 256.0F; std::string bark = kind->bark; if (const auto it = settings.find("bark"); it != settings.end()) { bark = it->second; settings.erase(it); }
+    const bool tree = kind->tile > 0.0F; TreeBark trunk; if (tree && !trunk.take(settings, bark, error)) return false;
     struct Dial { const char* key; float* value; float low, high; };
     for (const Dial& q : {Dial{"flowers", &d.flowers, 0, 6}, {"flower_size", &d.size, 0.1F, 6}, {"open", &d.open, 0, 1.5F}, {"stems", &d.stems, 0.1F, 8}, {"leaves", &d.leaves, 0, 4}, {"leaf_size", &d.leafSize, 0.1F, 5}, {"leaf_width", &d.leafWidth, 0.1F, 5}, {"tall", &d.tall, 0.2F, 4}, {"spread", &d.spread, 0.2F, 4}, {"droop", &d.droop, -1, 4}, {"ruffle", &d.ruffle, 0, 5}, {"buds", &d.buds, 0, 4}, {"vary", &d.vary, 0, 4}, {"veins", &d.veins, 0, 3}, {"hairs", &d.hairs, 0, 4}, {"pale", &d.pale, 0, 1}, {"dark", &d.dark, 0, 1}, {"wilt", &d.wilt, 0, 1}, {"fruit", &w.fruit, 0, 6}, {"fruit_size", &w.fruitSize, 0.1F, 5}, {"branches", &w.branches, 0.1F, 4}, {"shoots", &w.shoots, 0.1F, 4}, {"thorns", &w.thorns, 0, 4}, {"crook", &w.crook, 0, 6}, {"support", &w.support, 0, 1}, {"bloom", &w.bloom, 0, 4}, {"map", &map, 64, 4096}}) if (!take_number(settings, q.key, *q.value, q.low, q.high, error)) return false;
     constexpr std::array<const char*, 4> kColors{"petal_color", "second_color", "centre_color", "leaf_color"};
     for (std::size_t i = 0; i < 4U; ++i) { d.own[i] = settings.contains(kColors[i]); if (!take_color(settings, kColors[i], d.color[i], error)) return false; }
+    if (kind->take != nullptr && !kind->take(*kind, settings, w, error)) return false;
     const std::uint32_t texels = std::bit_floor(static_cast<std::uint32_t>(map)); out.materials = flower_skins(texels, spec.seed * 31U + 7U, d.veins); for (const std::uint32_t m : {static_cast<std::uint32_t>(kNetLeaf), static_cast<std::uint32_t>(kLineLeaf)}) out.materials[m].ages = true;
     const auto look = std::make_shared<LeafLook>(); if (!look->read(settings, d, kind->down, error)) return false; look->seed = spec.seed * 53U + 11U; look->texels = std::max(256U, (film ? 1U : 4U) * texels);
     { Bark coat; std::map<std::string, std::string> dials; for (auto it = settings.begin(); it != settings.end();) if (it->first.starts_with("bark_")) { dials.insert(*it); it = settings.erase(it); } else ++it;
-      dials.try_emplace("bark_spacing", "0.35"); if (!coat.grow(bark, dials, 0.30F, 0.50F, film, false, film ? 1024U : 256U, spec.seed, error)) return false; if (!dials.empty()) { set_error(error, spec.species + ": no setting is called '" + dials.begin()->first + "'"); return false; } out.materials.push_back(coat.material()); }
+      if (tree) { // trees of a kind share their bark: grown once, kept while the program runs
+          static std::mutex guard; static std::map<std::string, std::pair<std::shared_ptr<const Bark>, std::shared_ptr<const PlantMaterial>>> kept; const std::uint32_t wide = std::clamp((film ? 2U : 4U) * texels, 128U, 4096U);
+          std::string key = bark + (film ? "|film|" : "|game|") + std::to_string(wide) + '|' + std::to_string(kind->tile); for (const auto& [name2, value] : dials) key += '|' + name2 + '=' + value; const std::scoped_lock lock(guard); auto& ready = kept[key];
+          if (!ready.second) { dials.try_emplace("bark_depth", "1.2"); if (!coat.grow(bark, dials, kind->tile, kTileTall * kind->tile, film, false, wide, 1U, error)) return false; if (!dials.empty()) { set_error(error, spec.species + ": no setting is called '" + dials.begin()->first + "'"); return false; } const auto skin = std::make_shared<const PlantMaterial>(coat.material()); ready = {std::make_shared<const Bark>(std::move(coat)), skin}; }
+          out.materials.push_back(*ready.second); trunk.across = kind->tile; trunk.along = kTileTall * kind->tile; trunk.material = kBark; trunk.bark = ready.first; if (spec.heightMeters > 0.0F) d.tall *= spec.heightMeters / kind->height;
+      } else { dials.try_emplace("bark_spacing", "0.35"); if (!coat.grow(bark, dials, 0.30F, 0.50F, film, false, film ? 1024U : 256U, spec.seed, error)) return false; if (!dials.empty()) { set_error(error, spec.species + ": no setting is called '" + dials.begin()->first + "'"); return false; } out.materials.push_back(coat.material()); } }
     // What it bears: every fruit from one of eight bodies, none like another
     produce::Dials crop; std::unique_ptr<produce::Ware> ware; if (kind->crop != nullptr) {
         const produce::Kind* sort = produce::find(kind->crop); if (const auto it = settings.find("variety"); it != settings.end()) { sort = produce::find(it->second); if (sort == nullptr) { set_error(error, spec.species + ": no fruit or nut is called '" + it->second + "'"); return false; } settings.erase(it); }
@@ -122,11 +134,14 @@ bool grow_bush(const PlantSpec& spec, std::map<std::string, std::string>& settin
         if (!take_number(settings, "painted", w.painted, 0, 1, error) || !take_number(settings, "fallen", w.fallen, 0, 1, error)) return false;
         if (const auto it = settings.find("training"); it != settings.end()) { for (const auto& [name2, code] : {std::pair<const char*, char>{"spindle", 's'}, {"vase", 'v'}, {"leader", 'l'}, {"globe", 'g'}, {"bush", 'b'}, {"row", 'r'}}) if (it->second == name2) w.training = code; if (w.training == 0 || !spec.species.starts_with("orchard:")) { set_error(error, "training must be spindle, row, vase, leader, globe or bush, and is for orchard: trees"); return false; } settings.erase(it); }
         ware = std::make_unique<produce::Ware>(*sort, crop, spec.seed * 5U + 3U, false); }
-    if (kind->hide != Hide::None) { PlantMaterial skin = hide_skin(kind->hide, film ? texels : 2U * texels, spec.seed * 71U + 19U, d.veins); skin.wax = kind->wax; out.materials.push_back(std::move(skin)); }
+    if (kind->hide != Hide::None) { const std::uint32_t fine = film ? texels : 2U * texels, salt = spec.seed * 71U + 19U; PlantMaterial skin = kind->coat != nullptr ? kind->coat(fine, salt) : hide_skin(kind->hide, fine, salt, d.veins); skin.wax = kind->wax; out.materials.push_back(std::move(skin)); }
     if (ware) { if (kind->hide == Hide::None) out.materials.push_back(out.materials[kPlainSkin]); out.materials.push_back(ware->material(film ? 2048U : 1024U)); }
-    for (int l = 0; l < 4; ++l) { Builder b{kBushSkins}; produce::Kit k{b, spec.seed, d, l, film}; k.w = w; k.look = look; k.kind = kind; k.ware = ware.get(); k.dial = crop; kind->grow(k); out.levels.push_back(b.take()); }
+    std::size_t skins = kBushSkins; if (kind->coats != nullptr) { while (out.materials.size() < kBushSkins) out.materials.push_back(out.materials[kPlainSkin]); for (PlantMaterial& m : kind->coats(w, film, 4U * texels, spec.seed)) out.materials.push_back(std::move(m)); skins = out.materials.size(); }
+    for (int l = 0; l < 4; ++l) { Builder b{skins}; produce::Kit k{b, spec.seed, d, l, film}; k.w = w; k.look = look; if (tree) { k.barkWide = kind->tile; k.barkTall = kTileTall * kind->tile; } k.kind = kind; k.ware = ware.get(); k.dial = crop; kind->grow(k); w.corkTree = k.w.corkTree; out.levels.push_back(b.take()); }
     look->dress(out.materials, out.autumn, kind->wax);
-    if (spec.heightMeters > 0.0F) { const float s = spec.heightMeters / kind->height; for (PlantLevel& l : out.levels) for (PlantVertex& v : l.vertices) { v.x *= s; v.y *= s; v.z *= s; } }
+    float size = 1.0F; if (spec.heightMeters > 0.0F && !tree) { const float s = size = spec.heightMeters / kind->height; for (PlantLevel& l : out.levels) for (PlantVertex& v : l.vertices) { v.x *= s; v.y *= s; v.z *= s; } }
+    if (kind->finish != nullptr) kind->finish(w, size, out);
+    if (tree) { for (const PlantVertex& v : out.levels.front().vertices) out.heightMeters = std::max(out.heightMeters, v.y); if (!trunk.dress(out, film, spec.seed, error)) return false; }
     PlantAutumn& a = out.autumn; a.yellow = kind->autumn[0]; a.orange = kind->autumn[1]; a.red = kind->autumn[2]; a.purple = kind->autumn[3]; a.brown = kind->autumn[4]; a.shed = kind->autumn[5]; if (a.yellow + a.orange + a.red + a.purple <= 0.0F) a.season = 0.0F; a.still = kind->still; return true;
 }
 } // namespace dve::vegetation

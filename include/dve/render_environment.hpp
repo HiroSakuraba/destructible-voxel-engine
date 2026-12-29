@@ -240,6 +240,7 @@ struct RenderEnvironment {
         [[nodiscard]] bool heat() const noexcept { return sight >= Sight::Heat; }
     } vision;
     float studioLevel{1.0F}; // how bright the lamps of studioLamps are
+    bool lightBox{false}; // with studioLamps: a wide bright panel in the north instead, to look at thin things against
     bool jewelLamps{false}; // with studioLamps: many small bright lamps in a dim room instead, as in a jeweler's window
     // The camera and the scene are under water (Vulkan player): light lost per metre for red, green and blue, and the
     // radiance that water itself sends to the eye where it is deep. 0 = off.

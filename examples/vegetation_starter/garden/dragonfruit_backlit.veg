@@ -1,0 +1,10 @@
+DVE_VEGETATION 1
+# Slices of dragonfruit in front of a light box: white, dark purple, clear
+field size=4 spacing=0.5 seed=1 quality=film
+wind speed=0
+light sky=lightbox exposure=1.0
+ground none
+place preset:dragon-fruit-slice x=-0.095 z=0 seed=5
+place preset:magenta-dragon-fruit-slice x=0 z=0 seed=3
+place fruit:yellow-dragon-fruit x=0.09 z=0 cut=slice count=1 cut_share=1 seed=2
+view slices x=0 z=0.52 eye=0.044 to_x=0 to_z=0 to_eye=0.043 fov=28

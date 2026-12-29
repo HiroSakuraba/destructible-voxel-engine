@@ -1,0 +1,16 @@
+DVE_VEGETATION 1
+# Slices of fruit with the sun behind them: the juice glows, the oil in the peel lights up in beads
+field size=4 spacing=0.5 seed=1 quality=game
+wind speed=0
+light sky=physical azimuth=8 height=24 exposure=0.45
+ground soil=dirt hills=0 bumps=0 tile=0.7
+place preset:orange-slice x=0 z=0 seed=3
+place preset:grapefruit-slice x=-0.105 z=-0.02 seed=4
+place preset:lime-slice x=0.075 z=0.015 seed=5
+place preset:lemon-slice x=0.14 z=-0.01 seed=6
+place preset:blood-orange-slice x=0.215 z=-0.03 seed=7
+place preset:pineapple-slice x=-0.235 z=-0.04 seed=4
+place preset:kiwi-slice x=0.278 z=-0.02 seed=5
+view row x=0.05 z=0.34 eye=0.05 to_x=0.05 to_z=0 to_eye=0.045 fov=50
+view all x=0.015 z=0.44 eye=0.075 to_x=0.015 to_z=0 to_eye=0.052 fov=52
+view one x=0 z=0.12 eye=0.045 to_x=0 to_z=0 to_eye=0.038 fov=42

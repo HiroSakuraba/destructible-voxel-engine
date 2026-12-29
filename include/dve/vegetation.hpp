@@ -89,6 +89,7 @@ struct PlantMaterial {
     bool gathered{};          // the light that the points carry was gathered from all around, as in a cave: it falls on every side alike
     float soak{};             // light that enters and comes out beside: marble, jade, wax
     bool skin{};              // fruit: what soaks in is taken from what is thrown back, red goes furthest, and the shine is that of thin wax
+    float depth{};            // skins with a map of the light that crosses them (cut fruit): metres to the other side
     PlantMap baseColor;       // alpha: coverage
     PlantMap normal;
     PlantMap mask;            // roughness, occlusion, distance from the outline (1: a quarter of the leaf), height
@@ -130,6 +131,8 @@ struct PlantCrystals {
     std::shared_ptr<const geo::SpecimenScene> whole; // the same crystals first, then the rock and the crystals that light does not pass; null: there are none
     bool casts{};  // it throws a shadow, with the light that comes through it; else all light passes, as through water
     float fine{}; // cut stones: their largest voxel, metres; larger ones would lose the facets
+    float share{}; // stones grown into a plant: how wide their cubes are against those of the plant; 0: a fifth, up to 12 mm
+    std::vector<std::shared_ptr<const PlantCrystals>> more; // other stones of the same thing, each set drawn by the shader of its kind
 };
 // How a point of a place with gathered light is lit
 struct PlantLit { float all{}, sky{}; bool ice{}; Float3 glow{}; std::uint32_t code{}; }; // ice: the light that comes through it, and the whole `shade` of its vertex
@@ -261,6 +264,7 @@ struct VegetationLight {
     bool shadowMaps{true}, virtualShadows{}; bool stencilShadows{}, rayShadows{}; float gemLight{1.0F}, gemTexels{}, shadowRays{4.0F}, bakedCell{}, bakedCorners{1.0F}; float virtualDetail{1.0F}, fieldMeters{}, fieldCell{0.1F}, blobs{}, planar{}, planarHeight{}, probeMeters{}, probeBounces{3.0F}; // other ways to shadow, as in RenderEnvironment
     WeatherSettings weather; float cloudSteps{}; // clouds and rain, dve/weather_settings.hpp
     bool jewel{};                        // with studio: many small lamps in a dim room, for cut stones
+    bool lightBox{};                     // with studio: a bright white panel behind everything (towards -z)
     bool studio{};                       // soft white light from above, dark below: for looking at one piece
 };
 // A place to look from, for stills that can be repeated.

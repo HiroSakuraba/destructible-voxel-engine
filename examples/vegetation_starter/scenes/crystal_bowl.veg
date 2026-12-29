@@ -1,0 +1,14 @@
+DVE_VEGETATION 1
+# A slice of orange in a bowl of cut crystal on a marble table, with the sun behind it: the crystal throws bright patterns and rainbows, the slice an orange glow
+field size=4 spacing=0.5 seed=1 quality=game
+wind speed=0
+light sky=physical azimuth=20 height=34 exposure=0.38 gem_light_texels=1024
+ground soil=dirt hills=0 bumps=0 tile=0.7
+place slab:carrara x=0 z=0.7 width=1.8 tall=1.4 thick=0.03 beams=0 lean=-90 lift=0.05 corner=0 finish=honed
+place vessel:crystal-bowl x=0 z=0 lift=0.0655 size=0.16 holds=navel-orange seed=3
+place vessel:crystal-bowl x=0.5 z=0 lift=0.0655 size=0.16 holds=navel-orange seed=3 voxels=0.0015 gem_voxels=0.0015
+view main x=0.05 z=0.34 eye=0.25 to_x=-0.02 to_z=0.04 to_eye=0.085 fov=36
+view close x=0.02 z=0.24 eye=0.17 to_x=0 to_z=0 to_eye=0.10 fov=38
+view above x=0 z=0.13 eye=0.60 to_x=-0.02 to_z=0.05 to_eye=0.065 fov=40
+view side x=0.40 z=0.10 eye=0.12 to_x=0 to_z=0.02 to_eye=0.085 fov=34
+view cubes x=0.55 z=0.36 eye=0.25 to_x=0.485 to_z=0.035 to_eye=0.085 fov=36

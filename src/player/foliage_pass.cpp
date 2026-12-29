@@ -142,7 +142,7 @@ bool FoliagePass::upload(const vegetation::VegetationField& field, std::string* 
             const bool maps = !from.baseColor.empty();
             if (!make_map(&from.baseColor, {255U, 255U, 255U, 255U}, m.maps[0], error) || !make_map(&from.normal, {128U, 128U, 255U, 255U}, m.maps[1], error) ||
                 !make_map(&from.mask, {static_cast<std::uint8_t>(from.roughness * 255.0F), 255U, 0U, 128U}, m.maps[2], error) || !make_map(&from.scatter, {255U, 255U, 255U, 255U}, m.maps[3], error)) return false;
-            const MaterialConstants c{{from.leaf ? 1.0F : from.gathered ? -1.0F : 0.0F, from.roughness, maps ? 1.0F : 0.0F, from.scatter.empty() ? -from.thin : 1.0F}, {from.wax, from.leaf ? from.translucence : from.soak + (from.skin ? 2.0F : 0.0F), from.leaf ? (from.ages ? 1.0F : 0.0F) : from.relief, from.metal ? -1.0F : from.fuzz}};
+            const MaterialConstants c{{from.leaf ? 1.0F : from.gathered ? -1.0F : 0.0F, from.roughness, maps ? 1.0F : 0.0F, from.scatter.empty() ? -from.thin : 1.0F}, {from.wax, from.leaf ? from.translucence : from.soak + (from.skin ? 2.0F : 0.0F), from.leaf ? (from.ages ? 1.0F : 0.0F) : from.skin && !from.scatter.empty() ? from.depth : from.relief, from.metal ? -1.0F : from.fuzz}};
             if (!(m.constants = make_buffer(std::as_bytes(std::span(&c, 1U)), rhi::BufferUsage::Constant, "plant material", error))) return false;
         }
         // The far pictures are one more material and one more level
@@ -168,7 +168,7 @@ bool FoliagePass::upload(const vegetation::VegetationField& field, std::string* 
         }
         if (!asset.picture.color.empty()) {
             Level& level = plant.levels.emplace_back();
-            level.largest = largest; level.smallest = kSmallestPixels; level.triangles = 2U; level.draws = {{0U, 6U, pictureMaterial}};
+            plant.pictured = true; level.largest = largest; level.smallest = kSmallestPixels; level.triangles = 2U; level.draws = {{0U, 6U, pictureMaterial}};
             const std::array<vegetation::PlantVertex, 4> corners{}; const std::array<std::uint32_t, 6> indices{0U, 1U, 2U, 0U, 2U, 3U};
             level.vertexBytes = sizeof(corners);
             if (!(level.vertices = make_buffer(std::as_bytes(std::span(corners)), wanted, "plant picture vertices", error)) ||
@@ -373,6 +373,8 @@ void FoliagePass::select_shadows(const vegetation::VegetationField& field, const
             if (group.voxels != nullptr) level = std::min(level, finest[p]);
             // Another shape than the one that is seen stands out in front of it in places: near a lamp both are the same, and none is finer
             else if (finest[p] < looks) level = cascade.lampTangent > 0.0F ? finest[p] : std::max(level, finest[p]);
+            // The far picture is a card through the middle: of a fruit on a table it would shade the half behind it
+            if (plant.pictured && finest[p] + 1U < looks && level + 1U == looks && plant.size < 1.0F) level = looks - 2U;
             for (const auto& cell : group.cells) {
                 const Float3 middle{0.5F * (cell.minimum.x + cell.maximum.x) - center.x, 0.5F * (cell.minimum.y + cell.maximum.y) - center.y, 0.5F * (cell.minimum.z + cell.maximum.z) - center.z};
                 const Float3 half{0.5F * (cell.maximum.x - cell.minimum.x), 0.5F * (cell.maximum.y - cell.minimum.y), 0.5F * (cell.maximum.z - cell.minimum.z)};

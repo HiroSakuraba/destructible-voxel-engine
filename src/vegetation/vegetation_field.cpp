@@ -78,7 +78,7 @@ struct Taker { // takes options out, so that what is left over is a mistake
     }
 };
 
-bool is_mineral(const std::string& species) { for (const char* kind : {"gem:", "crystal:", "metal:", "ore:", "specimen:"}) if (species.starts_with(kind)) return true; return false; }
+bool is_mineral(const std::string& species) { for (const char* kind : {"gem:", "crystal:", "metal:", "ore:", "specimen:", "vessel:"}) if (species.starts_with(kind)) return true; return false; }
 struct PlantChoice { PlantSpec spec; float weight{1.0F}; float drawDistance{}; bool shadow{true}; std::size_t group{}; float voxel{-1.0F}, mineral{-1.0F}; PlantGlow glow; std::string glowText; float heat{}, emissivity{}, infrared{-1.0F}; }; // mineral: the same for gem_voxels; voxel: -1 as the field, 0 polygons
 struct Placed { PlantChoice choice; float x{}, z{}, turn{}, lift{}, lean{}, scale{1.0F}; int repeat{1}; };
 struct Layer { std::string name; sc::LayerParams params; std::vector<PlantChoice> plants; std::string avoid; };
@@ -216,9 +216,9 @@ bool take_light(Taker& take, VegetationLight& light, std::string& problem) {
             !take.number("uv_off", u.offSeconds, -1.0F, 86400.0F) || !take.number("dark", light.dark, 0.0F, 1.0F) || !take.number("room_lamps", light.roomLamps, 0.0F, 4.0F)) return false;
     }
     if (azimuth >= 0.0F) { light.azimuthDegrees = azimuth; light.heightDegrees = height; }
-    const std::string sky = take.text("sky", light.physicalSky ? "physical" : light.jewel ? "jewel" : light.studio ? "studio" : light.cave ? "cave" : "scene");
-    if (sky != "physical" && sky != "scene" && sky != "studio" && sky != "jewel" && sky != "cave") { problem = "sky is physical, scene, studio, jewel or cave"; return false; }
-    light.physicalSky = sky == "physical"; light.jewel = sky == "jewel"; light.studio = sky == "studio" || light.jewel; light.cave = sky == "cave";
+    const std::string sky = take.text("sky", light.physicalSky ? "physical" : light.jewel ? "jewel" : light.lightBox ? "lightbox" : light.studio ? "studio" : light.cave ? "cave" : "scene");
+    if (sky != "physical" && sky != "scene" && sky != "studio" && sky != "jewel" && sky != "lightbox" && sky != "cave") { problem = "sky is physical, scene, studio, jewel, lightbox or cave"; return false; }
+    light.physicalSky = sky == "physical"; light.jewel = sky == "jewel"; light.lightBox = sky == "lightbox"; light.studio = sky == "studio" || light.jewel || light.lightBox; light.cave = sky == "cave";
     return true;
 }
 
@@ -391,7 +391,7 @@ std::unique_ptr<VegetationField> load_vegetation(std::string_view text, std::opt
         for (PlantChoice& c : layer.plants) { c.group = choices.size(); choices.push_back(&c); layer.params.mesh_ids.push_back(static_cast<int>(c.group)); layer.params.mesh_weights.push_back(c.weight); }
     }
     // The same plant with the same seed and dials grows once, however often it is placed
-    const auto shares = [](const std::string& species) { if (species.find(':') == std::string::npos) return true; for (const char* kind : {"orchard:", "wild:", "bush:", "flower:", "crop:", "desert:", "sea:", "grass:", "fruit:", "vegetable:", "nut:"}) if (species.starts_with(kind)) return true; return false; };
+    const auto shares = [](const std::string& species) { if (species.find(':') == std::string::npos) return true; for (const char* kind : {"orchard:", "wild:", "woodland:", "cork:", "bush:", "flower:", "crop:", "desert:", "sea:", "grass:", "fruit:", "vegetable:", "nut:"}) if (species.starts_with(kind)) return true; return false; };
     const std::size_t scattered = choices.size();
     for (Placed& p : places) {
         const PlantChoice& c = p.choice; std::size_t twin = choices.size(); if (shares(c.spec.species)) for (std::size_t i = scattered; i < choices.size() && twin == choices.size(); ++i) { const PlantChoice& o = *choices[i]; if (o.spec.species == c.spec.species && o.spec.seed == c.spec.seed && o.spec.heightMeters == c.spec.heightMeters && o.spec.settings == c.spec.settings && o.glowText == c.glowText && o.heat == c.heat && o.emissivity == c.emissivity && o.infrared == c.infrared && o.voxel == c.voxel && o.mineral == c.mineral && o.shadow == c.shadow && o.drawDistance == c.drawDistance) twin = i; }
@@ -412,7 +412,7 @@ std::unique_ptr<VegetationField> load_vegetation(std::string_view text, std::opt
             bool ok = grow_plant(spec, *plant, &why);
             if (ok && !fitted.empty()) {
                 Float3 low = plant->minimum, high = plant->maximum; const auto add = [&](Float3 p) { low = {std::min(low.x, p.x), std::min(low.y, p.y), std::min(low.z, p.z)}; high = {std::max(high.x, p.x), std::max(high.y, p.y), std::max(high.z, p.z)}; };
-                if (plant->crystals) for (const auto& c : plant->crystals->scene->crystals) { const float u = plant->crystals->unit; add({c.lo.x * u, c.lo.y * u, c.lo.z * u}); add({c.hi.x * u, c.hi.y * u, c.hi.z * u}); }
+                const auto stones = [&](const PlantCrystals& k) { for (const auto& c : k.scene->crystals) { const float u = k.unit; add({c.lo.x * u, c.lo.y * u, c.lo.z * u}); add({c.hi.x * u, c.hi.y * u, c.hi.z * u}); } }; if (plant->crystals) { stones(*plant->crystals); for (const auto& k : plant->crystals->more) stones(*k); }
                 const std::scoped_lock lock(mutex); extents[i] = {low, high};
             }
             std::shared_ptr<CookedVoxelAsset> cooked;
@@ -421,7 +421,7 @@ std::unique_ptr<VegetationField> load_vegetation(std::string_view text, std::opt
             std::shared_ptr<const CookedPolygonAsset> crystalPolygons; std::shared_ptr<const CookedVoxelAsset> crystalVoxels;
             if (ok && plant->crystals) { // finer voxels than the rock, or crystals would be single cubes
                 if (tiny > 0.0F) crystalVoxels = crystals_to_voxels(*plant->crystals, plant->crystals->fine > 0.0F ? std::min(tiny, plant->crystals->fine) : tiny, 0x56480000ULL + i, mineralFaces);
-                else if (cube > 0.0F) crystalVoxels = crystals_to_voxels(*plant->crystals, plant->crystals->keep ? cube : plant->crystals->fine > 0.0F ? std::min(cube, plant->crystals->fine) : std::clamp(0.2F * cube, 0.001F, 0.012F), 0x56480000ULL + i);
+                else if (cube > 0.0F) crystalVoxels = crystals_to_voxels(*plant->crystals, plant->crystals->keep ? cube : plant->crystals->share > 0.0F ? std::min(0.012F, plant->crystals->share * cube) : plant->crystals->fine > 0.0F ? std::min(cube, plant->crystals->fine) : std::clamp(0.2F * cube, 0.001F, 0.012F), 0x56480000ULL + i);
                 else crystalPolygons = crystals_to_polygons(*plant->crystals, 0x56480000ULL + i);
             }
             if (ok && cube > 0.0F && !(plant->crystals && plant->crystals->fine > 0.0F)) { // of a cut stone the crystals above are all there is

@@ -48,11 +48,20 @@ float3 Swallowed(Material m, uint i, float3 o, float3 v, float len) {
     return (Absorption(m, c, o + v * (len * .2F)) + Absorption(m, c, o + v * (len * .5F)) + Absorption(m, c, o + v * (len * .8F))) * (two / 3.0F);
 }
 
+// The next thing on the way. Thin sheets that let light through (a slice of fruit; their index is below 0) colour it and spread it a little
+bool Meet(inout float3 o, inout float3 d, inout float3 light, inout bool crossed, out Hit h) {
+    [loop] for (int k = 0; k < 3; ++k) {
+        if (!SceneTrace(o, d, 1e9F, -1, h)) return false; if (h.prim == kNoPrim || materials[h.material].zoneA.w >= 0 || int(materials[h.material].base.w + .5F) == 1) return true;
+        float3 n; const float3 x = o + d * h.t; const float len = ExitCrystal(h.prim, x + d * 3e-5F, d, n); light *= materials[h.material].base.xyz; crossed = true;
+        const float z = 2 * Chance() - 1, a = 6.2831853F * Chance(), r = sqrt(max(0, 1 - z * z)); o = x + d * (len + 1e-3F); d = normalize(d + .16F * float3(r * cos(a), r * sin(a), z));
+    }
+    return true;
+}
 void Send(float3 o, float3 d, float nm, float3 light) {
-    Hit h; if (!SceneTrace(o, d, 1e9F, -1, h) || h.prim == kNoPrim || int(materials[h.material].base.w + .5F) != 1) return;
+    Hit h; bool crossed = false; if (!Meet(o, d, light, crossed, h)) { if (crossed) Fall(o, d, light); return; } if (h.prim == kNoPrim || int(materials[h.material].base.w + .5F) != 1) return;
     uint cur = h.prim; Material m = materials[h.material]; float ior = DispersedIor(m.zoneA.w, m.optic.y, nm); float3 x = o + d * h.t, v;
     const float glance = ClearDielectricFresnel(-dot(d, h.n), 1, ior);
-    { Hit g; const float3 r = reflect(d, h.n); if (glance > .01F && !(gCounts.y > 1u && SceneTrace(x + r * 1e-3F, r, 1e9F, -1, g))) Fall(x, r, light * glance); }
+    { Hit g; const float3 r = reflect(d, h.n); if (glance > .01F && !((gCounts.y > 1u || prims[cur].chipCount > 0u) && SceneTrace(x + r * 1e-3F, r, 1e9F, -1, g))) Fall(x, r, light * glance); }
     if (!ClearRefract(d, h.n, 1 / ior, v)) return;
     light *= 1 - glance;
     [loop] for (uint bounce = 0u; bounce < gCounts.x; ++bounce) {
@@ -66,12 +75,12 @@ void Send(float3 o, float3 d, float nm, float3 light) {
         }
         float3 out_; const bool leaves = ClearRefract(v, -n, ior, out_); const float back = leaves ? ClearDielectricFresnel(dot(v, n), ior, 1) : 1;
         if (leaves) {
-            Hit g; if (gCounts.y > 1u && SceneTrace(x + out_ * 1e-3F, out_, 1e9F, -1, g)) {
+            Hit g; float3 from = x + out_ * 1e-3F, on_ = light * (1 - back); bool sheet = false; if ((gCounts.y > 1u || prims[cur].chipCount > 0u) && Meet(from, out_, on_, sheet, g)) {
                 if (g.prim != kNoPrim && int(materials[g.material].base.w + .5F) == 1 && back < .5F) { // on through the neighbour
-                    x += out_ * (1e-3F + g.t); cur = g.prim; m = materials[g.material]; ior = DispersedIor(m.zoneA.w, m.optic.y, nm);
-                    light *= (1 - back) * (1 - ClearDielectricFresnel(-dot(out_, g.n), 1, ior)); if (!ClearRefract(out_, g.n, 1 / ior, v)) return; continue;
+                    x = from + out_ * g.t; cur = g.prim; m = materials[g.material]; ior = DispersedIor(m.zoneA.w, m.optic.y, nm);
+                    light = on_ * (1 - ClearDielectricFresnel(-dot(out_, g.n), 1, ior)); if (!ClearRefract(out_, g.n, 1 / ior, v)) return; continue;
                 }
-            } else Fall(x, out_, light * (1 - back));
+            } else Fall(from, out_, on_);
         }
         light *= back; v = reflect(v, n);
     }

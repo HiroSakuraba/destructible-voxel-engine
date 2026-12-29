@@ -1,5 +1,11 @@
 #include "burl.hpp"
 
+#include <atomic>
+#include <thread>
+
+#include "crystal.hpp"
+#include "dve/geology/mineral_specimens.hpp"
+
 namespace dve::vegetation {
 namespace {
 enum { kCrusty, kBrain, kScaly, kCracked, kSmooth, kFolded, kOpen, kBuds };
@@ -32,26 +38,31 @@ bool BurlDials::take(std::map<std::string, std::string>& settings, const std::st
         count = kind == "buds" ? 36.0F : 3.0F;
     } else { // what such a tree usually has
         const auto is = [&](std::initializer_list<const char*> all) { for (const char* n : all) if (bark == n) return true; return false; };
-        kind = is({"birch", "river-birch", "paperbark-maple", "aspen"}) ? "cracked" : is({"pine", "spruce", "sycamore", "aleppo-pine"}) ? "smooth" : is({"cottonwood", "redwood", "sequoia"}) ? "folded" : is({"oak", "ash", "fir", "sugar-maple"}) ? "brain" : is({"gum", "beech", "cherry"}) ? "folded" : "crusty";
+        kind = is({"birch", "river-birch", "paperbark-maple", "aspen", "golden-birch", "yellow-birch", "paper-birch", "gray-birch", "young-aspen"}) ? "cracked" : is({"pine", "spruce", "sycamore", "aleppo-pine"}) ? "smooth" : is({"cottonwood", "redwood", "sequoia"}) ? "folded" : is({"oak", "ash", "fir", "sugar-maple"}) ? "brain" : is({"gum", "beech", "cherry"}) ? "folded" : "crusty";
     }
     if (kind == "buds") size = 0.26F;
+    if (const auto it = settings.find("burl_stone"); it != settings.end()) { stone = it->second; settings.erase(it); if (stone == "none") stone.clear(); else { if (count <= 0.0F) count = 5.0F; size = 0.62F; } }
+    if (const auto it = settings.find("burl_style"); it != settings.end()) { style = it->second; settings.erase(it); }
+    if (!stone.empty() && stone != "ocean-jasper" && stone != "jade" && stone != "malachite" && stone != "rhodochrosite" && stone != "tigers-eye" && stone != "olivine") { set_error(error, "burl_stone is a stone that is not clear: ocean-jasper, jade, malachite, rhodochrosite, tigers-eye or olivine"); return false; }
+    if (stone.empty() && !style.empty()) { set_error(error, "burl_style needs a burl_stone"); return false; }
+    if (!take_number(settings, "burl_polish", polish, 0, 1, error) || !take_number(settings, "burl_grain", grain, 0.2F, 5, error) || !take_number(settings, "burl_side", side, -1, 1, error)) return false;
     return take_number(settings, "burls", count, 0, 200, error) && take_number(settings, "burl_size", size, 0.03F, 3, error) && take_number(settings, "burl_out", out, 0.1F, 1.6F, error) && take_number(settings, "burl_low", low, 0, 1, error) && take_number(settings, "burl_moss", moss, 0, 1, error) && take_number(settings, "burl_at", at, 0, 1, error) && take_color(settings, "burl_color", color, error);
 }
 
-void Burls::spread(const BurlDials& dials, float around, float along, std::uint32_t seed) {
+void Burls::spread(const BurlDials& dials, float around, float along, std::uint32_t seed, const std::function<float(float, float)>& taken) {
     d_ = dials; around_ = around; along_ = along; kind_ = static_cast<int>(std::find(std::begin(kNames), std::end(kNames), d_.kind) - std::begin(kNames)); spots_.clear(); Rolls r{seed * 6007U + 19U}; const float R = around / kTurn; const int n = static_cast<int>(d_.count);
     for (int i = 0; i < n; ++i) {
         Spot best; float room = -1.0e9F; const float big = i == 0 ? 1.0F : 0.32F + 0.75F * std::pow(r(), 1.6F); const float rad = R * d_.size * big;
-        for (int t = 0; t < 14; ++t) { // near others, but not in them
-            Spot q; q.radius = rad; q.code = static_cast<std::uint32_t>(r() * 4.0e9F); const float h = r(); q.v = d_.at >= 0.0F ? d_.at + 0.10F * (h - 0.5F) : i == 0 ? 0.32F + 0.4F * h : std::lerp(h, h * h * h, d_.low); q.v = std::clamp(q.v, std::min(0.45F, 0.9F * rad / along), std::max(0.55F, 1.0F - 1.4F * rad / along)); q.u = r();
+        for (int t = 0, tries = taken ? 48 : 14; t < tries; ++t) { // near others, but not in them
+            Spot q; q.radius = rad; q.code = static_cast<std::uint32_t>(r() * 4.0e9F); const float h = r(); q.v = d_.at >= 0.0F ? d_.at + 0.10F * (h - 0.5F) : i == 0 ? 0.32F + 0.4F * h : std::lerp(h, h * h * h, d_.low); q.v = std::clamp(q.v, std::min(0.45F, 0.9F * rad / along), std::max(0.55F, 1.0F - 1.4F * rad / along)); q.u = r(); if (d_.side >= -1.0F && i % 4 != 3) { q.u = d_.side + (i % 2 == 0 ? 1.0F : -1.0F) * (0.08F + 0.17F * q.u); q.u -= std::floor(q.u); }
             float near = 1.0e9F; for (const Spot& o : spots_) { const float du = (q.u - o.u - std::round(q.u - o.u)) * around, dv = (q.v - o.v) * along; near = std::min(near, std::sqrt(du * du + dv * dv) - 0.80F * (q.radius + o.radius)); }
-            const float score = spots_.empty() ? 1.0F : near < 0.0F ? near * 6.0F / rad : (n > 8 ? 0.25F : -0.35F) * std::min(near / R, 1.5F) + 0.8F * r(); if (score > room) { room = score; best = q; }
+            const float clash = taken ? std::max(0.0F, taken(q.u, q.v) + 0.95F * rad) / rad : 0.0F; const float score = -8.0F * clash + (spots_.empty() ? 1.0F : near < 0.0F ? near * 6.0F / rad : (n > 8 ? 0.25F : -0.35F) * std::min(near / R, 1.5F) + 0.8F * r()); if (score > room) { room = score; best = q; }
         }
         if (room < -2.4F) continue; spots_.push_back(best);
     }
 }
 void Burls::knots(Bark& bark) const { for (const Spot& s : spots_) if (s.radius > 0.03F) bark.knots.push_back({s.u * around_, s.v * along_, 0.62F * s.radius, 0.10F * s.radius, 0.0F}); }
-float Burls::swell(float u, float v) const noexcept { float z = 0.0F; for (const Spot& s : spots_) { const float du = (u - s.u - std::round(u - s.u)) * around_, dv = (v - s.v) * along_, up = dv > 0.0F ? 0.62F : 1.15F, d2 = (du * du + dv * dv * up * up) / (s.radius * s.radius); if (d2 < 9.0F) z = std::max(z, 0.42F * s.radius * std::exp(-0.9F * d2)); } return z; }
+float Burls::swell(float u, float v) const noexcept { float z = 0.0F; for (const Spot& s : spots_) { const float du = (u - s.u - std::round(u - s.u)) * around_, dv = (v - s.v) * along_, up = dv > 0.0F ? 0.62F : 1.15F, d2 = (du * du + dv * dv * up * up) / (s.radius * s.radius); if (d2 < 9.0F) z = std::max(z, (of_stone() ? 0.15F : 0.42F) * s.radius * std::exp(-0.9F * d2)); } return z; }
 
 void Burls::taper(const std::function<float(float)>& of) { for (Spot& s : spots_) s.radius *= of(s.v); }
 
@@ -113,5 +124,47 @@ PlantMaterial Burls::material(bool film, std::uint32_t salt) const { // fine cra
     PlantMaterial m = paint_material(film ? 1024U : 512U, 0.0035F, [&](float u, float v) { SurfaceTexel t; const float bend = tile_clouds(u, v, 7, 7, salt); const Cells a = tile_cells(u * 17.0F + bend, v * 17.0F + bend, 17, 17, salt + 1U), b = tile_cells(u * 43.0F + bend, v * 43.0F, 43, 43, salt + 3U); const float crack = soft(0.13F, 0.02F, a.second - a.first), small = soft(0.16F, 0.02F, b.second - b.first), grain = tile_noise(u * 120.0F, v * 120.0F, 120, 120, salt + 5U);
         t.height = k0 * 0.0035F * (0.35F + 0.35F * a.code + 0.20F * b.code + 0.10F * grain - 0.40F * crack - 0.18F * small); const float k = (0.86F + 0.22F * (a.code - 0.5F) + 0.14F * (grain - 0.5F)) * (1.0F - 0.50F * k0 * crack) * (1.0F - 0.25F * k0 * small); t.color = {k, k, k}; t.roughness = 0.90F; t.occlusion = 1.0F - 0.5F * crack; return t; }, 0.14F, 0.14F);
     m.leaf = false; m.ages = false; m.relief = 0.0035F; return m;
+}
+
+bool Burls::petrify(PlantAsset& tree, float unit, bool film, std::uint32_t seed, std::string* error) const {
+    if (bodies_.empty()) return true;
+    static constexpr const char* kSeas[]{"leopard", "moss", "harbor", "tidepool", "sunset", "forest", "pearl", "kelp"}; auto scene = std::make_shared<geo::SpecimenScene>(); scene->name = "burls of " + d_.stone;
+    const bool sea = d_.stone == "ocean-jasper", mixed = sea && (d_.style.empty() || d_.style == "mixed"); std::size_t index = 0U;
+    for (const Body& q : bodies_) {
+        const std::uint32_t code = q.code; std::uint32_t material = 0U;
+        if (mixed ? index < std::size(kSeas) : index == 0U) { // the stone comes from the gem maker
+            std::map<std::string, std::string> dials; if (mixed) dials["style"] = kSeas[(index + seed) % std::size(kSeas)]; else if (!d_.style.empty()) dials["style"] = d_.style; PlantAsset sample;
+            if (!grow_gem(d_.stone, dials, seed * 13U + static_cast<std::uint32_t>(index), 0.0F, false, sample, error)) return false;
+            if (!dials.empty()) { set_error(error, "burl_style is for ocean-jasper"); return false; }
+            if (!sample.crystals || sample.crystals->scene->materials.empty() || sample.crystals->scene->materials.front().effect != geo::GemEffect::Body) { set_error(error, "burl_stone is a stone that is not clear: ocean-jasper, jade, malachite, rhodochrosite, tigers-eye or olivine"); return false; }
+            auto m = sample.crystals->scene->materials.front(); m.broken = true; m.roughness = 0.34F; m.cloud[1] *= 1.15F / d_.grain; scene->materials.push_back(std::move(m));
+        }
+        material = static_cast<std::uint32_t>(mixed ? index % std::size(kSeas) : 0U); ++index;
+        // The burl as a distance from its middle in every direction. Ocean jasper grows like this by itself: bubbles on bubbles
+        const float size = std::clamp(q.r / 0.16F, 0.7F, 2.6F), scale = 1.0F / unit; const auto rough = [&](Float3 d) { const Float3 w = bent(d * size, 0.6F, code + 20U); const Cell a = cells3(w * 1.25F, code + 1U), b = cells3(w * 2.7F, code + 2U), e = cells3(d * size * 6.5F, code + 3U); const float grit = noise3(d * size * 24.0F, code + 9U) - 0.5F;
+            const float deep = std::clamp(0.75F * soft(0.20F, 0.0F, a.second - a.first) + 0.40F * soft(0.16F, 0.0F, b.second - b.first) + 0.12F * soft(0.2F, 0.0F, e.second - e.first), 0.0F, 1.0F); return std::array<float, 2>{(0.21F * dome(a.first) + 0.060F * bump(b, 0.6F, 0.9F) + 0.004F * dome(e.first) + 0.010F * grit * deep) / size, deep}; };
+        const int nu = std::clamp(static_cast<int>(kTurn * q.r / (film ? 0.0035F : 0.0065F)), 64, film ? 720 : 360), nv = nu / 2; const auto wide = static_cast<std::size_t>(nu); std::vector<float> far(wide * static_cast<std::size_t>(nv + 1)), worn(far.size());
+        const auto way = [&](int i, int j) { const float a = kTurn * static_cast<float>(i) / static_cast<float>(nu), e = 0.5F * kTurn * static_cast<float>(j) / static_cast<float>(nv); return Float3{std::sin(e) * std::cos(a), std::sin(e) * std::sin(a), std::cos(e)}; };
+        const auto row_of = [&](std::size_t row) { for (int i = 0; i < nu; ++i) { const int j = static_cast<int>(row); const Float3 e = way(i, j); Float3 d = e, p{}; std::array<float, 2> s{};
+            for (int k = 0; k < 7; ++k) { s = rough(d); const Float3 at = point(q, d, s[0]) - q.at; p = {dot3(at, q.across), dot3(at, q.up), dot3(at, q.n)}; d = unit3(d + (e - unit3(p)) * 0.9F); }
+            const std::size_t to = row * wide + static_cast<std::size_t>(i); far[to] = length3(p) * scale * (e.z < 0.0F ? 1.0F + 0.45F * std::max(e.z, -1.0F) : 1.0F); worn[to] = s[1]; } };
+        { std::atomic<std::size_t> next{0}; const auto work = [&] { for (std::size_t row = next++; row <= static_cast<std::size_t>(nv); row = next++) row_of(row); }; std::vector<std::jthread> team; for (int t = 1; t < 4; ++t) team.emplace_back(work); work(); }
+        for (const std::size_t row : {std::size_t{0}, static_cast<std::size_t>(nv)}) { float sum = 0.0F; for (std::size_t i = 0; i < wide; ++i) sum += far[row * wide + i]; for (std::size_t i = 0; i < wide; ++i) far[row * wide + i] = sum / static_cast<float>(nu); }
+        const float r = q.r * scale; auto skin = std::make_shared<geo::CrystalSkin>(); skin->size = r; geo::PolygonMesh& mesh = skin->mesh; const float smooth = d_.polish, own = 0.45F;
+        for (int j = 0; j <= nv; ++j) for (int i = 0; i < nu; ++i) { const std::size_t at = static_cast<std::size_t>(j) * wide + static_cast<std::size_t>(i); const Float3 p = way(i, j) * far[at]; mesh.positions.push_back({p.x, p.y, p.z}); geo::SurfaceLook l{}; l.roughness = std::lerp(1.0F, own - 0.35F * worn[at], soft(smooth - 0.25F, smooth + 0.25F, worn[at] + 0.001F)); if (smooth <= 0.0F) l.roughness = own; mesh.looks.push_back(l); }
+        mesh.normals.assign(mesh.positions.size(), {}); const auto put = [&](std::uint32_t a, std::uint32_t b, std::uint32_t c) { const geo::Vec3 k = geo::cross3(mesh.positions[b] - mesh.positions[a], mesh.positions[c] - mesh.positions[a]); mesh.triangles.insert(mesh.triangles.end(), {a, b, c}); for (const auto i : {a, b, c}) mesh.normals[i] = mesh.normals[i] + k; };
+        for (int j = 0; j < nv; ++j) for (int i = 0; i < nu; ++i) { const auto at = [&](int x, int y) { return static_cast<std::uint32_t>(y * nu + x % nu); }; if (j > 0) put(at(i, j), at(i, j + 1), at(i + 1, j)); if (j + 1 < nv) put(at(i + 1, j), at(i, j + 1), at(i + 1, j + 1)); }
+        for (const int j : {0, nv}) for (int i = 0; i < nu; ++i) mesh.normals[static_cast<std::size_t>(j) * wide + static_cast<std::size_t>(i)] = {0, 0, j == 0 ? 1.0F : -1.0F};
+        for (auto& k : mesh.normals) { const float l = geo::length3(k); k = l > 1.0e-12F ? k * (1.0F / l) : geo::Vec3{0, 0, 1}; }
+        const auto table = std::make_shared<const std::vector<float>>(far), low = std::make_shared<const std::vector<float>>(worn);
+        const auto look = [nu, nv, wide](const std::vector<float>& t, geo::Vec3 q_) { const float l = std::max(geo::length3(q_), 1.0e-6F), v = std::clamp(std::acos(std::clamp(q_.z / l, -1.0F, 1.0F)) / (0.5F * kTurn) * static_cast<float>(nv), 0.0F, static_cast<float>(nv) - 0.001F); float a = std::atan2(q_.y, q_.x) / kTurn; a = (a - std::floor(a)) * static_cast<float>(nu); const int i = static_cast<int>(a), j = static_cast<int>(v); const float g = a - static_cast<float>(i), f = v - static_cast<float>(j);
+            const auto k = [&](int x, int y) { return t[static_cast<std::size_t>(y) * wide + static_cast<std::size_t>(x % nu)]; }; return std::lerp(std::lerp(k(i, j), k(i + 1, j), g), std::lerp(k(i, j + 1), k(i + 1, j + 1), g), f); };
+        skin->distance = [table, look](geo::Vec3 p) { return 0.75F * (geo::length3(p) - look(*table, p)); }; skin->worked = [low, look, smooth](geo::Vec3 p) { return look(*low, p) < smooth; };
+        geo::CrystalForm form; for (int i = 0; i < 40; ++i) { const float z = 1.0F - 2.0F * (static_cast<float>(i) + 0.5F) / 40.0F, a = 2.3999632F * static_cast<float>(i), s = std::sqrt(1.0F - z * z); const geo::Vec3 k{s * std::cos(a), s * std::sin(a), z}; float d = 0.0F; for (const geo::Vec3 p : mesh.positions) d = std::max(d, geo::dot3(k, p)); form.push_back({k, d + 0.07F * r}); } // with room for cubes, which stand out of the surface
+        const auto v = [](Float3 p) { return geo::Vec3{p.x, p.y, p.z}; }; auto& c = geo::add_crystal(*scene, std::move(form), v(q.at * scale), geo::CrystalFrame{v(q.across), v(q.up), v(q.n)}, r, r, material); c.skin = std::move(skin); c.id = geo::pcg_u32(code + 11U);
+    }
+    auto to = std::make_shared<PlantCrystals>(); to->scene = std::move(scene); to->unit = unit; to->share = 0.25F; to->casts = true;
+    if (tree.crystals) { auto both = std::make_shared<PlantCrystals>(*tree.crystals); both->casts = true; both->more.push_back(std::move(to)); tree.crystals = std::move(both); } else tree.crystals = std::move(to);
+    return true;
 }
 } // namespace dve::vegetation

@@ -108,6 +108,7 @@ struct CrystalPass::Scene {
     rhi::IDevice& device;
     std::shared_ptr<const geo::SpecimenScene> source; // keeps its address from being used again
     std::vector<geo::SpecimenPrimGPU> primData;
+    bool hollow{}; // a bowl: a missing piece about as large as the crystal
     rhi::BufferHandle nodes, refs, prims, planes, tris, materials;
     std::size_t bytes[6]{};
     std::uint8_t shading{}; // Shading: which shader draws it
@@ -169,6 +170,7 @@ std::vector<CrystalLightSource> CrystalPass::light_sources() const {
             s.buffers = {scene.nodes, scene.refs, piece.ownPrims ? piece.ownPrims : scene.prims, scene.planes, scene.tris, scene.materials};
             std::copy(std::begin(scene.bytes), std::end(scene.bytes), s.bytes.begin());
             s.specimen = piece.stamp; s.crystals = static_cast<std::uint32_t>(scene.primData.size());
+            s.hollow = scene.hollow;
             rows(s.worldRow, world); rows(s.specimenRow, inverse(world));
             for (std::size_t c = 0; c < 8U; ++c) s.corners[c] = apply(world, {c & 1U ? piece.hi.x : piece.lo.x, c & 2U ? piece.hi.y : piece.lo.y, c & 4U ? piece.hi.z : piece.lo.z});
             out.push_back(s);
@@ -231,6 +233,7 @@ std::shared_ptr<CrystalPass::Scene> CrystalPass::scene_for(const std::shared_ptr
     const std::vector<std::uint32_t> parents = geo::specimen_parents(*scene);
     for (std::size_t i = 0; i < parents.size() && i < b.prims.size(); ++i) b.prims[i].pad = std::bit_cast<float>(parents[i]);
     out->primData = b.prims;
+    for (const auto& prim : b.prims) out->hollow = out->hollow || (prim.chip_count > 0U && b.planes[prim.flaw_start][3] > 0.75F * prim.half_width);
     bool made = true;
     const auto put = [&](rhi::BufferHandle& to, const auto& v, std::size_t slot, const char* name) {
         out->bytes[slot] = std::max<std::size_t>(v.size() * sizeof(v[0]), 512U);
@@ -452,7 +455,7 @@ bool CrystalPass::build_voxels(Entry& entry, const GameRenderObject& object, Flo
             if (std::none_of(sides.begin(), sides.end(), [&](Int3 s) { return !object.voxels->occupied_at({clear[i].x + s.x, clear[i].y + s.y, clear[i].z + s.z}); })) continue;
             const Float3 p = apply(back[place], {(static_cast<float>(clear[i].x) + 0.5F) * size, (static_cast<float>(clear[i].y) + 0.5F) * size, (static_cast<float>(clear[i].z) + 0.5F) * size}); const geo::Vec3 q = c.frame.to_local(geo::Vec3{p.x, p.y, p.z} - c.center); const auto it = c.skin->at(q, 0.03F); const geo::Vec3 n = c.frame.to_world(it.n);
             const float sum = std::abs(n.x) + std::abs(n.y) + std::abs(n.z); float a = n.x / sum, b = n.y / sum; if (n.z < 0.0F) { const float t = (1.0F - std::abs(b)) * (a < 0.0F ? -1.0F : 1.0F); b = (1.0F - std::abs(a)) * (b < 0.0F ? -1.0F : 1.0F); a = t; }
-            const auto part = [](float x) { return static_cast<std::uint32_t>(std::clamp(x, 0.0F, 1.0F) * 255.0F + 0.5F); }; skins[i] = static_cast<float>(part(0.5F + 0.5F * a) << 16U | part(0.5F + 0.5F * b) << 8U | part(c.skin->code(q, it.ridge)));
+            const auto part = [](float x) { return static_cast<std::uint32_t>(std::clamp(x, 0.0F, 1.0F) * 255.0F + 0.5F); }; skins[i] = static_cast<float>(part(0.5F + 0.5F * a) << 16U | part(0.5F + 0.5F * b) << 8U | part(std::clamp(c.skin->code(q, it.ridge), 0.02F, 0.98F))); // the card interpolates it, which can be one or two off: at the very ends that would make a groove of what is polished
         } });
     }
     for (std::size_t at = 0; at < clear.size(); ++at) {

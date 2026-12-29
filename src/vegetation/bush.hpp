@@ -6,7 +6,8 @@ namespace dve::vegetation {
 enum : std::uint32_t { kBark = kFlowerSkins, kHide, kWare, kBushSkins }; // kWare: fruit of produce.hpp
 enum class Hide { None, Waxy, Crinkle, Weed, Coral, Pores }; // a sixth skin: of cacti, of quilted leaves, of seaweed, of corals, of sponges
 
-struct BushDials { float fruit{1}, fruitSize{1}, branches{1}, shoots{1}, thorns{1}, crook{1}, support{1}, bloom{}, painted{}, fallen{-1}; char training{}; }; // painted: white to that share of the trunk; fallen: share of the fruit on the ground, below 0: as usual
+struct CorkDials; class CorkTree;
+struct BushDials { float fruit{1}, fruitSize{1}, branches{1}, shoots{1}, thorns{1}, crook{1}, support{1}, bloom{}, painted{}, fallen{-1}; char training{}; std::shared_ptr<CorkDials> cork; std::shared_ptr<CorkTree> corkTree; }; // painted: white to that share of the trunk; fallen: share of the fruit on the ground, below 0: as usual
 struct BushKind;
 struct BushForm {
     float height{2}, reach{1}, bare{0.1F};             // metres; the crown starts at this share of the height
@@ -24,7 +25,7 @@ enum class Set { Spiral, Pairs, Threes, Ranks, Tuft }; // how leaves stand on a 
 
 class BushKit : public FlowerKit {
 public:
-    BushDials w; const BushKind* kind{}; std::vector<Wood> wood; std::vector<Shoot> shoots; BushForm form; int simpler{}; // simpler: a crown of very many leaves takes them from a lighter level
+    BushDials w; const BushKind* kind{}; std::vector<Wood> wood; std::vector<Shoot> shoots; BushForm form; int simpler{}; float coarse{1}, barkWide{0.30F}, barkTall{0.50F}; // simpler: a crown of very many leaves takes them from a lighter level; coarse: longer steps along its limbs; metres of one repeat of the bark
     using FlowerKit::FlowerKit;
 
     void build(const BushForm& f);                      // fills wood and shoots
@@ -41,15 +42,20 @@ public:
     void new_leaf() { phase = static_cast<std::uint32_t>(r(0.0F, 254.0F)); }
 };
 
-struct BushKind { const char* name; float height; const char* bark; float leaves, wax; std::array<float, 6> autumn; void (*grow)(BushKit&); float down{0.2F}; Hide hide{Hide::None}; bool still{}; const char* crop{}; }; // leaves: 0 bare in winter; autumn: yellow, orange, red, purple, brown, how much sheds; crop: the fruit it bears, of produce.hpp
+struct BushKind { const char* name; float height; const char* bark; float leaves, wax; std::array<float, 6> autumn; void (*grow)(BushKit&); float down{0.2F}; Hide hide{Hide::None}; bool still{}; const char* crop{}; PlantMaterial (*coat)(std::uint32_t texels, std::uint32_t salt){};
+    // Dials, skins after kBushSkins and an inside of its own (cork.cpp)
+    bool (*take)(const BushKind& kind, std::map<std::string, std::string>& settings, BushDials& w, std::string* error){}; std::vector<PlantMaterial> (*coats)(const BushDials& w, bool film, std::uint32_t texels, std::uint32_t seed){}; void (*finish)(const BushDials& w, float scale, PlantAsset& out){}; float tile{}; }; // tile: a tree whose bark has relief, with a map that covers so many metres across; // leaves: 0 bare in winter; autumn: yellow, orange, red, purple, brown, how much sheds; crop: the fruit it bears, of produce.hpp; coat: a painted skin of its own in place of the sixth one
 [[nodiscard]] const std::vector<BushKind>& shrubs();                 // bush_kinds.cpp
 [[nodiscard]] const std::vector<BushKind>& climbers_and_fruit();     // bush_climbers.cpp
 [[nodiscard]] const std::vector<BushKind>& desert_plants();        // plants_desert.cpp
+[[nodiscard]] const std::vector<BushKind>& dragon_fruit_plants();  // plants_dragonfruit.cpp
+[[nodiscard]] const std::vector<BushKind>& agaves();               // plants_agave.cpp
 [[nodiscard]] const std::vector<BushKind>& crop_plants();          // plants_crop.cpp
 [[nodiscard]] const std::vector<BushKind>& sea_life();             // plants_sea.cpp
 [[nodiscard]] const std::vector<BushKind>& orchard_trees();        // plants_orchard.cpp
 [[nodiscard]] const std::vector<BushKind>& wild_trees();           // plants_orchard.cpp
-[[nodiscard]] std::vector<std::string> bush_names();                 // with their families: bush:, desert:, crop:, sea:, orchard:, wild:
+[[nodiscard]] const std::vector<BushKind>& woodland_trees();       // plants_woodland.cpp
+[[nodiscard]] std::vector<std::string> bush_names();                 // with their families: bush:, desert:, crop:, sea:, orchard:, wild:, woodland:, cork:
 [[nodiscard]] bool is_bush(std::string_view species);
 [[nodiscard]] bool grow_bush(const PlantSpec& spec, std::map<std::string, std::string>& settings, PlantAsset& out, const Bends& bends, std::string* error); // FAMILY:NAME
 } // namespace dve::vegetation

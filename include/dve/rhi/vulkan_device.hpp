@@ -135,6 +135,10 @@ public:
                          std::string* = nullptr) override;
     bool resolve_timestamps(TimestampQueryPoolHandle, std::uint32_t, std::span<std::uint64_t>,
                             std::string* = nullptr) override;
+    // Poll only after the producing fence has completed. An earlier use of a
+    // recycled query slot may still appear available before the reset runs.
+    bool poll_timestamps(FenceHandle producer, TimestampQueryPoolHandle pool, std::uint32_t first,
+                         std::span<std::uint64_t> destination, bool& ready, std::string* error = nullptr);
 
     [[nodiscard]] FenceHandle submit(CommandListHandle, std::string* = nullptr) override;
     [[nodiscard]] bool fence_complete(FenceHandle) const noexcept override;

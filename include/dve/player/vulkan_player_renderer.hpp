@@ -34,6 +34,7 @@
 
 #include "dve/platform/application_host.hpp"
 #include "dve/player/player_renderer.hpp"
+#include "dve/player/stream_placements.hpp"
 #include "dve/rhi/device.hpp"
 
 namespace dve::render { class ImageDenoiser; }
@@ -103,6 +104,9 @@ struct VulkanPlayerRendererOptions {
     // averaged over a few frames of accumulation). 0 uses the environment's globalIlluminationSamples.
     std::uint32_t globalIlluminationRays{32U};
     bool meshGi{};  // Include coarse opaque polygon surfaces in the traced light grid.
+    std::size_t gridUploadBytes{}; // 0: immediate grid update. Otherwise stage a whole generation.
+    bool liveGpuTimings{};        // Poll finished timestamp pairs, without waiting for the GPU.
+    std::span<const StreamPlacement> placements{}; // Owned by the caller for the lifetime of the renderer.
     // Experimental: asynchronously fit SHE coefficients for glossy environment
     // reflections; use split-sum until ready and for sharp specular lobes.
     bool sheGlossyReflections{};

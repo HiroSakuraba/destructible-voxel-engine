@@ -15,6 +15,7 @@
 #include "dve/render/light_probe_bake.hpp"
 #include "foliage_pass.hpp"
 #include "motion_pass.hpp"
+#include "grid_stream.hpp"
 #include "rtp_volume_pass.hpp"
 #include "dve/player/split_rc_probe_layout.hpp"
 #include "dve/player/indirect_lighting_ownership.hpp"
@@ -393,6 +394,8 @@ public:
         if (aoPipeline_) (void)device_->destroy_graphics_pipeline(aoPipeline_, &ignored);
         if (aoLayout_) (void)device_->destroy_bind_group_layout(aoLayout_, &ignored);
         if (gridBuffer_) (void)device_->destroy_buffer(gridBuffer_, &ignored);
+        if (stagedBuffer_) (void)device_->destroy_buffer(stagedBuffer_, &ignored);
+        if (stagedPalette_) (void)device_->destroy_buffer(stagedPalette_, &ignored);
         if (effectsFrame_) (void)device_->destroy_buffer(effectsFrame_, &ignored);
         if (effectsBulk_) (void)device_->destroy_buffer(effectsBulk_, &ignored);
         if (aoConstants_) (void)device_->destroy_buffer(aoConstants_, &ignored);
@@ -408,6 +411,7 @@ public:
         if (atlas_.valid()) (void)render::destroy_cascaded_shadow_atlas(*device_, atlas_, &ignored);
         if (swapchain_) (void)device_->destroy_swapchain(swapchain_, &ignored);
         if (gpuTimestamps_) (void)device_->destroy_timestamp_query_pool(gpuTimestamps_, &ignored);
+        if (liveClock_) (void)device_->destroy_timestamp_query_pool(liveClock_, &ignored);
     }
 
     bool initialize(std::string* error) {
@@ -897,6 +901,7 @@ public:
         stats_ = {};
         const std::uint64_t uploadedBefore = device_->statistics().uploadedBytes, submittedBefore = device_->statistics().commandListsSubmitted;
         ++frameIndex_;
+        if (options_.liveGpuTimings && !begin_live_timing(error)) return false;
         const RenderEnvironment& environment = view.environment;
         if (!environment.validate(error)) return false;
         if (!ensure_environment(environment, error)) return false;
@@ -1005,6 +1010,23 @@ public:
             } else if (object.kind == GameGeometryKind::Voxel || object.kind == GameGeometryKind::Polygon) {
                 ++stats_.skippedObjects;
             }
+        }
+        for (const auto& entry : options_.placements) {
+            auto* mesh = polygon_mesh(*entry.prototype, error);
+            if (!mesh) return false;
+            const auto* asset = mesh->bound ? mesh->bound.get() : entry.prototype;
+            render::LivePolygonDraw draw{mesh->mirror.get(), asset, 1U};
+            draw.objectToWorld = rigid_matrix(entry.transform);
+            for (std::size_t i = 0; i < 3; ++i) {
+                draw.objectToWorld[i] *= entry.scale.x;
+                draw.objectToWorld[i + 4] *= entry.scale.y;
+                draw.objectToWorld[i + 8] *= entry.scale.z;
+            }
+            draw.tint = entry.tint;
+            draws_.push_back(draw);
+            // Keep sidecar identities separate from the game's own objects.
+            sceneInstances_.push_back({asset, draw.objectToWorld, nullptr, {}, entry.id | (1ULL << 63U), true});
+            ++stats_.polygonInstances;
         }
         prune_caches();
         plan_traced_light(view);
@@ -2078,24 +2100,28 @@ public:
         settings.cellMeters = options_.tracedAoCellMeters;
         settings.maximumDimension = options_.tracedAoMaximumDimension;
         if (meshGi) add_polygon_light_proxies(view, settings);
-        const bool changed = grid_.update(gridObjects_, settings, focus);
-        if(changed){
-            ++splitGridRevision_;
-            splitStaticFrameValid_=false;
-            // A changed voxel material, destroyed wall, or shifted proxy can
-            // invalidate the previous one-bounce GI even at fixed camera depth.
-            historyValid_=false;
+        const bool staged = options_.gridUploadBytes != 0;
+        auto& requested = staged ? gridStream_.requested : grid_;
+        const bool changed = requested.update(gridObjects_, settings, focus);
+        if (requested.empty()) {
+            if (changed) {
+                gridStream_.active.reset();
+                gridStream_.latest.reset();
+                grid_ = {};
+                invalidate_grid_history();
+            }
+            return true;
         }
-        if (grid_.empty()) return true;
+        if (!changed && staged) return stage_grid(error);
         if (!changed && gridUploaded_) return true;
-        const auto cells = grid_.cells();
+        const auto cells = requested.cells();
         // Fine cells, padded to whole words, then one occupancy byte per 8x8x8 block (see
         // scene_voxel_trace.hlsli).
-        const auto dims = grid_.dimensions();
+        const auto dims = requested.dimensions();
         const std::array<std::uint32_t, 3> coarseDims{(dims[0] + 7U) / 8U, (dims[1] + 7U) / 8U, (dims[2] + 7U) / 8U};
         std::vector<std::uint8_t> padded(cells.begin(), cells.end());
         padded.resize((padded.size() + 3U) & ~std::size_t{3U});
-        coarseOffsetWords_ = static_cast<std::uint32_t>(padded.size() / 4U);
+        const auto coarseOffset = static_cast<std::uint32_t>(padded.size() / 4U);
         std::vector<std::uint8_t> coarse(static_cast<std::size_t>(coarseDims[0]) * coarseDims[1] * coarseDims[2], 0U);
         for (std::uint32_t z = 0; z < dims[2]; ++z)
             for (std::uint32_t y = 0; y < dims[1]; ++y) {
@@ -2106,14 +2132,73 @@ public:
             }
         padded.insert(padded.end(), coarse.begin(), coarse.end());
         padded.resize((padded.size() + 3U) & ~std::size_t{3U});
+        const auto palette = requested.palette();
+        if (staged) {
+            GridImage image;
+            image.grid = requested.snapshot();
+            image.coarseOffsetWords = coarseOffset;
+            image.paletteOffset = padded.size();
+            image.bytes = std::move(padded);
+            const auto* data = reinterpret_cast<const std::uint8_t*>(palette.data());
+            if (!palette.empty()) image.bytes.insert(image.bytes.end(), data, data + palette.size_bytes());
+            image.prioritize(focus);
+            gridStream_.enqueue(std::move(image));
+            return stage_grid(error);
+        }
+        if (changed) invalidate_grid_history();
+        coarseOffsetWords_ = coarseOffset;
         if (!ensure_grid_buffer(padded.size(), error)) return false;
         if (!device_->write_buffer(gridBuffer_, 0U, std::as_bytes(std::span(padded)), error)) return false;
-        const auto palette = grid_.palette();
         if (!palette.empty() &&
             !device_->write_buffer(gridPalette_, 0U, std::as_bytes(palette.first(std::min<std::size_t>(palette.size(), 255U))), error))
             return false;
         gridUploaded_ = true;
         return true;
+    }
+
+    void invalidate_grid_history() {
+        ++splitGridRevision_;
+        splitStaticFrameValid_ = false;
+        historyValid_ = false;
+    }
+
+    bool stage_grid(std::string* error) {
+        if (!gridStream_.active) return true;
+        auto& image = *gridStream_.active;
+        if (!stagedPalette_) {
+            stagedPalette_ = device_->create_buffer({256U * sizeof(render::SceneGridMaterial),
+                rhi::BufferUsage::Storage, rhi::MemoryDomain::Upload, "Pending light palette",
+                ResourceState::ShaderRead}, error);
+            if (!stagedPalette_) return false;
+        }
+        if (!stagedBuffer_ || stagedCapacity_ < image.paletteOffset) {
+            if (stagedBuffer_) (void)device_->destroy_buffer(stagedBuffer_, nullptr);
+            stagedCapacity_ = (image.paletteOffset + 15U) & ~std::size_t{15U};
+            stagedBuffer_ = device_->create_buffer({stagedCapacity_, rhi::BufferUsage::Storage,
+                rhi::MemoryDomain::Upload, "Pending light grid", ResourceState::ShaderRead}, error);
+            if (!stagedBuffer_) return false;
+        }
+        const auto write = [&](std::size_t offset, std::span<const std::byte> bytes) {
+            const bool palette = offset >= image.paletteOffset;
+            return device_->write_buffer(palette ? stagedPalette_ : stagedBuffer_,
+                palette ? offset - image.paletteOffset : offset, bytes, error);
+        };
+        if (!image.stage(options_.gridUploadBytes, write)) return false;
+        if (!image.complete()) return true;
+        // Publish the cells, palette and addressing metadata together. Retire
+        // the old resources through the RHI so in-flight readers keep them.
+        const auto oldBuffer = std::exchange(gridBuffer_, std::exchange(stagedBuffer_, {}));
+        const auto oldPalette = std::exchange(gridPalette_, std::exchange(stagedPalette_, {}));
+        gridCapacity_ = std::exchange(stagedCapacity_, 0U);
+        grid_ = std::move(image.grid);
+        coarseOffsetWords_ = image.coarseOffsetWords;
+        gridStream_.advance();
+        invalidate_grid_history();
+        gridUploaded_ = true;
+        const bool ready = rebuild_ao_group(error);
+        if (oldBuffer) (void)device_->destroy_buffer(oldBuffer, nullptr);
+        if (oldPalette) (void)device_->destroy_buffer(oldPalette, nullptr);
+        return ready;
     }
 
     // Everything pressed flat onto one level floor along the sun's rays, as the camera sees it there: the screen shadow
@@ -2460,6 +2545,7 @@ public:
             if (!present_swapchain(error)) return false;
             stats_.presentMilliseconds = milliseconds_since(presentStart);
         }
+        if (options_.liveGpuTimings && !finish_live_timing(error)) return false;
         if (traceFrames_) {
             const auto end = device_->statistics();
             auto& trace = stats_.trace;
@@ -2521,7 +2607,70 @@ private:
         return false;
     }
 
-    static bool gpu_timestamps_enabled() {
+    // Each slot remains owned by its producer until the end marker completes.
+    // The synchronous per-pass capture path remains available independently.
+    struct LiveSample {
+        rhi::FenceHandle fence{};
+        std::uint64_t frame{};
+    };
+    std::array<LiveSample, 4> liveSamples_{};
+    rhi::TimestampQueryPoolHandle liveClock_{};
+    std::uint64_t lastSample_{}, skippedSamples_{};
+    double lastSampleMs_{};
+    bool measuring_{};
+
+    rhi::FenceHandle live_marker(std::uint32_t index, std::string* error) {
+        const auto commands = device_->begin_commands(rhi::QueueKind::Graphics, "Live frame timestamp", error);
+        if (!commands || !device_->write_timestamp(commands, liveClock_, index, error)) return {};
+        return device_->submit(commands, error);
+    }
+
+    bool begin_live_timing(std::string* error) {
+        measuring_ = false;
+        if (!device_->capabilities().timestampQueries) { ++skippedSamples_; return true; }
+        if (!liveClock_) {
+            liveClock_ = device_->create_timestamp_query_pool(2U * static_cast<std::uint32_t>(liveSamples_.size()),
+                                                               "Live GPU intervals", error);
+            if (!liveClock_) return false;
+        }
+        for (std::uint32_t i = 0; i < liveSamples_.size(); ++i) {
+            auto& sample = liveSamples_[i];
+            if (!sample.fence) continue;
+            std::array<std::uint64_t, 2> ticks{};
+            bool ready = false;
+            if (!device_->poll_timestamps(sample.fence, liveClock_, i * 2U, ticks, ready, error)) return false;
+            if (!ready) continue;
+            if (sample.frame > lastSample_) {
+                lastSample_ = sample.frame;
+                lastSampleMs_ = timestamp_delta_ms(ticks[0], ticks[1]);
+            }
+            sample = {};
+        }
+        const auto slot = static_cast<std::uint32_t>(frameIndex_ % liveSamples_.size());
+        if (liveSamples_[slot].fence) { ++skippedSamples_; return true; }
+        measuring_ = static_cast<bool>(live_marker(slot * 2U, error));
+        return measuring_;
+    }
+
+    bool finish_live_timing(std::string* error) {
+        if (measuring_) {
+            const auto slot = static_cast<std::uint32_t>(frameIndex_ % liveSamples_.size());
+            const auto fence = live_marker(slot * 2U + 1U, error);
+            if (!fence) return false;
+            liveSamples_[slot] = {fence, frameIndex_};
+            measuring_ = false;
+        }
+        auto& gpu = stats_.gpu;
+        gpu.valid = lastSample_ != 0;
+        gpu.sampleFrame = lastSample_;
+        gpu.ageFrames = lastSample_ ? frameIndex_ - lastSample_ : 0;
+        gpu.skippedQueries = skippedSamples_;
+        gpu.totalGpuMs = lastSampleMs_;
+        return true;
+    }
+
+    bool gpu_timestamps_enabled() const {
+        if (options_.liveGpuTimings) return false;
         const char* flag = std::getenv("DVE_GPU_TIMESTAMPS");
         return flag && std::strcmp(flag, "1") == 0;
     }
@@ -3863,6 +4012,9 @@ private:
     std::size_t gridCapacity_{};
     bool gridUploaded_{};
     render::SceneVoxelGrid grid_;
+    GridStream gridStream_;
+    rhi::BufferHandle stagedBuffer_{}, stagedPalette_{};
+    std::size_t stagedCapacity_{};
     struct CachedLightProxy {
         render::PolygonLightProxy proxy;
         std::uint64_t frame{};
@@ -3960,7 +4112,7 @@ private:
     std::vector<std::uint32_t> rtpWords_;
     bool rtpActive_{};
     PlayerRenderStats stats_{};
-    const bool traceFrames_ = [] {
+    const bool traceFrames_ = options_.liveGpuTimings || [] {
         const auto* flag = std::getenv("DVE_FRAME_TRACE");
         return flag && *flag && std::strcmp(flag, "0") != 0;
     }();

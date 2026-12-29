@@ -3848,6 +3848,25 @@ bool VulkanDevice::resolve_timestamps(TimestampQueryPoolHandle pool, std::uint32
                         "vkGetQueryPoolResults", error);
 }
 
+bool VulkanDevice::poll_timestamps(FenceHandle producer, TimestampQueryPoolHandle pool, std::uint32_t first,
+                                   std::span<std::uint64_t> destination, bool& ready, std::string* error) {
+    ready = false;
+    const auto* query = impl_->timestamp_pool(pool, error);
+    if (!query) return false;
+    if (!producer || first > query->count || destination.size() > query->count - first) {
+        set_error(error, "invalid timestamp producer or range");
+        return false;
+    }
+    if (!fence_complete(producer)) return true;
+    if (destination.empty()) { ready = true; return true; }
+    const auto result = impl_->fn.getQueryPoolResults(impl_->device, query->pool, first,
+        static_cast<std::uint32_t>(destination.size()), destination.size_bytes(), destination.data(),
+        sizeof(std::uint64_t), vk::QueryResult64Bit);
+    if (result == vk::NotReady) return true;
+    ready = impl_->check(result, "vkGetQueryPoolResults", error);
+    return ready;
+}
+
 FenceHandle VulkanDevice::submit(CommandListHandle commands, std::string* error) {
     if (!impl_->ready(error)) return {};
     auto* list = impl_->command(commands, error);

@@ -8,6 +8,7 @@ DVE_LIVE_BIND(0,1) cbuffer LiveObjectConstants : register(b9) {
     uint4 gObjectIdentityAndFlags;
     float4 gFirstParameters;
     uint4 gInstanceInfo;
+    float4 gFirstTint;
 };
 DVE_LIVE_BIND(1,1) StructuredBuffer<float4> gInstanceRows : register(t79);
 
@@ -21,4 +22,9 @@ float4x4 ObjectTransform(uint instance) {
 float4 ObjectParameters(uint instance) {
     if (instance == 0 || gInstanceInfo.x == 0) return gFirstParameters;
     return gInstanceRows[instance * gInstanceInfo.x + 5];
+}
+
+float4 ObjectTint(uint instance) {
+    if (instance == 0 || gInstanceInfo.x == 0) return gFirstTint;
+    return gInstanceRows[instance * gInstanceInfo.x + 7];
 }

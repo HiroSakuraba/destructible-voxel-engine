@@ -49,8 +49,9 @@ struct PreparedSubmesh {
 struct ObjectUpload {
     GpuLiveObjectConstants object;
     std::array<std::uint32_t, 4> instanceInfo{};
+    std::array<float, 4> tint{};
 };
-static_assert(sizeof(ObjectUpload) == 112U);
+static_assert(sizeof(ObjectUpload) == 128U);
 
 constexpr std::uint64_t kSeenByCamera = std::uint64_t{1U} << 63U;
 
@@ -820,7 +821,8 @@ bool record_live_environment_frame(rhi::IDevice& device,
                 return fail();
             }
             const ObjectUpload upload{constants, {draw.instanceCount == 1U ?
-                static_cast<std::uint32_t>(renderer.objectConstantStride / 16U) : 0U, 0U, 0U, 0U}};
+                static_cast<std::uint32_t>(renderer.objectConstantStride / 16U) : 0U, 0U, 0U, 0U},
+                {draw.tint.x, draw.tint.y, draw.tint.z, 1.0F}};
             if (!device.write_buffer(renderer.objectConstants, objectOffset,
                                      std::as_bytes(std::span(&upload, 1U)), error)) return fail();
             rhi::BindGroupDesc objectGroup;

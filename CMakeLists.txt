@@ -2119,6 +2119,7 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
     target_link_libraries(dve_polygon_render_bench PRIVATE dve::render_bridge)
     add_library(dve_player_runtime
         src/player/frame_image.cpp
+        src/player/stream_placements.cpp
         src/player/player_input.cpp
         src/player/lapidary_bench.cpp
         src/player/cpu_player_renderer.cpp

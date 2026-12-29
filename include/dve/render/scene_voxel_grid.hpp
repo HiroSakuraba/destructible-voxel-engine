@@ -65,6 +65,16 @@ public:
                 Float3 focus);
 
     [[nodiscard]] bool empty() const noexcept { return cells_.empty(); }
+    // Immutable tracing data only. Do not duplicate the per-object raster cache.
+    [[nodiscard]] SceneVoxelGrid snapshot() const {
+        SceneVoxelGrid result;
+        result.dimensions_ = dimensions_;
+        result.origin_ = origin_;
+        result.cellMeters_ = cellMeters_;
+        result.cells_ = cells_;
+        result.palette_ = palette_;
+        return result;
+    }
     [[nodiscard]] std::array<std::uint32_t, 3> dimensions() const noexcept { return dimensions_; }
     // World position of the grid's minimum corner, metres.
     [[nodiscard]] Float3 origin() const noexcept { return origin_; }

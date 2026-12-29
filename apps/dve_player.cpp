@@ -48,6 +48,7 @@
 #include "dve/rtp_plugin.hpp"
 #endif
 #include "dve/player/player_renderer.hpp"
+#include "dve/player/stream_placements.hpp"
 #include "dve/scene_looks.hpp"
 #if defined(DVE_PLAYER_HAVE_VULKAN)
 #include "dve/player/vulkan_player_renderer.hpp"
@@ -147,6 +148,9 @@ window / rendering
                             bounce: rays through the scene voxel grid, one bounce of sun and sky;
                             cascades: radiance cascades)
   --mesh-gi on|off          include opaque polygon surfaces in the bounce grid (default off)
+  --grid-upload-kib N      stage the traced light grid in at most N KiB/frame (0 = immediate)
+  --gpu-timing-live        poll completed GPU frame timings and report age and skipped samples
+  --placements FILE        load a Stream placement sidecar and its sibling .dmesh prototypes (Vulkan)
   --gi-rays N               vulkan: rays per texel for bounce GI (default 32; half-resolution texels,
                             accumulated over frames; more = smoother, slower)
   --rtp-preset PATH         play a RealTimeParticle (.rtpp) fire or smoke effect in the scene
@@ -280,6 +284,7 @@ struct Options {
     bool drawHidden{};
     bool noOverlap{};
     std::filesystem::path frameTimes{};
+    std::filesystem::path placements{};
     std::string aoMode{"screen"};   // vulkan: screen | voxel | off
     std::filesystem::path rtpPreset{};
     std::string rtpQuality{"medium"};       // low | medium | high
@@ -289,6 +294,8 @@ struct Options {
     bool rtpImpacts{};
     std::string giMode{"ambient"};  // vulkan: ambient | bounce | cascades
     bool meshGi{};
+    std::size_t gridUploadBytes{};
+    bool liveGpuTimings{};
     std::uint32_t giRays{32};       // vulkan: rays per traced-GI texel
     std::optional<std::uint32_t> weather;   // WeatherSettings::sky
     std::string weatherDials;
@@ -413,6 +420,17 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
         } else if (argument == "--frame-times") {
             if (!(v = value())) return bad("--frame-times needs a file");
             options.frameTimes = *v;
+        } else if (argument == "--placements") {
+            if (!(v = value())) return bad("--placements needs a file");
+            options.placements = *v;
+        } else if (argument == "--gpu-timing-live") {
+            options.liveGpuTimings = true;
+        } else if (argument == "--grid-upload-kib") {
+            if (!(v = value())) return bad("--grid-upload-kib needs a number");
+            char* end = nullptr;
+            const auto kib = std::strtoul(v->c_str(), &end, 10);
+            if (end == v->c_str() || *end || kib > 65536UL) return bad("--grid-upload-kib must be 0..65536");
+            options.gridUploadBytes = static_cast<std::size_t>(kib) * 1024U;
         } else if (argument == "--mesh-gi") {
             if (!(v = value()) || (*v != "on" && *v != "off")) return bad("--mesh-gi must be on or off");
             options.meshGi = *v == "on";
@@ -1002,6 +1020,15 @@ int run(int argc, char** argv) {
 
     // --- Renderer ---------------------------------------------------------------------------
     std::unique_ptr<render::ImageDenoiser> denoiser;
+    StreamPlacements placements;
+    if (!options.placements.empty()) {
+        if (!options.vulkan || !load_stream_placements(options.placements, placements, &error)) {
+            std::cerr << "dve_player: " << (options.vulkan ? error : "--placements requires Vulkan") << '\n';
+            return kExitUsage;
+        }
+        log("Stream placements=" + std::to_string(placements.instances.size()) +
+            " prototypes=" + std::to_string(placements.prototypes.size()));
+    }
     std::unique_ptr<IPlayerRenderer> renderer;
 #if defined(DVE_PLAYER_HAVE_VULKAN)
     if (options.vulkan) {
@@ -1011,6 +1038,9 @@ int run(int argc, char** argv) {
         vulkanOptions.quality = options.quality;
         vulkanOptions.globalIlluminationRays = options.giRays;
         vulkanOptions.meshGi = options.meshGi;
+        vulkanOptions.gridUploadBytes = options.gridUploadBytes;
+        vulkanOptions.liveGpuTimings = options.liveGpuTimings;
+        vulkanOptions.placements = placements.instances;
         vulkanOptions.sheGlossyReflections = options.sheGlossyReflections;
         vulkanOptions.globalIllumination = options.giMode == "bounce" ? PlayerGlobalIlluminationMode::VoxelOneBounce
                                          : options.giMode == "cascades" ? PlayerGlobalIlluminationMode::RadianceCascades
@@ -1096,7 +1126,7 @@ int run(int argc, char** argv) {
     std::vector<GpuPassTimings> gpuFrames;
     std::uint64_t framesRendered = 0;
     const auto* traceFlag = std::getenv("DVE_FRAME_TRACE");
-    const bool traceFrames = traceFlag && *traceFlag && std::strcmp(traceFlag, "0") != 0;
+    const bool traceFrames = options.liveGpuTimings || (traceFlag && *traceFlag && std::strcmp(traceFlag, "0") != 0);
     if (traceFrames)
         std::cout << "frame_trace,frame,frame_ms,view_ms,render_ms,resolve_ms,present_ms,gpu_valid,gpu_ms,"
                      "polygon_uploads,polygon_bytes,polygon_ms,invalidations,native_submits,fence_wait_ms,"
@@ -1342,7 +1372,8 @@ int run(int argc, char** argv) {
         const PlayerRenderStats stats = renderer->last_stats();
         renderTimes.add(stats.renderMilliseconds);
         lastStats = stats;
-        if (stats.gpu.valid) gpuFrames.push_back(stats.gpu);
+        if (stats.gpu.valid && (!stats.gpu.sampleFrame || gpuFrames.empty() ||
+            stats.gpu.sampleFrame != gpuFrames.back().sampleFrame)) gpuFrames.push_back(stats.gpu);
         const double frameMs = std::chrono::duration<double, std::milli>(Clock::now() - frameStart).count();
         frameTimes.add(frameMs);
         if (frameTimesFile.is_open())
@@ -1361,6 +1392,10 @@ int run(int argc, char** argv) {
                  << ',' << t.idleWaitMs << ',' << t.uploadedBytes << ',' << t.readbackBytes
                  << ',' << t.indexedDraws << ',' << t.triangles << '\n';
             std::cout << line.str();
+            if (options.liveGpuTimings)
+                std::cout << "gpu_sample," << framesRendered << ',' << stats.gpu.sampleFrame << ','
+                          << stats.gpu.ageFrames << ',' << stats.gpu.skippedQueries << ','
+                          << stats.gpu.totalGpuMs << '\n';
         }
         return true;
     };

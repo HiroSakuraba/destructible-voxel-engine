@@ -85,6 +85,9 @@ struct PlayerRenderView {
 
 struct GpuPassTimings {
     bool valid{};
+    // Live mode reports the newest completed GPU interval, which can be older
+    // than the frame whose CPU timings are being printed.
+    std::uint64_t sampleFrame{}, ageFrames{}, skippedQueries{};
     double depthPrepassMs{};
     double aoMs{};
     double giRaysMs{};

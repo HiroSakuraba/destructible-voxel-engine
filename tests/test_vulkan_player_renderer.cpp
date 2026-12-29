@@ -337,6 +337,31 @@ void check_instances() {
             "the edited copy separates from its neighbours");
 }
 
+void check_live_timing() {
+    std::string error;
+    VulkanPlayerRendererOptions options;
+    options.liveGpuTimings = true;
+    options.gridUploadBytes = 1024;
+    options.globalIllumination = PlayerGlobalIlluminationMode::VoxelOneBounce;
+    auto gpu = make_vulkan_player_renderer(options, &error);
+    require(gpu && gpu->resize(96, 64, &error), error);
+    Scene scene;
+    auto view = scene.view(1.5F);
+    std::uint64_t lastSample = 0;
+    for (std::uint64_t frame = 1; frame <= 12; ++frame) {
+        require(gpu->render(view, &error) && gpu->present(&error), error);
+        const auto& timing = gpu->last_stats().gpu;
+        if (timing.valid) {
+            require(timing.sampleFrame >= lastSample && timing.sampleFrame < frame &&
+                    timing.ageFrames == frame - timing.sampleFrame && timing.totalGpuMs >= 0,
+                    "GPU sample belongs to a completed earlier frame");
+            lastSample = timing.sampleFrame;
+        }
+        require(gpu->readback() != nullptr, "grid streaming readback");
+    }
+    require(lastSample != 0, "live timings delivered a sample");
+}
+
 void check_mesh_gi() {
     std::string error;
     VulkanPlayerRendererOptions settings;
@@ -437,6 +462,7 @@ int run() {
     check_still_maps(kWidth, kHeight);
     check_shared_pictures(kWidth, kHeight);
     check_instances();
+    check_live_timing();
     check_mesh_gi();
 
     // Look above the horizon and freeze time independently of the frame count.

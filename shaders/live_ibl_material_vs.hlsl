@@ -23,8 +23,13 @@ MaterialVertexOutput main(MaterialVertexInput input, uint instance : SV_Instance
     output.instance = instance;
     float4 world=mul(objectToWorld,float4(input.position,1));
     output.position=mul(gViewProjection,world);output.worldPosition=world.xyz;
-    output.normal=normalize(mul((float3x3)objectToWorld,input.normal));
+    // A placement can scale each local axis independently. Transform normals
+    // with the inverse transpose of the rotation/scale basis.
+    const float3x3 basis = (float3x3)objectToWorld;
+    const float3x3 axes = transpose(basis);
+    const float3 scaleSquared = float3(dot(axes[0], axes[0]), dot(axes[1], axes[1]), dot(axes[2], axes[2]));
+    output.normal=normalize(mul(basis,input.normal / max(scaleSquared, 1.0e-12F.xxx)));
     output.tangent=float4(mul((float3x3)objectToWorld,input.tangent.xyz),input.tangent.w);
-    output.uv=input.uv;output.uv1=input.uv1;output.color=input.color;output.objectPosition=input.position;
+    output.uv=input.uv;output.uv1=input.uv1;output.color=input.color * ObjectTint(instance);output.objectPosition=input.position;
     return output;
 }

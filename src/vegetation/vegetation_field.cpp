@@ -411,15 +411,24 @@ std::unique_ptr<VegetationField> load_vegetation(std::string_view text, std::opt
         return (land.empty() ? own : land.height(cx, cz, own)) + rough * small;
     };
     field->heights.resize(static_cast<std::size_t>(field->gridSize) * field->gridSize);
-    for (std::uint32_t z = 0; z < field->gridSize; ++z) for (std::uint32_t x = 0; x < field->gridSize; ++x) field->heights[static_cast<std::size_t>(z) * field->gridSize + x] = height(static_cast<float>(x) * spacing, static_cast<float>(z) * spacing);
+    // A big landscape has a few hundred thousand points, each on its own, so every core takes rows of them
+    const auto every_row = [](std::uint32_t rows, const auto& fill) {
+        std::atomic<std::uint32_t> next{0U};
+        const auto work = [&] { for (std::uint32_t z = next++; z < rows; z = next++) fill(z); };
+        std::vector<std::jthread> workers;
+        for (unsigned i = 1U; i < std::min(std::max(1U, std::thread::hardware_concurrency()), 16U); ++i) workers.emplace_back(work);
+        work();
+    };
+    every_row(field->gridSize, [&](std::uint32_t z) {
+        for (std::uint32_t x = 0; x < field->gridSize; ++x) field->heights[static_cast<std::size_t>(z) * field->gridSize + x] = height(static_cast<float>(x) * spacing, static_cast<float>(z) * spacing);
+    });
     std::vector<float> regionHeights(static_cast<std::size_t>(region) * region); std::vector<std::uint32_t> control(regionHeights.size(), 1U << 27U);
-    for (std::uint32_t z = 0; z < region; ++z) for (std::uint32_t x = 0; x < region; ++x) regionHeights[static_cast<std::size_t>(z) * region + x] = height(static_cast<float>(x) * spacing, static_cast<float>(z) * spacing);
-    if (ground) {
-        field->ground = make_ground(*field, soil, cover >= 0.0F ? cover : (soil == "loam" ? 1.0F : 0.0F), field->quality == PlantQuality::Film ? 2048U : 1024U, tile, tint * (shade * (1.0F - 0.45F * field->wetness)), groundSeed, error);
-        if (!field->ground) return nullptr;
-        if ((!land.rivers.empty() || !land.falls.empty()) && !(field->water = make_river_water(land, size, [&](float x, float z) { return height(x + 0.5F * size, z + 0.5F * size); }, error))) return nullptr;
-    }
-
+    every_row(region, [&](std::uint32_t z) { // the same points as above, and a margin beyond them
+        for (std::uint32_t x = 0; x < region; ++x)
+            regionHeights[static_cast<std::size_t>(z) * region + x] = x < field->gridSize && z < field->gridSize
+                ? field->heights[static_cast<std::size_t>(z) * field->gridSize + x]
+                : height(static_cast<float>(x) * spacing, static_cast<float>(z) * spacing);
+    });
     // Plants grow side by side, each on one thread
     std::vector<PlantChoice*> choices;
     for (Layer& layer : layers) {
@@ -484,6 +493,14 @@ std::unique_ptr<VegetationField> load_vegetation(std::string_view text, std::opt
         }
     };
     tg_set_threads_per_plant(1U); tg_pbr_set_threads_per_material(1U);
+    // The ground's mesh and texture and the river need only the heights, so they are built while the plants grow and are placed
+    std::string groundProblem;
+    std::jthread soilAndWater;
+    if (ground) soilAndWater = std::jthread([&] {
+        field->ground = make_ground(*field, soil, cover >= 0.0F ? cover : (soil == "loam" ? 1.0F : 0.0F), field->quality == PlantQuality::Film ? 2048U : 1024U, tile, tint * (shade * (1.0F - 0.45F * field->wetness)), groundSeed, &groundProblem);
+        if (!field->ground) return;
+        if ((!land.rivers.empty() || !land.falls.empty()) && !(field->water = make_river_water(land, size, [&](float x, float z) { return height(x + 0.5F * size, z + 0.5F * size); }, &groundProblem))) return;
+    });
     {
         std::vector<std::jthread> workers;
         const std::size_t count = std::min<std::size_t>(choices.size(), std::max(2U, std::thread::hardware_concurrency()) - 1U);
@@ -586,6 +603,8 @@ std::unique_ptr<VegetationField> load_vegetation(std::string_view text, std::opt
             group.instances.insert(group.instances.end(), list.begin(), list.end()); group.cells.push_back(c);
         }
     }
+    if (soilAndWater.joinable()) soilAndWater.join();
+    if (ground && (!field->ground || !groundProblem.empty())) { set_error(error, groundProblem.empty() ? "the ground could not be made" : groundProblem); return nullptr; }
     return field;
 }
 

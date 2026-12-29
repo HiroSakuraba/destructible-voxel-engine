@@ -2073,6 +2073,7 @@ add_library(dve_vegetation
     src/vegetation/plants_desert.cpp
     src/vegetation/plants_sea.cpp
     src/vegetation/plants_orchard.cpp
+    src/vegetation/cork.cpp
     src/vegetation/produce.cpp
     src/vegetation/produce_fruit.cpp
     src/vegetation/produce_nuts.cpp
@@ -4678,6 +4679,7 @@ if(DVE_BUILD_TESTS)
         add_test(NAME dve_vegetation_bends_${part}_tests COMMAND dve_vegetation_tests bends ${part} 4)
         add_test(NAME dve_vegetation_produce_${part}_tests COMMAND dve_vegetation_tests produce ${part} 4)
         add_test(NAME dve_vegetation_produce-dials_${part}_tests COMMAND dve_vegetation_tests produce-dials ${part} 4)
+        add_test(NAME dve_vegetation_corks_${part}_tests COMMAND dve_vegetation_tests corks ${part} 4)
         add_test(NAME dve_vegetation_orchards_${part}_tests COMMAND dve_vegetation_tests orchards ${part} 4)
     endforeach()
     foreach(part RANGE 2) # the slowest ones, in thirds

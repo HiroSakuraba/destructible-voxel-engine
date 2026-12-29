@@ -1,5 +1,6 @@
 #include "bush.hpp"
 #include "bark.hpp"
+#include "cork.hpp"
 #include "produce.hpp"
 
 namespace dve::vegetation {
@@ -72,7 +73,7 @@ std::vector<const Shoot*> BushKit::pick(int count, float deepest, float lowest) 
 
 namespace {
 struct Family { const char* prefix; const char* noun; std::vector<const std::vector<BushKind>*> kinds; };
-const std::vector<Family>& families() { static const std::vector<Family> all{{"bush:", "bush", {&shrubs(), &climbers_and_fruit()}}, {"desert:", "desert plant", {&desert_plants(), &agaves(), &dragon_fruit_plants()}}, {"crop:", "crop", {&crop_plants()}}, {"sea:", "sea life", {&sea_life()}}, {"orchard:", "orchard tree", {&orchard_trees()}}, {"wild:", "wild fruit tree", {&wild_trees()}}}; return all; }
+const std::vector<Family>& families() { static const std::vector<Family> all{{"bush:", "bush", {&shrubs(), &climbers_and_fruit()}}, {"desert:", "desert plant", {&desert_plants(), &agaves(), &dragon_fruit_plants()}}, {"crop:", "crop", {&crop_plants()}}, {"sea:", "sea life", {&sea_life()}}, {"orchard:", "orchard tree", {&orchard_trees()}}, {"wild:", "wild fruit tree", {&wild_trees()}}, {"cork:", "cork tree", {&cork_oaks()}}}; return all; }
 
 // The sixth skin. The colour comes from the plant; this adds the grain, the relief and the gloss.
 PlantMaterial hide_skin(Hide hide, std::uint32_t texels, std::uint32_t salt, float veins) {
@@ -111,6 +112,7 @@ bool grow_bush(const PlantSpec& spec, std::map<std::string, std::string>& settin
     for (const Dial& q : {Dial{"flowers", &d.flowers, 0, 6}, {"flower_size", &d.size, 0.1F, 6}, {"open", &d.open, 0, 1.5F}, {"stems", &d.stems, 0.1F, 8}, {"leaves", &d.leaves, 0, 4}, {"leaf_size", &d.leafSize, 0.1F, 5}, {"leaf_width", &d.leafWidth, 0.1F, 5}, {"tall", &d.tall, 0.2F, 4}, {"spread", &d.spread, 0.2F, 4}, {"droop", &d.droop, -1, 4}, {"ruffle", &d.ruffle, 0, 5}, {"buds", &d.buds, 0, 4}, {"vary", &d.vary, 0, 4}, {"veins", &d.veins, 0, 3}, {"hairs", &d.hairs, 0, 4}, {"pale", &d.pale, 0, 1}, {"dark", &d.dark, 0, 1}, {"wilt", &d.wilt, 0, 1}, {"fruit", &w.fruit, 0, 6}, {"fruit_size", &w.fruitSize, 0.1F, 5}, {"branches", &w.branches, 0.1F, 4}, {"shoots", &w.shoots, 0.1F, 4}, {"thorns", &w.thorns, 0, 4}, {"crook", &w.crook, 0, 6}, {"support", &w.support, 0, 1}, {"bloom", &w.bloom, 0, 4}, {"map", &map, 64, 4096}}) if (!take_number(settings, q.key, *q.value, q.low, q.high, error)) return false;
     constexpr std::array<const char*, 4> kColors{"petal_color", "second_color", "centre_color", "leaf_color"};
     for (std::size_t i = 0; i < 4U; ++i) { d.own[i] = settings.contains(kColors[i]); if (!take_color(settings, kColors[i], d.color[i], error)) return false; }
+    if (kind->take != nullptr && !kind->take(*kind, settings, w, error)) return false;
     const std::uint32_t texels = std::bit_floor(static_cast<std::uint32_t>(map)); out.materials = flower_skins(texels, spec.seed * 31U + 7U, d.veins); for (const std::uint32_t m : {static_cast<std::uint32_t>(kNetLeaf), static_cast<std::uint32_t>(kLineLeaf)}) out.materials[m].ages = true;
     const auto look = std::make_shared<LeafLook>(); if (!look->read(settings, d, kind->down, error)) return false; look->seed = spec.seed * 53U + 11U; look->texels = std::max(256U, (film ? 1U : 4U) * texels);
     { Bark coat; std::map<std::string, std::string> dials; for (auto it = settings.begin(); it != settings.end();) if (it->first.starts_with("bark_")) { dials.insert(*it); it = settings.erase(it); } else ++it;
@@ -124,9 +126,11 @@ bool grow_bush(const PlantSpec& spec, std::map<std::string, std::string>& settin
         ware = std::make_unique<produce::Ware>(*sort, crop, spec.seed * 5U + 3U, false); }
     if (kind->hide != Hide::None) { const std::uint32_t fine = film ? texels : 2U * texels, salt = spec.seed * 71U + 19U; PlantMaterial skin = kind->coat != nullptr ? kind->coat(fine, salt) : hide_skin(kind->hide, fine, salt, d.veins); skin.wax = kind->wax; out.materials.push_back(std::move(skin)); }
     if (ware) { if (kind->hide == Hide::None) out.materials.push_back(out.materials[kPlainSkin]); out.materials.push_back(ware->material(film ? 2048U : 1024U)); }
-    for (int l = 0; l < 4; ++l) { Builder b{kBushSkins}; produce::Kit k{b, spec.seed, d, l, film}; k.w = w; k.look = look; k.kind = kind; k.ware = ware.get(); k.dial = crop; kind->grow(k); out.levels.push_back(b.take()); }
+    std::size_t skins = kBushSkins; if (kind->coats != nullptr) { while (out.materials.size() < kBushSkins) out.materials.push_back(out.materials[kPlainSkin]); for (PlantMaterial& m : kind->coats(w, film, 4U * texels, spec.seed)) out.materials.push_back(std::move(m)); skins = out.materials.size(); }
+    for (int l = 0; l < 4; ++l) { Builder b{skins}; produce::Kit k{b, spec.seed, d, l, film}; k.w = w; k.look = look; k.kind = kind; k.ware = ware.get(); k.dial = crop; kind->grow(k); w.corkTree = k.w.corkTree; out.levels.push_back(b.take()); }
     look->dress(out.materials, out.autumn, kind->wax);
-    if (spec.heightMeters > 0.0F) { const float s = spec.heightMeters / kind->height; for (PlantLevel& l : out.levels) for (PlantVertex& v : l.vertices) { v.x *= s; v.y *= s; v.z *= s; } }
+    float size = 1.0F; if (spec.heightMeters > 0.0F) { const float s = size = spec.heightMeters / kind->height; for (PlantLevel& l : out.levels) for (PlantVertex& v : l.vertices) { v.x *= s; v.y *= s; v.z *= s; } }
+    if (kind->finish != nullptr) kind->finish(w, size, out);
     PlantAutumn& a = out.autumn; a.yellow = kind->autumn[0]; a.orange = kind->autumn[1]; a.red = kind->autumn[2]; a.purple = kind->autumn[3]; a.brown = kind->autumn[4]; a.shed = kind->autumn[5]; if (a.yellow + a.orange + a.red + a.purple <= 0.0F) a.season = 0.0F; a.still = kind->still; return true;
 }
 } // namespace dve::vegetation

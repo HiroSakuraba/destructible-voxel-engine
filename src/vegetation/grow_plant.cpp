@@ -357,7 +357,7 @@ std::vector<Float3> find_tips(const PlantAsset& plant) {
 
 // How much sky each vertex sees through the rest of the plant: leaf area is spread over a coarse grid, and light is
 // followed outwards through it (Beer-Lambert). This is what makes the inside of a crown dark.
-void shade_crown(PlantLevel& level, Float3 low, Float3 high) {
+void shade_crown(PlantLevel& level, Float3 low, Float3 high, bool own) { // own: the points bring a shade of their own, of their hollows
     constexpr int kSide = 28;
     const Float3 size = high - low;
     const float cell = std::max({size.x, size.y, size.z, 1.0e-3F}) / static_cast<float>(kSide - 2);
@@ -399,7 +399,7 @@ void shade_crown(PlantLevel& level, Float3 low, Float3 high) {
             const float w = (ox ? fx - static_cast<float>(x) : 1.0F - fx + static_cast<float>(x)) * (oy ? fy - static_cast<float>(y) : 1.0F - fy + static_cast<float>(y)) * (oz ? fz - static_cast<float>(z) : 1.0F - fz + static_cast<float>(z));
             value += w * sky[slot(std::min(x + ox, kSide - 1), std::min(y + oy, kSide - 1), std::min(z + oz, kSide - 1))];
         }
-        v.shade = (v.shade & 0xFFFFFF00U) | byte_of(0.12F + 0.88F * value);
+        v.shade = (v.shade & 0xFFFFFF00U) | byte_of((0.12F + 0.88F * value) * (own ? static_cast<float>(v.shade & 255U) / 255.0F : 1.0F));
     }
 }
 
@@ -608,7 +608,7 @@ bool grow_plant(const PlantSpec& asked, PlantAsset& out, std::string* error) {
     out.heightMeters = height;
     if (kind != "leaf") number_leaves(out);
     // A cliff works out its own light, block by block
-    if (!spec.species.starts_with("cliff:") && !spec.species.starts_with("quarry:") && !spec.species.starts_with("cave:") && !spec.species.starts_with("specimen:") && !spec.species.starts_with("metal:") && !spec.species.starts_with("ore:") && !spec.species.starts_with("soil:") && !spec.species.starts_with("bank:")) for (std::size_t l = 0; l < out.levels.size(); ++l) shade_crown(out.levels[l], out.minimum, out.maximum);
+    if (!spec.species.starts_with("cliff:") && !spec.species.starts_with("quarry:") && !spec.species.starts_with("cave:") && !spec.species.starts_with("specimen:") && !spec.species.starts_with("metal:") && !spec.species.starts_with("ore:") && !spec.species.starts_with("soil:") && !spec.species.starts_with("bank:")) for (std::size_t l = 0; l < out.levels.size(); ++l) shade_crown(out.levels[l], out.minimum, out.maximum, spec.species.starts_with("cork:"));
 
     // Coarser levels until the last one is light. Finished ones (WeedsJS, turf) are kept and only continued.
     static constexpr std::array<float, 3> kKeep{0.42F, 0.40F, 0.42F};

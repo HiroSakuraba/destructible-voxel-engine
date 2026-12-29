@@ -264,3 +264,39 @@ about A maple in autumn red round a heart of milky opal, with burls of green oce
 tags magic opal gem ocean jasper burl autumn fall fantasy white
 make "Sugar Maple" autumn=0.45 orange=1 red=0.7 heart=opal opal_kind=white-opal opal_pattern=patchy opal_patch=.45 opal_effect=2.4 opal_dead=.1 opal_mix=.3 burls=5 burl_stone=ocean-jasper burl_style=moss
 voxel 0.12
+
+preset untouched-cork-oak
+about A cork oak that was never stripped: thick furrowed cork from the root to the limbs
+tags tree cork oak bark mediterranean
+make cork:untouched-oak
+voxel 0.03
+
+preset fresh-stripped-cork-oak
+about A cork oak just after the harvest: bare orange inner bark under a ragged edge of cork
+tags tree cork oak bark mediterranean
+make cork:stripped-oak
+voxel 0.03
+
+preset weathered-cork-oak
+about A cork oak some years after the harvest: orange inner bark with golden flakes and dark runs of water
+tags tree cork oak bark mediterranean
+make cork:weathered-oak
+voxel 0.03
+
+preset old-hollow-cork-oak
+about A broad old cork oak with many hollows in its bark
+tags tree cork oak bark mediterranean
+make cork:untouched-oak trunk=0.42 cork=0.085 holes=2.2 hole_size=1.6 lichen=0.8
+voxel 0.03
+
+preset high-stripped-cork-oak
+about A tall cork oak stripped far up the trunk
+tags tree cork oak bark mediterranean
+make cork:stripped-oak height=9 strip=3.1
+voxel 0.03
+
+preset maroon-cork-oak
+about A cork oak with deep maroon inner bark under silver cork full of hollows
+tags tree cork oak bark mediterranean
+make cork:maroon-oak
+voxel 0.03

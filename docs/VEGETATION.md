@@ -709,6 +709,27 @@ colours at the edges. Polygons and voxels (`gem_voxels=0.0015` for small cubes).
 Light that has gone through the slice reaches the table in the colour of its juice. The patterns are worked out once for each light and place and cost
 next to nothing afterwards; `light gem_light_texels=1024` draws them finer. Preset `crystal-bowl-with-orange-slice`; example `scenes/crystal_bowl.veg`.
 
+## Cork oaks: `cork:NAME`
+
+The bark is a solid of its own round the wood, not a relief on a trunk: thick cork with furrows that run in under its plates, hollows that go
+into it, and the edge where people cut it off and left the inner bark bare. As voxels it is cut open to cork, inner bark and ringed wood.
+
+- `cork:` (4) untouched-oak, stripped-oak, weathered-oak (orange with golden flakes and dark runs), maroon-oak (deep red under silver cork full of holes)
+
+| Dial | Range | What it does |
+| --- | --- | --- |
+| strip, strip_foot | 0 .. 6, 0 .. 2 | metres of trunk without cork; cork left at the foot |
+| strip_age | 0 .. 1 | 0 just stripped (orange), 1 years ago (red-brown, flaked, cracked) |
+| cork, trunk | 0.005 .. 0.15, 0.06 .. 1.2 | metres of cork; radius of the wood |
+| furrows, layers | 0 .. 2, 0 .. 3 | depth of the furrows; how far the sheets of cork stand out |
+| holes, hole_size | 0 .. 4, 0.3 .. 3 | hollows in the cork |
+| ragged, overhang | 0 .. 4, -3 .. 3 | the cut edge; how far its outer side stands above the inner one |
+| pits, cracks, stains, flakes, muscle | 0 .. 3 | the bared bark: pores, cracks, dark runs of water, golden flakes, swellings |
+| lichen, silver | 0 .. 2, 0 .. 1 | growth on the cork; how grey the weather has made it |
+| cork_color, cork_deep, cut_color, inner_color, aged_color | colour | outside, in the furrows, cut face, inner bark when fresh and when old |
+
+The dials of shrubs and bends work as well. Example: `examples/vegetation_starter/garden/cork_oaks.veg`.
+
 ## Fruit and nut trees: `orchard:NAME`, `wild:NAME`
 
 `orchard:` trees are trained and pruned as growers do it and carry a full crop; `wild:` ones have crooked trunks, suckers, dead wood and small,

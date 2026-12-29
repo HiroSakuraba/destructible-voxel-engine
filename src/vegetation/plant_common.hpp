@@ -52,7 +52,7 @@ inline std::uint32_t mix_bits(std::uint32_t v) noexcept { v ^= v >> 16U; v *= 0x
 inline float chance(std::uint32_t v) noexcept { return static_cast<float>(mix_bits(v) >> 8U) / 16777216.0F; }
 
 // Pictures of the finest level from all around, for far away.
-void shade_crown(PlantLevel& level, Float3 low, Float3 high);
+void shade_crown(PlantLevel& level, Float3 low, Float3 high, bool own = false);
 void add_wind(PlantLevel& level, float low, float height, bool keepPhase = false, bool still = false);
 void number_leaves(PlantAsset& plant);
 bool make_picture(const PlantAsset& plant, std::uint32_t size, PlantPicture& out);

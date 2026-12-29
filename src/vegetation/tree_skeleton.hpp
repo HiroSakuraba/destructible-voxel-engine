@@ -1,0 +1,37 @@
+#pragma once
+// Trunk, limbs, branches and shoots of a tree, for the kits that dress them.
+#include "bush_parts.hpp"
+
+namespace dve::vegetation::parts {
+struct Habit { float height{3}, reach{1}, clear{0.6F}, thick{0.035F}, crook{0.05F}; int limbs{20}; float low{1.35F}, high{0.7F}, lift{0.3F}, per{3.5F}, shoots{8}, shoot{0.24F}; char shape{'s'}; float flat{0}, mess{0}; int trunks{1}; };
+
+class Skeleton { // wood and shoots of a tree with a trunk
+public:
+    Skeleton(BushKit& to, const Habit& habit) : k(to), h(habit) { k.form.height = h.height; k.form.reach = h.reach; middle_ = {0, 0.5F * (h.height + h.clear), 0}; half_ = std::max(0.2F, 0.5F * (h.height - h.clear)); }
+    [[nodiscard]] float deep(Float3 p) const { const Float3 q{(p.x - middle_.x) / h.reach, (p.y - middle_.y) / half_, (p.z - middle_.z) / (h.reach * (1.0F - 0.75F * h.flat))}; return std::max(0.0F, 1.0F - length3(q)); }
+    void wood(const Line& l, float r0, float r1, int level) { k.wood.push_back({l, r0, r1, level, k.r()}); }
+    void shoot(Float3 at, Float3 way, float length, float r) { const Line z = k.rod(at, way, kUp, length, 0.35F * k.r(0.3F, 1.5F), 1.0F, 0.6F * h.crook * k.w.crook); wood(z, std::max(r, 0.0012F), 0.0007F, 3); const Float3 tip = z.at(1.0F); k.shoots.push_back({z, unit3(z.way(1.0F) + (tip - middle_) * (0.6F / std::max(h.reach, 0.1F))), std::clamp(tip.y / h.height, 0.0F, 1.0F), deep(tip)}); }
+    void dress(const Line& on, float r0, float r1, float from, int level, bool bare = false) { // side branches of a limb, or the shoots of a branch
+        const float length = length_of(on); const bool fine = level >= 2 || length < 0.42F; const int n = std::max(1, static_cast<int>((fine ? h.shoots * k.w.shoots : h.per * k.w.branches) * length * (1.0F - from) + k.r()));
+        for (int j = 0; j <= n; ++j) { const bool end = j == n; const float t = end ? 1.0F : std::lerp(from, 0.97F, (static_cast<float>(j) + k.r(0.1F, 0.9F)) / static_cast<float>(n)), a = static_cast<float>(j) * 2.39996F + k.r(-0.5F, 0.5F), open = k.r(0.60F, 1.05F) * (1.0F + 0.3F * h.mess), rr = std::lerp(r0, r1, t); const Float3 at = on.at(t), way = on.way(t), side = unit3(cross3(way, std::abs(way.y) > 0.95F ? Float3{1, 0, 0} : kUp)), other = cross3(way, side); Float3 o = side * std::cos(a) + other * (0.75F * std::sin(a)); o.z *= 1.0F - 0.7F * h.flat; Float3 go = end ? way : unit3(way * std::cos(open) + unit3(o) * std::sin(open) + kUp * k.r(0.0F, 0.28F));
+            if (h.shape == 'v' && !end) { const Float3 inward{-at.x, 0, -at.z}; const float back = dot3(go, unit3(inward + Float3{1.0e-4F, 0, 0})); if (back > 0.15F) go = unit3(go - unit3(inward) * (1.15F * back)); } // the middle of a vase is kept open
+            if (fine) { if (!bare) shoot(at, go, h.shoot * k.r(0.55F, 1.25F), 0.5F * rr); continue; }
+            const float len = std::clamp(length * k.r(0.32F, 0.55F) * (1.0F - 0.50F * t), 0.16F, 0.55F * h.reach + 0.2F) * (end ? 0.6F : 1.0F); const Line b = k.rod(at, go, kUp, len, h.lift * k.r(0.3F, 1.4F), 1.2F, h.crook * k.w.crook); const float q0 = std::max(rr * (end ? 1.0F : 0.60F), 0.0022F), q1 = std::max(0.40F * q0, 0.0014F); wood(b, q0, q1, 2); dress(b, q0, q1, 0.12F, level + (len > 0.9F && level < 1 ? 1 : 2), bare); }
+    }
+    [[nodiscard]] float profile(float t) const { return h.shape == 's' ? 1.0F - 0.74F * t : h.shape == 'l' ? std::pow(std::sin(kPi * (0.20F + 0.72F * t)), 0.8F) : std::pow(std::sin(kPi * (0.26F + 0.64F * t)), 0.55F); }
+    void leader(Float3 foot, float height, float lean) {
+        const Float3 to = round_(k.r(0.0F, kTurn)); const float soft_ = k.limber; k.limber = h.mess > 0.0F ? 0.45F : 0.10F; const Line trunk = k.rod(foot - kUp * 0.04F, unit3(kUp + to * lean), h.mess > 0.0F ? to * -1.0F : kUp, height, 0.6F * lean, 1.3F, h.crook * k.w.crook * 0.6F); k.limber = 0.60F * soft_; wood(trunk, h.thick, 0.16F * h.thick, 0); const int n = std::max(3, static_cast<int>(static_cast<float>(h.limbs) * k.d.stems + 0.5F));
+        for (int i = 0; i < n; ++i) { const float s = (static_cast<float>(i) + k.r(0.2F, 0.8F)) / static_cast<float>(n), t = std::lerp(h.clear / height, 0.97F, h.shape == 's' ? s : std::pow(s, 0.85F)); float a = static_cast<float>(i) * 2.39996F + k.r(-0.4F, 0.4F); if (h.flat > 0.5F) a = i % 2 == 0 ? k.r(-0.15F, 0.15F) : kPi + k.r(-0.15F, 0.15F); const float angle = std::lerp(h.low, h.high, s) * k.r(0.9F, 1.1F), reach = h.reach * profile(s) * k.r(0.80F, 1.08F) * (1.0F + h.mess * k.r(-0.35F, 0.30F)) / std::max(0.55F, std::sin(angle)), room = std::max(0.12F * h.height, 0.97F * h.height * (1.0F - 0.10F * h.mess * k.r()) - trunk.at(t).y) / std::max(0.25F, std::cos(angle)), length = std::min(reach, room); const Float3 o = round_(a); const Line l = k.rod(trunk.at(t), unit3(kUp * std::cos(angle) + o * std::sin(angle)), kUp, length, h.lift * k.r(0.5F, 1.4F), 1.3F, h.crook * k.w.crook); const float here = std::lerp(h.thick, 0.16F * h.thick, t), r0 = std::clamp(here * (h.shape == 's' ? 0.42F : 0.60F), 0.004F, 0.75F * here + 0.002F), r1 = std::max(0.20F * r0, 0.0020F); const bool dead = h.mess > 0.0F && k.r() < 0.10F * h.mess; wood(l, r0, r1, 1); k.limber = soft_; dress(l, r0, r1, h.shape == 's' ? 0.10F : 0.22F, 0, dead); k.limber = 0.60F * soft_; } k.limber = soft_;
+        dress(k.rod(trunk.at(0.96F), trunk.way(0.96F), kUp, 0.10F * h.height, 0.1F, 1.0F, 0.0F), 0.16F * h.thick, 0.0020F, 0.0F, 2);
+    }
+    void vase() { // a short trunk, a few strong limbs that fork, and light in the middle
+        const float soft_ = k.limber; k.limber = 0.15F; const Line trunk = k.rod({0, -0.04F, 0}, kUp, round_(k.r(0.0F, kTurn)), h.clear + 0.04F, 0.08F, 1.0F, 0.4F * h.crook * k.w.crook); wood(trunk, 1.10F * h.thick, h.thick, 0); const int n = std::max(2, static_cast<int>(static_cast<float>(h.limbs) * k.d.stems + 0.5F)); const float turn = k.r(0.0F, kTurn), rise = h.height - h.clear;
+        for (int i = 0; i < n; ++i) { const Float3 o = round_(turn + kTurn * (static_cast<float>(i) + k.r(-0.12F, 0.12F)) / static_cast<float>(n)); k.limber = 0.35F * soft_; const float angle = h.low * k.r(0.88F, 1.12F), length = 0.55F * std::hypot(rise, h.reach) * k.r(0.9F, 1.1F); const Line l = k.rod(trunk.at(std::lerp(0.82F, 1.0F, k.r())), unit3(kUp * std::cos(angle) + o * std::sin(angle)), kUp, length, h.lift, 1.0F, h.crook * k.w.crook); const float r0 = 0.66F * h.thick, r1 = 0.50F * h.thick; k.limber = soft_; wood(l, r0, r1, 1); dress(l, r0, 0.7F * r1, 0.35F, 0);
+            for (int q = -1; q <= 1; q += 2) { const Float3 across = cross3(o, kUp) * static_cast<float>(q); const Line m = k.rod(l.at(1.0F), unit3(l.way(1.0F) + across * k.r(0.35F, 0.60F) + o * 0.12F), kUp, std::max(0.3F, h.height - l.at(1.0F).y) * k.r(0.86F, 1.05F), 0.35F, 1.2F, h.crook * k.w.crook); wood(m, 0.74F * r1, 0.16F * r1, 1); dress(m, 0.74F * r1, 0.16F * r1, 0.08F, 0); } }
+    }
+    void stems(int n, float base) { for (int i = 0; i < n; ++i) { const float s = std::sqrt((static_cast<float>(i) + 0.4F) / static_cast<float>(n)); const Float3 o = round_(static_cast<float>(i) * 2.39996F + k.r(-0.3F, 0.3F)); const float angle = 0.62F * s * k.r(0.85F, 1.15F); const Line l = k.rod(o * (base * s) - kUp * 0.03F, unit3(kUp * std::cos(angle) + o * std::sin(angle)), o, h.height * k.r(0.78F, 1.02F), 0.25F * s, 1.3F, h.crook * k.w.crook); const float r0 = h.thick * k.r(0.7F, 1.1F); wood(l, r0, 0.16F * r0, 1); dress(l, r0, 0.16F * r0, 0.22F, 0); } }
+    BushKit& k; Habit h;
+private:
+    Float3 middle_; float half_{1};
+};
+} // namespace dve::vegetation::parts

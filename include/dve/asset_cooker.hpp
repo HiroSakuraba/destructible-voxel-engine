@@ -594,4 +594,8 @@ struct CookedVoxelScene {
 [[nodiscard]] const char* to_string(VoxelizationMode mode) noexcept;
 [[nodiscard]] const char* to_string(ImportDiagnostic::Severity severity) noexcept;
 
+// For glass that throws a picture (dve/caustic_lens.hpp): any .png, .jpg, .ppm or .pgm
+struct CausticPicture;
+[[nodiscard]] bool import_caustic_picture(const std::filesystem::path& path, CausticPicture& out, std::string* error = nullptr);
+
 } // namespace dve

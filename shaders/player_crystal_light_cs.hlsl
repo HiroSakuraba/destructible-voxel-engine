@@ -4,6 +4,7 @@
 // faces, take on the colour of the stone, are mirrored inside and leave again; where they meet the level the specimen
 // stands on they are added up in a square of texels. Red, green and blue go their own ways, so that stones with much
 // dispersion throw rainbows. common/crystal_light.hlsli reads the squares.
+#define DVE_CRYSTAL_RELIEF
 #include "crystal/common/mineral_trace.hlsli"
 #include "common/live_bindings.hlsli"
 
@@ -57,8 +58,16 @@ bool Meet(inout float3 o, inout float3 d, inout float3 light, inout bool crossed
     }
     return true;
 }
+// The rim of a plate that throws a picture is ground: light that goes through it is lost for the picture
+bool OnRim(uint prim, float3 n) {
+#ifdef DVE_CRYSTAL_RELIEF
+    return prims[prim].dome < 0 && abs(dot(n, prims[prim].axis)) < .5F;
+#else
+    return false;
+#endif
+}
 void Send(float3 o, float3 d, float nm, float3 light) {
-    Hit h; bool crossed = false; if (!Meet(o, d, light, crossed, h)) { if (crossed) Fall(o, d, light); return; } if (h.prim == kNoPrim || int(materials[h.material].base.w + .5F) != 1) return;
+    Hit h; bool crossed = false; if (!Meet(o, d, light, crossed, h)) { if (crossed) Fall(o, d, light); return; } if (h.prim == kNoPrim || int(materials[h.material].base.w + .5F) != 1 || OnRim(h.prim, h.n)) return;
     uint cur = h.prim; Material m = materials[h.material]; float ior = DispersedIor(m.zoneA.w, m.optic.y, nm); float3 x = o + d * h.t, v;
     const float glance = ClearDielectricFresnel(-dot(d, h.n), 1, ior);
     { Hit g; const float3 r = reflect(d, h.n); if (glance > .01F && !((gCounts.y > 1u || prims[cur].chipCount > 0u) && SceneTrace(x + r * 1e-3F, r, 1e9F, -1, g))) Fall(x, r, light * glance); }
@@ -69,7 +78,7 @@ void Send(float3 o, float3 d, float nm, float3 light) {
         // A cloud in the stone sends light on in new directions, most of it forward
         if (cloud > 0) { const float far = -log(max(1 - Chance(), 1e-6F)) / (.45F * cloud); if (far < len) { light *= exp(-Swallowed(m, cur, x, v, far) * far); x += v * far; const float z = 2 * Chance() - 1, a = 6.2831853F * Chance(), r = sqrt(max(0, 1 - z * z)); v = normalize(v * .9F + float3(r * cos(a), r * sin(a), z)); continue; } }
         light *= exp(-Swallowed(m, cur, x, v, len) * len); if (max(light.r, max(light.g, light.b)) < 2e-3F) return;
-        x += v * len;
+        x += v * len; if (OnRim(cur, n)) return;
         if (gCounts.y > 1u) { // crystals of one mineral that have grown together have no wall between them
             const uint next = FindMedium(x + v * 1e-3F, cur, prims[cur].material); if (next != kNoPrim && prims[next].material == prims[cur].material) { cur = next; continue; }
         }

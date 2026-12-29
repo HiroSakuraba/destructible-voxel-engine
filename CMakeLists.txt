@@ -210,6 +210,8 @@ add_library(dve_core
     src/gpu_material_parameter_collection.cpp
     src/master_material.cpp
     src/surface_wear.cpp
+    src/caustic_lens.cpp
+    src/caustic_picture.cpp
     src/gpu_material_buffer.cpp
     src/gpu_material_surface_detail.cpp
     src/gpu_material_mapping.cpp
@@ -989,6 +991,7 @@ if(DVE_BUILD_EDITOR)
         src/editor_native_pivot_edit.cpp
         src/editor_native_cad_detail.cpp
         src/editor_native_exact_tube.cpp
+        src/editor_native_picture_glass.cpp
         src/editor_native_cad_guard.cpp
         src/editor_native_cad_measure.cpp
         src/editor_native_cad_step.cpp
@@ -2043,6 +2046,7 @@ add_library(dve_vegetation
     src/vegetation/opal_heart.cpp
     src/vegetation/stone_guest.cpp
     src/vegetation/vessel.cpp
+    src/vegetation/caustic_plate.cpp
     src/vegetation/studio.cpp
     src/vegetation/roots.cpp
     src/vegetation/root_parts.cpp
@@ -2303,6 +2307,8 @@ if(DVE_BUILD_ASSET_COOKER)
     target_link_libraries(dve_cook_mesh PRIVATE dve::asset_pipeline)
     add_executable(dve_cook_mapsynth apps/dve_cook_mapsynth.cpp)
     target_link_libraries(dve_cook_mapsynth PRIVATE dve::asset_pipeline)
+    add_executable(dve_cook_caustic apps/dve_cook_caustic.cpp)
+    target_link_libraries(dve_cook_caustic PRIVATE dve::asset_pipeline)
     add_executable(dve_cook_scratches apps/dve_cook_scratches.cpp)
     target_link_libraries(dve_cook_scratches PRIVATE dve::asset_pipeline)
     add_executable(dve_cook_rig apps/dve_cook_rig.cpp)
@@ -2795,6 +2801,9 @@ if(DVE_BUILD_TESTS)
     add_executable(dve_surface_wear_tests tests/test_surface_wear.cpp)
     target_link_libraries(dve_surface_wear_tests PRIVATE dve::core)
     add_test(NAME dve_surface_wear_tests COMMAND dve_surface_wear_tests)
+    add_executable(dve_caustic_lens_tests tests/test_caustic_lens.cpp)
+    target_link_libraries(dve_caustic_lens_tests PRIVATE dve::core)
+    add_test(NAME dve_caustic_lens_tests COMMAND dve_caustic_lens_tests)
 
     add_executable(dve_master_material_tests tests/test_master_material.cpp)
     target_link_libraries(dve_master_material_tests PRIVATE dve::core)
@@ -3619,6 +3628,9 @@ if(DVE_BUILD_TESTS)
         add_executable(dve_editor_asset_browser_tests tests/test_editor_asset_browser.cpp)
         target_link_libraries(dve_editor_asset_browser_tests PRIVATE dve::editor)
         add_test(NAME dve_editor_asset_browser_tests COMMAND dve_editor_asset_browser_tests)
+        add_executable(dve_editor_picture_glass_tests tests/test_editor_picture_glass.cpp)
+        target_link_libraries(dve_editor_picture_glass_tests PRIVATE dve::editor)
+        add_test(NAME dve_editor_picture_glass_tests COMMAND dve_editor_picture_glass_tests)
         add_executable(dve_scene_composition_tests tests/test_scene_composition.cpp)
         target_link_libraries(dve_scene_composition_tests PRIVATE dve::editor)
         add_test(NAME dve_scene_composition_tests COMMAND dve_scene_composition_tests)
@@ -4680,7 +4692,7 @@ endif()
 if(DVE_BUILD_TESTS)
     add_executable(dve_vegetation_tests tests/test_vegetation.cpp)
     target_link_libraries(dve_vegetation_tests PRIVATE dve::vegetation)
-    foreach(part forms closed repeats dials lights gem-cuts lapidary facets gems jaspers cliffs columns crystals pockets metals ores ore-dials lodes lode-dials walls wall-dials wall-looks quarries quarry-dials quarry-looks drips caves cave-dials hollows hollow-dials cave-rocks cave-rock-dials slabs slab-dials marbles marble-dials ice ice-dials soil soil-dials roots burls stone-trees stone-guests vessels tree-bark presets mistakes scenes)
+    foreach(part forms closed repeats dials lights gem-cuts lapidary facets gems jaspers cliffs columns crystals pockets metals ores ore-dials lodes lode-dials walls wall-dials wall-looks quarries quarry-dials quarry-looks drips caves cave-dials hollows hollow-dials cave-rocks cave-rock-dials slabs slab-dials marbles marble-dials ice ice-dials soil soil-dials roots burls stone-trees stone-guests vessels picture-glass tree-bark presets mistakes scenes)
         add_test(NAME dve_vegetation_${part}_tests COMMAND dve_vegetation_tests ${part})
     endforeach()
     foreach(part RANGE 3)

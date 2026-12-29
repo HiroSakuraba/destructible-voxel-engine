@@ -1,3 +1,10 @@
+# Unreleased — Glass that throws a picture
+
+- `glass:picture-disc` and `glass:picture-pane` are clear glass whose lower face bends sunlight into a picture on the table. Any picture works: `picture=FILE`. Polygons and voxels, game and film. `docs/CAUSTIC_GLASS.md`
+- In the editor, **Tools > Picture Glass > Make Glass from Picture** makes the glass from a picture of the project, as a mesh in the scene, a file for `lens=`, an `.stl` to cut or print, and a preview. `dve_cook_caustic` does the same from the command line.
+- The shape is solved by our own code (`dve/caustic_lens.hpp`): smooth, without folds or steps, and corrected by rays through the finished glass.
+- `studio:table` is a wooden table top, and `studio:window` a wall with a window that lets slanted sunlight in.
+
 # Unreleased — Worn surfaces and layered paint
 
 - Every material has dials for wear: fine scratches that light up in rings round a lamp, haze, deep scratches, chips, scrapes, gouges, fingerprints, brushed grain, tarnish and moulded trim. `docs/SURFACE_WEAR.md`

@@ -1,0 +1,13 @@
+DVE_VEGETATION 1
+# Clear glass that throws a picture: the lower face of the disc is shaped so that sunlight going through it lands as a moonlit lake.
+# Any picture works: picture=FILE.png. docs/CAUSTIC_GLASS.md
+field size=4 spacing=0.5 seed=1 quality=game
+wind speed=0
+light sky=cave azimuth=20 height=42 sun=1.1 exposure=0.75 gem_light_texels=1024 shadow_distance=1.6 sun_size=0.27
+ground none
+place studio:table x=0 z=0 lift=-0.03 width=1.6 deep=1.2 polish=0.15 color=#8A5A30
+place studio:window x=0 z=0 away=2.2 sun_azimuth=20 sun_height=42
+place glass:picture-disc x=0 z=0 picture=moonlit-lake
+view main x=-0.20 z=0.36 eye=0.40 to_x=0.01 to_z=-0.05 to_eye=0.075 fov=38
+view above x=0.03 z=0.20 eye=0.27 to_x=0 to_z=-0.005 to_eye=0 fov=32
+view side x=-0.42 z=0.06 eye=0.17 to_x=0 to_z=-0.05 to_eye=0.07 fov=36

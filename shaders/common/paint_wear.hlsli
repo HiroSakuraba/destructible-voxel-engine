@@ -29,6 +29,7 @@ uint WearHash(uint x) {
 }
 uint WearCell(int x, int y, uint more) { return WearHash(uint(x) * 0x8da6b343u ^ uint(y) * 0xd8163841u ^ more * 0xcb1ab31fu); }
 float WearUnit(uint h) { return float(h >> 8u) / 16777216.0F; }
+float WearCorner(uint h) { h ^= h >> 15u; h *= 0x846ca68bu; return WearUnit(h ^ (h >> 16u)); } // for noise only: short, since it is everywhere
 float WearSoft(float low, float high, float x) {
     const float t = saturate((x - low) / (high - low));
     return t * t * (3.0F - 2.0F * t);
@@ -36,14 +37,17 @@ float WearSoft(float low, float high, float x) {
 float WearNoise(float2 p, uint seed) {
     const float ix = floor(p.x), iy = floor(p.y);
     const float fx = WearSoft(0.0F, 1.0F, p.x - ix), fy = WearSoft(0.0F, 1.0F, p.y - iy);
-    const int x = int(ix), y = int(iy);
-    const float a = lerp(WearUnit(WearCell(x, y, seed)), WearUnit(WearCell(x + 1, y, seed)), fx);
-    const float b = lerp(WearUnit(WearCell(x, y + 1, seed)), WearUnit(WearCell(x + 1, y + 1, seed)), fx);
+    const uint x = uint(int(ix)) * 0x8da6b343u, y = (uint(int(iy)) * 0xd8163841u) ^ (seed * 0xcb1ab31fu), y1 = (uint(int(iy) + 1) * 0xd8163841u) ^ (seed * 0xcb1ab31fu);
+    const float a = lerp(WearCorner(x ^ y), WearCorner((x + 0x8da6b343u) ^ y), fx), b = lerp(WearCorner(x ^ y1), WearCorner((x + 0x8da6b343u) ^ y1), fx);
     return lerp(a, b, fy);
 }
 float WearClouds(float2 p, uint seed) {
-    const float2 a = float2(1.72F * p.x + 1.50F * p.y + 7.1F, 1.72F * p.y - 1.50F * p.x + 3.7F), b = float2(0.95F * p.x - 4.92F * p.y + 1.9F, 0.95F * p.y + 4.92F * p.x + 8.3F);
-    return 0.56F * WearNoise(p, seed) + 0.29F * WearNoise(a, seed + 1u) + 0.15F * WearNoise(b, seed + 2u);
+    float sum = 0.0F, share = 0.56F, x = p.x, y = p.y;
+    DVE_WEAR_LOOP for (int i = 0; i < 3; ++i) { // loops, because drivers translate one call faster than three
+        sum += share * WearNoise(float2(x, y), seed + uint(i));
+        const float next = 1.72F * x + 1.50F * y + 7.1F; y = 1.72F * y - 1.50F * x + 3.7F; x = next; share *= 0.52F;
+    }
+    return sum;
 }
 // Light that comes off the two edges of a groove meets itself: each colour has its own place
 float3 WearFringe(float path) { // path: difference of the ways, in micrometres
@@ -53,7 +57,7 @@ float3 WearFringe(float path) { // path: difference of the ways, in micrometres
 
 // How many of the scratches of one direction are there, 0..1
 float WearShare(PaintWear w, float way, float turned) {
-    const float narrow = 0.055F + 0.22F * w.spread;
+    const float narrow = 0.034F + 0.235F * w.spread;
     float off = way - (w.direction + turned);
     off -= 3.14159265F * floor(off / 3.14159265F + 0.5F);
     float other = off - w.secondTurn;
@@ -123,8 +127,8 @@ float3 WearStrokes(PaintWear w, float2 p, float2 lean, float blur, float many, f
 // The lines a belt or a brush leaves, around 1
 float WearBrushed(float2 p, float way, uint seed) {
     const float cs = cos(way), sn = sin(way), a = p.x * cs + p.y * sn, c = p.y * cs - p.x * sn;
-    const float fine = WearNoise(float2(c / 0.00026F, a / 0.013F), seed + 91u), middle = WearNoise(float2(c / 0.0007F, a / 0.034F), seed + 92u), broad = WearNoise(float2(c / 0.0031F, a / 0.09F), seed + 93u);
-    const float sum = 0.5F * fine + 0.33F * middle + 0.17F * broad;
+    float sum = 0.0F;
+    DVE_WEAR_LOOP for (int i = 0; i < 3; ++i) sum += (i == 0 ? 0.5F : i == 1 ? 0.33F : 0.17F) * WearNoise(float2(c / (i == 0 ? 0.00026F : i == 1 ? 0.0007F : 0.0031F), a / (i == 0 ? 0.013F : i == 1 ? 0.034F : 0.09F)), seed + 91u + uint(i));
     return max(0.0F, 1.0F + 2.6F * (sum - 0.5F));
 }
 
@@ -143,15 +147,19 @@ float3 WearScratches(PaintWear w, float2 p, float2 lean, float blur) {
     const float filled = saturate(w.wax), patch = WearPatch(w, p, seed);
     const float turned = w.wander * 3.0F * (WearNoise(p * (0.55F / max(w.patchSize, 1.0e-4F)), seed + 60u) - 0.5F);
     const float fine = w.amount * (1.0F - 0.72F * filled);
-    float3 sum = WearStrokes(w, p, lean, blur, fine * patch, w.spacing, w.length, w.width, turned, seed, 1.0F);
-    sum = sum + WearStrokes(w, p + float2(0.0131F, 0.0077F), lean, blur, 1.2F * fine * patch * patch, 0.47F * w.spacing, 0.42F * w.length, 0.8F * w.width, turned, seed + 5u, 0.55F);
-    sum = sum + WearStrokes(w, p, lean, blur, 0.45F * w.deep * (1.0F - 0.25F * filled), 0.0088F, max(3.2F * w.length, 0.035F), max(2.6F * w.width, 0.00008F), 1.7F * turned, seed + 9u, 1.9F);
+    float3 sum = float3(0.0F, 0.0F, 0.0F);
+    DVE_WEAR_LOOP for (int size = 0; size < 3; ++size) { // the usual ones, short ones between them, single deep ones
+        const float many = size == 0 ? fine * patch : size == 1 ? 1.2F * fine * patch * patch : 0.45F * w.deep * (1.0F - 0.25F * filled);
+        const float spacing = size == 0 ? w.spacing : size == 1 ? 0.47F * w.spacing : 0.0088F, length = size == 0 ? w.length : size == 1 ? 0.42F * w.length : max(3.2F * w.length, 0.035F), width = size == 0 ? w.width : size == 1 ? 0.8F * w.width : max(2.6F * w.width, 0.00008F);
+        const float2 at = float2(p.x + (size == 1 ? 0.0131F : 0.0F), p.y + (size == 1 ? 0.0077F : 0.0F));
+        sum = sum + WearStrokes(w, at, lean, blur, many, spacing, length, width, size == 2 ? 1.7F * turned : turned, seed + (size == 0 ? 0u : size == 1 ? 5u : 9u), size == 0 ? 1.0F : size == 1 ? 0.55F : 1.9F);
+    }
     // Marks too fine to see spread the light in a veil; where they lie one way the veil is a bar across it
-    const float veil = 0.55F * w.grain + w.haze * lerp(1.0F, patch, 0.8F) * (1.0F - 0.8F * filled) + 0.10F * w.streaks * filled * WearSoft(0.35F, 0.8F, WearNoise(float2(p.x * cos(w.direction) + p.y * sin(w.direction), 9.0F * (p.y * cos(w.direction) - p.x * sin(w.direction))) * (1.0F / max(w.patchSize, 1.0e-4F)), seed + 80u));
+    const float veil = 0.55F * w.grain + w.haze * lerp(1.0F, patch, 0.8F) * (1.0F - 0.8F * filled) + 0.22F * w.streaks * filled * WearSoft(0.35F, 0.8F, WearNoise(float2(p.x * cos(w.direction) + p.y * sin(w.direction), 9.0F * (p.y * cos(w.direction) - p.x * sin(w.direction))) * (1.0F / max(w.patchSize, 1.0e-4F)), seed + 80u));
     if (veil > 0.0F) {
         const float cs = cos(w.direction + turned), sn = sin(w.direction + turned);
         const float ht = lean.x * cs + lean.y * sn, hb = lean.y * cs - lean.x * sn;
-        const float thin = lerp(0.05F, 0.24F, w.spread), wide = lerp(0.42F, 0.24F, w.spread), q = ht * ht / (thin * thin) + hb * hb / (wide * wide);
+        const float thin = lerp(0.036F, 0.24F, w.spread), wide = lerp(0.42F, 0.24F, w.spread), q = ht * ht / (thin * thin) + hb * hb / (wide * wide);
         const float across = p.y * cs - p.x * sn, down = p.x * cs + p.y * sn;
         const float speck = 0.55F + 0.9F * WearNoise(p * (0.6F / max(w.spacing, 1.0e-5F)), seed + 90u);
         const float brushed = WearBrushed(p, w.direction + turned, seed);
@@ -300,7 +308,11 @@ WearSkin WearOf(PaintWear w, float2 p, float blur) {
     o.white = saturate(max(max(torn.y, chips), w.whiten * max(torn.x, 0.6F * torn.z)));
     o.grease = w.prints > 0.0F ? WearPrints(w, p, blur, seed) : 0.0F;
     o.dark = 0.0F;
-    if (w.tarnish > 0.0F) o.dark = saturate(w.tarnish * (1.5F * WearSoft(0.36F, 0.70F, WearClouds(p * (0.45F / max(w.patchSize, 1.0e-4F)), seed + 70u)) + 0.30F * WearClouds(p * 700.0F, seed + 73u) - 0.10F)) * (1.0F - 0.6F * torn.x);
+    if (w.tarnish > 0.0F) { // drawn out along the grain, and mottled inside
+        const float cs = cos(w.direction), sn = sin(w.direction), size = max(w.patchSize, 1.0e-4F), a = (p.x * cs + p.y * sn) * lerp(1.0F, 0.22F, saturate(w.grain)), c = p.y * cs - p.x * sn;
+        const float wide = WearClouds(float2(a, c) * (0.8F / size), seed + 70u), streaks = WearNoise(float2(a * 3.0F, c * 16.0F) * (1.0F / size), seed + 76u);
+        o.dark = saturate(w.tarnish * (1.15F * WearSoft(0.25F, 0.85F, wide + 0.34F * (streaks - 0.5F)) + 0.35F * WearClouds(p * 700.0F, seed + 73u) - 0.06F)) * (1.0F - 0.6F * torn.x);
+    }
     if (w.grain > 0.0F) o.dark = saturate(o.dark + 0.40F * w.grain * (1.0F - WearBrushed(p, w.direction, seed)) * (1.0F - WearSoft(0.9F, 3.0F, blur / 0.0004F)));
     o.dull = saturate(max(0.55F * torn.x, 0.9F * torn.z) + 0.35F * o.grease + 0.30F * o.dark + 0.20F * w.grain + 0.12F * w.haze * (1.0F - 0.8F * saturate(w.wax)));
     const float2 leather = w.leather > 0.0F ? WearLeather(w, p, blur, seed) : float2(0.0F, 0.0F);

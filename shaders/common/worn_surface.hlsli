@@ -35,6 +35,11 @@ void PlaceWear(float3 at, float3x3 turn, float3 face, float chance, float blur) 
     gWearAt = facing == 0 ? at.zy : facing == 1 ? at.xz : at.xy;
     gWearU = mul(turn, facing == 0 ? float3(0, 0, 1) : float3(1, 0, 0));
     gWearV = mul(turn, facing == 1 ? float3(0, 0, 1) : float3(0, 1, 0));
+#ifdef DVE_EFFECTS_WEAR   // lamps only add to what the material pass drew: of the skin they need the grease alone
+    gWearSkin.white = gWearSkin.dull = gWearSkin.dark = gWearSkin.leanX = gWearSkin.leanY = 0.0F;
+    gWearSkin.grease = gWear.prints > 0.0F ? WearPrints(gWear, gWearAt, gWearBlur, uint(gWear.seed) * 131u + 17u) : 0.0F;
+#else
     gWearSkin = WearOf(gWear, gWearAt, gWearBlur);
+#endif
 }
 #endif

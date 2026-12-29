@@ -65,10 +65,10 @@ bool CrystalLightPass::make(std::uint32_t texels, std::size_t squares, std::stri
 bool CrystalLightPass::record(const CrystalLightFrame& f, std::string* error) {
     ++frame_; lit_ = 0U;
     struct Square { const CrystalLightSource* source; Work work; float row[16]; float distance; std::uint64_t key; std::size_t at; };
-    std::vector<Square> squares; const std::uint32_t texels = std::clamp(f.texels, 64U, 1024U) / 8U * 8U;
+    std::vector<Square> squares; const bool sharp = std::any_of(f.sources.begin(), f.sources.end(), [](const CrystalLightSource& s) { return s.picture; }); const std::uint32_t texels = sharp ? 1024U : std::clamp(f.texels, 64U, 1024U) / 8U * 8U;
     if (f.strength > 0.0F) for (const CrystalLightSource& s : f.sources) {
         Float3 low = s.corners[0], high = low; for (const Float3& c : s.corners) { low = {std::min(low.x, c.x), std::min(low.y, c.y), std::min(low.z, c.z)}; high = {std::max(high.x, c.x), std::max(high.y, c.y), std::max(high.z, c.z)}; }
-        const Float3 middle = times({low.x + high.x, low.y + high.y, low.z + high.z}, 0.5F), size = less(high, low); const float radius = 0.5F * std::sqrt(dot3(size, size)), wide = std::max(size.x, size.z); if (!(radius > 0.0F)) continue;
+        const Float3 middle = times({low.x + high.x, low.y + high.y, low.z + high.z}, 0.5F), size = less(high, low); const float radius = 0.5F * std::sqrt(dot3(size, size)), wide = std::max(size.x, size.z), ground = s.picture ? std::min(s.floor, low.y) : low.y; if (!(radius > 0.0F)) continue;
         for (std::size_t l = 0; l < f.lights.size(); ++l) {
             const CrystalLightLamp& light = f.lights[l]; if (!light.on) continue; const bool lamp = l > 0U;
             const Float3 way = lamp ? one(less(middle, light.at)) : one(times(light.at, -1.0F)); if (way.y > -0.06F) continue; // light that comes from the side or from below meets no ground nearby
@@ -82,16 +82,16 @@ bool CrystalLightPass::record(const CrystalLightFrame& f, std::string* error) {
             // The square on the ground: the shadow, and room around it for light that is thrown aside
             const float flat = std::sqrt(way.x * way.x + way.z * way.z); const float ax = flat > 0.02F ? way.x / flat : 1.0F, az = flat > 0.02F ? way.z / flat : 0.0F; float a0 = 1.0e30F, a1 = -1.0e30F, b0 = 1.0e30F, b1 = -1.0e30F;
             for (const Float3& c : s.corners) {
-                const Float3 d = lamp ? one(less(c, light.at)) : way; const float t = std::min((c.y - low.y) / std::max(-d.y, 0.05F), 12.0F * radius), x = c.x + d.x * t, z = c.z + d.z * t, a = x * ax + z * az, b = -x * az + z * ax;
+                const Float3 d = lamp ? one(less(c, light.at)) : way; const float t = std::min((c.y - ground) / std::max(-d.y, 0.05F), (s.picture ? 200.0F : 12.0F) * radius), x = c.x + d.x * t, z = c.z + d.z * t, a = x * ax + z * az, b = -x * az + z * ax;
                 a0 = std::min(a0, a); a1 = std::max(a1, a); b0 = std::min(b0, b); b1 = std::max(b1, b);
             }
-            const float room = 0.65F * wide + 0.35F * size.y; a0 -= room; a1 += room; b0 -= room; b1 += room; const float la = a1 - a0, lb = b1 - b0;
+            const float room = s.picture ? 0.12F * wide : 0.65F * wide + 0.35F * size.y; a0 -= room; a1 += room; b0 -= room; b1 += room; const float la = a1 - a0, lb = b1 - b0;
             const std::uint32_t rays = texels * 2U; const float texel = la * lb / static_cast<float>(texels * texels), ray = 4.0F * ru * rv / (static_cast<float>(rays) * static_cast<float>(rays));
             put(w.from, light.at, light.radius); if (!lamp) put(w.from, one(light.at), light.radius); put(w.middle, middle, lamp ? 1.0F : 0.0F); put(w.across, times(side, ru), ray / texel); put(w.upward, times(up, rv), 1.0F);
-            w.level[0] = low.y; w.level[1] = a0 * ax - b0 * az; w.level[2] = a0 * az + b0 * ax; w.axis[0] = ax; w.axis[1] = az; w.axis[2] = 1.0F / la; w.axis[3] = 1.0F / lb;
+            w.level[0] = ground; w.level[1] = a0 * ax - b0 * az; w.level[2] = a0 * az + b0 * ax; w.axis[0] = ax; w.axis[1] = az; w.axis[2] = 1.0F / la; w.axis[3] = 1.0F / lb;
             w.work[1] = texels; w.work[2] = rays; w.work[3] = 1U; w.more[0] = kReflections; w.more[1] = s.crystals;
             q.key = mix(1U, s.specimen); std::array<std::uint32_t, 52> words{}; std::memcpy(words.data(), &w, 48U * 4U); for (const std::uint32_t v : words) q.key = mix(q.key, v);
-            put(reinterpret_cast<float(&)[4]>(q.row[0]), middle, radius); q.row[4] = low.y; q.row[5] = w.level[1]; q.row[6] = w.level[2]; q.row[7] = static_cast<float>(l); std::memcpy(q.row + 8, w.axis, 16U); q.row[13] = static_cast<float>(texels); q.row[14] = f.strength; q.row[15] = s.hollow ? 1.0F : 0.0F;
+            put(reinterpret_cast<float(&)[4]>(q.row[0]), middle, radius); q.row[4] = ground; q.row[5] = w.level[1]; q.row[6] = w.level[2]; q.row[7] = static_cast<float>(l); std::memcpy(q.row + 8, w.axis, 16U); q.row[13] = static_cast<float>(texels); q.row[14] = f.strength; q.row[15] = s.hollow ? 1.0F : 0.0F;
             const Float3 off = less(middle, f.camera); q.distance = std::sqrt(dot3(off, off)) / radius; squares.push_back(q);
         }
     }

@@ -196,6 +196,7 @@ enum class TextEditKind : std::uint8_t {
     ExactVariableFillet,                    // one exact edge, start/end radius and endpoints
     ExactFaceFillet,                        // two adjacent CAD face indices and radius
     ExactCopeGap,                           // Cope Tube A to B: typed fit-up gap (mm)
+    PictureGlass,                           // Picture Glass: typed "disc 12 distance 20 tilt 20 sun 42"
     ExactMiter                              // Plane Cut / Miter: typed "47.5 [high|low] [u|v] [at mm]"
 };
 
@@ -1336,6 +1337,11 @@ public:
     bool start_exact_tube_cut(ExactTubeCutRequest request, std::string nameSuffix);
     bool dispatch_exact_tube_action(std::string_view action);
     bool commit_exact_tube_text();
+    // Glass that throws a picture (editor_native_picture_glass.cpp)
+    [[nodiscard]] std::string picture_glass_disabled_reason() const;
+    bool open_picture_glass();
+    bool commit_picture_glass_text();
+    std::filesystem::path pictureGlassSource_;
     bool start_exact_collision(EditorObjectId object);
     bool open_mesh_boolean_preview(EditorObjectId a, EditorObjectId b, MeshBoolean operation);
     bool mesh_authoring_key(std::string_view,bool control,bool shift,bool alt);

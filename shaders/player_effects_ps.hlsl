@@ -44,7 +44,11 @@ DVE_LIVE_BIND(8,0) StructuredBuffer<uint4> gEffectsBulk : register(t8);
 #include "effects/scene_bsdf.hlsli"
 #ifdef DVE_EFFECTS_WEAR   // player_effects_worn_ps: for scenes with worn surfaces only, since it is slow to translate
 #include "common/worn_surface.hlsli"
-static bool gWornHere = false;
+// Lamps that a worn point met, by the way to each. The flashes are worked out once, after the lamps: LampLight is called in
+// four places, and drivers translate every one of them.
+static const uint kKeptLamps = 16u;
+static bool gKeepLamps = false;
+static float3 gLampWay[kKeptLamps], gLampShare[kKeptLamps];
 #endif
 
 float Highest(float3 c) { return max(c.r, max(c.g, c.b)); }
@@ -175,7 +179,7 @@ DVE_NOINLINE DirectLobes LampLight(float3 p, float3 n, float3 geometric, float3 
         const float3 li = light * seen * (factor / density / float(count));
         sum.diffuse += s.diffuse * li;
 #ifdef DVE_EFFECTS_WEAR
-        [branch] if (gWornHere) { sum.specular += (s.specular * WearKeeps(gWear) + WornLight(n, view, d, m.baseColor, m.metallic, m.layers.clearCoat)) * li; continue; }
+        if (gKeepLamps && i < kKeptLamps) { gLampWay[i] = d; gLampShare[i] = li; }
 #endif
         sum.specular += s.specular * li;
     }
@@ -459,11 +463,21 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0 {
             const float across = distance(WorldAt(uv + float2(1.0F, 0.0F) / gViewport.xy, depth), WorldAt(uv, depth));
             const float3x3 turn = float3x3(InstanceRow3(own.instance, 0u), InstanceRow3(own.instance, 1u), InstanceRow3(own.instance, 2u));
             PlaceWear(IntoInstance(own.instance, p - InstancePlace(own.instance)), turn, geometric, rng.Next(), 0.5F * across / max(dot(geometric, view), 0.2F));
-            gWornHere = true;
+            gKeepLamps = true;
+            [loop] for (uint i = 0u; i < kKeptLamps; ++i) { gLampWay[i] = n; gLampShare[i] = 0.0F.xxx; }
         }
     }
 #endif
-    const DirectLobes lamps = LampLight(p, n, geometric, view, m, rng, false, 1.0F, 1.5F);
+    DirectLobes lamps = LampLight(p, n, geometric, view, m, rng, false, 1.0F, 1.5F);
+#ifdef DVE_EFFECTS_WEAR
+    [branch] if (gKeepLamps) {
+        const uint count = (uint)gBudget.x, kept = min(count, kKeptLamps);
+        float3 flashes = 0.0F.xxx;
+        [loop] for (uint i = 0u; i < kept; ++i) [branch] if (any(gLampShare[i] > 0.0F)) flashes += WornLight(n, view, gLampWay[i], m.baseColor, m.metallic, m.layers.clearCoat) * gLampShare[i];
+        lamps.specular = lamps.specular * WearKeeps(gWear) + flashes * (float(count) / float(max(kept, 1u)));
+        gKeepLamps = false;
+    }
+#endif
     light += lamps.diffuse + lamps.specular;
     const bool under = m.model == kModelSubsurface && m.subsurfaceDistance > 0.0F && gUnder.x > 0.0F;
     uint instance = kNoInstance;

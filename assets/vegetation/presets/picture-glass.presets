@@ -1,0 +1,46 @@
+DVE_PRESETS 1
+# Clear glass that throws a picture in sunlight; with picture=FILE any other one. place preset:NAME x=0 z=0. docs/CAUSTIC_GLASS.md
+
+preset moonlight-in-glass
+about A clear disc that throws a moonlit lake with snowy mountains onto the table
+tags glass caustics light picture table disc moon lake mountains
+make glass:picture-disc picture=moonlit-lake
+voxel 0.002
+light sky=cave azimuth=20 height=42 sun=1.1 exposure=0.75 gem_light_texels=1024 shadow_distance=1.6 sun_size=0.27
+ground none
+place studio:table x=0 z=0 lift=-0.03 width=1.6 deep=1.2 polish=0.15 color=#8A5A30
+place studio:window x=0 z=0 away=2.2 sun_azimuth=20 sun_height=42
+view main x=-0.17 z=0.24 eye=0.40 to_x=0.02 to_z=-0.04 to_eye=0.03 fov=36
+
+preset snow-crystal-in-glass
+about A clear disc that throws a six-armed snow crystal
+tags glass caustics light picture table disc snow snowflake winter
+make glass:picture-disc picture=snow-crystal
+voxel 0.002
+light sky=cave azimuth=20 height=42 sun=1.1 exposure=0.75 gem_light_texels=1024 shadow_distance=1.6 sun_size=0.27
+ground none
+place studio:table x=0 z=0 lift=-0.03 width=1.6 deep=1.2 polish=0.15 color=#8A5A30
+place studio:window x=0 z=0 away=2.2 sun_azimuth=20 sun_height=42
+view main x=-0.17 z=0.24 eye=0.40 to_x=0.02 to_z=-0.04 to_eye=0.03 fov=36
+
+preset moonlit-window-pane
+about A square pane that throws the whole picture of a moonlit lake
+tags glass caustics light picture table pane square moon lake
+make glass:picture-pane picture=moonlit-lake
+voxel 0.002
+light sky=cave azimuth=20 height=42 sun=1.1 exposure=0.75 gem_light_texels=1024 shadow_distance=1.6 sun_size=0.27
+ground none
+place studio:table x=0 z=0 lift=-0.03 width=1.6 deep=1.2 polish=0.15 color=#8A5A30
+place studio:window x=0 z=0 away=2.2 sun_azimuth=20 sun_height=42
+view main x=-0.17 z=0.24 eye=0.40 to_x=0.02 to_z=-0.04 to_eye=0.03 fov=36
+
+preset dark-snow-crystal
+about A disc that throws a dark snow crystal in a bright field
+tags glass caustics light picture table disc snow negative
+make glass:picture-disc picture=snow-crystal negative=yes darkest=0.12
+voxel 0.002
+light sky=cave azimuth=20 height=42 sun=1.1 exposure=0.75 gem_light_texels=1024 shadow_distance=1.6 sun_size=0.27
+ground none
+place studio:table x=0 z=0 lift=-0.03 width=1.6 deep=1.2 polish=0.15 color=#8A5A30
+place studio:window x=0 z=0 away=2.2 sun_azimuth=20 sun_height=42
+view main x=-0.17 z=0.24 eye=0.40 to_x=0.02 to_z=-0.04 to_eye=0.03 fov=36

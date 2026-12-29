@@ -5,7 +5,11 @@
 #include <atomic>
 #include <cmath>
 #include <complex>
+#include <condition_variable>
+#include <functional>
 #include <limits>
+#include <memory>
+#include <mutex>
 #include <thread>
 
 // Two steps. First, where should the light of each place of the plate go? Of all ways to turn an even patch of light into the
@@ -24,12 +28,40 @@ Float3 cross(Float3 a, Float3 b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.
 Float3 unit(Float3 a) { const float l = std::sqrt(dot(a, a)); return l > 0.0F ? a * (1.0F / l) : a; }
 bool set_error(std::string* error, std::string text) { if (error != nullptr) *error = std::move(text); return false; }
 
+// Helpers that stay for a whole solve. The caller works too and waits only for helpers that have begun, so on a busy computer
+// nothing stands still until a thread gets its turn.
+class Team {
+public:
+    explicit Team(int helpers) { for (int i = 0; i < helpers; ++i) threads_.emplace_back([this] { help(); }); }
+    ~Team() { { const std::scoped_lock lock(guard_); stop_ = true; } wake_.notify_all(); for (std::thread& t : threads_) t.join(); }
+    Team(const Team&) = delete; Team& operator=(const Team&) = delete;
+    void run(int n, const std::function<void(int)>& f) {
+        { const std::scoped_lock lock(guard_); job_ = &f; n_ = n; lot_ = std::max(1, n / 64); next_ = 0; ++number_; }
+        wake_.notify_all(); work(f);
+        std::unique_lock lock(guard_); job_ = nullptr; done_.wait(lock, [this] { return busy_ == 0; });
+    }
+private:
+    void work(const std::function<void(int)>& f) { for (int y; (y = next_.fetch_add(lot_)) < n_;) for (int k = y; k < std::min(y + lot_, n_); ++k) f(k); }
+    void help() {
+        std::uint64_t seen = 0; std::unique_lock lock(guard_);
+        for (;;) {
+            wake_.wait(lock, [&] { return stop_ || (job_ != nullptr && number_ != seen); }); if (stop_) return;
+            seen = number_; ++busy_; const auto* f = job_; lock.unlock(); work(*f); lock.lock(); if (--busy_ == 0) done_.notify_one();
+        }
+    }
+    std::mutex guard_; std::condition_variable wake_, done_; const std::function<void(int)>* job_{}; std::atomic<int> next_{0}; int n_{}, lot_{1}, busy_{}; std::uint64_t number_{}; bool stop_{};
+    std::vector<std::thread> threads_;
+};
+thread_local Team* team = nullptr;
+struct Crew { // for as long as it lives, rows() of this thread has helpers
+    Crew() { if (team == nullptr) { own = std::make_unique<Team>(std::clamp(static_cast<int>(std::thread::hardware_concurrency()) - 1, 0, 12)); team = own.get(); } }
+    ~Crew() { if (own) team = nullptr; }
+    Crew(const Crew&) = delete; Crew& operator=(const Crew&) = delete;
+    std::unique_ptr<Team> own;
+};
 template <class F> void rows(int n, const F& f) {
-    const int hands = std::clamp(static_cast<int>(std::thread::hardware_concurrency()) - 1, 1, 12);
-    if (n < 5 || hands == 1) { for (int y = 0; y < n; ++y) f(y); return; }
-    const int lot = std::max(1, n / 64); std::atomic<int> next{0}; std::vector<std::thread> team;
-    for (int i = 0; i < hands; ++i) team.emplace_back([&] { for (int y; (y = next.fetch_add(lot)) < n;) for (int k = y; k < std::min(y + lot, n); ++k) f(k); });
-    for (std::thread& t : team) t.join();
+    if (n < 5 || team == nullptr) { for (int y = 0; y < n; ++y) f(y); return; }
+    team->run(n, std::cref(f));
 }
 
 void flip(const std::vector<double>& in, std::vector<double>& out, int n) { // rows become columns, 32 at a time
@@ -177,6 +209,27 @@ bool solve_from_coarse(Transport& t, const std::function<bool(float)>& progress)
     return t.solve(t.n <= 64 ? 60 : t.n <= 256 ? 25 : 12, Poisson(t.n), progress);
 }
 
+// Two fields known at some cells only (`seen` times, as sums), smoothly over all of them
+void spread(int n, std::vector<double>& seen, std::vector<double>& a, std::vector<double>& b) {
+    const std::size_t s = static_cast<std::size_t>(n);
+    if (n > 4) {
+        const std::size_t h = s / 2U; std::vector<double> c(h * h, 0.0), ca = c, cb = c;
+        for (std::size_t y = 0; y < s; ++y) for (std::size_t x = 0; x < s; ++x) { const std::size_t to = y / 2U * h + x / 2U, i = y * s + x; c[to] += seen[i]; ca[to] += a[i]; cb[to] += b[i]; }
+        spread(n / 2, c, ca, cb);
+        rows(n, [&](int y) { for (int x = 0; x < n; ++x) {
+            const double px = std::clamp(0.5 * x - 0.25, 0.0, h - 1.001), py = std::clamp(0.5 * y - 0.25, 0.0, h - 1.001); const auto ix = static_cast<std::size_t>(px), iy = static_cast<std::size_t>(py); const double fx = px - static_cast<double>(ix), fy = py - static_cast<double>(iy);
+            const auto mix = [&](const std::vector<double>& f) { return (f[iy * h + ix] * (1 - fx) + f[iy * h + ix + 1U] * fx) * (1 - fy) + (f[(iy + 1U) * h + ix] * (1 - fx) + f[(iy + 1U) * h + ix + 1U] * fx) * fy; };
+            const std::size_t i = static_cast<std::size_t>(y) * s + static_cast<std::size_t>(x); const double w = 1.0 / (seen[i] + 1.0); a[i] = (a[i] + mix(ca)) * w; b[i] = (b[i] + mix(cb)) * w; // counts as one more place
+        } });
+    } else {
+        double all = 0.0, sa = 0.0, sb = 0.0; for (std::size_t i = 0; i < seen.size(); ++i) { all += seen[i]; sa += a[i]; sb += b[i]; }
+        for (std::size_t i = 0; i < seen.size(); ++i) { const double w = 1.0 / (seen[i] + 1.0), k = all > 0.0 ? 1.0 / all : 0.0; a[i] = (a[i] + sa * k) * w; b[i] = (b[i] + sb * k) * w; }
+    }
+    const int passes = n >= 64 ? 3 : 1;
+    for (int pass = 0; pass < passes; ++pass) for (auto* f : {&a, &b}) { const auto old = *f; const auto at = [&](int x, int y) { return old[static_cast<std::size_t>(std::clamp(y, 0, n - 1)) * s + static_cast<std::size_t>(std::clamp(x, 0, n - 1))]; };
+        rows(n, [&](int y) { for (int x = 0; x < n; ++x) (*f)[static_cast<std::size_t>(y) * s + static_cast<std::size_t>(x)] = 0.25 * at(x, y) + 0.125 * (at(x - 1, y) + at(x + 1, y) + at(x, y - 1) + at(x, y + 1)) + 0.0625 * (at(x - 1, y - 1) + at(x + 1, y - 1) + at(x - 1, y + 1) + at(x + 1, y + 1)); }); }
+}
+
 double sample(const std::vector<double>& f, int n, double x, double y) { // x, y in cells
     const double px = std::clamp(x - 0.5, 0.0, n - 1.0), py = std::clamp(y - 0.5, 0.0, n - 1.0); const int ix = std::min(static_cast<int>(px), n - 2), iy = std::min(static_cast<int>(py), n - 2); const double fx = px - ix, fy = py - iy;
     const auto g = [&](int i, int j) { return f[static_cast<std::size_t>(j) * static_cast<std::size_t>(n) + static_cast<std::size_t>(i)]; };
@@ -197,6 +250,10 @@ struct Path {
     }
     [[nodiscard]] Float3 glass(Float3 at) const { // the way of the light in the glass
         const Float3 d = s.lampMeters > 0.0F ? unit(at - lamp) : sun; const float k = 1.0F / s.indexOfRefraction, x = d.x * k, y = d.y * k; return {x, y, -std::sqrt(std::max(1.0F - x * x - y * y, 1.0e-6F))};
+    }
+    // Does light that came in through the flat face get to p? Light from the side leaves a strip along the rim dark
+    [[nodiscard]] bool lit(Float3 p) const {
+        const Float3 in = glass(p); const float t = p.z / in.z, x = p.x - in.x * t, y = p.y - in.y * t, h = 0.5F * s.widthMeters * 0.998F; return s.round ? x * x + y * y < h * h : std::max(std::abs(x), std::abs(y)) < h;
     }
     // Through the shaped face at p, whose depth rises by gx, gy: where on the ground, in metres from the picture's middle. False: it stays in the glass
     [[nodiscard]] bool land(Float3 p, float gx, float gy, Float2& on, float* share = nullptr) const {
@@ -229,7 +286,8 @@ float wanted(const CausticPicture& p, const CausticLensSettings& s, Float2 on) {
     const auto g = [&](std::size_t i, std::size_t j) { return p.light[j * p.width + i]; };
     float l = std::lerp(std::lerp(g(x0, y0), g(x1, y0), fx), std::lerp(g(x0, y1), g(x1, y1), fx), fy);
     l = std::clamp(l, 0.0F, 1.0F); if (s.negative) l = 1.0F - l;
-    return s.darkest + (1.0F - s.darkest) * std::pow(l, s.contrast);
+    const float edge = std::clamp((s.roundPicture ? std::sqrt(u * u + v * v) : std::max(std::abs(u), std::abs(v))) * 16.0F - 15.0F, 0.0F, 1.0F); // the outermost sixteenth
+    return std::max(s.darkest + (1.0F - s.darkest) * std::pow(l, s.contrast), s.rim * edge * edge);
 }
 CausticPicture shrink(const CausticPicture& p, std::uint32_t side) { // to about as many pixels as there are cells, by averages
     const std::uint32_t k = std::min(p.width, p.height) / std::max(side, 1U); if (k < 2U) return p;
@@ -244,7 +302,7 @@ bool check(const CausticPicture& p, const CausticLensSettings& s, std::string* e
     if (!in(s.widthMeters, 0.002F, 20.0F) || !in(s.pictureMeters, 0.002F, 50.0F) || !in(s.distanceMeters, 0.002F, 200.0F)) return set_error(error, "the plate is 0.002 .. 20 m wide, the picture 0.002 .. 50 m, and it lands 0.002 .. 200 m behind the plate");
     if (!in(s.thicknessMeters, 0.0001F, 5.0F)) return set_error(error, "the plate is 0.0001 .. 5 m thick");
     if (!in(s.indexOfRefraction, 1.1F, 3.0F)) return set_error(error, "the index of refraction is 1.1 .. 3");
-    if (!in(s.contrast, 0.1F, 8.0F) || !in(s.darkest, 0.01F, 1.0F) || !in(s.turnDegrees, -360.0F, 360.0F) || !in(s.lampMeters, 0.0F, 1.0e4F)) return set_error(error, "contrast is 0.1 .. 8, darkest 0.01 .. 1, turn -360 .. 360 degrees");
+    if (!in(s.contrast, 0.1F, 8.0F) || !in(s.darkest, 0.01F, 1.0F) || !in(s.rim, 0.0F, 1.0F) || !in(s.turnDegrees, -360.0F, 360.0F) || !in(s.lampMeters, 0.0F, 1.0e4F)) return set_error(error, "contrast is 0.1 .. 8, darkest 0.01 .. 1, rim 0 .. 1, turn -360 .. 360 degrees");
     if (s.cells < 64U || s.cells > 2048U || (s.cells & (s.cells - 1U)) != 0U) return set_error(error, "cells is 64, 128, 256, 512, 1024 or 2048");
     if (s.rounds > 8U) return set_error(error, "rounds is 0 .. 8");
     const Float3 from = unit(s.lightFrom), ground = unit(s.groundUp);
@@ -265,6 +323,7 @@ CausticPicture wanted_caustic_picture(const CausticPicture& picture, const Caust
 CausticPicture throw_caustic_picture(const CausticLens& lens, std::uint32_t size, float width, float blur) {
     const Path path(lens.settings); const int n = static_cast<int>(lens.cells); const float w = lens.settings.widthMeters, cell = w / static_cast<float>(n); CausticPicture q; q.width = q.height = size; q.light.assign(static_cast<std::size_t>(size) * size, 0.0F);
     if (n == 0) return q;
+    const Crew crew;
     const auto corner = [&](int x, int y) { return static_cast<std::size_t>(y) * static_cast<std::size_t>(n + 1) + static_cast<std::size_t>(x); };
     // The slope at a corner from the heights round it, as a smooth surface is shaded
     const auto depth = [&](int x, int y) { return lens.depth[corner(std::clamp(x, 0, n), std::clamp(y, 0, n))]; };
@@ -281,6 +340,7 @@ CausticPicture throw_caustic_picture(const CausticLens& lens, std::uint32_t size
                 const float u = (static_cast<float>(i) + 0.5F) / static_cast<float>(k), v = (static_cast<float>(j) + 0.5F) / static_cast<float>(k);
                 const auto mix = [&](float e, float f, float g, float h) { return std::lerp(std::lerp(e, f, u), std::lerp(g, h, u), v); };
                 const Float3 at{(static_cast<float>(x) + u) * cell - 0.5F * w, (static_cast<float>(y) + v) * cell - 0.5F * w, -mix(depth(x, y), depth(x + 1, y), depth(x, y + 1), depth(x + 1, y + 1))};
+                if (!p.lit(at)) continue;
                 Float2 on; float through = 1.0F; if (!p.land(at, mix(a.x, b.x, c.x, d.x), mix(a.y, b.y, c.y, d.y), on, &through)) continue;
                 if (blur > 0.0F) { const std::uint32_t h = (static_cast<std::uint32_t>(x) * 73856093U) ^ (static_cast<std::uint32_t>(y) * 19349663U) ^ (static_cast<std::uint32_t>(j * k + i) * 83492791U); const float r = std::sqrt(static_cast<float>((h * 2654435761U) >> 16U) / 65536.0F) * blur * lens.settings.distanceMeters, t = 6.2831853F * static_cast<float>(((h ^ (h >> 13U)) * 1597334677U) >> 16U) / 65536.0F; on.x += r * std::cos(t); on.y += r * std::sin(t); }
                 const float px = (on.x / width + 0.5F) * static_cast<float>(size) - 0.5F, py = (0.5F - on.y / width) * static_cast<float>(size) - 0.5F; const int ix = static_cast<int>(std::floor(px)), iy = static_cast<int>(std::floor(py)); if (ix < 0 || iy < 0 || ix + 1 >= static_cast<int>(size) || iy + 1 >= static_cast<int>(size)) continue;
@@ -295,6 +355,7 @@ CausticPicture throw_caustic_picture(const CausticLens& lens, std::uint32_t size
 
 bool make_caustic_lens(const CausticPicture& source, const CausticLensSettings& s, CausticLens& out, std::string* error, const std::function<bool(float)>& progress) {
     if (!check(source, s, error)) return false;
+    const Crew crew;
     out = {}; out.settings = s; out.cells = s.cells; const Path path(s); const CausticPicture picture = shrink(source, s.cells);
     // One square that holds the plate and the picture as the light sees it
     float reach = 0.5F * s.widthMeters; const float half = 0.5F * s.pictureMeters;
@@ -306,23 +367,33 @@ bool make_caustic_lens(const CausticPicture& source, const CausticLensSettings& 
     Transport t; t.n = n; t.from.assign(static_cast<std::size_t>(n) * static_cast<std::size_t>(n), 0.0); t.to = t.from; const Poisson poisson(n);
     const auto even = [](std::vector<double>& f) { double sum = 0.0; for (const double v : f) sum += v; const double k = static_cast<double>(f.size()) / std::max(sum, 1.0e-30); for (double& v : f) v *= k; };
     const auto glass = [&](float x, float y) { const float h = 0.5F * s.widthMeters; return s.round ? x * x + y * y < h * h : std::max(std::abs(x), std::abs(y)) < h; };
-    rows(n, [&](int y) { for (int x = 0; x < n; ++x) { double in = 0.0; for (int j = 0; j < 4; ++j) for (int i = 0; i < 4; ++i) in += glass(place(x + 0.125 + 0.25 * i), place(y + 0.125 + 0.25 * j)) ? 0.0625 : 0.0; t.from[t.at(x, y)] = in; } });
+    double share = 1.0; // of the plate that light gets through
+    const auto light_the_face = [&] {
+        const int m = static_cast<int>(s.cells); const float w = s.widthMeters; std::vector<double> all(t.from.size());
+        rows(n, [&](int y) { for (int x = 0; x < n; ++x) { double in = 0.0, whole = 0.0; for (int j = 0; j < 4; ++j) for (int i = 0; i < 4; ++i) {
+            const float px = place(x + 0.125 + 0.25 * i), py = place(y + 0.125 + 0.25 * j); if (!glass(px, py)) continue; whole += 0.0625;
+            const int cx = std::clamp(static_cast<int>((px / w + 0.5F) * static_cast<float>(m) + 0.5F), 0, m), cy = std::clamp(static_cast<int>((py / w + 0.5F) * static_cast<float>(m) + 0.5F), 0, m);
+            if (path.lit({px, py, -out.depth[static_cast<std::size_t>(cy) * static_cast<std::size_t>(m + 1) + static_cast<std::size_t>(cx)]})) in += 0.0625; } t.from[t.at(x, y)] = in; all[t.at(x, y)] = whole; } });
+        double got = 0.0, sum = 0.0; for (std::size_t i = 0; i < all.size(); ++i) { got += t.from[i]; sum += all[i]; } share = got / std::max(sum, 1.0e-9);
+    };
     // Plate -> ground is a plane seen along the light, so three points tell all of it (a lamp close by: nearly)
     std::vector<double> asked(t.to.size());
     const auto ground = [&](float x, float y) { Float2 on; if (!path.land({x, y, -s.thicknessMeters}, 0.0F, 0.0F, on)) return Float2{1.0e9F, 1.0e9F}; // through a flat plate
         return on; };
     rows(n, [&](int y) { for (int x = 0; x < n; ++x) { double sum = 0.0; for (int j = 0; j < 3; ++j) for (int i = 0; i < 3; ++i) sum += std::max(0.0F, wanted(picture, s, ground(place(x + (i + 0.5) / 3.0), place(y + (j + 0.5) / 3.0)))); asked[t.at(x, y)] = sum; } });
-    even(t.from); even(asked); t.to = asked;
+    even(asked); t.to = asked;
 
     const int cells = static_cast<int>(s.cells); const float cell = s.widthMeters / static_cast<float>(cells); const std::size_t corners = static_cast<std::size_t>(cells + 1) * static_cast<std::size_t>(cells + 1);
     out.inside.assign(static_cast<std::size_t>(cells) * static_cast<std::size_t>(cells), 0U); for (int y = 0; y < cells; ++y) for (int x = 0; x < cells; ++x) out.inside[static_cast<std::size_t>(y) * static_cast<std::size_t>(cells) + static_cast<std::size_t>(x)] = glass((static_cast<float>(x) + 0.5F) * cell - 0.5F * s.widthMeters, (static_cast<float>(y) + 0.5F) * cell - 0.5F * s.widthMeters) ? 1U : 0U;
-    out.depth.assign(corners, s.thicknessMeters);
-    std::vector<double> best; float bestError = 1.0e9F; std::vector<double> height(corners, 0.0); const auto total = static_cast<float>(s.rounds + 1U);
+    out.depth.assign(corners, s.thicknessMeters + 0.05F * s.widthMeters); light_the_face(); even(t.from); // a guess, until there is a face
+    std::vector<double> more(asked.size(), 1.0); // light asked for beyond the picture
+    std::vector<double> best; float bestError = 1.0e9F, bestRelief = 0.0F; std::vector<double> height(corners, 0.0); const auto total = static_cast<float>(s.rounds + 1U);
     for (std::uint32_t round = 0; round <= s.rounds; ++round) {
         const auto tell = [&](float k) { return !progress || progress((static_cast<float>(round) + k * 0.9F) / total); };
-        if (!(round == 0U ? solve_from_coarse(t, tell) : t.solve(8, poisson, tell))) return set_error(error, "stopped");
+        if (!(round == 0U ? solve_from_coarse(t, tell) : t.solve(14, poisson, tell))) return set_error(error, "stopped");
         // phi has steps of one cell in it: blur them away, then let the area of each cell say how much light it brings
-        std::vector<double> phi = t.phi;
+        std::vector<double> phi, within = t.psi; for (std::size_t i = 0; i < within.size(); ++i) if (t.to[i] <= 0.0) within[i] = -1.0e12; // nothing goes beside the picture
+        t.conjugate(within, phi);
         for (int pass = 0; pass < 4; ++pass) { auto next = phi; rows(n, [&](int y) { for (int x = 0; x < n; ++x) { const int l = std::max(x - 1, 0), r = std::min(x + 1, n - 1), u = std::max(y - 1, 0), d = std::min(y + 1, n - 1); next[t.at(x, y)] = 0.25 * phi[t.at(x, y)] + 0.125 * (phi[t.at(l, y)] + phi[t.at(r, y)] + phi[t.at(x, u)] + phi[t.at(x, d)]) + 0.0625 * (phi[t.at(l, u)] + phi[t.at(r, u)] + phi[t.at(l, d)] + phi[t.at(r, d)]); } }); phi.swap(next); }
         // Heights that fit the wanted slopes best: least squares over the plate, by the same Poisson solver and a few corrections for its rim
         const auto goal = [&](double x, double y) { // cells of the solver -> where on the ground
@@ -345,22 +416,46 @@ bool make_caustic_lens(const CausticPicture& source, const CausticLensSettings& 
             std::vector<std::uint8_t> known(h.size()); for (std::size_t i = 0; i < h.size(); ++i) known[i] = out.inside[i] != 0U || (ring > 0 && h[i] != 0.0) ? 1U : 0U; auto next = h;
             for (int y = 0; y < m; ++y) for (int x = 0; x < m; ++x) if (known[c(x, y)] == 0U) { double sum = 0.0, count = 0.0; for (int j = -1; j <= 1; ++j) for (int i = -1; i <= 1; ++i) { const int a = x + i, b = y + j, a2 = x + 2 * i, b2 = y + 2 * j; if (a < 0 || b < 0 || a >= m || b >= m || known[c(a, b)] == 0U) continue; const bool line = a2 >= 0 && b2 >= 0 && a2 < m && b2 < m && known[c(a2, b2)] != 0U; sum += line ? 2.0 * h[c(a, b)] - h[c(a2, b2)] : h[c(a, b)]; count += 1.0; } if (count > 0.0) next[c(x, y)] = sum / count; }
             h.swap(next); }
-        rows(m + 1, [&](int y) { for (int x = 0; x <= m; ++x) { const int x0 = std::max(x - 1, 0), x1 = std::min(x, m - 1), y0 = std::max(y - 1, 0), y1 = std::min(y, m - 1); height[k(x, y)] = 0.25 * (h[c(x0, y0)] + h[c(x1, y0)] + h[c(x0, y1)] + h[c(x1, y1)]); } });
+        const auto beyond = [&](int x, int y) { // one cell past the square the slope goes on
+            const int x0 = std::clamp(x, 0, m - 1), y0 = std::clamp(y, 0, m - 1); return h[c(x0, y0)] + h[c(x0, y0)] - h[c(std::clamp(2 * x0 - x, 0, m - 1), std::clamp(2 * y0 - y, 0, m - 1))]; };
+        rows(m + 1, [&](int y) { for (int x = 0; x <= m; ++x) height[k(x, y)] = 0.25 * (beyond(x - 1, y - 1) + beyond(x, y - 1) + beyond(x - 1, y) + beyond(x, y)); });
         double low = 1.0e30, high = -1.0e30; for (int y = 0; y < m; ++y) for (int x = 0; x < m; ++x) if (out.inside[c(x, y)] != 0U) for (int e = 0; e < 4; ++e) { const double v = height[k(x + e % 2, y + e / 2)]; low = std::min(low, v); high = std::max(high, v); }
         for (std::size_t i = 0; i < corners; ++i) out.depth[i] = s.thicknessMeters + static_cast<float>(std::clamp(height[i], low, high) - low);
         out.relief = static_cast<float>(high - low);
         // What does it throw?
-        const float span = 1.12F * s.pictureMeters; const std::uint32_t size = std::min(s.cells / 2U, 512U); const CausticPicture got = throw_caustic_picture(out, size, span), want = wanted_caustic_picture(source, s, size, span);
+        const float span = 1.12F * s.pictureMeters; const std::uint32_t size = std::min(s.cells / 2U, 512U); const CausticPicture got = throw_caustic_picture(out, size, span), flat = wanted_caustic_picture(source, s, size, span); CausticPicture want = flat; for (float& v : want.light) v *= static_cast<float>(share);
         double wrong = 0.0, all = 0.0; for (std::size_t i = 0; i < got.light.size(); ++i) { wrong += std::abs(got.light[i] - want.light[i]); all += want.light[i]; } out.error = static_cast<float>(0.5 * wrong / std::max(all, 1.0e-9));
-        if (out.error < bestError) { bestError = out.error; best.assign(out.depth.begin(), out.depth.end()); }
+        if (out.error < bestError) { bestError = out.error; bestRelief = out.relief; best.assign(out.depth.begin(), out.depth.end()); }
         if (round == s.rounds) break;
-        // Ask for more where it is too dark
-        rows(n, [&](int y) { for (int x = 0; x < n; ++x) { if (asked[t.at(x, y)] <= 0.0) continue; const Float2 on = ground(place(x + 0.5), place(y + 0.5)); const double px = (on.x / span + 0.5F) * static_cast<float>(size) - 0.5F, py = (0.5F - on.y / span) * static_cast<float>(size) - 0.5F; const int ix = std::clamp(static_cast<int>(px), 1, static_cast<int>(size) - 3), iy = std::clamp(static_cast<int>(py), 1, static_cast<int>(size) - 3);
-            double g = 0.0, w = 0.0; for (int j = -1; j <= 2; ++j) for (int i = -1; i <= 2; ++i) { const std::size_t o = static_cast<std::size_t>(iy + j) * size + static_cast<std::size_t>(ix + i); g += got.light[o]; w += want.light[o]; } if (w > 0.0) t.to[t.at(x, y)] *= std::clamp(std::pow(w / std::max(g, 0.02 * w), 0.7), 0.4, 2.5); } });
-        even(t.to);
+        // Light that comes from the side does not land quite where the first step sent it, because no smooth face can do exactly
+        // that. The way from the goals to the places where it lands is smooth, so the next goals are the picture seen through it.
+        std::vector<double> dx(t.to.size(), 0.0), dy = dx, seen = dx;
+        for (int y = 0; y < m; ++y) for (int x = 0; x < m; ++x) {
+            if (out.inside[c(x, y)] == 0U) continue;
+            const auto d = [&](int a, int b) { return out.depth[k(x + a, y + b)]; }; const float px = (static_cast<float>(x) + 0.5F) * cell - 0.5F * s.widthMeters, py = (static_cast<float>(y) + 0.5F) * cell - 0.5F * s.widthMeters;
+            Float2 on; if (!path.land({px, py, -0.25F * (d(0, 0) + d(1, 0) + d(0, 1) + d(1, 1))}, 0.5F * (d(1, 0) + d(1, 1) - d(0, 0) - d(0, 1)) / cell, 0.5F * (d(0, 1) + d(1, 1) - d(0, 0) - d(1, 0)) / cell, on)) continue;
+            const Float2 q = path.shadow(on); const double ux = (px + reach) / step, uy = (py + reach) / step, e = 0.5;
+            const double gx = ux - (sample(phi, n, ux + e, uy) - sample(phi, n, ux - e, uy)), gy = uy - (sample(phi, n, ux, uy + e) - sample(phi, n, ux, uy - e));
+            const int ix = std::clamp(static_cast<int>(gx), 0, n - 1), iy = std::clamp(static_cast<int>(gy), 0, n - 1); const std::size_t o = t.at(ix, iy); dx[o] += (q.x + reach) / step - gx; dy[o] += (q.y + reach) / step - gy; seen[o] += 1.0;
+        }
+        spread(n, seen, dx, dy);
+        const auto pick = [&](const std::vector<double>& f, int x, int y) { return f[t.at(std::clamp(x, 0, n - 1), std::clamp(y, 0, n - 1))]; };
+        // And more light is asked for where it stays too dark
+        rows(n, [&](int y) { for (int x = 0; x < n; ++x) {
+            const std::size_t o = t.at(x, y); if (asked[o] <= 0.0) continue; const Float2 on = ground(place(x + 0.5), place(y + 0.5));
+            const double px = (on.x / span + 0.5F) * static_cast<float>(size) - 0.5F, py = (0.5F - on.y / span) * static_cast<float>(size) - 0.5F; const int ix = std::clamp(static_cast<int>(px), 1, static_cast<int>(size) - 3), iy = std::clamp(static_cast<int>(py), 1, static_cast<int>(size) - 3);
+            double g = 0.0, w = 0.0; for (int b = -1; b <= 2; ++b) for (int a = -1; a <= 2; ++a) { const std::size_t i = static_cast<std::size_t>(iy + b) * size + static_cast<std::size_t>(ix + a); g += got.light[i]; w += want.light[i]; }
+            if (w > 0.0) more[o] = std::clamp(more[o] * std::clamp(std::pow(w / std::max(g, 0.02 * w), 0.5), 0.7, 1.4), 0.4, 2.5);
+        } });
+        std::vector<double> goalLight(asked.size()); for (std::size_t i = 0; i < asked.size(); ++i) goalLight[i] = asked[i] * more[i];
+        rows(n, [&](int y) { for (int x = 0; x < n; ++x) {
+            const std::size_t o = t.at(x, y); const double wide = (1.0 + 0.5 * (pick(dx, x + 1, y) - pick(dx, x - 1, y))) * (1.0 + 0.5 * (pick(dy, x, y + 1) - pick(dy, x, y - 1))) - 0.25 * (pick(dx, x, y + 1) - pick(dx, x, y - 1)) * (pick(dy, x + 1, y) - pick(dy, x - 1, y));
+            t.to[o] = sample(goalLight, n, x + 0.5 + dx[o], y + 0.5 + dy[o]) * std::clamp(wide, 0.1, 10.0);
+        } });
+        even(t.to); light_the_face(); even(t.from);
     }
     if (!best.empty()) for (std::size_t i = 0; i < corners; ++i) out.depth[i] = static_cast<float>(best[i]);
-    out.error = bestError;
+    out.error = bestError; out.relief = bestRelief;
     float steep = 0.0F; for (int y = 0; y < cells; ++y) for (int x = 0; x < cells; ++x) if (out.inside[static_cast<std::size_t>(y) * static_cast<std::size_t>(cells) + static_cast<std::size_t>(x)] != 0U) { const auto o = static_cast<std::size_t>(y) * static_cast<std::size_t>(cells + 1) + static_cast<std::size_t>(x); steep = std::max(steep, std::hypot(out.depth[o + 1U] - out.depth[o], out.depth[o + static_cast<std::size_t>(cells) + 1U] - out.depth[o]) / cell); }
     out.steepestDegrees = std::atan(steep) * 180.0F / kPi; if (progress) (void)progress(1.0F);
     return true;

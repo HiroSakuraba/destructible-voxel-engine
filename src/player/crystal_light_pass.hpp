@@ -20,6 +20,8 @@ struct CrystalLightSource {
     std::array<std::size_t, 6> bytes{};
     std::uint64_t specimen{};                   // changes with the buffers
     std::uint32_t crystals{};
+    bool picture{};                             // glass that throws a picture: sharp, and no further than its shadow reaches
+    float floor{};                              // then the height of the ground it stands on
     bool hollow{};                              // a bowl: what lies in it is lit through its wall
     float worldRow[3][4]{}, specimenRow[3][4]{};
     std::array<Float3, 8> corners{};            // of the box around it, in the world

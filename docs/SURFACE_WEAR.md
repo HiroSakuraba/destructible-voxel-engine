@@ -6,6 +6,8 @@ dials on every material: `VoxelMaterialDefinition::wear`
 (`include/dve/surface_wear.hpp`). They work on polygons and voxels, bare metal,
 plastic and clear coat.
 
+![Flake paint under a clear coat: waxed blue, swirled silver, candy red, bass boat](images/flake-paint.jpg)
+
 Nothing is baked. The live shader, the CPU renderers and the ray tracer read one
 text, `shaders/common/paint_wear.hlsli`, and work the marks out at the point
 they look at. So there is no tile that repeats and no blur close by. Far away,

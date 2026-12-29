@@ -1,4 +1,6 @@
 #include "dve/asset_cooker.hpp"
+#include "dve/caustic_lens.hpp"
+#include "dve/polygon_asset.hpp"
 #include "dve/voxel_normal_map.hpp"
 #include "dve/voxel_textures.hpp"
 #include "dve/dvox.hpp"
@@ -2454,6 +2456,36 @@ struct BuiltPalette {
 }
 
 } // namespace
+
+bool import_caustic_picture(const std::filesystem::path& path, CausticPicture& out, std::string* error) {
+    try {
+        const std::vector<std::byte> bytes = read_binary_file(path);
+        if (decode_caustic_picture(bytes, out, nullptr)) return true;
+        ModelImportOptions options; options.maximumImageDimension = 16384U;
+        const ImportedImage image = decode_image_rgba(bytes, {}, path.stem().string(), options);
+        out = caustic_picture_from_rgba8(image.width, image.height, image.rgba8);
+        return !out.light.empty();
+    } catch (const std::exception& exception) {
+        if (error) *error = path.string() + ": " + exception.what();
+        return false;
+    }
+}
+
+CookedPolygonAsset caustic_lens_polygons(const CausticLens& lens) {
+    const CausticMesh from = caustic_lens_mesh(lens);
+    ImportedScene scene; scene.name = "Picture glass";
+    ImportedMaterial glass; glass.name = "Glass"; glass.baseColorFactor = {0.97F, 0.99F, 0.99F, 1.0F}; glass.metallicFactor = 0.0F; glass.roughnessFactor = 0.02F;
+    scene.materials.push_back(glass);
+    ImportedMesh mesh; mesh.name = "Plate"; mesh.vertices.resize(from.positions.size());
+    const float wide = 1.0F / std::max(lens.settings.widthMeters, 1.0e-6F);
+    for (std::size_t i = 0; i < from.positions.size(); ++i) { mesh.vertices[i].position = from.positions[i]; mesh.vertices[i].normal = from.normals[i]; mesh.vertices[i].texcoord = {0.5F + from.positions[i].x * wide, 0.5F + from.positions[i].z * wide}; }
+    for (std::size_t i = 0; i + 2U < from.triangles.size(); i += 3U) mesh.triangles.push_back({{from.triangles[i], from.triangles[i + 1U], from.triangles[i + 2U]}, 0U, 0U});
+    scene.meshes.push_back(std::move(mesh)); ImportedNode node; node.name = "Plate"; node.mesh = 0U; scene.nodes.push_back(node); scene.roots = {0U};
+    CookedPolygonAsset out = cook_polygon_scene(scene);
+    for (VoxelMaterialDefinition& m : out.materials) { m.transmission = 1.0F; m.indexOfRefraction = lens.settings.indexOfRefraction; }
+    out.contentHash = polygon_asset_content_hash(out);
+    return out;
+}
 
 std::shared_ptr<const VoxelNormalMap> decode_voxel_normal_map(std::span<const std::byte> bytes, std::string name,
                                                               std::string* error, bool flipGreenChannel) {

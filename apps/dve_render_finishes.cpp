@@ -68,7 +68,7 @@ Slice slice(float t) {   // t -1 tail .. 1 nose
     return {(0.088F + 0.011F * arches) * ends, (0.040F + 0.012F * arches * 0.4F) * ends, 0.030F * std::pow(ends, 0.6F), 0.047F * cabin * ends};
 }
 Float3 form(float u, float v) {
-    const float t = -std::cos(kPi * v), a = 2.0F * kPi * u, c = std::cos(a), s = std::sin(a);
+    const float t = -std::cos(kPi * v), a = -2.0F * kPi * u, c = std::cos(a), s = std::sin(a);
     const Slice k = slice(t);
     const float side = power(c, 0.62F), up = s >= 0.0F ? std::pow(s, 0.80F) : -std::pow(-s, 0.55F);
     const float roof = k.crown * soft(0.52F, 1.0F, up) ;
@@ -189,7 +189,7 @@ int run(int argc, char** argv) {
             e.sunIntensity = 0.0F; e.ambientOcclusionSamples = 0U; e.shadowMode = ShadowMode::Off;
             e.skyColor = coated ? Float3{0.055F, 0.054F, 0.052F} : Float3{0.30F, 0.30F, 0.29F}; e.groundColor = coated ? Float3{0.03F, 0.03F, 0.03F} : Float3{0.08F, 0.08F, 0.08F}; e.studioLamps = !coated;
             SceneLight lamp; lamp.kind = SceneLightKind::Point; lamp.positionMeters = {-0.085F, 0.135F, 0.52F}; lamp.intensity = 1.0F; e.lights.push_back(lamp);
-            const float pale = 0.3F * material.baseColor.x + 0.6F * material.baseColor.y + 0.1F * material.baseColor.z; e.exposure = 1.0F / (1.0F + 2.6F * pale);   // as a camera would
+            const float pale = 0.3F * material.baseColor.x + 0.6F * material.baseColor.y + 0.1F * material.baseColor.z; e.exposure = 1.0F / (1.0F + 4.2F * pale);   // as a camera would
             view.camera.position = {0.02F, -0.05F, 0.55F}; view.camera.target = {0.0F, 0.0F, 0.0F}; view.camera.verticalFieldOfViewRadians = 2.0F * std::atan(0.075F / 0.55F / o.zoom);
         }
         view.camera.nearPlane = 0.02F; view.camera.farPlane = 30.0F; view.averageFrames = true;

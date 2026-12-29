@@ -4,6 +4,9 @@
 // absorption by colour zones, clouds, veils and inner reflections, then out again and on through its neighbours. What
 // lies behind comes from the finished picture where the ray crosses something visible, else from the sky.
 // Materials, flaws and formulas are those of crystal_game.hlsl; only the lights are DVE's sun, sky and shadows.
+#if !defined(DVE_NO_CLEAR) && !defined(DVE_SOLID_STONES)
+#define DVE_CRYSTAL_RELIEF // plates that throw a picture
+#endif
 #include "crystal/common/mineral_trace.hlsli"
 #include "crystal/player_crystal_shared.hlsli"
 #include "common/black_light.hlsli"

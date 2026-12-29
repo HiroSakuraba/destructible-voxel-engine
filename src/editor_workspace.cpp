@@ -798,6 +798,7 @@ EditorMenuRegistry EditorMenuRegistry::make_default() {
         {"polygon.create_exact_tube","Polygon","Create Exact Tube (CAD)...",""},
         {"polygon.lod","Polygon","LOD Settings",""},
         {"polygon.collision","Polygon","Collision Settings",""}, {"polygon.streaming","Polygon","Streaming Settings",""},
+        {"glass.from_picture","Picture Glass","Make Glass from Picture...",""},
         {"material.library","Materials","Material Library",""}, {"material.globals","Materials","Global Parameters",""},
         {"material.mapsynth","Materials","MapSynth Generator",""},
         {"material.scratches","Materials","Polished Scratches",""},
@@ -1282,7 +1283,7 @@ EditorMenuRegistry EditorMenuRegistry::make_default() {
         if (originalMenu == "Camera") {
             action.menu = "View";
             if (action.section.empty()) action.section = "Camera";
-        } else if (originalMenu == "Voxel" || originalMenu == "Polygon" ||
+        } else if (originalMenu == "Voxel" || originalMenu == "Polygon" || originalMenu == "Picture Glass" ||
                    originalMenu == "Materials" || originalMenu == "Rendering" ||
                    originalMenu == "Sprite" || originalMenu == "Audio" || originalMenu == "Physics") {
             action.menu = "Tools";

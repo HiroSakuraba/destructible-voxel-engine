@@ -209,6 +209,9 @@ add_library(dve_core
     src/environment_lighting_asset.cpp
     src/gpu_material_parameter_collection.cpp
     src/master_material.cpp
+    src/surface_wear.cpp
+    src/caustic_lens.cpp
+    src/caustic_picture.cpp
     src/gpu_material_buffer.cpp
     src/gpu_material_surface_detail.cpp
     src/gpu_material_mapping.cpp
@@ -815,6 +818,7 @@ if(DVE_BUILD_RHI)
         src/render/ray_lighting_reference.cpp
         src/render/ambient_occlusion.cpp
         src/render/surface_shading.cpp
+        src/render/paint_wear.cpp
         src/render/atmosphere.cpp
         src/render/scene_lighting.cpp
         src/render/ies_profile.cpp
@@ -988,6 +992,7 @@ if(DVE_BUILD_EDITOR)
         src/editor_native_pivot_edit.cpp
         src/editor_native_cad_detail.cpp
         src/editor_native_exact_tube.cpp
+        src/editor_native_picture_glass.cpp
         src/editor_native_cad_guard.cpp
         src/editor_native_cad_measure.cpp
         src/editor_native_cad_step.cpp
@@ -2042,6 +2047,7 @@ add_library(dve_vegetation
     src/vegetation/opal_heart.cpp
     src/vegetation/stone_guest.cpp
     src/vegetation/vessel.cpp
+    src/vegetation/caustic_plate.cpp
     src/vegetation/studio.cpp
     src/vegetation/roots.cpp
     src/vegetation/root_parts.cpp
@@ -2176,7 +2182,7 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
             set(_dve_player_spv)
             foreach(_shader IN ITEMS live_ibl_material_vs live_ibl_material_ps live_environment_skybox_vs
                                      live_environment_skybox_ps live_csm_caster_vs live_csm_caster_ps
-                                     player_present_vs player_present_ps player_cloud_ps player_wet_map_ps player_lightning_vs player_lightning_ps player_hud_vs player_hud_ps player_rtp_volume_ps player_fog_ps player_screen_shadow_ps player_ray_shadow_ps player_stencil_volume_vs player_stencil_depth_ps player_stencil_mark_ps player_virtual_shadow_pages_cs player_crystal_light_cs player_finish_ps player_effects_ps player_crystal_vs player_crystal_ps player_stone_ps player_clear_ps player_gem_ps player_opal_ps player_crystal_guide_ps player_crystal_depth_ps player_crystal_copy_ps player_ssao_ps player_traced_ao_ps player_traced_gi_ps player_rc_cascade_ps player_rc_gather_ps player_gi_temporal_ps player_gi_upsample_ps player_split_rc_surface_cs player_split_rc_trace_cs player_split_rc_upsample_cs player_split_rc_clear_cs player_split_rc_prepare_cs player_split_rc_weighted_merge_cs split_rc_probe_assign_cs split_rc_intervals_cs split_rc_compact_offsets_cs split_rc_build_queries_cs split_rc_accumulate_cs split_rc_resolve_cs split_rc_spatial_merge_cs split_rc_scatter_cs split_rc_diffuse_gather_cs player_foliage_vs player_foliage_shadow_vs player_foliage_depth_ps player_foliage_ps player_temporal_aa_ps)
+                                     player_present_vs player_present_ps player_cloud_ps player_wet_map_ps player_lightning_vs player_lightning_ps player_hud_vs player_hud_ps player_rtp_volume_ps player_fog_ps player_screen_shadow_ps player_ray_shadow_ps player_stencil_volume_vs player_stencil_depth_ps player_stencil_mark_ps player_virtual_shadow_pages_cs player_crystal_light_cs player_finish_ps player_effects_ps player_effects_worn_ps player_crystal_vs player_crystal_ps player_stone_ps player_clear_ps player_gem_ps player_opal_ps player_crystal_guide_ps player_crystal_depth_ps player_crystal_copy_ps player_ssao_ps player_traced_ao_ps player_traced_gi_ps player_rc_cascade_ps player_rc_gather_ps player_gi_temporal_ps player_gi_upsample_ps player_split_rc_surface_cs player_split_rc_trace_cs player_split_rc_upsample_cs player_split_rc_clear_cs player_split_rc_prepare_cs player_split_rc_weighted_merge_cs split_rc_probe_assign_cs split_rc_intervals_cs split_rc_compact_offsets_cs split_rc_build_queries_cs split_rc_accumulate_cs split_rc_resolve_cs split_rc_spatial_merge_cs split_rc_scatter_cs split_rc_diffuse_gather_cs player_foliage_vs player_foliage_shadow_vs player_foliage_depth_ps player_foliage_ps player_temporal_aa_ps)
                 if(_shader MATCHES "_vs$")
                     set(_profile vs_6_0)
                 elseif(_shader MATCHES "_cs$")
@@ -2202,7 +2208,10 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
                 if(_shader STREQUAL "player_cloud_ps")
                     list(APPEND _shader_headers "${CMAKE_CURRENT_SOURCE_DIR}/shaders/player_present_ps.hlsl")
                 endif()
-                if(_shader STREQUAL "player_effects_ps")
+                if(_shader STREQUAL "player_effects_worn_ps")
+                    list(APPEND _shader_headers "${CMAKE_CURRENT_SOURCE_DIR}/shaders/player_effects_ps.hlsl")
+                endif()
+                if(_shader MATCHES "^player_effects_")
                     list(APPEND _shader_headers "${CMAKE_CURRENT_SOURCE_DIR}/shaders/effects/scene_rays.hlsli" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/effects/scene_bsdf.hlsli")
                 endif()
                 add_custom_command(OUTPUT "${_spv}"
@@ -2261,6 +2270,8 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
     endif()
 
     if(TARGET dve_platform_sdl3)
+        add_executable(dve_render_finishes apps/dve_render_finishes.cpp)
+        target_link_libraries(dve_render_finishes PRIVATE dve::player_runtime)
         add_executable(dve_player apps/dve_player.cpp)
         target_link_libraries(dve_player PRIVATE dve::player_runtime dve::platform_sdl3)
         if(TARGET dve_audio_sdl3)
@@ -2315,6 +2326,8 @@ if(DVE_BUILD_ASSET_COOKER)
     target_link_libraries(dve_cook_mesh PRIVATE dve::asset_pipeline)
     add_executable(dve_cook_mapsynth apps/dve_cook_mapsynth.cpp)
     target_link_libraries(dve_cook_mapsynth PRIVATE dve::asset_pipeline)
+    add_executable(dve_cook_caustic apps/dve_cook_caustic.cpp)
+    target_link_libraries(dve_cook_caustic PRIVATE dve::asset_pipeline)
     add_executable(dve_cook_scratches apps/dve_cook_scratches.cpp)
     target_link_libraries(dve_cook_scratches PRIVATE dve::asset_pipeline)
     add_executable(dve_cook_rig apps/dve_cook_rig.cpp)
@@ -2803,6 +2816,13 @@ if(DVE_BUILD_TESTS)
     add_executable(dve_material_parameter_collection_tests tests/test_material_parameter_collection.cpp)
     target_link_libraries(dve_material_parameter_collection_tests PRIVATE dve::core)
     add_test(NAME dve_material_parameter_collection_tests COMMAND dve_material_parameter_collection_tests)
+
+    add_executable(dve_surface_wear_tests tests/test_surface_wear.cpp)
+    target_link_libraries(dve_surface_wear_tests PRIVATE dve::core)
+    add_test(NAME dve_surface_wear_tests COMMAND dve_surface_wear_tests)
+    add_executable(dve_caustic_lens_tests tests/test_caustic_lens.cpp)
+    target_link_libraries(dve_caustic_lens_tests PRIVATE dve::core)
+    add_test(NAME dve_caustic_lens_tests COMMAND dve_caustic_lens_tests)
 
     add_executable(dve_master_material_tests tests/test_master_material.cpp)
     target_link_libraries(dve_master_material_tests PRIVATE dve::core)
@@ -3627,6 +3647,9 @@ if(DVE_BUILD_TESTS)
         add_executable(dve_editor_asset_browser_tests tests/test_editor_asset_browser.cpp)
         target_link_libraries(dve_editor_asset_browser_tests PRIVATE dve::editor)
         add_test(NAME dve_editor_asset_browser_tests COMMAND dve_editor_asset_browser_tests)
+        add_executable(dve_editor_picture_glass_tests tests/test_editor_picture_glass.cpp)
+        target_link_libraries(dve_editor_picture_glass_tests PRIVATE dve::editor)
+        add_test(NAME dve_editor_picture_glass_tests COMMAND dve_editor_picture_glass_tests)
         add_executable(dve_scene_composition_tests tests/test_scene_composition.cpp)
         target_link_libraries(dve_scene_composition_tests PRIVATE dve::editor)
         add_test(NAME dve_scene_composition_tests COMMAND dve_scene_composition_tests)
@@ -4688,7 +4711,7 @@ endif()
 if(DVE_BUILD_TESTS)
     add_executable(dve_vegetation_tests tests/test_vegetation.cpp)
     target_link_libraries(dve_vegetation_tests PRIVATE dve::vegetation)
-    foreach(part store waterfalls forms closed repeats dials lights gem-cuts lapidary facets gems jaspers cliffs columns crystals pockets metals ores ore-dials lodes lode-dials walls wall-dials wall-looks quarries quarry-dials quarry-looks drips caves cave-dials hollows hollow-dials cave-rocks cave-rock-dials slabs slab-dials marbles marble-dials ice ice-dials soil soil-dials roots burls stone-trees stone-guests vessels tree-bark presets mistakes scenes)
+    foreach(part store waterfalls forms closed repeats dials lights gem-cuts lapidary facets gems jaspers cliffs columns crystals pockets metals ores ore-dials lodes lode-dials walls wall-dials wall-looks quarries quarry-dials quarry-looks drips caves cave-dials hollows hollow-dials cave-rocks cave-rock-dials slabs slab-dials marbles marble-dials ice ice-dials soil soil-dials roots burls stone-trees stone-guests vessels picture-glass tree-bark presets mistakes scenes)
         add_test(NAME dve_vegetation_${part}_tests COMMAND dve_vegetation_tests ${part})
     endforeach()
     foreach(part RANGE 3)

@@ -196,6 +196,7 @@ struct PlantPreset {
 [[nodiscard]] std::string preset_line(const PlantPreset& preset);   // `species key=value ...`, for a `place` line
 [[nodiscard]] std::string preset_scene(const PlantPreset& preset, float voxelMeters = 0.0F, bool film = false, const PlantSpec* overrides = nullptr); // a whole .veg file with a camera that fits; overrides (seed, height, settings) win over the preset, as beside its name
 void add_preset_folder(const std::filesystem::path& folder);        // one's own .presets files, beside those of the engine
+void add_picture_folder(const std::filesystem::path& folder);       // where glass:picture-disc looks for picture=FILE and lens=FILE
 
 [[nodiscard]] bool grow_plant(const PlantSpec& spec, PlantAsset& out, std::string* error = nullptr);
 
@@ -278,7 +279,7 @@ struct VegetationLight {
     float mist{}; Float3 mistColor{0.55F, 0.62F, 0.70F}; // plain distance fog: density a metre, linear colour
     RenderEnvironment::BlackLight uv; float dark{}, roomLamps{1.0F}; RenderEnvironment::Vision vision; RenderEnvironment::Lamp lamp; RenderEnvironment::LightKind kind{}; float level{1.0F}, whiteKelvin{}, fill{1.0F}, nightBlue{0.8F}, stars{1.0F}; // a black light, the share of all other light that is gone, and who looks
     std::array<RenderEnvironment::MoreLamp, 3> moreLamps{};
-    RenderEnvironment::ShadowFilter shadowFilter{RenderEnvironment::ShadowFilter::Pcss}; std::uint32_t shadowTaps{}; float contactMeters{0.12F}, sunSize{0.7F}; // edges of shadows; 0 taps: by the quality; degrees
+    RenderEnvironment::ShadowFilter shadowFilter{RenderEnvironment::ShadowFilter::Pcss}; std::uint32_t shadowTaps{}; float contactMeters{0.12F}, sunSize{0.7F}, shadowMeters{0.0F}; // edges of shadows; 0 taps: by the quality; degrees; how far the maps of the sun reach, 0: by the scene
     bool shadowMaps{true}, virtualShadows{}; bool stencilShadows{}, rayShadows{}; float gemLight{1.0F}, gemTexels{}, shadowRays{4.0F}, bakedCell{}, bakedCorners{1.0F}; float virtualDetail{1.0F}, fieldMeters{}, fieldCell{0.1F}, blobs{}, planar{}, planarHeight{}, probeMeters{}, probeBounces{3.0F}; // other ways to shadow, as in RenderEnvironment
     WeatherSettings weather; float cloudSteps{}; // clouds and rain, dve/weather_settings.hpp
     bool jewel{};                        // with studio: many small lamps in a dim room, for cut stones

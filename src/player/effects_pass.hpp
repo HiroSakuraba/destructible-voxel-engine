@@ -28,6 +28,7 @@ struct EffectsFrame {
     rhi::BufferHandle sceneFrame, sceneBulk, triangleIndices;
     std::size_t sceneFrameBytes{}, sceneBulkBytes{};
     std::uint32_t tiles{1};                    // along each side: long frames are cut up, since a card gives a single job two seconds
+    bool worn{};                               // some surface has scratches or flakes: a longer shader
 };
 
 class EffectsPass {
@@ -47,7 +48,7 @@ public:
 private:
     rhi::IDevice* device_{};
     rhi::BindGroupLayoutHandle layout_{};
-    rhi::GraphicsPipelineHandle pipeline_{};
+    std::array<rhi::GraphicsPipelineHandle, 2> pipelines_{};   // plain, worn
     rhi::BufferHandle constants_{};
     rhi::BindGroupHandle group_{};
     std::array<rhi::TextureHandle, kPictures> pictures_{};

@@ -27,6 +27,7 @@ std::span<const std::byte> player_stencil_mark_ps() noexcept { return {}; }
 std::span<const std::byte> player_virtual_shadow_pages_cs() noexcept { return {}; }
 std::span<const std::byte> player_finish_ps() noexcept { return {}; }
 std::span<const std::byte> player_effects_ps() noexcept { return {}; }
+std::span<const std::byte> player_effects_worn_ps() noexcept { return {}; }
 std::span<const std::byte> player_crystal_vs() noexcept { return {}; }
 std::span<const std::byte> player_crystal_ps() noexcept { return {}; }
 std::span<const std::byte> player_stone_ps() noexcept { return {}; }

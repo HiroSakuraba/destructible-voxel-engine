@@ -7,6 +7,7 @@
 // lights, surroundings and colour fringes in closed form.
 //   VsMesh + PsSolid, VsMesh + PsDepth, VsMesh + PsClear, VsFull + PsBackdrop, VsFull + PsCopy
 // ============================================================================
+#define DVE_CRYSTAL_RELIEF
 #include "common/mineral_crystal.hlsli"
 
 [[vk::binding(8)]] StructuredBuffer<float4> baked;

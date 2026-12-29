@@ -14,8 +14,14 @@ enum class MaterialPresetProperty : unsigned {
     DetailScale, DetailStrength, Pattern, DetailSpace, PatternScale,
     PatternRotationX, PatternRotationY, PatternRotationZ, GrainStretch, ColorVariation,
     RoughnessVariation, BumpHeight, PatternSeed, UvTileMeters, ScatterDistance, ScatterR, ScatterG, ScatterB, SheenR, SheenG, SheenB, SheenRoughness, Iridescence, FilmIor, FilmThickness,
-    TextureTile, TextureSharpness, TextureAntiTiling, DisplacementDepth, DisplacementMode, Count
+    TextureTile, TextureSharpness, TextureAntiTiling, DisplacementDepth, DisplacementMode,
+    Wear, // the first of the dials of dve/surface_wear.hpp, in their order
+    Count = Wear + unsigned(kSurfaceWearFloatCount)
 };
+// The bit of MaterialPresetOrigin::overrides that says a value was changed by hand. The last wear dials share one.
+[[nodiscard]] constexpr std::uint64_t material_preset_override_bit(MaterialPresetProperty p) noexcept {
+    return std::uint64_t(1) << (unsigned(p) < 63U ? unsigned(p) : 63U);
+}
 struct MaterialPresetControl {
     MaterialPresetProperty property;
     std::string_view label, unit, help;

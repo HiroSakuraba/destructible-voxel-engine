@@ -2011,7 +2011,7 @@ bool world_material_valid(const VoxelMaterialDefinition& m) noexcept {
            }) &&
            material_optics_valid(m) && material_sheen_valid(m) && material_iridescence_valid(m) && material_normal_map_valid(m) &&
            material_textures_valid(m) && material_displacement_settings_valid(m) && material_rules_valid(m) &&
-           material_surface_detail_valid(m.surfaceDetail);
+           material_surface_detail_valid(m.surfaceDetail) && surface_wear_valid(m.wear);
 }
 bool world_material_table_valid(const std::vector<VoxelMaterialDefinition>& table, std::string* error) {
     if (table.size() > 256U) { if (error) *error = "material table exceeds 256 entries"; return false; }
@@ -2926,6 +2926,7 @@ void state_hash_material(std::uint64_t& hash, const VoxelMaterialDefinition& m) 
     }
     if (material_has_displacement_settings(m)) { state_hash_value(hash, m.displacementDepthMeters); state_hash_value(hash, m.displacementMode); }
     if (material_has_rules(m)) state_hash_value(hash, material_rules_hash(m));
+    if (material_has_wear(m)) state_hash_value(hash, surface_wear_hash(m.wear));
     state_hash_value(hash, m.densityKilogramsPerCubicMeter); state_hash_value(hash, m.structuralStrength);
     state_hash_value(hash, m.fractureResistance); state_hash_value(hash, m.flammability);
     state_hash_value(hash, m.thermalConductivity); state_hash_value(hash, m.transparent);

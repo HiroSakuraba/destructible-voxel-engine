@@ -33,10 +33,10 @@ bool grow_crystal(const std::string& name, std::map<std::string, std::string>& s
     return place_specimen(std::make_shared<geo::SpecimenScene>(geo::make_specimen(*found, c)), size, height, true, out, error);
 }
 
-bool place_specimen(std::shared_ptr<geo::SpecimenScene> made, float size, float height, bool rooted, PlantAsset& out, std::string* error, const SpecimenCrust* crust) {
+bool place_specimen(std::shared_ptr<geo::SpecimenScene> made, float size, float height, bool rooted, PlantAsset& out, std::string* error, const SpecimenCrust* crust, bool centred) {
     const auto [lo, hi] = geo::specimen_bounds(*made); const geo::Vec3 wide = hi - lo;
     if (!(wide.x > 0.0F)) { set_error(error, "nothing is left of the specimen; raise growth"); return false; }
-    const float unit = height > 0.0F ? height / wide.y : rooted ? size / std::max({wide.x, wide.y, wide.z}) : size; const geo::Vec3 shift{0.5F * (lo.x + hi.x), lo.y + (rooted ? 0.03F : 0.002F) * wide.y, 0.5F * (lo.z + hi.z)}; // its foot goes a little into the ground
+    const float unit = height > 0.0F ? height / wide.y : rooted ? size / std::max({wide.x, wide.y, wide.z}) : size; const geo::Vec3 shift{centred ? 0.0F : 0.5F * (lo.x + hi.x), lo.y + (rooted ? 0.03F : 0.002F) * wide.y, centred ? 0.0F : 0.5F * (lo.z + hi.z)}; // its foot goes a little into the ground
     const auto place = [unit, shift](geo::Vec3 p) { return f((p - shift) * unit); };
 
     // One material for each mineral that light does not pass

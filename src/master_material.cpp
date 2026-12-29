@@ -332,6 +332,19 @@ VoxelMaterialDefinition blend_material_layer(const VoxelMaterialDefinition& base
         out.iridescence = lerp(base.iridescence, layer.iridescence, t);
         out.iridescenceIor = lerp(base.iridescenceIor, layer.iridescenceIor, t);
         out.iridescenceThicknessNm = lerp(base.iridescenceThicknessNm, layer.iridescenceThicknessNm, t);
+        if (material_has_wear(base) || material_has_wear(layer)) {
+            // A side that shows nothing only fades the other out; its lengths, ways and number say nothing
+            const SurfaceWear& from = material_has_wear(base) ? base.wear : layer.wear;
+            const SurfaceWear& to = material_has_wear(layer) ? layer.wear : base.wear;
+            auto dials = surface_wear_values(from);
+            const auto other = surface_wear_values(to);
+            for (std::size_t i = 0; i < dials.size(); ++i) dials[i] = lerp(dials[i], other[i], t);
+            set_surface_wear_values(out.wear, dials);
+            out.wear.seed = t < 0.5F ? from.seed : to.seed;
+            const auto much = [&](float SurfaceWear::* v) { out.wear.*v = lerp(base.wear.*v, layer.wear.*v, t); };
+            for (float SurfaceWear::* v : {&SurfaceWear::amount, &SurfaceWear::haze, &SurfaceWear::deep, &SurfaceWear::flakes, &SurfaceWear::wax, &SurfaceWear::pits, &SurfaceWear::prints,
+                                           &SurfaceWear::scrapes, &SurfaceWear::gouges, &SurfaceWear::tarnish, &SurfaceWear::grain, &SurfaceWear::lines, &SurfaceWear::leather}) much(v);
+        }
         break;
     case MaterialLayerBlendMode::Multiply:
         out.baseColor = multiply_layer(base.baseColor, layer.baseColor, t);

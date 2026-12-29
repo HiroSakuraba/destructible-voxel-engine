@@ -402,7 +402,7 @@ public:
         for (auto& capture : localReflectionGpu_)
             if(capture.texture)(void)render::destroy_local_reflection_capture(
                 *device_,capture,&ignored);
-        if (lighting_.valid()) (void)render::destroy_environment_lighting(*device_, lighting_, &ignored);
+        for (auto* lighting : {&lighting_, &otherLighting_}) if (lighting->valid()) (void)render::destroy_environment_lighting(*device_, *lighting, &ignored);
         if (atlas_.valid()) (void)render::destroy_cascaded_shadow_atlas(*device_, atlas_, &ignored);
         if (swapchain_) (void)device_->destroy_swapchain(swapchain_, &ignored);
         if (gpuTimestamps_) (void)device_->destroy_timestamp_query_pool(gpuTimestamps_, &ignored);
@@ -1513,7 +1513,7 @@ public:
         f.target = hdr_; f.depth = depth_; f.depthView = depthView_; f.sampler = depthSampler_;
         f.skyCube = lighting_.specularPrefilterView; f.skySampler = lighting_.sampler;
         f.sceneFrame = effectsFrame_; f.sceneFrameBytes = effectsFrameBytes_; f.sceneBulk = effectsBulk_; f.sceneBulkBytes = effectsBulkBytes_;
-        f.triangleIndices = triangleIndices_;
+        f.triangleIndices = triangleIndices_; f.worn = effectsScene_.worn();
         const double lampRays = traced_.lamps ? static_cast<double>(lamps) : 0.0;
         const double followed = traced_.cameraBounces > 0U ? static_cast<double>(paths) * std::min(traced_.cameraBounces, 6U) * (3.0 + lampRays) : 0.0;
         const double rays = lampRays + (shadows ? c.shadow[2] + 1.0 : 0.0) + (traced_.bounces > 0U ? static_cast<double>(paths) * traced_.bounces * (2.0 + lampRays) : 0.0) + followed;
@@ -2759,7 +2759,6 @@ private:
         device_->before_reuse();
         const bool studio = environment.studioLamps && !physical, sameSize = studio == bakedStudio_;
         const EnvironmentLightingAsset asset = sky_environment_asset(sky_, studio);
-        bakedStudio_ = studio;
         // A new sky (the sun moved, ...) rewrites the baked cubes in place: the live renderer's
         // pipelines and bind groups keep pointing at the same textures.
         if (lighting_.valid() && live_.valid() && sameSize) {
@@ -2770,8 +2769,11 @@ private:
             }
         } else {
             if (live_.valid() && !render::destroy_live_environment_renderer(*device_, live_, error)) return false;
-            if (lighting_.valid() && !render::destroy_environment_lighting(*device_, lighting_, error)) return false;
-            if (!render::upload_environment_lighting(*device_, asset, lighting_, error)) return false;
+            // Studio lamps have cubes of another size. Passes still hold the ones of the frames before, so both are kept, not replaced
+            if (!sameSize) std::swap(lighting_, otherLighting_);
+            bakedStudio_ = studio; // only once lighting_ holds this size, so a failed destroy above can be retried
+            if (lighting_.valid()) { if (!render::refresh_environment_lighting(*device_, asset, lighting_, error)) return false; }
+            else if (!render::upload_environment_lighting(*device_, asset, lighting_, error)) return false;
         }
         if (physical && !upload_sky_tables(error)) return false;
         if(options_.sheGlossyReflections) {
@@ -3823,7 +3825,7 @@ private:
     std::unique_ptr<IrradianceProbeGrid> bakedProbes_; std::future<IrradianceProbeGrid> nextProbes_; std::vector<float> probeKey_, nextProbeKey_; std::uint64_t bakedRevision_{}, probeBakedSource_{};
     const ReflectionProbe* probeSourceVolumes_{};
     const ReflectionProbeRadiance* probeSourceCaptures_{};
-    render::EnvironmentLightingGpuResources lighting_{};
+    render::EnvironmentLightingGpuResources lighting_{}, otherLighting_{}; // the other: with studio lamps, or without
     render::CascadedShadowAtlasResources atlas_{};
     render::LiveEnvironmentRendererResources live_{};
     std::vector<float> skyKey_;

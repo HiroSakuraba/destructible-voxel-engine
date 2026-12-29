@@ -5738,7 +5738,7 @@ void render_native_editor(const IEditorCanvas& painter, NativeEditorController& 
     // Naming a selection set: a small field at the top of the viewport.
     if (controller.text_edit().kind == TextEditKind::SelectionSetName || controller.text_edit().kind == TextEditKind::CadDetail ||
         controller.text_edit().kind == TextEditKind::ExactTube || controller.text_edit().kind == TextEditKind::ExactTubeResize || controller.text_edit().kind == TextEditKind::ExactEdgeFillet || controller.text_edit().kind == TextEditKind::ExactVariableFillet || controller.text_edit().kind == TextEditKind::ExactFaceFillet || controller.text_edit().kind == TextEditKind::ExactCopeGap ||
-        controller.text_edit().kind == TextEditKind::ExactMiter) {
+        controller.text_edit().kind == TextEditKind::ExactMiter || controller.text_edit().kind == TextEditKind::PictureGlass) {
         const UiRect viewport = controller.layout().viewport;
         const int fieldWidth = std::min(420, std::max(160, viewport.width - 32));
         const UiRect field{viewport.x + (viewport.width - fieldWidth) / 2, viewport.y + 12, fieldWidth, 30};
@@ -5751,7 +5751,8 @@ void render_native_editor(const IEditorCanvas& painter, NativeEditorController& 
                                   controller.text_edit().kind == TextEditKind::ExactVariableFillet ? "Variable fillet: " :
                                   controller.text_edit().kind == TextEditKind::ExactFaceFillet ? "Face fillet: " :
                                   controller.text_edit().kind == TextEditKind::ExactCopeGap ? "Cope gap (mm): " :
-                                  controller.text_edit().kind == TextEditKind::ExactMiter ? "Plane cut (deg): " : "Set name: ";
+                                  controller.text_edit().kind == TextEditKind::ExactMiter ? "Plane cut (deg): " :
+                                  controller.text_edit().kind == TextEditKind::PictureGlass ? "Glass (cm): " : "Set name: ";
         painter.text(field.x + 10, field.y + 20, label, muted);
         const int labelWidth = painter.text_width(label);
         painter.text(field.x + 10 + labelWidth, field.y + 20,

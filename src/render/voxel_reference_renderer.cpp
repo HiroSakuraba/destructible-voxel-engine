@@ -19,6 +19,7 @@
 #include "dve/render/ambient_occlusion.hpp"
 #include "dve/render/ray_lighting_reference.hpp"
 #include "dve/render/subsurface.hpp"
+#include "dve/render/paint_wear.hpp"
 #include "dve/render/surface_shading.hpp"
 #include "dve/render/atmosphere.hpp"
 #include "dve/render/volumetric_fog.hpp"
@@ -424,6 +425,7 @@ struct VoxelSurfaceInput {
     float ambientOcclusion{1.0F}; // for the specular reflection
     Float3 caustic{};             // caustic irradiance, x full sun
     Float3 transmitted{};         // subsurface translucency
+    SurfaceWearPoint wear{};      // scratches, flakes and the like at this point
 };
 
 // The shading split into its light passes (surface_shading.hpp): direct diffuse and specular from
@@ -466,7 +468,9 @@ LightPasses shade_voxel(const VoxelMaterialDefinition& material, const RenderEnv
     if (material_has_sheen(material))
         specularSum = add3(specularSum, sheen_direct(in.normal, v, sun, sunIrradiance, material.sheenColor,
                                                      material.sheenRoughness));
-    out.directSpecular = multiply(specularSum, kCpuRadianceScale * in.visibility);
+    out.directSpecular = multiply(specularSum, kCpuRadianceScale * in.visibility * surface_wear_keeps(in.wear));
+    if (in.wear.worn)
+        out.directSpecular = add3(out.directSpecular, multiply(multiply3(surface_wear_light(in.wear, material, material.baseColor, in.normal, v, sun), sunIrradiance), kCpuRadianceScale * in.visibility));
     if (material.shadingModel == MaterialShadingModel::ClearCoat && material.clearCoat > 0.0F) {
         // The coat's Fresnel dims the base lobe on the way in and again on the way out.
         const Float3 coat = fresnel_schlick(std::clamp(dot(v, half), 0.0F, 1.0F), {0.04F, 0.04F, 0.04F});
@@ -491,6 +495,17 @@ LightPasses shade_voxel(const VoxelMaterialDefinition& material, const RenderEnv
 }
 
 
+// Scratches, chips, flakes and wax of the material, last of all: what they do to the surface. `index` is the pixel's.
+void apply_voxel_wear(const VoxelReferenceInstance& instance, VoxelMaterialDefinition& material, const RenderEnvironment& environment, Float3 meters, Float3 worldFace,
+                      float footprint, std::size_t index, std::uint32_t width, bool diffused, VoxelSurfaceInput& surface) noexcept {
+    if (!material_has_wear(material)) return;
+    const std::array<Float3, 3> axes{transform_vector(instance.transform, {1, 0, 0}), transform_vector(instance.transform, {0, 1, 0}), transform_vector(instance.transform, {0, 0, 1})};
+    const float slant = std::max(std::abs(dot(worldFace, surface.viewDirection)), 0.1F);
+    surface.wear = apply_surface_wear(material, material.baseColor, surface.normal, worldFace, meters, inverse_transform_vector(instance.transform, worldFace), axes, 0.5F * footprint / slant,
+                                      surface_wear_chance(static_cast<unsigned>(index % width), static_cast<unsigned>(index / width)));
+    if (!diffused) surface.sunTerm = sun_term(surface.normal, environment, surface.visibility);
+}
+
 void apply_scene_lighting(LightPasses &light, const SceneLighting *scene,
                           Float3 point, const VoxelMaterialDefinition &material,
                           const VoxelSurfaceInput &surface,
@@ -498,7 +513,7 @@ void apply_scene_lighting(LightPasses &light, const SceneLighting *scene,
   if (!scene)
     return;
   const auto local = scene->direct(point, surface.normal, surface.viewDirection,
-                                   material, seed);
+                                   material, seed, &surface.wear);
   light.directDiffuse = add3(light.directDiffuse, local.diffuse);
   light.directSpecular = add3(light.directSpecular, local.specular);
   if (env.pathTraceBounces > 0 &&
@@ -799,6 +814,7 @@ VoxelReferenceRenderStats render_radiance_cascades(
             !diffuses(material, distances))
             surface.sunTerm = sun_term(surface.normal, environment, surface.visibility);
         if(material.surfaceDetail.pattern!=SurfacePattern::NoPattern && !diffuses(material, distances))surface.sunTerm=sun_term(surface.normal,environment,surface.visibility);
+        apply_voxel_wear(instance, material, environment, mapMeters, texel.normal, footprint, index, target.width, diffuses(material, distances), surface);
         const LightPasses light = shade_voxel(material, environment, surface);
         target.hdrColor[index] = beauty(light, material.baseColor.w);
         target.depth[index] = texel.normalizedDepth;
@@ -957,6 +973,7 @@ VoxelReferenceRenderStats ReferenceVoxelRenderer::render(
                         !diffuses(material, distances))
                         surface.sunTerm = sun_term(surface.normal, environment, surface.visibility);
                     if(material.surfaceDetail.pattern!=SurfacePattern::NoPattern && !diffuses(material, distances))surface.sunTerm=sun_term(surface.normal,environment,surface.visibility);
+                    apply_voxel_wear(instance, material, environment, mapMeters, hit->worldNormal, footprint, index, target.width, diffuses(material, distances), surface);
                     LightPasses light = shade_voxel(material, environment, surface);
                     Float3 lightingPoint = hit->worldPosition;
                     if (lighting) {

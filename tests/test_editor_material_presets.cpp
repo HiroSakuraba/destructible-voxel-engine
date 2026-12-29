@@ -18,7 +18,7 @@ void require(bool c,const std::string& message){if(!c)throw std::runtime_error(m
 void ok(bool c,std::string& e){require(c,e);e.clear();}
 std::filesystem::path root;
 void catalog_and_files(){
-    auto c=MaterialPresetCatalog::starter();require(c.entries().size()==44,"44 starter presets");std::string e;
+    auto c=MaterialPresetCatalog::starter();require(c.entries().size()==44+surface_wear_looks().size(),"44 starter presets and the worn ones");std::string e;
     require(c.search("REFRACTIVE").size()==6,"case-insensitive glass synonym");require(!c.search("car").empty(),"car paint search");
     require(!c.add(c.entries().front(),&e),"duplicate ID refused");auto bad=c.entries().front();bad.id="dve.invalid";bad.requirements.push_back(MaterialPresetFeature(100));require(!c.add(bad,&e),"unknown feature refused");
     bad=c.entries().front();bad.id="dve.invalid";bad.defaults.roughness=std::numeric_limits<float>::infinity();require(!c.add(bad,&e),"nonfinite refused");
@@ -29,6 +29,17 @@ void catalog_and_files(){
     auto newer=*c.find(m.preset.id);newer.revision=2;newer.defaults.indexOfRefraction=1.6F;newer.defaults.roughness=.3F;newer.requirements.push_back(MaterialPresetFeature::RoughTransmission);
     ok(update_material_preset(m,newer,true,&e),e);require(m.roughness==.17F&&m.indexOfRefraction==1.6F&&m.preset.revision==2,"explicit update preserves overrides");
     require(!reset_material_preset_property(m,c,MaterialPresetProperty::Ior,&e),"missing old revision never silently resets");
+    {   // Wear dials: the last of them share one override bit
+        const auto& look=*c.find("dve.wear.flake-blue-waxed");auto paint=instantiate_material_preset(look,{});require(material_has_wear(paint)&&paint.clearCoat>0,"layered paint");
+        const auto first=MaterialPresetProperty::Wear,lastBut=MaterialPresetProperty(unsigned(MaterialPresetProperty::Count)-2),last=MaterialPresetProperty(unsigned(MaterialPresetProperty::Count)-1);
+        ok(set_material_preset_value(paint,first,.5F,&e),e);ok(set_material_preset_value(paint,lastBut,.3F,&e),e);ok(set_material_preset_value(paint,last,.002F,&e),e);
+        require(paint.wear.amount==.5F&&paint.wear.leather==.3F&&paint.wear.leatherSize==.002F,"wear dials set the wear");
+        auto kept=paint;ok(update_material_preset(kept,look,true,&e),e);require(kept.wear==paint.wear,"an update keeps wear set by hand");
+        ok(reset_material_preset_property(paint,c,last,&e),e);require(paint.preset.overrides&material_preset_override_bit(last),"its neighbour still differs");
+        ok(reset_material_preset_property(paint,c,lastBut,&e),e);ok(reset_material_preset_property(paint,c,first,&e),e);
+        require(paint.preset.overrides==0&&paint.wear==look.defaults.wear,"all reset");
+        require(!set_material_preset_value(paint,first,7,&e),"wear out of range refused");
+    }
     for(const auto& a:c.entries()){
         const auto path=root/(a.id+".dvepreset");ok(write_material_preset(path,a,&e),e);auto read=read_material_preset(path,&e);require(read.has_value(),e);require(read->id==a.id&&read->requirements==a.requirements&&read->defaults.roughness==a.defaults.roughness,"preset asset round trip");
         std::ifstream first(path,std::ios::binary);std::string bytes((std::istreambuf_iterator<char>(first)),{});first.close();ok(write_material_preset(path,a,&e),e);std::ifstream second(path,std::ios::binary);require(std::string((std::istreambuf_iterator<char>(second)),{})==bytes,"deterministic preset serialization");

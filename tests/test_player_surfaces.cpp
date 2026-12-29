@@ -96,6 +96,12 @@ int run(int argc, char** argv) {
         {"untiled", [&](VoxelMaterialDefinition& m) { textured(m); m.textureAntiTiling = 0.2F; }, nothing, 1.0, 5, false, 4U},
         {"parallax", [&](VoxelMaterialDefinition& m) { textured(m); m.heightMap = heightMap; m.displacementDepthMeters = 0.03F; m.displacementMode = 1U; }, nothing, 1.0, 5, false, 4U},
         {"relief", [&](VoxelMaterialDefinition& m) { textured(m); m.heightMap = heightMap; m.displacementDepthMeters = 0.03F; }, nothing, 1.0, 5, false, 4U},
+        // Bare metal and layered paint, coarse enough for this distance: the shared model on both sides (surface_wear.hpp)
+        {"worn", [](VoxelMaterialDefinition& m) { m.metallic = 1.0F; m.roughness = 0.35F; m.wear.amount = 0.6F; m.wear.spacing = 0.03F; m.wear.length = 0.3F; m.wear.width = 0.002F; m.wear.haze = 0.4F; m.wear.pits = 0.5F; m.wear.pitSize = 0.02F; m.wear.gouges = 0.4F; m.wear.grain = 0.3F; }, nothing, 1.0, 5, false, 4U},
+        {"paint", [](VoxelMaterialDefinition& m) { m.shadingModel = MaterialShadingModel::ClearCoat; m.clearCoat = 1.0F; m.clearCoatRoughness = 0.1F; m.baseColor = {0.05F, 0.12F, 0.5F, 1.0F}; m.wear.amount = 0.4F; m.wear.spacing = 0.03F; m.wear.length = 0.3F; m.wear.width = 0.002F; m.wear.flakes = 0.8F; m.wear.flakeSize = 0.01F; m.wear.wax = 0.5F; m.wear.streaks = 1.0F; }, nothing, 1.0, 5, false, 4U},
+        // The same by a scene lamp, whose light the ray pass brings
+        {"worn by lamp", [](VoxelMaterialDefinition& m) { m.metallic = 1.0F; m.roughness = 0.35F; m.wear.amount = 0.6F; m.wear.spacing = 0.03F; m.wear.length = 0.3F; m.wear.width = 0.002F; m.wear.haze = 0.4F; m.wear.pits = 0.5F; m.wear.pitSize = 0.02F; m.wear.gouges = 0.4F; m.wear.grain = 0.3F; }, [](PlayerRenderView& v) { v.environment.sunIntensity = 0.0F; SceneLight lamp; lamp.positionMeters = {1.2F, 2.2F, 2.4F}; lamp.intensity = 9.0F; v.environment.lights.push_back(lamp); v.environment.localLightSamples = 1U; }, 1.0, 5, false, 4U},
+        {"paint by lamp", [](VoxelMaterialDefinition& m) { m.shadingModel = MaterialShadingModel::ClearCoat; m.clearCoat = 1.0F; m.clearCoatRoughness = 0.1F; m.baseColor = {0.05F, 0.12F, 0.5F, 1.0F}; m.wear.amount = 0.4F; m.wear.spacing = 0.03F; m.wear.length = 0.3F; m.wear.width = 0.002F; m.wear.flakes = 0.8F; m.wear.flakeSize = 0.01F; m.wear.wax = 0.5F; m.wear.streaks = 1.0F; }, [](PlayerRenderView& v) { v.environment.sunIntensity = 0.0F; SceneLight lamp; lamp.positionMeters = {1.2F, 2.2F, 2.4F}; lamp.intensity = 9.0F; v.environment.lights.push_back(lamp); v.environment.localLightSamples = 1U; }, 1.0, 5, false, 4U},
         {"decals", [](VoxelMaterialDefinition&) {}, [&](PlayerRenderView& v) { v.decals = decals; }, 0.7, 3},
         {"marks", [](VoxelMaterialDefinition&) {}, [&](PlayerRenderView& v) { v.surfaceMarks = marks; }, 0.8, 4},
     };
@@ -136,6 +142,19 @@ int run(int argc, char** argv) {
         if (g.mean > c.mean || g.most > c.most) { std::cout << "FAIL: " << c.name << ": allowed " << c.mean << " and " << c.most << "\n"; good = false; }
     }
     require(good, "surfaces differ from the CPU renderer");
+    {   // Studio lamps go on and off within one run
+        const CookedPolygonAsset round = ball(0.45F, VoxelMaterialDefinition{});
+        std::vector<GameRenderObject> objects(1); objects[0].id = 3U; objects[0].kind = GameGeometryKind::Polygon; objects[0].polygon = &round;
+        PlayerRenderView view; view.objects = objects; view.camera.position = {0.0F, 0.3F, 2.0F}; view.camera.target = {0, 0, 0};
+        Rgba8Image first;
+        for (int i = 0; i < 4; ++i) {
+            view.environment.studioLamps = i % 2 == 1;
+            require(gpu->render(view, &error) && gpu->present(&error), "studio lamps switched: " + error);
+            if (i == 0) first = *gpu->readback();
+            if (i == 1) require(gap(first, *gpu->readback()).mean > 0.2, "studio lamps show");
+            if (i == 2) require(gap(first, *gpu->readback()).mean < 0.05, "and leave nothing behind");
+        }
+    }
     std::cout << "Player surface tests passed\n";
     return dve::testing::exit_code(false);
 }

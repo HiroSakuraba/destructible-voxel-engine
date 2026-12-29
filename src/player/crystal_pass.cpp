@@ -109,6 +109,7 @@ struct CrystalPass::Scene {
     std::shared_ptr<const geo::SpecimenScene> source; // keeps its address from being used again
     std::vector<geo::SpecimenPrimGPU> primData;
     bool hollow{}; // a bowl: a missing piece about as large as the crystal
+    bool picture{}; // a plate that throws a picture (CrystalRelief)
     rhi::BufferHandle nodes, refs, prims, planes, tris, materials;
     std::size_t bytes[6]{};
     std::uint8_t shading{}; // Shading: which shader draws it
@@ -170,7 +171,7 @@ std::vector<CrystalLightSource> CrystalPass::light_sources() const {
             s.buffers = {scene.nodes, scene.refs, piece.ownPrims ? piece.ownPrims : scene.prims, scene.planes, scene.tris, scene.materials};
             std::copy(std::begin(scene.bytes), std::end(scene.bytes), s.bytes.begin());
             s.specimen = piece.stamp; s.crystals = static_cast<std::uint32_t>(scene.primData.size());
-            s.hollow = scene.hollow;
+            s.hollow = scene.hollow; s.picture = scene.picture; s.floor = object.at.y;
             rows(s.worldRow, world); rows(s.specimenRow, inverse(world));
             for (std::size_t c = 0; c < 8U; ++c) s.corners[c] = apply(world, {c & 1U ? piece.hi.x : piece.lo.x, c & 2U ? piece.hi.y : piece.lo.y, c & 4U ? piece.hi.z : piece.lo.z});
             out.push_back(s);
@@ -233,6 +234,7 @@ std::shared_ptr<CrystalPass::Scene> CrystalPass::scene_for(const std::shared_ptr
     const std::vector<std::uint32_t> parents = geo::specimen_parents(*scene);
     for (std::size_t i = 0; i < parents.size() && i < b.prims.size(); ++i) b.prims[i].pad = std::bit_cast<float>(parents[i]);
     out->primData = b.prims;
+    for (const auto& prim : b.prims) out->picture = out->picture || prim.spare < 0.0F;
     for (const auto& prim : b.prims) out->hollow = out->hollow || (prim.chip_count > 0U && b.planes[prim.flaw_start][3] > 0.75F * prim.half_width);
     bool made = true;
     const auto put = [&](rhi::BufferHandle& to, const auto& v, std::size_t slot, const char* name) {

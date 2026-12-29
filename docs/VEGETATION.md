@@ -856,6 +856,7 @@ A black light at the eye needs none, and starlight comes from everywhere.
 | `shadow_filter=pcf` or `pcss` | `world.set_shadow_filter("pcss", 16)` | `pcf`: the same narrow blur everywhere. `pcss`: sharp where a thing touches the ground, softer the farther its shadow falls and the larger the light |
 | `shadow_taps` | second number above | 4 to 64 looks into a map; 0 takes 16 for `quality=game` and 32 for `quality=film` |
 | `sun_size` | ShadowSoftnessRadians | radius of the sun in degrees; the real one has 0.27 |
+| `shadow_distance` | VulkanPlayerRendererOptions::shadowDistanceMeters | how far from the eye shadows of the sun are drawn; 0: by the size of the scene. A small one (1.5) gives things on a table shadows that lie where they belong |
 | `lamp_size` | LampRadiusMeters | radius of the lamp in metres |
 | `contact_shadows` | ScreenShadowMeters | length in metres of short shadows found on the screen, for grass and pebbles too small for a shadow map; 0 none |
 | `shadow_maps=on` or `off` | `world.set_shadow_maps(false)` | without maps only the ways below and contact shadows are left |

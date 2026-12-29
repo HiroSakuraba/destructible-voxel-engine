@@ -982,13 +982,21 @@ float RigInstance::lowest_point() {
         const RiggedSkin& skin = *model_->skin;
         std::vector<AffineTransform> joints;
         for (const RiggedSkinJoint& joint : skin.joints) joints.push_back(compose_affine(pose_[joint.bone], joint.inverseBind));
-        for (std::size_t i = 0; i < skin.mesh.vertices.size(); ++i) {
-            const RiggedSkinInfluence& influence = skin.influences[i];
-            float y = 0.0F;
-            for (std::size_t k = 0; k < kMaximumSkinInfluences; ++k)
-                if (influence.weights[k] > 0.0F) y += affine_point(joints[influence.joints[k]], skin.mesh.vertices[i].position).y * influence.weights[k];
-            lowest = std::min(lowest, y);
-        }
+        // Every corner by itself, in blocks handed to all cores.
+        constexpr std::size_t kBlock = 4096U;
+        const std::size_t count = skin.mesh.vertices.size();
+        std::vector<float> floors((count + kBlock - 1U) / kBlock, lowest);
+        static JobSystem jobs;
+        jobs.parallel_for(floors.size(), [&](std::size_t block) {
+            for (std::size_t i = block * kBlock, end = std::min(count, i + kBlock); i < end; ++i) {
+                const RiggedSkinInfluence& influence = skin.influences[i];
+                float y = 0.0F;
+                for (std::size_t k = 0; k < kMaximumSkinInfluences; ++k)
+                    if (influence.weights[k] > 0.0F) y += affine_point(joints[influence.joints[k]], skin.mesh.vertices[i].position).y * influence.weights[k];
+                floors[block] = std::min(floors[block], y);
+            }
+        });
+        for (const float low : floors) lowest = std::min(lowest, low);
     }
     return lowest;
 }

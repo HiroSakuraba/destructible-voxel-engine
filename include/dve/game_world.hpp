@@ -572,6 +572,9 @@ public:
     // For pictures only: a voxel object shrinks away as the camera nears it, so that debris and passing scraps do not fill
     // the view. Full size from `meters` away, gone nearer than a third of that. 0 turns it off. False without such an object.
     bool set_near_fade(GameObjectId id, float meters);
+    // The middle of the object's shape, from its origin, before it is turned: for turning a thing about its middle.
+    // Nothing for objects without a voxel or polygon shape.
+    [[nodiscard]] std::optional<Float3> local_middle(GameObjectId id) const;
     [[nodiscard]] std::size_t shard_count() const noexcept { return shards_.size(); }
     // Damage marks (dve/surface_marks.hpp): every carve, immediate or queued, leaves a crater
     // mark (soot, cracks, fresh interior) in the object's own space; fragments that break off

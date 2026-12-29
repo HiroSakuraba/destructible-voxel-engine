@@ -84,6 +84,9 @@ struct PlayerBootOptions {
     std::optional<std::string> loadSave;
     // Given to scripts as world.get_global values before they run, in every level (dve_player --set name=value).
     std::map<std::string, double> globals;
+    // Script files of the host's own, run after the startup script in every level (dve_player --script):
+    // for logging, testing and pictures without editing the game.
+    std::vector<std::filesystem::path> extraScripts;
     // Informational log lines (boot steps, Lua world.log output). Errors go to *error.
     std::function<void(std::string_view)> log;
 };

@@ -394,6 +394,36 @@ int l_set_rotation(lua_State* L) {
     return 1;
 }
 
+// world.get_middle(id) and world.set_middle(id, x, y, z [, rx, ry, rz]): where the middle of an object is, and
+// placing (and turning, in degrees as set_rotation) it by that middle instead of by its origin.
+int l_get_middle(lua_State* L) {
+    const auto id = static_cast<GameObjectId>(luaL_checkinteger(L, 1));
+    GameWorld& world = world_from_state(L);
+    const auto at = world.transform(id);
+    const auto local = world.local_middle(id);
+    if (!at || !local) { lua_pushnil(L); return 1; }
+    const Float3 turned = rotate(at->rotation, *local);
+    push_float3_table(L, Float3{at->position.x + turned.x, at->position.y + turned.y, at->position.z + turned.z});
+    return 1;
+}
+
+int l_set_middle(lua_State* L) {
+    const auto id = static_cast<GameObjectId>(luaL_checkinteger(L, 1));
+    const Float3 middle = check_float3(L, 2);
+    GameWorld& world = world_from_state(L);
+    const auto at = world.transform(id);
+    const auto local = world.local_middle(id);
+    bool placed = at && local;
+    if (placed) {
+        const bool turn = !lua_isnoneornil(L, 5);
+        const Quaternion rotation = turn ? quaternion_from_euler_xyz(multiply(check_float3(L, 5), 0.017453292519943295F)) : at->rotation;
+        const Float3 turned = rotate(rotation, *local);
+        placed = (!turn || world.set_rotation(id, rotation)) && world.set_position(id, {middle.x - turned.x, middle.y - turned.y, middle.z - turned.z});
+    }
+    lua_pushboolean(L, placed);
+    return 1;
+}
+
 int l_get_velocity(lua_State* L) {
     const auto id = static_cast<GameObjectId>(luaL_checkinteger(L, 1));
     const auto v = world_from_state(L).linear_velocity(id);
@@ -3617,7 +3647,7 @@ constexpr luaL_Reg kWorldFunctions[] = {
     {"get_position", l_get_position},
     {"set_position", l_set_position},
     {"get_rotation", l_get_rotation},
-    {"set_rotation", l_set_rotation},
+    {"set_rotation", l_set_rotation}, {"get_middle", l_get_middle}, {"set_middle", l_set_middle},
     {"get_velocity", l_get_velocity},
     {"set_velocity", l_set_velocity},
     {"apply_impulse", l_apply_impulse},

@@ -1181,6 +1181,11 @@ void test_voxel_shapes_from_lua() {
         world.make_voxels("plate", { size = { 24, 4, 24 }, voxel = .25, materials = { { color = "#ff0000" } }, fill = function() return 1 end })
         plate = world.spawn_voxels("plate", 10, 0, 10)
         assert(world.shatter(plate, 13, .5, 13, 1.5, { pieces = 12, seed = 3, life = .2 }) > 100, "nothing broke off")
+        local at = world.get_middle(plate)
+        assert(at and world.set_middle(plate, at.x, at.y, at.z, 0, 90, 0), "turning about the middle")
+        local after = world.get_middle(plate)
+        assert(math.abs(after.x - at.x) < .001 and math.abs(after.z - at.z) < .001, "the middle stays where it is")
+        assert(world.get_middle(999999) == nil and not world.set_middle(999999, 0, 0, 0), "there is nothing there")
         assert(world.set_near_fade(plate, 4) and not world.set_near_fade(999999, 4), "the near fade is for voxel objects there are")
     )", "shatter", &error));
     const std::size_t flying = world.shard_count(); CHECK(flying > 4U && flying <= 12U); CHECK(world.render_objects(1.0F).size() == 4U + flying);

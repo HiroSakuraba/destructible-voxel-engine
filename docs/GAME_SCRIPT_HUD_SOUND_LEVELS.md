@@ -64,3 +64,26 @@ radii further out). In C++: `GameWorld::shatter`.
 
 The pieces shrink away as the camera nears them (`near_fade`, 5 m; 0 keeps them whole). `world.set_near_fade(id, meters)`
 gives any voxel object the same: full size from `meters` away, gone nearer than a third of that.
+
+## Turning things about their middle
+
+`set_position` and `set_rotation` work from an object's origin, so a thing turned that way swings about its corner.
+`world.set_middle(id, x, y, z [, rx, ry, rz])` places it by the middle of its shape instead, turning it there if angles
+(degrees) are given: a rolling ball is one call a frame. `world.get_middle(id)` returns `{x=, y=, z=}`, or nil.
+
+## Testing and recording without editing the game
+
+`dve_player --script probe.lua` runs that file after the game's own scripts, in every level. It shares their globals and
+can add its own listeners:
+
+```lua
+local frame = 0
+world.on_tick(function(dt)
+    frame = frame + 1
+    if frame == 600 then world.take_picture("ten-seconds"); world.quit() end   -- pictures go to --shots <folder>
+end)
+```
+
+`dve_player --record ride.mp4` records every frame with ffmpeg, which must be on the PATH. Each frame is one fixed step
+(`--fixed-dt`, default 1/60 s), so the video plays at game speed however long the frames took; while recording, a
+window may run slower than real time. Sound is not recorded.

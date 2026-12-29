@@ -3619,6 +3619,25 @@ bool GameWorld::set_near_fade(GameObjectId id, float meters) {
     return true;
 }
 
+std::optional<Float3> GameWorld::local_middle(GameObjectId id) const {
+    const auto it = objects_.find(id);
+    if (it == objects_.end()) return std::nullopt;
+    const Object& object = it->second;
+    if (object.voxels) {
+        const auto bounds = object.voxels->occupied_bounds();
+        if (!bounds.valid) return std::nullopt;
+        const Float3 half = multiply(object.voxelScale, 0.5F * object.voxelSizeMeters);
+        return Float3{half.x * static_cast<float>(bounds.minimum.x + bounds.maximum.x + 1),
+                      half.y * static_cast<float>(bounds.minimum.y + bounds.maximum.y + 1),
+                      half.z * static_cast<float>(bounds.minimum.z + bounds.maximum.z + 1)};
+    }
+    if (object.polygon)
+        return multiply(Float3{object.polygon->bounds.minimum.x + object.polygon->bounds.maximum.x,
+                               object.polygon->bounds.minimum.y + object.polygon->bounds.maximum.y,
+                               object.polygon->bounds.minimum.z + object.polygon->bounds.maximum.z}, 0.5F);
+    return std::nullopt;
+}
+
 void GameWorld::step_shards(float dt) {
     for (std::size_t i = 0; i < shards_.size();) {
         Shard& s = shards_[i];

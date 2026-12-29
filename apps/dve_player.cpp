@@ -30,6 +30,7 @@
 #if defined(DVE_PLAYER_HAVE_AUDIO)
 #include "script_audio.hpp"
 #endif
+#include "video_writer.hpp"
 #include "dve/weather_climate.hpp"
 #include "dve/lightning.hpp"
 #if defined(DVE_PLAYER_HAVE_AUDIO)
@@ -162,6 +163,10 @@ window / rendering
                             graphics card
   --shots <folder>          write the pictures that scripts take (world.take_picture) there as <name>.png
   --set <name>=<number>     give scripts a number (world.get_global) before they run (repeatable)
+  --script <file.lua>       run this file after the game's own scripts, in every level (repeatable): it can add
+                            world.on_tick listeners to log, steer, take pictures or quit without editing the game
+  --record <video.mp4>      record every frame with ffmpeg (on the PATH); each frame is one fixed step
+                            (--fixed-dt), so the video plays at game speed. No sound
   --ao screen|voxel|off     vulkan: ambient occlusion method (default screen: depth-buffer
                             marching; voxel: rays through the scene voxel grid; off: none)
   --gi ambient|bounce|cascades
@@ -347,7 +352,8 @@ struct Options {
     std::optional<std::filesystem::path> windowScreenshot;
     std::optional<std::string> load;
     std::optional<std::filesystem::path> saveDirectory;
-    std::optional<std::filesystem::path> shots; std::map<std::string, double> globals;
+    std::optional<std::filesystem::path> shots, record; std::map<std::string, double> globals;
+    std::vector<std::filesystem::path> scripts;
 };
 
 bool parse_size(const std::string& text, std::uint32_t& width, std::uint32_t& height) {
@@ -621,6 +627,12 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
         } else if (argument == "--shots") {
             if (!(v = value()) || v->empty()) return bad("--shots needs a folder");
             options.shots = *v;
+        } else if (argument == "--record") {
+            if (!(v = value()) || v->empty()) return bad("--record needs a video file");
+            options.record = *v;
+        } else if (argument == "--script") {
+            if (!(v = value()) || v->empty()) return bad("--script needs a .lua file");
+            options.scripts.emplace_back(*v);
         } else if (argument == "--set") {
             if (!(v = value())) return bad("--set needs name=number");
             const auto equals = v->find('='); char* end = nullptr;
@@ -870,6 +882,7 @@ int run(int argc, char** argv) {
     bootOptions.saveDirectory = options.saveDirectory;
     bootOptions.loadSave = options.load;
     bootOptions.globals = options.globals;
+    bootOptions.extraScripts = options.scripts;
     std::unique_ptr<PlayerApp> app = PlayerApp::boot(std::move(content), bootOptions, &error);
     if (!app) {
         std::cerr << "dve_player: failed to start game: " << error << '\n';
@@ -1119,7 +1132,7 @@ int run(int argc, char** argv) {
         vulkanOptions.presentMode = options.vsync ? rhi::PresentMode::Fifo : rhi::PresentMode::Mailbox;
         // Frame hashes, reference images and screenshots read the rendered frame back.
         vulkanOptions.captureFrames = options.hash || !options.expectHashes.empty() || options.referenceImage ||
-                                      options.writeReference || options.screenshot || options.shots;
+                                      options.writeReference || options.screenshot || options.shots || options.record;
         const auto* skipReadback = std::getenv("DVE_HEADLESS_NO_READBACK");
         vulkanOptions.skipHeadlessReadback = options.headless && !options.load &&
             skipReadback && std::strcmp(skipReadback, "1") == 0;
@@ -1155,6 +1168,8 @@ int run(int argc, char** argv) {
     FrameTimes tickTimes;
     std::vector<GpuPassTimings> gpuFrames;
     std::uint64_t framesRendered = 0;
+    VideoWriter video;
+    const auto videoRate = static_cast<unsigned>(std::max(1.0F, std::round(1.0F / options.fixedDt)));
     const auto* traceFlag = std::getenv("DVE_FRAME_TRACE");
     const bool traceFrames = traceFlag && *traceFlag && std::strcmp(traceFlag, "0") != 0;
     if (traceFrames)
@@ -1421,6 +1436,10 @@ int run(int argc, char** argv) {
         if (captureWindow && blitter && options.windowScreenshot) blitter->request_screenshot(*options.windowScreenshot);
         if (!renderer->present(&error)) return false;
         const auto pictureStart = Clock::now();
+        if (options.record) {
+            const Rgba8Image* picture = renderer->readback(); std::string why = "there is no frame to record";
+            if (picture == nullptr || !video.write(*options.record, videoRate, *picture, why)) { error = "--record: " + why; return false; }
+        }
         for (const std::string& name : app->take_pictures()) {
             if (!options.shots) continue;
             const Rgba8Image* picture = renderer->readback(); std::string why; std::error_code ec; std::filesystem::create_directories(*options.shots, ec);
@@ -1616,7 +1635,8 @@ int run(int argc, char** argv) {
         while (!app->quit_requested()) {
             poll();
             const auto now = Clock::now();
-            const double elapsed = std::chrono::duration<double>(now - previous).count();
+            // Recording: one fixed step per frame, however long the frame took, so the video plays at game speed.
+            const double elapsed = options.record ? static_cast<double>(options.fixedDt) : std::chrono::duration<double>(now - previous).count();
             previous = now;
             cameraDt = static_cast<float>(elapsed);
             if (bench) { bench->update(elapsed); if (benchTitle != bench->title()) { benchTitle = bench->title(); host.set_window_title(benchTitle); std::cout << benchTitle << std::endl; } }
@@ -1650,6 +1670,11 @@ int run(int argc, char** argv) {
             if (spent < minimumFrameSeconds)
                 std::this_thread::sleep_for(std::chrono::duration<double>(minimumFrameSeconds - spent));
         }
+    }
+
+    if (video.open()) {
+        if (video.end()) std::cout << "record=" << options.record->string() << '\n';
+        else std::cerr << "dve_player: --record: ffmpeg could not finish " << options.record->string() << '\n';
     }
 
     // --- Report -----------------------------------------------------------------------------

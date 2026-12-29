@@ -234,11 +234,18 @@ bool PlayerApp::Impl::build_session(PlayerSession& out, const std::string& scene
         } else if (manifest.startupScript) {
             return fail("script '" + scriptPath + "' is missing");
         }
+        for (const std::filesystem::path& extra : options.extraScripts) {
+            if (!out.script->run_file(extra, &stepError)) return fail("script '" + extra.string() + "': " + stepError);
+            if (logSteps) log("script: " + extra.string());
+        }
+    } else if (!options.extraScripts.empty()) {
+        return fail("--script needs scripts to be on");
     } else if (logSteps) {
         log("script: disabled");
     }
 #else
     if (scriptPresent && logSteps) log("script: " + scriptPath + " skipped (built without Lua)");
+    if (!options.extraScripts.empty()) return fail("--script needs a player built with Lua");
 #endif
     out.prototype=std::make_unique<PrototypeGame>(*out.world);if(!out.prototype->start(&stepError))return fail("prototype: "+stepError);
     return true;

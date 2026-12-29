@@ -2,6 +2,7 @@
 #include "dve/render/light_kinds.hpp"
 #include "dve/render/image_denoiser.hpp"
 #include "dve/render/scene_lighting.hpp"
+#include "dve/render/polygon_lod.hpp"
 #include "dve/player/vulkan_player_renderer.hpp"
 #include "effects_scene.hpp"
 #include "effects_pass.hpp"
@@ -728,6 +729,7 @@ public:
     }
 
     bool render(const PlayerRenderView& view, std::string* error) override {
+        if (traceFrames_) traceStart_ = device_->statistics();
         device_->begin_frame();
         pass_weather(view); follow_lightning(view); skySun_.reset();
         if (!bolts_ && view.environment.lightKind == RenderEnvironment::LightKind::Scene && view.environment.more_lamps() == 0U && view.environment.vision.sight == RenderEnvironment::Sight::Visible && !view.weather && skyMix_ >= 1.0F && wet_ <= 0.0F) { weather_ = {}; flash_ = 0.0F; return render_seen(view, error); }
@@ -984,11 +986,14 @@ public:
                 sceneInstances_.push_back({&mesh->asset, draw.objectToWorld, &object, cell, object.id, true});
             } else if (object.kind == GameGeometryKind::Polygon && object.polygon != nullptr) {
                 if (add_crystal_object(object, {}, {})) { ++stats_.polygonInstances; continue; }
-                auto* mesh = polygon_mesh(*object.polygon, error);
+                const auto* selected = select_polygon(object, camera, view.camera.verticalFieldOfViewRadians);
+                if (selected != object.polygon) ++stats_.polygons.lodSelections;
+                auto* mesh = polygon_mesh(*selected, error);
                 if (mesh == nullptr) return false;
                 ++stats_.polygonInstances;
-                const CookedPolygonAsset* asset = mesh->bound ? mesh->bound.get() : object.polygon;
+                const CookedPolygonAsset* asset = mesh->bound ? mesh->bound.get() : selected;
                 render::LivePolygonDraw draw{mesh->mirror.get(), asset, 1U};
+                if (!mesh->bound && selected->deformation != 0U) draw.materialAsset = object.rigRestMesh;
                 draw.objectToWorld = rigid_matrix(object.transform); draw.heatCelsius = object.heatCelsius;
                 draw.castsShadow = object.castsShadow;
                 draws_.push_back(draw);
@@ -2416,14 +2421,27 @@ public:
         if (!rendered_) { set_error(error, "present() before render()"); return false; }
         const auto start = Clock::now();
         const bool capture = !swapchain_ || options_.captureFrames;
+        const bool readBack = options_.captureFrames || !options_.skipHeadlessReadback;
+        captured_ = false;
         if (options_.temporalAntiAliasing && aaResolved_ != frameIndex_ && !resolve_over_time(error)) return false;
         if (capture && !tonemap_into(capture_, ResourceState::RenderTarget, options_.temporalAntiAliasing ? aaCopyOffscreen_ : presentPipelineOffscreen_,
-                                     width_, height_, true, error, options_.temporalAntiAliasing)) return false;
+                                     width_, height_, readBack, error, options_.temporalAntiAliasing)) return false;
         stats_.resolveMilliseconds = milliseconds_since(start);
         if (swapchain_) {
             const auto presentStart = Clock::now();
             if (!present_swapchain(error)) return false;
             stats_.presentMilliseconds = milliseconds_since(presentStart);
+        }
+        if (traceFrames_) {
+            const auto end = device_->statistics();
+            auto& trace = stats_.trace;
+            trace.nativeSubmissions = end.nativeSubmissions - traceStart_.nativeSubmissions;
+            trace.uploadedBytes = end.uploadedBytes - traceStart_.uploadedBytes;
+            trace.readbackBytes = end.readbackBytes - traceStart_.readbackBytes;
+            trace.indexedDraws = end.indexedDrawsExecuted - traceStart_.indexedDrawsExecuted;
+            trace.triangles = end.indexedTrianglesSubmitted - traceStart_.indexedTrianglesSubmitted;
+            trace.fenceWaitMs = (end.nativeFenceWaitNs - traceStart_.nativeFenceWaitNs) / 1.0e6;
+            trace.idleWaitMs = (end.deviceIdleWaitNs - traceStart_.deviceIdleWaitNs) / 1.0e6;
         }
         return true;
     }
@@ -2816,6 +2834,44 @@ private:
         return &mesh;
     }
 
+    struct LodHistory {
+        const CookedPolygonAsset* base{};
+        std::uint64_t hash{};
+        render::PolygonLodChoice choice{};
+        std::uint64_t lastFrame{};
+    };
+
+    const CookedPolygonAsset* select_polygon(const GameRenderObject& object, const CameraFrame& camera,
+                                            float verticalFov) {
+        if (object.polygonLods.empty() || object.rigRestMesh || object.crystals) return object.polygon;
+        const auto& bounds = object.polygon->bounds;
+        const Float3 center = transform_point(object.transform, {
+            (bounds.minimum.x + bounds.maximum.x) * 0.5F,
+            (bounds.minimum.y + bounds.maximum.y) * 0.5F,
+            (bounds.minimum.z + bounds.maximum.z) * 0.5F});
+        const auto half = vsub(bounds.maximum, bounds.minimum);
+        const float radius = 0.5F * std::sqrt(vdot(half,half));
+        const float depth = vdot(vsub(center,camera.position),camera.forward);
+        if (!std::isfinite(radius) || !std::isfinite(depth) || depth <= camera.nearPlane + radius)
+            return object.polygon;
+        const float diameter = radius * float(height_) /
+            (depth * std::tan(0.5F * std::clamp(verticalFov, 0.001F, 3.1F)));
+        auto& history = polygonLods_[object.id];
+        const bool same = history.base == object.polygon && history.hash == object.polygon->contentHash;
+        const auto choice = render::choose_polygon_lod(object.polygon, object.polygonLods, diameter,
+                                                       same ? history.choice : render::PolygonLodChoice{});
+        history = {object.polygon, object.polygon->contentHash, choice, frameIndex_};
+        // Pin already resident sibling levels while the object remains visible.
+        // Only touch a cache entry after matching its current content.
+        for (const auto& level : object.polygonLods) {
+            if (!level.asset) continue;
+            const auto cached = polygonMeshes_.find(level.asset);
+            if (cached != polygonMeshes_.end() && cached->second.contentHash == level.asset->contentHash)
+                cached->second.lastFrame = frameIndex_;
+        }
+        return choice.asset;
+    }
+
     // What the materials of a mesh with its pictures bound to it are kept under. A bent mesh stands for the one it was bent
     // from, so characters of one model share their pictures, whichever pose each of them is seen in first.
     static std::uint64_t bound_content_hash(const CookedPolygonAsset& asset, CookedPolygonAsset& bound) {
@@ -2830,23 +2886,37 @@ private:
     PolygonMesh* polygon_mesh(const CookedPolygonAsset& asset, std::string* error) {
         auto& mesh = polygonMeshes_[&asset];
         mesh.lastFrame = frameIndex_;
-        if (mesh.mirror && mesh.contentHash == asset.contentHash) {
-            if (mesh.deformation == asset.deformation) return &mesh;
+        const bool compatible = mesh.mirror && mesh.contentHash == asset.contentHash;
+        if (compatible && mesh.deformation == asset.deformation) return &mesh;
+        const auto start = traceFrames_ ? Clock::now() : Clock::time_point{};
+        const auto before = mesh.mirror ? mesh.mirror->stats().uploadedBytes : 0;
+        if (compatible) {
             // Another pose of the same mesh: its materials and pictures stay where they are
             if (mesh.bound) { mesh.bound->vertices = asset.vertices; mesh.bound->bounds = asset.bounds; mesh.bound->deformation = asset.deformation; }
             if (!mesh.mirror->upload_vertices(mesh.bound ? *mesh.bound : asset, error)) return nullptr;
             mesh.deformation = asset.deformation;
-            return &mesh;
+        } else {
+            if (mesh.contentHash != 0U) forget_polygon_materials(mesh);
+            if (!mesh.mirror) mesh.mirror = std::make_unique<render::MeshRhiMirror>(*device_);
+            mesh.bound.reset();
+            if (std::any_of(asset.materials.begin(), asset.materials.end(), [](const VoxelMaterialDefinition& m) {
+                    return m.baseColorMap || m.ormMap || m.emissiveMap || m.normalMap;
+                })) {
+                auto copy = std::make_unique<CookedPolygonAsset>(asset);
+                if (render::bind_voxel_texture_maps(*copy)) {
+                    copy->contentHash = bound_content_hash(asset, *copy);
+                    mesh.bound = std::move(copy);
+                }
+            }
+            if (!mesh.mirror->upload(mesh.bound ? *mesh.bound : asset, error)) return nullptr;
+            mesh.contentHash = asset.contentHash;
+            mesh.deformation = asset.deformation;
         }
-        if (mesh.contentHash != 0U) forget_polygon_materials(mesh);
-        if (!mesh.mirror) mesh.mirror = std::make_unique<render::MeshRhiMirror>(*device_);
-        mesh.bound.reset();
-        if (std::any_of(asset.materials.begin(), asset.materials.end(), [](const VoxelMaterialDefinition& m) { return m.baseColorMap || m.ormMap || m.emissiveMap || m.normalMap; })) {
-            auto copy = std::make_unique<CookedPolygonAsset>(asset);
-            if (render::bind_voxel_texture_maps(*copy)) { copy->contentHash = bound_content_hash(asset, *copy); mesh.bound = std::move(copy); }
+        if (traceFrames_) {
+            ++stats_.trace.polygonUploads;
+            stats_.trace.polygonBytes += mesh.mirror->stats().uploadedBytes - before;
+            stats_.trace.polygonMs += milliseconds_since(start);
         }
-        if (!mesh.mirror->upload(mesh.bound ? *mesh.bound : asset, error)) return nullptr;
-        mesh.contentHash = asset.contentHash; mesh.deformation = asset.deformation;
         return &mesh;
     }
 
@@ -2907,6 +2977,7 @@ private:
     // no longer exist (re-meshed voxels, despawned objects) so they do not accumulate.
     void forget_asset(std::uint64_t contentHash) {
         if (!live_.valid()) return;
+        if (traceFrames_) ++stats_.trace.invalidations;
         std::string ignored;
         if (live_.mainMaterials) (void)live_.mainMaterials->invalidate_asset(contentHash, &ignored);
         if (live_.shadowMaterials) (void)live_.shadowMaterials->invalidate_asset(contentHash, &ignored);
@@ -2921,6 +2992,7 @@ private:
     }
 
     void prune_caches() {
+        std::erase_if(polygonLods_, [this](const auto& item) { return item.second.lastFrame != frameIndex_; });
         bool idle = false;
         if (crystals_) for (const std::uint64_t hash : crystals_->prune()) forget_asset(hash);
         for (auto it = voxelMeshes_.begin(); it != voxelMeshes_.end();) {
@@ -3774,6 +3846,7 @@ private:
     bool surfaceRecords_{};
     std::unordered_map<GameObjectId, VoxelMesh> voxelMeshes_;
     std::unordered_map<const CookedPolygonAsset*, PolygonMesh> polygonMeshes_;
+    std::unordered_map<GameObjectId, LodHistory> polygonLods_;
     std::vector<render::LivePolygonDraw> draws_;
     std::uint64_t frameIndex_{};
     float exposure_{1.0F};
@@ -3808,6 +3881,11 @@ private:
     std::vector<std::uint32_t> rtpWords_;
     bool rtpActive_{};
     PlayerRenderStats stats_{};
+    const bool traceFrames_ = [] {
+        const auto* flag = std::getenv("DVE_FRAME_TRACE");
+        return flag && *flag && std::strcmp(flag, "0") != 0;
+    }();
+    rhi::DeviceStatistics traceStart_{};
 };
 
 } // namespace

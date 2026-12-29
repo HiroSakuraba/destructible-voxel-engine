@@ -507,6 +507,10 @@ struct DeviceStatistics {
     std::uint64_t barriersExecuted{};
     std::uint64_t uploadedBytes{};
     std::uint64_t readbackBytes{};
+    // Native submissions include staging transfers. Timings are opt-in.
+    std::uint64_t nativeSubmissions{};
+    std::uint64_t nativeFenceWaitNs{};
+    std::uint64_t deviceIdleWaitNs{};
 };
 
 enum class PipelineBuildState : std::uint8_t { Building, Ready, Failed };

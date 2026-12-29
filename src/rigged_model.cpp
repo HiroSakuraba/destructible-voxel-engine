@@ -588,6 +588,10 @@ struct RigInstance::PartState {
     std::uint64_t bvhRevision{};
     bool visible{true};
     [[nodiscard]] const CookedPolygonAsset& mesh() const noexcept { return own ? *own : *source; }
+    void prepare_deformation() {
+        if (bent && bentRevision != 0) return;
+        bent = std::make_unique<CookedPolygonAsset>(mesh());
+    }
 };
 
 RigInstance::RigInstance(std::shared_ptr<const RiggedModelAsset> model) : model_(std::move(model)) {
@@ -835,7 +839,7 @@ bool RigInstance::set_part_visible(std::string_view name, bool visible) {
 void RigInstance::update_skin() {
     PartState& part = parts_.back();
     if (part.bent && part.bentRevision == poseRevision_) return;
-    if (!part.bent || part.bentRevision == 0U) part.bent = std::make_unique<CookedPolygonAsset>(part.mesh());
+    part.prepare_deformation();
     skin_mesh(*model_->skin, pose_, *part.bent);
     mark_polygon_asset_bent(part.mesh(), *part.bent);
     part.bentRevision = poseRevision_;
@@ -846,18 +850,24 @@ void RigInstance::draw_items(float alpha, std::vector<RigDrawItem>& output) {
     const bool blend = previous_.size() == pose_.size() && alpha < 1.0F;
     for (PartState& part : parts_) {
         if (!part.visible) continue;
-        if (part.bone == kInvalidBoneIndex) { update_skin(); output.push_back({part.bent.get(), {}}); continue; }
+        if (part.bone == kInvalidBoneIndex) {
+            update_skin();
+            output.push_back({part.bent.get(), {}, &part.mesh()});
+            continue;
+        }
         const AffineTransform drawn = compose_affine(pose_[part.bone], restDraw_[part.bone]);
         RigDrawItem item{&part.mesh(), affine_rigid_part(drawn)};
         if (!affine_is_rigid(drawn)) {
             const AffineTransform bend = compose_affine(*inverse_affine(make_affine(item.transform)), drawn);
             if (!part.bent || part.bentRevision == 0U || !near_equal(bend, part.bend)) {
-                if (!part.bent || part.bentRevision == 0U) part.bent = std::make_unique<CookedPolygonAsset>(part.mesh());
+                part.prepare_deformation();
                 transform_mesh(part.mesh(), bend, *part.bent);
+
                 part.bend = bend;
                 part.bentRevision = poseRevision_;
             }
             item.mesh = part.bent.get();
+            item.restMesh = &part.mesh();
         }
         if (blend)
             item.transform = interpolate_rigid_transform(

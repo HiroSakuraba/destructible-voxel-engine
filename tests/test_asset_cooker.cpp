@@ -1,5 +1,9 @@
 #include "dve/asset_cooker.hpp"
 #include "dve/dvox.hpp"
+#include "dve/editor_materials.hpp"
+#include "dve/mapsynth.hpp"
+#include "dve/peel.hpp"
+#include <png.h>
 
 #include <bit>
 #include <cstddef>
@@ -440,7 +444,7 @@ void test_glb_embedded_png_texture(const std::filesystem::path& temp) {
         << R"({"asset":{"version":"2.0"},"buffers":[{"byteLength":)" << binary.size()
         << R"(}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":48},{"buffer":0,"byteOffset":48,"byteLength":32},{"buffer":0,"byteOffset":80,"byteLength":12},{"buffer":0,"byteOffset":)"
         << imageOffset << R"(,"byteLength":)" << png.size()
-        << R"(}],"accessors":[{"bufferView":0,"componentType":5126,"count":4,"type":"VEC3"},{"bufferView":1,"componentType":5126,"count":4,"type":"VEC2"},{"bufferView":2,"componentType":5123,"count":6,"type":"SCALAR"}],"images":[{"bufferView":3,"mimeType":"image/png"}],"samplers":[{"magFilter":9728,"minFilter":9728,"wrapS":33071,"wrapT":33071}],"textures":[{"source":0,"sampler":0}],"materials":[{"pbrMetallicRoughness":{"baseColorTexture":{"index":0},"metallicFactor":0,"roughnessFactor":1}}],"meshes":[{"primitives":[{"attributes":{"POSITION":0,"TEXCOORD_0":1},"indices":2,"material":0}]}],"nodes":[{"mesh":0}],"scenes":[{"nodes":[0]}],"scene":0})";
+        << R"(}],"accessors":[{"bufferView":0,"componentType":5126,"count":4,"type":"VEC3"},{"bufferView":1,"componentType":5126,"count":4,"type":"VEC2"},{"bufferView":2,"componentType":5123,"count":6,"type":"SCALAR"}],"images":[{"bufferView":3,"mimeType":"image/png"}],"samplers":[{"magFilter":9728,"minFilter":9728,"wrapS":33071,"wrapT":33071}],"textures":[{"source":0,"sampler":0}],"materials":[{"pbrMetallicRoughness":{"baseColorTexture":{"index":0},"metallicFactor":0,"roughnessFactor":1,"metallicRoughnessTexture":{"index":0}},"occlusionTexture":{"index":0,"strength":0.4}}],"meshes":[{"primitives":[{"attributes":{"POSITION":0,"TEXCOORD_0":1},"indices":2,"material":0}]}],"nodes":[{"mesh":0}],"scenes":[{"nodes":[0]}],"scene":0})";
     std::string json = jsonStream.str();
     while ((json.size() & 3U) != 0U) json.push_back(' ');
 
@@ -462,6 +466,8 @@ void test_glb_embedded_png_texture(const std::filesystem::path& temp) {
     }
     const dve::ImportedModelResult imported = dve::import_model(path);
     require(imported.success, "GLB buffer-view PNG texture must import");
+    const auto polygon=dve::cook_polygon_scene(imported.scene);
+    require(polygon.materialBindings.at(0).ormOcclusionStrength==0.4F,"GLB packed AO strength");
     require(imported.scene.images.size() == 1 && imported.scene.images[0].width == 4 &&
                 imported.scene.images[0].height == 4,
             "embedded GLB PNG dimensions mismatch");
@@ -652,6 +658,99 @@ void test_multi_object_cooking(const std::filesystem::path& temp) {
 }
 
 
+void test_mapsynth(const std::filesystem::path& temp) {
+    const auto file = [&](const std::string& channel) {
+        return temp / ("rock_face_04_" + channel + "_2.png");
+    };
+    auto write = [&](const char* channel, unsigned format, const void* data) {
+        png_image image{};
+        image.version = PNG_IMAGE_VERSION;
+        image.width = image.height = 2;
+        image.format = format;
+        require(png_image_write_to_file(&image, file(channel).string().c_str(), 0, data, 0, nullptr) != 0,
+                "MapSynth PNG fixture");
+    };
+    const std::uint8_t diffuse[]{128,64,32, 1,2,3, 4,5,6, 7,8,9};
+    const std::uint8_t normal[]{128,240,180, 128,128,255, 128,128,255, 128,128,255};
+    const std::uint8_t rough[]{17,64,128,255};
+    const std::uint16_t height[]{0,16384,32768,65535};
+    write("diff", PNG_FORMAT_RGB, diffuse);
+    write("nor_gl", PNG_FORMAT_RGB, normal);
+    write("rough", PNG_FORMAT_GRAY, rough);
+    std::string error;
+    require(!dve::import_mapsynth(file("diff"),2,&error), "missing displacement rejected");
+    write("disp", PNG_FORMAT_LINEAR_Y, height);
+    const std::uint8_t flora[]{128,64,32,17, 1,2,3,64, 4,5,6,128, 7,8,9,255};
+    write("flora", PNG_FORMAT_RGBA, flora);
+    const auto packed = dve::import_mapsynth_flora(file("flora"),file("nor_gl"),2,&error);
+    require(packed && packed->baseColorMap->rgba8[3]==255 && packed->ormMap->rgba8[1]==17 &&
+            packed->ormMap->rgba8[9]==128 && !packed->heightMap,"Flora linear roughness and opaque color");
+    require(packed->normalMap->rgba8[1]==240,"Flora preserves normal direction");
+    const auto peelPath=temp/"wall.png";
+    std::filesystem::copy_file(file("diff"),peelPath);
+    std::filesystem::copy_file(file("nor_gl"),temp/"wall_normal.png");
+    std::filesystem::copy_file(file("rough"),temp/"wall_roughness.png");
+    std::filesystem::copy_file(file("rough"),temp/"wall_ao.png");
+    std::filesystem::copy_file(file("rough"),temp/"wall_height.png");
+    const auto peel=dve::import_peel(peelPath,2,&error);
+    require(peel && peel->ormMap->rgba8[0]==17 && peel->ormMap->rgba8[1]==17 &&
+            peel->ormMap->rgba8[2]==0 && peel->heightMap->rgba8[4]==64,"Peel loose maps");
+    const auto edges=dve::read_mapsynth_edges(file("disp"),2);
+    require(std::abs(edges.front()+0.01F)<1e-7F && std::abs(edges.back()-0.01F)<1e-7F &&
+            std::abs(edges[2])<1e-6F,"masonry edge distances in metres");
+    require(dve::mapsynth_tile_meters(file("diff")) == 2, "rock size");
+    const auto material = dve::import_mapsynth(file("diff"),2,&error);
+    require(material.has_value(), error.c_str());
+    const auto levels=dve::bake_mapsynth_lods(*material,file("disp"),{});
+    require(levels[0].indices.size()==24 && levels[1].indices.size()==6 &&
+            levels[2].images.empty(),"relief, mapped plane, proxy");
+    require(levels[0].images[0].rgba8==levels[1].images[0].rgba8,"same albedo at both mapped levels");
+    for (const auto& mesh : levels) {
+        for (std::size_t i=0;i<mesh.indices.size();i+=3) {
+            const auto a=mesh.vertices[mesh.indices[i]].position;
+            const auto b=mesh.vertices[mesh.indices[i+1]].position;
+            const auto c=mesh.vertices[mesh.indices[i+2]].position;
+            require((b.x-a.x)*(c.y-a.y)>(b.y-a.y)*(c.x-a.x),"positive relief winding");
+        }
+    }
+    require(material->normalMap->rgba8[1] == 240, "OpenGL normal green");
+    require(material->ormMap->rgba8[0] == 255 && material->ormMap->rgba8[1] == 17 &&
+            material->ormMap->rgba8[2] == 0, "packed ORM");
+    require(material->heightMap->rgba8[4] == 64 && material->heightMap->rgba8[8] == 128,
+            "linear height");
+    auto library = dve::editor::EditorMaterialLibrary::make_default();
+    const auto id = library.next_available_id();
+    require(library.upsert({id,*material,false}, &error), "insert MapSynth material");
+    const auto path = temp / "mapsynth.dvematerials";
+    require(library.save(path,&error), "write MapSynth library");
+    auto loaded = dve::editor::EditorMaterialLibrary::load(path,&error);
+    require(loaded && loaded->find(id) && loaded->find(id)->definition.heightMap &&
+            loaded->find(id)->definition.heightMap->rgba8 == material->heightMap->rgba8,
+            "MapSynth library round trip");
+    dve::CookedPolygonAsset mesh;
+    mesh.materials.emplace_back();
+    mesh.materialBindings.emplace_back();
+    mesh.vertices = {{{0,0,0},{0,0,1}},{{1,0,0},{0,0,1}},{{0,1,0},{0,0,1}}};
+    mesh.indices = {0,1,2};
+    mesh.submeshes = {{"test",0,3,0}};
+    mesh.bounds = {{0,0,0},{1,1,0}};
+    require(!dve::apply_mapsynth(mesh,1,*material,&error) && mesh.images.empty(), "invalid slot");
+    auto wall=mesh;
+    require(dve::apply_peel(wall,0,*peel,&error),"bind Peel");
+    const auto encoded=dve::encode_dmesh(wall,&error);
+    require(encoded.has_value(),error.c_str());
+    const auto restored=dve::read_dmesh(*encoded);
+    require(restored && restored.asset.materialBindings[0].ormOcclusionStrength==1 &&
+            restored.asset.contentHash==wall.contentHash,"Peel AO binding round trip");
+    require(dve::apply_mapsynth(mesh,0,*material,&error), "apply MapSynth");
+    const auto meshPath = temp / "mapsynth.dmesh";
+    require(dve::write_dmesh(meshPath,mesh,&error), "write textured mesh");
+    const auto decoded = dve::read_dmesh(meshPath);
+    require(decoded && decoded.asset.images.size()==4 &&
+            decoded.asset.materialBindings[0].height.texture.has_value() &&
+            decoded.asset.contentHash == mesh.contentHash, "MapSynth mesh round trip");
+}
+
 void test_non_rigid_collision_transform_rejected() {
     dve::ImportedScene scene = make_cube_scene();
     scene.name = "ShearedScene";
@@ -689,6 +788,7 @@ int main() {
         test_jpeg_texture_import(temp);
         test_multi_object_cooking(temp);
         test_non_rigid_collision_transform_rejected();
+        test_mapsynth(temp);
         std::filesystem::remove_all(temp);
         std::cout << "dve_asset_cooker_tests: PASS\n";
         return 0;

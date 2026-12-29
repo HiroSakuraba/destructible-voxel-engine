@@ -1,4 +1,5 @@
 #include "dve/polygon_asset.hpp"
+#include "polygon_hash.hpp"
 #include "dve/polygon_tangents.hpp"
 #include "dve/master_material.hpp"
 #include "dve/voxel_normal_map.hpp"
@@ -25,7 +26,7 @@ namespace {
 
 constexpr std::array<char, 8> kMagic{'D','V','E','M','E','S','H','1'};
 constexpr std::uint16_t kMajor = 1;
-constexpr std::uint16_t kMinor = 10;   // 9: solid-texture surface patterns (no new fields); 10: layer rules, anti-tiling
+constexpr std::uint16_t kMinor = 11;   // 11: explicit packed ORM occlusion strength
 // Files without material optics are still written as v1.3 (byte-identical to before).
 constexpr std::uint16_t kMinorWithoutOptics = 3;
 constexpr std::uint64_t kFnvOffset = 1469598103934665603ULL;
@@ -370,7 +371,7 @@ VoxelMaterialDefinition convert_material(const ImportedMaterial& in){
 
 } // namespace
 
-std::uint64_t polygon_asset_content_hash(const CookedPolygonAsset& a) noexcept {
+std::uint64_t detail::polygon_material_prefix(const CookedPolygonAsset& a) noexcept {
     std::uint64_t h=kFnvOffset;hash_scalar(h,a.objectId);hash_scalar(h,static_cast<std::uint64_t>(a.materials.size()));
     for(const auto& m:a.materials)hash_material(h,m);
     hash_scalar(h,static_cast<std::uint64_t>(a.materialBindings.size()));
@@ -381,6 +382,10 @@ std::uint64_t polygon_asset_content_hash(const CookedPolygonAsset& a) noexcept {
         hash_mapping_settings(h,b.mapping); hash_texture_binding(h,b.height);
         hash_texture_binding(h,b.detailBaseColor); hash_texture_binding(h,b.detailNormal);
         hash_texture_binding(h,b.detailRoughness); hash_scalar(h,b.detailNormalScale);
+        if (b.ormOcclusionStrength != 0.0F) {
+            hash_scalar(h,0x414F3131U);
+            hash_scalar(h,b.ormOcclusionStrength);
+        }
         // Preserve v1.0-v1.2 content hashes when no v1.3 layer bindings are authored.
         // The marker makes non-empty extension data unambiguous without invalidating legacy assets.
         if (!b.layers.empty()) {
@@ -392,10 +397,18 @@ std::uint64_t polygon_asset_content_hash(const CookedPolygonAsset& a) noexcept {
     hash_scalar(h,static_cast<std::uint64_t>(a.images.size()));for(const auto& im:a.images){hash_string(h,im.name);hash_string(h,im.mimeType);hash_scalar(h,im.width);hash_scalar(h,im.height);hash_scalar(h,static_cast<std::uint64_t>(im.rgba8.size()));for(auto v:im.rgba8)hash_byte(h,v);}
     hash_scalar(h,static_cast<std::uint64_t>(a.samplers.size()));for(const auto& s:a.samplers){hash_scalar(h,static_cast<std::uint16_t>(s.wrapS));hash_scalar(h,static_cast<std::uint16_t>(s.wrapT));hash_scalar(h,static_cast<std::uint16_t>(s.minFilter));hash_scalar(h,static_cast<std::uint16_t>(s.magFilter));}
     hash_scalar(h,static_cast<std::uint64_t>(a.textures.size()));for(const auto& t:a.textures){hash_string(h,t.name);hash_scalar(h,t.imageIndex);hash_scalar(h,t.samplerIndex.has_value());if(t.samplerIndex)hash_scalar(h,*t.samplerIndex);}
+    return h;
+}
+
+std::uint64_t detail::polygon_geometry_hash(const CookedPolygonAsset& a, std::uint64_t h) noexcept {
     hash_scalar(h,static_cast<std::uint64_t>(a.vertices.size()));for(const auto& v:a.vertices){hash_float3(h,v.position);hash_float3(h,v.normal);hash_float4(h,v.tangent);hash_scalar(h,v.texcoord.x);hash_scalar(h,v.texcoord.y);hash_scalar(h,v.texcoord1.x);hash_scalar(h,v.texcoord1.y);hash_float4(h,v.color);}
     hash_scalar(h,static_cast<std::uint64_t>(a.indices.size()));for(auto i:a.indices)hash_scalar(h,i);
     hash_scalar(h,static_cast<std::uint64_t>(a.submeshes.size()));for(const auto& s:a.submeshes){hash_string(h,s.name);hash_scalar(h,s.firstIndex);hash_scalar(h,s.indexCount);hash_scalar(h,s.materialIndex);}
     hash_float3(h,a.bounds.minimum);hash_float3(h,a.bounds.maximum);return h;
+}
+
+std::uint64_t polygon_asset_content_hash(const CookedPolygonAsset& a) noexcept {
+    return detail::polygon_geometry_hash(a, detail::polygon_material_prefix(a));
 }
 
 std::uint64_t polygon_geometry_key(const CookedPolygonAsset& a) noexcept {
@@ -435,6 +448,9 @@ PolygonAssetValidationResult validate_polygon_asset(const CookedPolygonAsset& a)
            !finite(b.detailNormalScale)||b.detailNormalScale<0.0F||b.detailNormalScale>8.0F)
             return fail(PolygonAssetErrorCode::InvalidMaterial,"material texture controls are invalid");
         std::string mappingError;
+        if (!(b.ormOcclusionStrength >= 0 && b.ormOcclusionStrength <= 1) ||
+            (b.ormOcclusionStrength>0 && !b.metallicRoughness.texture))
+            return fail(PolygonAssetErrorCode::InvalidMaterial,"invalid packed occlusion binding");
         if(!validate_material_mapping_settings(b.mapping,&mappingError))
             return fail(PolygonAssetErrorCode::InvalidMaterial,"material mapping is invalid: "+mappingError);
         if(!valid_texture_binding(b.baseColor,a)||!valid_texture_binding(b.metallicRoughness,a)||
@@ -482,6 +498,13 @@ CookedPolygonAsset cook_polygon_scene(const ImportedScene& scene,const PolygonCo
             binding.doubleSided=m.doubleSided;binding.alphaCutoff=std::clamp(m.alphaCutoff,0.0F,1.0F);
             binding.baseColor={m.baseColorTexture,m.baseColorTexcoord,PolygonTextureColorSpace::Srgb};
             binding.metallicRoughness={m.metallicRoughnessTexture,m.metallicRoughnessTexcoord,PolygonTextureColorSpace::Linear};
+            if (options.preserveTextures && m.occlusionTexture && m.occlusionStrength>0) {
+                if (m.occlusionTexture==m.metallicRoughnessTexture && m.occlusionTexcoord==m.metallicRoughnessTexcoord)
+                    binding.ormOcclusionStrength=m.occlusionStrength;
+                else if (diagnostics)
+                    diagnostics->push_back({ImportDiagnostic::Severity::Warning,"AO_REQUIRES_PACKED_ORM",
+                        "Occlusion must share the metallic/roughness texture and UV set."});
+            }
             binding.normal={m.normalTexture,m.normalTexcoord,PolygonTextureColorSpace::Linear};binding.normalScale=std::clamp(m.normalScale,0.0F,8.0F);
             binding.emissive={m.emissiveTexture,m.emissiveTexcoord,PolygonTextureColorSpace::Srgb};
             binding.opacity={m.opacityTexture,m.opacityTexcoord,PolygonTextureColorSpace::Linear};
@@ -513,7 +536,7 @@ CookedPolygonAsset cook_polygon_scene(const ImportedScene& scene,const PolygonCo
 }
 
 std::optional<std::vector<std::byte>> encode_dmesh(const CookedPolygonAsset& input,std::string* error){
-    try{CookedPolygonAsset a=input;a.deformation=0;a.contentHash=polygon_asset_content_hash(a);const auto valid=validate_polygon_asset(a);if(!valid)throw std::runtime_error(valid.message);const bool extended=std::any_of(a.materials.begin(),a.materials.end(),[](const auto& m){return !m.preset.id.empty() || material_has_normal_map(m);});const bool details=std::any_of(a.materials.begin(),a.materials.end(),[](const auto& m){return m.surfaceDetail.pattern!=SurfacePattern::NoPattern;});const bool sheen=std::any_of(a.materials.begin(),a.materials.end(),[](const auto& m){return material_has_sheen(m);});const bool irid=std::any_of(a.materials.begin(),a.materials.end(),[](const auto& m){return material_has_iridescence(m);});const bool solid=std::any_of(a.materials.begin(),a.materials.end(),[](const auto& m){return surface_pattern_is_solid_texture(m.surfaceDetail.pattern);});const bool rules=std::any_of(a.materials.begin(),a.materials.end(),[](const auto& m){return material_has_rules(m);});const std::uint16_t minor=rules?10:solid?9:irid?8:sheen?7:details?6:extended?5:std::any_of(a.materials.begin(),a.materials.end(),[](const auto& m){return material_has_optics(m);})?4:kMinorWithoutOptics;Writer w;w.bytes(kMagic.data(),kMagic.size());w.u16(kMajor);w.u16(minor);w.u64(a.objectId);w.u64(a.contentHash);w.u32(static_cast<std::uint32_t>(a.materials.size()));w.u32(static_cast<std::uint32_t>(a.images.size()));w.u32(static_cast<std::uint32_t>(a.samplers.size()));w.u32(static_cast<std::uint32_t>(a.textures.size()));w.u64(a.vertices.size());w.u64(a.indices.size());w.u32(static_cast<std::uint32_t>(a.submeshes.size()));w.u32(0);
+    try{CookedPolygonAsset a=input;a.deformation=0;a.contentHash=polygon_asset_content_hash(a);const auto valid=validate_polygon_asset(a);if(!valid)throw std::runtime_error(valid.message);const bool extended=std::any_of(a.materials.begin(),a.materials.end(),[](const auto& m){return !m.preset.id.empty() || material_has_normal_map(m);});const bool details=std::any_of(a.materials.begin(),a.materials.end(),[](const auto& m){return m.surfaceDetail.pattern!=SurfacePattern::NoPattern;});const bool sheen=std::any_of(a.materials.begin(),a.materials.end(),[](const auto& m){return material_has_sheen(m);});const bool irid=std::any_of(a.materials.begin(),a.materials.end(),[](const auto& m){return material_has_iridescence(m);});const bool solid=std::any_of(a.materials.begin(),a.materials.end(),[](const auto& m){return surface_pattern_is_solid_texture(m.surfaceDetail.pattern);});const bool rules=std::any_of(a.materials.begin(),a.materials.end(),[](const auto& m){return material_has_rules(m);});const std::uint16_t minor=std::any_of(a.materialBindings.begin(),a.materialBindings.end(),[](const auto& b){return b.ormOcclusionStrength>0;})?11:rules?10:solid?9:irid?8:sheen?7:details?6:extended?5:std::any_of(a.materials.begin(),a.materials.end(),[](const auto& m){return material_has_optics(m);})?4:kMinorWithoutOptics;Writer w;w.bytes(kMagic.data(),kMagic.size());w.u16(kMajor);w.u16(minor);w.u64(a.objectId);w.u64(a.contentHash);w.u32(static_cast<std::uint32_t>(a.materials.size()));w.u32(static_cast<std::uint32_t>(a.images.size()));w.u32(static_cast<std::uint32_t>(a.samplers.size()));w.u32(static_cast<std::uint32_t>(a.textures.size()));w.u64(a.vertices.size());w.u64(a.indices.size());w.u32(static_cast<std::uint32_t>(a.submeshes.size()));w.u32(0);
         for(std::size_t i=0;i<a.materials.size();++i){
             write_material(w,a.materials[i],minor);const auto& b=a.materialBindings[i];
             w.u8(b.doubleSided?1U:0U);w.u8(0);w.u16(0);w.f32(b.alphaCutoff);w.f32(b.normalScale);
@@ -524,6 +547,7 @@ std::optional<std::vector<std::byte>> encode_dmesh(const CookedPolygonAsset& inp
             write_texture_binding(w,b.detailRoughness);w.f32(b.detailNormalScale);
             w.u8(static_cast<std::uint8_t>(b.layers.size())); w.u8(0U); w.u16(0U);
             for (const auto& layer : b.layers) write_material_layer_binding(w, layer);
+            if (minor>=11U) w.f32(b.ormOcclusionStrength);
         }
         for(const auto& im:a.images){w.string(im.name);w.string(im.mimeType);w.u32(im.width);w.u32(im.height);w.u64(im.rgba8.size());if(!im.rgba8.empty())w.bytes(im.rgba8.data(),im.rgba8.size());}
         for(const auto& s:a.samplers){w.u16(static_cast<std::uint16_t>(s.wrapS));w.u16(static_cast<std::uint16_t>(s.wrapT));w.u16(static_cast<std::uint16_t>(s.minFilter));w.u16(static_cast<std::uint16_t>(s.magFilter));}
@@ -575,6 +599,7 @@ void decode_dmesh(std::span<const std::byte> data,PolygonAssetReadResult& result
                     if (minor >= 3U) { const auto layerCount = r.u8(); (void)r.u8(); (void)r.u16();
                         if (layerCount > kMaximumVoxelMaterialLayers) throw std::runtime_error("DMESH material layer binding limit exceeded");
                         b.layers.reserve(layerCount); for (std::uint8_t layerIndex = 0; layerIndex < layerCount; ++layerIndex) b.layers.push_back(read_material_layer_binding(r)); }}}
+            if (minor>=11U) b.ormOcclusionStrength=r.f32();
             result.asset.materialBindings.push_back(b);
         }
         result.asset.images.reserve(imageCount);std::uint64_t totalImageBytes=0;for(std::uint32_t i=0;i<imageCount;++i){PolygonImage im;im.name=r.string();im.mimeType=r.string();im.width=r.u32();im.height=r.u32();const auto bytes=r.u64();if(bytes>kMaximumImageBytes-totalImageBytes||bytes>r.remaining())throw std::runtime_error("DMESH image payload exceeds limit");totalImageBytes+=bytes;im.rgba8.resize(static_cast<std::size_t>(bytes));if(bytes)r.bytes(im.rgba8.data(),im.rgba8.size());result.asset.images.push_back(std::move(im));}

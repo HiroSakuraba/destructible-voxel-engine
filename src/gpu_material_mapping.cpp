@@ -1,4 +1,5 @@
 #include "dve/gpu_material_mapping.hpp"
+#include <bit>
 
 namespace dve {
 namespace {
@@ -40,6 +41,10 @@ GpuPolygonMaterialMappingRecord pack_gpu_polygon_material_mapping(
         : material.detailNormal.texture ? material.detailNormal.texcoord
                                         : material.detailRoughness.texcoord;
     record.mappingFlags = material.doubleSided ? kGpuMaterialMappingDoubleSided : 0U;
+    if (material.ormOcclusionStrength > 0.0F) {
+        record.mappingFlags |= kGpuMaterialMappingVoxelOrmOcclusion;
+        record.reserved2 = std::bit_cast<std::uint32_t>(material.ormOcclusionStrength);
+    }
     if (material.baseColor.colorSpace == PolygonTextureColorSpace::Srgb)
         record.mappingFlags |= kGpuMaterialMappingBaseColorSrgb;
     if (material.emissive.colorSpace == PolygonTextureColorSpace::Srgb)

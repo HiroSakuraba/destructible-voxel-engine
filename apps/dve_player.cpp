@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <chrono>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <iomanip>
 #include <fstream>
@@ -1051,6 +1052,9 @@ int run(int argc, char** argv) {
         // Frame hashes, reference images and screenshots read the rendered frame back.
         vulkanOptions.captureFrames = options.hash || !options.expectHashes.empty() || options.referenceImage ||
                                       options.writeReference || options.screenshot;
+        const auto* skipReadback = std::getenv("DVE_HEADLESS_NO_READBACK");
+        vulkanOptions.skipHeadlessReadback = options.headless && !options.load &&
+            skipReadback && std::strcmp(skipReadback, "1") == 0;
         renderer = make_vulkan_player_renderer(vulkanOptions, &error);
         if (!renderer) {
             std::cerr << "dve_player: --renderer vulkan unavailable: " << error
@@ -1083,6 +1087,12 @@ int run(int argc, char** argv) {
     FrameTimes tickTimes;
     std::vector<GpuPassTimings> gpuFrames;
     std::uint64_t framesRendered = 0;
+    const auto* traceFlag = std::getenv("DVE_FRAME_TRACE");
+    const bool traceFrames = traceFlag && *traceFlag && std::strcmp(traceFlag, "0") != 0;
+    if (traceFrames)
+        std::cout << "frame_trace,frame,frame_ms,view_ms,render_ms,resolve_ms,present_ms,gpu_valid,gpu_ms,"
+                     "polygon_uploads,polygon_bytes,polygon_ms,invalidations,native_submits,fence_wait_ms,"
+                     "idle_wait_ms,uploaded_bytes,readback_bytes,indexed_draws,triangles\n";
     std::ofstream frameTimesFile;
     if (!options.frameTimes.empty()) {
         frameTimesFile.open(options.frameTimes);
@@ -1126,7 +1136,9 @@ int run(int argc, char** argv) {
         }
         if(mechaAudio)mechaAudio->update(app->prototype_hud());
 #endif
+        const auto viewStart = traceFrames ? Clock::now() : Clock::time_point{};
         PlayerRenderView view = app->render_view(objects, aspect, interpolationAlpha);
+        const double viewMs = traceFrames ? std::chrono::duration<double, std::milli>(Clock::now()-viewStart).count() : 0;
         if (!options.bakedShadows.empty()) view.bakedShadowFolder = &options.bakedShadows;
         const double effectsSeconds = options.still ? options.at : deterministic ? static_cast<double>(framesRendered) * options.fixedDt
                                                                          : std::chrono::duration<double>(frameStart - effectsStart).count();
@@ -1323,12 +1335,25 @@ int run(int argc, char** argv) {
         renderTimes.add(stats.renderMilliseconds);
         lastStats = stats;
         if (stats.gpu.valid) gpuFrames.push_back(stats.gpu);
-        const double frameMilliseconds = std::chrono::duration<double, std::milli>(Clock::now() - frameStart).count();
-        frameTimes.add(frameMilliseconds);
+        const double frameMs = std::chrono::duration<double, std::milli>(Clock::now() - frameStart).count();
+        frameTimes.add(frameMs);
         if (frameTimesFile.is_open())
-            frameTimesFile << framesRendered << ',' << frameMilliseconds << ',' << stats.renderMilliseconds << ',' << (stats.gpu.valid ? stats.gpu.totalGpuMs : 0.0) << ','
+            frameTimesFile << framesRendered << ',' << frameMs << ',' << stats.renderMilliseconds << ',' << (stats.gpu.valid ? stats.gpu.totalGpuMs : 0.0) << ','
                            << stats.objectDraws << ',' << stats.shadowDraws << ',' << stats.hiddenSurfaces << ',' << stats.uploadedBytes << ',' << stats.submissions << '\n';
         ++framesRendered;
+        if (traceFrames) {
+            const auto& t = stats.trace;
+            std::ostringstream line;
+            line << std::fixed << std::setprecision(4) << "frame_trace," << framesRendered
+                 << ',' << frameMs << ',' << viewMs << ',' << stats.renderMilliseconds
+                 << ',' << stats.resolveMilliseconds << ',' << stats.presentMilliseconds
+                 << ',' << stats.gpu.valid << ',' << stats.gpu.totalGpuMs
+                 << ',' << t.polygonUploads << ',' << t.polygonBytes << ',' << t.polygonMs
+                 << ',' << t.invalidations << ',' << t.nativeSubmissions << ',' << t.fenceWaitMs
+                 << ',' << t.idleWaitMs << ',' << t.uploadedBytes << ',' << t.readbackBytes
+                 << ',' << t.indexedDraws << ',' << t.triangles << '\n';
+            std::cout << line.str();
+        }
         return true;
     };
     std::vector<platform::PlatformEvent> pendingHostEvents;

@@ -142,6 +142,16 @@ void test_runtime_world_collision_and_rhi() {
     CHECK(dynamicDesc);
     CHECK(dynamicDesc->massKilograms > 0.0);
     rhi::NullDevice device;render::MeshRhiMirror mirror(device);std::string error;CHECK(mirror.upload(asset,&error));CHECK(mirror.readback_matches(asset,&error));CHECK(mirror.stats().publications==1U);
+    const auto bytes = mirror.stats().uploadedBytes;
+    const auto index = mirror.index_buffer();
+    const auto draws = mirror.draw_buffer();
+    const auto materials = mirror.material_buffer();
+    CHECK(!mirror.update_vertices({}, &error));
+    asset.vertices[0].position.z += 0.1F;
+    CHECK(mirror.update_vertices(asset.vertices, &error));
+    CHECK(mirror.stats().uploadedBytes - bytes == asset.vertices.size() * sizeof(render::GpuPolygonVertex));
+    CHECK(mirror.index_buffer() == index && mirror.draw_buffer() == draws && mirror.material_buffer() == materials);
+    CHECK(mirror.readback_matches(asset, &error));
 }
 
 

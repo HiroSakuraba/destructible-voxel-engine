@@ -1,4 +1,5 @@
 #include "dve/render/polygon_renderer.hpp"
+#include "dve/render/polygon_lod.hpp"
 #include "dve/render/scene_lighting.hpp"
 #include "dve/voxel_normal_map.hpp"
 #include "dve/triplanar_normal.hpp"
@@ -475,23 +476,6 @@ float projected_diameter(const PolygonBounds& bounds,const RigidTransform& trans
     return 2.0F*radius/(z*basis.tanHalf)*static_cast<float>(target.height)*0.5F;
 }
 
-struct LodChoice { const CookedPolygonAsset* asset{}; float threshold{-1.0F}; };
-LodChoice select_lod(const PolygonRenderInstance& instance,float diameter) noexcept {
-    LodChoice selected{instance.asset};
-    float lowest=std::numeric_limits<float>::infinity();
-    const CookedPolygonAsset* coarsest{};
-    for(const PolygonLodLevel& lod:instance.lods){
-        const float threshold=lod.minimumProjectedDiameterPixels;
-        if(!lod.asset || !std::isfinite(threshold) || threshold<0.0F) continue;
-        if(threshold<lowest){lowest=threshold;coarsest=lod.asset;}
-        if(diameter>=threshold && threshold>=selected.threshold) selected={lod.asset,threshold};
-    }
-    // Below every threshold, retain the coarsest available mesh rather than
-    // unexpectedly jumping back to the full-detail base asset.
-    if(selected.threshold<0.0F && coarsest) selected={coarsest,lowest};
-    return selected;
-}
-
 PolygonBounds vertex_bounds(const CookedPolygonAsset& asset) noexcept {
     PolygonBounds bounds{asset.vertices.front().position,asset.vertices.front().position};
     for(const auto& v:asset.vertices){
@@ -748,7 +732,9 @@ void raster_triangle(const DeferredTriangle& tri,PolygonRenderTarget& target,con
         }
         if(depth<0||depth>=1||depth>=target.depth[index]){++stats.depthRejectedFragments;continue;}
         const Float4 textureColor=options.enableTextures?sample_mapped_binding(*tri.asset,tri.binding->baseColor,chains,tri.binding->mapping,mappedUv,textureWorld,textureObject,mappingNormal,tri.binding->mapping.baseTransform,1.0F,textureLod,stats,{1,1,1,1}):Float4{1,1,1,1};
-        const Float4 mr=options.enableTextures?sample_mapped_binding(*tri.asset,tri.binding->metallicRoughness,chains,tri.binding->mapping,mappedUv,textureWorld,textureObject,mappingNormal,tri.binding->mapping.baseTransform,1.0F,textureLod,stats,{1,1,1,1}):Float4{1,1,1,1};
+        const bool useUv1 = secondUv || tri.binding->metallicRoughness.texcoord==1;
+        const auto ormUv = useUv1 && !secondUv ? transform_texture_coordinates(uv1,tri.binding->mapping.baseTransform) : mappedUv;
+        const Float4 mr=options.enableTextures?sample_mapped_binding(*tri.asset,tri.binding->metallicRoughness,chains,tri.binding->mapping,ormUv,textureWorld,textureObject,mappingNormal,tri.binding->mapping.baseTransform,1.0F,textureLod.selected(useUv1),stats,{1,1,1,1}):Float4{1,1,1,1};
         const Float4 emissiveMap=options.enableTextures?sample_mapped_binding(*tri.asset,tri.binding->emissive,chains,tri.binding->mapping,mappedUv,textureWorld,textureObject,mappingNormal,tri.binding->mapping.baseTransform,1.0F,textureLod,stats,{1,1,1,1}):Float4{1,1,1,1};
         const Float4 opacityMap=options.enableTextures?sample_mapped_binding(*tri.asset,tri.binding->opacity,chains,tri.binding->mapping,mappedUv,textureWorld,textureObject,mappingNormal,tri.binding->mapping.baseTransform,1.0F,textureLod,stats,{1,1,1,1}):Float4{1,1,1,1};
         Float4 base=mul4(mul4(mul4(tri.material->baseColor,vertexColor),textureColor),tri.tint);
@@ -900,7 +886,7 @@ void raster_triangle(const DeferredTriangle& tri,PolygonRenderTarget& target,con
             const float units=options.metersPerUnit>0&&std::isfinite(options.metersPerUnit)?options.metersPerUnit:kDefaultMetersPerVoxel;
             normal=normalize(transform_vector(tri.transform,voxel_normal_map_normal(effective,multiply(textureObject,units),inverse_transform_vector(tri.transform,normal))));
         }
-        float textureOcclusion=1.0F;
+        float textureOcclusion=1.0F + (mr.x-1.0F)*tri.binding->ormOcclusionStrength;
         if(material_has_textures(effective)){
             // Voxel texture sets on meshes made from voxels: the same object-space triplanar maps.
             const float units=resolve_meters_per_voxel(options.metersPerUnit);
@@ -910,7 +896,7 @@ void raster_triangle(const DeferredTriangle& tri,PolygonRenderTarget& target,con
             effective.baseColor=base;
             apply_voxel_texture_sample(effective,maps);
             base=effective.baseColor;
-            textureOcclusion=maps.occlusion;
+            textureOcclusion*=maps.occlusion;
         }
         if(effective.surfaceDetail.pattern!=SurfacePattern::NoPattern){
             const float units=resolve_meters_per_voxel(options.metersPerUnit);
@@ -1718,17 +1704,16 @@ PolygonRenderStats ReferencePolygonRenderer::render(
         const float diameter =
             projected_diameter(base.bounds, instance.transform, camera, basis, target);
         const float effectiveDiameter=diameter*std::exp2(-bias);
-        auto choice=select_lod(instance,effectiveDiameter);
-        if(options.cache && choice.threshold>=0.0F){
+        PolygonLodChoice previous{};
+        if(options.cache && !instance.lods.empty()){
             if(const auto it=cache.lods_.find(instance.objectId);it!=cache.lods_.end()){
                 const auto& old=it->second;
-                const bool levelStillPresent=std::any_of(instance.lods.begin(),instance.lods.end(),[&](const auto& level){return level.asset==old.selected && level.minimumProjectedDiameterPixels==old.threshold;});
-                if(old.base==instance.asset && old.baseHash==base.hash && old.bias==bias && levelStillPresent && choice.asset!=old.selected){
-                    const bool up=choice.threshold>old.threshold;
-                    if((up && effectiveDiameter<choice.threshold*(1.0F+hysteresis)) ||
-                       (!up && effectiveDiameter>=old.threshold*(1.0F-hysteresis)))choice={old.selected,old.threshold};
-                }
+                if(old.base==instance.asset && old.baseHash==base.hash && old.bias==bias)
+                    previous={old.selected,old.threshold};
             }
+        }
+        const auto choice=choose_polygon_lod(instance.asset,instance.lods,effectiveDiameter,previous,hysteresis);
+        if(options.cache && choice.threshold>=0.0F){
             if(cache.lods_.contains(instance.objectId) || cache.lods_.size()<4096U)
                 cache.lods_.insert_or_assign(instance.objectId,PolygonRenderCache::LodEntry{instance.asset,base.hash,choice.asset,choice.threshold,bias,cache.frame_});
         }

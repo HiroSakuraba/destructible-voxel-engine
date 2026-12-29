@@ -802,6 +802,7 @@ if(DVE_BUILD_RHI)
         src/render/voxel_lighting_plan.cpp
         src/render/cascaded_shadow_map.cpp
         src/render/distance_field.cpp
+        src/render/object_sdf.cpp
         src/render/shadow_triangles.cpp
         src/render/baked_shadows.cpp
         src/render/shadow_volumes.cpp
@@ -884,6 +885,11 @@ if(DVE_BUILD_ASSET_COOKER OR DVE_BUILD_BENCHMARK OR DVE_BUILD_EDITOR OR
 
     add_library(dve_asset_pipeline
         src/asset_cooker.cpp
+        src/mapsynth.cpp
+        src/mapsynth_relief.cpp
+        src/peel.cpp
+        src/mapsynth_generator.cpp
+        src/editor_materials.cpp
         src/polygon_cooker.cpp
         src/rig_cooker.cpp
         src/brick_palette_asset_pipeline.cpp
@@ -892,7 +898,7 @@ if(DVE_BUILD_ASSET_COOKER OR DVE_BUILD_BENCHMARK OR DVE_BUILD_EDITOR OR
     add_library(dve::asset_pipeline ALIAS dve_asset_pipeline)
     target_include_directories(dve_asset_pipeline PUBLIC ${DVE_PUBLIC_INCLUDE_DIRS})
     target_compile_features(dve_asset_pipeline PUBLIC cxx_std_23)
-    target_link_libraries(dve_asset_pipeline PUBLIC dve::core PNG::PNG JPEG::JPEG
+    target_link_libraries(dve_asset_pipeline PUBLIC dve::core PNG::PNG JPEG::JPEG ZLIB::ZLIB
         PRIVATE dve_meshoptimizer_remesh)
     if(MSVC)
         target_compile_options(dve_asset_pipeline PRIVATE /W4 /permissive-)
@@ -1039,7 +1045,6 @@ if(DVE_BUILD_EDITOR)
         src/editor_material_inspection.cpp
         src/editor_material_preview.cpp
         src/editor_native_materials.cpp
-        src/editor_materials.cpp
         src/editor_text3d.cpp
         src/editor_viewport.cpp
         src/editor_diagnostics.cpp
@@ -2282,6 +2287,8 @@ if(DVE_BUILD_ASSET_COOKER)
     target_link_libraries(dve_cook_model PRIVATE dve::asset_pipeline)
     add_executable(dve_cook_mesh apps/dve_cook_mesh.cpp)
     target_link_libraries(dve_cook_mesh PRIVATE dve::asset_pipeline)
+    add_executable(dve_cook_mapsynth apps/dve_cook_mapsynth.cpp)
+    target_link_libraries(dve_cook_mapsynth PRIVATE dve::asset_pipeline)
     add_executable(dve_cook_rig apps/dve_cook_rig.cpp)
     target_link_libraries(dve_cook_rig PRIVATE dve::asset_pipeline)
     add_executable(dve_remesh_mesh apps/dve_remesh_mesh.cpp)
@@ -4293,6 +4300,9 @@ if(DVE_BUILD_TESTS AND DVE_BUILD_RHI)
     add_executable(dve_distance_field_tests tests/test_distance_field.cpp)
     target_link_libraries(dve_distance_field_tests PRIVATE dve::render_bridge)
     add_test(NAME dve_distance_field_tests COMMAND dve_distance_field_tests)
+    add_executable(dve_object_sdf_tests tests/test_object_sdf.cpp)
+    target_link_libraries(dve_object_sdf_tests PRIVATE dve::render_bridge)
+    add_test(NAME dve_object_sdf_tests COMMAND dve_object_sdf_tests)
     add_executable(dve_cascaded_shadow_map_tests tests/test_cascaded_shadow_map.cpp)
     target_link_libraries(dve_cascaded_shadow_map_tests PRIVATE dve::render_bridge)
     add_test(NAME dve_cascaded_shadow_map_tests COMMAND dve_cascaded_shadow_map_tests)

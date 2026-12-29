@@ -331,6 +331,7 @@ struct GameRenderObject {
     RigidTransform transform{};                       // current world transform (object origin)
     float voxelSizeMeters{};
     Float3 voxelScale{1,1,1};
+    float nearFadeMeters{}; // drawn smaller as the camera comes this close, gone at a third of it; 0: never
     bool enabled{true};
     bool dynamic{};
     // false for visual-only voxel objects (spawn_visual_asset): drawn, but no physics body and
@@ -566,8 +567,11 @@ public:
     // damage_sphere, but what breaks off flies away as angular pieces of the same materials: they tumble, fall and
     // are gone after `lifetime` seconds. They are pictures only and hit nothing. A visual-only object also breaks
     // with a jagged edge that reaches up to `jagged` radii further out.
-    struct ShatterSettings { std::uint32_t pieces{24}; float speed{7.0F}, up{0.6F}, lifetime{2.2F}, gravity{9.8F}, jagged{0.7F}; std::uint32_t seed{1}; };
+    struct ShatterSettings { std::uint32_t pieces{24}; float speed{7.0F}, up{0.6F}, lifetime{2.2F}, gravity{9.8F}, jagged{0.7F}; std::uint32_t seed{1}; float nearFade{5.0F}; };
     std::optional<std::uint64_t> shatter(GameObjectId id, Float3 worldCenter, float radius, const ShatterSettings& settings);
+    // For pictures only: a voxel object shrinks away as the camera nears it, so that debris and passing scraps do not fill
+    // the view. Full size from `meters` away, gone nearer than a third of that. 0 turns it off. False without such an object.
+    bool set_near_fade(GameObjectId id, float meters);
     [[nodiscard]] std::size_t shard_count() const noexcept { return shards_.size(); }
     // Damage marks (dve/surface_marks.hpp): every carve, immediate or queued, leaves a crater
     // mark (soot, cracks, fresh interior) in the object's own space; fragments that break off

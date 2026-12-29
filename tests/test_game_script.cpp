@@ -1181,6 +1181,7 @@ void test_voxel_shapes_from_lua() {
         world.make_voxels("plate", { size = { 24, 4, 24 }, voxel = .25, materials = { { color = "#ff0000" } }, fill = function() return 1 end })
         plate = world.spawn_voxels("plate", 10, 0, 10)
         assert(world.shatter(plate, 13, .5, 13, 1.5, { pieces = 12, seed = 3, life = .2 }) > 100, "nothing broke off")
+        assert(world.set_near_fade(plate, 4) and not world.set_near_fade(999999, 4), "the near fade is for voxel objects there are")
     )", "shatter", &error));
     const std::size_t flying = world.shard_count(); CHECK(flying > 4U && flying <= 12U); CHECK(world.render_objects(1.0F).size() == 4U + flying);
     CHECK(world.capture_save_state().objects.size() == 4U); // flying pieces are not saved, to freeze for ever

@@ -565,11 +565,36 @@ void PlayerApp::update_presentation(float frameDeltaSeconds,float interpolationA
     impl_->session.world->update_presentation(frameDeltaSeconds,interpolationAlpha);
 }
 
+namespace {
+// Objects with a near fade shrink about their middle as the camera closes in, and leave the picture before they fill it.
+void apply_near_fade(std::vector<GameRenderObject>& objects, Float3 eye) {
+    std::erase_if(objects, [&](GameRenderObject& object) {
+        if (!(object.nearFadeMeters > 0.0F) || object.voxels == nullptr) return false;
+        const auto bounds = object.voxels->occupied_bounds();
+        if (!bounds.valid) return false;
+        const Float3 size = multiply(object.voxelScale, object.voxelSizeMeters);
+        const Float3 local{0.5F * static_cast<float>(bounds.minimum.x + bounds.maximum.x + 1) * size.x,
+                           0.5F * static_cast<float>(bounds.minimum.y + bounds.maximum.y + 1) * size.y,
+                           0.5F * static_cast<float>(bounds.minimum.z + bounds.maximum.z + 1) * size.z};
+        const Float3 middle = add(object.transform.position, rotate(object.transform.rotation, local));
+        const Float3 away = subtract(middle, eye);
+        const float far = std::sqrt(away.x * away.x + away.y * away.y + away.z * away.z), third = object.nearFadeMeters / 3.0F;
+        const float left = std::clamp((far - third) / (object.nearFadeMeters - third), 0.0F, 1.0F);
+        if (left >= 1.0F) return false;
+        if (left <= 0.02F) return true;
+        object.voxelScale = multiply(object.voxelScale, left);
+        object.transform.position = subtract(middle, rotate(object.transform.rotation, multiply(local, left)));
+        return false;
+    });
+}
+} // namespace
+
 PlayerRenderView PlayerApp::render_view(std::vector<GameRenderObject>& objects, float aspect, float interpolationAlpha) const {
     objects = impl_->session.world->render_objects(interpolationAlpha);
     PlayerRenderView view;
-    view.objects = objects;
     view.camera = camera(aspect);
+    apply_near_fade(objects, view.camera.position);
+    view.objects = objects;
     view.environment = environment(interpolationAlpha);
     view.environment.lightingTimeSeconds =
         impl_->session.world->elapsed_seconds();

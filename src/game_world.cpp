@@ -292,6 +292,7 @@ struct GameWorld::Object {
     std::unique_ptr<VoxelObject> voxels;
     std::uint64_t sharedShape{}, sharedRevision{}; // see GameRenderObject::sharedShape
     bool transientShard{}; // a flying piece of shatter(): presentation only, never saved
+    float nearFadeMeters{};
     std::shared_ptr<const CookedPolygonAsset> polygon;
     std::shared_ptr<const PolygonBvh> polygonBvh;
     std::span<const PolygonLodLevel> polygonLods;
@@ -1537,6 +1538,7 @@ std::vector<GameRenderObject> GameWorld::render_objects(float interpolationAlpha
                 std::isfinite(interpolationAlpha) ? std::clamp(interpolationAlpha, 0.0F, 1.0F) : 1.0F);
         item.voxelSizeMeters = object.voxelSizeMeters;
         item.voxelScale = object.voxelScale;
+        item.nearFadeMeters = object.nearFadeMeters;
         if (object.sharedShape != 0U && object.voxels && object.voxels->revision() == object.sharedRevision) item.sharedShape = object.sharedShape;
         item.enabled = object.enabled;
         item.dynamic = object.dynamic;
@@ -3603,10 +3605,18 @@ std::optional<std::uint64_t> GameWorld::shatter(GameObjectId id, Float3 worldCen
         shard.id = spawn_visual_asset(std::move(asset), "shard", make_rigid_transform({shard.center.x - corner.x, shard.center.y - corner.y, shard.center.z - corner.z}, shard.start));
         if (shard.id == kInvalidGameObjectId) continue;
         if (const auto made = objects_.find(shard.id); made != objects_.end()) made->second.transientShard = true;
+        (void)set_near_fade(shard.id, settings.nearFade);
         if (shards_.size() >= 192U) { (void)destroy_object(shards_.front().id); shards_.erase(shards_.begin()); }
         shards_.push_back(shard);
     }
     return removed;
+}
+
+bool GameWorld::set_near_fade(GameObjectId id, float meters) {
+    const auto it = objects_.find(id);
+    if (it == objects_.end() || !it->second.voxels || !(meters >= 0.0F) || !std::isfinite(meters)) return false;
+    it->second.nearFadeMeters = meters;
+    return true;
 }
 
 void GameWorld::step_shards(float dt) {

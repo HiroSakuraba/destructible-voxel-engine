@@ -434,6 +434,12 @@ int l_damage_sphere(lua_State* L) {
 }
 
 // world.shatter(id, x,y,z, radius[, {pieces=, speed=, up=, life=, gravity=, jagged=, seed=}]) -> cubes broken off, or nil
+// world.set_near_fade(id, meters): the object shrinks away as the camera comes near.
+int l_set_near_fade(lua_State* L) {
+    const auto id = static_cast<GameObjectId>(luaL_checkinteger(L, 1));
+    lua_pushboolean(L, world_from_state(L).set_near_fade(id, static_cast<float>(luaL_checknumber(L, 2))));
+    return 1;
+}
 int l_shatter(lua_State* L) {
     const auto id = static_cast<GameObjectId>(luaL_checkinteger(L, 1));
     const Float3 center = check_float3(L, 2);
@@ -444,6 +450,7 @@ int l_shatter(lua_State* L) {
         s.pieces = static_cast<std::uint32_t>(std::clamp(number("pieces", 24.0F), 1.0F, 64.0F)); s.speed = std::clamp(number("speed", s.speed), 0.0F, 100.0F); s.up = std::clamp(number("up", s.up), -5.0F, 5.0F);
         s.lifetime = std::clamp(number("life", s.lifetime), 0.1F, 30.0F); s.gravity = std::clamp(number("gravity", s.gravity), -100.0F, 100.0F); s.jagged = std::clamp(number("jagged", s.jagged), 0.0F, 2.0F);
         s.seed = static_cast<std::uint32_t>(std::clamp(number("seed", 1.0F), 0.0F, 1.0e9F));
+        s.nearFade = std::clamp(number("near_fade", s.nearFade), 0.0F, 1000.0F);
     }
     const auto removed = world_from_state(L).shatter(id, center, radius, s);
     if (!removed) { lua_pushnil(L); return 1; }
@@ -3615,7 +3622,7 @@ constexpr luaL_Reg kWorldFunctions[] = {
     {"set_velocity", l_set_velocity},
     {"apply_impulse", l_apply_impulse},
     {"apply_force", l_apply_force},
-    {"damage_sphere", l_damage_sphere}, {"shatter", l_shatter},
+    {"damage_sphere", l_damage_sphere}, {"shatter", l_shatter}, {"set_near_fade", l_set_near_fade},
     {"raycast", l_raycast},
     {"rig_info", l_rig_info},
     {"rig_turn", l_rig_turn},

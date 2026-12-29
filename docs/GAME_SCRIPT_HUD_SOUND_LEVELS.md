@@ -57,7 +57,10 @@ Copies that nothing has touched share one mesh on the graphics card, so many of 
 
 ## Shattering
 
-`world.shatter(id, x, y, z, radius, {pieces=, speed=, up=, life=, gravity=, jagged=, seed=})` breaks a voxel object like
+`world.shatter(id, x, y, z, radius, {pieces=, speed=, up=, life=, gravity=, jagged=, seed=, near_fade=})` breaks a voxel object like
 `world.damage_sphere`, and what broke off flies away as long angular pieces in the same materials, tumbles, falls and is
 gone after `life` seconds. The pieces hit nothing. Things without collision also break with a jagged edge (`jagged`,
 radii further out). In C++: `GameWorld::shatter`.
+
+The pieces shrink away as the camera nears them (`near_fade`, 5 m; 0 keeps them whole). `world.set_near_fade(id, meters)`
+gives any voxel object the same: full size from `meters` away, gone nearer than a third of that.

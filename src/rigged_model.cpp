@@ -682,8 +682,85 @@ void RigInstance::set_base_pose(std::span<const RigidTransform> pose) {
 
 void RigInstance::remember_pose() { previous_ = model_pose(); }
 
-void RigInstance::tick(float deltaSeconds) {
-    if (layers_.empty() || !(deltaSeconds > 0.0F) || !finite(deltaSeconds)) return;
+bool RigInstance::set_spring(BoneIndex root, const std::optional<RigSpring>& spring) {
+    const auto& bones = model_->skeleton.bones;
+    if (root >= bones.size()) return false;
+    if (spring && !(finite(spring->stiffness) && finite(spring->damping) && finite(spring->gravity) && finite(spring->inherit) &&
+                    finite(spring->flutter) && finite(spring->limitDegrees))) return false;
+    std::vector<bool> under(bones.size(), false);
+    for (std::size_t i = root; i < bones.size(); ++i) {
+        const std::int32_t parent = bones[i].parent;
+        under[i] = i == root || (parent >= 0 && under[static_cast<std::size_t>(parent)]);
+        if (!under[i]) continue;
+        const auto bone = static_cast<BoneIndex>(i);
+        if (!spring) { springs_.erase(bone); continue; }
+        RigSpring& s = springs_[bone].settings;
+        s = *spring;
+        s.stiffness = std::clamp(s.stiffness, 0.0F, 2000.0F);
+        s.damping = std::clamp(s.damping, 0.0F, 100.0F);
+        s.gravity = std::clamp(s.gravity, -100.0F, 100.0F);
+        s.inherit = std::clamp(s.inherit, 0.0F, 1.0F);
+        s.flutter = std::clamp(s.flutter, 0.0F, 100.0F);
+        s.limitDegrees = std::clamp(s.limitDegrees, 0.0F, 170.0F);
+    }
+    dirty_ = true;
+    return true;
+}
+
+// Moves one spring bone's tip on by a step and gives the turn, in object space, that points the bone at it.
+Float3 RigInstance::swing(BoneIndex bone, SpringState& state, const AffineTransform& pose, const SpringStep& step) {
+    // The tip lies as far beyond the joint, in the bone's own axes, as the next joint does; for the last bone of a
+    // chain, as far again as it lies beyond the joint before.
+    const auto& bones = model_->skeleton.bones;
+    Float3 reach{};
+    for (std::size_t i = bone + 1U; i < bones.size(); ++i)
+        if (bones[i].parent == static_cast<std::int32_t>(bone)) { reach = bones[i].bindLocal.position; break; }
+    if (!(length(reach) > 1.0e-5F)) {
+        const Quaternion own = bones[bone].bindLocal.rotation;
+        reach = rotate(Quaternion{-own.x, -own.y, -own.z, own.w}, bones[bone].bindLocal.position);
+    }
+    const Float3 along = add(add(multiply(pose.x, reach.x), multiply(pose.y, reach.y)), multiply(pose.z, reach.z));
+    const float size = length(along);
+    if (!(size > 1.0e-5F)) return {};
+    const Quaternion facing = step.world.rotation;
+    const Float3 head = add(step.world.position, rotate(facing, pose.origin));
+    const Float3 rest = add(head, rotate(facing, along));
+    const RigSpring& s = state.settings;
+    const float h = std::min(step.seconds, 1.0F / 30.0F);
+    const Float3 moved = subtract(head, state.head);
+    if (!state.started || length(moved) > 5.0F) { // new, or put somewhere else
+        state.tip = state.previous = rest;
+        state.started = true;
+    } else {
+        const Float3 carried = multiply(moved, 1.0F - s.inherit);
+        state.tip = add(state.tip, carried);
+        state.previous = add(state.previous, carried);
+        const float speed = length(moved) / h;
+        const float gust = s.flutter * (1.0F + std::min(speed, 40.0F) / 8.0F);
+        const float phase = 1.7F * static_cast<float>(bone);
+        const Float3 air{gust * std::sin(11.0F * springClock_ + phase), gust * 0.6F * std::sin(17.0F * springClock_ + 2.3F * phase),
+                         gust * std::sin(13.0F * springClock_ + 3.1F * phase)};
+        const Float3 force = add(add(multiply(subtract(rest, state.tip), s.stiffness), {0.0F, -s.gravity, 0.0F}), air);
+        const Float3 coast = multiply(subtract(state.tip, state.previous), std::exp(-s.damping * h));
+        state.previous = state.tip;
+        state.tip = add(add(state.tip, coast), multiply(force, h * h));
+    }
+    state.head = head;
+    const Float3 from = normalize(subtract(rest, head));
+    Float3 to = normalize(subtract(state.tip, head));
+    const Float3 axis = cross(from, to);
+    const float sine = length(axis);
+    float angle = std::atan2(sine, from.x * to.x + from.y * to.y + from.z * to.z);
+    angle = std::min(angle, s.limitDegrees * 3.14159265358979F / 180.0F);
+    const Quaternion world = sine > 1.0e-6F ? quaternion_from_axis_angle(multiply(axis, 1.0F / sine), angle) : Quaternion{};
+    state.tip = add(head, multiply(rotate(world, from), size)); // the bone keeps its length
+    const Quaternion back{-facing.x, -facing.y, -facing.z, facing.w};
+    state.turn = sine > 1.0e-6F ? quaternion_from_axis_angle(rotate(back, multiply(axis, 1.0F / sine)), angle) : Quaternion{};
+    return along;
+}
+
+void RigInstance::tick(float deltaSeconds, const RigidTransform& world) {
+    if ((layers_.empty() && springs_.empty()) || !(deltaSeconds > 0.0F) || !finite(deltaSeconds)) return;
     for (RigLayerState& layer : layers_) {
         const RiggedClip* clip = find_clip(layer.clip);
         const float duration = clip->clip.durationSeconds;
@@ -705,9 +782,15 @@ void RigInstance::tick(float deltaSeconds) {
         for (std::size_t below = top; below-- > 0U;)
             if (covers(*clip, *find_clip(layers_[below].clip))) { layers_.erase(layers_.begin() + static_cast<std::ptrdiff_t>(below)); --top; }
     }
+    if (!springs_.empty() && finite(world.position) && finite(world.rotation)) {
+        springClock_ = std::fmod(springClock_ + deltaSeconds, 628.3185307F);
+        const SpringStep step{deltaSeconds, world};
+        dirty_ = true;
+        evaluate(&step);
+    }
 }
 
-void RigInstance::evaluate() {
+void RigInstance::evaluate(const SpringStep* step) {
     if (!dirty_) return;
     dirty_ = false;
     ++poseRevision_;
@@ -735,6 +818,12 @@ void RigInstance::evaluate() {
         const AffineTransform own = make_affine(local[i], scales[i]);
         const std::int32_t parent = model_->skeleton.bones[i].parent;
         pose_[i] = parent < 0 ? own : compose_affine(pose_[static_cast<std::size_t>(parent)], own);
+        if (springs_.empty()) continue;
+        const auto spring = springs_.find(static_cast<BoneIndex>(i));
+        if (spring == springs_.end()) continue;
+        if (step) (void)swing(spring->first, spring->second, pose_[i], *step);
+        const Quaternion turn = spring->second.turn;
+        pose_[i].x = rotate(turn, pose_[i].x); pose_[i].y = rotate(turn, pose_[i].y); pose_[i].z = rotate(turn, pose_[i].z);
     }
 }
 
@@ -937,6 +1026,7 @@ bool RigInstance::restore_state(const RigSaveState& state, std::string* error) {
             !finite(layer.weight) || !finite(layer.fade) || !finite(layer.fadeRate)) return fail(error, "saved clip state is invalid");
     }
     offsets_ = state.offsets;
+    for (auto& [bone, spring] : springs_) { spring.started = false; spring.turn = {}; }
     layers_ = state.layers;
     materials_.clear();
     for (PartState& part : parts_) { part.visible = true; apply_overrides(part, *part.source); }

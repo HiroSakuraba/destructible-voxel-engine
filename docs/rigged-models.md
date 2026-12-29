@@ -31,6 +31,7 @@ Several scene objects can use the same file only through `spawn_asset`; the scen
 | `world.rig_scale(id, bone, x, y, z)` | Stretches a bone and everything below it |
 | `world.rig_reset(id [, bone])` | Takes these changes off one bone, or all |
 | `world.rig_play(id, clip [, {loop, speed, fade, weight, time}])` | Plays a clip. Clips that move different bones run together; where they share a bone, the later one wins |
+| `world.rig_spring(id, bone [, {stiffness, damping, gravity, inherit, flutter, limit}])` | The bone and all that hangs on it swing by themselves (hair, tails, cloth strips): they lag as the object moves, stir with its speed and never turn more than `limit` degrees from the clip. `false` stills them. Cosmetic, not saved |
 | `world.rig_stop(id [, clip [, fade]])` | Stops one clip, or all. Returns how many |
 | `world.rig_clip(id, clip)` | `{time, duration, finished}`, or nil when it is not playing. A clip that does not loop holds its last pose |
 | `world.rig_bone(id, bone)` | `{position, x_axis, y_axis, z_axis}` in the world, as posed now |

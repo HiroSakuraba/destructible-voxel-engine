@@ -124,6 +124,17 @@ struct BoneOffset {
     Float3 scale{1.0F, 1.0F, 1.0F};
 };
 
+// Loose things that swing by themselves: hair, tails, cloth strips, antennae. Each bone of a chain points
+// towards where the clips put it, lags when the object moves and hangs under gravity. Cosmetic: not saved.
+struct RigSpring {
+    float stiffness{90.0F};      // pull back towards the clip's pose, 1/s^2
+    float damping{6.0F};         // how fast a swing dies, 1/s
+    float gravity{3.0F};         // m/s^2
+    float inherit{0.15F};        // 0..1: how much of the object's own movement is left behind
+    float flutter{1.0F};         // m/s^2 of restless air at rest; rises with the object's speed
+    float limitDegrees{60.0F};   // furthest from the clip's pose
+};
+
 struct RigPlayOptions {
     bool loop{};
     float speed{1.0F};         // may be negative or 0 (0 with `time`: hold one moment of the clip)
@@ -189,6 +200,10 @@ public:
     [[nodiscard]] bool set_bone_offset(BoneIndex bone, const BoneOffset& offset);
     [[nodiscard]] BoneOffset bone_offset(BoneIndex bone) const;
 
+    // Makes this bone and all that hangs on it swing; nullopt stills them.
+    [[nodiscard]] bool set_spring(BoneIndex root, const std::optional<RigSpring>& spring);
+    [[nodiscard]] std::size_t spring_count() const noexcept { return springs_.size(); }
+
     [[nodiscard]] bool play(std::string_view clip, const RigPlayOptions& options = {}, std::string* error = nullptr);
     // Stops one clip, or all when the name is empty. Returns how many were playing.
     std::size_t stop(std::string_view clip, float fadeSeconds = 0.0F);
@@ -199,7 +214,8 @@ public:
     void set_base_pose(std::span<const RigidTransform> pose);
     void remember_pose();              // call before a tick: drawing blends from here
     void forget_previous_pose() noexcept { previous_.clear(); }
-    void tick(float deltaSeconds);
+    // `world` is where the object stands; springs feel its movement.
+    void tick(float deltaSeconds, const RigidTransform& world = {});
     [[nodiscard]] const std::vector<AffineTransform>& model_pose();
 
     [[nodiscard]] bool set_material(std::string_view material, const RigMaterialOverride& change);
@@ -215,7 +231,15 @@ public:
 
 private:
     struct PartState;
-    void evaluate();
+    struct SpringState {
+        RigSpring settings{};
+        Float3 tip{}, previous{}, head{};   // world space
+        Quaternion turn{};                  // object space, on top of the clips
+        bool started{};
+    };
+    struct SpringStep { float seconds{}; RigidTransform world{}; };
+    void evaluate(const SpringStep* step = nullptr);
+    [[nodiscard]] Float3 swing(BoneIndex bone, SpringState& state, const AffineTransform& pose, const SpringStep& step);
     void apply_overrides(PartState& part, const CookedPolygonAsset& source);
     void update_skin();
     [[nodiscard]] const RiggedClip* find_clip(std::string_view name) const noexcept;
@@ -224,6 +248,8 @@ private:
     LocalPose base_;
     std::map<BoneIndex, BoneOffset> offsets_;
     std::vector<RigLayerState> layers_;
+    std::map<BoneIndex, SpringState> springs_;
+    float springClock_{};
     std::map<std::string, RigMaterialOverride, std::less<>> materials_;
     std::vector<AffineTransform> restDraw_;      // per bone: draw frame -> bone space
     std::vector<AffineTransform> pose_;          // per bone: bone space -> object

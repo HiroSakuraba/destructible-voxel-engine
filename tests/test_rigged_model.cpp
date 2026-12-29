@@ -427,6 +427,34 @@ void test_whole(const std::filesystem::path& source, const RiggedModelAsset& spl
     CHECK(refused);
 }
 
+// Spring bones: they lag behind the object, come back to rest, keep their length and can be stilled again.
+void test_springs(const std::shared_ptr<RiggedModelAsset>& model) {
+    RigInstance rig(model);
+    const auto arm = find_bone(model->skeleton, "Arm"), end = find_bone(model->skeleton, "Spring");
+    CHECK(arm && end);
+    if (!arm || !end) return;
+    const Float3 rest = rig.model_pose()[*end].origin;
+    const float length01 = length(subtract(rest, rig.model_pose()[*arm].origin));
+    RigSpring spring;
+    spring.flutter = 0.0F;
+    CHECK(rig.set_spring(*arm, spring) && rig.spring_count() == 2U);
+    RigidTransform world;
+    const auto run = [&](int ticks, float metresPerTick) {
+        for (int i = 0; i < ticks; ++i) { world.position.x += metresPerTick; rig.remember_pose(); rig.tick(1.0F / 60.0F, world); }
+    };
+    run(30, 0.0F);
+    CHECK(near(rig.model_pose()[*end].origin, rest, 1.0e-3F));                 // at rest nothing sags: the chain points up
+    run(30, 0.2F);
+    const Float3 swung = rig.model_pose()[*end].origin;
+    CHECK(swung.x < rest.x - 0.05F);                                            // left behind as the object goes +x
+    CHECK(std::abs(length(subtract(swung, rig.model_pose()[*arm].origin)) - length01) < 1.0e-3F);
+    run(600, 0.0F);
+    CHECK(near(rig.model_pose()[*end].origin, rest, 2.0e-2F));
+    CHECK(rig.set_spring(*arm, std::nullopt) && rig.spring_count() == 0U);
+    CHECK(near(rig.model_pose()[*end].origin, rest));
+    CHECK(!rig.set_spring(static_cast<BoneIndex>(999), spring));
+}
+
 } // namespace
 
 int main() {
@@ -441,6 +469,7 @@ int main() {
         test_whole(source, *model);
         test_file(*model);
         test_pose(model);
+        test_springs(model);
         test_pick_and_materials(model);
         test_world(folder, *model);
         // Imports that do not ask for skins are what they always were.

@@ -568,6 +568,28 @@ int l_rig_bone(lua_State* L) {
     return 1;
 }
 
+int l_rig_spring(lua_State* L) {
+    RigInstance* rig = rig_argument(L);
+    const char* name = luaL_checkstring(L, 2);
+    std::optional<RigSpring> spring;
+    if (lua_istable(L, 3) || lua_isnoneornil(L, 3) || lua_toboolean(L, 3)) spring.emplace();
+    if (spring && lua_istable(L, 3)) {
+        const auto read = [L](const char* key, float fallback) { return static_cast<float>(read_number_field(L, 3, key, fallback)); };
+        spring->stiffness = read("stiffness", spring->stiffness);
+        spring->damping = read("damping", spring->damping);
+        spring->gravity = read("gravity", spring->gravity);
+        spring->inherit = read("inherit", spring->inherit);
+        spring->flutter = read("flutter", spring->flutter);
+        spring->limitDegrees = read("limit", spring->limitDegrees);
+    }
+    if (!rig) return rig_failed(L, "the object has no rig");
+    const auto bone = find_bone(rig->model().skeleton, name);
+    if (!bone) return rig_failed(L, std::string("the rig has no bone '") + name + "'");
+    if (!rig->set_spring(*bone, spring)) return rig_failed(L, "spring values must be finite numbers");
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
 int l_rig_play(lua_State* L) {
     RigInstance* rig = rig_argument(L);
     const char* clip = luaL_checkstring(L, 2);
@@ -3575,6 +3597,7 @@ constexpr luaL_Reg kWorldFunctions[] = {
     {"rig_reset", l_rig_reset},
     {"rig_bone", l_rig_bone},
     {"rig_play", l_rig_play},
+    {"rig_spring", l_rig_spring},
     {"rig_stop", l_rig_stop},
     {"rig_clip", l_rig_clip},
     {"rig_material", l_rig_material},

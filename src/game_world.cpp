@@ -2806,7 +2806,7 @@ void GameWorld::evaluate_animation(float fixedDeltaSeconds) {
     for (auto& [id, object] : objects_) {
         if (!object.rig) continue;
         if (const LocalPose* pose = animation_->local_pose(id)) object.rig->set_base_pose(*pose);
-        object.rig->tick(fixedDeltaSeconds);
+        object.rig->tick(fixedDeltaSeconds, transform(id).value_or(RigidTransform{}));
     }
 }
 void GameWorld::apply_root_motion() {

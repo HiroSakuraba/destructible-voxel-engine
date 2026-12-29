@@ -1176,6 +1176,15 @@ void test_voxel_shapes_from_lua() {
     CHECK(objects[0].sharedShape == 0U); CHECK(objects[1].sharedShape != 0U);
     CHECK(objects[1].voxels->occupied_voxel_count() == 60U); CHECK(!objects[1].collision && objects[2].collision);
     CHECK(objects[1].materials.size() == 3U && objects[1].materials[2].emissive.y > 1.9F);
+    // Shattering: a jagged hole, pieces that fly, and nothing left of them afterwards
+    CHECK(host.run_string(R"(
+        world.make_voxels("plate", { size = { 24, 4, 24 }, voxel = .25, materials = { { color = "#ff0000" } }, fill = function() return 1 end })
+        plate = world.spawn_voxels("plate", 10, 0, 10)
+        assert(world.shatter(plate, 13, .5, 13, 1.5, { pieces = 12, seed = 3, life = .2 }) > 100, "nothing broke off")
+    )", "shatter", &error));
+    const std::size_t flying = world.shard_count(); CHECK(flying > 4U && flying <= 12U); CHECK(world.render_objects(1.0F).size() == 4U + flying);
+    for (int i = 0; i < 30; ++i) world.tick(1.0F / 60.0F);
+    CHECK(world.shard_count() == 0U); CHECK(world.render_objects(1.0F).size() == 4U);
 }
 
 void test_display_sound_and_levels_from_lua() {

@@ -54,3 +54,10 @@ Copies that nothing has touched share one mesh on the graphics card, so many of 
 
 `--set name=number` gives scripts a number (`world.get_global`) before they run, `--shots folder` writes the pictures that
 `world.take_picture(name)` takes, and `--frame-times file.csv` writes a line for every frame.
+
+## Shattering
+
+`world.shatter(id, x, y, z, radius, {pieces=, speed=, up=, life=, gravity=, jagged=, seed=})` breaks a voxel object like
+`world.damage_sphere`, and what broke off flies away as long angular pieces in the same materials, tumbles, falls and is
+gone after `life` seconds. The pieces hit nothing. Things without collision also break with a jagged edge (`jagged`,
+radii further out). In C++: `GameWorld::shatter`.

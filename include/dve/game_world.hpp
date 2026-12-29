@@ -562,6 +562,13 @@ public:
     [[nodiscard]] std::size_t pending_destruction_count() const noexcept;
     [[nodiscard]] std::uint64_t rejected_destruction_requests() const noexcept { return rejectedDestruction_; }
     std::optional<std::uint64_t> damage_sphere(GameObjectId id, Float3 worldCenter, float radius);
+
+    // damage_sphere, but what breaks off flies away as angular pieces of the same materials: they tumble, fall and
+    // are gone after `lifetime` seconds. They are pictures only and hit nothing. A visual-only object also breaks
+    // with a jagged edge that reaches up to `jagged` radii further out.
+    struct ShatterSettings { std::uint32_t pieces{24}; float speed{7.0F}, up{0.6F}, lifetime{2.2F}, gravity{9.8F}, jagged{0.7F}; std::uint32_t seed{1}; };
+    std::optional<std::uint64_t> shatter(GameObjectId id, Float3 worldCenter, float radius, const ShatterSettings& settings);
+    [[nodiscard]] std::size_t shard_count() const noexcept { return shards_.size(); }
     // Damage marks (dve/surface_marks.hpp): every carve, immediate or queued, leaves a crater
     // mark (soot, cracks, fresh interior) in the object's own space; fragments that break off
     // keep copies of the marks that reach them; destroyed or pooled objects lose theirs. Marks
@@ -823,6 +830,9 @@ private:
     SurfaceMarkList surfaceMarks_;
     void copy_marks_to_fragment(GameObjectId parent, GameObjectId fragment, const Object& fragmentObject);
     std::uint64_t nextDebrisSequence_{1};
+    struct Shard { GameObjectId id{}; Float3 center{}, velocity{}, axis{}, middle{}; Quaternion start{}; float rate{}, age{}, life{}, gravity{}; };
+    std::vector<Shard> shards_;
+    void step_shards(float dt);
     GameObjectPoolId nextPoolId_{1};
     std::vector<Timer> timers_;
     TimerId nextTimerId_{1};

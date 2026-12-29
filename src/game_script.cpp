@@ -430,6 +430,24 @@ int l_damage_sphere(lua_State* L) {
     return 1;
 }
 
+// world.shatter(id, x,y,z, radius[, {pieces=, speed=, up=, life=, gravity=, jagged=, seed=}]) -> cubes broken off, or nil
+int l_shatter(lua_State* L) {
+    const auto id = static_cast<GameObjectId>(luaL_checkinteger(L, 1));
+    const Float3 center = check_float3(L, 2);
+    const float radius = static_cast<float>(luaL_checknumber(L, 5));
+    GameWorld::ShatterSettings s;
+    if (lua_istable(L, 6)) {
+        const auto number = [&](const char* key, float fallback) { lua_getfield(L, 6, key); const float v = static_cast<float>(luaL_optnumber(L, -1, fallback)); lua_pop(L, 1); return std::isfinite(v) ? v : fallback; };
+        s.pieces = static_cast<std::uint32_t>(std::clamp(number("pieces", 24.0F), 1.0F, 64.0F)); s.speed = std::clamp(number("speed", s.speed), 0.0F, 100.0F); s.up = std::clamp(number("up", s.up), -5.0F, 5.0F);
+        s.lifetime = std::clamp(number("life", s.lifetime), 0.1F, 30.0F); s.gravity = std::clamp(number("gravity", s.gravity), -100.0F, 100.0F); s.jagged = std::clamp(number("jagged", s.jagged), 0.0F, 2.0F);
+        s.seed = static_cast<std::uint32_t>(std::clamp(number("seed", 1.0F), 0.0F, 1.0e9F));
+    }
+    const auto removed = world_from_state(L).shatter(id, center, radius, s);
+    if (!removed) { lua_pushnil(L); return 1; }
+    lua_pushinteger(L, static_cast<lua_Integer>(*removed));
+    return 1;
+}
+
 int l_raycast(lua_State* L) {
     const Float3 origin = check_float3(L, 1);
     const Float3 direction = check_float3(L, 4);
@@ -3545,7 +3563,7 @@ constexpr luaL_Reg kWorldFunctions[] = {
     {"set_velocity", l_set_velocity},
     {"apply_impulse", l_apply_impulse},
     {"apply_force", l_apply_force},
-    {"damage_sphere", l_damage_sphere},
+    {"damage_sphere", l_damage_sphere}, {"shatter", l_shatter},
     {"raycast", l_raycast},
     {"rig_info", l_rig_info},
     {"rig_turn", l_rig_turn},

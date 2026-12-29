@@ -194,9 +194,7 @@ float3 LiveBlackLight(float3 p, float3 n, float3 base, float3 V) {
     const float green = saturate((base.g - max(base.r, base.b)) / max(base.g, 0.02F) * 2.0F);
     return e * (pow(max(lerp(base, dot(base, float3(0.30F, 0.55F, 0.15F)).xxx, 0.6F), 0.0F.xxx), 0.6F) * VioletOf(gUvMore) + (gUvMore.z < 0.0F ? green * float3(0.16F, 0.006F, 0.008F) : 0.0F.xxx));
 }
-DVE_LIVE_BIND(0,1) cbuffer LiveObjectConstants : register(b9) {
-    float4x4 gObjectToWorld;uint4 gObjectIdentityAndFlags;float4 gObjectMaterialParameters;
-};
+#include "common/live_object.hlsli"
 
 // The SHE path does not fetch or evaluate the legacy prefiltered specular
 // cubemap. It shares the exact diffuse, Fresnel, AO and GI policy with the
@@ -282,7 +280,10 @@ static float3 gReliefNormal = 0.0F.xxx;
 float4 main(float4 position : SV_Position, float3 worldPosition : TEXCOORD0,
             float3 normal : TEXCOORD1, float2 uv : TEXCOORD2,
             float4 color : COLOR0, float3 objectPosition : TEXCOORD3,
-            float2 uv1 : TEXCOORD4, float4 worldTangent : TEXCOORD5) : SV_Target0 {
+            float2 uv1 : TEXCOORD4, float4 worldTangent : TEXCOORD5,
+            nointerpolation uint instance : TEXCOORD6) : SV_Target0 {
+    const float4x4 gObjectToWorld = ObjectTransform(instance);
+    const float4 gObjectMaterialParameters = ObjectParameters(instance);
     BeginShade(position.xy);
     const MaterialRecord material = gLiveMaterialRecords[0];
     const PolygonMaterialMappingRecord mapping = gLiveMaterialMappings[0];

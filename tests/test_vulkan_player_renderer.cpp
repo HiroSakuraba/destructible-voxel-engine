@@ -216,7 +216,11 @@ void check_bending(std::uint32_t width, std::uint32_t height) {
                       << ", hidden " << s.hiddenSurfaces << ", bytes " << s.uploadedBytes << " against " << t.uploadedBytes << '\n';
             require(differ == 0U, std::string(kind.name) + ": a bent mesh is drawn differently from the same shape as a mesh of its own");
             // a lamp's maps look all around, so everything stays for them
-            require(s.objectDraws < t.objectDraws && (s.hiddenSurfaces > 0U || std::string_view(kind.name) == "lamps") && t.hiddenSurfaces == 0U, "what nobody sees is left out, and only on request");
+            // A batch may hold both visible and offscreen copies. Count the
+            // triangles submitted to the camera, independently of batching.
+            require(s.polygons.submittedTriangles < t.polygons.submittedTriangles &&
+                    (s.hiddenSurfaces > 0U || std::string_view(kind.name) == "lamps") && t.hiddenSurfaces == 0U,
+                    "what nobody sees is left out, and only on request");
             for (const Rgba8Image& old : before) require(old.pixels != fast.pixels, std::string(kind.name) + ": another pose must be another picture");
             before.push_back(fast);
         }
@@ -293,6 +297,44 @@ void check_shared_pictures(std::uint32_t width, std::uint32_t height) {
     const std::uint64_t alone = sent({&a}), both = sent({&a, &b});
     std::cout << "shared pictures: " << alone << " bytes for one character, " << both - alone << " more for a second\n";
     require(both > alone && both - alone < pixels.size(), "a second character of one model brings no pictures of its own");
+}
+
+void check_instances() {
+    std::string error;
+    const auto gpu = make_vulkan_player_renderer({}, &error);
+    require(gpu && gpu->resize(160, 120, &error), error);
+    std::vector<CookedPolygonAsset> copies(24, bent_post(0.0F));
+    std::array<GameRenderObject, 24> objects{};
+    for (std::size_t i = 0; i < objects.size(); ++i) {
+        auto& object = objects[i];
+        object.id = i + 1;
+        object.kind = GameGeometryKind::Polygon;
+        object.polygon = &copies[i];
+        object.transform.position = {-1.4F + float(i % 8) * 0.4F, 0, -float(i / 8) * 0.7F};
+    }
+    Scene scene;
+    auto view = scene.view(1.33F);
+    view.objects = objects;
+    view.camera.position = {0, 1, 4};
+    view.camera.target = {0, 0.9F, 0};
+    view.environment.shadowMaps = false;
+    const auto draw = [&] {
+        require(gpu->render(view, &error) && gpu->present(&error), error);
+        return gpu->last_stats();
+    };
+    const auto first = draw();
+    const auto perCopy = copies[0].indices.size() / 3;
+    require(first.objectDraws == 1 && first.polygons.submittedTriangles == 24 * perCopy,
+            "24 copies share one draw");
+    objects[1].enabled = false;
+    const auto hidden = draw();
+    require(hidden.objectDraws == 1 && hidden.polygons.submittedTriangles == 23 * perCopy,
+            "hiding one copy leaves its siblings");
+    copies[2].materials[0].baseColor = {1, 0.1F, 0.1F, 1};
+    copies[2].contentHash = polygon_asset_content_hash(copies[2]);
+    const auto edited = draw();
+    require(edited.objectDraws == 3 && edited.polygons.submittedTriangles == 23 * perCopy,
+            "the edited copy separates from its neighbours");
 }
 
 void check_mesh_gi() {
@@ -394,6 +436,7 @@ int run() {
     check_overlap(kWidth, kHeight);
     check_still_maps(kWidth, kHeight);
     check_shared_pictures(kWidth, kHeight);
+    check_instances();
     check_mesh_gi();
 
     // Look above the horizon and freeze time independently of the frame count.

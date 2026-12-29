@@ -155,6 +155,8 @@ class IPlayerRenderer {
 public:
     virtual ~IPlayerRenderer() = default;
     [[nodiscard]] virtual std::string_view name() const noexcept = 0;
+    // Ask for PlayerRenderStats::trace (uploads, waits, mesh rebuilds) to be filled in.
+    virtual void set_trace(bool) {}
     // Internal render resolution (the presenter scales it to the window).
     [[nodiscard]] virtual bool resize(std::uint32_t width, std::uint32_t height, std::string* error) = 0;
     [[nodiscard]] virtual bool render(const PlayerRenderView& view, std::string* error) = 0;

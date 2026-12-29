@@ -14,6 +14,7 @@
 #include "dve/camera_runtime.hpp"
 #include "dve/game_ui.hpp"
 
+#include <chrono>
 #include <utility>
 #include <algorithm>
 #include <cmath>
@@ -614,13 +615,19 @@ GameObjectId GameWorld::spawn_asset_from_bytes(
             if (error) *error = "this build profile does not enable polygon gameplay objects";
             return kInvalidGameObjectId;
         }
-        PolygonAssetReadResult result = read_dmesh(bytes);
-        if (!result) {
-            if (error) *error = result.error.empty() ? "failed to read polygon asset" : result.error;
-            return kInvalidGameObjectId;
+        const std::size_t key = std::hash<std::string_view>{}({reinterpret_cast<const char*>(bytes.data()), bytes.size()});
+        std::shared_ptr<const SharedPolygon> geometry;
+        if (const auto kept = polygonCache_.find(key); kept != polygonCache_.end()) geometry = kept->second;
+        else {
+            PolygonAssetReadResult result = read_dmesh(bytes);
+            if (!result) {
+                if (error) *error = result.error.empty() ? "failed to read polygon asset" : result.error;
+                return kInvalidGameObjectId;
+            }
+            geometry = prepare_polygon(std::move(result.asset), error);
+            if (geometry) polygonCache_.emplace(key, geometry);
         }
-        if (visualOnly) return spawn_visual_polygon_asset(std::move(result.asset), std::move(name), transform, error);
-        return spawn_cooked_polygon_asset(std::move(result.asset), std::move(name), transform, dynamic, structural, error);
+        return spawn_shared_polygon(std::move(geometry), std::move(name), transform, dynamic, structural, visualOnly, error);
     }
     if (extension == ".dverig" || extension == ".DVERIG") {
         RiggedModelReadResult rig = read_dverig(bytes);
@@ -2732,7 +2739,9 @@ void GameWorld::tick(float fixedDeltaSeconds) {
     for (auto& [id, object] : objects_) if (object.rig) object.rig->remember_pose();
     // This compiled serial schedule owns all mutations. Lua/timer/listener callbacks stay
     // exclusive; the JobSystem handles nested work without changing this phase order.
+    std::size_t slot = 0;
     for (const auto& phase : kWorldTickSchedule) {
+        const auto began = std::chrono::steady_clock::now();
         switch (phase.phase) {
         case WorldTickPhase::Clock: advance_world_clock(fixedDeltaSeconds); break;
         case WorldTickPhase::Timers: dispatch_timers(); break;
@@ -2747,6 +2756,7 @@ void GameWorld::tick(float fixedDeltaSeconds) {
             if (!framePresentation_) update_presentation(fixedDeltaSeconds);
             dispatch_tick_listeners(fixedDeltaSeconds); break;
         }
+        tickPhaseMs_[slot++] = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
     }
 }
 

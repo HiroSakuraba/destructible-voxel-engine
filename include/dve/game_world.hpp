@@ -702,6 +702,8 @@ public:
     [[nodiscard]] std::optional<RigidTransform> presentation_transform(GameObjectId id, float alpha=1.0F) const;
     void reset_presentation_history() noexcept;
     [[nodiscard]] std::uint64_t tick_count() const noexcept { return tickCount_; }
+    // Milliseconds the last tick spent in each phase, in kWorldTickSchedule order.
+    [[nodiscard]] const std::array<double, 9>& tick_phase_ms() const noexcept { return tickPhaseMs_; }
     [[nodiscard]] float fixed_delta_seconds() const noexcept { return fixedDeltaSeconds_; }
     [[nodiscard]] double elapsed_seconds() const noexcept;
 
@@ -753,6 +755,9 @@ private:
     void step_secondary_motion(float dt);
     void dispatch_tick_listeners(float dt);
     bool framePresentation_{};
+    // Meshes read from asset bytes, kept by content so that spawning another copy costs no reading.
+    std::unordered_map<std::size_t, std::shared_ptr<const SharedPolygon>> polygonCache_{};
+    std::array<double, 9> tickPhaseMs_{};
     bool inTick_{};
     std::map<GameObjectId, RigidTransform> presentationPrevious_;
 

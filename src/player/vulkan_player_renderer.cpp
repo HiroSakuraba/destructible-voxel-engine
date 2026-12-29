@@ -612,6 +612,7 @@ public:
     }
 
     [[nodiscard]] std::string_view name() const noexcept override { return "vulkan"; }
+    void set_trace(bool on) override { traceFrames_ = traceFrames_ || on; }
 
     bool resize(std::uint32_t width, std::uint32_t height, std::string* error) override {
         if (width == 0U || height == 0U || width > 8192U || height > 8192U) {
@@ -3899,7 +3900,7 @@ private:
     std::vector<std::uint32_t> rtpWords_;
     bool rtpActive_{};
     PlayerRenderStats stats_{};
-    const bool traceFrames_ = [] {
+    bool traceFrames_ = [] {
         const auto* flag = std::getenv("DVE_FRAME_TRACE");
         return flag && *flag && std::strcmp(flag, "0") != 0;
     }();

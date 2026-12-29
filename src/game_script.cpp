@@ -19,6 +19,8 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <chrono>
+#include <cstdlib>
 #include <cmath>
 #include <cstring>
 #include <functional>
@@ -3525,9 +3527,7 @@ int l_spawn_voxels(lua_State* L) {
         if (shape == impl->shapes.end()) error = std::string("there are no voxels '") + name + "'";
         else {
             const CookedVoxelAsset& from = *shape->second.asset; CookedVoxelAsset copy(1U); copy.voxelSizeMeters = from.voxelSizeMeters; copy.materials = from.materials;
-            copy.object.reserve_bricks(from.object.brick_count());
-            for (const auto& [key, brick] : from.object.bricks())
-                brick.occupancy().for_each_set([&](std::uint16_t index) { copy.object.set_voxel(global_from_local(key, local_from_index_unchecked(index)), brick.material(index)); });
+            copy.object = from.object.clone();
             const RigidTransform transform = make_rigid_transform(at, {}); GameWorld& world = world_from_state(L);
             id = solid || dynamic ? world.spawn_cooked_asset(std::move(copy), name, transform, dynamic, structural, &error) : world.spawn_visual_asset(std::move(copy), name, transform, &error, from.object.revision());
         }
@@ -3561,6 +3561,33 @@ int l_run_file(lua_State* L) {
 int l_set_land(lua_State* L) { const char* path = luaL_optstring(L, 1, ""); if (std::strlen(path) > 1024U) return luaL_error(L, "the path is too long"); impl_from_state(L)->land = path; return 0; }
 int l_take_picture(lua_State* L) { const char* name = luaL_checkstring(L, 1); auto& p = impl_from_state(L)->pictures; if (p.size() < 64U) p.emplace_back(name); return 0; }
 int l_quit(lua_State* L) { impl_from_state(L)->quit = true; return 0; }
+
+// DVE_SCRIPT_SPIKE_MS=N: an on_tick that takes longer than N ms prints where the time went.
+double spike_limit_ms() {
+    static const double limit = [] { const char* value = std::getenv("DVE_SCRIPT_SPIKE_MS"); return value != nullptr ? std::atof(value) : 0.0; }();
+    return limit;
+}
+struct CallTime { const char* name; unsigned calls; double ms; };
+std::vector<CallTime>& call_times() { static thread_local std::vector<CallTime> times; return times; }
+int l_timed(lua_State* L) {
+    const auto* entry = static_cast<const luaL_Reg*>(lua_touserdata(L, lua_upvalueindex(1)));
+    const auto began = std::chrono::steady_clock::now();
+    const int results = entry->func(L);
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+    for (CallTime& time : call_times())
+        if (time.name == entry->name) { ++time.calls; time.ms += ms; return results; }
+    call_times().push_back({entry->name, 1U, ms});
+    return results;
+}
+void report_spike(lua_State* L, double total, double limit) {
+    if (total < limit) return;
+    auto times = call_times();
+    std::sort(times.begin(), times.end(), [](const CallTime& a, const CallTime& b) { return a.ms > b.ms; });
+    double inCalls = 0.0; for (const CallTime& time : times) inCalls += time.ms;
+    std::printf("script_spike ms=%.1f own_lua=%.1f memory_kb=%d", total, total - inCalls, lua_gc(L, LUA_GCCOUNT, 0));
+    for (std::size_t i = 0; i < times.size() && i < 6U; ++i) std::printf(" %s=%.1fms/%u", times[i].name, times[i].ms, times[i].calls);
+    std::printf("\n");
+}
 
 constexpr luaL_Reg kWorldFunctions[] = {
     {"hud_text", l_hud_text}, {"hud_bar", l_hud_bar}, {"hud_panel", l_hud_panel}, {"hud_remove", l_hud_remove}, {"hud_clear", l_hud_clear}, {"hud_font", l_hud_font},
@@ -3788,15 +3815,27 @@ GameScriptHost::GameScriptHost(GameWorld& world) : impl_(std::make_unique<Impl>(
 
     lua_newtable(impl_->L);
     luaL_setfuncs(impl_->L, kWorldFunctions, 0);
+    if (spike_limit_ms() > 0.0) { // time every world call, to say what a slow frame did
+        for (const luaL_Reg& entry : kWorldFunctions) {
+            if (entry.name == nullptr) break;
+            lua_pushlightuserdata(impl_->L, const_cast<luaL_Reg*>(&entry));
+            lua_pushcclosure(impl_->L, l_timed, 1);
+            lua_setfield(impl_->L, -2, entry.name);
+        }
+    }
     lua_setglobal(impl_->L, "world");
 
     Impl* impl = impl_.get();
     world.on_tick([impl](float dt) {
+        const double limit = spike_limit_ms();
+        if (limit > 0.0) call_times().clear();
+        const auto began = std::chrono::steady_clock::now();
         for (int ref : impl->tickRefs) {
             lua_rawgeti(impl->L, LUA_REGISTRYINDEX, ref);
             lua_pushnumber(impl->L, dt);
             if (lua_pcall(impl->L, 1, 0, 0) != LUA_OK) report_callback_error(impl->L, "on_tick");
         }
+        if (limit > 0.0) report_spike(impl->L, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count(), limit);
     });
     world.on_damage([impl](const GameDamageEvent& event) {
         for (int ref : impl->damageRefs) {

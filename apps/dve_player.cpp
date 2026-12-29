@@ -57,7 +57,24 @@
 #endif
 #include "dve/version.hpp"
 
+#if defined(_WIN32)
+extern "C" __declspec(dllimport) int __stdcall QueryThreadCycleTime(void*, unsigned long long*);
+extern "C" __declspec(dllimport) void* __stdcall GetCurrentThread();
+#endif
 namespace {
+
+// Millions of processor cycles this thread has run since the last call; 0 where that cannot be asked.
+double thread_mcycles_since(std::uint64_t& last) {
+#if defined(_WIN32)
+    unsigned long long now = 0;
+    if (QueryThreadCycleTime(GetCurrentThread(), &now) == 0) return 0.0;
+    const double ran = last != 0U ? static_cast<double>(now - last) / 1.0e6 : 0.0;
+    last = now;
+    return ran;
+#else
+    (void)last; return 0.0;
+#endif
+}
 
 using namespace dve;
 using namespace dve::player;
@@ -1148,7 +1165,11 @@ int run(int argc, char** argv) {
     if (!options.frameTimes.empty()) {
         frameTimesFile.open(options.frameTimes);
         if (!frameTimesFile) { std::cerr << "dve_player: cannot write " << options.frameTimes.string() << '\n'; return 1; }
-        frameTimesFile << "number,frame_ms,render_ms,gpu_ms,object_draws,shadow_draws,hidden_surfaces,uploaded_bytes,submissions,level\n";
+        renderer->set_trace(true);
+        // step_ms is the game tick(s) before this frame and is not part of frame_ms. gpu_* need DVE_GPU_TIMESTAMPS=1.
+        frameTimesFile << "number,frame_ms,render_ms,gpu_ms,object_draws,shadow_draws,hidden_surfaces,uploaded_bytes,submissions,level,"
+                          "step_ms,script_ms,physics_ms,animation_ms,view_ms,resolve_ms,present_ms,picture_ms,gpu_wait_ms,idle_wait_ms,mesh_ms,meshes,invalidations,"
+                          "gpu_scene_ms,gpu_cloud_ms,gpu_tonemap_ms,thread_mcycles\n";
     }
     // Opt-in fly camera, independent of gameplay and the saved scene camera.
     auto chosenLight = options.light; auto chosenSight = options.sight; // by option, then by key
@@ -1170,6 +1191,15 @@ int run(int argc, char** argv) {
 #if defined(DVE_PLAYER_HAVE_AUDIO)
     audio::Thunder thunder;
 #endif
+    std::uint64_t cycles = 0U; // the main thread's, to tell a frame that computed from one that waited or was set aside
+    double stepMs = 0.0, scriptMs = 0.0, physicsMs = 0.0, animationMs = 0.0; // of the ticks since the last frame
+    const auto step_game = [&](float dt) {
+        const auto began = Clock::now();
+        app->tick(dt);
+        stepMs += std::chrono::duration<double, std::milli>(Clock::now() - began).count();
+        const auto& phase = app->world().tick_phase_ms(); // clock, timers, destruction, physics, animation, ..., listeners
+        scriptMs += phase[1] + phase[8]; physicsMs += phase[3]; animationMs += phase[4];
+    };
     const auto render_frame = [&](bool captureWindow) -> bool {
         const auto frameStart = Clock::now();
         const float aspect = static_cast<float>(renderWidth) / static_cast<float>(renderHeight);
@@ -1187,9 +1217,10 @@ int run(int argc, char** argv) {
         }
         if(mechaAudio)mechaAudio->update(app->prototype_hud());
 #endif
-        const auto viewStart = traceFrames ? Clock::now() : Clock::time_point{};
+        const bool timing = traceFrames || frameTimesFile.is_open();
+        const auto viewStart = timing ? Clock::now() : Clock::time_point{};
         PlayerRenderView view = app->render_view(objects, aspect, interpolationAlpha);
-        const double viewMs = traceFrames ? std::chrono::duration<double, std::milli>(Clock::now()-viewStart).count() : 0;
+        const double viewMs = timing ? std::chrono::duration<double, std::milli>(Clock::now()-viewStart).count() : 0;
         if (!options.bakedShadows.empty()) view.bakedShadowFolder = &options.bakedShadows;
         const double effectsSeconds = options.still ? options.at : deterministic ? static_cast<double>(framesRendered) * options.fixedDt
                                                                          : std::chrono::duration<double>(frameStart - effectsStart).count();
@@ -1389,6 +1420,7 @@ int run(int argc, char** argv) {
 #endif
         if (captureWindow && blitter && options.windowScreenshot) blitter->request_screenshot(*options.windowScreenshot);
         if (!renderer->present(&error)) return false;
+        const auto pictureStart = Clock::now();
         for (const std::string& name : app->take_pictures()) {
             if (!options.shots) continue;
             const Rgba8Image* picture = renderer->readback(); std::string why; std::error_code ec; std::filesystem::create_directories(*options.shots, ec);
@@ -1397,6 +1429,7 @@ int run(int argc, char** argv) {
             else if (write_png(*options.shots / (name + ".png"), *picture, &why)) { std::cout << "picture=" << name << " frame=" << framesRendered << std::endl; continue; }
             log("picture " + name + ": " + why);
         }
+        const double pictureMs = std::chrono::duration<double, std::milli>(Clock::now() - pictureStart).count();
         const PlayerRenderStats stats = renderer->last_stats();
         renderTimes.add(stats.renderMilliseconds);
         lastStats = stats;
@@ -1405,7 +1438,11 @@ int run(int argc, char** argv) {
         frameTimes.add(frameMs);
         if (frameTimesFile.is_open())
             frameTimesFile << framesRendered << ',' << frameMs << ',' << stats.renderMilliseconds << ',' << (stats.gpu.valid ? stats.gpu.totalGpuMs : 0.0) << ','
-                           << stats.objectDraws << ',' << stats.shadowDraws << ',' << stats.hiddenSurfaces << ',' << stats.uploadedBytes << ',' << stats.submissions << ',' << app->level_count() << '\n';
+                           << stats.objectDraws << ',' << stats.shadowDraws << ',' << stats.hiddenSurfaces << ',' << stats.uploadedBytes << ',' << stats.submissions << ',' << app->level_count()
+                           << ',' << stepMs << ',' << scriptMs << ',' << physicsMs << ',' << animationMs << ',' << viewMs << ',' << stats.resolveMilliseconds << ',' << stats.presentMilliseconds << ',' << pictureMs
+                           << ',' << stats.trace.fenceWaitMs << ',' << stats.trace.idleWaitMs << ',' << stats.trace.polygonMs << ',' << stats.trace.polygonUploads << ',' << stats.trace.invalidations
+                           << ',' << stats.gpu.mainSceneMs << ',' << stats.gpu.cloudMs << ',' << stats.gpu.tonemapMs << ',' << thread_mcycles_since(cycles) << '\n';
+        stepMs = scriptMs = physicsMs = animationMs = 0.0;
         ++framesRendered;
         if (traceFrames) {
             const auto& t = stats.trace;
@@ -1560,7 +1597,7 @@ int run(int argc, char** argv) {
                 app->handle_event(event);
             }
             const auto tickStart = Clock::now();
-            app->tick(options.fixedDt);
+            step_game(options.fixedDt);
             tickTimes.add(std::chrono::duration<double, std::milli>(Clock::now() - tickStart).count());
             if (!render_frame(frame + 1 == *options.frames)) {
                 std::cerr << "dve_player: render failed: " << error << '\n';
@@ -1594,7 +1631,7 @@ int run(int argc, char** argv) {
             pendingHostEvents.clear();
             previousInputNs = inputNow;
             for (std::uint32_t step = 0; step < steps; ++step) {
-                app->tick(clock.fixedDeltaSeconds);
+                step_game(clock.fixedDeltaSeconds);
                 for (const PlayerSaveEvent& event : app->save_events())
                     if (!event.ok) log(std::string(event.load ? "load failed: " : "save failed: ") + event.message);
             }

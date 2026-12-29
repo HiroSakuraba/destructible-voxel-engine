@@ -5,7 +5,7 @@ every frame:
 
 | Column | What it is |
 | --- | --- |
-| `frame_ms` | the whole frame, scripts and animation included |
+| `frame_ms` | drawing the frame; the game tick before it is `step_ms` |
 | `render_ms` | the renderer's part, waiting for the graphics card included |
 | `gpu_ms` | the graphics card's own time; needs `DVE_GPU_TIMESTAMPS=1`, else 0 |
 | `object_draws`, `shadow_draws` | draw calls of polygon and voxel objects in the main picture and in the ordinary shadow maps. Not counted: plants, clear crystals and gems, water, effects, lamps' and virtual shadow maps, stencil volumes, depth passes and full-screen passes |
@@ -18,6 +18,17 @@ ones to trust. `--hash` prints a number for the last picture: the same number, t
 
 In a window a frame takes at least as long as the screen shows it, 16.7 ms at 60 Hz. `--no-vsync` does not wait for the screen;
 without the mailbox mode, which Intel's driver for Windows does not have, pictures can tear.
+
+## What took the time
+
+Further columns, all in milliseconds unless said: `step_ms` (the game tick or ticks before the frame) and inside it `script_ms`,
+`physics_ms`, `animation_ms`; `view_ms` (gathering what to draw, the HUD included), `resolve_ms`, `present_ms`, `picture_ms`
+(saving `world.take_picture` pictures: leave those frames out); `gpu_wait_ms` and `idle_wait_ms` (waiting for the card; need
+`DVE_FRAME_TRACE=1`, else 0); `mesh_ms`, `meshes`, `invalidations` (meshes built and caches dropped); `gpu_scene_ms`,
+`gpu_cloud_ms`, `gpu_tonemap_ms` (need `DVE_GPU_TIMESTAMPS=1`); `thread_mcycles` (millions of cycles the main thread ran;
+Windows only, else 0). A slow frame with the usual cycles waited or was set aside; one with more cycles computed.
+
+`DVE_SCRIPT_SPIKE_MS=10` prints, for every `on_tick` longer than 10 ms, the `world` calls that took the time and Lua's own.
 
 ## Two frames at a time
 

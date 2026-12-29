@@ -941,11 +941,20 @@ bool record_live_environment_frame(rhi::IDevice& device,
                         return false;
                     ++stats.shadowDepthRegionsCleared;
                 }
-                for (const auto& item : prepared) {
+                // A shadow does not care what a solid surface is made of: neighbouring parts of one object go in one draw.
+                const auto solid = [](const auto& it) { return !it.dashr && !it.masked && it.draw->asset->materials[it.submesh->materialIndex].transmission <= 0; };
+                for (std::size_t at = 0; at < prepared.size(); ++at) {
+                    const auto& item = prepared[at];
                     if (item.dashr || item.draw->asset->materials[item.submesh->materialIndex].transmission>0) continue;
                     if (item.seenBy != ~std::uint64_t{0U} && (item.seenBy >> region.cascadeIndex & 1U) == 0U) continue;
                     if (!item.draw->castsShadow ||
                         item.draw->staticShadowCaster != renderStaticCasters) continue;
+                    std::uint32_t indexCount = item.submesh->indexCount;
+                    if (solid(item)) for (; at + 1U < prepared.size(); ++at) {
+                        const auto& next = prepared[at + 1U];
+                        if (next.draw != item.draw || !solid(next) || next.submesh->firstIndex != item.submesh->firstIndex + indexCount) break;
+                        indexCount += next.submesh->indexCount;
+                    }
                     const auto pipeline = item.masked && renderer.shadowMaskedPipeline
                         ? renderer.shadowMaskedPipeline : renderer.shadowOpaquePipeline;
                     if (!device.bind_graphics_pipeline(commands, pipeline, error) ||
@@ -956,12 +965,12 @@ bool record_live_environment_frame(rhi::IDevice& device,
                         (item.masked && !device.bind_graphics_bind_group(
                             commands, 3U, item.shadowMaterialGroup, error)) ||
                         !bind_mesh(device, commands, *item.draw, error) ||
-                        !device.draw_indexed(commands, item.submesh->indexCount,
+                        !device.draw_indexed(commands, indexCount,
                                              item.draw->instanceCount,
                                              item.submesh->firstIndex, 0, 0U, error)) return false;
                     ++stats.shadowDraws;
                     stats.shadowTriangles +=
-                        static_cast<std::uint64_t>(item.submesh->indexCount / 3U) *
+                        static_cast<std::uint64_t>(indexCount / 3U) *
                         item.draw->instanceCount;
                     if (item.masked) ++stats.alphaMaskedShadowDraws;
                     if (item.masked && item.alphaTexturePresent)

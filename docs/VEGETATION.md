@@ -43,7 +43,7 @@ Soils: pebbles, gravel, sand, dirt, mud (made here); loam, litter and others fro
 
 ## A budget of triangles
 
-`most=400` on the `field` line, or on a `plant` line for that plant alone, allows a plant 400 thousand triangles close by and a third of
+`most=400` on the `field` line, or on a `plant` line for that plant alone, aims at about 400 thousand triangles close by and a third of
 the one before for each of its further versions. Handfuls of leaves and petals stay or go together, and those that stay grow so that the
 crown covers as much; of the wood the thinnest twigs go. A cherry in full bloom has 15 million triangles close by without it, and four
 hundred thousand far away. Without `most` plants stay as they grow. Things built of voxels are left alone.
@@ -53,7 +53,7 @@ hundred thousand far away. Without `most` plants stay as they grow. Things built
 Growing takes seconds to a minute a plant. Landscapes that a script asks for (`world.set_land`) keep what they grow in `plants` of the
 save folder and read it the next time; a game can bring them along in `plants/grown` of its content, which is looked into first. With
 `--vegetation` this happens when `--plant-store FOLDER` is given. The name of a file holds the recipe and a number for the generators'
-source, so a changed plant or generator grows anew; old files can be deleted at any time. Plants with clear crystals, caves and things
+source, so a changed plant or generator grows anew; old files can be deleted at any time. What a game brings itself (its own preset folders, plant pack or pictures) is not in that number, so a changed one of those needs the old files deleted. Plants with clear crystals, caves and things
 built of voxels are always grown.
 
 ## Rocks: `stone:NAME`

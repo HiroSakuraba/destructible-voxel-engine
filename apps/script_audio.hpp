@@ -2,11 +2,14 @@
 // Plays what a game's scripts ask for (world.play_sound and friends, dve::ScriptSoundCommand) on the mixer.
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 #include "dve/audio/mixer.hpp"

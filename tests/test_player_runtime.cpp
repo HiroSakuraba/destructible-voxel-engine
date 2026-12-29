@@ -758,6 +758,34 @@ void test_levels() {
     std::error_code ec; std::filesystem::remove_all(directory, ec);
 }
 
+void test_level_chain_and_failed_level() {
+    if (!PlayerApp::scripting_compiled_in()) return;
+    const auto directory = make_temp_dir("chain"), project = directory / "project"; std::filesystem::copy(kSample, project, std::filesystem::copy_options::recursive);
+    std::string error; PlayerBootOptions options; options.saveDirectory = directory / "saves";
+    // A startup script that asks for the next level at once: the request stands
+    std::ofstream(project / "scripts" / "main.lua", std::ios::trunc) << R"(
+        local data = world.level_data()
+        if data == nil then assert(world.load_level(world.level_name(), {n = 1}))
+        elseif data.n == 1 then assert(world.load_level(world.level_name(), {n = 2}))
+        else world.set_global("done", data.n) end)";
+    {
+        auto app = PlayerApp::boot(LooseContentSource::open(project, &error), options, &error); CHECK(app != nullptr); if (!app) { std::cerr << error << '\n'; return; }
+        app->tick(1.0F / 60.0F); CHECK(app->level_count() == 2U);
+        app->tick(1.0F / 60.0F); CHECK(app->level_count() == 3U); CHECK(app->script_global("done") == 2.0);
+    }
+    // A level that asks to go elsewhere and then fails leaves the running game alone
+    std::ofstream(project / "scripts" / "main.lua", std::ios::trunc) << R"(
+        local data = world.level_data()
+        if data == nil then assert(world.load_level(world.level_name(), {bad = 1}))
+        else assert(world.load_level(world.level_name(), {n = 9})); error("boom") end)";
+    {
+        auto app = PlayerApp::boot(LooseContentSource::open(project, &error), options, &error); CHECK(app != nullptr); if (!app) { std::cerr << error << '\n'; return; }
+        app->tick(1.0F / 60.0F); CHECK(app->level_count() == 1U); // the bad level did not load
+        app->tick(1.0F / 60.0F); CHECK(app->level_count() == 1U); // and its request did not survive
+    }
+    std::error_code ec; std::filesystem::remove_all(directory, ec);
+}
+
 // DVE_TEST_TRACE=1 names every part as it begins; a word instead runs only parts with it in their name
 #define RUN(part) do { const char* wanted = std::getenv("DVE_TEST_TRACE"); if (!wanted || std::string(wanted) == "1" || std::string(#part).find(wanted) != std::string::npos) { if (wanted) std::cerr << #part << std::endl; part(); } } while (false)
 
@@ -793,6 +821,7 @@ int main(int argc, char** argv) {
     RUN(test_save_directories);
     RUN(test_save_load);
     RUN(test_levels);
+    RUN(test_level_chain_and_failed_level);
     if (failures == 0) std::cout << "dve_player_runtime_tests: PASS\n";
     return failures == 0 ? 0 : 1;
 }

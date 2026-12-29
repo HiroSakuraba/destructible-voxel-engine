@@ -9,7 +9,7 @@ what a later call leaves out, so `world.hud_text("score", {text = "120"})` chang
 
 | Call | Options |
 | --- | --- |
-| `hud_text(id, {...})` | `text`, `size`, `font`, `weight` (bolder, about 0 to 0.1), `spacing` |
+| `hud_text(id, {...})` | `text`, `size`, `font`, `weight` (bolder, -0.05 to 0.06), `spacing` |
 | `hud_bar(id, {...})` | `width`, `height`, `value` 0..1, `back` (colour of the empty part) |
 | `hud_panel(id, {...})` | `width`, `height` |
 | all of them | `anchor`, `x`, `y`, `color`, `color2` (runs from `color` to it), `border`, `border_color`, `radius`, `shadow`, `shadow_color`, `opacity`, `layer` |
@@ -23,14 +23,14 @@ Anchors: `top-left`, `top`, `top-right`, `left`, `center`, `right`, `bottom-left
 
 `play_sound(name, {volume, pitch, strength, delay, bus, position = {x=, y=, z=}, dials = {...}})` plays a preset of the sound maker or
 a sound file and gives back a number. `play_tone(hertz, {to, seconds, bell, volume, delay})` plays a note, sliding to `to`.
-`set_sound(sound, {volume, pitch})`, `strike_sound(sound)`, `stop_sound(sound, fade)`, `stop_sounds()`, `set_volume(bus, 0..1)`.
+`set_sound(sound, {volume, position, dials})`, `strike_sound(sound)`, `stop_sound(sound, fade)`, `stop_sounds()`, `set_volume(bus, 0..1)`.
 Buses: `music`, `voice`, `ambience`, `interface`, `effects`, and `all`.
 
 ## Levels and what stays between them
 
-`load_level(scene, value)` leaves for another scene once the tick is over; its script finds the value in `level_data()` and the scene's
+`load_level(scene, value)` leaves for another scene once the tick is over (a startup script may ask for the next level at once); its script finds the value in `level_data()` and the scene's
 name in `level_name()`. A failed load leaves the running level alone. `store_data(name, value)` and `stored_data(name)` keep tables,
-numbers, texts and booleans in the save folder. `quit()` ends the game. `run_file(path)` runs another script once and gives back what
+numbers, texts and booleans in the save folder. A save keeps the level's value and the script's globals, but not the display, the landscape or the voxel shapes: the startup script makes those again when a save is loaded, as it does for a level. `quit()` ends the game. `run_file(path)` runs another script once and gives back what
 it returns.
 
 ## Voxel shapes

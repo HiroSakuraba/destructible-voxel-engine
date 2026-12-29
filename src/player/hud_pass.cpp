@@ -35,11 +35,17 @@ bool HudPass::prepare(ui::HudPainter& painter, const ui::HudCanvas& canvas, std:
         rhi::BindGroupLayoutDesc layout; layout.debugName = "player display layout";
         layout.bindings = {{0U, rhi::BindingType::StorageBufferReadOnly, rhi::ShaderStage::Vertex}, {1U, rhi::BindingType::UniformBuffer, rhi::ShaderStage::Vertex}, {2U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment}};
         if (!(layout_ = device_->create_bind_group_layout(layout, error))) return false;
+    }
+    if (!sampler_) {
         rhi::SamplerDesc sampler; sampler.addressU = sampler.addressV = sampler.addressW = rhi::AddressMode::ClampToEdge; sampler.debugName = "player display letters";
         if (!(sampler_ = device_->create_sampler(sampler, error))) return false;
-        rhi::TextureDesc t; t.width = ui::HudPainter::kAtlasWidth; t.height = ui::HudPainter::kAtlasHeight; t.usage = rhi::TextureUsage::Sampled | rhi::TextureUsage::CopyDestination; t.initialState = rhi::ResourceState::ShaderRead; t.debugName = "player display letters";
-        if (!(letters_ = device_->create_texture(t, error)) || !(lettersView_ = device_->create_texture_view({letters_, 0U, 1U, 0U, 1U, "player display letters"}, error))) return false;
     }
+    if (!letters_) {
+        rhi::TextureDesc t; t.width = ui::HudPainter::kAtlasWidth; t.height = ui::HudPainter::kAtlasHeight; t.usage = rhi::TextureUsage::Sampled | rhi::TextureUsage::CopyDestination; t.initialState = rhi::ResourceState::ShaderRead; t.debugName = "player display letters";
+        if (!(letters_ = device_->create_texture(t, error))) return false;
+        lettersRevision_ = 0U; lettersOf_ = nullptr; // what is in it is not the painter's yet
+    }
+    if (!lettersView_ && !(lettersView_ = device_->create_texture_view({letters_, 0U, 1U, 0U, 1U, "player display letters"}, error))) return false;
     if (!s.pipeline || s.format != format) {
         device_->before_reuse(); if (s.pipeline) (void)device_->destroy_graphics_pipeline(s.pipeline, &ignored);
         rhi::GraphicsPipelineDesc desc; desc.debugName = "player display"; desc.vertexBytecode = bytes(shader_blobs::player_hud_vs()); desc.fragmentBytecode = bytes(shader_blobs::player_hud_ps());

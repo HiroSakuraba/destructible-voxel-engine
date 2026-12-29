@@ -203,7 +203,7 @@ void add_picture_folder(const std::filesystem::path& folder);       // where gla
 // ---- Grown plants on disk ----
 // Growing a tree takes seconds to a minute; reading a grown one takes milliseconds. Once a store is set, landscapes look there first
 // and keep what they grow. A file's name holds the recipe and the generators it was made by, so an old one is never used.
-// No more than so many triangles in the finest level, and a third of the one before in each further one. 0: as it is
+// About so many triangles in the finest level, and a third of the one before in each further one. 0: as it is
 void limit_plant(PlantAsset& plant, std::size_t most);
 struct PlantStore {
     std::function<std::optional<std::vector<std::byte>>(const std::string& name)> read; // for example from the game's content

@@ -1183,6 +1183,7 @@ void test_voxel_shapes_from_lua() {
         assert(world.shatter(plate, 13, .5, 13, 1.5, { pieces = 12, seed = 3, life = .2 }) > 100, "nothing broke off")
     )", "shatter", &error));
     const std::size_t flying = world.shard_count(); CHECK(flying > 4U && flying <= 12U); CHECK(world.render_objects(1.0F).size() == 4U + flying);
+    CHECK(world.capture_save_state().objects.size() == 4U); // flying pieces are not saved, to freeze for ever
     for (int i = 0; i < 30; ++i) world.tick(1.0F / 60.0F);
     CHECK(world.shard_count() == 0U); CHECK(world.render_objects(1.0F).size() == 4U);
 }
@@ -1226,7 +1227,20 @@ void test_display_sound_and_levels_from_lua() {
     CHECK((at(25, 535) == std::array<int, 3>{0, 255, 0})); CHECK((at(75, 535) == std::array<int, 3>{0, 0, 0})); CHECK((at(105, 535) == std::array<int, 3>{200, 200, 200}));
     std::size_t orange = 0U, right = 0U; for (std::size_t y = 0; y < 60U; ++y) for (std::size_t x = 0; x < 640U; ++x) if (const auto c = at(x, y); c[0] > 250 && c[2] < 5) { ++orange; right = std::max(right, x); }
     if (const char* out = std::getenv("DVE_HUD_PICTURE")) { std::ofstream file(out, std::ios::binary); file << "P6\n640 540\n255\n"; for (std::size_t i = 0; i < picture.size(); ++i) if (i % 4U != 3U) file.put(static_cast<char>(picture[i])); std::cerr << "orange " << orange << '\n'; }
-    CHECK(orange > 100U && orange < 200U); // 134 pixels are full in letters this small CHECK(right > 615U && right < 631U); // ends 20 units, 10 pixels, from the edge
+    CHECK(orange > 100U && orange < 200U); // 134 pixels are full in letters this small
+    CHECK(right > 615U && right < 631U); // ends 20 units, 10 pixels, from the edge
+
+    // Numbers that are not numbers must not reach the mixer or the display
+    CHECK(host.run_string(R"(
+        world.set_volume("music", 0/0); world.play_tone(0/0); world.strike_sound(1, 0/0); world.stop_sound(1, 0/0)
+        world.hud_panel("neg", {width = 10, height = 10, radius = -5, border = -2})
+        assert(not pcall(world.make_voxels, "nan", {size = {1,1,1}, voxel = .1, materials = {{color = {0/0, 0, 0}}}, fill = function() return 1 end}))
+    )", "nan", &error));
+    for (const auto& command : host.take_sounds()) {
+        CHECK(std::isfinite(command.hertz) && std::isfinite(command.strength) && std::isfinite(command.fade));
+        CHECK(!command.volume || std::isfinite(*command.volume));
+    }
+    const ui::HudElement* neg = host.hud_canvas().find("neg"); CHECK(neg != nullptr && neg->radius == 0.0F && neg->border == 0.0F);
 }
 
 int main() {

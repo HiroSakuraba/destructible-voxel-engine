@@ -371,7 +371,7 @@ std::unique_ptr<VegetationField> load_vegetation(std::string_view text, std::opt
             if (line.name.empty()) return fail("a place needs a species");
             Placed one; one.choice.spec.species = line.name; float first = 1.0F, shadow = 1.0F, repeat = 1.0F;
             ok = take.number("x", one.x, -2000.0F, 2000.0F) && take.number("z", one.z, -2000.0F, 2000.0F) && take.number("turn", one.turn, -360.0F, 360.0F) && take.number("lift", one.lift, -10.0F, 100.0F) && take.number("lean", one.lean, -180.0F, 180.0F) &&
-                 take.number("scale", one.scale, 0.01F, 100.0F) && take.number("heat", one.choice.heat, -300.0F, 3000.0F) && take.number("gives_heat", one.choice.emissivity, 0.0F, 1.0F) && take.number("infrared", one.choice.infrared, -1.0F, 1.0F) && take.number("height", one.choice.spec.heightMeters, 0.01F, 100.0F) && take.number("seed", first, 0.0F, 999999.0F) && take.number("distance", one.choice.drawDistance, 0.0F, 10000.0F) && take.number("voxels", one.choice.voxel, 0.0F, 1.0F) && take.number("gem_voxels", one.choice.mineral, 0.0F, 1.0F) && take.number("shadow", shadow, 0.0F, 1.0F) && take.number("repeat", repeat, 1.0F, 64.0F);
+                 take.number("scale", one.scale, 0.01F, 100.0F) && take.number("most", one.choice.most, 0.0F, 100000.0F) && take.number("heat", one.choice.heat, -300.0F, 3000.0F) && take.number("gives_heat", one.choice.emissivity, 0.0F, 1.0F) && take.number("infrared", one.choice.infrared, -1.0F, 1.0F) && take.number("height", one.choice.spec.heightMeters, 0.01F, 100.0F) && take.number("seed", first, 0.0F, 999999.0F) && take.number("distance", one.choice.drawDistance, 0.0F, 10000.0F) && take.number("voxels", one.choice.voxel, 0.0F, 1.0F) && take.number("gem_voxels", one.choice.mineral, 0.0F, 1.0F) && take.number("shadow", shadow, 0.0F, 1.0F) && take.number("repeat", repeat, 1.0F, 64.0F);
             one.repeat = static_cast<int>(repeat); if (one.repeat > 1 && !line.name.starts_with("soil:") && !line.name.starts_with("bank:") && !line.name.starts_with("preset:")) return fail("only squares of soil and banks repeat");
             if (ok && !take_glow(one.choice.spec.species, line.options, one.choice.glow, one.choice.glowText, problem)) return fail(problem);
             if (ok && one.choice.mineral >= 0.0F && !is_mineral(line.name)) return fail("gem_voxels is for gems and minerals (gem:, crystal:, metal:, ore:, specimen:); others take voxels");
@@ -392,6 +392,7 @@ std::unique_ptr<VegetationField> load_vegetation(std::string_view text, std::opt
         if (!line.options.empty()) return fail("'" + line.options.begin()->first + "' is not a setting of " + line.word);
     }
     if (!header) { set_error(error, "the .veg file is empty"); return nullptr; }
+    if (!ground && !land.empty()) { set_error(error, "valley, river, mesa and waterfall shape the ground, so they need one: take out 'ground none'"); return nullptr; }
     if (wanted) field->quality = *wanted;
 
     // Ground
@@ -434,7 +435,7 @@ std::unique_ptr<VegetationField> load_vegetation(std::string_view text, std::opt
         p.choice.spec.settings.try_emplace("sun_azimuth", std::to_string(own)); p.choice.spec.settings.try_emplace("sun_height", std::to_string(field->light.heightDegrees));
     }
     for (Placed& p : places) {
-        const PlantChoice& c = p.choice; std::size_t twin = choices.size(); if (shares(c.spec.species)) for (std::size_t i = scattered; i < choices.size() && twin == choices.size(); ++i) { const PlantChoice& o = *choices[i]; if (o.spec.species == c.spec.species && o.spec.seed == c.spec.seed && o.spec.heightMeters == c.spec.heightMeters && o.spec.settings == c.spec.settings && o.glowText == c.glowText && o.heat == c.heat && o.emissivity == c.emissivity && o.infrared == c.infrared && o.voxel == c.voxel && o.mineral == c.mineral && o.shadow == c.shadow && o.drawDistance == c.drawDistance) twin = i; }
+        const PlantChoice& c = p.choice; std::size_t twin = choices.size(); if (shares(c.spec.species)) for (std::size_t i = scattered; i < choices.size() && twin == choices.size(); ++i) { const PlantChoice& o = *choices[i]; if (o.spec.species == c.spec.species && o.spec.seed == c.spec.seed && o.spec.heightMeters == c.spec.heightMeters && o.spec.settings == c.spec.settings && o.glowText == c.glowText && o.heat == c.heat && o.emissivity == c.emissivity && o.infrared == c.infrared && o.voxel == c.voxel && o.mineral == c.mineral && o.shadow == c.shadow && o.drawDistance == c.drawDistance && o.most == c.most) twin = i; }
         p.choice.group = twin; if (twin == choices.size()) choices.push_back(&p.choice);
     }
     if (choices.empty()) { set_error(error, "nothing is planted: add a layer with plants, or a place"); return nullptr; }

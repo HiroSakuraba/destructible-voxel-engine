@@ -2099,7 +2099,7 @@ add_library(dve_vegetation
     src/vegetation/plant_store.cpp
     src/vegetation/vegetation_field.cpp)
 # Grown plants on disk belong to the exact generators that made them
-file(GLOB _dve_growers CONFIGURE_DEPENDS src/vegetation/*.cpp src/vegetation/*.hpp assets/vegetation/presets/*.presets assets/vegetation/weedsjs.dveplants)
+file(GLOB _dve_growers CONFIGURE_DEPENDS src/vegetation/*.cpp src/vegetation/*.hpp include/dve/vegetation.hpp include/dve/lapidary.hpp include/dve/geology/*.hpp assets/vegetation/presets/*.presets assets/vegetation/weedsjs.dveplants)
 file(GLOB_RECURSE _dve_treegen CONFIGURE_DEPENDS third_party/treegen_native/*.c third_party/treegen_native/*.cpp third_party/treegen_native/*.h third_party/treegen_native/*.hpp third_party/treegen_native/*.inc)
 list(APPEND _dve_growers ${_dve_treegen})
 list(FILTER _dve_growers EXCLUDE REGEX "/(plant_store|vegetation_field|land_shape)\\.")

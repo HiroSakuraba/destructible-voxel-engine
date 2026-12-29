@@ -2,6 +2,7 @@
 // A game's display (dve/game_hud.hpp) over the finished picture of the Vulkan player, at the size of the window rather than
 // that of the rendered picture, so letters stay sharp.
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 

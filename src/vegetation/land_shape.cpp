@@ -2,6 +2,7 @@
 
 #include <array>
 #include <map>
+#include <utility>
 
 
 #if defined(_MSC_VER)
@@ -65,7 +66,7 @@ std::vector<FallPoint> fall_course(const LandFall& f, const std::function<float(
     return course;
 }
 
-void add_fall(CookedPolygonAsset& asset, const LandFall& f, const std::vector<FallPoint>& course, std::uint64_t seed) {
+bool add_fall(CookedPolygonAsset& asset, const LandFall& f, const std::vector<FallPoint>& course, std::uint64_t seed) {
     const Float3 along{std::sin(f.toward / 57.29578F), 0.0F, std::cos(f.toward / 57.29578F)}, side{along.z, 0.0F, -along.x};
     std::uint32_t state = static_cast<std::uint32_t>(seed) + 991U;
     const auto chance = [&] { state = state * 1664525U + 1013904223U; return static_cast<float>(state >> 8U) / 16777216.0F; };
@@ -89,6 +90,9 @@ void add_fall(CookedPolygonAsset& asset, const LandFall& f, const std::vector<Fa
     };
     const Float3 facing{along.x * 0.8F, 0.6F, along.z * 0.8F};
     if (f.voxel > 0.0F) { // the same water as cubes on a grid
+        // Cubes across times cubes down the course: past a few million the picture is not worth the wait
+        const double across = 2.0 * f.width / f.voxel, down = course.back().run / f.voxel;
+        if (!(across * down < 4.0e6)) return false;
         std::map<std::array<int, 3>, std::pair<float, float>> cubes; const float c = f.voxel; // whiteness and run of each cube
         for (std::size_t i = 0; i + 1U < course.size(); ++i) {
             const int steps = 1 + static_cast<int>((course[i + 1U].run - course[i].run) / (0.5F * c)), wide = 2 + static_cast<int>(2.0F * f.width / c);
@@ -141,6 +145,7 @@ void add_fall(CookedPolygonAsset& asset, const LandFall& f, const std::vector<Fa
             vertex(a, {0.0F, 1.0F, 0.0F}, white, run); vertex(end == 4 ? t : b, {0.0F, 1.0F, 0.0F}, white, run + 3.0F); vertex(end == 4 ? b : t, {0.0F, 1.0F, 0.0F}, white, run + 1.0F);
         }
     }
+    return true;
 }
 }
 
@@ -158,7 +163,7 @@ float LandShape::height(float x, float z, float hills) const noexcept {
         h = mix(v.floor + h * v.bumps, v.floor + v.rise * away + h, away);
     }
     for (const LandMesa& m : mesas) {
-        const float dx = x - m.x, dz = z - m.z, d = std::sqrt(dx * dx + dz * dz); if (d > m.radius * (1.0F + m.rough) + 2.0F * m.edge) continue;
+        const float dx = x - m.x, dz = z - m.z, d = std::sqrt(dx * dx + dz * dz); if (d > m.radius * (1.0F + 1.05F * m.rough) + 2.0F * m.edge) continue; // past every rim the noise can make
         // The rim goes in and out, coarsely and finely
         const float rim = m.radius * (1.0F + m.rough * (1.6F * (sc::fbm(seed + 41U, (x + 900.0F) / (0.8F * m.radius), (z + 900.0F) / (0.8F * m.radius), 3) - 0.5F) + 0.5F * (sc::fbm(seed + 43U, x / (0.16F * m.radius), z / (0.16F * m.radius), 3) - 0.5F)));
         h = mix(h, m.height + 0.12F * hills, ease((rim - d) / std::max(m.edge, 0.5F) + 0.5F));
@@ -208,7 +213,7 @@ std::shared_ptr<const CookedPolygonAsset> make_river_water(const LandShape& land
     for (std::size_t i = 0; i < land.falls.size(); ++i) {
         const auto course = fall_course(land.falls[i], ground);
         if (course.size() < 4U) { if (error) *error = "waterfall " + std::to_string(i + 1U) + ": the ground does not drop away that way"; return nullptr; }
-        add_fall(*asset, land.falls[i], course, land.seed + 17U * i);
+        if (!add_fall(*asset, land.falls[i], course, land.seed + 17U * i)) { if (error) *error = "waterfall " + std::to_string(i + 1U) + ": cubes that small would be millions; use larger voxels"; return nullptr; }
     }
     if (!land.falls.empty()) { // falling water is broken into drops: rough, seen from both sides
         VoxelMaterialDefinition foam; foam.name = "falling water"; foam.roughness = 0.55F; foam.specular = 0.3F;

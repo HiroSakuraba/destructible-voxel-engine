@@ -1908,17 +1908,29 @@ struct VulkanDevice::Impl {
     static constexpr std::size_t kBatchBytes = 64U << 20U;
     int uploadDepth{}; vk::CommandBuffer uploadCommands{}; RawBuffer uploadArena; std::byte* uploadMapped{}; std::size_t uploadUsed{};
     std::vector<RawBuffer> uploadLarge; // what did not fit the scratch buffer
+    bool uploadWrote{};      // a copy is already in the gathered commands
+    bool uploadArenaFailed{}; // the scratch buffer could not be had: send each upload on its own
     bool upload_commands(std::string* error) {
         if (uploadCommands) return true;
         const vk::CommandBufferAllocateInfo allocateInfo{vk::StructureTypeCommandBufferAllocateInfo, nullptr, commandPool, vk::CommandBufferLevelPrimary, 1U};
         const vk::CommandBufferBeginInfo beginInfo{vk::StructureTypeCommandBufferBeginInfo, nullptr, vk::CommandBufferUsageOneTimeSubmitBit, nullptr};
-        return check(fn.allocateCommandBuffers(device, &allocateInfo, &uploadCommands), "vkAllocateCommandBuffers", error) &&
-               check(fn.beginCommandBuffer(uploadCommands, &beginInfo), "vkBeginCommandBuffer", error);
+        if (!check(fn.allocateCommandBuffers(device, &allocateInfo, &uploadCommands), "vkAllocateCommandBuffers", error)) return false;
+        if (!check(fn.beginCommandBuffer(uploadCommands, &beginInfo), "vkBeginCommandBuffer", error)) {
+            fn.freeCommandBuffers(device, commandPool, 1U, &uploadCommands); uploadCommands = {}; return false;
+        }
+        return true;
+    }
+    // Copies in one gathered command buffer must land in the order they were asked for,
+    // even where two of them write the same bytes.
+    void upload_order() {
+        if (!uploadWrote) return;
+        const vk::GlobalMemoryBarrier memory{vk::StructureTypeMemoryBarrier, nullptr, vk::AccessTransferWriteBit, vk::AccessTransferWriteBit};
+        fn.cmdPipelineBarrier(uploadCommands, vk::PipelineStageTransferBit, vk::PipelineStageTransferBit, 0U, 1U, &memory, 0U, nullptr, 0U, nullptr);
     }
     // Puts `bytes` where a copy can read them and records it: `recorder` gets the commands, the buffer and the offset
     bool upload(std::span<const std::byte> bytes, const auto& recorder, std::string* error) {
         const auto host = vk::MemoryPropertyHostVisibleBit | vk::MemoryPropertyHostCoherentBit;
-        if (uploadDepth == 0 || bytes.size() > kBatchBytes) {
+        if (uploadDepth == 0 || bytes.size() > kBatchBytes || uploadArenaFailed) {
             RawBuffer staging;
             if (!create_raw_buffer(bytes.size(), vk::BufferUsageTransferSourceBit, host, host, staging, error)) return false;
             if (!map_copy(staging.memory, 0U, bytes, error)) { destroy_raw_buffer(staging); return false; }
@@ -1927,19 +1939,26 @@ struct VulkanDevice::Impl {
                 destroy_raw_buffer(staging); return done;
             }
             uploadLarge.push_back(staging);
-            return upload_commands(error) && recorder(uploadCommands, staging.buffer, vk::DeviceSize{0U}) && flush_uploads(error);
+            if (!upload_commands(error)) return false;
+            upload_order(); uploadWrote = true;
+            return recorder(uploadCommands, staging.buffer, vk::DeviceSize{0U}) && flush_uploads(error);
         }
         std::size_t at = (uploadUsed + 255U) & ~std::size_t{255U}; // fits every texel size and block size
         if (at + bytes.size() > kBatchBytes) { if (!flush_uploads(error)) return false; at = 0U; }
         if (!uploadArena.buffer) {
             void* mapped{};
             if (!create_raw_buffer(kBatchBytes, vk::BufferUsageTransferSourceBit, host, host, uploadArena, error) ||
-                !check(fn.mapMemory(device, uploadArena.memory, 0U, kBatchBytes, 0U, &mapped), "vkMapMemory", error)) { destroy_raw_buffer(uploadArena); return false; }
+                !check(fn.mapMemory(device, uploadArena.memory, 0U, kBatchBytes, 0U, &mapped), "vkMapMemory", error)) {
+                destroy_raw_buffer(uploadArena); uploadArenaFailed = true; if (error) error->clear();
+                return upload(bytes, recorder, error); // no scratch buffer: this one travels on its own
+            }
             uploadMapped = static_cast<std::byte*>(mapped);
         }
         std::memcpy(uploadMapped + at, bytes.data(), bytes.size());
         uploadUsed = at + bytes.size();
-        return upload_commands(error) && recorder(uploadCommands, uploadArena.buffer, static_cast<vk::DeviceSize>(at));
+        if (!upload_commands(error)) return false;
+        upload_order(); uploadWrote = true;
+        return recorder(uploadCommands, uploadArena.buffer, static_cast<vk::DeviceSize>(at));
     }
     bool flush_uploads(std::string* error) {
         if (!uploadCommands) return true;
@@ -1948,10 +1967,10 @@ struct VulkanDevice::Impl {
         if (ok) ok = submit_native(commands, error);
         fn.freeCommandBuffers(device, commandPool, 1U, &commands);
         for (RawBuffer& b : uploadLarge) destroy_raw_buffer(b);
-        uploadLarge.clear(); uploadUsed = 0U;
+        uploadLarge.clear(); uploadUsed = 0U; uploadWrote = false;
         return ok;
     }
-    void drop_upload_arena() noexcept { destroy_raw_buffer(uploadArena); uploadMapped = nullptr; uploadUsed = 0U; }
+    void drop_upload_arena() noexcept { destroy_raw_buffer(uploadArena); uploadMapped = nullptr; uploadUsed = 0U; uploadArenaFailed = false; }
 
     bool record_immediate(const auto& recorder, std::string* error) {
         vk::CommandBuffer commandBuffer{};

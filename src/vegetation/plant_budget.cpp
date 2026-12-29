@@ -1,10 +1,12 @@
-// Plants for games: no more triangles than asked for (docs/VEGETATION.md, `most`).
+// Plants for games: about as many triangles as asked for (docs/VEGETATION.md, `most`).
 #include "dve/vegetation.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <numeric>
+#include <utility>
+#include <vector>
 #include <unordered_map>
 
 namespace dve::vegetation {
@@ -76,7 +78,7 @@ void limit_plant(PlantAsset& plant, std::size_t most) {
     if (most == 0U || plant.levels.empty()) return;
     // A plant that covers fewer pixels needs fewer triangles: a third for each step away
     std::vector<PlantLevel> levels; std::size_t budget = most;
-    for (std::size_t i = 0U; i < plant.levels.size(); ++i, budget = std::max<std::size_t>(budget / 3U, 300U)) {
+    for (std::size_t i = 0U; i < plant.levels.size(); ++i, budget = std::max<std::size_t>(budget / 3U, std::min<std::size_t>(most, 300U))) {
         std::size_t from = i; while (from + 1U < plant.levels.size() && plant.levels[from + 1U].indices.size() / 3U >= budget) ++from; // the coarsest that still has enough
         levels.push_back(lighter(plant, plant.levels[from], budget)); levels.back().minimumPixels = plant.levels[i].minimumPixels;
     }

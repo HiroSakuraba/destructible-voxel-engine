@@ -17,6 +17,7 @@
 #include <utility>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <set>
 #include <type_traits>
@@ -289,6 +290,7 @@ struct GameWorld::Object {
     Float3 voxelScale{1,1,1};
     std::unique_ptr<VoxelObject> voxels;
     std::uint64_t sharedShape{}, sharedRevision{}; // see GameRenderObject::sharedShape
+    bool transientShard{}; // a flying piece of shatter(): presentation only, never saved
     std::shared_ptr<const CookedPolygonAsset> polygon;
     std::shared_ptr<const PolygonBvh> polygonBvh;
     std::span<const PolygonLodLevel> polygonLods;
@@ -3009,6 +3011,7 @@ GameWorldSaveState GameWorld::capture_save_state() const {
     state.objects.reserve(ids.size());
     for (const GameObjectId id : ids) {
         const Object& object = objects_.at(id);
+        if (object.transientShard) continue; // gone in seconds; a save must not freeze it
         GameWorldObjectState item;
         item.id = id;
         item.name = object.name;
@@ -3070,6 +3073,7 @@ std::uint64_t GameWorld::state_hash() const {
     state_hash_value(hash, nextPoolId_);
     for (const GameObjectId id : object_ids()) {
         const Object& object = objects_.at(id);
+        if (object.transientShard) continue; // as in capture_save_state
         state_hash_value(hash, id);
         state_hash_string(hash, object.name);
         state_hash_value(hash, static_cast<std::uint64_t>(object.tags.size()));
@@ -3511,9 +3515,14 @@ bool GameWorld::restore_save_state(const GameWorldSaveState& state, GameWorldRes
 
 namespace dve {
 
-std::optional<std::uint64_t> GameWorld::shatter(GameObjectId id, Float3 worldCenter, float radius, const ShatterSettings& settings) {
+std::optional<std::uint64_t> GameWorld::shatter(GameObjectId id, Float3 worldCenter, float radius, const ShatterSettings& given) {
     const auto it = objects_.find(id);
-    if (it == objects_.end() || !it->second.voxels || !(radius > 0.0F) || !std::isfinite(radius)) return std::nullopt;
+    if (it == objects_.end() || !it->second.voxels || !(radius > 0.0F) || !std::isfinite(radius) ||
+        !std::isfinite(worldCenter.x) || !std::isfinite(worldCenter.y) || !std::isfinite(worldCenter.z)) return std::nullopt;
+    ShatterSettings settings = given; // a setting that is not finite falls back to its usual value
+    const auto sane = [](float& v, float usual) { if (!std::isfinite(v)) v = usual; };
+    sane(settings.speed, 7.0F); sane(settings.up, 0.6F); sane(settings.lifetime, 2.2F); sane(settings.gravity, 9.8F); sane(settings.jagged, 0.7F);
+    settings.speed = std::max(settings.speed, 0.0F);
     Object& object = it->second;
     radius = std::min(radius, 16.0F);
     std::uint32_t state = settings.seed * 2654435761U + 17U;
@@ -3583,6 +3592,7 @@ std::optional<std::uint64_t> GameWorld::shatter(GameObjectId id, Float3 worldCen
         const Float3 corner = rotate(shard.start, shard.middle);
         shard.id = spawn_visual_asset(std::move(asset), "shard", make_rigid_transform({shard.center.x - corner.x, shard.center.y - corner.y, shard.center.z - corner.z}, shard.start));
         if (shard.id == kInvalidGameObjectId) continue;
+        if (const auto made = objects_.find(shard.id); made != objects_.end()) made->second.transientShard = true;
         if (shards_.size() >= 192U) { (void)destroy_object(shards_.front().id); shards_.erase(shards_.begin()); }
         shards_.push_back(shard);
     }

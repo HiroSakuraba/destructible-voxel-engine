@@ -79,7 +79,9 @@ bool HudCanvas::set(std::string_view id, HudElement e, std::string* error) {
         if (!std::isfinite(v) || std::abs(v) > 1.0e5F) return fail("a number is out of range");
     if (!finite(e.color) || !finite(e.back) || !finite(e.borderColor) || !finite(e.shadowColor) || (e.color2 && !finite(*e.color2))) return fail("a colour is not finite");
     if (e.text.size() > kMaximumHudTextBytes) return fail("the text is too long");
+    if (e.font.size() > 128U) return fail("the font name is too long");
     e.size = std::clamp(e.size, 1.0F, 1000.0F); e.weight = std::clamp(e.weight, -0.05F, 0.06F); e.value = std::clamp(e.value, 0.0F, 1.0F); e.opacity = std::clamp(e.opacity, 0.0F, 1.0F);
+    e.border = std::max(e.border, 0.0F); e.radius = std::max(e.radius, 0.0F); e.shadow = std::max(e.shadow, 0.0F);
     const auto at = elements_.find(id);
     if (at == elements_.end()) {
         if (elements_.size() >= kMaximumHudElements) return fail("too many things on the display");
@@ -118,6 +120,7 @@ struct HudPainter::Impl {
         if (outline.empty()) return;
         Float2 low{1.0e9F, 1.0e9F}, high{-1.0e9F, -1.0e9F};
         for (const Segment& s : outline) for (const Float2& p : {s.a, s.b}) { low.x = std::min(low.x, p.x); low.y = std::min(low.y, p.y); high.x = std::max(high.x, p.x); high.y = std::max(high.y, p.y); }
+        if (!(high.x - low.x < 18.0F) || !(high.y - low.y < 18.0F)) return; // wider than the texture could hold, or not finite
         const auto w = static_cast<std::uint32_t>(std::ceil((high.x - low.x) * kEm + 2.0F * kReach)) + 1U, h = static_cast<std::uint32_t>(std::ceil((high.y - low.y) * kEm + 2.0F * kReach)) + 1U;
         if (w + 2U > kAtlasWidth) return;
         if (penX + w + 1U > kAtlasWidth) { penX = 1U; penY += row + 1U; row = 0U; }

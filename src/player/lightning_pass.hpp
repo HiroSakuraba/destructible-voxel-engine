@@ -1,9 +1,6 @@
 #pragma once
 // Lightning of the Vulkan player (dve/lightning.hpp): which flashes there are now, the light they give, and their picture
 // (shaders/player_lightning_vs.hlsl, player_lightning_ps.hlsl). docs/WEATHER_RENDERING.md, "Lightning and thunder".
-// (shaders/player_hud_vs.hlsl, player_lightning_ps.hlsl). docs/WEATHER_RENDERING.md, "Lightning and thunder".
-// (shaders/player_lightning_vs.hlsl, player_lightning_ps.hlsl). docs/WEATHER_RENDERING.md, "Lightning and thunder".
-// (shaders/player_hud_vs.hlsl, player_hud_ps.hlsl). docs/WEATHER_RENDERING.md, "Lightning and thunder".
 #include <array>
 #include <cstdint>
 #include <span>

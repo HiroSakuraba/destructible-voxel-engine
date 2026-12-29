@@ -17,6 +17,7 @@
 #include "dve/weathering.hpp"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -3293,7 +3294,7 @@ struct OptionReader {
         lua_getfield(L, table, key); bool found = false;
         if (lua_istable(L, -1)) {
             std::array<float, 4> c{1.0F, 1.0F, 1.0F, 1.0F}; found = true;
-            for (int i = 0; i < 4; ++i) { lua_rawgeti(L, -1, i + 1); if (lua_isnumber(L, -1)) c[static_cast<std::size_t>(i)] = static_cast<float>(lua_tonumber(L, -1)); else if (i < 3) found = false; lua_pop(L, 1); }
+            for (int i = 0; i < 4; ++i) { lua_rawgeti(L, -1, i + 1); if (lua_isnumber(L, -1) && std::isfinite(lua_tonumber(L, -1))) c[static_cast<std::size_t>(i)] = static_cast<float>(lua_tonumber(L, -1)); else if (i < 3 || lua_isnumber(L, -1)) found = false; lua_pop(L, 1); }
             if (found) to = {c[0], c[1], c[2], c[3]};
         } else if (lua_type(L, -1) == LUA_TSTRING) {
             const std::string_view s = lua_tostring(L, -1); found = (s.size() == 7U || s.size() == 9U) && s[0] == '#'; std::array<float, 4> c{0.0F, 0.0F, 0.0F, 1.0F};
@@ -3337,6 +3338,7 @@ int l_hud_remove(lua_State* L) { lua_pushboolean(L, impl_from_state(L)->canvas.r
 int l_hud_clear(lua_State* L) { impl_from_state(L)->canvas.clear(); return 0; }
 int l_hud_font(lua_State* L) {
     const char* name = luaL_checkstring(L, 1); const char* path = luaL_checkstring(L, 2); auto& fonts = impl_from_state(L)->fonts;
+    for (auto& font : fonts) if (font.first == name) { font.second = path; return 0; } // the same name again replaces it
     if (fonts.size() >= 16U) return luaL_error(L, "too many fonts");
     fonts.emplace_back(name, path); return 0;
 }
@@ -3361,13 +3363,13 @@ bool read_sound_options(lua_State* L, ScriptSoundCommand& c) {
     }
     lua_pop(L, 1);
     if (!r.problem.empty()) { lua_pushlstring(L, r.problem.data(), r.problem.size()); return false; }
-    c.pitch = std::clamp(c.pitch, 0.05F, 20.0F); c.strength = std::clamp(c.strength, 0.0F, 4.0F); c.delay = std::clamp(c.delay, 0.0F, 60.0F); c.seconds = std::clamp(c.seconds, 0.02F, 10.0F);
+    c.pitch = std::clamp(c.pitch, 0.05F, 20.0F); c.strength = std::clamp(c.strength, 0.0F, 4.0F); c.delay = std::clamp(c.delay, 0.0F, 60.0F); c.seconds = std::clamp(c.seconds, 0.02F, 10.0F); c.bell = std::clamp(c.bell, 0.0F, 2.0F);
     return true;
 }
 // Pushes the number of a new sound, or nothing and false with a message.
 DVE_APART bool begin_sound(lua_State* L, ScriptSoundCommand::Kind kind) {
     auto* impl = impl_from_state(L); ScriptSoundCommand c; c.kind = kind; bool ok = true;
-    if (kind == ScriptSoundCommand::Kind::Tone) { c.hertz = c.toHertz = std::clamp(static_cast<float>(lua_tonumber(L, 1)), 10.0F, 16000.0F); }
+    if (kind == ScriptSoundCommand::Kind::Tone) { const float hertz = static_cast<float>(lua_tonumber(L, 1)); c.hertz = c.toHertz = std::clamp(std::isfinite(hertz) ? hertz : 440.0F, 10.0F, 16000.0F); }
     else c.name = lua_tostring(L, 1);
     ok = read_sound_options(L, c); if (!ok) return false;
     c.toHertz = std::clamp(c.toHertz, 10.0F, 16000.0F); c.sound = impl->nextSound++;
@@ -3394,6 +3396,7 @@ int l_set_sound(lua_State* L) {
     return change_sound(L) ? 0 : luaL_error(L, "sound: %s", lua_tostring(L, -1));
 }
 void push_sound(lua_State* L, ScriptSoundCommand::Kind kind, std::uint64_t sound, float amount, const char* name = "") {
+    if (!std::isfinite(amount)) amount = kind == ScriptSoundCommand::Kind::Bus ? 1.0F : kind == ScriptSoundCommand::Kind::Strike ? 1.0F : 0.05F;
     auto* impl = impl_from_state(L); if (impl->sounds.size() >= kMaximumSoundCommands) return;
     ScriptSoundCommand c; c.kind = kind; c.sound = sound; c.name = name; c.strength = std::clamp(amount, 0.0F, 4.0F); c.fade = std::clamp(amount, 0.0F, 30.0F); c.volume = c.strength; impl->sounds.push_back(std::move(c));
 }
@@ -3443,7 +3446,7 @@ bool read_voxel_material(lua_State* L, int table, VoxelMaterialDefinition& m, st
     OptionReader r{L, table, {}}; ui::HudColor c{m.baseColor.x, m.baseColor.y, m.baseColor.z, 1.0F};
     const auto linear = [](float v) { v = std::clamp(v, 0.0F, 1.0F); return v <= 0.04045F ? v / 12.92F : std::pow((v + 0.055F) / 1.055F, 2.4F); };
     if (r.color("color", c)) m.baseColor = {linear(c.r), linear(c.g), linear(c.b), 1.0F};
-    float glow = 0.0F; r.number("glow", glow); if (glow > 0.0F) { ui::HudColor g = c; (void)r.color("glow_color", g); m.emissive = {glow * linear(g.r), glow * linear(g.g), glow * linear(g.b)}; }
+    float glow = 0.0F; r.number("glow", glow); glow = std::clamp(glow, 0.0F, 100.0F); if (glow > 0.0F) { ui::HudColor g = c; (void)r.color("glow_color", g); m.emissive = {glow * linear(g.r), glow * linear(g.g), glow * linear(g.b)}; }
     r.number("roughness", m.roughness); r.number("metallic", m.metallic); r.number("specular", m.specular); r.number("clear_coat", m.clearCoat); r.number("clear_coat_roughness", m.clearCoatRoughness);
     r.number("iridescence", m.iridescence); r.number("iridescence_nm", m.iridescenceThicknessNm); r.number("density", m.densityKilogramsPerCubicMeter); r.text("name", m.name);
     // Glass and gems: how much light passes, how it bends, and the colour it takes on after `depth` metres inside

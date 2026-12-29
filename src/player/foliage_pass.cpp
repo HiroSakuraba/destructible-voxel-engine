@@ -420,7 +420,7 @@ bool FoliagePass::prepare(const vegetation::VegetationField& field, const Foliag
         const bool loaded = upload(field, error);
         std::string late;
         if (!device_->end_uploads(&late) && loaded && error) *error = late;
-        if (!loaded || !late.empty()) return false;
+        if (!loaded || !late.empty()) { field_ = nullptr; revision_ = 0U; return false; } // not loaded after all: send it again next time
     }
     if (!make_pipelines(live, lighting, atlas, error)) return false;
     const auto start = std::chrono::steady_clock::now();

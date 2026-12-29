@@ -61,6 +61,17 @@ void check_overlap(dve::rhi::VulkanDevice& device) {
 void check_batched_uploads(dve::rhi::VulkanDevice& device) {
     using namespace dve::rhi;
     std::string error; const auto ok = [&](bool good) { require(good, error.c_str()); };
+    { // Two writes of the same bytes in one batch land in order; only end_uploads sends them
+        const BufferHandle twice = device.create_buffer({4096U, BufferUsage::CopyDestination | BufferUsage::Storage, MemoryDomain::DeviceLocal, "twice", ResourceState::ShaderRead}, &error); ok(static_cast<bool>(twice));
+        std::vector<std::uint8_t> first(4096U, 0x11U), second(4096U, 0x22U), back(4096U);
+        device.begin_uploads();
+        ok(device.write_buffer(twice, 0U, std::as_bytes(std::span(first)), &error));
+        ok(device.write_buffer(twice, 0U, std::as_bytes(std::span(second)), &error));
+        ok(device.end_uploads(&error));
+        ok(device.read_buffer(twice, 0U, std::as_writable_bytes(std::span(back)), &error));
+        require(back == second, "the second batched write did not land last");
+        ok(device.destroy_buffer(twice, &error));
+    }
     const std::array<std::size_t, 5> sizes{40U << 20U, 40U << 20U, 80U << 20U, 1024U, 4096U};
     std::array<BufferHandle, 5> buffers{}; std::array<std::vector<std::uint8_t>, 5> wrote{};
     device.begin_uploads(); device.begin_uploads(); // they nest

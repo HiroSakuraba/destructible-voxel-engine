@@ -16,6 +16,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <numeric>
 #include <span>
 #include <set>
@@ -926,6 +927,8 @@ void waterfalls() {
         check(field->water->materialBindings.back().flow.y != 0.0F && !field->water->images.empty(), "falling water that does not flow");
     }
     std::string why; check(!load_vegetation("DVE_VEGETATION 1\nfield size=300 spacing=2\nground soil=loam hills=0\nlayer a density=0.0005 spacing=8\nplant flower:buttercup\nwaterfall x=0 z=0\n", std::nullopt, &why) && why.find("does not drop") != std::string::npos, "water on flat ground: " + why);
+    check(!load_vegetation(land + "waterfall x=0 z=0 toward=90 width=8 voxels=0.001\n", std::nullopt, &why) && why.find("millions") != std::string::npos, "cubes too small: " + why);
+    check(!load_vegetation(land + "ground none\nwaterfall x=0 z=0 toward=90 width=8\n", std::nullopt, &why), "a waterfall without ground: " + why);
 }
 
 // Grown plants on disk, a budget of triangles, and land with a valley, a river and a mesa
@@ -939,6 +942,10 @@ void store() {
     { std::fstream damage(file, std::ios::in | std::ios::out | std::ios::binary); damage.seekp(200); damage.put('\x5A'); damage.put('\x5B'); } // it grows again
     again = {}; check(grow_or_fetch_plant(spec, again, &error) && write_plant(again) == write_plant(plain), "a damaged file is not used");
     auto cut = write_plant(plain); cut.resize(cut.size() / 2U); check(!read_plant(cut, again) && !read_plant(std::span<const std::byte>{}, again), "half a file is not a plant");
+    PlantAsset lying = plain; lying.materials[0].plain.width = 4096U; lying.materials[0].plain.height = 4096U; // claims texels it does not hold
+    check(!read_plant(write_plant(lying), again), "a plant file claiming texels it does not hold is not used");
+    lying = plain; lying.heightMeters = std::numeric_limits<float>::quiet_NaN();
+    check(!read_plant(write_plant(lying), again), "a plant file with no height is not used");
     std::size_t loose = 0U; for (const auto& e : std::filesystem::directory_iterator(folder)) loose += e.path().extension() == ".part" ? 1U : 0U; check(loose == 0U, "nothing half written is left");
     set_plant_store({}); std::error_code problem; std::filesystem::remove_all(folder, problem);
 

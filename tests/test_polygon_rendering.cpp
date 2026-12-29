@@ -178,6 +178,41 @@ void test_full_material_texture_channels() {
     CHECK(maskTarget.objectId[center]==0U);
 }
 
+void test_packed_ao() {
+    auto mesh=make_quad(1,true);
+    auto& binding=mesh.materialBindings[0];
+    binding.baseColor.texture.reset();
+    binding.metallicRoughness.texture=0;
+    mesh.materials[0].shadingModel=MaterialShadingModel::StandardPBR;
+    mesh.materials[0].clearCoat=0;
+    mesh.materials[0].metallic=0;
+    for (std::size_t i=0;i<mesh.images[0].rgba8.size();i+=4)
+        mesh.images[0].rgba8[i]=0;
+    render::ReferencePolygonRenderer renderer;
+    render::PolygonCamera camera;
+    camera.position={0,0,3};
+    camera.target={0,0,0};
+    RenderEnvironment env;
+    env.sunDirection={0,0,1};
+    render::PolygonRenderTarget target;
+    target.resize(64,64);
+    target.enable_passes();
+    render::PolygonRenderInstance instance{1,&mesh,{}, {}, {1,1,1,1},true};
+    const auto renderWith=[&](float strength) {
+        binding.ormOcclusionStrength=strength;
+        mesh.contentHash=polygon_asset_content_hash(mesh);
+        target.clear();
+        CHECK(renderer.render(std::span(&instance,1),camera,env,target,{}).shadedFragments>0);
+        const auto center=32*64+32;
+        return std::array{target.passes.directDiffuse[center].x,target.passes.indirectDiffuse[center].x};
+    };
+    const auto full=renderWith(0);
+    const auto half=renderWith(0.5F);
+    CHECK(full[0]>0 && full[1]>0);
+    CHECK(full[0]==half[0]);
+    CHECK(std::abs(half[1]-full[1]*0.5F)<1e-5F);
+}
+
 void test_material_debug_views() {
     CookedPolygonAsset asset = make_quad(30, false);
     asset.materials[0].baseColor = {0.2F, 0.4F, 0.6F, 0.35F};
@@ -287,4 +322,4 @@ void test_mesh_heap_bvh_and_manifest() {
 }
 }
 
-int main(){try{test_parallax_normal_alignment();test_null_graphics_contract_and_texture_io();test_reference_renderer_mips_lod_and_hybrid_depth();test_full_material_texture_channels();test_material_debug_views();test_per_pixel_layers_and_decals();test_mesh_heap_bvh_and_manifest();std::cout<<"polygon rendering tests: PASS\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+int main(){try{test_parallax_normal_alignment();test_null_graphics_contract_and_texture_io();test_reference_renderer_mips_lod_and_hybrid_depth();test_full_material_texture_channels();test_packed_ao();test_material_debug_views();test_per_pixel_layers_and_decals();test_mesh_heap_bvh_and_manifest();std::cout<<"polygon rendering tests: PASS\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

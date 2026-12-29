@@ -77,6 +77,8 @@ struct PolygonMaterialBinding {
     // At most four entries are accepted. Fewer entries mean the remaining layers use their
     // legacy uniform authored weights.
     std::vector<PolygonMaterialLayerBinding> layers;
+    // An ordinary metallic/roughness map has no implied occlusion.
+    float ormOcclusionStrength{};
 
     // Compatibility accessors for v1.33 callers.
     [[nodiscard]] const std::optional<std::uint32_t>& base_color_texture() const noexcept {

@@ -132,6 +132,9 @@ struct ImportedMaterial {
     float ior{1.5F};
     Float3 attenuationColor{1.0F, 1.0F, 1.0F};
     float attenuationDistance{0.0F};
+    std::optional<std::uint32_t> occlusionTexture;
+    std::uint32_t occlusionTexcoord{};
+    float occlusionStrength{1.0F};
 };
 
 // Up to four joints of the mesh's skin (indices into ImportedSkin::joints) and their weights.

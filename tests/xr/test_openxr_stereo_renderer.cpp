@@ -27,6 +27,15 @@ static XrResult XRAPI_PTR endFrame(XrSession,const XrFrameEndInfo* info) {
     assert(p->type==XR_TYPE_COMPOSITION_LAYER_PROJECTION && p->viewCount==2);return XR_SUCCESS;
 }
 struct Draw : EyeRenderer {int calls{};
+    int preparations{};
+    bool reject{};
+    bool prepare_stereo(const StereoViews& views, const std::array<EyeTarget,2>& targets,
+                        std::string&) override {
+        assert(views.views[0].pose.position.x<0 && views.views[1].pose.position.x>0);
+        assert(!targets[0].swapchain->acquired() && !targets[1].swapchain->acquired());
+        ++preparations;
+        return !reject;
+    }
     bool draw_eye(uint32_t eye,uint32_t index,const XrView& v,const EyeTarget&,std::string& error) override {
         ++calls;assert(index==2 && (eye==0?v.pose.position.x<0:v.pose.position.x>0));
         if(throwDraw) throw std::runtime_error("draw exception");
@@ -52,7 +61,13 @@ int main() {
     assert(loop.on_state(SessionState::Stopping,error));
     assert(acquired==4 && released==4);
     untracked=true;assert(!renderer.render(123,layers,error) && layers.empty() && acquired==4 && !renderer.poisoned());
-    untracked=false;failDraw=true;assert(!renderer.render(123,layers,error) && error=="draw failed");
+    assert(draw.preparations==2);
+    assert(renderer.tracking_unavailable());
+    untracked=false;draw.reject=true;
+    assert(!renderer.render(123,layers,error) && !error.empty() && layers.empty());
+    assert(acquired==4 && draw.calls==4 && !renderer.poisoned());
+    assert(!renderer.tracking_unavailable());
+    draw.reject=false;failDraw=true;assert(!renderer.render(123,layers,error) && error=="draw failed");
     assert(!left.acquired() && !renderer.poisoned() && released==5);
     failDraw=false;failRelease=true;assert(!renderer.render(123,layers,error) && renderer.poisoned() && left.acquired());
     assert(!renderer.render(123,layers,error));

@@ -7,6 +7,7 @@ StereoRenderer::StereoRenderer(XrSession session,XrSpace space,PFN_xrLocateViews
 bool StereoRenderer::render(XrTime time,std::vector<const XrCompositionLayerBaseHeader*>& layers,
                             std::string& error) {
     layers.clear(); error.clear();
+    trackingUnavailable_=false;
     if (poisoned_) { error="OpenXR stereo renderer requires teardown after an image lifecycle error"; return false; }
     if (!targets_[0].swapchain || !targets_[1].swapchain ||
         !targets_[0].swapchain->get() || !targets_[1].swapchain->get() ||
@@ -22,10 +23,23 @@ bool StereoRenderer::render(XrTime time,std::vector<const XrCompositionLayerBase
     StereoViews views;
     const auto location=locate_stereo_views(session_,space_,time,locate_,views,error);
     if (location!=LocateResult::Valid) {
-        if (location==LocateResult::Untracked) error="OpenXR stereo tracking unavailable";
+        trackingUnavailable_=location==LocateResult::Untracked;
+        if (trackingUnavailable_) error="OpenXR stereo tracking unavailable";
         return false;
     }
     projectionViews_={}; projection_={};
+    try {
+        if (!renderer_.prepare_stereo(views, targets_, error)) {
+            if (error.empty()) error="OpenXR stereo preparation failed";
+            return false;
+        }
+    } catch (const std::exception& e) {
+        error=std::string("OpenXR stereo preparation threw: ")+e.what();
+        return false;
+    } catch (...) {
+        error="OpenXR stereo preparation threw";
+        return false;
+    }
     for (uint32_t eye=0;eye<2;++eye) {
         auto& target=targets_[eye]; uint32_t imageIndex=0;
         if (!target.swapchain->acquire(imageIndex,error)) return false;

@@ -1,4 +1,7 @@
 #include "dve/editor_native.hpp"
+#include "dve/mapsynth.hpp"
+#include "dve/peel.hpp"
+#include "dve/voxel_textures.hpp"
 #include "dve/editor_native_renderer.hpp"
 #include "dve/editor_polygon.hpp"
 #include "dve/editor_subdivision.hpp"
@@ -135,9 +138,16 @@ MaterialPanelLayout NativeEditorController::material_panel_layout()const{
     MaterialPanelLayout l;const int w=(std::max)(300,(std::min)(1100,width_-32)),h=(std::max)(240,(std::min)(650,height_-64));
     l.panel={(width_-w)/2,(height_-h)/2,w,h};const int x=l.panel.x,y=l.panel.y;
     l.close={x+w-34,y+8,24,24};l.search={x+12,y+38,w-24,26};
+    l.mapsynth = {x+w-156,y+7,112,26};
     const int bw=(w-30)/5;
     l.family={x+12,y+70,bw,26};l.favorites={x+15+bw,y+70,bw,26};l.recent={x+18+2*bw,y+70,bw,26};l.backend={x+21+3*bw,y+70,bw,26};l.supported={x+24+4*bw,y+70,bw-6,26};
     const int left=(std::max)(100,w*28/100),right=(std::max)(130,w*32/100),center=w-left-right-40;
+    const int row = std::clamp((h-166)/8, 16, 34);
+    for (int i=0; i<4; ++i) l.surfaces[i]={x+12,y+104+i*row,left,row-3};
+    l.resolution={x+12,y+104+4*row,left,row-3};
+    l.seed={x+12,y+104+5*row,left,row-3};
+    l.generate={x+12,y+104+6*row,left,row-3};
+    l.importSet={x+12,y+104+7*row,left,row-3};
     const int count=(std::max)(1,(h-202)/32);
     for(int i=0;i<count;++i)l.rows.push_back({x+12,y+104+i*32,left,30});
     l.previous={x+12,y+h-90,44,24};l.next={x+60,y+h-90,44,24};
@@ -160,7 +170,16 @@ std::vector<const MaterialPresetAsset*> NativeEditorController::material_panel_e
 }
 std::vector<MaterialPresetControl> NativeEditorController::material_panel_controls()const{
     std::vector<MaterialPresetControl> r;const auto& m=materialPanel_.draft;
+    if (materialPanel_.mapsynthOpen && !materialPanel_.mapsynthDraft) return r;
     for(auto c:material_preset_controls()){
+        if (materialPanel_.mapsynthDraft) {
+            if (c.property == MaterialPresetProperty::TextureTile) c.label = "Tile size";
+            else if (c.property == MaterialPresetProperty::DetailStrength) c.label = "Normal strength";
+            else if (c.property == MaterialPresetProperty::TextureSharpness) c.label = "Blend sharpness";
+            else if (c.property != MaterialPresetProperty::Roughness && c.property != MaterialPresetProperty::Specular) continue;
+            r.push_back(c);
+            continue;
+        }
         if(c.advanced&&!materialPanel_.advanced)continue;
         const bool texturing=unsigned(c.property)>=unsigned(MaterialPresetProperty::TextureTile);
         if(!materialPanel_.advanced && !texturing && unsigned(c.property)>=unsigned(MaterialPresetProperty::DetailSpace) && m.surfaceDetail.pattern==SurfacePattern::NoPattern)continue;
@@ -177,7 +196,7 @@ std::vector<MaterialPresetControl> NativeEditorController::material_panel_contro
 }
 void NativeEditorController::material_panel_select(std::string_view id){
     if(materialPanel_.layerMode){materialPanel_.selected=std::string(id);materialPanel_.message="Preset selected for Add preset; the assigned stack is unchanged";return;}
-    if(const auto* a=materialPanel_.catalog.find(id)){materialPanel_.selected=a->id;materialPanel_.draft=instantiate_material_preset(*a,{});materialPanel_.editing.reset();materialPanel_.controlFirst=0;materialPanel_.message=a->description;material_panel_preview();}
+    if(const auto* a=materialPanel_.catalog.find(id)){materialPanel_.mapsynthDraft=false;materialPanel_.mapsynthOpen=false;materialPanel_.editingSeed=false;materialPanel_.selected=a->id;materialPanel_.draft=instantiate_material_preset(*a,{});materialPanel_.editing.reset();materialPanel_.controlFirst=0;materialPanel_.message=a->description;material_panel_preview();}
 }
 void NativeEditorController::material_panel_preview(){
     if(!materialPanel_.preview)materialPanel_.preview=std::make_unique<MaterialPreviewWorker>();
@@ -189,6 +208,16 @@ void NativeEditorController::material_panel_preview(){
         materialPanel_.preview->request_inspection(source,baked,settings,materialPanel_.inspectionChannel,materialPanel_.inspectionView);return;
     }}
     if(materialPanel_.layerMode){for(auto id:workspace_.selected_objects())if(const auto* object=workspace_.document().find_object(id);object&&object->polygon){materialPanel_.slot=(std::min)(materialPanel_.slot,unsigned(object->polygon->materials.size()-1));materialPanel_.preview->request(*object->polygon,materialPanel_.slot,materialPanel_.shape);return;}}
+    if (materialPanel_.mapsynthDraft) {
+        auto sample = make_editor_polygon_cube(1);
+        const auto bind = materialPanel_.peelDraft ? apply_peel : apply_mapsynth;
+        if (!bind(sample,0,materialPanel_.draft,&materialPanel_.message)) {
+            materialPanel_.preview->cancel();
+            return;
+        }
+        materialPanel_.preview->request(sample,0,materialPanel_.shape);
+        return;
+    }
     materialPanel_.preview->request(materialPanel_.draft,materialPanel_.shape);
 }
 void NativeEditorController::material_panel_tick(){
@@ -202,6 +231,7 @@ void NativeEditorController::material_panel_tick(){
         }
         if(!found){p.bakeStatus="No saved bake recipe";p.bakeStatusObject=0;p.inspection=false;}
     }
+    if (p.mapsynthOpen) return;
     if(!p.thumbnails)p.thumbnails=std::make_unique<MaterialPreviewWorker>();
     if(!p.thumbnailPending.empty())if(auto image=p.thumbnails->image()){p.thumbnailCache[p.thumbnailPending]=image;p.thumbnailPending.clear();}
     if(!p.thumbnailPending.empty())return;
@@ -265,13 +295,18 @@ void NativeEditorController::save_material_panel_preferences(){
     for(const auto& id:materialPanel_.favorites)out<<"favorite "<<std::quoted(id)<<'\n';
     for(const auto& id:materialPanel_.recent)out<<"recent "<<std::quoted(id)<<'\n';
 }
-void NativeEditorController::close_material_panel(){materialPanel_.open=false;materialPanel_.editing.reset();if(materialPanel_.preview)materialPanel_.preview->cancel();if(materialPanel_.thumbnails)materialPanel_.thumbnails->cancel();materialPanel_.thumbnailPending.clear();save_material_panel_preferences();}
+void NativeEditorController::close_material_panel(){
+    materialPanel_.mapsynthOpen = materialPanel_.editingSeed = false;
+    materialPanel_.open=false;materialPanel_.editing.reset();if(materialPanel_.preview)materialPanel_.preview->cancel();if(materialPanel_.thumbnails)materialPanel_.thumbnails->cancel();materialPanel_.thumbnailPending.clear();save_material_panel_preferences();
+}
 bool NativeEditorController::load_material_panel_slot(){
     const auto primary=workspace_.selected_object();const auto* o=primary?workspace_.document().find_object(*primary):nullptr;
     const VoxelMaterialDefinition* m=nullptr;
     if(o&&o->polygon){if(materialPanel_.slot<o->polygon->materials.size())m=&o->polygon->materials[materialPanel_.slot];}
     else if(o){const auto id=MaterialId(materialPanel_.slot);if(auto it=o->voxelMaterials.find(id);it!=o->voxelMaterials.end())m=&it->second;else if(const auto* a=materials_.find(id))m=&a->definition;}
     if(!m){materialPanel_.message="Choose a valid assigned slot using [ and ]";return false;}
+    materialPanel_.mapsynthDraft=false;
+    materialPanel_.mapsynthOpen=false;
     materialPanel_.draft=*m;if(materialPanel_.catalog.find(m->preset.id))materialPanel_.selected=m->preset.id;
     materialPanel_.message="Editing a draft of slot "+std::to_string(materialPanel_.slot)+"; Apply to Slot changes every face/cell using that slot on selected objects";
     material_panel_preview();return true;
@@ -316,6 +351,90 @@ std::optional<VoxelMaterialDefinition> NativeEditorController::voxel_layer_mater
     if(const auto* entry=materials_.find(id))return entry->definition;
     return std::nullopt;
 }
+namespace {
+void set_mapsynth_draft(NativeEditorController& controller, VoxelMaterialDefinition material,
+                        const std::filesystem::path& source, bool peel=false) {
+    auto& panel = controller.material_panel();
+    panel.draft = std::move(material);
+    panel.mapsynthSource = source;
+    panel.peelDraft = peel;
+    panel.mapsynthDraft = panel.mapsynthOpen = true;
+    panel.layerMode = panel.inspection = panel.searchFocus = panel.editingSeed = false;
+    panel.selected.clear();
+    panel.editing.reset();
+    panel.layerEditing.reset();
+    panel.controlFirst = 0;
+    panel.message = panel.draft.name + " loaded. Apply Copy assigns the selection. Apply to Slot replaces a shared material.";
+    controller.material_panel_preview();
+}
+}
+
+bool NativeEditorController::material_panel_import_mapsynth(const std::filesystem::path& path) {
+    auto& panel = materialPanel_;
+    if (longJob_ || playSession_.active()) return false;
+    if (path.empty()) {
+        const auto preset = panel.mapsynthPreset;
+        const auto size = panel.mapsynthSize;
+        const auto seed = panel.mapsynthSeed;
+        const auto directory = (projectRoot_.empty() ? userSettingsPath_.parent_path() : projectRoot_)
+            / "Materials" / "MapSynth";
+        struct Output {
+            std::optional<VoxelMaterialDefinition> material;
+            std::filesystem::path source;
+            std::string error;
+        };
+        auto output = std::make_shared<Output>();
+        panel.message = "Generating MapSynth textures. Esc cancels.";
+        return start_long_job(LongJobKind::BakeMaterial,"Generate MapSynth",longJobThreshold_+1,
+            [output, preset, size, seed, directory](LongJob& job) {
+                try {
+                    job.report(0.1F,"Growing the surface");
+                    output->source = generate_mapsynth(preset,size,seed,directory,[&]{return job.cancelled();});
+                    if (job.cancelled()) return;
+                    job.report(0.75F,"Importing four maps");
+                    output->material = import_mapsynth(output->source,mapsynth_presets[preset].tileMeters,&output->error);
+                } catch (const std::exception& e) { output->error = e.what(); }
+            },
+            [this,output](LongJob&) {
+                if (!output->material) {
+                    materialPanel_.message = output->error;
+                    set_status(output->error,true);
+                    return false;
+                }
+                set_mapsynth_draft(*this,std::move(*output->material),output->source);
+                set_status(materialPanel_.message);
+                return true;
+            });
+    }
+    const auto absolute = path.is_absolute() ? path : projectRoot_ / path;
+    const float tile = mapsynth_tile_meters(absolute).value_or(panel.draft.textureTileMeters);
+    std::string error;
+    auto material = import_mapsynth(absolute, tile, &error);
+    if (!material) {
+        panel.message = error;
+        set_status(error,true);
+        return false;
+    }
+    set_mapsynth_draft(*this,std::move(*material),absolute);
+    set_status(panel.message);
+    return true;
+}
+
+bool NativeEditorController::material_panel_import_peel(const std::filesystem::path& path) {
+    if (longJob_ || playSession_.active()) return false;
+    const auto absolute = path.is_absolute() ? path : projectRoot_ / path;
+    std::string error;
+    auto material=import_peel(absolute,materialPanel_.draft.textureTileMeters,&error);
+    if (!material) {
+        materialPanel_.message=error;
+        set_status(error,true);
+        return false;
+    }
+    set_mapsynth_draft(*this,std::move(*material),absolute,true);
+    set_status(materialPanel_.message);
+    return true;
+}
+
 bool NativeEditorController::material_panel_import_map(unsigned slot,const std::filesystem::path& path){
     auto& p=materialPanel_;
     auto fail=[&](std::string error){p.message=std::move(error);set_status(p.message,true);return false;};
@@ -327,11 +446,18 @@ bool NativeEditorController::material_panel_import_map(unsigned slot,const std::
     if(!image)return fail("Could not read "+absolute.filename().string()+": "+error);
     std::shared_ptr<const VoxelNormalMap>* slots[4]={&p.draft.baseColorMap,&p.draft.ormMap,&p.draft.heightMap,&p.draft.emissiveMap};
     *slots[slot]=std::move(image);
+    p.mapsynthOpen = p.mapsynthDraft = p.editingSeed = false;
     constexpr const char* names[4]{"Base colour","ORM","Height","Emission"};
     p.message=std::string(names[slot])+" map loaded into the draft; Apply assigns it to voxels";set_status(p.message);
     material_panel_preview();return true;
 }
 void NativeEditorController::material_panel_clear_maps(){
+    materialPanel_.mapsynthOpen = materialPanel_.editingSeed = false;
+    if (materialPanel_.mapsynthDraft) {
+        materialPanel_.draft.normalMap.reset();
+        materialPanel_.mapsynthDraft=false;
+        materialPanel_.mapsynthSource.clear();
+    }
     auto& p=materialPanel_;p.draft.baseColorMap.reset();p.draft.ormMap.reset();p.draft.heightMap.reset();p.draft.emissiveMap.reset();
     p.message="Texture-set maps cleared from the draft";set_status(p.message);material_panel_preview();
 }
@@ -390,6 +516,7 @@ bool NativeEditorController::weather_selection(WeatheringKind kind,float amount)
 bool NativeEditorController::apply_material_panel(bool editSlot){
     auto& p=materialPanel_;auto& d=workspace_.document();
     if(p.layerMode){p.message="Layer actions edit assigned slots immediately; use their controls or leave Layers mode";return false;}
+    if (p.mapsynthOpen && !p.mapsynthDraft) { p.message="Generate or import a MapSynth material first."; return false; }
     if(!p.draft.layers.empty()){p.message="Edit this assigned stack in Layers mode; applying a leaf preset would replace its maps";return false;}
     auto fail=[&](std::string error){p.message=std::move(error);set_status(p.message,true);return false;};
     if(playSession_.active() || longJob_ != nullptr)return fail("Finish the active simulation or background edit before applying materials");
@@ -416,13 +543,18 @@ bool NativeEditorController::apply_material_panel(bool editSlot){
         if(o->flags.locked||!o->flags.visible||is_isolated_out(id))return fail(o->name+": unlock and show this target before Apply");
         if(o->text3d||o->gaborVolume)return fail(o->name+": this material workflow supports voxels and polygon/subdivision/NURBS surfaces");
         ObjectMaterialChange c;c.id=id;c.beforePalette=o->voxelMaterials;c.afterPalette=c.beforePalette;
-        if(o->polygon&&material_has_textures(p.draft))return fail(o->name+": texture-set maps apply to voxel materials; meshes use their own texture bindings");
+        if(o->polygon&&material_has_textures(p.draft)&&!p.mapsynthDraft)return fail(o->name+": texture-set maps apply to voxel materials; meshes use their own texture bindings");
         if(o->polygon){c.beforeMesh=*o->polygon;auto mesh=*o->polygon;
             if(editSlot||o->is_nurbs()){
                 const auto slot=o->is_nurbs()?0:p.slot;if(slot>=mesh.materials.size())return fail(o->name+": slot does not exist");
                 // The draft can predate a stack edit; never silently drop an assigned stack and its maps.
                 if(!mesh.materials[slot].layers.empty())return fail(o->name+": slot "+std::to_string(slot)+" has a layer stack; edit it in Layers mode");
-                mesh.materials[slot]=withPhysical(mesh.materials[slot]);mesh.materialBindings[slot]={};
+                if (p.mapsynthDraft) {
+                    const auto bind = p.peelDraft ? apply_peel : apply_mapsynth;
+                    if (!bind(mesh,slot,p.draft,&error)) return fail(error);
+                } else {
+                    mesh.materials[slot]=withPhysical(mesh.materials[slot]);mesh.materialBindings[slot]={};
+                }
             }else{
                 if(mesh.materials.size()>=256)return fail(o->name+": all material slots are occupied");
                 PolygonSelection sel{id,PolygonSelectionMode::Face,{}};
@@ -436,6 +568,8 @@ bool NativeEditorController::apply_material_panel(bool editSlot){
                 for(const auto& sub:mesh.submeshes)for(unsigned i=sub.firstIndex/3;i<(sub.firstIndex+sub.indexCount)/3;++i)if(sel.components.contains(i))groups[sub.materialIndex].insert(i);
                 for(const auto& [old,faces]:groups){if(mesh.materials.size()>=256)return fail(o->name+": not enough material slots");
                     const auto next=unsigned(mesh.materials.size());mesh.materials.push_back(withPhysical(mesh.materials[old]));mesh.materialBindings.emplace_back();
+                    const auto bind = p.peelDraft ? apply_peel : apply_mapsynth;
+                    if (p.mapsynthDraft && !bind(mesh,next,p.draft,&error)) return fail(error);
                     mesh.contentHash=polygon_asset_content_hash(mesh);
                     PolygonEditSettings settings;settings.material=next;auto result=edit_polygon(mesh,{id,PolygonSelectionMode::Face,faces},PolygonEdit::AssignMaterial,settings);
                     if(!result)return fail(result.error);
@@ -467,16 +601,43 @@ bool NativeEditorController::apply_material_panel(bool editSlot){
     }
     auto result=workspace_.commands().execute(d,std::make_unique<ApplyMaterialPresetCommand>(materials_,activeMaterial_,paint,std::move(after),std::move(changes),editSlot?"Edit assigned material slot":"Apply material preset copy"));
     if(!result.success)return fail(result.message);
-    std::erase(p.recent,p.selected);p.recent.insert(p.recent.begin(),p.selected);if(p.recent.size()>12)p.recent.resize(12);save_material_panel_preferences();
+    if (!p.selected.empty()) {
+        std::erase(p.recent,p.selected);p.recent.insert(p.recent.begin(),p.selected);if(p.recent.size()>12)p.recent.resize(12);save_material_panel_preferences();
+    }
     p.message="Applied to "+std::to_string(targets.size())+" objects; one Undo restores definitions, maps and assignments";set_status(p.message);return true;
 }
 void NativeEditorController::material_panel_text(std::string_view text){
-    auto& p=materialPanel_;if(longJob_)return;if(p.editing||p.layerEditing){if(p.replaceText){p.typed.clear();p.replaceText=false;}if(p.typed.size()+text.size()<=64)p.typed+=text;}
+    auto& p=materialPanel_;if(longJob_)return;
+    if (p.editingSeed) {
+        if (text.empty() || text.find_first_not_of("0123456789") != std::string_view::npos) return;
+        if (p.replaceText) { p.typed.clear(); p.replaceText=false; }
+        if (p.typed.size()+text.size()<=20) p.typed+=text;
+        return;
+    }
+    if(p.editing||p.layerEditing){if(p.replaceText){p.typed.clear();p.replaceText=false;}if(p.typed.size()+text.size()<=64)p.typed+=text;}
     else if(p.searchFocus&&p.query.size()+text.size()<=128){p.query+=text;p.first=0;}
 }
 bool NativeEditorController::material_panel_key(std::string_view key,bool control,bool shift,bool alt){
     (void)alt;auto& p=materialPanel_;if(!p.open)return false;
     if(longJob_){if(key=="escape")return cancel_long_job();return true;}
+    if (p.editingSeed) {
+        if (key=="escape") p.editingSeed=false;
+        else if (key=="backspace") {
+            if (p.replaceText) { p.typed.clear(); p.replaceText=false; }
+            else if (!p.typed.empty()) p.typed.pop_back();
+        } else if (key=="enter" || key=="return" || key=="tab") {
+            std::uint64_t value{};
+            const auto parsed=std::from_chars(p.typed.data(),p.typed.data()+p.typed.size(),value);
+            if (parsed.ec!=std::errc{} || parsed.ptr!=p.typed.data()+p.typed.size()) {
+                p.message="Enter a whole seed from 0 to 18446744073709551615.";
+                return false;
+            }
+            p.mapsynthSeed=value;
+            p.editingSeed=false;
+            p.message="Seed updated. Generate to refresh the draft.";
+        }
+        return true;
+    }
     if(p.layerEditing){
         if(key=="escape"){p.layerEditing.reset();return true;}
         if(key=="backspace"){if(p.replaceText){p.typed.clear();p.replaceText=false;}else if(!p.typed.empty())p.typed.pop_back();return true;}
@@ -493,10 +654,23 @@ bool NativeEditorController::material_panel_key(std::string_view key,bool contro
             float value{};const auto parsed=std::from_chars(p.typed.data(),p.typed.data()+p.typed.size(),value);
             if(parsed.ec!=std::errc{}||parsed.ptr!=p.typed.data()+p.typed.size()){p.message="Enter a finite number in the displayed range";return false;}
             if(!set_material_preset_value(p.draft,*p.editing,value,&p.message))return false;
+            if (p.mapsynthDraft) {
+                p.draft.normalMapTileMeters = p.draft.textureTileMeters;
+                p.draft.normalMapSharpness = p.draft.textureSharpness;
+            }
             p.editing.reset();p.message="Draft changed; Apply commits it";material_panel_preview();return true;}
         if(key=="backspace"){if(p.replaceText){p.typed.clear();p.replaceText=false;}else if(!p.typed.empty())p.typed.pop_back();}return true;
     }
     if(key=="["){if(p.slot>0)--p.slot;return true;}if(key=="]"){p.slot=(std::min)(255U,p.slot+1);return true;}
+    if (p.mapsynthOpen && p.peelDraft && (key=="enter" || key=="return"))
+        return apply_material_panel(shift);
+    if (p.mapsynthOpen && !p.peelDraft && (key=="up" || key=="down")) {
+        p.mapsynthPreset = (p.mapsynthPreset + (key=="up" ? 3U : 1U)) % 4U;
+        return true;
+    }
+    if (p.mapsynthOpen && (key=="enter" || key=="return"))
+        return shift && p.mapsynthDraft ? apply_material_panel(true) : material_panel_import_mapsynth({});
+    if (p.mapsynthOpen && !p.mapsynthDraft) return true;
     if(key=="backspace"&&p.searchFocus){if(!p.query.empty())p.query.pop_back();p.first=0;return true;}
     auto entries=material_panel_entries();auto it=std::find_if(entries.begin(),entries.end(),[&](auto* a){return a->id==p.selected;});
     if(key=="up"||key=="down"){if(!entries.empty()){auto index=it==entries.end()?0:std::size_t(it-entries.begin());index=key=="up"?(index?index-1:0):(std::min)(index+1,entries.size()-1);material_panel_select(entries[index]->id);const auto count=material_panel_layout().rows.size();if(index<p.first)p.first=index;else if(index>=p.first+count)p.first=index-count+1;}return true;}
@@ -511,6 +685,61 @@ bool NativeEditorController::material_panel_pointer(int x,int y){
     if(longJob_){if(long_job_layout().cancelButton.contains(x,y))return cancel_long_job();return true;}
     auto& p=materialPanel_;const auto l=material_panel_layout();
     if(l.close.contains(x,y)){close_material_panel();return true;}
+    if (p.editingSeed && !material_panel_key("enter",false,false,false)) return false;
+    if (l.mapsynth.contains(x,y)) {
+        if (!p.mapsynthOpen) return dispatch_action("material.mapsynth");
+        p.mapsynthOpen=false;
+        p.message="Material library";
+        return true;
+    }
+    if (p.mapsynthOpen) {
+        if (p.peelDraft && p.mapsynthDraft && l.generate.contains(x,y)) {
+            auto rgb=p.draft.normalMap->rgba8;
+            for (std::size_t i=1;i<rgb.size();i+=4) rgb[i]=255-rgb[i];
+            const auto& normal=*p.draft.normalMap;
+            auto converted=make_voxel_image(normal.name,normal.width,normal.height,
+                std::move(rgb),VoxelImageRole::Normal,&p.message);
+            if (!converted) return false;
+            p.draft.normalMap=std::move(converted);
+            p.message="Normal green toggled. Click again to reverse.";
+            material_panel_preview();
+            return true;
+        }
+        for (unsigned i=0; !p.peelDraft && i<l.surfaces.size(); ++i) {
+            if (l.surfaces[i].contains(x,y)) {
+                p.mapsynthPreset=i;
+                p.message="Generate to load " + std::string(mapsynth_presets[i].label) + ".";
+                return true;
+            }
+        }
+        if (!p.peelDraft && l.resolution.contains(x,y)) {
+            p.mapsynthSize=p.mapsynthSize==4096 ? 512 : p.mapsynthSize*2;
+            p.message="Resolution updated. Generate to refresh the draft.";
+            return true;
+        }
+        if (!p.peelDraft && l.seed.contains(x,y)) {
+            p.editing.reset();
+            p.editingSeed=p.replaceText=true;
+            p.typed=std::to_string(p.mapsynthSeed);
+            p.message="Type a whole number and press Enter.";
+            return true;
+        }
+        if (l.generate.contains(x,y)) return material_panel_import_mapsynth({});
+        if (l.importSet.contains(x,y)) {
+            if (dispatch_action(p.peelDraft?"material.import_peel":"material.import_mapsynth")) return true;
+            if (!p.mapsynthDraft) p.message = "Select the diffuse PNG in Assets before importing the set.";
+            return false;
+        }
+        if (l.apply.contains(x,y)) return apply_material_panel(false);
+        if (l.editSlot.contains(x,y)) return apply_material_panel(true);
+        if (p.mapsynthDraft && l.loadSlot.contains(x,y)) {
+            p.slot=(p.slot+1)%256;
+            p.message="Target slot "+std::to_string(p.slot)+". Use [ and ] to change slots.";
+            return true;
+        }
+        if (!p.mapsynthDraft || x<l.preview.x || y<l.preview.y ||
+            l.layered.contains(x,y) || l.advanced.contains(x,y)) return true;
+    }
     if(l.search.contains(x,y)){p.editing.reset();p.searchFocus=true;return true;}
     auto entries=material_panel_entries();
     for(std::size_t i=0;i<l.rows.size();++i)if(l.rows[i].contains(x,y)&&p.first+i<entries.size()){
@@ -540,7 +769,19 @@ bool NativeEditorController::material_panel_pointer(int x,int y){
     else if(l.reset.contains(x,y)){if(const auto* a=p.catalog.find(p.draft.preset.id)){if(a->revision!=p.draft.preset.revision)p.message="Original revision unavailable; use Update explicitly";else{p.draft=instantiate_material_preset(*a,p.draft);material_panel_preview();}}}
     else if(l.update.contains(x,y)){if(const auto* a=p.catalog.find(p.draft.preset.id)){if(update_material_preset(p.draft,*a,true,&p.message)){p.message="Updated draft to preset revision "+std::to_string(a->revision)+"; kept local overrides; Apply commits";material_panel_preview();}}else p.message="Origin preset missing; saved values remain usable";}
     else{auto fields=material_panel_controls();for(std::size_t i=0;i<l.fields.size()&&p.controlFirst+i<fields.size();++i){auto c=fields[p.controlFirst+i];
-            if(l.resets[i].contains(x,y)){if(reset_material_preset_property(p.draft,p.catalog,c.property,&p.message))material_panel_preview();return true;}
+            if(l.resets[i].contains(x,y)){
+                if (p.mapsynthDraft) {
+                    const float value = c.property==MaterialPresetProperty::TextureTile
+                        ? mapsynth_tile_meters(p.mapsynthSource).value_or(1.0F)
+                        : material_preset_value(VoxelMaterialDefinition{},c.property);
+                    if (set_material_preset_value(p.draft,c.property,value,&p.message)) {
+                        p.draft.normalMapTileMeters=p.draft.textureTileMeters;
+                        p.draft.normalMapSharpness=p.draft.textureSharpness;
+                        material_panel_preview();
+                    }
+                } else if(reset_material_preset_property(p.draft,p.catalog,c.property,&p.message))material_panel_preview();
+                return true;
+            }
             if(l.fields[i].contains(x,y)){p.searchFocus=false;p.editing=c.property;p.typed=value_text(material_preset_value(p.draft,c.property));p.replaceText=true;p.message=std::string(c.help)+" ["+value_text(c.minimum)+", "+value_text(c.maximum)+"] "+std::string(c.unit);return true;}}}
     return true;
 }
@@ -904,7 +1145,37 @@ void render_material_panel(const IEditorCanvas& canvas,NativeEditorController& c
     painter.fill(l.panel,bg);painter.outline(l.panel,accent);
     auto text=[&](UiRect r,std::string s){painter.text(r.x+5,r.y+17,elide_text_to_width(painter,s,r.width-10),ink);};
     auto btn=[&](UiRect r,std::string s,bool on=false){painter.fill(r,on?0x355f70:button);text(r,s);};
-    painter.text(l.panel.x+12,l.panel.y+24,p.layerMode?"Layered Surface | Assigned slot | Each action is one undo step":"Material presets | Draft preview | Apply is one undo step",ink);btn(l.close,"X");
+    text({l.panel.x+8,l.panel.y+7,l.mapsynth.x-l.panel.x-14,26},
+        p.mapsynthOpen?(p.peelDraft?"Peel  /  Material import":"MapSynth  /  Material generator"):p.layerMode?"Layered Surface | Assigned slot":"Material presets | Draft preview");
+    btn(l.mapsynth,p.mapsynthOpen?"Presets":"MapSynth",p.mapsynthOpen);
+    btn(l.close,"X");
+    if (p.mapsynthOpen) {
+        text(l.search,p.mapsynthDraft ? p.draft.name + "   |   " + p.mapsynthSource.filename().string()
+                                     : "Choose a surface to generate or select a diffuse PNG in Assets.");
+        text({l.panel.x+12,l.panel.y+70,l.panel.width-24,26},
+             p.peelDraft?"Base colour   /   Normal   /   Roughness   /   AO   /   Height":
+                         "Base colour   /   OpenGL normal   /   Roughness   /   Height");
+        if (p.peelDraft && p.mapsynthDraft) {
+            text(l.surfaces[0],std::to_string(p.draft.baseColorMap->width)+" x "+
+                               std::to_string(p.draft.baseColorMap->height)+" px");
+            btn(l.generate,"Flip normal green");
+            btn(l.importSet,"Import PNG or ZIP");
+        } else {
+            for (unsigned i=0; i<l.surfaces.size(); ++i)
+                btn(l.surfaces[i],mapsynth_presets[i].label,i==p.mapsynthPreset);
+            btn(l.resolution,"Resolution   "+std::to_string(p.mapsynthSize)+" px");
+            btn(l.seed,"Seed   "+(p.editingSeed?p.typed:std::to_string(p.mapsynthSeed)),p.editingSeed);
+            btn(l.generate,"Generate   [Enter]",true);
+            btn(l.importSet,"Import selected PNG");
+        }
+        if (!p.mapsynthDraft) {
+            text({l.preview.x,l.preview.y,l.panel.x+l.panel.width-l.preview.x-16,28},
+                 "Generate a surface or import a set to preview it here.");
+            painter.text(l.panel.x+12,l.panel.y+l.panel.height-8,
+                elide_text_to_width(painter,p.message,l.panel.width-24),muted);
+            return;
+        }
+    } else {
     btn(l.search,(p.searchFocus?"> ":"Search: ")+p.query);btn(l.family,p.family.empty()?"All families":p.family);
     btn(l.favorites,"Favorites",p.favoritesOnly);btn(l.recent,"Recent",p.recentOnly);
     constexpr std::array<const char*,4> backends{"CPU reference","CPU player","Native viewport","GPU"};btn(l.backend,backends[unsigned(p.backend)]);btn(l.supported,"Supported only",p.supportedOnly);
@@ -919,22 +1190,29 @@ const auto support=material_preset_capability(*a,p.backend).support;
         painter.text(r.x+r.width-38,r.y+18,support==MaterialPresetSupport::Supported?"S":support==MaterialPresetSupport::Approximate?"A":"U",support==MaterialPresetSupport::Unavailable?0xf2b086:accent);
         painter.text(r.x+r.width-20,r.y+18,p.favorites.contains(a->id)?"*":"+",accent);}
     btn(l.previous,"<");btn(l.next,">");
+    }
     if(p.preview){if(const auto image=p.preview->image()){if(!image->error.empty())text(l.preview,image->error);else for(unsigned y=0;y<image->size;++y)for(unsigned x=0;x<image->size;++x){const int x0=l.preview.x+int(x)*l.preview.width/int(image->size),y0=l.preview.y+int(y)*l.preview.height/int(image->size);const int x1=l.preview.x+int(x+1)*l.preview.width/int(image->size),y1=l.preview.y+int(y+1)*l.preview.height/int(image->size);painter.fill({x0,y0,x1-x0,y1-y0},image->rgb[y*image->size+x]);}}
         else text(l.preview,"Rendering CPU preview...");}
     constexpr std::array<const char*,4> shapes{"Sphere","Flat patch","Rounded box","Thickness wedge"};btn(l.shape,p.inspection?"Actual geometry":shapes[unsigned(p.shape)]);btn(l.savePreset,p.layerMode?"Saved with scene":"Save as Preset");
     text({l.shape.x,l.shape.y+30,l.shape.width*2,24},p.inspection?std::string(material_inspection_channel_label(p.inspectionChannel))+" | Source / Baked":("CPU studio | "+std::to_string(controller.workspace().selection_count())+" targets"));
     const auto* origin=p.catalog.find(p.draft.preset.id);
-    text({l.shape.x,l.shape.y+54,l.shape.width*2,24},p.draft.preset.id.empty()?"Saved material (no preset origin)":"Origin r"+std::to_string(p.draft.preset.revision)+(origin?" | library r"+std::to_string(origin->revision):" | preset missing"));
-    btn(l.loadSlot,"Load slot "+std::to_string(p.slot)+"  +");if(!p.layerMode)btn(l.advanced,p.advanced?"Advanced: on":"Advanced: off");btn(l.layered,"Layers",p.layerMode);
+    text({l.shape.x,l.shape.y+54,l.shape.width*2,24},p.mapsynthDraft?"Object-space triplanar mapping":p.draft.preset.id.empty()?"Saved material (no preset origin)":"Origin r"+std::to_string(p.draft.preset.revision)+(origin?" | library r"+std::to_string(origin->revision):" | preset missing"));
+    btn(l.loadSlot,(p.mapsynthOpen?"Target slot ":"Load slot ")+std::to_string(p.slot)+"  +");
+    if (p.mapsynthOpen) text({l.advanced.x,l.advanced.y,l.advanced.width*2,26},"Surface controls");
+    else {
+        if(!p.layerMode)btn(l.advanced,p.advanced?"Advanced: on":"Advanced: off");
+        btn(l.layered,"Layers",p.layerMode);
+    }
     if(p.layerMode){const auto controls=controller.material_panel_layer_controls();for(std::size_t i=0;i<l.fields.size()&&p.controlFirst+i<controls.size();++i){const auto& c=controls[p.controlFirst+i];auto r=l.fields[i];r.width+=30;btn(r,p.layerEditing==c.first?c.second+": "+p.typed:c.second,p.layerEditing==c.first);}}
     const auto fields=p.layerMode?std::vector<MaterialPresetControl>{}:controller.material_panel_controls();
     for(std::size_t i=0;i<l.fields.size()&&p.controlFirst+i<fields.size();++i){const auto c=fields[p.controlFirst+i];std::string value=p.editing==c.property?p.typed:value_text(material_preset_value(p.draft,c.property));
         const bool overridden=(p.draft.preset.overrides&(std::uint64_t(1)<<unsigned(c.property)))!=0;btn(l.fields[i],std::string(c.label)+(overridden?"* ":" ")+value+" "+std::string(c.unit),p.editing==c.property);btn(l.resets[i],"R");}
-    if(!p.layerMode){btn(l.reset,"Reset draft");btn(l.update,"Update draft");}
-    btn(l.apply,p.layerMode?"Undo stack edit (Ctrl+Z)":"Apply Copy / Make Unique");btn(l.editSlot,p.layerMode?"Redo stack edit (Ctrl+Y)":"Apply to Slot (shared faces/cells)");
+    if(!p.layerMode && !p.mapsynthOpen){btn(l.reset,"Reset draft");btn(l.update,"Update draft");}
+    btn(l.apply,p.layerMode?"Undo stack edit (Ctrl+Z)":"Apply Copy / Make Unique",p.mapsynthOpen);
+    btn(l.editSlot,p.layerMode?"Redo stack edit (Ctrl+Y)":"Apply to Slot (shared faces/cells)");
     auto asset=p.catalog.find(p.draft.preset.id);MaterialPresetAsset requested;if(asset)requested=*asset;if(p.draft.surfaceDetail.pattern!=SurfacePattern::NoPattern)requested.requirements.push_back(MaterialPresetFeature::SurfaceDetail);if(p.draft.transmission>0)requested.requirements.push_back(MaterialPresetFeature::SolidTransmission);
     const auto cap=material_preset_capability(requested,p.backend);const int y=l.panel.y+l.panel.height-118;
-    text({l.preview.x,y,l.loadSlot.x-l.preview.x-12,24},p.inspection?(p.inspectionChannel==MaterialInspectionChannel::UvCoverage?"Cyan: coverage | Gray: padding | Red: overlaps (schematic)":(unsigned(p.inspectionChannel)>=8?"UV output map | AO: linear | Lighting: RGBM decoded + display curve":"Fixed lighting/camera | World normals | Linear scalar channels")):(p.layerMode?"Layered Surface | Opaque / masked polygons":std::string(material_preset_support_label(cap.support))+": "+cap.reason));
+    if (!p.mapsynthOpen) text({l.preview.x,y,l.loadSlot.x-l.preview.x-12,24},p.inspection?(p.inspectionChannel==MaterialInspectionChannel::UvCoverage?"Cyan: coverage | Gray: padding | Red: overlaps (schematic)":(unsigned(p.inspectionChannel)>=8?"UV output map | AO: linear | Lighting: RGBM decoded + display curve":"Fixed lighting/camera | World normals | Linear scalar channels")):(p.layerMode?"Layered Surface | Opaque / masked polygons":std::string(material_preset_support_label(cap.support))+": "+cap.reason));
     painter.text(l.panel.x+12,l.panel.y+l.panel.height-8,elide_text_to_width(painter,p.message.empty()?"Arrows: presets | Ctrl+F: favorite | [ ]: slot | Wheel: list/controls | Enter: Apply Copy":p.message,l.panel.width-24),muted);
 }
 }

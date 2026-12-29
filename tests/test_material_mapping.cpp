@@ -121,6 +121,12 @@ void test_gpu_mapping_record() {
     CHECK((gpu.mappingFlags & dve::kGpuMaterialMappingBaseColorSrgb) != 0U);
     CHECK((gpu.mappingFlags & dve::kGpuMaterialMappingEmissiveSrgb) == 0U);
     CHECK((gpu.mappingFlags & dve::kGpuMaterialMappingDetailBaseColorSrgb) != 0U);
+    CHECK((gpu.mappingFlags & dve::kGpuMaterialMappingVoxelOrmOcclusion) == 0U);
+    auto packed=material;
+    packed.ormOcclusionStrength=0.5F;
+    const auto mapped=dve::pack_gpu_polygon_material_mapping(packed);
+    CHECK((mapped.mappingFlags & dve::kGpuMaterialMappingVoxelOrmOcclusion) != 0U);
+    CHECK(mapped.reserved2==0x3f000000U);
 }
 
 void test_detail_blending() {

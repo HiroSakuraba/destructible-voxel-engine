@@ -17,6 +17,7 @@
 // SDL texture blitter, tests drive it with HeadlessApplicationHost-style events directly.
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -24,6 +25,7 @@
 #include <string_view>
 #include <vector>
 
+#include "dve/game_script.hpp"
 #include "dve/content_source.hpp"
 #include "dve/prototype_game.hpp"
 #include "dve/simulation_clock.hpp"
@@ -80,6 +82,8 @@ struct PlayerBootOptions {
     std::optional<std::filesystem::path> saveDirectory;
     // A slot name or .dvesave path (see PlayerApp::resolve_save) loaded right after boot.
     std::optional<std::string> loadSave;
+    // Given to scripts as world.get_global values before they run, in every level (dve_player --set name=value).
+    std::map<std::string, double> globals;
     // Informational log lines (boot steps, Lua world.log output). Errors go to *error.
     std::function<void(std::string_view)> log;
 };
@@ -121,6 +125,11 @@ public:
     // Global-vector names a script can set (world.set_global_vector) to drive the camera.
     static constexpr std::string_view kCameraEyeGlobal = "player_camera_eye";
     static constexpr std::string_view kCameraTargetGlobal = "player_camera_target";
+    // A vector (which way is up, for a camera that rolls) and two numbers: the angle seen from left to right in degrees and
+    // how far the camera sees in metres (500 unless set).
+    static constexpr std::string_view kCameraUpGlobal = "player_camera_up";
+    static constexpr std::string_view kCameraFieldOfViewGlobal = "player_camera_fov";
+    static constexpr std::string_view kCameraFarGlobal = "player_camera_far";
 
     [[nodiscard]] static std::unique_ptr<PlayerApp> boot(
         std::unique_ptr<ContentSource> content, const PlayerBootOptions& options, std::string* error);
@@ -185,6 +194,17 @@ public:
     [[nodiscard]] std::optional<PlayerLoadResult> load_game(std::string_view slotOrPath, std::string* error = nullptr);
     // Saves / loads performed by the most recent tick() (cleared at the start of each tick).
     [[nodiscard]] const std::vector<PlayerSaveEvent>& save_events() const noexcept;
+
+    // --- Levels, sound, pictures (docs/GAME_SCRIPT_HUD_SOUND_LEVELS.md) ----------------------
+    // Leaves the running world for another scene, whose scripts start afresh and find `data` in world.level_data(). On
+    // failure the running game is untouched. world.load_level does this after the tick that asked for it.
+    [[nodiscard]] bool load_level(const std::string& scenePath, std::vector<std::byte> data = {}, std::string* error = nullptr);
+    [[nodiscard]] std::uint64_t level_count() const noexcept;       // levels begun, the first included
+    [[nodiscard]] double level_milliseconds() const noexcept;       // how long it took to build this one
+    // What scripts asked for since the last call.
+    [[nodiscard]] std::vector<ScriptSoundCommand> take_sounds();
+    [[nodiscard]] std::string land() const;   // the .veg file that the level's script asks for (world.set_land), or nothing
+    [[nodiscard]] std::vector<std::string> take_pictures();
 
 private:
     PlayerApp();

@@ -341,6 +341,9 @@ struct GameRenderObject {
     std::span<const PolygonLodLevel> polygonLods;
     bool castsShadow{true};                           // polygons on Vulkan; false for marks and guides
     const CookedPolygonAsset* rigRestMesh{};          // immutable topology/bindings for deformed rig parts
+    // Not 0: this voxel object still looks exactly like every other one with the same number, so renderers can build one mesh
+    // for all of them. It is 0 from the first change (damage, a brick, a material) on.
+    std::uint64_t sharedShape{};
 };
 
 // The tick loop and live, script-facing object model this engine did not previously have:
@@ -370,7 +373,8 @@ public:
     [[nodiscard]] GameObjectId spawn_asset_from_bytes(
         std::span<const std::byte> bytes, std::string_view extension, std::string name,
         const RigidTransform& transform, bool dynamic, bool structural = true,
-        std::string* error = nullptr);
+        std::string* error = nullptr,
+        bool visualOnly = false);
     // Spawns an already-decoded cooked voxel asset (what spawn_asset does after read_dvox).
     // Lets loaders validate every asset up front before creating any object.
     [[nodiscard]] GameObjectId spawn_cooked_asset(
@@ -381,9 +385,10 @@ public:
     // equivalent of DVOXSCENE generateCollision=false). It moves like a marker (set_position/
     // set_rotation always work), damage_sphere still carves it but never fragments it, and
     // replace_voxel_brick edits it without rebuilding collision.
+    // `sharedShape`: a number of the caller's for copies of one shape, see GameRenderObject::sharedShape (0: none).
     [[nodiscard]] GameObjectId spawn_visual_asset(
         CookedVoxelAsset asset, std::string name, const RigidTransform& transform,
-        std::string* error = nullptr);
+        std::string* error = nullptr, std::uint64_t sharedShape = 0U);
     // false for visual-only voxel objects; true for every other live object (markers have no
     // body either, but they never had geometry to collide with). nullopt for unknown ids.
     [[nodiscard]] std::optional<bool> has_collision(GameObjectId id) const noexcept;

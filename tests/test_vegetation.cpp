@@ -13,6 +13,8 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <numeric>
 #include <span>
@@ -902,12 +904,34 @@ void facetGame() {
       dve::geo::GemWorkpiece g{dve::geo::make_gem_cut(*dve::geo::find_gem_cut("rough"), {}).form}; check(g.saw({0, -1, 0}, 0.4F) && g.saw({1, 0, 0}, 0.2F), "sawn"); auto c = g; check(g.cab(1.3F, 0.12F) && c.cab(1.3F, 0.12F, "oval", true), "domed"); check(std::abs(g.origin().x) < 1.0e-6F && c.origin().x < -0.1F && c.dome().x > 1.3F * g.dome().x, "the dome finds the room that is left"); }
 }
 
+// Grown plants on disk, a budget of triangles, and land with a valley, a river and a mesa
+void store() {
+    const auto folder = std::filesystem::temp_directory_path() / ("dve_plants_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())); std::string error;
+    PlantSpec spec; spec.species = "flower:buttercup"; PlantAsset plain, first, again; check(grow_plant(spec, plain, &error), error);
+    set_plant_store({{}, folder}); check(grow_or_fetch_plant(spec, first, &error), error); const auto file = folder / plant_store_name(spec);
+    check(std::filesystem::is_regular_file(file), "a grown plant is kept"); check(read_plant(write_plant(plain), again), "what is written can be read");
+    check(write_plant(again) == write_plant(plain) && write_plant(first) == write_plant(plain), "a plant from disk is the plant that grew");
+    PlantSpec other = spec; other.settings["autumn"] = "0.5"; check(plant_store_name(other) != plant_store_name(spec) && plant_store_name(spec, 1000U) != plant_store_name(spec), "another recipe has another name");
+    { std::fstream damage(file, std::ios::in | std::ios::out | std::ios::binary); damage.seekp(200); damage.put('\x5A'); damage.put('\x5B'); } // it grows again
+    again = {}; check(grow_or_fetch_plant(spec, again, &error) && write_plant(again) == write_plant(plain), "a damaged file is not used");
+    auto cut = write_plant(plain); cut.resize(cut.size() / 2U); check(!read_plant(cut, again) && !read_plant(std::span<const std::byte>{}, again), "half a file is not a plant");
+    std::size_t loose = 0U; for (const auto& e : std::filesystem::directory_iterator(folder)) loose += e.path().extension() == ".part" ? 1U : 0U; check(loose == 0U, "nothing half written is left");
+    set_plant_store({}); std::error_code problem; std::filesystem::remove_all(folder, problem);
+
+    PlantAsset light = plain; limit_plant(light, 200U); check(sound(light, "a light buttercup"), "a light plant holds together");
+    check(light.levels.size() == plain.levels.size() && light.triangles(0) <= 320U && light.triangles(0) >= 60U && plain.triangles(0) > 400U, "the budget is kept: " + std::to_string(light.triangles(0)) + " of " + std::to_string(plain.triangles(0)));
+
+    const std::string text("DVE_VEGETATION 1\nfield size=400 spacing=2\nlight sky=scene\nground soil=loam hills=0\nvalley width=80 slope=80 rise=30\nriver width=12 depth=2 level=-1\nmesa x=120 z=0 radius=25 height=40 edge=4\nlayer a density=0.0005 spacing=8\nplant flower:buttercup most=0.2\n");
+    const auto field = load_vegetation(text, std::nullopt, &error); check(field != nullptr, error); if (!field) return;
+    check(field->water != nullptr && field->ground != nullptr, "a river has water");
+}
+
 int main(int argc, char** argv) {
     const std::string what = argc > 1 ? argv[1] : "forms";
     if (what == "kinds") every_kind(argc > 2 ? static_cast<std::size_t>(std::atoi(argv[2])) : 0U, argc > 3 ? static_cast<std::size_t>(std::atoi(argv[3])) : 1U);
     else if (what == "produce" || what == "produce-dials") produce(what == "produce-dials", argc > 2 ? static_cast<std::size_t>(std::atoi(argv[2])) : 0U, argc > 3 ? static_cast<std::size_t>(std::atoi(argv[3])) : 1U); else if (what == "corks" || what == "woodland") (what == "corks" ? corks : woodland)(argc > 2 ? static_cast<std::size_t>(std::atoi(argv[2])) : 0U, argc > 3 ? static_cast<std::size_t>(std::atoi(argv[3])) : 1U);
     else if (what == "orchards") orchards(argc > 2 ? static_cast<std::size_t>(std::atoi(argv[2])) : 0U, argc > 3 ? static_cast<std::size_t>(std::atoi(argv[3])) : 1U); else if (what == "bends") bends(argc > 2 ? static_cast<std::size_t>(std::atoi(argv[2])) : 0U, argc > 3 ? static_cast<std::size_t>(std::atoi(argv[3])) : 1U); else if (what == "garden" || what == "garden-dials") garden(what == "garden-dials", argc > 2 ? static_cast<std::size_t>(std::atoi(argv[2])) : 0U, argc > 3 ? static_cast<std::size_t>(std::atoi(argv[3])) : 1U); else if (what == "marbles" || what == "marble-dials") marbles(what == "marble-dials");
-    else if (what == "drips") drips(); else if (what == "lights") lights(); else if (what == "gem-cuts") gemCuts(); else if (what == "lapidary") lapidaryGame(); else if (what == "facets") facetGame(); else if (what == "gems") gems(); else if (what == "jaspers") jaspers();
+    else if (what == "store") store(); else if (what == "drips") drips(); else if (what == "lights") lights(); else if (what == "gem-cuts") gemCuts(); else if (what == "lapidary") lapidaryGame(); else if (what == "facets") facetGame(); else if (what == "gems") gems(); else if (what == "jaspers") jaspers();
     else if (what == "forms") { forms(); solids(); } else if (what == "quarries" || what == "quarry-dials" || what == "quarry-looks") quarries(what); else if (what == "banks" || what == "bank-dials") banks(what == "bank-dials", argc > 2 ? static_cast<std::size_t>(std::atoi(argv[2])) : 0U, argc > 3 ? static_cast<std::size_t>(std::atoi(argv[3])) : 1U); else if (what == "roots") roots(); else if (what == "burls") burls(); else if (what == "stone-trees") stoneTrees(); else if (what == "vessels") vessels(); else if (what == "stone-guests") stoneGuests(); else if (what == "tree-bark") treeBark(); else if (what == "closed") closed_and_still(); else if (what == "repeats") repeats(); else if (what == "dials") dials(); else if (what == "caves") caves(false); else if (what == "ice") ice(false); else if (what == "ice-dials") ice(true); else if (what == "soil") soil(false); else if (what == "soil-dials") soil(true); else if (what == "cave-dials") caves(true); else if (what == "presets") presets(); else if (what == "every-slab") every_slab(argc > 2 ? static_cast<std::size_t>(std::atoi(argv[2])) : 0U, argc > 3 ? static_cast<std::size_t>(std::atoi(argv[3])) : 1U); else if (what == "slabs") slabs(false); else if (what == "walls" || what == "wall-dials" || what == "wall-looks") walls(what); else if (what == "slab-dials") slabs(true); else if (what == "cave-rocks") caveRocks(false); else if (what == "cave-rock-dials") caveRocks(true); else if (what == "hollows") hollows(false); else if (what == "hollow-dials") hollows(true); else if (what == "lodes") lodes(false); else if (what == "lode-dials") lodes(true); else if (what == "crystals") crystals(); else if (what == "pockets") pockets(); else if (what == "metals") metals(); else if (what == "ores") ores(); else if (what == "ore-dials") ore_dials(); else if (what == "cliffs" || what == "columns") cliffs(what == "columns"); else if (what == "mistakes") mistakes(); else if (what == "scenes") scenes(); else { std::cerr << "unknown part " << what << '\n'; return 2; }
     if (failures == 0) std::cout << "vegetation tests passed: " << what << '\n';
     return failures == 0 ? 0 : 1;

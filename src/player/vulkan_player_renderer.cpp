@@ -54,6 +54,7 @@
 #include "dve/transform.hpp"
 #include "crystal_pass.hpp"
 #include "wet_map_pass.hpp"
+#include "hud_pass.hpp"
 #include "lightning_pass.hpp"
 #include "player_shader_blobs.hpp"
 
@@ -336,10 +337,10 @@ public:
         device_->before_reuse();
         std::string ignored;
         crystals_.reset(); crystalLight_.reset();
-        voxelMeshes_.clear();
+        voxelMeshes_.clear(); sharedVoxelMeshes_.clear();
         polygonMeshes_.clear();
         foliage_.reset();
-        fog_.reset(); wetMap_.reset(); lightning_.reset(); screenShadows_.reset(); virtualShadows_.reset(); bakedShadows_.reset(); stencilShadows_.reset(); rayShadows_.reset(); effects_.reset(); finish_.reset();
+        fog_.reset(); wetMap_.reset(); lightning_.reset(); hudPass_.reset(); screenShadows_.reset(); virtualShadows_.reset(); bakedShadows_.reset(); stencilShadows_.reset(); rayShadows_.reset(); effects_.reset(); finish_.reset();
         destroy_targets();
         for (auto p : {aaPipeline_, aaCopyOffscreen_, aaCopySwapchain_}) if (p) (void)device_->destroy_graphics_pipeline(p, &ignored);
         for (auto b : aaConstants_) if (b) (void)device_->destroy_buffer(b, &ignored);
@@ -731,6 +732,7 @@ public:
     bool render(const PlayerRenderView& view, std::string* error) override {
         if (traceFrames_) traceStart_ = device_->statistics();
         device_->begin_frame();
+        hud_ = view.hudPainter != nullptr ? view.hud : nullptr; hudPainter_ = view.hudPainter; // until present()
         pass_weather(view); follow_lightning(view); skySun_.reset();
         if (!bolts_ && view.environment.lightKind == RenderEnvironment::LightKind::Scene && view.environment.more_lamps() == 0U && view.environment.vision.sight == RenderEnvironment::Sight::Visible && !view.weather && skyMix_ >= 1.0F && wet_ <= 0.0F) { weather_ = {}; flash_ = 0.0F; return render_seen(view, error); }
         PlayerRenderView other = view; RenderEnvironment& e = other.environment;
@@ -2802,6 +2804,10 @@ private:
     }
 
     VoxelMesh* voxel_mesh(const GameRenderObject& object, Float3 cell, std::string* error) {
+        // Copies of one shape that nothing has changed yet share one mesh
+        const bool shared = object.sharedShape != 0U;
+        if (shared) if (const auto known = sharedVoxelMeshes_.find(object.sharedShape); known != sharedVoxelMeshes_.end() && known->second.mirror &&
+                known->second.cell.x == cell.x && known->second.cell.y == cell.y && known->second.cell.z == cell.z) { known->second.lastFrame = frameIndex_; return &known->second; }
         std::span<const VoxelMaterialDefinition> materials = object.materials;
         if (materials.empty()) materials = default_palette();
         // A caller may edit a material in place without changing the table address.
@@ -2809,7 +2815,7 @@ private:
         CookedPolygonAsset materialKey;
         if (!object.materials.empty()) materialKey.materials.assign(materials.begin(), materials.end());
         const std::uint64_t materialHash = object.materials.empty() ? 0U : polygon_asset_content_hash(materialKey);
-        auto& mesh = voxelMeshes_[object.id];
+        auto& mesh = shared ? sharedVoxelMeshes_[object.sharedShape] : voxelMeshes_[object.id];
         mesh.lastFrame = frameIndex_;
         const bool stale = !mesh.mirror || mesh.object != object.voxels || mesh.revision != object.voxels->revision() ||
                            mesh.cell.x != cell.x || mesh.cell.y != cell.y || mesh.cell.z != cell.z ||
@@ -2995,12 +3001,14 @@ private:
         std::erase_if(polygonLods_, [this](const auto& item) { return item.second.lastFrame != frameIndex_; });
         bool idle = false;
         if (crystals_) for (const std::uint64_t hash : crystals_->prune()) forget_asset(hash);
-        for (auto it = voxelMeshes_.begin(); it != voxelMeshes_.end();) {
-            if (it->second.lastFrame == frameIndex_) { ++it; continue; }
-            if (!idle) { device_->before_reuse(); idle = true; }
-            forget_asset(it->second.asset.contentHash);
-            it = voxelMeshes_.erase(it);
-        }
+        // A shared shape is kept a while after its last copy went out of the picture
+        for (const auto& [meshes, keep] : {std::pair{&voxelMeshes_, 0ULL}, std::pair{&sharedVoxelMeshes_, 600ULL}})
+            for (auto it = meshes->begin(); it != meshes->end();) {
+                if (it->second.lastFrame + keep >= frameIndex_) { ++it; continue; }
+                if (!idle) { device_->before_reuse(); idle = true; }
+                forget_asset(it->second.asset.contentHash);
+                it = meshes->erase(it);
+            }
         for (auto it = polygonMeshes_.begin(); it != polygonMeshes_.end();) {
             if (it->second.lastFrame == frameIndex_) { ++it; continue; }
             if (!idle) { device_->before_reuse(); idle = true; }
@@ -3359,6 +3367,11 @@ private:
             constants.aerial[0] = 0.0F; constants.waterLoss[3] = 0.0F;
         }
         if (!device_->write_buffer(presentConstants_, 0U, std::as_bytes(std::span(&constants, 1U)), error)) return false;
+        const std::size_t hudSlot = target == capture_ ? 0U : 1U; const bool hud = hud_ != nullptr && !hud_->empty() && !(target == aaFrame_); // not on the picture that is still mixed with others
+        if (hud) {
+            if (!hudPass_) hudPass_ = std::make_unique<HudPass>(*device_);
+            if (!hudPass_->prepare(*hudPainter_, *hud_, width, height, hudSlot == 0U ? rhi::TextureFormat::RGBA8Unorm : swapchainFormat_, hudSlot, error)) return stage_failed("display", error);
+        }
         const rhi::CommandListHandle commands = device_->begin_commands(rhi::QueueKind::Graphics, "player present", error);
         if (!commands) return false;
         const bool tonemapGpuTs = gpu_timestamps_enabled() && ensure_gpu_timestamps(error);
@@ -3377,7 +3390,7 @@ private:
             !device_->set_viewport(commands, {0.0F, 0.0F, static_cast<float>(width), static_cast<float>(height), 0.0F, 1.0F}, error) ||
             !device_->set_scissor(commands, {0, 0, width, height}, error) ||
             !device_->bind_index_buffer(commands, triangleIndices_, 0U, rhi::IndexFormat::Uint32, error) ||
-            !device_->draw_indexed(commands, 3U, 1U, 0U, 0, 0U, error) ||
+            !device_->draw_indexed(commands, 3U, 1U, 0U, 0, 0U, error) || (hud && !hudPass_->draw(commands, hudSlot, error)) ||
             !device_->end_render_pass(commands, error)) return false;
         if (tonemapGpuTs && !device_->write_timestamp(commands, gpuTimestamps_, 1U, error)) return false;
         if (!device_->transition_texture(commands, hdr_, ResourceState::ShaderRead, ResourceState::RenderTarget, error) ||
@@ -3665,6 +3678,7 @@ private:
     std::unique_ptr<FoliagePass> foliage_;
     std::unique_ptr<FogPass> fog_;
     std::unique_ptr<WetMapPass> wetMap_;
+    std::unique_ptr<HudPass> hudPass_; const ui::HudCanvas* hud_{}; ui::HudPainter* hudPainter_{};
     std::unique_ptr<LightningPass> lightning_; LightningNow strike_{}; float strikeBefore_{}; bool bolts_{}; std::optional<Float3> skySun_; // the sun, while a bolt stands in for it
     std::unique_ptr<ScreenShadowPass> screenShadows_;
     std::unique_ptr<VirtualShadowPass> virtualShadows_;
@@ -3845,6 +3859,7 @@ private:
     std::uint64_t effectsBulkRevision_{};
     bool surfaceRecords_{};
     std::unordered_map<GameObjectId, VoxelMesh> voxelMeshes_;
+    std::unordered_map<std::uint64_t, VoxelMesh> sharedVoxelMeshes_; // by GameRenderObject::sharedShape
     std::unordered_map<const CookedPolygonAsset*, PolygonMesh> polygonMeshes_;
     std::unordered_map<GameObjectId, LodHistory> polygonLods_;
     std::vector<render::LivePolygonDraw> draws_;

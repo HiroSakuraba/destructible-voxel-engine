@@ -17,6 +17,8 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <span>
+#include <cstddef>
 #include <map>
 #include <memory>
 #include <optional>
@@ -197,6 +199,22 @@ void add_preset_folder(const std::filesystem::path& folder);        // one's own
 
 [[nodiscard]] bool grow_plant(const PlantSpec& spec, PlantAsset& out, std::string* error = nullptr);
 
+// ---- Grown plants on disk ----
+// Growing a tree takes seconds to a minute; reading a grown one takes milliseconds. Once a store is set, landscapes look there first
+// and keep what they grow. A file's name holds the recipe and the generators it was made by, so an old one is never used.
+// No more than so many triangles in the finest level, and a third of the one before in each further one. 0: as it is
+void limit_plant(PlantAsset& plant, std::size_t most);
+struct PlantStore {
+    std::function<std::optional<std::vector<std::byte>>(const std::string& name)> read; // for example from the game's content
+    std::filesystem::path folder;                                                      // looked into second; new ones go here. Empty: none are kept
+};
+void set_plant_store(PlantStore store);
+[[nodiscard]] std::string plant_store_name(const PlantSpec& spec, std::size_t mostTriangles = 0U);
+[[nodiscard]] std::vector<std::byte> write_plant(const PlantAsset& plant); // empty: it has crystals or gathered light, which cannot be kept
+[[nodiscard]] bool read_plant(std::span<const std::byte> bytes, PlantAsset& out);
+// grow_plant through the store. What `PlantAsset::inside` says of its wood is missing from a plant that was read.
+[[nodiscard]] bool grow_or_fetch_plant(const PlantSpec& spec, PlantAsset& out, std::string* error = nullptr, std::size_t mostTriangles = 0U);
+
 [[nodiscard]] std::optional<CookedVoxelAsset> voxelize_plant(const PlantAsset& plant, float voxelSizeMeters,
                                                              std::uint64_t objectId, std::string* error = nullptr);
 // The same plant built of cubes: levels of detail, crown shade, far pictures and leaf dials as before.
@@ -274,6 +292,7 @@ struct VegetationField {
     std::vector<VegetationViewpoint> viewpoints;
     std::vector<PlantGroup> groups;
     std::shared_ptr<const CookedPolygonAsset> ground;  // null: the scene has its own
+    std::shared_ptr<const CookedPolygonAsset> water;   // the surface of its rivers, in the world; null without
     VegetationWind wind;
     VegetationLight light;
     PlantQuality quality{PlantQuality::Game};

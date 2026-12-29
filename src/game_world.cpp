@@ -288,6 +288,7 @@ struct GameWorld::Object {
     float voxelSizeMeters{0.1F};
     Float3 voxelScale{1,1,1};
     std::unique_ptr<VoxelObject> voxels;
+    std::uint64_t sharedShape{}, sharedRevision{}; // see GameRenderObject::sharedShape
     std::shared_ptr<const CookedPolygonAsset> polygon;
     std::shared_ptr<const PolygonBvh> polygonBvh;
     std::span<const PolygonLodLevel> polygonLods;
@@ -604,7 +605,7 @@ GameObjectId GameWorld::spawn_asset(
 
 GameObjectId GameWorld::spawn_asset_from_bytes(
     std::span<const std::byte> bytes, std::string_view extension, std::string name,
-    const RigidTransform& transform, bool dynamic, bool structural, std::string* error) {
+    const RigidTransform& transform, bool dynamic, bool structural, std::string* error, bool visualOnly) {
     if (name.empty()) name = "asset";
     if (extension == ".dmesh" || extension == ".DMESH") {
         if (!geometry_kind_supported(GeometryKind::Polygon)) {
@@ -616,6 +617,7 @@ GameObjectId GameWorld::spawn_asset_from_bytes(
             if (error) *error = result.error.empty() ? "failed to read polygon asset" : result.error;
             return kInvalidGameObjectId;
         }
+        if (visualOnly) return spawn_visual_polygon_asset(std::move(result.asset), std::move(name), transform, error);
         return spawn_cooked_polygon_asset(std::move(result.asset), std::move(name), transform, dynamic, structural, error);
     }
     if (extension == ".dverig" || extension == ".DVERIG") {
@@ -625,7 +627,7 @@ GameObjectId GameWorld::spawn_asset_from_bytes(
             return kInvalidGameObjectId;
         }
         return spawn_rigged_asset(std::make_shared<const RiggedModelAsset>(std::move(rig.asset)), std::move(name),
-                                  transform, dynamic, structural, false, error);
+                                  transform, dynamic, structural, visualOnly, error);
     }
     if (extension != ".dvox" && extension != ".DVOX") {
         if (error) *error = "unsupported asset extension '" + std::string(extension) + "' (expected .dvox, .dmesh or .dverig)";
@@ -640,6 +642,7 @@ GameObjectId GameWorld::spawn_asset_from_bytes(
         if (error) *error = result.error.empty() ? "failed to read cooked asset" : result.error;
         return kInvalidGameObjectId;
     }
+    if (visualOnly) return spawn_visual_asset(std::move(result.asset), std::move(name), transform, error);
     return spawn_cooked_asset(std::move(result.asset), std::move(name), transform, dynamic, structural, error);
 }
 
@@ -720,7 +723,7 @@ GameObjectId GameWorld::spawn_cooked_asset(
 }
 
 GameObjectId GameWorld::spawn_visual_asset(
-    CookedVoxelAsset asset, std::string name, const RigidTransform& transform, std::string* error) {
+    CookedVoxelAsset asset, std::string name, const RigidTransform& transform, std::string* error, std::uint64_t sharedShape) {
     if (!geometry_kind_supported(GeometryKind::Voxel)) {
         if (error) *error = "this build profile does not enable voxel gameplay objects";
         return kInvalidGameObjectId;
@@ -746,6 +749,7 @@ GameObjectId GameWorld::spawn_visual_asset(
         asset.materials, &object.densityQuantumKilogramsPerCubicMeter);
     object.materials = std::move(asset.materials);
     object.crystals = std::move(asset.crystals);
+    object.sharedShape = sharedShape; object.sharedRevision = object.voxels->revision();
     const GameObjectId id = allocate_id();
     object.id = id;
     synchronize_membership_component(object);
@@ -1524,6 +1528,7 @@ std::vector<GameRenderObject> GameWorld::render_objects(float interpolationAlpha
                 std::isfinite(interpolationAlpha) ? std::clamp(interpolationAlpha, 0.0F, 1.0F) : 1.0F);
         item.voxelSizeMeters = object.voxelSizeMeters;
         item.voxelScale = object.voxelScale;
+        if (object.sharedShape != 0U && object.voxels && object.voxels->revision() == object.sharedRevision) item.sharedShape = object.sharedShape;
         item.enabled = object.enabled;
         item.dynamic = object.dynamic;
         item.collision = !object.visualOnly;
@@ -2073,7 +2078,7 @@ bool GameWorld::set_object_material(GameObjectId id, std::size_t index, VoxelMat
     std::vector<VoxelMaterialDefinition> table = object.materials;
     table[index] = std::move(material);
     if (!world_material_table_valid(table, error)) return false;
-    object.materials = std::move(table);
+    object.materials = std::move(table); object.sharedShape = 0U;
     return true;
 }
 
@@ -2084,7 +2089,7 @@ std::optional<std::size_t> GameWorld::add_object_material(GameObjectId id, Voxel
     std::vector<VoxelMaterialDefinition> table = object.materials;
     table.push_back(std::move(material));
     if (!world_material_table_valid(table, error)) return std::nullopt;
-    object.materials = std::move(table);
+    object.materials = std::move(table); object.sharedShape = 0U;
     return object.materials.size() - 1U;
 }
 

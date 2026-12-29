@@ -155,6 +155,26 @@ void wf2(LeWriter&w,Float2 v){w.f(v.x);w.f(v.y);}void wf3(LeWriter&w,Float3 v){w
 
 } // namespace
 
+struct FontOutlines::Impl { TrueTypeFont font; explicit Impl(std::vector<std::byte> file) : font(std::move(file)) {} };
+FontOutlines::FontOutlines() = default;
+FontOutlines::~FontOutlines() = default;
+std::unique_ptr<FontOutlines> FontOutlines::read(std::vector<std::byte> file, std::string* error) {
+    try {
+        std::unique_ptr<FontOutlines> f(new FontOutlines()); f->impl_ = std::make_unique<Impl>(std::move(file));
+        return f;
+    } catch (const std::exception& e) { if (error) *error = e.what(); return nullptr; }
+}
+const Text3DFontInfo& FontOutlines::info() const noexcept { return impl_->font.info(); }
+std::optional<Text3DGlyphGeometry> FontOutlines::glyph(std::uint32_t codepoint) const {
+    const auto id = impl_->font.glyph_for(codepoint);
+    if (!id || *id == 0U) return std::nullopt;
+    try { return impl_->font.glyph(*id, codepoint); } catch (const std::exception&) { return std::nullopt; }
+}
+float FontOutlines::kerning(std::uint32_t left, std::uint32_t right) const {
+    const auto a = impl_->font.glyph_for(left), b = impl_->font.glyph_for(right);
+    return a && b ? static_cast<float>(impl_->font.kerning(*a, *b)) / static_cast<float>(impl_->font.info().unitsPerEm) : 0.0F;
+}
+
 Text3DCookResult cook_text3d(const std::filesystem::path& fontPath,std::string_view textUtf8,const Text3DCookOptions& options){Text3DCookResult result;try{
     if(!(options.style.emSizeMeters>0)||!finite(options.style.emSizeMeters))throw std::runtime_error("invalid text em size");if(!(options.style.extrusionDepthMeters>=0)||!finite(options.style.extrusionDepthMeters)||options.style.horizontalBands==0||options.style.verticalBands==0||options.style.curveSubdivision<2U)throw std::runtime_error("invalid 3D text style");const auto codepoints=decode_utf8(textUtf8,options.maximumCodepoints);auto bytes=read_file(fontPath,options.maximumFontBytes);TrueTypeFont font(std::move(bytes));result.asset.objectId=options.objectId;result.asset.textUtf8=std::string(textUtf8);result.asset.style=options.style;result.asset.font=font.info();result.asset.sideMesh.objectId=options.objectId;result.asset.sideMesh.materials={make_side_material(options.style)};result.asset.sideMesh.materialBindings.resize(1);
     std::map<std::uint16_t,Text3DGlyphGeometry> glyphs;std::vector<std::uint16_t> stream;stream.reserve(codepoints.size());for(auto cp:codepoints){if(cp=='\n'){stream.push_back(0xFFFFU);continue;}auto gid=font.glyph_for(cp);if(!gid||*gid==0U){if(options.replaceMissingGlyphs){gid=font.glyph_for(options.replacementCodepoint);if(!gid||*gid==0U)gid=font.glyph_for('?');result.warnings.push_back("missing glyph replaced for U+"+std::to_string(cp));}if(!gid||*gid==0U)throw std::runtime_error("font is missing a requested glyph");}stream.push_back(*gid);if(!glyphs.contains(*gid)){if(glyphs.size()>=options.maximumUniqueGlyphs)throw std::runtime_error("unique glyph limit exceeded");glyphs.emplace(*gid,font.glyph(*gid,cp));}}

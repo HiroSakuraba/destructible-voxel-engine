@@ -1,0 +1,55 @@
+# Scripts: display, sound, levels, voxel shapes, landscapes
+
+What a game script can do besides moving objects. Everything is in the table `world`.
+
+## Display
+
+Sizes are in units of a picture 1080 units high, whatever the window; `x` and `y` count inwards from the anchor. An element keeps
+what a later call leaves out, so `world.hud_text("score", {text = "120"})` changes the text alone.
+
+| Call | Options |
+| --- | --- |
+| `hud_text(id, {...})` | `text`, `size`, `font`, `weight` (bolder, about 0 to 0.1), `spacing` |
+| `hud_bar(id, {...})` | `width`, `height`, `value` 0..1, `back` (colour of the empty part) |
+| `hud_panel(id, {...})` | `width`, `height` |
+| all of them | `anchor`, `x`, `y`, `color`, `color2` (runs from `color` to it), `border`, `border_color`, `radius`, `shadow`, `shadow_color`, `opacity`, `layer` |
+| `hud_remove(id)`, `hud_clear()` | |
+| `hud_font(name, path)` | a TrueType font of the content; without one plain built-in letters are used |
+
+Anchors: `top-left`, `top`, `top-right`, `left`, `center`, `right`, `bottom-left`, `bottom`, `bottom-right`. A colour is `"#rrggbb"`,
+`"#rrggbbaa"` or `{r, g, b, a}`.
+
+## Sound
+
+`play_sound(name, {volume, pitch, strength, delay, bus, position = {x=, y=, z=}, dials = {...}})` plays a preset of the sound maker or
+a sound file and gives back a number. `play_tone(hertz, {to, seconds, bell, volume, delay})` plays a note, sliding to `to`.
+`set_sound(sound, {volume, pitch})`, `strike_sound(sound)`, `stop_sound(sound, fade)`, `stop_sounds()`, `set_volume(bus, 0..1)`.
+Buses: `music`, `voice`, `ambience`, `interface`, `effects`, and `all`.
+
+## Levels and what stays between them
+
+`load_level(scene, value)` leaves for another scene once the tick is over; its script finds the value in `level_data()` and the scene's
+name in `level_name()`. A failed load leaves the running level alone. `store_data(name, value)` and `stored_data(name)` keep tables,
+numbers, texts and booleans in the save folder. `quit()` ends the game. `run_file(path)` runs another script once and gives back what
+it returns.
+
+## Voxel shapes
+
+    world.make_voxels("slab", {size = {8, 2, 4}, voxel = 0.25,
+        materials = {{color = "#ff0000", roughness = 0.2}, {color = "#ffffff", glow = 2}},
+        fill = function(x, y, z) return x < 4 and 1 or 2 end})     -- 0 is air
+    local id = world.spawn_voxels("slab", x, y, z)                 -- the place of its corner
+
+Material options: `color`, `glow`, `glow_color`, `roughness`, `metallic`, `specular`, `clear_coat`, `clear_coat_roughness`,
+`iridescence`, `iridescence_nm`, `density`, `name`. A copy can be moved and turned and `damage_sphere` carves it. Nothing collides
+with it unless the last argument is `{solid = true}` (it then stays where it is) or `{dynamic = true}`.
+Copies that nothing has touched share one mesh on the graphics card, so many of them cost little memory.
+
+## Landscapes
+
+`set_land("plants/meadow.veg")` grows a landscape (`VEGETATION.md`) around the scene; `set_land()` takes it away. Each file grows once.
+
+## Test runs
+
+`--set name=number` gives scripts a number (`world.get_global`) before they run, `--shots folder` writes the pictures that
+`world.take_picture(name)` takes, and `--frame-times file.csv` writes a line for every frame.

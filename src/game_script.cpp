@@ -3428,6 +3428,10 @@ bool read_voxel_material(lua_State* L, int table, VoxelMaterialDefinition& m, st
     float glow = 0.0F; r.number("glow", glow); if (glow > 0.0F) { ui::HudColor g = c; (void)r.color("glow_color", g); m.emissive = {glow * linear(g.r), glow * linear(g.g), glow * linear(g.b)}; }
     r.number("roughness", m.roughness); r.number("metallic", m.metallic); r.number("specular", m.specular); r.number("clear_coat", m.clearCoat); r.number("clear_coat_roughness", m.clearCoatRoughness);
     r.number("iridescence", m.iridescence); r.number("iridescence_nm", m.iridescenceThicknessNm); r.number("density", m.densityKilogramsPerCubicMeter); r.text("name", m.name);
+    // Glass and gems: how much light passes, how it bends, and the colour it takes on after `depth` metres inside
+    r.number("transmission", m.transmission); r.number("ior", m.indexOfRefraction); r.number("depth", m.attenuationDistanceMeters);
+    ui::HudColor tint{1.0F, 1.0F, 1.0F, 1.0F}; if (r.color("tint", tint)) m.attenuationColor = {linear(tint.r), linear(tint.g), linear(tint.b)};
+    m.transmission = std::clamp(m.transmission, 0.0F, 1.0F); m.indexOfRefraction = std::clamp(m.indexOfRefraction, 1.0F, 3.0F); m.attenuationDistanceMeters = std::clamp(m.attenuationDistanceMeters, 0.0F, 100.0F);
     m.roughness = std::clamp(m.roughness, 0.02F, 1.0F); m.metallic = std::clamp(m.metallic, 0.0F, 1.0F); m.specular = std::clamp(m.specular, 0.0F, 1.0F); m.clearCoat = std::clamp(m.clearCoat, 0.0F, 1.0F); m.clearCoatRoughness = std::clamp(m.clearCoatRoughness, 0.0F, 1.0F);
     m.iridescence = std::clamp(m.iridescence, 0.0F, 1.0F); m.iridescenceThicknessNm = std::clamp(m.iridescenceThicknessNm, 1.0F, 2000.0F); m.densityKilogramsPerCubicMeter = std::clamp(m.densityKilogramsPerCubicMeter, 1.0F, 30000.0F);
     problem = std::move(r.problem); return problem.empty();

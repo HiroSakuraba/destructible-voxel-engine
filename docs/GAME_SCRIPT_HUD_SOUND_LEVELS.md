@@ -41,7 +41,8 @@ it returns.
     local id = world.spawn_voxels("slab", x, y, z)                 -- the place of its corner
 
 Material options: `color`, `glow`, `glow_color`, `roughness`, `metallic`, `specular`, `clear_coat`, `clear_coat_roughness`,
-`iridescence`, `iridescence_nm`, `density`, `name`. A copy can be moved and turned and `damage_sphere` carves it. Nothing collides
+`iridescence`, `iridescence_nm`, `density`, `name`, and for glass
+and gems `transmission`, `ior`, `tint` and `depth` (the metres after which light has taken on the tint). A copy can be moved and turned and `damage_sphere` carves it. Nothing collides
 with it unless the last argument is `{solid = true}` (it then stays where it is) or `{dynamic = true}`.
 Copies that nothing has touched share one mesh on the graphics card, so many of them cost little memory.
 

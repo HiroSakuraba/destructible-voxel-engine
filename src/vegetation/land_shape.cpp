@@ -19,6 +19,26 @@ float ease(float t) { t = std::clamp(t, 0.0F, 1.0F); return t * t * (3.0F - 2.0F
 float mix(float a, float b, float t) { return a + (b - a) * t; }
 
 struct FallPoint { Float3 at; float run; }; // the middle of the water, and how far it has come
+constexpr float kPatch = 8.0F, kPatchRun = 24.0F; // the metres one picture of falling water covers, across and down
+
+// Streaks of falling water, drawn out along the fall. The picture repeats in both directions.
+std::vector<std::uint8_t> streaks(std::uint32_t wide, std::uint32_t tall, std::uint64_t seed) {
+    const auto noise = [&](float x, float y, int nx, int ny) {
+        const auto lattice = [&](int i, int j) { std::uint32_t h = static_cast<std::uint32_t>(seed) * 977U + static_cast<std::uint32_t>(i % nx) * 374761393U + static_cast<std::uint32_t>(j % ny) * 668265263U; h = (h ^ (h >> 13U)) * 1274126177U; return static_cast<float>((h ^ (h >> 16U)) & 0xFFFFU) / 65535.0F; };
+        const float fx = x * static_cast<float>(nx), fy = y * static_cast<float>(ny); const int i = static_cast<int>(fx), j = static_cast<int>(fy);
+        const auto smooth = [](float t) { return t * t * (3.0F - 2.0F * t); }; const float u = smooth(fx - static_cast<float>(i)), v = smooth(fy - static_cast<float>(j));
+        return mix(mix(lattice(i, j), lattice(i + 1, j), u), mix(lattice(i, j + 1), lattice(i + 1, j + 1), u), v);
+    };
+    std::vector<std::uint8_t> rgba(static_cast<std::size_t>(wide) * tall * 4U, 255U);
+    for (std::uint32_t y = 0; y < tall; ++y) for (std::uint32_t x = 0; x < wide; ++x) {
+        const float u = static_cast<float>(x) / static_cast<float>(wide), v = static_cast<float>(y) / static_cast<float>(tall);
+        const float thread = 0.5F * noise(u, v, 24, 5) + 0.3F * noise(u, v, 61, 17) + 0.2F * noise(u, v, 128, 64);
+        const float white = std::clamp((thread - 0.5F) * 3.0F + 0.5F, 0.0F, 1.0F);
+        auto* p = &rgba[(static_cast<std::size_t>(y) * wide + x) * 4U];
+        p[0] = static_cast<std::uint8_t>(mix(200.0F, 255.0F, white)); p[1] = static_cast<std::uint8_t>(mix(220.0F, 255.0F, white)); p[2] = static_cast<std::uint8_t>(mix(232.0F, 255.0F, white));
+    }
+    return rgba;
+}
 
 // Over the top, over the lip, and down along the face until the ground is level again.
 std::vector<FallPoint> fall_course(const LandFall& f, const std::function<float(float, float)>& ground) {
@@ -55,20 +75,21 @@ void add_fall(CookedPolygonAsset& asset, const LandFall& f, const std::vector<Fa
         const float thread = sc::fbm(seed + 71U, across * f.width * 0.9F + 40.0F, run / 11.0F, 3), fine = sc::fbm(seed + 73U, across * f.width * 2.6F + 90.0F, run / 3.5F, 2);
         return std::clamp((thread - 0.5F) * 3.2F + (fine - 0.5F) * 1.6F + 0.35F + 0.45F * fallen, 0.0F, 1.0F);
     };
-    const auto color = [](float white) { return Float4{mix(0.30F, 0.93F, white), mix(0.50F, 0.96F, white), mix(0.58F, 1.0F, white), 1.0F}; };
+    const auto color = [](float white) { return Float4{mix(0.48F, 0.97F, white), mix(0.66F, 0.99F, white), mix(0.74F, 1.0F, white), 1.0F}; };
     const auto at = [&](std::size_t i, float u, float out) {
         const float fallen = (top - course[i].at.y) / drop, half = 0.5F * f.width * (1.0F + 0.7F * fallen);
         const float billow = out + (0.3F + 1.6F * fallen) * (sc::fbm(seed + 79U, u * 3.0F + 20.0F, course[i].run / 6.0F, 3) - 0.35F);
         const Float3 p = course[i].at;
         return Float3{p.x + side.x * u * half + along.x * billow, p.y, p.z + side.z * u * half + along.z * billow};
     };
-    const auto vertex = [&](Float3 p, Float3 normal, float white) {
-        PolygonVertex v; v.position = p; v.normal = normal; v.tangent = {side.x, side.y, side.z, 1.0F}; v.texcoord = {p.x / 9.0F, p.y / 9.0F}; v.color = color(white);
+    const auto vertex = [&](Float3 p, Float3 normal, float white, float run) {
+        PolygonVertex v; v.position = p; v.normal = normal; v.tangent = {side.x, side.y, side.z, 1.0F}; v.color = color(white);
+        v.texcoord = {((p.x - f.x) * side.x + (p.z - f.z) * side.z) / kPatch, run / kPatchRun};
         asset.indices.push_back(static_cast<std::uint32_t>(asset.vertices.size())); asset.vertices.push_back(v);
     };
     const Float3 facing{along.x * 0.8F, 0.6F, along.z * 0.8F};
     if (f.voxel > 0.0F) { // the same water as cubes on a grid
-        std::map<std::array<int, 3>, float> cubes; const float c = f.voxel;
+        std::map<std::array<int, 3>, std::pair<float, float>> cubes; const float c = f.voxel; // whiteness and run of each cube
         for (std::size_t i = 0; i + 1U < course.size(); ++i) {
             const int steps = 1 + static_cast<int>((course[i + 1U].run - course[i].run) / (0.5F * c)), wide = 2 + static_cast<int>(2.0F * f.width / c);
             for (int s = 0; s < steps; ++s) for (int k = 0; k <= wide; ++k) {
@@ -76,10 +97,10 @@ void add_fall(CookedPolygonAsset& asset, const LandFall& f, const std::vector<Fa
                 const Float3 a = at(i, u, 0.0F), b = at(i + 1U, u, 0.0F); const float fallen = (top - mix(a.y, b.y, t)) / drop;
                 const float white = shade(u, mix(course[i].run, course[i + 1U].run, t), fallen);
                 if (std::abs(u) > 0.72F && white < 0.45F) continue;
-                cubes.try_emplace({static_cast<int>(std::floor(mix(a.x, b.x, t) / c)), static_cast<int>(std::floor(mix(a.y, b.y, t) / c)), static_cast<int>(std::floor(mix(a.z, b.z, t) / c))}, white);
+                cubes.try_emplace({static_cast<int>(std::floor(mix(a.x, b.x, t) / c)), static_cast<int>(std::floor(mix(a.y, b.y, t) / c)), static_cast<int>(std::floor(mix(a.z, b.z, t) / c))}, white, mix(course[i].run, course[i + 1U].run, t));
             }
         }
-        for (const auto& [key, white] : cubes) for (int axis = 0; axis < 3; ++axis) for (int way = -1; way <= 1; way += 2) {
+        for (const auto& [key, held] : cubes) for (int axis = 0; axis < 3; ++axis) for (int way = -1; way <= 1; way += 2) {
             std::array<int, 3> next = key; next[static_cast<std::size_t>(axis)] += way; if (cubes.contains(next)) continue;
             float n[3]{}, corner[4][3]{}; n[axis] = static_cast<float>(way);
             const int b = (axis + 1) % 3, d = (axis + 2) % 3;
@@ -88,7 +109,7 @@ void add_fall(CookedPolygonAsset& asset, const LandFall& f, const std::vector<Fa
                 corner[q][b] = (static_cast<float>(key[static_cast<std::size_t>(b)]) + (i == 1 || i == 2 ? 1.0F : 0.0F)) * c;
                 corner[q][d] = (static_cast<float>(key[static_cast<std::size_t>(d)]) + (i >= 2 ? 1.0F : 0.0F)) * c;
             }
-            for (const int q : {0, 1, 2, 0, 2, 3}) vertex({corner[q][0], corner[q][1], corner[q][2]}, {n[0], n[1], n[2]}, white);
+            for (const int q : {0, 1, 2, 0, 2, 3}) vertex({corner[q][0], corner[q][1], corner[q][2]}, {n[0], n[1], n[2]}, held.first, held.second + c * static_cast<float>(key[1]) - corner[q][1]);
         }
     } else {
         constexpr int across = 16;
@@ -101,8 +122,9 @@ void add_fall(CookedPolygonAsset& asset, const LandFall& f, const std::vector<Fa
             const Float3 a = at(i, m0, out), b = at(i, m1, out), c0 = at(i + 1U, m0, out), d = at(i + 1U, m1, out);
             const float w0 = shade(m0, course[i].run, fallen), w1 = shade(m1, course[i].run, fallen), w2 = shade(m0, course[i + 1U].run, fallen), w3 = shade(m1, course[i + 1U].run, fallen);
             const float lift = layer == 0 ? 0.0F : 0.25F;
-            vertex(a, facing, std::min(1.0F, w0 + lift)); vertex(c0, facing, std::min(1.0F, w2 + lift)); vertex(b, facing, std::min(1.0F, w1 + lift));
-            vertex(b, facing, std::min(1.0F, w1 + lift)); vertex(c0, facing, std::min(1.0F, w2 + lift)); vertex(d, facing, std::min(1.0F, w3 + lift));
+            const float r0 = course[i].run, r1 = course[i + 1U].run;
+            vertex(a, facing, std::min(1.0F, w0 + lift), r0); vertex(c0, facing, std::min(1.0F, w2 + lift), r1); vertex(b, facing, std::min(1.0F, w1 + lift), r0);
+            vertex(b, facing, std::min(1.0F, w1 + lift), r0); vertex(c0, facing, std::min(1.0F, w2 + lift), r1); vertex(d, facing, std::min(1.0F, w3 + lift), r1);
         }
     }
     // Foam where it lands
@@ -115,7 +137,8 @@ void add_fall(CookedPolygonAsset& asset, const LandFall& f, const std::vector<Fa
         const Float3 tips[6] = {{p.x + s, p.y, p.z}, {p.x, p.y, p.z + s}, {p.x - s, p.y, p.z}, {p.x, p.y, p.z - s}, {p.x, p.y + 0.6F * s, p.z}, {p.x, p.y - 0.6F * s, p.z}};
         for (int k = 0; k < 4; ++k) for (const int end : {4, 5}) {
             const Float3 a = tips[k], b = tips[(k + 1) % 4], t = tips[end];
-            vertex(a, {0.0F, 1.0F, 0.0F}, white); vertex(end == 4 ? t : b, {0.0F, 1.0F, 0.0F}, white); vertex(end == 4 ? b : t, {0.0F, 1.0F, 0.0F}, white);
+            const float run = course.back().run;
+            vertex(a, {0.0F, 1.0F, 0.0F}, white, run); vertex(end == 4 ? t : b, {0.0F, 1.0F, 0.0F}, white, run + 3.0F); vertex(end == 4 ? b : t, {0.0F, 1.0F, 0.0F}, white, run + 1.0F);
         }
     }
 }
@@ -165,7 +188,7 @@ std::shared_ptr<const CookedPolygonAsset> make_river_water(const LandShape& land
     }
     asset->images = {{"ripples", "image/png", n, n, std::move(normal)}}; asset->textures = {{"ripples", 0U, std::nullopt}};
     VoxelMaterialDefinition material; material.name = "river"; material.roughness = 0.07F; material.specular = 0.32F; // water sends back 2 percent
-    PolygonMaterialBinding binding; binding.normal.texture = 0U; asset->materials = {material}; asset->materialBindings = {binding};
+    PolygonMaterialBinding binding; binding.normal.texture = 0U; binding.flow = {0.0F, -0.11F}; asset->materials = {material}; asset->materialBindings = {binding};
     constexpr int across = 10; const float step = 2.0F; const int rows = static_cast<int>(size / step);
     for (const LandRiver& r : land.rivers) {
         const auto first = static_cast<std::uint32_t>(asset->vertices.size());
@@ -189,7 +212,10 @@ std::shared_ptr<const CookedPolygonAsset> make_river_water(const LandShape& land
     }
     if (!land.falls.empty()) { // falling water is broken into drops: rough, seen from both sides
         VoxelMaterialDefinition foam; foam.name = "falling water"; foam.roughness = 0.55F; foam.specular = 0.3F;
-        PolygonMaterialBinding both; both.doubleSided = true;
+        PolygonMaterialBinding both; both.doubleSided = true; both.flow = {0.0F, 14.0F / kPatchRun}; // the water falls 14 m a second
+        both.baseColor.texture = static_cast<std::uint32_t>(asset->textures.size());
+        asset->textures.push_back({"streaks", static_cast<std::uint32_t>(asset->images.size()), std::nullopt});
+        asset->images.push_back({"streaks", "image/png", 256U, 512U, streaks(256U, 512U, land.seed)});
         asset->submeshes.push_back({"falls", rivers, static_cast<std::uint32_t>(asset->indices.size()) - rivers, static_cast<std::uint32_t>(asset->materials.size())});
         asset->materials.push_back(foam); asset->materialBindings.push_back(both);
     }

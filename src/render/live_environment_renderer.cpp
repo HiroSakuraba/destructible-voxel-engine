@@ -741,7 +741,12 @@ bool record_live_environment_frame(rhi::IDevice& device,
                     return fail();
                 }
             }
-            const auto constants = make_object_constants(draw, submesh);
+            auto constants = make_object_constants(draw, submesh);
+            const Float2 flow = draw.asset->materialBindings[submesh.materialIndex].flow;
+            if (flow.x != 0.0F || flow.y != 0.0F) { // pictures repeat, so whole turns are dropped and the shift stays exact
+                constants.uvShift[0] = -static_cast<float>(std::fmod(flow.x * frame.flowSeconds, 1.0));
+                constants.uvShift[1] = -static_cast<float>(std::fmod(flow.y * frame.flowSeconds, 1.0));
+            }
             const bool masked = (constants.flags & kLiveObjectFlagAlphaMasked) != 0U;
             const bool alphaTexture = (constants.flags & kLiveObjectFlagAlphaTexturePresent) != 0U;
             const bool baseColorTexture = (constants.flags & kLiveObjectFlagBaseColorTexturePresent) != 0U;

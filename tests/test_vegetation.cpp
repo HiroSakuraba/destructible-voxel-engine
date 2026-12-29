@@ -911,6 +911,7 @@ void waterfalls() {
         std::string why; const auto field = load_vegetation(land + "waterfall x=0 z=0 toward=90 width=8 voxels=" + cubes + "\n", std::nullopt, &why);
         if (!field || !field->water) { check(false, "a waterfall did not load: " + why); continue; }
         const auto& b = field->water->bounds; check(field->water->submeshes.size() == 1U && b.maximum.y > 38.0F && b.minimum.y < 5.0F && b.minimum.x > 10.0F && b.maximum.x < 100.0F, "a waterfall of " + cubes + " m cubes does not run from the top to the ground");
+        check(field->water->materialBindings.back().flow.y != 0.0F && !field->water->images.empty(), "falling water that does not flow");
     }
     std::string why; check(!load_vegetation("DVE_VEGETATION 1\nfield size=300 spacing=2\nground soil=loam hills=0\nlayer a density=0.0005 spacing=8\nplant flower:buttercup\nwaterfall x=0 z=0\n", std::nullopt, &why) && why.find("does not drop") != std::string::npos, "water on flat ground: " + why);
 }

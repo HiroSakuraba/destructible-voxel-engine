@@ -1238,6 +1238,7 @@ public:
         }
 
         render::LiveEnvironmentFrameDesc frame;
+        frame.flowSeconds = view.vegetationSeconds;
         const bool bakes = environment.lightProbeMeters > 0.0F && view.localIrradianceGrid == nullptr && environment.globalIlluminationMode != GlobalIlluminationMode::Off && !environment.vision.heat() && !draws_.empty();
         if (bakes) {
             if (!screenShadows_) screenShadows_ = std::make_unique<ScreenShadowPass>(*device_);

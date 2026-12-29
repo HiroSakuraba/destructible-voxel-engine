@@ -14,6 +14,7 @@
 #include "ray_shadow_pass.hpp"
 #include "dve/render/light_probe_bake.hpp"
 #include "foliage_pass.hpp"
+#include "motion_pass.hpp"
 #include "rtp_volume_pass.hpp"
 #include "dve/player/split_rc_probe_layout.hpp"
 #include "dve/player/indirect_lighting_ownership.hpp"
@@ -30,6 +31,7 @@
 #include <cstring>
 #include <future>
 #include <iterator>
+#include <map>
 #include <optional>
 #include <tuple>
 #include <numbers>
@@ -336,6 +338,7 @@ public:
         device_->before_reuse();
         std::string ignored;
         crystals_.reset(); crystalLight_.reset();
+        motion_.reset();
         voxelMeshes_.clear();
         polygonMeshes_.clear();
         foliage_.reset();
@@ -924,6 +927,7 @@ public:
             const float jx = (halton(step, 2U) - 0.5F) * 2.0F / static_cast<float>(width_), jy = (halton(step, 3U) - 0.5F) * 2.0F / static_cast<float>(height_);
             aaJitter_ = {0.5F * jx * static_cast<float>(width_), 0.5F * jy * static_cast<float>(height_)};
             for (std::size_t c = 0; c < 4U; ++c) { camera.viewProjection[c * 4U] += jx * camera.viewProjection[c * 4U + 3U]; camera.viewProjection[c * 4U + 1U] += jy * camera.viewProjection[c * 4U + 3U]; }
+            aaJittered_ = camera.viewProjection;
         }
         const Float3 loss = environment.waterExtinction;
         const bool submerged = loss.x > 0.0F || loss.y > 0.0F || loss.z > 0.0F;
@@ -1183,7 +1187,8 @@ public:
         // Switching GI owners must never reuse the previous split RC texture.
         if(!giCascades)splitStaticFrameValid_=false;
         const bool fogOn = fog_wanted(view) && !shader_blobs::player_fog_ps().empty();
-        if ((aoTraced || giTraced || (fogOn && fog_needs_scene_grid(view))) && !update_scene_grid(view, view.camera.position, error))
+        if ((aoTraced || giTraced || (fogOn && fog_needs_scene_grid(view))) &&
+            !update_scene_grid(view, view.camera.position, giTraced && options_.meshGi, error))
             return stage_failed("scene voxel grid", error);
         contact_ = {};
         const bool screenShadowsOn = ScreenShadowPass::wanted(environment) && !draws_.empty() && !shader_blobs::player_screen_shadow_ps().empty();
@@ -2027,8 +2032,30 @@ public:
         return true;
     }
 
-    // Builds the scene voxel grid from this frame's voxel objects and uploads it when it changed.
-    bool update_scene_grid(const PlayerRenderView& view, Float3 focus, std::string* error) {
+    void add_polygon_light_proxies(const PlayerRenderView& view, render::SceneVoxelGridSettings& settings) {
+        const bool onlyMeshes = gridObjects_.empty();
+        const float cell = settings.cellMeters > 0.0F ? settings.cellMeters : 0.1F;
+        for (const auto& object : view.objects) {
+            if (!object.enabled || object.kind != GameGeometryKind::Polygon || !object.polygon || object.crystals) continue;
+            // Use the stable rest shape for a rig. Rigid motion only changes the grid placement.
+            const auto& mesh = object.rigRestMesh ? *object.rigRestMesh : *object.polygon;
+            if (mesh.deformation || mesh.indices.empty()) continue;
+            const auto key = mesh.contentHash ? mesh.contentHash : polygon_asset_content_hash(mesh);
+            auto [it, fresh] = lightProxies_.try_emplace(key);
+            auto& cached = it->second;
+            if (fresh) cached.proxy = render::make_polygon_light_proxy(mesh, cell);
+            cached.frame = frameIndex_;
+            const auto& proxy = cached.proxy;
+            if (!proxy.voxels.occupied_bounds().valid) continue;
+            const float size = proxy.cellMeters;
+            gridObjects_.push_back({object.id, &proxy.voxels, object.transform, {size, size, size}, proxy.materials});
+        }
+        std::erase_if(lightProxies_, [&](const auto& item) { return item.second.frame != frameIndex_; });
+        if (onlyMeshes && !gridObjects_.empty()) settings.cellMeters = cell;
+    }
+
+    // Builds and uploads the voxel light grid only when its content or placement changes.
+    bool update_scene_grid(const PlayerRenderView& view, Float3 focus, bool meshGi, std::string* error) {
         gridObjects_.clear();
         for (const GameRenderObject& object : view.objects) {
             if (!object.enabled || object.kind != GameGeometryKind::Voxel || object.voxels == nullptr) continue;
@@ -2050,6 +2077,7 @@ public:
         render::SceneVoxelGridSettings settings;
         settings.cellMeters = options_.tracedAoCellMeters;
         settings.maximumDimension = options_.tracedAoMaximumDimension;
+        if (meshGi) add_polygon_light_proxies(view, settings);
         const bool changed = grid_.update(gridObjects_, settings, focus);
         if(changed){
             ++splitGridRevision_;
@@ -2480,6 +2508,14 @@ private:
         std::unique_ptr<CookedPolygonAsset> bound;   // a copy whose materials' own pictures are bound as textures
     };
 
+    // A static mesh's content hash covers the vertices, topology, materials and
+    // textures. Poses share that hash, so their mutable vertex buffers stay private.
+    using MeshKey = std::pair<std::uint64_t, const CookedPolygonAsset*>;
+    MeshKey mesh_key(const CookedPolygonAsset& asset) const {
+        if (!shareMeshes_ || asset.deformation || !asset.contentHash) return {0U, &asset};
+        return {asset.contentHash, nullptr};
+    }
+
     static bool stage_failed(const char* stage, std::string* error) {
         if (error && error->empty()) *error = std::string("Vulkan player renderer: ") + stage + " failed";
         return false;
@@ -2867,7 +2903,7 @@ private:
         // Only touch a cache entry after matching its current content.
         for (const auto& level : object.polygonLods) {
             if (!level.asset) continue;
-            const auto cached = polygonMeshes_.find(level.asset);
+            const auto cached = polygonMeshes_.find(mesh_key(*level.asset));
             if (cached != polygonMeshes_.end() && cached->second.contentHash == level.asset->contentHash)
                 cached->second.lastFrame = frameIndex_;
         }
@@ -2886,7 +2922,7 @@ private:
     }
 
     PolygonMesh* polygon_mesh(const CookedPolygonAsset& asset, std::string* error) {
-        auto& mesh = polygonMeshes_[&asset];
+        auto& mesh = polygonMeshes_[mesh_key(asset)];
         mesh.lastFrame = frameIndex_;
         const bool compatible = mesh.mirror && mesh.contentHash == asset.contentHash;
         if (compatible && mesh.deformation == asset.deformation) return &mesh;
@@ -3405,8 +3441,14 @@ private:
         rhi::BindGroupLayoutDesc layout;
         layout.debugName = "player edge smoothing layout";
         layout.bindings = {{0U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment}, {1U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment},
-                           {2U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment}, {3U, rhi::BindingType::UniformBuffer, rhi::ShaderStage::Fragment}};
+                           {2U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment}, {3U, rhi::BindingType::UniformBuffer, rhi::ShaderStage::Fragment},
+                           {4U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment}};
         if (!(aaLayout_ = device_->create_bind_group_layout(layout, error))) return false;
+        const char* flag = std::getenv("DVE_MOTION");
+        if (!options_.denoiser && (!flag || std::strcmp(flag, "0") != 0)) {
+            motion_ = std::make_unique<MotionPass>(*device_);
+            if (!motion_->initialize(error)) return false;
+        }
         for (rhi::BufferHandle& b : aaConstants_)
             if (!(b = device_->create_buffer({sizeof(AaConstants), rhi::BufferUsage::Constant, rhi::MemoryDomain::Upload, "player edge smoothing constants", ResourceState::ShaderRead}, error))) return false;
         AaConstants copy{}; copy.mode = {1.0F, 2.0F, 0.0F, 0.0F};
@@ -3428,13 +3470,23 @@ private:
         if (options_.denoiser != nullptr) d.usage = d.usage | rhi::TextureUsage::CopySource | rhi::TextureUsage::CopyDestination;
         if (!(aaFrame_ = device_->create_texture(d, error)) || !(aaFrameView_ = device_->create_texture_view({aaFrame_, 0U, 1U, 0U, 1U, "player frame view"}, error))) return false;
         d.format = rhi::TextureFormat::RGBA16Float; d.initialState = ResourceState::ShaderRead; d.debugName = "player smoothed frame";
+        if (motion_) {
+            d.debugName = "Previous screen coordinates";
+            motionTarget_ = device_->create_texture(d, error);
+            if (!motionTarget_) return false;
+            motionView_ = device_->create_texture_view({motionTarget_, 0U, 1U, 0U, 1U, "Motion view"}, error);
+            if (!motionView_) return false;
+            d.debugName = "player smoothed frame";
+        }
         for (std::size_t i = 0; i < 2U; ++i)
             if (!(aaHistory_[i] = device_->create_texture(d, error)) || !(aaHistoryViews_[i] = device_->create_texture_view({aaHistory_[i], 0U, 1U, 0U, 1U, "player smoothed frame view"}, error))) return false;
         for (std::size_t i = 0; i < 2U; ++i) {
             rhi::BindGroupDesc g; g.layout = aaLayout_; g.debugName = "player edge smoothing group";
             g.entries = {{0U, {}, aaFrameView_, 0U, 0U, presentSampler_}, {1U, {}, aaHistoryViews_[i], 0U, 0U, presentSampler_}, {2U, {}, depthView_, 0U, 0U, depthSampler_}, {3U, aaConstants_[0], {}, 0U, sizeof(AaConstants), {}}};
+            g.entries.push_back({4U, {}, motion_ ? motionView_ : aaFrameView_, 0U, 0U, depthSampler_});
             if (!(aaGroups_[i] = device_->create_bind_group(g, error))) return false;
             g.entries = {{0U, {}, aaHistoryViews_[i], 0U, 0U, presentSampler_}, {1U, {}, aaHistoryViews_[i], 0U, 0U, presentSampler_}, {2U, {}, depthView_, 0U, 0U, depthSampler_}, {3U, aaConstants_[1], {}, 0U, sizeof(AaConstants), {}}};
+            g.entries.push_back({4U, {}, aaHistoryViews_[i], 0U, 0U, depthSampler_});
             if (!(aaCopyGroups_[i] = device_->create_bind_group(g, error))) return false;
         }
         aaHasHistory_ = false;
@@ -3452,6 +3504,10 @@ private:
         if (aaFrameView_) (void)device_->destroy_texture_view(aaFrameView_, &ignored);
         if (aaFrame_) (void)device_->destroy_texture(aaFrame_, &ignored);
         aaFrameView_ = {}; aaFrame_ = {};
+        if (motion_) motion_->reset();
+        if (motionView_) (void)device_->destroy_texture_view(motionView_, &ignored);
+        if (motionTarget_) (void)device_->destroy_texture(motionTarget_, &ignored);
+        motionView_ = {}; motionTarget_ = {};
     }
 
     bool read_half(rhi::TextureHandle texture, std::vector<std::uint16_t>& to, std::string* error) {
@@ -3519,11 +3575,17 @@ private:
     bool resolve_over_time(std::string* error) {
         if (!tonemap_into(aaFrame_, ResourceState::RenderTarget, presentPipelineOffscreen_, width_, height_, false, error)) return false;
         if (options_.denoiser != nullptr) return resolve_with_denoiser(error) || stage_failed("denoising", error);
+        if (motion_ && !motion_->prepare(draws_, sceneInstances_, aaJittered_, aaPrevious_, frameIndex_, error))
+            return stage_failed("motion history", error);
         AaConstants c{};
         c.inverseViewProjection = invert(seen_from(aaSteady_, aaEye_)); c.previousViewProjection = seen_from(aaPrevious_, aaEye_);
         c.size = {static_cast<float>(width_), static_cast<float>(height_), 1.0F / static_cast<float>(width_), 1.0F / static_cast<float>(height_)};
         const bool averaging = aaAveraged_ > 0U;
         c.mode = {!aaHasHistory_ || aaAveraged_ == 1U ? 1.0F : averaging ? 1.0F / static_cast<float>(aaAveraged_) : 0.1F, averaging ? 1.0F : 0.0F, 0.0F, 0.0F};
+        if (motion_ && !averaging) {
+            c.mode[2] = motion_->active() ? 1.0F : 0.0F;
+            c.mode[3] = 1.0F;
+        }
         // The strokes of a flash are two or three frames apart: what was before must not smear them into one glow.
         const float bright = strike_.light + strike_.glow; if (!averaging) c.mode[0] = std::max(c.mode[0], std::min(1.5F * std::abs(bright - strikeBefore_) / (0.15F + std::max(bright, strikeBefore_)), 1.0F));
         strikeBefore_ = bright;
@@ -3531,6 +3593,8 @@ private:
         const std::size_t next = 1U - aaLatest_;
         const auto commands = device_->begin_commands(rhi::QueueKind::Graphics, "player edge smoothing", error);
         if (!commands) return false;
+        if (motion_ && !averaging && !motion_->record(commands, motionTarget_, depth_, width_, height_, error))
+            return stage_failed("motion pass", error);
         rhi::RenderPassDesc pass; pass.debugName = "player edge smoothing"; pass.colors.push_back({aaHistory_[next], true, 0.0F, 0.0F, 0.0F, 1.0F});
         if (!device_->transition_texture(commands, aaFrame_, ResourceState::RenderTarget, ResourceState::ShaderRead, error) ||
             !device_->transition_texture(commands, depth_, ResourceState::DepthWrite, ResourceState::ShaderRead, error) ||
@@ -3713,6 +3777,10 @@ private:
     std::array<rhi::TextureViewHandle, 2> aaHistoryViews_{};
     std::array<rhi::BindGroupHandle, 2> aaGroups_{}, aaCopyGroups_{};
     Matrix aaSteady_{}, aaPrevious_{};
+    Matrix aaJittered_{};
+    std::unique_ptr<MotionPass> motion_;
+    rhi::TextureHandle motionTarget_{};
+    rhi::TextureViewHandle motionView_{};
     std::size_t aaLatest_{};
     std::uint32_t aaAveraged_{};
     std::uint64_t aaResolved_{};
@@ -3795,6 +3863,11 @@ private:
     std::size_t gridCapacity_{};
     bool gridUploaded_{};
     render::SceneVoxelGrid grid_;
+    struct CachedLightProxy {
+        render::PolygonLightProxy proxy;
+        std::uint64_t frame{};
+    };
+    std::unordered_map<std::uint64_t, CachedLightProxy> lightProxies_;
     std::vector<render::SceneGridObject> gridObjects_;
     rhi::TextureHandle aoTexture_{};
     rhi::TextureViewHandle aoView_{};
@@ -3847,7 +3920,11 @@ private:
     std::uint64_t effectsBulkRevision_{};
     bool surfaceRecords_{};
     std::unordered_map<GameObjectId, VoxelMesh> voxelMeshes_;
-    std::unordered_map<const CookedPolygonAsset*, PolygonMesh> polygonMeshes_;
+    const bool shareMeshes_ = [] {
+        const char* flag = std::getenv("DVE_SHARE_MESHES");
+        return !flag || std::strcmp(flag, "0") != 0;
+    }();
+    std::map<MeshKey, PolygonMesh> polygonMeshes_;
     std::unordered_map<GameObjectId, LodHistory> polygonLods_;
     std::vector<render::LivePolygonDraw> draws_;
     std::uint64_t frameIndex_{};

@@ -146,6 +146,7 @@ window / rendering
                             vulkan: indirect light (default ambient: sky/ground hemisphere;
                             bounce: rays through the scene voxel grid, one bounce of sun and sky;
                             cascades: radiance cascades)
+  --mesh-gi on|off          include opaque polygon surfaces in the bounce grid (default off)
   --gi-rays N               vulkan: rays per texel for bounce GI (default 32; half-resolution texels,
                             accumulated over frames; more = smoother, slower)
   --rtp-preset PATH         play a RealTimeParticle (.rtpp) fire or smoke effect in the scene
@@ -287,6 +288,7 @@ struct Options {
     bool rtpLoop{true};
     bool rtpImpacts{};
     std::string giMode{"ambient"};  // vulkan: ambient | bounce | cascades
+    bool meshGi{};
     std::uint32_t giRays{32};       // vulkan: rays per traced-GI texel
     std::optional<std::uint32_t> weather;   // WeatherSettings::sky
     std::string weatherDials;
@@ -411,6 +413,9 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
         } else if (argument == "--frame-times") {
             if (!(v = value())) return bad("--frame-times needs a file");
             options.frameTimes = *v;
+        } else if (argument == "--mesh-gi") {
+            if (!(v = value()) || (*v != "on" && *v != "off")) return bad("--mesh-gi must be on or off");
+            options.meshGi = *v == "on";
         } else if (argument == "--gi-rays") {
             if (!(v = value())) return bad("--gi-rays needs a number");
             char* end = nullptr;
@@ -1005,6 +1010,7 @@ int run(int argc, char** argv) {
         vulkanOptions.reuseClouds = options.reuseClouds;
         vulkanOptions.quality = options.quality;
         vulkanOptions.globalIlluminationRays = options.giRays;
+        vulkanOptions.meshGi = options.meshGi;
         vulkanOptions.sheGlossyReflections = options.sheGlossyReflections;
         vulkanOptions.globalIllumination = options.giMode == "bounce" ? PlayerGlobalIlluminationMode::VoxelOneBounce
                                          : options.giMode == "cascades" ? PlayerGlobalIlluminationMode::RadianceCascades

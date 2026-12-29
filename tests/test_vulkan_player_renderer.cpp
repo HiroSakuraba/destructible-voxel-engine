@@ -295,6 +295,75 @@ void check_shared_pictures(std::uint32_t width, std::uint32_t height) {
     require(both > alone && both - alone < pixels.size(), "a second character of one model brings no pictures of its own");
 }
 
+void check_mesh_gi() {
+    std::string error;
+    VulkanPlayerRendererOptions settings;
+    settings.meshGi = true;
+    settings.globalIllumination = PlayerGlobalIlluminationMode::VoxelOneBounce;
+    settings.tracedAoCellMeters = 0.05F;
+    settings.globalIlluminationRays = 64;
+    auto gpu = make_vulkan_player_renderer(settings, &error);
+    require(gpu && gpu->resize(160, 120, &error), error);
+    auto panel = [](Float4 color, bool floor) {
+        CookedPolygonAsset a;
+        a.materials.emplace_back().baseColor = color;
+        a.materials[0].metallic = 0;
+        a.materials[0].roughness = 0.8F;
+        a.materialBindings.emplace_back().doubleSided = true;
+        a.vertices.resize(4);
+        for (int i = 0; i < 4; ++i) {
+            auto& v = a.vertices[i];
+            const float x = i == 0 || i == 3 ? -1.0F : 1.0F;
+            const float y = i < 2 ? 0.0F : 1.0F;
+            v.position = floor ? Float3{x, 0, 2 * y - 1} : Float3{x, y, -1};
+            v.normal = floor ? Float3{0, 1, 0} : Float3{0, 0, 1};
+            v.tangent = {1, 0, 0, 1};
+            v.color = {1, 1, 1, 1};
+            v.texcoord = {x, y};
+        }
+        a.indices = floor ? std::vector<std::uint32_t>{0,2,1,0,3,2} : std::vector<std::uint32_t>{0,1,2,0,2,3};
+        a.bounds = {a.vertices[0].position, a.vertices[2].position};
+        a.submeshes.push_back({"plane", 0, 6, 0});
+        a.contentHash = polygon_asset_content_hash(a);
+        return a;
+    };
+    auto white = panel({1,1,1,1}, true);
+    auto red = panel({1,0,0,1}, false);
+    auto blue = panel({0,0,1,1}, false);
+    std::array<GameRenderObject, 2> objects{};
+    for (std::size_t i = 0; i < 2; ++i) {
+        objects[i].id = i + 1;
+        objects[i].kind = GameGeometryKind::Polygon;
+    }
+    objects[0].polygon = &white;
+    PlayerRenderView view;
+    view.objects = objects;
+    view.camera.position = {0, 1.9F, 2.1F};
+    view.camera.target = {0, 0, -0.3F};
+    view.camera.nearPlane = 0.05F;
+    view.camera.farPlane = 60;
+    view.camera.verticalFieldOfViewRadians = 0.9F;
+    view.environment.sunDirection = {0, 0.45F, 0.9F};
+    view.environment.globalIlluminationMode = GlobalIlluminationMode::AmbientHemisphere;
+    view.environment.ambientOcclusionSamples = 0;
+    const auto film = [&](const CookedPolygonAsset& wall, const char* name) {
+        objects[1].polygon = &wall;
+        for (int i = 0; i < 6; ++i) require(gpu->render(view, &error) && gpu->present(&error), error);
+        const auto& image = *gpu->readback();
+        if (const char* dir = std::getenv("DVE_PLAYER_GPU_DIFF_DIR")) save_ppm(std::filesystem::path(dir) / name, image);
+        double bias = 0;
+        for (int y = 60; y < 75; ++y) for (int x = 55; x < 105; ++x) {
+            const auto offset = (y * 160 + x) * 4;
+            bias += int(image.pixels[offset]) - int(image.pixels[offset+2]);
+        }
+        return bias / 750;
+    };
+    const double r = film(red, "gi-red.ppm");
+    const double b = film(blue, "gi-blue.ppm");
+    std::cout << "Red minus blue on white floor: " << r << " vs " << b << '\n';
+    require(r > b + 1.0, "white floor must pick up the wall colour");
+}
+
 int run() {
     if (!vulkan_player_renderer_available())
         return dve::testing::skip("Vulkan player renderer: built without SPIR-V shaders");
@@ -325,6 +394,7 @@ int run() {
     check_overlap(kWidth, kHeight);
     check_still_maps(kWidth, kHeight);
     check_shared_pictures(kWidth, kHeight);
+    check_mesh_gi();
 
     // Look above the horizon and freeze time independently of the frame count.
     {

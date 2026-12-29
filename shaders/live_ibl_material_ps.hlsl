@@ -39,6 +39,7 @@ DVE_LIVE_IMAGE(3,3) Texture2D<float4> gLiveMetallicRoughnessTexture : register(t
 DVE_LIVE_IMAGE(4,3) Texture2D<float4> gLiveNormalTexture : register(t30);
 DVE_LIVE_IMAGE(5,3) Texture2D<float4> gLiveEmissiveTexture : register(t31);
 DVE_LIVE_IMAGE(6,3) Texture2D<float4> gLiveOpacityTexture : register(t32);
+DVE_LIVE_IMAGE(15,3) Texture2D<float4> gLiveOcclusionTexture : register(t78);
 DVE_LIVE_IMAGE(0,2) SamplerState gEnvironmentSampler : register(s1);
 DVE_LIVE_IMAGE(1,2) SamplerState gSpecularSampler : register(s5);
 DVE_LIVE_IMAGE(2,2) SamplerState gBrdfSampler : register(s6);
@@ -49,6 +50,7 @@ DVE_LIVE_IMAGE(3,3) SamplerState gMetallicRoughnessSampler : register(s9);
 DVE_LIVE_IMAGE(4,3) SamplerState gNormalSampler : register(s10);
 DVE_LIVE_IMAGE(5,3) SamplerState gEmissiveSampler : register(s11);
 DVE_LIVE_IMAGE(6,3) SamplerState gOpacitySampler : register(s12);
+DVE_LIVE_IMAGE(15,3) SamplerState gLiveOcclusionSampler : register(s31);
 // Screen-space ambient occlusion (.r, 1 = open). Frame set binding 1; the live renderer binds a
 // 1x1 white fallback when the frame has none, so the factor is then exactly 1.
 DVE_LIVE_IMAGE(1,0) Texture2D<float4> gAmbientOcclusion : register(t41);
@@ -460,8 +462,16 @@ float4 main(float4 position : SV_Position, float3 worldPosition : TEXCOORD0,
     // render target, so SV_Position pixels map straight to its texels.
     uint aoWidth, aoHeight;
     gAmbientOcclusion.GetDimensions(aoWidth, aoHeight);
-    const float bakedOcclusion = (mapping.mappingFlags & kMaterialFlagVoxelOrmOcclusion) != 0u
-        ? lerp(1.0F, saturate(metallicRoughnessSample.r), mapping.reserved2 == 0u ? 1.0F : asfloat(mapping.reserved2)) : 1.0F;
+    float bakedOcclusion = 1.0F;
+    if ((mapping.mappingFlags & kMaterialFlagSeparateOcclusion) != 0u) {
+        const float ao = SampleLiveMaterialMap(gLiveOcclusionTexture, gLiveOcclusionSampler, mapping,
+            uv, uv1, (mapping.additionalTexcoords >> 5U) & 1U, worldPosition, objectPosition, normal,
+            (float3x3)gObjectToWorld).r;
+        bakedOcclusion = lerp(1.0F, saturate(ao), asfloat(mapping.reserved2));
+    } else if ((mapping.mappingFlags & kMaterialFlagVoxelOrmOcclusion) != 0u) {
+        bakedOcclusion = lerp(1.0F, saturate(metallicRoughnessSample.r),
+            mapping.reserved2 == 0u ? 1.0F : asfloat(mapping.reserved2));
+    }
     const float ambientOcclusion = bakedOcclusion * saturate(gAmbientOcclusion.SampleLevel(
         gAmbientOcclusionSampler, position.xy / float2(max(aoWidth, 1u), max(aoHeight, 1u)), 0.0F).r);
     uint giWidth, giHeight;

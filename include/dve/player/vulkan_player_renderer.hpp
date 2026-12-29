@@ -102,6 +102,7 @@ struct VulkanPlayerRendererOptions {
     // Rays per traced-GI texel (one-bounce GI runs at half resolution, so this is 4x per pixel
     // averaged over a few frames of accumulation). 0 uses the environment's globalIlluminationSamples.
     std::uint32_t globalIlluminationRays{32U};
+    bool meshGi{};  // Include coarse opaque polygon surfaces in the traced light grid.
     // Experimental: asynchronously fit SHE coefficients for glossy environment
     // reflections; use split-sum until ready and for sharp specular lobes.
     bool sheGlossyReflections{};

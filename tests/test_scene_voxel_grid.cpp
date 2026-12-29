@@ -195,12 +195,41 @@ void grid_tests() {
     require(grid.cell_at_world({0.05F, 0.05F, 0.05F}) == 0U, "carved voxel must be air in the grid");
 }
 
+void polygon_light_tests() {
+    CookedPolygonAsset mesh;
+    mesh.bounds = {{-1, 0, -1}, {1, 0, 1}};
+    mesh.vertices.resize(4);
+    mesh.vertices[0].position = {-1, 0, -1};
+    mesh.vertices[1].position = {1, 0, -1};
+    mesh.vertices[2].position = {1, 0, 1};
+    mesh.vertices[3].position = {-1, 0, 1};
+    mesh.indices = {0, 1, 2, 0, 2, 3};
+    mesh.submeshes.push_back({"wall", 0, 6, 0});
+    mesh.materials.emplace_back().baseColor = {1, 0, 0, 1};
+    const auto proxy = make_polygon_light_proxy(mesh, 0.1F);
+    SceneGridObject a = make_object(1, proxy.voxels, {});
+    a.materials = proxy.materials;
+    SceneGridObject b = a;
+    b.id = 2;
+    b.transform.position.y = 1.0F;
+    std::array objects{a, b};
+    SceneVoxelGrid grid;
+    require(grid.update(objects, {}, {}), "mesh light grid");
+    const auto red = grid.cell_at_world({-0.45F, 0.05F, 0.35F});
+    require(red && grid.palette()[red-1].albedo.x == 1.0F && grid.palette()[red-1].albedo.y == 0.0F, "red wall");
+    require(grid.cell_at_world({0.25F, 1.05F, 0.05F}) == red, "shared mesh proxy");
+    require(!grid.update(objects, {}, {}) && grid.last_rasterized_objects() == 0, "cached light grid");
+    mesh.materials[0].transmission = 1.0F;
+    require(!make_polygon_light_proxy(mesh, 0.1F).voxels.occupied_bounds().valid, "clear surface passes light");
+}
+
 } // namespace
 
 int main() {
     try {
         mesher_tests();
         grid_tests();
+        polygon_light_tests();
     } catch (const std::exception& e) {
         std::cerr << "FAIL: " << e.what() << '\n';
         return 1;

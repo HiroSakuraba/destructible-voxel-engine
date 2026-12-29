@@ -7,11 +7,13 @@ DVE_LIVE_IMAGE(1,0) Texture2D<float4> gHistory : register(t1);
 DVE_LIVE_IMAGE(1,0) SamplerState gHistorySampler : register(s1);
 DVE_LIVE_IMAGE(2,0) Texture2D<float> gDepth : register(t2);
 DVE_LIVE_IMAGE(2,0) SamplerState gDepthSampler : register(s2);
+DVE_LIVE_IMAGE(4,0) Texture2D<float4> gMotion : register(t4);
+DVE_LIVE_IMAGE(4,0) SamplerState gMotionSampler : register(s4);
 DVE_LIVE_BIND(3,0) cbuffer TemporalConstants : register(b0) {
     float4x4 gInverseViewProjection;    // of this frame, without its sub-pixel offset
     float4x4 gPreviousViewProjection;   // the same of the last frame
     float4 gSize;       // xy pixels, zw 1 / pixels
-    float4 gMode;       // x share of the new frame, y 0 history, 1 averaging, 2 only copy; zw sub-pixel offset, uv
+    float4 gMode;       // x new frame share, y 0 history, 1 averaging, 2 copy, z motion pass, w motion enabled
 };
 
 float3 ToYcc(float3 c) { return float3(0.25F * c.r + 0.5F * c.g + 0.25F * c.b, 0.5F * (c.r - c.b), -0.25F * c.r + 0.5F * c.g - 0.25F * c.b); }
@@ -35,7 +37,15 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0 {
     const float3 now = gFrame.SampleLevel(gFrameSampler, uv, 0.0F).rgb;
     if (gMode.y > 1.5F) return float4(now, 1.0F);
     if (gMode.y > 0.5F) return float4(lerp(gHistory.SampleLevel(gHistorySampler, uv, 0.0F).rgb, now, gMode.x), 1.0F);
-    if (gMode.x >= 1.0F) return float4(now, 1.0F);
+    const int2 pixel = int2(position.xy);
+    const float4 motion = gMode.z > 0.5F ? gMotion.Load(int3(pixel, 0)) : 0.0F.xxxx;
+    // Keep depth with the colour history. A negative tag means a moving surface
+    // covered this pixel, so a newly exposed background must discard its colour.
+    const float depth = gDepth.Load(int3(pixel, 0));
+    const float4 here = mul(gInverseViewProjection, float4(uv * 2.0F - 1.0F, depth, 1.0F));
+    const float tag = gMode.w > 0.5F ? (motion.w == 0 ? 1.0F : -1.0F) *
+        (32.0F - log2(max(here.w, 0.000001F))) : 1.0F;
+    if (gMode.x >= 1.0F || motion.w < 0.0F) return float4(now, tag);
 
     float3 mean = 0.0F.xxx, square = 0.0F.xxx;
     float nearest = 1.0F;
@@ -50,13 +60,20 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0 {
     const float3 spread = sqrt(max(square / 9.0F - mean * mean, 0.0F.xxx));
     const float4 world = mul(gInverseViewProjection, float4(uv * 2.0F - 1.0F, nearest, 1.0F));
     const float4 before = mul(gPreviousViewProjection, float4(world.xyz / world.w, 1.0F));
-    const float2 from = before.xy / before.w * 0.5F + 0.5F;
-    if (before.w <= 0.0F || any(from < 0.0F) || any(from > 1.0F)) return float4(now, 1.0F);
+    const bool moved = motion.w > 0.5F;
+    const float2 from = moved ? motion.xy : before.xy / before.w * 0.5F + 0.5F;
+    if ((!moved && before.w <= 0.0F) || any(from < 0.0F) || any(from >= 1.0F)) return float4(now, tag);
+    if (gMode.w > 0.5F) {
+        const float old = gHistory.Load(int3(int2(from * gSize.xy), 0)).a;
+        const float expected = moved ? motion.z : log2(max(before.w, 0.000001F));
+        if ((!moved && old < 0.0F) || abs(abs(old) - 32.0F - expected) > 0.06F)
+            return float4(now, tag);
+    }
     // Colours that the surroundings no longer have are old
     const float3 history = ToYcc(SharpHistory(from));
     const float3 offset = history - mean, limit = 1.25F * spread + 0.002F;
     const float3 share = abs(offset) / limit;
     const float outside = max(share.x, max(share.y, share.z));
     const float3 kept = outside > 1.0F ? mean + offset / outside : history;
-    return float4(ToRgb(lerp(kept, ToYcc(now), gMode.x)), 1.0F);
+    return float4(ToRgb(lerp(kept, ToYcc(now), gMode.x)), tag);
 }

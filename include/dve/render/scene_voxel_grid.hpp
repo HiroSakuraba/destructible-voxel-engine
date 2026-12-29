@@ -32,6 +32,16 @@ struct SceneGridObject {
     std::span<const VoxelMaterialDefinition> materials; // empty: default_voxel_material
 };
 
+// A local-space light proxy is shared by all instances of a shape. Only the
+// diffuse, metallic and emissive factors are needed in the tracing palette.
+struct PolygonLightProxy {
+    VoxelObject voxels;
+    std::vector<VoxelMaterialDefinition> materials;
+    float cellMeters{};
+};
+
+[[nodiscard]] PolygonLightProxy make_polygon_light_proxy(const CookedPolygonAsset& mesh, float cellMeters);
+
 struct SceneGridMaterial {
     Float3 albedo{};       // base colour, linear
     float metallic{};

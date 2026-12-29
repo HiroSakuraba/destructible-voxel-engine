@@ -67,4 +67,6 @@ namespace dve::player::shader_blobs {
 [[nodiscard]] std::span<const std::byte> player_foliage_depth_ps() noexcept;
 [[nodiscard]] std::span<const std::byte> player_foliage_ps() noexcept;
 [[nodiscard]] std::span<const std::byte> player_temporal_aa_ps() noexcept;
+[[nodiscard]] std::span<const std::byte> player_motion_vs() noexcept;
+[[nodiscard]] std::span<const std::byte> player_motion_ps() noexcept;
 } // namespace dve::player::shader_blobs

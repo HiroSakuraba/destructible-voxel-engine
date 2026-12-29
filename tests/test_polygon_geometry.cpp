@@ -74,6 +74,23 @@ std::filesystem::path temp_path() {
 }
 
 void test_cook_roundtrip_and_validation() {
+    auto separate = make_scene();
+    separate.materials[0].occlusionTexture = 0U;
+    separate.materials[0].occlusionTexcoord = 1U;
+    separate.materials[0].occlusionStrength = 0.4F;
+    const auto withAo = cook_polygon_scene(separate);
+    const auto aoBytes = encode_dmesh(withAo);
+    CHECK(aoBytes);
+    const auto decoded = read_dmesh(std::span<const std::byte>(*aoBytes));
+    CHECK(decoded && decoded.asset.contentHash == withAo.contentHash);
+    const auto& aoBinding = decoded.asset.materialBindings[0];
+    CHECK(aoBinding.occlusion.texture == 0U && aoBinding.occlusion.texcoord == 1U);
+    CHECK(aoBinding.occlusion.colorSpace == PolygonTextureColorSpace::Linear);
+    CHECK(aoBinding.ormOcclusionStrength == 0.4F && aoBinding.metallicRoughness.texture == 1U);
+    separate.materials[0].metallicRoughnessTexture.reset();
+    CHECK(validate_polygon_asset(cook_polygon_scene(separate)));
+    CHECK(!cook_polygon_scene(separate, {.preserveTextures=false}).materialBindings[0].occlusion.texture);
+
     CookedPolygonAsset asset = cook_polygon_scene(make_scene(), {.objectId=77});
     CHECK(validate_polygon_asset(asset));
     CHECK(asset.vertices.size()==4U);

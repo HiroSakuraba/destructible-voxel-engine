@@ -1,4 +1,5 @@
 #include "dve/render/scene_voxel_grid.hpp"
+#include "dve/render/distance_field.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -72,6 +73,44 @@ std::uint64_t object_key(const SceneGridObject& object, std::uint64_t placement)
 }
 
 } // namespace
+
+PolygonLightProxy make_polygon_light_proxy(const CookedPolygonAsset& mesh, float cellMeters) {
+    PolygonLightProxy proxy;
+    const auto& lo = mesh.bounds.minimum;
+    const auto& hi = mesh.bounds.maximum;
+    // Limit sampling on large walls, even when the requested grid is very fine.
+    const float extent = std::max({hi.x - lo.x, hi.y - lo.y, hi.z - lo.z});
+    proxy.cellMeters = std::max({0.02F, cellMeters, extent / 128.0F});
+    const float inverse = 1.0F / proxy.cellMeters;
+    proxy.materials.emplace_back(); // slot zero is air
+    std::vector<MaterialId> slots(mesh.materials.size());
+    for (const auto& part : mesh.submeshes) {
+        const auto& material = mesh.materials[part.materialIndex];
+        if (material.blendMode != MaterialBlendMode::Opaque || material.transmission > 0.0F) continue;
+        auto& slot = slots[part.materialIndex];
+        if (!slot) {
+            if (proxy.materials.size() > std::numeric_limits<MaterialId>::max()) break;
+            slot = static_cast<MaterialId>(proxy.materials.size());
+            auto& entry = proxy.materials.emplace_back();
+            entry.baseColor = material.baseColor;
+            entry.metallic = material.metallic;
+            entry.emissive = material.emissive;
+        }
+        const auto triangle = [&](std::size_t i) {
+            const auto first = part.firstIndex + i * 3;
+            return std::array{mesh.vertices[mesh.indices[first]].position,
+                              mesh.vertices[mesh.indices[first + 1]].position,
+                              mesh.vertices[mesh.indices[first + 2]].position};
+        };
+        const auto points = strew_surface(part.indexCount / 3, triangle, proxy.cellMeters * 0.5F);
+        for (const auto& point : points) {
+            const Int3 cell{int(std::floor(point.x * inverse)), int(std::floor(point.y * inverse)),
+                            int(std::floor(point.z * inverse))};
+            if (proxy.voxels.material_at(cell) != slot) (void)proxy.voxels.set_voxel(cell, slot);
+        }
+    }
+    return proxy;
+}
 
 std::uint8_t SceneVoxelGrid::palette_slot(const VoxelMaterialDefinition& material, const void* table, std::uint32_t id) {
     const auto key = std::make_pair(table, id);

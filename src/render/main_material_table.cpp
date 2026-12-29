@@ -34,7 +34,13 @@ kFallbackPixels{{
     {std::byte{0xFF}, std::byte{0xFF}, std::byte{0xFF}, std::byte{0xFF}}, // detail color neutral
     {std::byte{0x80}, std::byte{0x80}, std::byte{0xFF}, std::byte{0xFF}}, // detail flat normal
     {std::byte{0x80}, std::byte{0x80}, std::byte{0x80}, std::byte{0xFF}}, // detail roughness neutral
+    {std::byte{0xFF}, std::byte{0xFF}, std::byte{0xFF}, std::byte{0xFF}}, // unoccluded
 }};
+
+// Preserve the shadow and storage bindings at 11 through 14.
+constexpr std::uint32_t texture_binding(std::uint32_t channel) {
+    return channel == static_cast<std::uint32_t>(MainMaterialTextureChannel::Occlusion) ? 15U : channel + 2U;
+}
 
 const PolygonTextureBinding& channel_binding(const PolygonMaterialBinding& material,
                                               MainMaterialTextureChannel channel) noexcept {
@@ -48,6 +54,7 @@ const PolygonTextureBinding& channel_binding(const PolygonMaterialBinding& mater
     case MainMaterialTextureChannel::DetailBaseColor: return material.detailBaseColor;
     case MainMaterialTextureChannel::DetailNormal: return material.detailNormal;
     case MainMaterialTextureChannel::DetailRoughness: return material.detailRoughness;
+    case MainMaterialTextureChannel::Occlusion: return material.occlusion;
     }
     return material.baseColor;
 }
@@ -95,7 +102,7 @@ bool MainMaterialDescriptorTable::initialize(rhi::TextureViewHandle staticShadow
         {1U, rhi::BindingType::StorageBufferReadOnly, rhi::ShaderStage::Fragment},
     };
     for (std::uint32_t binding = 0U; binding < kMainMaterialTextureChannelCount; ++binding) {
-        layout.bindings.push_back({binding + 2U, rhi::BindingType::SampledTexture,
+        layout.bindings.push_back({texture_binding(binding), rhi::BindingType::SampledTexture,
                                    rhi::ShaderStage::Fragment});
     }
     layout.bindings.push_back({11U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment});
@@ -175,7 +182,7 @@ bool MainMaterialDescriptorTable::initialize(rhi::TextureViewHandle staticShadow
         {1U, fallbackMappingBuffer_, {}, 0U, sizeof(GpuPolygonMaterialMappingRecord), {}},
     };
     for (std::uint32_t channel = 0U; channel < kMainMaterialTextureChannelCount; ++channel) {
-        group.entries.push_back({channel + 2U, {}, fallbackViews_[channel], 0U, 0U,
+        group.entries.push_back({texture_binding(channel), {}, fallbackViews_[channel], 0U, 0U,
                                  fallbackSampler_});
     }
     group.entries.push_back({11U, {}, staticShadowDepthView_, 0U, 0U, shadowComparisonSampler_});
@@ -355,7 +362,7 @@ bool MainMaterialDescriptorTable::ensure_material(const CookedPolygonAsset& asse
          sizeof(GpuPolygonMaterialMappingRecord), {}},
     };
     for (std::uint32_t channel = 0U; channel < kMainMaterialTextureChannelCount; ++channel) {
-        group.entries.push_back({channel + 2U, {}, views[channel], 0U, 0U, samplers[channel]});
+        group.entries.push_back({texture_binding(channel), {}, views[channel], 0U, 0U, samplers[channel]});
     }
     group.entries.push_back({11U, {}, staticShadowDepthView_, 0U, 0U, shadowComparisonSampler_});
     group.entries.push_back({12U, {}, dynamicShadowDepthView_, 0U, 0U, shadowComparisonSampler_});
@@ -424,7 +431,7 @@ bool MainMaterialDescriptorTable::publish_normal_binding(
     };
     for (std::uint32_t i = 0U; i < kMainMaterialTextureChannelCount; ++i) {
         const auto view = i == channel ? normalView : descriptor.textureViews[i];
-        group.entries.push_back({i + 2U, {}, view, 0U, 0U, descriptor.samplers[i]});
+        group.entries.push_back({texture_binding(i), {}, view, 0U, 0U, descriptor.samplers[i]});
     }
     group.entries.push_back({11U, {}, staticShadowDepthView_, 0U, 0U, shadowComparisonSampler_});
     group.entries.push_back({12U, {}, dynamicShadowDepthView_, 0U, 0U, shadowComparisonSampler_});

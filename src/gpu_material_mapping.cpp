@@ -34,7 +34,8 @@ GpuPolygonMaterialMappingRecord pack_gpu_polygon_material_mapping(
     record.normalTexcoord = material.normal.texcoord;
     record.additionalTexcoords=(material.metallicRoughness.texcoord & 1U) |
         ((material.emissive.texcoord & 1U)<<1U) | ((material.opacity.texcoord & 1U)<<2U) |
-        ((material.detailNormal.texcoord & 1U)<<3U) | ((material.detailRoughness.texcoord & 1U)<<4U);
+        ((material.detailNormal.texcoord & 1U)<<3U) | ((material.detailRoughness.texcoord & 1U)<<4U) |
+        ((material.occlusion.texcoord & 1U)<<5U);
     record.heightTexcoord = material.height.texcoord;
     record.detailTexcoord = material.detailBaseColor.texture
         ? material.detailBaseColor.texcoord
@@ -42,7 +43,8 @@ GpuPolygonMaterialMappingRecord pack_gpu_polygon_material_mapping(
                                         : material.detailRoughness.texcoord;
     record.mappingFlags = material.doubleSided ? kGpuMaterialMappingDoubleSided : 0U;
     if (material.ormOcclusionStrength > 0.0F) {
-        record.mappingFlags |= kGpuMaterialMappingVoxelOrmOcclusion;
+        record.mappingFlags |= material.occlusion.texture ? kGpuMaterialMappingSeparateOcclusion
+                                                           : kGpuMaterialMappingVoxelOrmOcclusion;
         record.reserved2 = std::bit_cast<std::uint32_t>(material.ormOcclusionStrength);
     }
     if (material.baseColor.colorSpace == PolygonTextureColorSpace::Srgb)

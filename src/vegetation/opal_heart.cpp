@@ -62,7 +62,7 @@ bool OpalHeart::fill(PlantAsset& tree, const Trunk& t, bool film, std::uint32_t 
     const auto put = [&](std::uint32_t a, std::uint32_t b, std::uint32_t c) { const geo::Vec3 k = geo::cross3(mesh.positions[b] - mesh.positions[a], mesh.positions[c] - mesh.positions[a]); mesh.triangles.insert(mesh.triangles.end(), {a, b, c}); for (const auto i : {a, b, c}) mesh.normals[i] = mesh.normals[i] + k; };
     const auto open_near = [&](int i, int j) { const float y = height(j), r = t.radius(std::max(y, 0.0F)); return gap(static_cast<float>(i) / static_cast<float>(around), y, r) > -0.35F * R; }; // the rest is never seen
     for (int j = 0; j < up; ++j) for (int i = 0; i < around; ++i) if (open_near(i, j) || open_near(i + 1, j + 1)) { put(at(i, j), at(i, j + 1), at(i + 1, j)); put(at(i + 1, j), at(i, j + 1), at(i + 1, j + 1)); }
-    if (mesh.triangles.empty()) return true;
+    if (mesh.triangles.empty()) { set_error(error, "heart=opal needs an opening in the trunk: raise open or splits"); return false; }
     for (auto& k : mesh.normals) { const float l = geo::length3(k); k = l > 1.0e-9F ? k * (1.0F / l) : geo::Vec3{0, 1, 0}; }
     const auto field = std::make_shared<const std::vector<float>>(std::move(far)); const auto way = std::make_shared<std::vector<Float3>>(); for (int j = 0; j <= up; ++j) way->push_back(middle(height(j)));
     skin->distance = [field, way, around, up, low_ = low / R, step = (top - low) / R / static_cast<float>(up)](geo::Vec3 q) {
@@ -73,7 +73,7 @@ bool OpalHeart::fill(PlantAsset& tree, const Trunk& t, bool film, std::uint32_t 
     geo::CrystalForm form; for (int i = 0; i < 16; ++i) { const float a = kTurn * static_cast<float>(i) / 16.0F; const geo::Vec3 k{std::cos(a), 0, std::sin(a)}; float d = 0.0F; for (const geo::Vec3 p : mesh.positions) d = std::max(d, geo::dot3(k, p)); form.push_back({k, d + 0.03F}); } // with room for cubes, which stand out of the surface
     form.push_back({{0, 1, 0}, top / R}); form.push_back({{0, -1, 0}, -low / R});
     auto& c = geo::add_crystal(*scene, std::move(form), {0, 0, 0}, geo::CrystalFrame{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, 1.0F, 0.5F * (top - low) / R, 0U); c.skin = std::move(skin); c.id = geo::pcg_u32(seed * 7919U + 3U);
-    auto to = std::make_shared<PlantCrystals>(); to->scene = std::move(scene); to->unit = R; to->share = 0.25F; tree.crystals = std::move(to);
+    auto to = std::make_shared<PlantCrystals>(); to->scene = std::move(scene); to->unit = R; to->share = 0.25F; to->casts = true; tree.crystals = std::move(to);
     return true;
 }
 

@@ -5,9 +5,12 @@
 #include "dve/rgba8_png.hpp"
 
 #include <charconv>
+#include <cstdint>
+#include <filesystem>
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 int main(int argc, char** argv) {
     using namespace dve; namespace fs = std::filesystem;

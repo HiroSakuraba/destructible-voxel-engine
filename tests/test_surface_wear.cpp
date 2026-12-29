@@ -4,6 +4,7 @@
 #include "dve/surface_wear.hpp"
 
 #include <cmath>
+#include <cstdint>
 #include <filesystem>
 #include <iostream>
 #include <set>

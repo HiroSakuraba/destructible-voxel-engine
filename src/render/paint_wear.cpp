@@ -1,6 +1,7 @@
 #include "dve/render/paint_wear.hpp"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstdint>

@@ -6,11 +6,15 @@
 #include <cmath>
 #include <complex>
 #include <condition_variable>
+#include <cstdint>
 #include <functional>
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <thread>
+#include <utility>
+#include <vector>
 
 // Two steps. First, where should the light of each place of the plate go? Of all ways to turn an even patch of light into the
 // picture the one that moves it least is the gradient of a potential, which is what a smooth surface needs: optimal transport,

@@ -6,9 +6,13 @@
 #include <array>
 #include <cctype>
 #include <charconv>
+#include <cstdint>
+#include <filesystem>
 #include <memory>
+#include <mutex>
 #include <sstream>
 #include <string>
+#include <utility>
 
 #include "dve/asset_cooker.hpp"
 #include "dve/caustic_lens.hpp"

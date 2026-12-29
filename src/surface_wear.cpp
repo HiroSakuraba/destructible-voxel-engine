@@ -2,9 +2,14 @@
 
 #include "dve/asset_cooker.hpp"
 
+#include <array>
 #include <bit>
 #include <charconv>
 #include <cmath>
+#include <cstdint>
+#include <span>
+#include <string>
+#include <utility>
 
 namespace dve {
 namespace {

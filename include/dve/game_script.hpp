@@ -9,8 +9,10 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
+#include "dve/game_hud.hpp"
 #include "dve/game_ui.hpp"
 #include "dve/game_world.hpp"
 #include "dve/master_material.hpp"
@@ -92,6 +94,11 @@ class ContentSource;
 //   world.hud_set_tools({ {id=,label=,enabled=}, ... })
 //   world.hud_select_next_tool() -> bool
 //   world.hud_selected_tool() -> {id,label,enabled} or nil
+//   world.hud_text(id, {...}) / hud_bar(id, {...}) / hud_panel(id, {...}) / hud_remove(id) / hud_clear() / hud_font(name, path)
+//   world.play_sound(name, {...}) -> sound / play_tone(hertz, {...}) / set_sound(sound, {...}) / strike_sound(sound[, strength])
+//     / stop_sound(sound[, fade]) / stop_sounds() / set_volume(bus, 0..1)
+//   world.load_level(scene[, value]) / level_name() / level_data() / store_data(name, value) / stored_data(name)
+//   world.run_file(path) -> what that script returns / take_picture(name) / quit()     (all of these: docs/GAME_SCRIPT_HUD_SOUND_LEVELS.md)
 //   world.is_action_pressed(name) -> bool / world.set_action_pressed(name, bool)
 //   world.get_axis(name) -> number / world.set_axis(name, number)
 //   world.log(message)
@@ -177,12 +184,30 @@ class ContentSource;
 // script code it has run that registered such a listener.
 enum class ScriptSaveRequest : std::uint8_t { Save, Load, Exists };
 
+// What a script asked of the sound (world.play_sound and friends). The host plays them; one without sound drops them.
+struct ScriptSoundCommand {
+    enum class Kind : std::uint8_t { Play, Tone, Change, Strike, Stop, StopAll, Bus };
+    Kind kind{Kind::Play};
+    std::uint64_t sound{};                         // the number world.play_sound gave
+    std::string name;                              // a preset of dve/audio/procedural_sound.hpp, a .dveproc of the content, or a bus
+    std::vector<std::pair<std::string, float>> dials;
+    std::string bus{"effects"};
+    std::optional<Float3> position;                // world metres; none: not placed anywhere
+    std::optional<float> volume;
+    float pitch{1.0F}, strength{1.0F}, delay{}, fade{0.05F};
+    float hertz{440.0F}, toHertz{440.0F}, seconds{0.4F}, bell{};  // tones: a glide between two pitches; bell 0: pure, 1: with overtones
+};
+
 class GameScriptHost {
 public:
     using LogSink = std::function<void(bool, std::string)>;
     // Answers world.save_game / load_game / save_exists. Without a handler they return
     // nil, "saving is not available in this host" (save_exists returns false).
     using SaveRequestHandler = std::function<bool(ScriptSaveRequest, const std::string& slot, std::string* error)>;
+    // world.load_level: the scene to go to and what world.level_data() gives there (a value as save_state writes it).
+    using LevelRequestHandler = std::function<bool(const std::string& scene, std::vector<std::byte> data, std::string* error)>;
+    // world.store_data / stored_data: small tables kept beside the save games. `write` null: read into *read, empty if there is none.
+    using DataStore = std::function<bool(const std::string& name, const std::vector<std::byte>* write, std::vector<std::byte>* read, std::string* error)>;
     explicit GameScriptHost(GameWorld& world);
     ~GameScriptHost();
     GameScriptHost(const GameScriptHost&) = delete;
@@ -224,6 +249,18 @@ public:
     [[nodiscard]] std::size_t save_handler_count() const noexcept;
     [[nodiscard]] std::size_t load_handler_count() const noexcept;
     void set_save_request_handler(SaveRequestHandler handler);
+    void set_level_request_handler(LevelRequestHandler handler);
+    void set_data_store(DataStore store);
+    // Which level this host runs, for world.level_name() and world.level_data(). Set before the script runs.
+    [[nodiscard]] bool set_level(std::string name, std::vector<std::byte> data, std::string* error = nullptr);
+    // The display that world.hud_text, hud_bar and hud_panel make, and the fonts (name, content path) of world.hud_font.
+    [[nodiscard]] const ui::HudCanvas& hud_canvas() const noexcept;
+    [[nodiscard]] const std::vector<std::pair<std::string, std::string>>& hud_fonts() const noexcept;
+    // Taken once by whoever acts on them.
+    [[nodiscard]] std::vector<ScriptSoundCommand> take_sounds();
+    [[nodiscard]] const std::string& land() const noexcept;   // the .veg file of world.set_land, or nothing
+    [[nodiscard]] std::vector<std::string> take_pictures();   // names of world.take_picture
+    [[nodiscard]] bool take_quit() noexcept;                  // world.quit()
 
     // Number of Lua functions currently registered via world.on_tick/on_damage/on_destroyed.
     // Exposed mainly for tests to confirm registration actually happened.
@@ -235,6 +272,7 @@ public:
     // value) / world.get_global(key), and embedding C++ code can read via this accessor
     // (mainly useful for tests and for a host application polling script-side state without
     // its own dedicated binding for it). Numbers only; save games store them (see save_state).
+    void set_global_number(const std::string& key, double value);
     [[nodiscard]] std::optional<double> global_number(const std::string& key) const;
     [[nodiscard]] std::optional<Float4> global_vector(const std::string& key) const;
 

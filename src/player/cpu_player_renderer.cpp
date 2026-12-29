@@ -1,3 +1,4 @@
+#include "dve/game_hud.hpp"
 #include "dve/player/player_renderer.hpp"
 #include "rtp_volume_pass.hpp"
 #include "dve/render/scene_lighting.hpp"
@@ -587,6 +588,10 @@ public:
         draw_water_spray(view.waterSpray,view.camera,target_,frame_.pixels);
         draw_racing_effects(view.racingEffects,view.camera,target_,frame_.pixels);
         if(view.prototypeHud)draw_prototype_hud(frame_.pixels,frame_.width,frame_.height,*view.prototypeHud);
+        if (view.hud != nullptr && view.hudPainter != nullptr) {
+            const auto quads = view.hudPainter->paint(*view.hud, frame_.width, frame_.height);
+            ui::draw_hud(quads, view.hudPainter->atlas(), frame_.pixels, frame_.width, frame_.height);
+        }
         stats_.resolveMilliseconds = milliseconds_since(resolveStart);
         rendered_ = true;
         return true;

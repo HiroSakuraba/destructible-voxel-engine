@@ -2,6 +2,7 @@
 #include "dve/job_system.hpp"
 
 #include <algorithm>
+#include <limits>
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -619,6 +620,7 @@ const RiggedClip* RigInstance::find_clip(std::string_view name) const noexcept {
 }
 
 bool RigInstance::set_bone_offset(BoneIndex bone, const BoneOffset& offset) {
+    grounds_.clear();
     if (bone >= model_->skeleton.bones.size() || !finite(offset.translation) || !finite(offset.rotation) || !finite(offset.scale)) return false;
     BoneOffset value = offset;
     value.rotation = normalize(value.rotation);
@@ -673,6 +675,7 @@ const RigLayerState* RigInstance::layer(std::string_view clip) const noexcept {
 }
 
 void RigInstance::set_base_pose(std::span<const RigidTransform> pose) {
+    grounds_.clear();
     if (pose.size() != base_.size() || std::equal(pose.begin(), pose.end(), base_.begin(), [](const RigidTransform& a, const RigidTransform& b) {
             return a.position.x == b.position.x && a.position.y == b.position.y && a.position.z == b.position.z && a.rotation.x == b.rotation.x &&
                    a.rotation.y == b.rotation.y && a.rotation.z == b.rotation.z && a.rotation.w == b.rotation.w; })) return;
@@ -682,8 +685,85 @@ void RigInstance::set_base_pose(std::span<const RigidTransform> pose) {
 
 void RigInstance::remember_pose() { previous_ = model_pose(); }
 
-void RigInstance::tick(float deltaSeconds) {
-    if (layers_.empty() || !(deltaSeconds > 0.0F) || !finite(deltaSeconds)) return;
+bool RigInstance::set_spring(BoneIndex root, const std::optional<RigSpring>& spring) {
+    const auto& bones = model_->skeleton.bones;
+    if (root >= bones.size()) return false;
+    if (spring && !(finite(spring->stiffness) && finite(spring->damping) && finite(spring->gravity) && finite(spring->inherit) &&
+                    finite(spring->flutter) && finite(spring->limitDegrees))) return false;
+    std::vector<bool> under(bones.size(), false);
+    for (std::size_t i = root; i < bones.size(); ++i) {
+        const std::int32_t parent = bones[i].parent;
+        under[i] = i == root || (parent >= 0 && under[static_cast<std::size_t>(parent)]);
+        if (!under[i]) continue;
+        const auto bone = static_cast<BoneIndex>(i);
+        if (!spring) { springs_.erase(bone); continue; }
+        RigSpring& s = springs_[bone].settings;
+        s = *spring;
+        s.stiffness = std::clamp(s.stiffness, 0.0F, 2000.0F);
+        s.damping = std::clamp(s.damping, 0.0F, 100.0F);
+        s.gravity = std::clamp(s.gravity, -100.0F, 100.0F);
+        s.inherit = std::clamp(s.inherit, 0.0F, 1.0F);
+        s.flutter = std::clamp(s.flutter, 0.0F, 100.0F);
+        s.limitDegrees = std::clamp(s.limitDegrees, 0.0F, 170.0F);
+    }
+    dirty_ = true;
+    return true;
+}
+
+// Moves one spring bone's tip on by a step and gives the turn, in object space, that points the bone at it.
+Float3 RigInstance::swing(BoneIndex bone, SpringState& state, const AffineTransform& pose, const SpringStep& step) {
+    // The tip lies as far beyond the joint, in the bone's own axes, as the next joint does; for the last bone of a
+    // chain, as far again as it lies beyond the joint before.
+    const auto& bones = model_->skeleton.bones;
+    Float3 reach{};
+    for (std::size_t i = bone + 1U; i < bones.size(); ++i)
+        if (bones[i].parent == static_cast<std::int32_t>(bone)) { reach = bones[i].bindLocal.position; break; }
+    if (!(length(reach) > 1.0e-5F)) {
+        const Quaternion own = bones[bone].bindLocal.rotation;
+        reach = rotate(Quaternion{-own.x, -own.y, -own.z, own.w}, bones[bone].bindLocal.position);
+    }
+    const Float3 along = add(add(multiply(pose.x, reach.x), multiply(pose.y, reach.y)), multiply(pose.z, reach.z));
+    const float size = length(along);
+    if (!(size > 1.0e-5F)) return {};
+    const Quaternion facing = step.world.rotation;
+    const Float3 head = add(step.world.position, rotate(facing, pose.origin));
+    const Float3 rest = add(head, rotate(facing, along));
+    const RigSpring& s = state.settings;
+    const float h = std::min(step.seconds, 1.0F / 30.0F);
+    const Float3 moved = subtract(head, state.head);
+    if (!state.started || length(moved) > 5.0F) { // new, or put somewhere else
+        state.tip = state.previous = rest;
+        state.started = true;
+    } else {
+        const Float3 carried = multiply(moved, 1.0F - s.inherit);
+        state.tip = add(state.tip, carried);
+        state.previous = add(state.previous, carried);
+        const float speed = length(moved) / h;
+        const float gust = s.flutter * (1.0F + std::min(speed, 40.0F) / 8.0F);
+        const float phase = 1.7F * static_cast<float>(bone);
+        const Float3 air{gust * std::sin(11.0F * springClock_ + phase), gust * 0.6F * std::sin(17.0F * springClock_ + 2.3F * phase),
+                         gust * std::sin(13.0F * springClock_ + 3.1F * phase)};
+        const Float3 force = add(add(multiply(subtract(rest, state.tip), s.stiffness), {0.0F, -s.gravity, 0.0F}), air);
+        const Float3 coast = multiply(subtract(state.tip, state.previous), std::exp(-s.damping * h));
+        state.previous = state.tip;
+        state.tip = add(add(state.tip, coast), multiply(force, h * h));
+    }
+    state.head = head;
+    const Float3 from = normalize(subtract(rest, head));
+    Float3 to = normalize(subtract(state.tip, head));
+    const Float3 axis = cross(from, to);
+    const float sine = length(axis);
+    float angle = std::atan2(sine, from.x * to.x + from.y * to.y + from.z * to.z);
+    angle = std::min(angle, s.limitDegrees * 3.14159265358979F / 180.0F);
+    const Quaternion world = sine > 1.0e-6F ? quaternion_from_axis_angle(multiply(axis, 1.0F / sine), angle) : Quaternion{};
+    state.tip = add(head, multiply(rotate(world, from), size)); // the bone keeps its length
+    const Quaternion back{-facing.x, -facing.y, -facing.z, facing.w};
+    state.turn = sine > 1.0e-6F ? quaternion_from_axis_angle(rotate(back, multiply(axis, 1.0F / sine)), angle) : Quaternion{};
+    return along;
+}
+
+void RigInstance::tick(float deltaSeconds, const RigidTransform& world) {
+    if ((layers_.empty() && springs_.empty()) || !(deltaSeconds > 0.0F) || !finite(deltaSeconds)) return;
     for (RigLayerState& layer : layers_) {
         const RiggedClip* clip = find_clip(layer.clip);
         const float duration = clip->clip.durationSeconds;
@@ -705,9 +785,15 @@ void RigInstance::tick(float deltaSeconds) {
         for (std::size_t below = top; below-- > 0U;)
             if (covers(*clip, *find_clip(layers_[below].clip))) { layers_.erase(layers_.begin() + static_cast<std::ptrdiff_t>(below)); --top; }
     }
+    if (!springs_.empty() && finite(world.position) && finite(world.rotation)) {
+        springClock_ = std::fmod(springClock_ + deltaSeconds, 628.3185307F);
+        const SpringStep step{deltaSeconds, world};
+        dirty_ = true;
+        evaluate(&step);
+    }
 }
 
-void RigInstance::evaluate() {
+void RigInstance::evaluate(const SpringStep* step) {
     if (!dirty_) return;
     dirty_ = false;
     ++poseRevision_;
@@ -735,6 +821,12 @@ void RigInstance::evaluate() {
         const AffineTransform own = make_affine(local[i], scales[i]);
         const std::int32_t parent = model_->skeleton.bones[i].parent;
         pose_[i] = parent < 0 ? own : compose_affine(pose_[static_cast<std::size_t>(parent)], own);
+        if (springs_.empty()) continue;
+        const auto spring = springs_.find(static_cast<BoneIndex>(i));
+        if (spring == springs_.end()) continue;
+        if (step) (void)swing(spring->first, spring->second, pose_[i], *step);
+        const Quaternion turn = spring->second.turn;
+        pose_[i].x = rotate(turn, pose_[i].x); pose_[i].y = rotate(turn, pose_[i].y); pose_[i].z = rotate(turn, pose_[i].z);
     }
 }
 
@@ -831,6 +923,7 @@ bool RigInstance::set_material(std::string_view name, const RigMaterialOverride&
 }
 
 bool RigInstance::set_part_visible(std::string_view name, bool visible) {
+    grounds_.clear();
     bool found = false;
     for (PartState& part : parts_) if (*part.name == name) { part.visible = visible; found = true; }
     return found;
@@ -874,6 +967,70 @@ void RigInstance::draw_items(float alpha, std::vector<RigDrawItem>& output) {
                 affine_rigid_part(compose_affine(previous_[part.bone], restDraw_[part.bone])), item.transform, std::max(alpha, 0.0F));
         output.push_back(item);
     }
+}
+
+float RigInstance::lowest_point() {
+    evaluate();
+    float lowest = std::numeric_limits<float>::max();
+    for (const PartState& part : parts_) {
+        if (!part.visible) continue;
+        if (part.bone != kInvalidBoneIndex) {
+            const AffineTransform drawn = compose_affine(pose_[part.bone], restDraw_[part.bone]);
+            for (const PolygonVertex& vertex : part.mesh().vertices) lowest = std::min(lowest, affine_point(drawn, vertex.position).y);
+            continue;
+        }
+        const RiggedSkin& skin = *model_->skin;
+        std::vector<AffineTransform> joints;
+        for (const RiggedSkinJoint& joint : skin.joints) joints.push_back(compose_affine(pose_[joint.bone], joint.inverseBind));
+        // Every corner by itself, in blocks handed to all cores.
+        constexpr std::size_t kBlock = 4096U;
+        const std::size_t count = skin.mesh.vertices.size();
+        std::vector<float> floors((count + kBlock - 1U) / kBlock, lowest);
+        static JobSystem jobs;
+        jobs.parallel_for(floors.size(), [&](std::size_t block) {
+            for (std::size_t i = block * kBlock, end = std::min(count, i + kBlock); i < end; ++i) {
+                const RiggedSkinInfluence& influence = skin.influences[i];
+                float y = 0.0F;
+                for (std::size_t k = 0; k < kMaximumSkinInfluences; ++k)
+                    if (influence.weights[k] > 0.0F) y += affine_point(joints[influence.joints[k]], skin.mesh.vertices[i].position).y * influence.weights[k];
+                floors[block] = std::min(floors[block], y);
+            }
+        });
+        for (const float low : floors) lowest = std::min(lowest, low);
+    }
+    return lowest;
+}
+
+std::optional<float> RigInstance::clip_ground(std::string_view name) {
+    const RiggedClip* clip = find_clip(name);
+    if (!clip) return std::nullopt;
+    if (const auto known = grounds_.find(name); known != grounds_.end()) return known->second;
+    // A second copy of the rig, posed without disturbing this one: same offsets and hidden parts, the one clip.
+    RigInstance trial(model_);
+    trial.base_ = base_;
+    trial.offsets_ = offsets_;
+    for (std::size_t i = 0; i < parts_.size(); ++i) trial.parts_[i].visible = parts_[i].visible;
+    const float rest = trial.lowest_point();
+    if (rest == std::numeric_limits<float>::max() || !trial.play(clip->clip.name, {.speed = 0.0F})) return std::nullopt;
+    constexpr int kMoments = 32;
+    // Evenly spaced moments, and every keyframe moment too: a dip that lives between two even
+    // moments (a sharp key) would otherwise be missed and the lift understated.
+    std::vector<float> moments;
+    for (int i = 0; i <= kMoments; ++i) moments.push_back(clip->clip.durationSeconds * static_cast<float>(i) / static_cast<float>(kMoments));
+    for (const BoneAnimationTrack& track : clip->clip.tracks) {
+        for (const TranslationKey& key : track.translations) moments.push_back(key.timeSeconds);
+        for (const RotationKey& key : track.rotations) moments.push_back(key.timeSeconds);
+    }
+    std::sort(moments.begin(), moments.end());
+    moments.erase(std::unique(moments.begin(), moments.end()), moments.end());
+    const std::size_t stride = moments.size() > 512U ? (moments.size() + 511U) / 512U : 1U; // a dense capture stays bounded
+    float lowest = std::numeric_limits<float>::max();
+    for (std::size_t i = 0; i < moments.size(); i += stride) {
+        trial.layers_.front().time = std::clamp(moments[i], 0.0F, clip->clip.durationSeconds);
+        trial.dirty_ = true;
+        lowest = std::min(lowest, trial.lowest_point());
+    }
+    return grounds_.emplace(std::string(name), rest - lowest).first->second;
 }
 
 std::optional<RigRayHit> RigInstance::raycast(Float3 origin, Float3 direction, float maximumDistance) {
@@ -927,6 +1084,7 @@ RigSaveState RigInstance::capture_state() const {
 }
 
 bool RigInstance::restore_state(const RigSaveState& state, std::string* error) {
+    grounds_.clear();
     if (state.modelHash != model_->contentHash) return fail(error, "the rigged model changed since the save");
     for (const auto& [bone, offset] : state.offsets)
         if (bone >= model_->skeleton.bones.size() || !finite(offset.translation) || !finite(offset.rotation) || !finite(offset.scale))
@@ -937,6 +1095,7 @@ bool RigInstance::restore_state(const RigSaveState& state, std::string* error) {
             !finite(layer.weight) || !finite(layer.fade) || !finite(layer.fadeRate)) return fail(error, "saved clip state is invalid");
     }
     offsets_ = state.offsets;
+    for (auto& [bone, spring] : springs_) { spring.started = false; spring.turn = {}; }
     layers_ = state.layers;
     materials_.clear();
     for (PartState& part : parts_) { part.visible = true; apply_overrides(part, *part.source); }

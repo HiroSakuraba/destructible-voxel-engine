@@ -2,15 +2,26 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <deque>
 #include <mutex>
+#include <thread>
 
 #include "dve/transform.hpp"
 
 namespace dve::render {
 namespace {
+
+// The points of a table stand on their own, so every core takes rows of them; the result does not depend on the number of cores.
+template <class Fill> void every_row(std::uint32_t rows, const Fill& fill) {
+    std::atomic<std::uint32_t> next{0U};
+    const auto work = [&] { for (std::uint32_t row = next++; row < rows; row = next++) fill(row); };
+    std::vector<std::jthread> workers;
+    for (unsigned i = 1U; i < std::min({std::max(1U, std::thread::hardware_concurrency()), 16U, rows}); ++i) workers.emplace_back(work);
+    work();
+}
 constexpr double kPi = 3.14159265358979323846;
 
 // Geometry in double: radii are ~6.4e6 m and the shell is 1e5 m thick, beyond float precision.
@@ -245,7 +256,7 @@ void sky_view_angles(const AtmosphereParameters& p, float r, AtmosphereUv uv, fl
 AtmosphereTables::AtmosphereTables(const AtmosphereParameters& parameters) : parameters_(parameters) {
     const AtmosphereParameters& p = parameters_;
     transmittance_.resize(static_cast<std::size_t>(kTransmittanceWidth) * kTransmittanceHeight);
-    for (std::uint32_t j = 0; j < kTransmittanceHeight; ++j)
+    every_row(kTransmittanceHeight, [&](std::uint32_t j) {
         for (std::uint32_t i = 0; i < kTransmittanceWidth; ++i) {
             float r, mu;
             // Node-centred (Bruneton): the first and last texels sit exactly on the range ends.
@@ -253,6 +264,7 @@ AtmosphereTables::AtmosphereTables(const AtmosphereParameters& parameters) : par
             transmittance_[static_cast<std::size_t>(j) * kTransmittanceWidth + i] =
                 f3(exp3(optical_depth_fine(p, r, mu, top_distance(p.bottomRadiusMeters, p.topRadiusMeters, r, mu), 192U)));
         }
+    });
     // Multiple scattering (Hillaire 2020, section 5.5): for each altitude and sun elevation,
     // second-order light L2 and the transfer f_ms averaged over 64 directions with an isotropic
     // phase; psi_ms = L2 / (1 - f_ms) sums all higher orders as a geometric series.
@@ -261,7 +273,7 @@ AtmosphereTables::AtmosphereTables(const AtmosphereParameters& parameters) : par
     constexpr std::uint32_t kDirections = 16U, kSteps = 32U;
     const double R = p.bottomRadiusMeters, T = p.topRadiusMeters;
     const double isoPhase = 1.0 / (4.0 * kPi);
-    for (std::uint32_t j = 0; j < kMultipleScatteringSize; ++j)
+    every_row(kMultipleScatteringSize, [&](std::uint32_t j) {
         for (std::uint32_t i = 0; i < kMultipleScatteringSize; ++i) {
             const double muS = -1.0 + 2.0 * (i + 0.5) / kMultipleScatteringSize;
             const double r = R + (T - R) * (j + 0.5) / kMultipleScatteringSize;
@@ -309,6 +321,7 @@ AtmosphereTables::AtmosphereTables(const AtmosphereParameters& parameters) : par
                          secondOrder.b / std::max(1.0e-6, 1.0 - transfer.b)};
             multipleScattering_[static_cast<std::size_t>(j) * kMultipleScatteringSize + i] = f3(psi);
         }
+    });
 }
 
 Float3 AtmosphereTables::transmittance_to_top(float r, float mu) const noexcept {
@@ -368,7 +381,7 @@ AtmosphereModel::AtmosphereModel(std::shared_ptr<const AtmosphereTables> tables,
     sun_ = normalize(sunDirection);
     const D3 sun = sun_frame(std::clamp<double>(sun_.y, -1.0, 1.0));
     skyView_.resize(static_cast<std::size_t>(kSkyViewWidth) * kSkyViewHeight);
-    for (std::uint32_t j = 0; j < kSkyViewHeight; ++j)
+    every_row(kSkyViewHeight, [&](std::uint32_t j) {
         for (std::uint32_t i = 0; i < kSkyViewWidth; ++i) {
             float zenithCos, azimuth;
             sky_view_angles(p, observerRadius_, {(i + 0.5F) / kSkyViewWidth, (j + 0.5F) / kSkyViewHeight}, zenithCos, azimuth);
@@ -377,11 +390,12 @@ AtmosphereModel::AtmosphereModel(std::shared_ptr<const AtmosphereTables> tables,
             skyView_[static_cast<std::size_t>(j) * kSkyViewWidth + i] =
                 integrate_sky_radiance(p, tables_.get(), observerRadius_, view, f3(C3{sun.x, sun.y, sun.z}), 32U);
         }
+    });
     // Irradiance by normal: the sky-view radiance over the normal's hemisphere, cosine weighted
     // (pi x the mean over cosine-distributed directions).
     irradiance_.resize(static_cast<std::size_t>(kIrradianceWidth) * kIrradianceHeight);
     constexpr std::uint32_t kA = 32U, kB = 64U;
-    for (std::uint32_t j = 0; j < kIrradianceHeight; ++j)
+    every_row(kIrradianceHeight, [&](std::uint32_t j) {
         for (std::uint32_t i = 0; i < kIrradianceWidth; ++i) {
             // Node-centred: the first and last columns are the nadir and zenith exactly.
             const double ny = -1.0 + 2.0 * i / (kIrradianceWidth - 1U);
@@ -403,6 +417,7 @@ AtmosphereModel::AtmosphereModel(std::shared_ptr<const AtmosphereTables> tables,
                 }
             irradiance_[static_cast<std::size_t>(j) * kIrradianceWidth + i] = f3(sum * (kPi / (kA * kB)));
         }
+    });
 }
 
 } // namespace dve::render

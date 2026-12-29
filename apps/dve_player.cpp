@@ -27,6 +27,10 @@
 #include <thread>
 #include <vector>
 
+#if defined(DVE_PLAYER_HAVE_AUDIO)
+#include "script_audio.hpp"
+#endif
+#include "video_writer.hpp"
 #include "dve/weather_climate.hpp"
 #include "dve/lightning.hpp"
 #if defined(DVE_PLAYER_HAVE_AUDIO)
@@ -54,7 +58,24 @@
 #endif
 #include "dve/version.hpp"
 
+#if defined(_WIN32)
+extern "C" __declspec(dllimport) int __stdcall QueryThreadCycleTime(void*, unsigned long long*);
+extern "C" __declspec(dllimport) void* __stdcall GetCurrentThread();
+#endif
 namespace {
+
+// Millions of processor cycles this thread has run since the last call; 0 where that cannot be asked.
+double thread_mcycles_since(std::uint64_t& last) {
+#if defined(_WIN32)
+    unsigned long long now = 0;
+    if (QueryThreadCycleTime(GetCurrentThread(), &now) == 0) return 0.0;
+    const double ran = last != 0U ? static_cast<double>(now - last) / 1.0e6 : 0.0;
+    last = now;
+    return ran;
+#else
+    (void)last; return 0.0;
+#endif
+}
 
 using namespace dve;
 using namespace dve::player;
@@ -140,6 +161,12 @@ window / rendering
                             next frame meanwhile (same picture; for comparisons)
   --frame-times <file.csv>  write a line for every frame: its times, draw calls and bytes sent to the
                             graphics card
+  --shots <folder>          write the pictures that scripts take (world.take_picture) there as <name>.png
+  --set <name>=<number>     give scripts a number (world.get_global) before they run (repeatable)
+  --script <file.lua>       run this file after the game's own scripts, in every level (repeatable): it can add
+                            world.on_tick listeners to log, steer, take pictures or quit without editing the game
+  --record <video.mp4>      record every frame with ffmpeg (on the PATH); each frame is one fixed step
+                            (--fixed-dt), so the video plays at game speed. No sound
   --ao screen|voxel|off     vulkan: ambient occlusion method (default screen: depth-buffer
                             marching; voxel: rays through the scene voxel grid; off: none)
   --gi ambient|bounce|cascades
@@ -166,6 +193,7 @@ window / rendering
   --lapidary-save FILE      keep the progress there (default: lapidary.txt in the save folder; nothing without a window)
   --lapidary-light NAME     lamp, window, bulb, spot or uv; L changes it (default lamp)
   --lapidary-machines FOLDER   .dmesh parts of the machines (default assets/lapidary)
+  --plant-store FOLDER      keep grown plants there (default for landscapes of scripts: plants in the save folder)
   --vegetation-quality game|film   override the file's preset
   --vegetation-view NAME    look from a view of the file
   --season 0..1             override the file's season: 0 summer, 0.45 full colour, 1 dry
@@ -264,7 +292,7 @@ struct Options {
     CpuRenderQuality quality{CpuRenderQuality::Fast};
     bool vulkan{};
     bool vsync{true};
-    std::filesystem::path vegetation{};
+    std::filesystem::path vegetation{}, plantStore{};
     std::filesystem::path bakedShadows{}; // kept there between runs
     std::string preset{}; bool presetVoxels{};
     std::string vegetationQuality{}, vegetationView{};
@@ -324,6 +352,8 @@ struct Options {
     std::optional<std::filesystem::path> windowScreenshot;
     std::optional<std::string> load;
     std::optional<std::filesystem::path> saveDirectory;
+    std::optional<std::filesystem::path> shots, record; std::map<std::string, double> globals;
+    std::vector<std::filesystem::path> scripts;
 };
 
 bool parse_size(const std::string& text, std::uint32_t& width, std::uint32_t& height) {
@@ -507,6 +537,9 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
             if (!(v = value())) return bad("--preset needs a name; dve_grow_plant --presets lists them");
             options.preset = *v;
         } else if (argument == "--preset-voxels") { options.presetVoxels = true;
+        } else if (argument == "--plant-store") {
+            if (!(v = value())) return bad("--plant-store needs a folder");
+            options.plantStore = *v;
         } else if (argument == "--vegetation-quality") {
             if (!(v = value()) || (*v != "game" && *v != "film")) return bad("--vegetation-quality must be game or film");
             options.vegetationQuality = *v;
@@ -591,6 +624,21 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
         } else if (argument == "--load") {
             if (!(v = value()) || v->empty()) return bad("--load needs a save slot or .dvesave file");
             options.load = *v;
+        } else if (argument == "--shots") {
+            if (!(v = value()) || v->empty()) return bad("--shots needs a folder");
+            options.shots = *v;
+        } else if (argument == "--record") {
+            if (!(v = value()) || v->empty()) return bad("--record needs a video file");
+            options.record = *v;
+        } else if (argument == "--script") {
+            if (!(v = value()) || v->empty()) return bad("--script needs a .lua file");
+            options.scripts.emplace_back(*v);
+        } else if (argument == "--set") {
+            if (!(v = value())) return bad("--set needs name=number");
+            const auto equals = v->find('='); char* end = nullptr;
+            const double number = equals == std::string::npos ? 0.0 : std::strtod(v->c_str() + equals + 1U, &end);
+            if (equals == std::string::npos || equals == 0U || end == v->c_str() + equals + 1U || *end != '\0' || !std::isfinite(number)) return bad("--set needs name=number");
+            options.globals[v->substr(0U, equals)] = number;
         } else if (argument == "--save-dir") {
             if (!(v = value()) || v->empty()) return bad("--save-dir needs a folder");
             options.saveDirectory = *v;
@@ -833,6 +881,8 @@ int run(int argc, char** argv) {
     bootOptions.log = log;
     bootOptions.saveDirectory = options.saveDirectory;
     bootOptions.loadSave = options.load;
+    bootOptions.globals = options.globals;
+    bootOptions.extraScripts = options.scripts;
     std::unique_ptr<PlayerApp> app = PlayerApp::boot(std::move(content), bootOptions, &error);
     if (!app) {
         std::cerr << "dve_player: failed to start game: " << error << '\n';
@@ -922,9 +972,11 @@ int run(int argc, char** argv) {
     std::unique_ptr<audio::VehicleAudio> racingAudio;
     auto racingAudioTime = Clock::now();
     std::unique_ptr<MechaAudioDriver> mechaAudio;
+    std::unique_ptr<ScriptAudioDriver> scriptAudio;
     std::unique_ptr<audio::SdlSynthAudioDevice> audioDevice;
     if (!options.headless && !options.noAudio) {
         mixer = std::make_unique<audio::AudioMixer>();
+        scriptAudio = std::make_unique<ScriptAudioDriver>(*mixer, app->content());
         if(const auto* hud=app->prototype_hud();hud&&hud->racing)
             racingAudio=std::make_unique<audio::VehicleAudio>(*mixer);
         if(const auto* hud=app->prototype_hud();hud&&hud->mecha)
@@ -952,6 +1004,12 @@ int run(int argc, char** argv) {
     // --- Plants -----------------------------------------------------------------------------
     std::unique_ptr<vegetation::VegetationField> grownPlants;
     std::unique_ptr<LapidaryBench> bench; // holds its own field
+    if (!options.plantStore.empty() || (options.vegetation.empty() && options.preset.empty() && !options.lapidary)) {
+        // Plants that came grown with the game, then those of an earlier run
+        vegetation::PlantStore grown; grown.folder = !options.plantStore.empty() ? options.plantStore : app->save_directory().empty() ? std::filesystem::path{} : app->save_directory() / "plants";
+        grown.read = [&app](const std::string& name) -> std::optional<std::vector<std::byte>> { return app->content().read("plants/grown/" + name); };
+        vegetation::set_plant_store(std::move(grown));
+    }
     vegetation::VegetationField* plants = nullptr;
     vegetation::VegetationViewpoint benchView; std::uint64_t benchRevision{};
     const vegetation::VegetationViewpoint* plantView = nullptr;
@@ -984,6 +1042,27 @@ int run(int argc, char** argv) {
             log("gem_voxels: " + group.plant->species + " has cubes of " + std::to_string(1000.0F * group.crystalVoxels->voxelSizeMeters) + " mm, the smallest that fit; asked for " + std::to_string(1000.0F * group.mineralVoxel) + " mm");
         if (!options.vulkan) log("plants are drawn with --renderer vulkan only; this renderer shows their ground");
     }
+    // Landscapes that scripts ask for (world.set_land). Each grows once; going back to a level shows it at once
+    std::map<std::string, std::unique_ptr<vegetation::VegetationField>> lands; std::string landShown;
+    const bool ownPlants = plants != nullptr || options.lapidary;
+    const auto show_land = [&] {
+        if (ownPlants) return;
+        const std::string wanted = app->land(); if (wanted == landShown) return; landShown = wanted;
+        if (wanted.empty()) { plants = nullptr; return; }
+        auto known = lands.find(wanted);
+        if (known == lands.end()) {
+            const auto start = Clock::now(); std::string problem; std::unique_ptr<vegetation::VegetationField> grown;
+            ContentError unread;
+            if (const auto text = app->content().read_text(wanted, &unread, 16ULL * 1024ULL * 1024ULL))
+                grown = vegetation::load_vegetation(*text, options.vegetationQuality.empty() ? std::nullopt : std::optional(options.vegetationQuality == "film" ? vegetation::PlantQuality::Film : vegetation::PlantQuality::Game), &problem);
+            else problem = "cannot be read: " + unread.message;
+            if (!grown) std::cerr << "dve_player: " << wanted << ": " << problem << '\n';
+            else log("grew " + wanted + ": " + std::to_string(grown->instance_count()) + " copies in " + format_ms(std::chrono::duration<double, std::milli>(Clock::now() - start).count()) + " ms");
+            known = lands.emplace(wanted, std::move(grown)).first;
+        }
+        plants = known->second.get();
+    };
+    show_land();
 
     if (options.lapidary) {
         if (!options.vulkan || plants != nullptr) { std::cerr << "dve_player: --lapidary needs --renderer vulkan and goes without --vegetation and --preset\n"; return kExitUsage; }
@@ -1053,7 +1132,7 @@ int run(int argc, char** argv) {
         vulkanOptions.presentMode = options.vsync ? rhi::PresentMode::Fifo : rhi::PresentMode::Mailbox;
         // Frame hashes, reference images and screenshots read the rendered frame back.
         vulkanOptions.captureFrames = options.hash || !options.expectHashes.empty() || options.referenceImage ||
-                                      options.writeReference || options.screenshot;
+                                      options.writeReference || options.screenshot || options.shots || options.record;
         const auto* skipReadback = std::getenv("DVE_HEADLESS_NO_READBACK");
         vulkanOptions.skipHeadlessReadback = options.headless && !options.load &&
             skipReadback && std::strcmp(skipReadback, "1") == 0;
@@ -1089,6 +1168,10 @@ int run(int argc, char** argv) {
     FrameTimes tickTimes;
     std::vector<GpuPassTimings> gpuFrames;
     std::uint64_t framesRendered = 0;
+    VideoWriter video;
+    bool recordFrames = true; // off for the --load frame shown before the first step: each recorded frame is one fixed step
+    bool recordFailed = false;
+    const auto videoRate = static_cast<unsigned>(std::max(1.0F, std::round(1.0F / options.fixedDt)));
     const auto* traceFlag = std::getenv("DVE_FRAME_TRACE");
     const bool traceFrames = traceFlag && *traceFlag && std::strcmp(traceFlag, "0") != 0;
     if (traceFrames)
@@ -1099,7 +1182,11 @@ int run(int argc, char** argv) {
     if (!options.frameTimes.empty()) {
         frameTimesFile.open(options.frameTimes);
         if (!frameTimesFile) { std::cerr << "dve_player: cannot write " << options.frameTimes.string() << '\n'; return 1; }
-        frameTimesFile << "number,frame_ms,render_ms,gpu_ms,object_draws,shadow_draws,hidden_surfaces,uploaded_bytes,submissions\n";
+        renderer->set_trace(true);
+        // step_ms is the game tick(s) before this frame and is not part of frame_ms. gpu_* need DVE_GPU_TIMESTAMPS=1.
+        frameTimesFile << "number,frame_ms,render_ms,gpu_ms,object_draws,shadow_draws,hidden_surfaces,uploaded_bytes,submissions,level,"
+                          "step_ms,script_ms,physics_ms,animation_ms,view_ms,resolve_ms,present_ms,picture_ms,gpu_wait_ms,idle_wait_ms,mesh_ms,meshes,invalidations,"
+                          "gpu_scene_ms,gpu_cloud_ms,gpu_tonemap_ms,thread_mcycles\n";
     }
     // Opt-in fly camera, independent of gameplay and the saved scene camera.
     auto chosenLight = options.light; auto chosenSight = options.sight; // by option, then by key
@@ -1121,6 +1208,15 @@ int run(int argc, char** argv) {
 #if defined(DVE_PLAYER_HAVE_AUDIO)
     audio::Thunder thunder;
 #endif
+    std::uint64_t cycles = 0U; // the main thread's, to tell a frame that computed from one that waited or was set aside
+    double stepMs = 0.0, scriptMs = 0.0, physicsMs = 0.0, animationMs = 0.0; // of the ticks since the last frame
+    const auto step_game = [&](float dt) {
+        const auto began = Clock::now();
+        app->tick(dt);
+        stepMs += std::chrono::duration<double, std::milli>(Clock::now() - began).count();
+        const auto& phase = app->world().tick_phase_ms(); // clock, timers, destruction, physics, animation, ..., listeners
+        scriptMs += phase[1] + phase[8]; physicsMs += phase[3]; animationMs += phase[4];
+    };
     const auto render_frame = [&](bool captureWindow) -> bool {
         const auto frameStart = Clock::now();
         const float aspect = static_cast<float>(renderWidth) / static_cast<float>(renderHeight);
@@ -1138,9 +1234,10 @@ int run(int argc, char** argv) {
         }
         if(mechaAudio)mechaAudio->update(app->prototype_hud());
 #endif
-        const auto viewStart = traceFrames ? Clock::now() : Clock::time_point{};
+        const bool timing = traceFrames || frameTimesFile.is_open();
+        const auto viewStart = timing ? Clock::now() : Clock::time_point{};
         PlayerRenderView view = app->render_view(objects, aspect, interpolationAlpha);
-        const double viewMs = traceFrames ? std::chrono::duration<double, std::milli>(Clock::now()-viewStart).count() : 0;
+        const double viewMs = timing ? std::chrono::duration<double, std::milli>(Clock::now()-viewStart).count() : 0;
         if (!options.bakedShadows.empty()) view.bakedShadowFolder = &options.bakedShadows;
         const double effectsSeconds = options.still ? options.at : deterministic ? static_cast<double>(framesRendered) * options.fixedDt
                                                                          : std::chrono::duration<double>(frameStart - effectsStart).count();
@@ -1174,6 +1271,7 @@ int run(int argc, char** argv) {
             const float azimuth = options.sun->first * 0.017453293F, elevation = options.sun->second * 0.017453293F;
             view.environment.sunDirection = {std::sin(azimuth) * std::cos(elevation), std::sin(elevation), -std::cos(azimuth) * std::cos(elevation)};
         }
+        show_land();
         if (bench) {
             if (benchRevision != plants->revision) { benchRevision = plants->revision; scaledCrystals.clear(); } // another stone may lie at the same address
             benchView = bench->view(); bench->add_objects(objects); view.objects = objects;
@@ -1213,6 +1311,11 @@ int run(int argc, char** argv) {
                 ground.id = 0x7FFFFFF1U; ground.kind = GameGeometryKind::Polygon; ground.polygon = plants->ground.get();
                 ground.transform.position = plants->origin;
                 objects.push_back(ground); view.objects = objects;
+            }
+            if (plants->water) {
+                GameRenderObject water;
+                water.id = 0x7FFFFFF2U; water.kind = GameGeometryKind::Polygon; water.polygon = plants->water.get(); water.castsShadow = false;
+                objects.push_back(water); view.objects = objects;
             }
             // Clear crystals of rock faces, one object for every copy
             GameObjectId crystalId = 0x7FF00000U;
@@ -1329,10 +1432,25 @@ int run(int argc, char** argv) {
 #endif
         }
 #if defined(DVE_PLAYER_HAVE_AUDIO)
+        if (scriptAudio) { scriptAudio->listen(view.camera.position, view.camera.target, view.camera.up); for (const std::string& message : scriptAudio->play(app->take_sounds())) log(message); }
         if (mixer) thunder.update(*mixer, view.weatherSeconds, view.camera.position, {view.camera.target.x - view.camera.position.x, 0.0F, view.camera.target.z - view.camera.position.z}, view.environment.weather.thunder);
 #endif
         if (captureWindow && blitter && options.windowScreenshot) blitter->request_screenshot(*options.windowScreenshot);
         if (!renderer->present(&error)) return false;
+        const auto pictureStart = Clock::now();
+        if (options.record && recordFrames) {
+            const Rgba8Image* picture = renderer->readback(); std::string why = "there is no frame to record";
+            if (picture == nullptr || !video.write(*options.record, videoRate, *picture, why)) { error = "--record: " + why; return false; }
+        }
+        for (const std::string& name : app->take_pictures()) {
+            if (!options.shots) continue;
+            const Rgba8Image* picture = renderer->readback(); std::string why; std::error_code ec; std::filesystem::create_directories(*options.shots, ec);
+            if (!valid_save_slot_name(name)) why = "names are 1-64 of A-Z a-z 0-9 _ - .";
+            else if (picture == nullptr) why = "there is none";
+            else if (write_png(*options.shots / (name + ".png"), *picture, &why)) { std::cout << "picture=" << name << " frame=" << framesRendered << std::endl; continue; }
+            log("picture " + name + ": " + why);
+        }
+        const double pictureMs = std::chrono::duration<double, std::milli>(Clock::now() - pictureStart).count();
         const PlayerRenderStats stats = renderer->last_stats();
         renderTimes.add(stats.renderMilliseconds);
         lastStats = stats;
@@ -1341,7 +1459,11 @@ int run(int argc, char** argv) {
         frameTimes.add(frameMs);
         if (frameTimesFile.is_open())
             frameTimesFile << framesRendered << ',' << frameMs << ',' << stats.renderMilliseconds << ',' << (stats.gpu.valid ? stats.gpu.totalGpuMs : 0.0) << ','
-                           << stats.objectDraws << ',' << stats.shadowDraws << ',' << stats.hiddenSurfaces << ',' << stats.uploadedBytes << ',' << stats.submissions << '\n';
+                           << stats.objectDraws << ',' << stats.shadowDraws << ',' << stats.hiddenSurfaces << ',' << stats.uploadedBytes << ',' << stats.submissions << ',' << app->level_count()
+                           << ',' << stepMs << ',' << scriptMs << ',' << physicsMs << ',' << animationMs << ',' << viewMs << ',' << stats.resolveMilliseconds << ',' << stats.presentMilliseconds << ',' << pictureMs
+                           << ',' << stats.trace.fenceWaitMs << ',' << stats.trace.idleWaitMs << ',' << stats.trace.polygonMs << ',' << stats.trace.polygonUploads << ',' << stats.trace.invalidations
+                           << ',' << stats.gpu.mainSceneMs << ',' << stats.gpu.cloudMs << ',' << stats.gpu.tonemapMs << ',' << thread_mcycles_since(cycles) << '\n';
+        stepMs = scriptMs = physicsMs = animationMs = 0.0;
         ++framesRendered;
         if (traceFrames) {
             const auto& t = stats.trace;
@@ -1462,7 +1584,10 @@ int run(int argc, char** argv) {
     if (options.load) {
         // Show the loaded state before the first step, so it can be compared with the frame the
         // saving run rendered right after its save.
-        if (!render_frame(false)) {
+        recordFrames = false;
+        const bool shown = render_frame(false);
+        recordFrames = true;
+        if (!shown) {
             std::cerr << "dve_player: render failed: " << error << '\n';
             return kExitRuntimeError;
         }
@@ -1496,7 +1621,7 @@ int run(int argc, char** argv) {
                 app->handle_event(event);
             }
             const auto tickStart = Clock::now();
-            app->tick(options.fixedDt);
+            step_game(options.fixedDt);
             tickTimes.add(std::chrono::duration<double, std::milli>(Clock::now() - tickStart).count());
             if (!render_frame(frame + 1 == *options.frames)) {
                 std::cerr << "dve_player: render failed: " << error << '\n';
@@ -1515,7 +1640,8 @@ int run(int argc, char** argv) {
         while (!app->quit_requested()) {
             poll();
             const auto now = Clock::now();
-            const double elapsed = std::chrono::duration<double>(now - previous).count();
+            // Recording: one fixed step per frame, however long the frame took, so the video plays at game speed.
+            const double elapsed = options.record ? static_cast<double>(options.fixedDt) : std::chrono::duration<double>(now - previous).count();
             previous = now;
             cameraDt = static_cast<float>(elapsed);
             if (bench) { bench->update(elapsed); if (benchTitle != bench->title()) { benchTitle = bench->title(); host.set_window_title(benchTitle); std::cout << benchTitle << std::endl; } }
@@ -1530,7 +1656,7 @@ int run(int argc, char** argv) {
             pendingHostEvents.clear();
             previousInputNs = inputNow;
             for (std::uint32_t step = 0; step < steps; ++step) {
-                app->tick(clock.fixedDeltaSeconds);
+                step_game(clock.fixedDeltaSeconds);
                 for (const PlayerSaveEvent& event : app->save_events())
                     if (!event.ok) log(std::string(event.load ? "load failed: " : "save failed: ") + event.message);
             }
@@ -1551,6 +1677,14 @@ int run(int argc, char** argv) {
         }
     }
 
+    if (options.record && !video.open()) {
+        std::cerr << "dve_player: --record: no frame was recorded to " << options.record->string() << '\n';
+        recordFailed = true;
+    } else if (video.open()) {
+        if (video.end()) std::cout << "record=" << options.record->string() << '\n';
+        else { std::cerr << "dve_player: --record: ffmpeg could not finish " << options.record->string() << '\n'; recordFailed = true; }
+    }
+
     // --- Report -----------------------------------------------------------------------------
     const Rgba8Image* frame = renderer->readback();
     std::cout << "content=" << app->content().describe() << '\n'
@@ -1569,6 +1703,7 @@ int run(int argc, char** argv) {
               << "threads=" << (options.threads == 0 ? std::string("auto") : std::to_string(options.threads)) << '\n'
               << "frames=" << framesRendered << '\n'
               << "ticks=" << app->tick_count() << '\n'
+              << "levels=" << app->level_count() << " last_level_ms=" << format_ms(app->level_milliseconds()) << '\n'
               << "render_ms_avg=" << format_ms(renderTimes.average()) << '\n'
               << "render_ms_min=" << format_ms(renderTimes.count ? renderTimes.minimum : 0.0) << '\n'
               << "render_ms_max=" << format_ms(renderTimes.maximum) << '\n'
@@ -1704,6 +1839,7 @@ int run(int argc, char** argv) {
             }
         }
     }
+    if (recordFailed) return kExitRuntimeError;
     if (deterministic) std::cout << "dve_player: PASS\n";
     return kExitOk;
 }

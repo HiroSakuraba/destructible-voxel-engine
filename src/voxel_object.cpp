@@ -36,6 +36,16 @@ void VoxelObject::touch() noexcept { revision_ = next_revision(); }
 VoxelObject::VoxelObject(std::uint64_t id)
     : id_(id), revision_(next_revision()), pools_(std::make_unique<BrickPayloadPools>()) {}
 VoxelObject::~VoxelObject() = default;
+VoxelObject VoxelObject::clone(std::uint64_t id) const {
+    VoxelObject copy(id);
+    copy.bricks_.reserve(bricks_.size());
+    for (const auto& [key, brick] : bricks_) {
+        auto [it, inserted] = copy.bricks_.try_emplace(key, *copy.pools_);
+        (void)inserted;
+        it->second.replace_materials(brick.materials(), brick.generation());
+    }
+    return copy;
+}
 VoxelObject::VoxelObject(VoxelObject&& other) noexcept
     : id_(other.id_), revision_(other.revision_), pools_(std::move(other.pools_)), bricks_(std::move(other.bricks_)) {
     // The source no longer holds this content; it must not keep the revision that names it.

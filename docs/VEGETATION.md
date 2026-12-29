@@ -26,16 +26,35 @@ One thing per line, `key=value` options, `#` starts a comment. The first line is
 
 | Line | Options |
 | --- | --- |
-| `field` | seed, size, spacing, quality, voxels, detail, leaf_light, wetness, rain, season |
+| `field` | seed, size, spacing, quality, voxels, detail, most, leaf_light, wetness, rain, season |
 | `wind` | speed, gust, direction |
 | `light` | sky=physical\|scene\|studio\|jewel\|lightbox\|cave, azimuth, height, exposure, sun, haze, haze_color, fog, fog_falloff, fog_base, fog_forward, mist, mist_color, and the dials of "Kinds of light", "Shadows", "Black light" and "Other eyes" below |
 | `ground` | soil, hills, hill_size, bumps, tile, clearing, shade, cover, red, green, blue; `ground none` for none |
+| `valley` | a flat floor along z between rising sides: x, width, slope (metres until the side is up), rise, floor, bend, wave, bumps (share of the hills left on the floor) |
+| `river` | winds along z, with its water: x, width, depth, bank, level (height of the water), bend, wave, shallow, deep (colours) |
+| `mesa` | a table mountain: x, z, radius, height, edge (metres its wall takes), rough. A wide edge makes a gentle rise. Walls are bare rock in beds |
+| `waterfall` | water pouring off a rise: x, z (where it starts, on the top), toward (compass angle it runs, 0 is +z, 90 is +x), width, voxels (cubes this wide; 0, the usual, for smooth sheets). It finds the lip, falls down the face and throws up foam where it lands. The water flows: falls and rivers use materials whose pictures slide (`PolygonMaterialBinding::flow`) |
 | `layer NAME` | density, spacing, footprint, scale=a..b, slope, height, tilt, align, sink, clumps, clump_radius, clump_spacing, patches, patch_size, avoid=layer:metres |
-| `plant SPECIES` | belongs to the layer above: weight, variants, seed, height, distance, shadow, voxels, and the maker's dials |
+| `plant SPECIES` | belongs to the layer above: weight, variants, seed, height, distance, most, shadow, voxels, and the maker's dials |
 | `place SPECIES` | one copy: x, z, turn, lift (metres up), lean, scale, and all of the above |
 | `view NAME` | x, z, eye, to_x, to_z, to_eye, fov, and light options; or `fit`, `from`, `above`, `fov`: a camera that finds its own place (`PRESETS.md`) |
 
 Soils: pebbles, gravel, sand, dirt, mud (made here); loam, litter and others from treegen.
+
+## A budget of triangles
+
+`most=400` on the `field` line, or on a `plant` line for that plant alone, aims at about 400 thousand triangles close by and a third of
+the one before for each of its further versions. Handfuls of leaves and petals stay or go together, and those that stay grow so that the
+crown covers as much; of the wood the thinnest twigs go. A cherry in full bloom has 15 million triangles close by without it, and four
+hundred thousand far away. Without `most` plants stay as they grow. Things built of voxels are left alone.
+
+## Grown plants on disk
+
+Growing takes seconds to a minute a plant. Landscapes that a script asks for (`world.set_land`) keep what they grow in `plants` of the
+save folder and read it the next time; a game can bring them along in `plants/grown` of its content, which is looked into first. With
+`--vegetation` this happens when `--plant-store FOLDER` is given. The name of a file holds the recipe and a number for the generators'
+source, so a changed plant or generator grows anew; old files can be deleted at any time. What a game brings itself (its own preset folders, plant pack or pictures) is not in that number, so a changed one of those needs the old files deleted. Plants with clear crystals, caves and things
+built of voxels are always grown.
 
 ## Rocks: `stone:NAME`
 

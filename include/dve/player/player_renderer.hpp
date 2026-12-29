@@ -34,6 +34,7 @@
 #include "dve/underwater_optics.hpp"
 
 namespace dve::rtp { struct RtpVolumeView; }
+namespace dve::ui { class HudCanvas; class HudPainter; }
 namespace dve { struct LightningFlash; }
 namespace dve::vegetation { struct VegetationField; }
 
@@ -58,6 +59,8 @@ struct PlayerRenderView {
     render::CpuFogSettings fogSettings{};
     render::CpuSurfaceDetailSettings surfaceDetail{};
     const PrototypeHud* prototypeHud{};
+    // A game's display, drawn over the finished picture; both or neither.
+    const ui::HudCanvas* hud{}; ui::HudPainter* hudPainter{};
     std::span<const RacingVisualEffect> racingEffects{};
     const OceanField* ocean{}; // same deterministic waves used by hull physics
     double oceanTime{}; // seconds; lifetime owned by PrototypeGame
@@ -152,6 +155,8 @@ class IPlayerRenderer {
 public:
     virtual ~IPlayerRenderer() = default;
     [[nodiscard]] virtual std::string_view name() const noexcept = 0;
+    // Ask for PlayerRenderStats::trace (uploads, waits, mesh rebuilds) to be filled in.
+    virtual void set_trace(bool) {}
     // Internal render resolution (the presenter scales it to the window).
     [[nodiscard]] virtual bool resize(std::uint32_t width, std::uint32_t height, std::string* error) = 0;
     [[nodiscard]] virtual bool render(const PlayerRenderView& view, std::string* error) = 0;

@@ -47,8 +47,9 @@ struct alignas(16) GpuLiveObjectConstants {
     float baseAlpha{1.0F};
     float heatCelsius{};         // warmer than the air by, for heat pictures
     float surfaceRecord{};       // LivePolygonDraw::firstSurfaceRecord + submesh; 0 = none
+    float uvShift[4]{};          // how far a flowing material's pictures have slid (xy)
 };
-static_assert(sizeof(GpuLiveObjectConstants) == 96U);
+static_assert(sizeof(GpuLiveObjectConstants) == 112U);
 
 struct alignas(16) GpuLiveCascadeConstants {
     std::array<float, 4> centerRadius{};
@@ -232,6 +233,7 @@ struct LiveEnvironmentFrameDesc {
     // draws DASHR in a load-preserving camera pass after ordinary geometry.
     DashrShellRendererResources* dashrRenderer{};
     Float3 cameraWorldPosition{};
+    double flowSeconds{}; // the clock of flowing materials (PolygonMaterialBinding::flow)
     // Legacy shared dirty set. Used for a layer when its layer-specific set is empty.
     std::vector<std::uint32_t> dirtyCascades;
     std::vector<std::uint32_t> staticDirtyCascades;

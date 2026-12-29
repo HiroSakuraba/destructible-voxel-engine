@@ -1,9 +1,11 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -168,6 +170,20 @@ struct Text3DPreviewOptions {
     Float4 background{0.025F, 0.035F, 0.055F, 1.0F};
     Float3 lightDirection{0.35F, 0.45F, 0.82F};
     float extrusionScreenOffset{0.40F};
+};
+
+// The outlines of a TrueType font one letter at a time, for uses other than cooked text (dve/game_hud.hpp).
+class FontOutlines {
+public:
+    ~FontOutlines();
+    [[nodiscard]] static std::unique_ptr<FontOutlines> read(std::vector<std::byte> file, std::string* error = nullptr);
+    [[nodiscard]] const Text3DFontInfo& info() const noexcept;
+    [[nodiscard]] std::optional<Text3DGlyphGeometry> glyph(std::uint32_t codepoint) const; // nullopt: not in the font
+    [[nodiscard]] float kerning(std::uint32_t left, std::uint32_t right) const;             // ems
+private:
+    FontOutlines();
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
 };
 
 [[nodiscard]] Text3DCookResult cook_text3d(

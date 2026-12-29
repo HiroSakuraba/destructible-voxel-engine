@@ -235,6 +235,7 @@ add_library(dve_core
     src/polygon_tangents.cpp
     third_party/mikktspace/mikktspace.c
     src/text3d.cpp
+    src/game_hud.cpp
     src/gabor_volume.cpp
     src/runtime_mesh_world.cpp
     src/runtime_text3d_world.cpp
@@ -2093,7 +2094,25 @@ add_library(dve_vegetation
     src/vegetation/fungus.cpp
     src/vegetation/moss_lichen.cpp
     src/vegetation/plant_forms.cpp
+    src/vegetation/land_shape.cpp
+    src/vegetation/plant_budget.cpp
+    src/vegetation/plant_store.cpp
     src/vegetation/vegetation_field.cpp)
+# Grown plants on disk belong to the exact generators that made them
+file(GLOB _dve_growers CONFIGURE_DEPENDS src/vegetation/*.cpp src/vegetation/*.hpp include/dve/vegetation.hpp include/dve/lapidary.hpp include/dve/geology/*.hpp assets/vegetation/presets/*.presets assets/vegetation/weedsjs.dveplants)
+file(GLOB_RECURSE _dve_treegen CONFIGURE_DEPENDS third_party/treegen_native/*.c third_party/treegen_native/*.cpp third_party/treegen_native/*.h third_party/treegen_native/*.hpp third_party/treegen_native/*.inc)
+list(APPEND _dve_growers ${_dve_treegen})
+list(FILTER _dve_growers EXCLUDE REGEX "/(plant_store|vegetation_field|land_shape)\\.")
+list(SORT _dve_growers)
+string(REPLACE ";" "\n" _dve_growers_text "${_dve_growers}")
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/plant_growers.txt" CONTENT "${_dve_growers_text}\n" @ONLY)
+set(_dve_growers_header "${CMAKE_CURRENT_BINARY_DIR}/generated/growers/plant_growers_hash.hpp")
+add_custom_command(OUTPUT "${_dve_growers_header}"
+    COMMAND "${CMAKE_COMMAND}" "-DLIST=${CMAKE_CURRENT_BINARY_DIR}/generated/plant_growers.txt" "-DOUT=${_dve_growers_header}" -DNAME=kPlantGrowers -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/hash_files.cmake"
+    DEPENDS ${_dve_growers} "${CMAKE_CURRENT_BINARY_DIR}/generated/plant_growers.txt" cmake/hash_files.cmake
+    COMMENT "Hashing the plant generators" VERBATIM)
+target_sources(dve_vegetation PRIVATE "${_dve_growers_header}")
+target_include_directories(dve_vegetation PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated/growers")
 add_library(dve::vegetation ALIAS dve_vegetation)
 target_include_directories(dve_vegetation PUBLIC ${DVE_PUBLIC_INCLUDE_DIRS})
 target_include_directories(dve_vegetation SYSTEM PRIVATE third_party/terrain3d_scatter/core)
@@ -2138,7 +2157,7 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
     # build time and embedded in the library, so the player ships no loose .spv files. Without
     # a SPIR-V-capable DXC the backend still links but reports itself unavailable.
     if(TARGET dve_rhi_vulkan)
-        target_sources(dve_player_runtime PRIVATE src/player/vulkan_player_renderer.cpp src/player/crystal_pass.cpp src/player/crystal_light_pass.cpp src/player/foliage_pass.cpp src/player/cloud_shapes.cpp src/player/wet_map_pass.cpp src/player/lightning_pass.cpp
+        target_sources(dve_player_runtime PRIVATE src/player/vulkan_player_renderer.cpp src/player/crystal_pass.cpp src/player/crystal_light_pass.cpp src/player/foliage_pass.cpp src/player/cloud_shapes.cpp src/player/wet_map_pass.cpp src/player/lightning_pass.cpp src/player/hud_pass.cpp
         src/player/fog_pass.cpp src/player/screen_shadow_pass.cpp src/player/shadow_scene.cpp src/player/stencil_shadow_pass.cpp src/player/ray_shadow_pass.cpp src/player/baked_shadow_pass.cpp src/player/virtual_shadow_pass.cpp src/player/effects_scene.cpp src/player/effects_pass.cpp src/player/finish_pass.cpp)
         target_link_libraries(dve_player_runtime PUBLIC dve::rhi_vulkan)
         target_compile_definitions(dve_player_runtime PUBLIC DVE_PLAYER_HAVE_VULKAN=1)
@@ -2163,7 +2182,7 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
             set(_dve_player_spv)
             foreach(_shader IN ITEMS live_ibl_material_vs live_ibl_material_ps live_environment_skybox_vs
                                      live_environment_skybox_ps live_csm_caster_vs live_csm_caster_ps
-                                     player_present_vs player_present_ps player_cloud_ps player_wet_map_ps player_lightning_vs player_lightning_ps player_rtp_volume_ps player_fog_ps player_screen_shadow_ps player_ray_shadow_ps player_stencil_volume_vs player_stencil_depth_ps player_stencil_mark_ps player_virtual_shadow_pages_cs player_crystal_light_cs player_finish_ps player_effects_ps player_effects_worn_ps player_crystal_vs player_crystal_ps player_stone_ps player_clear_ps player_gem_ps player_opal_ps player_crystal_guide_ps player_crystal_depth_ps player_crystal_copy_ps player_ssao_ps player_traced_ao_ps player_traced_gi_ps player_rc_cascade_ps player_rc_gather_ps player_gi_temporal_ps player_gi_upsample_ps player_split_rc_surface_cs player_split_rc_trace_cs player_split_rc_upsample_cs player_split_rc_clear_cs player_split_rc_prepare_cs player_split_rc_weighted_merge_cs split_rc_probe_assign_cs split_rc_intervals_cs split_rc_compact_offsets_cs split_rc_build_queries_cs split_rc_accumulate_cs split_rc_resolve_cs split_rc_spatial_merge_cs split_rc_scatter_cs split_rc_diffuse_gather_cs player_foliage_vs player_foliage_shadow_vs player_foliage_depth_ps player_foliage_ps player_temporal_aa_ps)
+                                     player_present_vs player_present_ps player_cloud_ps player_wet_map_ps player_lightning_vs player_lightning_ps player_hud_vs player_hud_ps player_rtp_volume_ps player_fog_ps player_screen_shadow_ps player_ray_shadow_ps player_stencil_volume_vs player_stencil_depth_ps player_stencil_mark_ps player_virtual_shadow_pages_cs player_crystal_light_cs player_finish_ps player_effects_ps player_effects_worn_ps player_crystal_vs player_crystal_ps player_stone_ps player_clear_ps player_gem_ps player_opal_ps player_crystal_guide_ps player_crystal_depth_ps player_crystal_copy_ps player_ssao_ps player_traced_ao_ps player_traced_gi_ps player_rc_cascade_ps player_rc_gather_ps player_gi_temporal_ps player_gi_upsample_ps player_split_rc_surface_cs player_split_rc_trace_cs player_split_rc_upsample_cs player_split_rc_clear_cs player_split_rc_prepare_cs player_split_rc_weighted_merge_cs split_rc_probe_assign_cs split_rc_intervals_cs split_rc_compact_offsets_cs split_rc_build_queries_cs split_rc_accumulate_cs split_rc_resolve_cs split_rc_spatial_merge_cs split_rc_scatter_cs split_rc_diffuse_gather_cs player_foliage_vs player_foliage_shadow_vs player_foliage_depth_ps player_foliage_ps player_temporal_aa_ps)
                 if(_shader MATCHES "_vs$")
                     set(_profile vs_6_0)
                 elseif(_shader MATCHES "_cs$")
@@ -4692,7 +4711,7 @@ endif()
 if(DVE_BUILD_TESTS)
     add_executable(dve_vegetation_tests tests/test_vegetation.cpp)
     target_link_libraries(dve_vegetation_tests PRIVATE dve::vegetation)
-    foreach(part forms closed repeats dials lights gem-cuts lapidary facets gems jaspers cliffs columns crystals pockets metals ores ore-dials lodes lode-dials walls wall-dials wall-looks quarries quarry-dials quarry-looks drips caves cave-dials hollows hollow-dials cave-rocks cave-rock-dials slabs slab-dials marbles marble-dials ice ice-dials soil soil-dials roots burls stone-trees stone-guests vessels picture-glass tree-bark presets mistakes scenes)
+    foreach(part store waterfalls forms closed repeats dials lights gem-cuts lapidary facets gems jaspers cliffs columns crystals pockets metals ores ore-dials lodes lode-dials walls wall-dials wall-looks quarries quarry-dials quarry-looks drips caves cave-dials hollows hollow-dials cave-rocks cave-rock-dials slabs slab-dials marbles marble-dials ice ice-dials soil soil-dials roots burls stone-trees stone-guests vessels picture-glass tree-bark presets mistakes scenes)
         add_test(NAME dve_vegetation_${part}_tests COMMAND dve_vegetation_tests ${part})
     endforeach()
     foreach(part RANGE 3)

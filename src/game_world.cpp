@@ -14,9 +14,11 @@
 #include "dve/camera_runtime.hpp"
 #include "dve/game_ui.hpp"
 
+#include <chrono>
 #include <utility>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <set>
 #include <type_traits>
@@ -288,6 +290,9 @@ struct GameWorld::Object {
     float voxelSizeMeters{0.1F};
     Float3 voxelScale{1,1,1};
     std::unique_ptr<VoxelObject> voxels;
+    std::uint64_t sharedShape{}, sharedRevision{}; // see GameRenderObject::sharedShape
+    bool transientShard{}; // a flying piece of shatter(): presentation only, never saved
+    float nearFadeMeters{};
     std::shared_ptr<const CookedPolygonAsset> polygon;
     std::shared_ptr<const PolygonBvh> polygonBvh;
     std::span<const PolygonLodLevel> polygonLods;
@@ -604,19 +609,26 @@ GameObjectId GameWorld::spawn_asset(
 
 GameObjectId GameWorld::spawn_asset_from_bytes(
     std::span<const std::byte> bytes, std::string_view extension, std::string name,
-    const RigidTransform& transform, bool dynamic, bool structural, std::string* error) {
+    const RigidTransform& transform, bool dynamic, bool structural, std::string* error, bool visualOnly) {
     if (name.empty()) name = "asset";
     if (extension == ".dmesh" || extension == ".DMESH") {
         if (!geometry_kind_supported(GeometryKind::Polygon)) {
             if (error) *error = "this build profile does not enable polygon gameplay objects";
             return kInvalidGameObjectId;
         }
-        PolygonAssetReadResult result = read_dmesh(bytes);
-        if (!result) {
-            if (error) *error = result.error.empty() ? "failed to read polygon asset" : result.error;
-            return kInvalidGameObjectId;
+        const std::pair key{bytes.size(), std::hash<std::string_view>{}({reinterpret_cast<const char*>(bytes.data()), bytes.size()})};
+        std::shared_ptr<const SharedPolygon> geometry;
+        if (const auto kept = polygonCache_.find(key); kept != polygonCache_.end()) geometry = kept->second;
+        else {
+            PolygonAssetReadResult result = read_dmesh(bytes);
+            if (!result) {
+                if (error) *error = result.error.empty() ? "failed to read polygon asset" : result.error;
+                return kInvalidGameObjectId;
+            }
+            geometry = prepare_polygon(std::move(result.asset), error);
+            if (geometry) { if (polygonCache_.size() >= 128U) polygonCache_.clear(); polygonCache_.emplace(key, geometry); }
         }
-        return spawn_cooked_polygon_asset(std::move(result.asset), std::move(name), transform, dynamic, structural, error);
+        return spawn_shared_polygon(std::move(geometry), std::move(name), transform, dynamic, structural, visualOnly, error);
     }
     if (extension == ".dverig" || extension == ".DVERIG") {
         RiggedModelReadResult rig = read_dverig(bytes);
@@ -625,7 +637,7 @@ GameObjectId GameWorld::spawn_asset_from_bytes(
             return kInvalidGameObjectId;
         }
         return spawn_rigged_asset(std::make_shared<const RiggedModelAsset>(std::move(rig.asset)), std::move(name),
-                                  transform, dynamic, structural, false, error);
+                                  transform, dynamic, structural, visualOnly, error);
     }
     if (extension != ".dvox" && extension != ".DVOX") {
         if (error) *error = "unsupported asset extension '" + std::string(extension) + "' (expected .dvox, .dmesh or .dverig)";
@@ -640,6 +652,7 @@ GameObjectId GameWorld::spawn_asset_from_bytes(
         if (error) *error = result.error.empty() ? "failed to read cooked asset" : result.error;
         return kInvalidGameObjectId;
     }
+    if (visualOnly) return spawn_visual_asset(std::move(result.asset), std::move(name), transform, error);
     return spawn_cooked_asset(std::move(result.asset), std::move(name), transform, dynamic, structural, error);
 }
 
@@ -720,7 +733,7 @@ GameObjectId GameWorld::spawn_cooked_asset(
 }
 
 GameObjectId GameWorld::spawn_visual_asset(
-    CookedVoxelAsset asset, std::string name, const RigidTransform& transform, std::string* error) {
+    CookedVoxelAsset asset, std::string name, const RigidTransform& transform, std::string* error, std::uint64_t sharedShape) {
     if (!geometry_kind_supported(GeometryKind::Voxel)) {
         if (error) *error = "this build profile does not enable voxel gameplay objects";
         return kInvalidGameObjectId;
@@ -746,6 +759,7 @@ GameObjectId GameWorld::spawn_visual_asset(
         asset.materials, &object.densityQuantumKilogramsPerCubicMeter);
     object.materials = std::move(asset.materials);
     object.crystals = std::move(asset.crystals);
+    object.sharedShape = sharedShape; object.sharedRevision = object.voxels->revision();
     const GameObjectId id = allocate_id();
     object.id = id;
     synchronize_membership_component(object);
@@ -1524,6 +1538,8 @@ std::vector<GameRenderObject> GameWorld::render_objects(float interpolationAlpha
                 std::isfinite(interpolationAlpha) ? std::clamp(interpolationAlpha, 0.0F, 1.0F) : 1.0F);
         item.voxelSizeMeters = object.voxelSizeMeters;
         item.voxelScale = object.voxelScale;
+        item.nearFadeMeters = object.nearFadeMeters;
+        if (object.sharedShape != 0U && object.voxels && object.voxels->revision() == object.sharedRevision) item.sharedShape = object.sharedShape;
         item.enabled = object.enabled;
         item.dynamic = object.dynamic;
         item.collision = !object.visualOnly;
@@ -2073,7 +2089,7 @@ bool GameWorld::set_object_material(GameObjectId id, std::size_t index, VoxelMat
     std::vector<VoxelMaterialDefinition> table = object.materials;
     table[index] = std::move(material);
     if (!world_material_table_valid(table, error)) return false;
-    object.materials = std::move(table);
+    object.materials = std::move(table); object.sharedShape = 0U;
     return true;
 }
 
@@ -2084,7 +2100,7 @@ std::optional<std::size_t> GameWorld::add_object_material(GameObjectId id, Voxel
     std::vector<VoxelMaterialDefinition> table = object.materials;
     table.push_back(std::move(material));
     if (!world_material_table_valid(table, error)) return std::nullopt;
-    object.materials = std::move(table);
+    object.materials = std::move(table); object.sharedShape = 0U;
     return object.materials.size() - 1U;
 }
 
@@ -2725,7 +2741,9 @@ void GameWorld::tick(float fixedDeltaSeconds) {
     for (auto& [id, object] : objects_) if (object.rig) object.rig->remember_pose();
     // This compiled serial schedule owns all mutations. Lua/timer/listener callbacks stay
     // exclusive; the JobSystem handles nested work without changing this phase order.
+    std::size_t slot = 0;
     for (const auto& phase : kWorldTickSchedule) {
+        const auto began = std::chrono::steady_clock::now();
         switch (phase.phase) {
         case WorldTickPhase::Clock: advance_world_clock(fixedDeltaSeconds); break;
         case WorldTickPhase::Timers: dispatch_timers(); break;
@@ -2740,6 +2758,7 @@ void GameWorld::tick(float fixedDeltaSeconds) {
             if (!framePresentation_) update_presentation(fixedDeltaSeconds);
             dispatch_tick_listeners(fixedDeltaSeconds); break;
         }
+        tickPhaseMs_[slot++] = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
     }
 }
 
@@ -2799,7 +2818,7 @@ void GameWorld::evaluate_animation(float fixedDeltaSeconds) {
     for (auto& [id, object] : objects_) {
         if (!object.rig) continue;
         if (const LocalPose* pose = animation_->local_pose(id)) object.rig->set_base_pose(*pose);
-        object.rig->tick(fixedDeltaSeconds);
+        object.rig->tick(fixedDeltaSeconds, transform(id).value_or(RigidTransform{}));
     }
 }
 void GameWorld::apply_root_motion() {
@@ -2823,7 +2842,7 @@ void GameWorld::step_gameplay(float fixedDeltaSeconds) {
     gameplay_->fixed_update(fixedDeltaSeconds);
 }
 void GameWorld::step_secondary_motion(float fixedDeltaSeconds) {
-    (void)fixedDeltaSeconds;
+    step_shards(fixedDeltaSeconds);
 #if defined(DVE_ENABLE_CPU_HAIR)
     for (const CpuHairOwnerId owner : cpuHair_->owner_span()) {
         const auto worldTransform = transform(owner);
@@ -3004,6 +3023,7 @@ GameWorldSaveState GameWorld::capture_save_state() const {
     state.objects.reserve(ids.size());
     for (const GameObjectId id : ids) {
         const Object& object = objects_.at(id);
+        if (object.transientShard) continue; // gone in seconds; a save must not freeze it
         GameWorldObjectState item;
         item.id = id;
         item.name = object.name;
@@ -3065,6 +3085,7 @@ std::uint64_t GameWorld::state_hash() const {
     state_hash_value(hash, nextPoolId_);
     for (const GameObjectId id : object_ids()) {
         const Object& object = objects_.at(id);
+        if (object.transientShard) continue; // as in capture_save_state
         state_hash_value(hash, id);
         state_hash_string(hash, object.name);
         state_hash_value(hash, static_cast<std::uint64_t>(object.tags.size()));
@@ -3500,6 +3521,138 @@ bool GameWorld::restore_save_state(const GameWorldSaveState& state, GameWorldRes
     nextPoolId_ = (std::max)(state.nextPoolId, highestPool + 1U);
     if (report) *report = local;
     return true;
+}
+
+} // namespace dve
+
+namespace dve {
+
+std::optional<std::uint64_t> GameWorld::shatter(GameObjectId id, Float3 worldCenter, float radius, const ShatterSettings& given) {
+    const auto it = objects_.find(id);
+    if (it == objects_.end() || !it->second.voxels || !(radius > 0.0F) || !std::isfinite(radius) ||
+        !std::isfinite(worldCenter.x) || !std::isfinite(worldCenter.y) || !std::isfinite(worldCenter.z)) return std::nullopt;
+    ShatterSettings settings = given; // a setting that is not finite falls back to its usual value
+    const auto sane = [](float& v, float usual) { if (!std::isfinite(v)) v = usual; };
+    sane(settings.speed, 7.0F); sane(settings.up, 0.6F); sane(settings.lifetime, 2.2F); sane(settings.gravity, 9.8F); sane(settings.jagged, 0.7F);
+    settings.speed = std::max(settings.speed, 0.0F);
+    Object& object = it->second;
+    radius = std::min(radius, 16.0F);
+    std::uint32_t state = settings.seed * 2654435761U + 17U;
+    const auto chance = [&] { state = state * 1664525U + 1013904223U; return static_cast<float>(state >> 8U) / 16777216.0F; };
+    const auto unit = [&] { Float3 v{}; float l = 0.0F; do { v = {2.0F * chance() - 1.0F, 2.0F * chance() - 1.0F, 2.0F * chance() - 1.0F}; l = v.x * v.x + v.y * v.y + v.z * v.z; } while (l < 0.01F || l > 1.0F); const float s = 1.0F / std::sqrt(l); return Float3{v.x * s, v.y * s, v.z * s}; };
+
+    const RigidTransform place = resolve_transform(object);
+    const Float3 size = multiply(object.voxelScale, object.voxelSizeMeters), local = inverse_transform_point(place, worldCenter);
+    // The break: a star seen from above for pictures, the plain ball for things that collide
+    std::array<float, 18> spikes{}; for (float& s : spikes) s = 1.0F + (object.visualOnly ? std::max(0.0F, settings.jagged) : 0.0F) * chance() * chance();
+    const float reach = radius * (1.0F + (object.visualOnly ? std::max(0.0F, settings.jagged) : 0.0F));
+    struct Cube { Int3 at; Float3 middle; MaterialId material; };
+    std::vector<Cube> broken;
+    for (const auto& [key, brick] : object.voxels->bricks())
+        brick.occupancy().for_each_set([&](std::uint16_t index) {
+            const Int3 at = global_from_local(key, local_from_index_unchecked(index));
+            const Float3 middle{(static_cast<float>(at.x) + 0.5F) * size.x, (static_cast<float>(at.y) + 0.5F) * size.y, (static_cast<float>(at.z) + 0.5F) * size.z};
+            const Float3 d{middle.x - local.x, middle.y - local.y, middle.z - local.z}; const float far2 = d.x * d.x + d.y * d.y + d.z * d.z;
+            if (far2 > reach * reach) return;
+            const float turn = (std::atan2(d.z, d.x) / 6.2831853F + 0.5F) * static_cast<float>(spikes.size());
+            const auto a = static_cast<std::size_t>(turn) % spikes.size(); const float f = turn - std::floor(turn);
+            const float edge = radius * (spikes[a] * (1.0F - f) + spikes[(a + 1U) % spikes.size()] * f);
+            if (far2 <= edge * edge) broken.push_back({at, middle, brick.material(index)});
+        });
+    if (broken.empty()) return 0U;
+
+    // Cut into pieces: every cube goes to its nearest seed, measured with one direction squeezed, so pieces come out long
+    struct Piece { Float3 seed, axis; std::vector<std::size_t> cubes; };
+    std::vector<Piece> pieces(std::min<std::size_t>({std::max<std::uint32_t>(1U, settings.pieces), 64U, broken.size()}));
+    for (Piece& p : pieces) { p.seed = broken[static_cast<std::size_t>(chance() * static_cast<float>(broken.size())) % broken.size()].middle; p.axis = unit(); }
+    for (std::size_t i = 0; i < broken.size(); ++i) {
+        float best = std::numeric_limits<float>::max(); std::size_t own = 0;
+        for (std::size_t k = 0; k < pieces.size(); ++k) {
+            const Float3 m = broken[i].middle, s = pieces[k].seed, ax = pieces[k].axis, d{m.x - s.x, m.y - s.y, m.z - s.z};
+            const float along = d.x * ax.x + d.y * ax.y + d.z * ax.z, far = d.x * d.x + d.y * d.y + d.z * d.z - 0.82F * along * along;
+            if (far < best) { best = far; own = k; }
+        }
+        pieces[own].cubes.push_back(i);
+    }
+
+    // What the pieces are made of, taken before the object changes
+    const std::vector<VoxelMaterialDefinition> materials = object.materials;
+    const float cube = object.voxelSizeMeters; const Float3 scale = object.voxelScale; const bool visual = object.visualOnly;
+    const auto taken = damage_sphere(id, worldCenter, radius);
+    if (!taken) return std::nullopt;
+    std::uint64_t removed = *taken;
+    if (visual) if (const auto still = objects_.find(id); still != objects_.end() && still->second.voxels) { // the jagged rest
+        for (const Cube& c : broken) if (still->second.voxels->occupied_at(c.at)) { still->second.voxels->set_voxel(c.at, kAirMaterial); ++removed; }
+        if (still->second.voxels->occupied_voxel_count() == 0U) (void)destroy_object(id);
+    }
+
+    for (const Piece& p : pieces) {
+        if (p.cubes.size() < 3U) continue;
+        Int3 low = broken[p.cubes.front()].at; Float3 middle{};
+        for (const std::size_t i : p.cubes) { const Cube& c = broken[i]; low = {std::min(low.x, c.at.x), std::min(low.y, c.at.y), std::min(low.z, c.at.z)}; middle = add(middle, c.middle); }
+        middle = multiply(middle, 1.0F / static_cast<float>(p.cubes.size()));
+        CookedVoxelAsset asset(1U); asset.voxelSizeMeters = cube; asset.voxelScale = scale; asset.materials = materials;
+        for (const std::size_t i : p.cubes) { const Cube& c = broken[i]; asset.object.set_voxel({c.at.x - low.x, c.at.y - low.y, c.at.z - low.z}, c.material); }
+        Shard shard;
+        shard.middle = {middle.x - static_cast<float>(low.x) * size.x, middle.y - static_cast<float>(low.y) * size.y, middle.z - static_cast<float>(low.z) * size.z};
+        shard.start = place.rotation; shard.center = add(place.position, rotate(place.rotation, middle));
+        const Float3 out{shard.center.x - worldCenter.x, shard.center.y - worldCenter.y, shard.center.z - worldCenter.z};
+        const float away = std::sqrt(out.x * out.x + out.y * out.y + out.z * out.z), pace = std::max(0.0F, settings.speed) * (0.45F + 0.75F * chance());
+        const Float3 way = away > 1.0e-3F ? multiply(out, 1.0F / away) : unit();
+        shard.velocity = {way.x * pace, way.y * pace + settings.up * settings.speed * (0.4F + chance()), way.z * pace};
+        shard.axis = unit(); shard.rate = 2.0F + 9.0F * chance(); shard.life = std::max(0.1F, settings.lifetime) * (0.7F + 0.6F * chance()); shard.gravity = settings.gravity;
+        const Float3 corner = rotate(shard.start, shard.middle);
+        shard.id = spawn_visual_asset(std::move(asset), "shard", make_rigid_transform({shard.center.x - corner.x, shard.center.y - corner.y, shard.center.z - corner.z}, shard.start));
+        if (shard.id == kInvalidGameObjectId) continue;
+        if (const auto made = objects_.find(shard.id); made != objects_.end()) made->second.transientShard = true;
+        (void)set_near_fade(shard.id, settings.nearFade);
+        if (shards_.size() >= 192U) { (void)destroy_object(shards_.front().id); shards_.erase(shards_.begin()); }
+        shards_.push_back(shard);
+    }
+    return removed;
+}
+
+bool GameWorld::set_near_fade(GameObjectId id, float meters) {
+    const auto it = objects_.find(id);
+    if (it == objects_.end() || !it->second.voxels || !(meters >= 0.0F) || !std::isfinite(meters)) return false;
+    it->second.nearFadeMeters = meters;
+    return true;
+}
+
+std::optional<Float3> GameWorld::local_middle(GameObjectId id) const {
+    const auto it = objects_.find(id);
+    if (it == objects_.end()) return std::nullopt;
+    const Object& object = it->second;
+    if (object.voxels) {
+        const auto bounds = object.voxels->occupied_bounds();
+        if (!bounds.valid) return std::nullopt;
+        const Float3 half = multiply(object.voxelScale, 0.5F * object.voxelSizeMeters);
+        return Float3{half.x * static_cast<float>(bounds.minimum.x + bounds.maximum.x + 1),
+                      half.y * static_cast<float>(bounds.minimum.y + bounds.maximum.y + 1),
+                      half.z * static_cast<float>(bounds.minimum.z + bounds.maximum.z + 1)};
+    }
+    if (object.polygon)
+        return multiply(Float3{object.polygon->bounds.minimum.x + object.polygon->bounds.maximum.x,
+                               object.polygon->bounds.minimum.y + object.polygon->bounds.maximum.y,
+                               object.polygon->bounds.minimum.z + object.polygon->bounds.maximum.z}, 0.5F);
+    return std::nullopt;
+}
+
+void GameWorld::step_shards(float dt) {
+    for (std::size_t i = 0; i < shards_.size();) {
+        Shard& s = shards_[i];
+        s.age += dt;
+        if (s.age >= s.life || !objects_.contains(s.id)) { (void)destroy_object(s.id); shards_.erase(shards_.begin() + static_cast<std::ptrdiff_t>(i)); continue; }
+        s.velocity.y -= s.gravity * dt;
+        s.center = add(s.center, multiply(s.velocity, dt));
+        const float half = 0.5F * s.rate * s.age, sine = std::sin(half);
+        const Quaternion turn{s.axis.x * sine, s.axis.y * sine, s.axis.z * sine, std::cos(half)};
+        const Quaternion now = compose_rigid_transforms(make_rigid_transform({}, turn), make_rigid_transform({}, s.start)).rotation;
+        const Float3 corner = rotate(now, s.middle);
+        (void)set_position(s.id, {s.center.x - corner.x, s.center.y - corner.y, s.center.z - corner.z});
+        (void)set_rotation(s.id, now);
+        ++i;
+    }
 }
 
 } // namespace dve

@@ -37,6 +37,8 @@ public:
     VoxelObject& operator=(VoxelObject&& other) noexcept;
 
     [[nodiscard]] std::uint64_t id() const noexcept { return id_; }
+    // A separate object holding the same voxels, copied a brick at a time.
+    [[nodiscard]] VoxelObject clone(std::uint64_t id = 1) const;
     // Content revision for derived-data caches. It changes on every mutating call
     // (set_voxel, fill_brick, apply, replace_brick, the mutable find_brick, and move
     // assignment) and is drawn from a process-wide counter, so two different

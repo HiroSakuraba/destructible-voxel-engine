@@ -2,12 +2,23 @@
 #include "dve/spherical_harmonic_exponentials.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
+#include <thread>
 
 namespace dve {
 namespace {
+
+// The texels of a bake stand on their own, so every core takes rows of them; the result does not depend on the number of cores.
+template <class Fill> void every_row(std::uint32_t rows, const Fill& fill) {
+    std::atomic<std::uint32_t> next{0U};
+    const auto work = [&] { for (std::uint32_t row = next++; row < rows; row = next++) fill(row); };
+    std::vector<std::jthread> workers;
+    for (unsigned i = 1U; i < std::min({std::max(1U, std::thread::hardware_concurrency()), 16U, rows}); ++i) workers.emplace_back(work);
+    work();
+}
 constexpr float kPi = 3.14159265358979323846F;
 
 Float3 vadd(Float3 a, Float3 b) noexcept { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
@@ -459,8 +470,8 @@ IblBakeResult bake_image_based_lighting(const EnvironmentCube& source,
         settings.irradianceResolution,
         std::vector<Float3>(6ULL * settings.irradianceResolution * settings.irradianceResolution)};
     const float irradianceResolution = static_cast<float>(settings.irradianceResolution);
-    for (std::uint32_t face = 0; face < 6U; ++face) {
-        for (std::uint32_t y = 0; y < settings.irradianceResolution; ++y) {
+    every_row(6U * settings.irradianceResolution, [&](std::uint32_t row) {
+            const std::uint32_t face = row / settings.irradianceResolution, y = row % settings.irradianceResolution;
             for (std::uint32_t x = 0; x < settings.irradianceResolution; ++x) {
                 const Float3 normal = cube_lookup_to_direction(
                     static_cast<CubeFace>(face),
@@ -478,8 +489,7 @@ IblBakeResult bake_image_based_lighting(const EnvironmentCube& source,
                     static_cast<std::size_t>(y) * settings.irradianceResolution + x] =
                     vmul(sum, kPi / static_cast<float>(settings.sampleCount));
             }
-        }
-    }
+    });
 
     const EnvironmentCubeMipChain sourceMips = build_environment_cube_mip_chain(source);
     std::uint32_t outputResolution = settings.specularResolution;
@@ -491,8 +501,8 @@ IblBakeResult bake_image_based_lighting(const EnvironmentCube& source,
                                     : static_cast<float>(mip) /
                                           static_cast<float>(settings.specularMipLevels - 1U);
         const float resolution = static_cast<float>(outputResolution);
-        for (std::uint32_t face = 0; face < 6U; ++face) {
-            for (std::uint32_t y = 0; y < outputResolution; ++y) {
+        every_row(6U * outputResolution, [&](std::uint32_t row) {
+                const std::uint32_t face = row / outputResolution, y = row % outputResolution;
                 for (std::uint32_t x = 0; x < outputResolution; ++x) {
                     const Float3 normal = cube_lookup_to_direction(
                         static_cast<CubeFace>(face),
@@ -521,8 +531,7 @@ IblBakeResult bake_image_based_lighting(const EnvironmentCube& source,
                         weight > 0.0F ? vmul(sum, 1.0F / weight)
                                       : sample_environment_cube(source, normal);
                 }
-            }
-        }
+        });
         output.specularPrefilter.levels.push_back(std::move(level));
         outputResolution = std::max(1U, outputResolution / 2U);
     }
@@ -531,14 +540,14 @@ IblBakeResult bake_image_based_lighting(const EnvironmentCube& source,
     output.brdfLut.resize(static_cast<std::size_t>(settings.brdfResolution) *
                           settings.brdfResolution);
     const float brdfResolution = static_cast<float>(settings.brdfResolution);
-    for (std::uint32_t y = 0; y < settings.brdfResolution; ++y) {
+    every_row(settings.brdfResolution, [&](std::uint32_t y) {
         for (std::uint32_t x = 0; x < settings.brdfResolution; ++x) {
             output.brdfLut[static_cast<std::size_t>(y) * settings.brdfResolution + x] =
                 integrate_environment_brdf((static_cast<float>(x) + 0.5F) / brdfResolution,
                                (static_cast<float>(y) + 0.5F) / brdfResolution,
                                settings.sampleCount);
         }
-    }
+    });
     return output;
 }
 

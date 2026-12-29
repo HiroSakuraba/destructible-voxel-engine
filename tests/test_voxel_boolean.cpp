@@ -372,8 +372,19 @@ void test_overlap_cells() {
 
 } // namespace
 
+void clone_holds_the_same_voxels_and_is_its_own() {
+    VoxelObject from(7);
+    for (int x = -9; x < 20; ++x) (void)from.set_voxel({x, x * 3, 4}, static_cast<MaterialId>(1 + (x + 9) % 5));
+    VoxelObject copy = from.clone(8);
+    CHECK(copy.id() == 8 && copy.occupied_voxel_count() == from.occupied_voxel_count() && copy.brick_count() == from.brick_count());
+    for (int x = -9; x < 20; ++x) CHECK(copy.material_at({x, x * 3, 4}) == from.material_at({x, x * 3, 4}));
+    (void)copy.set_voxel({0, 0, 4}, kAirMaterial);
+    CHECK(from.occupied_at({0, 0, 4}) && !copy.occupied_at({0, 0, 4}));
+}
+
 int main() {
     try {
+        clone_holds_the_same_voxels_and_is_its_own();
         test_aligned_basic();
         test_primary_transform_is_respected();
         test_rotated_90_is_exact();

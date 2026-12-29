@@ -1,5 +1,6 @@
 #include "dve/render/mesh_rhi_mirror.hpp"
 
+#include <cstddef>
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -108,8 +109,11 @@ bool MeshRhiMirror::update_vertices(std::span<const PolygonVertex> vertices, std
         set_error(error, "polygon vertex stream requires a matching published mesh");
         return false;
     }
-    const auto packed = pack_vertices(vertices);
-    const auto bytes = std::as_bytes(std::span(packed));
+    // The card's vertex is the mesh's vertex, so a new pose goes straight across without a copy in between
+    static_assert(sizeof(PolygonVertex) == sizeof(GpuPolygonVertex) && offsetof(PolygonVertex, normal) == offsetof(GpuPolygonVertex, normalX) &&
+                  offsetof(PolygonVertex, tangent) == offsetof(GpuPolygonVertex, tangentX) && offsetof(PolygonVertex, texcoord) == offsetof(GpuPolygonVertex, texcoordX) &&
+                  offsetof(PolygonVertex, color) == offsetof(GpuPolygonVertex, colorR) && offsetof(PolygonVertex, texcoord1) == offsetof(GpuPolygonVertex, texcoord1X));
+    const auto bytes = std::as_bytes(vertices);
     if (!bytes.empty() && !device_.write_buffer(vertexBuffer_,0,bytes,error)) return false;
     stats_.uploadedBytes += bytes.size();
     ++stats_.publications;

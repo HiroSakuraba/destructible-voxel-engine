@@ -55,6 +55,45 @@ void check_overlap(dve::rhi::VulkanDevice& device) {
     ok(device.set_overlap(false));
     for (const BufferHandle b : {upload, local, result}) ok(device.destroy_buffer(b, &error));
 }
+
+// Many uploads gathered into few trips: more than the scratch buffer holds, one piece larger than it, a texture made and
+// filled inside the batch, and a buffer destroyed before the batch ends.
+void check_batched_uploads(dve::rhi::VulkanDevice& device) {
+    using namespace dve::rhi;
+    std::string error; const auto ok = [&](bool good) { require(good, error.c_str()); };
+    { // Two writes of the same bytes in one batch land in order; only end_uploads sends them
+        const BufferHandle twice = device.create_buffer({4096U, BufferUsage::CopyDestination | BufferUsage::Storage, MemoryDomain::DeviceLocal, "twice", ResourceState::ShaderRead}, &error); ok(static_cast<bool>(twice));
+        std::vector<std::uint8_t> first(4096U, 0x11U), second(4096U, 0x22U), back(4096U);
+        device.begin_uploads();
+        ok(device.write_buffer(twice, 0U, std::as_bytes(std::span(first)), &error));
+        ok(device.write_buffer(twice, 0U, std::as_bytes(std::span(second)), &error));
+        ok(device.end_uploads(&error));
+        ok(device.read_buffer(twice, 0U, std::as_writable_bytes(std::span(back)), &error));
+        require(back == second, "the second batched write did not land last");
+        ok(device.destroy_buffer(twice, &error));
+    }
+    const std::array<std::size_t, 5> sizes{40U << 20U, 40U << 20U, 80U << 20U, 1024U, 4096U};
+    std::array<BufferHandle, 5> buffers{}; std::array<std::vector<std::uint8_t>, 5> wrote{};
+    device.begin_uploads(); device.begin_uploads(); // they nest
+    for (std::size_t i = 0; i < sizes.size(); ++i) {
+        wrote[i].resize(sizes[i]); for (std::size_t k = 0; k < sizes[i]; ++k) wrote[i][k] = static_cast<std::uint8_t>(k * 7U + i * 31U + (k >> 13U));
+        buffers[i] = device.create_buffer({sizes[i], BufferUsage::CopySource | BufferUsage::CopyDestination | BufferUsage::Storage, MemoryDomain::DeviceLocal, "batched", ResourceState::ShaderRead}, &error); ok(static_cast<bool>(buffers[i]));
+        ok(device.write_buffer(buffers[i], 0U, std::as_bytes(std::span(wrote[i])), &error));
+    }
+    TextureDesc desc; desc.width = 8U; desc.height = 8U; desc.usage = TextureUsage::Sampled | TextureUsage::CopyDestination | TextureUsage::CopySource; desc.initialState = ResourceState::ShaderRead; desc.debugName = "batched";
+    const TextureHandle texture = device.create_texture(desc, &error); ok(static_cast<bool>(texture));
+    std::array<std::uint8_t, 8U * 8U * 4U> picture{}; for (std::size_t k = 0; k < picture.size(); ++k) picture[k] = static_cast<std::uint8_t>(k);
+    ok(device.write_texture(texture, 0U, 0U, std::as_bytes(std::span(picture)), 32U, &error));
+    const BufferHandle gone = device.create_buffer({64U, BufferUsage::CopyDestination, MemoryDomain::DeviceLocal, "gone", ResourceState::ShaderRead}, &error); ok(static_cast<bool>(gone));
+    ok(device.write_buffer(gone, 0U, std::as_bytes(std::span(picture).first(64U)), &error) && device.destroy_buffer(gone, &error));
+    ok(device.end_uploads(&error) && device.end_uploads(&error));
+    for (std::size_t i = 0; i < sizes.size(); ++i) {
+        std::vector<std::uint8_t> back(sizes[i]); ok(device.read_buffer(buffers[i], 0U, std::as_writable_bytes(std::span(back)), &error)); require(back == wrote[i], "a batched buffer upload arrived wrong");
+        ok(device.destroy_buffer(buffers[i], &error));
+    }
+    std::array<std::uint8_t, 8U * 8U * 4U> seen{}; ok(device.read_texture(texture, 0U, 0U, std::as_writable_bytes(std::span(seen)), 32U, &error)); require(seen == picture, "a batched texture upload arrived wrong");
+    ok(device.destroy_texture(texture, &error));
+}
 }
 
 int main() {
@@ -126,6 +165,7 @@ int main() {
         }
 
         check_overlap(device);
+        check_batched_uploads(device);
         require(!device.validation_enabled() || device.validation_error_count() == 0U, "the Vulkan validation layer reported errors");
 
         const DeviceStatistics stats = device.statistics();

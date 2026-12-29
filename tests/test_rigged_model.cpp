@@ -427,6 +427,68 @@ void test_whole(const std::filesystem::path& source, const RiggedModelAsset& spl
     CHECK(refused);
 }
 
+// Spring bones: they lag behind the object, come back to rest, keep their length and can be stilled again.
+void test_springs(const std::shared_ptr<RiggedModelAsset>& model) {
+    RigInstance rig(model);
+    const auto arm = find_bone(model->skeleton, "Arm"), end = find_bone(model->skeleton, "Spring");
+    CHECK(arm && end);
+    if (!arm || !end) return;
+    const Float3 rest = rig.model_pose()[*end].origin;
+    const float length01 = length(subtract(rest, rig.model_pose()[*arm].origin));
+    RigSpring spring;
+    spring.flutter = 0.0F;
+    CHECK(rig.set_spring(*arm, spring) && rig.spring_count() == 2U);
+    RigidTransform world;
+    const auto run = [&](int ticks, float metresPerTick) {
+        for (int i = 0; i < ticks; ++i) { world.position.x += metresPerTick; rig.remember_pose(); rig.tick(1.0F / 60.0F, world); }
+    };
+    run(30, 0.0F);
+    CHECK(near(rig.model_pose()[*end].origin, rest, 1.0e-3F));                 // at rest nothing sags: the chain points up
+    run(30, 0.2F);
+    const Float3 swung = rig.model_pose()[*end].origin;
+    CHECK(swung.x < rest.x - 0.05F);                                            // left behind as the object goes +x
+    CHECK(std::abs(length(subtract(swung, rig.model_pose()[*arm].origin)) - length01) < 1.0e-3F);
+    run(600, 0.0F);
+    CHECK(near(rig.model_pose()[*end].origin, rest, 2.0e-2F));
+    CHECK(rig.set_spring(*arm, std::nullopt) && rig.spring_count() == 0U);
+    CHECK(near(rig.model_pose()[*end].origin, rest));
+    CHECK(!rig.set_spring(static_cast<BoneIndex>(999), spring));
+}
+
+// A clip that sinks the whole figure half a metre: the ground is that half metre; one that only bends asks for none.
+void test_ground(const std::shared_ptr<RiggedModelAsset>& model) {
+    const auto base = find_bone(model->skeleton, "Base");
+    CHECK(base.has_value());
+    if (!base) return;
+    auto sinking = std::make_shared<RiggedModelAsset>(*model);
+    const Float3 at = make_bind_pose(sinking->skeleton)[*base].position;
+    RiggedClip sink;
+    sink.clip.name = "Sink";
+    sink.clip.durationSeconds = 1.0F;
+    BoneAnimationTrack track;
+    track.bone = *base;
+    track.translations = {{0.0F, at}, {0.5F, {at.x, at.y - 50.0F, at.z}}, {1.0F, at}};
+    sink.clip.tracks.push_back(track);
+    sinking->clips.push_back(sink);
+    RigInstance rig(sinking);
+    const auto ground = rig.clip_ground("Sink"), bend = rig.clip_ground("Bend");
+    CHECK(ground && std::abs(*ground - 0.5F) < 1.0e-3F);
+    CHECK(bend && std::abs(*bend) < 1.0e-3F);
+    RiggedClip dip;
+    dip.clip.name = "Dip";
+    dip.clip.durationSeconds = 1.0F;
+    BoneAnimationTrack sharp;
+    sharp.bone = *base;
+    sharp.translations = {{0.5F, at}, {0.515625F, {at.x, at.y - 50.0F, at.z}}, {0.53125F, at}}; // between the even moments
+    dip.clip.tracks.push_back(sharp);
+    sinking->clips.push_back(dip);
+    RigInstance dipping(sinking);
+    const auto dipGround = dipping.clip_ground("Dip");
+    CHECK(dipGround && std::abs(*dipGround - 0.5F) < 1.0e-3F);                  // a sharp key is not missed
+    CHECK(rig.layer("Sink") == nullptr);                                        // asking does not play anything
+    CHECK(!rig.clip_ground("Nothing"));
+}
+
 } // namespace
 
 int main() {
@@ -441,6 +503,8 @@ int main() {
         test_whole(source, *model);
         test_file(*model);
         test_pose(model);
+        test_springs(model);
+        test_ground(model);
         test_pick_and_materials(model);
         test_world(folder, *model);
         // Imports that do not ask for skins are what they always were.

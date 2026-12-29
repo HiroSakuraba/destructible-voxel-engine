@@ -1,4 +1,5 @@
 #include "bark.hpp"
+#include "bark_birch.hpp"
 
 #include <atomic>
 #include <thread>
@@ -44,15 +45,23 @@ constexpr Kind K[] = {
     {"cedar", .024F, .008F, .007F, 22, .12F, .03F, .9F, .013F, 16, .0011F, 3, .35F, 's', 150, .15F, .013F, .025F, 0, 16, 0x8A857A, 0xA39E8C, 0x8E4A30, 0x33190F, 0xB87850, 0x8C4A30, 0, 0, 0},
     {"redwood", .092F, .050F, .030F, 24, .17F, .02F, 1.0F, .017F, 15, .0016F, 3, .35F, 's', 46, .20F, .014F, .022F, 0, 20, 0x805E4C, 0x98806E, 0x934A2D, 0x361A10, 0xB4684A, 0x7E3A28, 0, 0, 0},
     {"sequoia", .105F, .058F, .038F, 17, .24F, .03F, 1.0F, .024F, 12, .0022F, 3, .40F, 's', 30, .17F, .020F, .030F, 0, 16, 0x8C573C, 0xA27A60, 0x9C4C2B, 0x3A1B0F, 0xB4684A, 0x7E3A28, 0, 0, 0},
-    {"river-birch", .14F, .004F, .005F, 4, .4F, .3F, .3F, .12F, .8F, .0010F, 4, .50F, 'r', 90, .115F, .115F, .75F, 'l', .15F, 0x94796A, 0xB5A296, 0xA86E50, 0x4A2C20, 0xCDAE86, 0x94704E, .10F, 1, 0},
+    {"river-birch", 0, 0, 0, 0, 0, 0, 0, 0, 1, .0007F, 0, 0, 'r', 150, .060F, .060F, .62F, 0, .12F, 0xC9B3A4, 0xCFC4B4, 0xC67C52, 0x2F2A25, 0xC4A878, 0x7A5836, .08F, 0, 0},
     {"paperbark-maple", 0, 0, 0, 0, 0, 0, 0, .11F, .9F, .0006F, 3, .38F, 'f', 120, .060F, .050F, .62F, 'l', .3F, 0x78503A, 0x92705A, 0xA5613C, 0x40261A, 0xCBA078, 0x935F40, .35F, 1, 0},
-    {"birch", 0, 0, 0, 0, 0, 0, 0, .22F, .6F, .0006F, 2, .25F, 'r', 34, .05F, .07F, .8F, 'l', .12F, 0xDAD6CB, 0xC6BFB0, 0xD2A684, 0x2C2622, 0xC4A878, 0x7A5836, .15F, 2, 0},
+    {"birch", 0, 0, 0, 0, 0, 0, 0, 0, 1, .0007F, 0, 0, 'r', 26, .026F, .030F, .8F, 0, .12F, 0xD6D4CC, 0xC4BCAE, 0xD2B094, 0x2C2722, 0xC4A878, 0x7A5836, .15F, 0, 0},
+    {"old-birch", 0, 0, 0, 0, 0, 0, 0, 0, 1, .0007F, 0, 0, 'r', 170, .016F, .022F, .55F, 0, .12F, 0xD3D3CF, 0xC0BEB4, 0xD0BCA4, 0x2A2520, 0xC4A878, 0x7A5836, .10F, 0, 0},
+    {"paper-birch", 0, 0, 0, 0, 0, 0, 0, 0, 1, .0007F, 0, 0, 'r', 100, .036F, .040F, .70F, 0, .12F, 0xC2C2C3, 0xA9A8A8, 0xBCA590, 0x221E1B, 0xC4A878, 0x7A5836, .15F, 0, 0},
+    {"gray-birch", 0, 0, 0, 0, 0, 0, 0, 0, 1, .0007F, 0, 0, 'r', 2, .012F, .016F, .5F, 0, .12F, 0xDCDCD4, 0xBDBCB2, 0xC2B49C, 0x28241E, 0xC4A878, 0x7A5836, .08F, 0, 0},
+    {"yellow-birch", 0, 0, 0, 0, 0, 0, 0, 0, 1, .0007F, 0, 0, 'r', 1500, .015F, .016F, .60F, 0, .12F, 0xBCA47C, 0xCDBD9C, 0xBCA47C, 0x33261A, 0xC4A878, 0x7A5836, .25F, 0, 0},
+    {"golden-birch", 0, 0, 0, 0, 0, 0, 0, 0, 1, .0007F, 0, 0, 'r', 45, .024F, .030F, .70F, 0, .12F, 0xAF9A74, 0xD4CDBB, 0xB99468, 0x33261A, 0xC4A878, 0x7A5836, .45F, 0, 0},
+    {"old-yellow-birch", 0, 0, 0, 0, 0, 0, 0, 0, 1, .0007F, 0, 0, 'r', 1500, .026F, .014F, .35F, 0, .12F, 0x968D80, 0x7F776C, 0x94806C, 0x231E19, 0xC4A878, 0x7A5836, .05F, 0, 0},
+    {"black-birch", 0, 0, 0, 0, 0, 0, 0, 0, 1, .0007F, 0, 0, 'r', 0, .02F, .02F, .3F, 0, .12F, 0x90795C, 0x74614A, 0x7E5440, 0x1C1512, 0xC4A878, 0x7A5836, .06F, 0, 0},
     // Smooth
     {"cherry", .30F, .004F, .004F, 3, .4F, .1F, 0, .16F, .5F, .0006F, 2, .2F, 'r', 8, .03F, .05F, .7F, 'l', .10F, 0x6E5048, 0x85706A, 0x8A5238, 0x38241E, 0xBE8A5E, 0x7E4A2E, .45F, 1, 0},
-    {"aspen", 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 'd', .8F, 0xBFB3A0, 0xAAA08C, 0x7E6650, 0x46362B, 0xD6C4A0, 0xA68A64, .12F, 3, 0},
+    {"aspen", 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, .12F, 0xC4C6BC, 0xB2B5A6, 0xB9AE94, 0x1D1B1A, 0xD6C4A0, 0xA68A64, .06F, 0, 0},
+    {"young-aspen", 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, .12F, 0xD9DBDC, 0xCACBCC, 0xC4B8A0, 0x24201E, 0xD6C4A0, 0xA68A64, .12F, 0, 0},
+    {"old-aspen", 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, .12F, 0xA09380, 0x97948F, 0xA8957A, 0x231F1D, 0xD6C4A0, 0xA68A64, 0, 0, 0},
     {"beech", 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 's', .25F, 0x8D8C82, 0xA3A296, 0x7A6C58, 0x3A342C, 0xBE9F74, 0x77573A, .06F, 3, 0},
     {"hackberry", 0, 0, 0, 0, 0, 0, 0, .16F, 2.0F, .0006F, 2, .2F, 0, 0, 0, 0, 0, 0, 1.6F, 0x7E7364, 0x968B7A, 0x6E5D4A, 0x33291F, 0xCDB78E, 0x9A8058, 0, 2, 0},
-    {"old-birch", .15F, .024F, .022F, 9, .35F, .35F, .55F, .10F, 1.0F, .0012F, 3, .42F, 'r', 14, .04F, .06F, .7F, 'l', .35F, 0xC2B4A0, 0xA9A38E, 0xB07A5C, 0x17120F, 0xC4A878, 0x7A5836, 0, 2, 0},
     {"eucalyptus", 0, 0, 0, 0, 0, 0, 0, .070F, 9.0F, .0016F, 4, .46F, 's', 5, .30F, .045F, .10F, 0, 3, 0x8E8678, 0xA69E90, 0xC79E74, 0x4E3A2C, 0xB88A68, 0x7E4A36, .10F, 2, 0},
     {"rainbow-eucalyptus", 0, 0, 0, 0, 0, 0, 0, .055F, 11.0F, .0010F, 5, .55F, 's', 3, .25F, .035F, .20F, 0, 2, 0x6F8A4E, 0x7C8F5C, 0x9CB86A, 0x3A3A44, 0xC09A78, 0x8A5A44, .25F, 0, 0},
     // Dead
@@ -134,6 +143,8 @@ bool Bark::grow(const std::string& name, std::map<std::string, std::string>& set
     if (age < 0.35F) k.fine = 0.0F;
     rough_ = 0.86F; wax_ = k.wax; reach_ = 0.012F;
 
+    std::optional<BirchSkin> birch; if (const BirchLook* look = birch_look(k.name)) { birch.emplace(*look, wide, tall, scale, age, shed, depth, salt + 1000U); birch->skin = outside; birch->skin2 = tint; birch->fresh = inside; birch->corkDeep = deep; }
+
     // Knots: the grain runs round them as water runs round a post
     const int many = knotCount >= 0.0F ? static_cast<int>(knotCount) : twig ? 1 : k.knots;
     for (int i = 0; i < many; ++i) { BarkKnot q; q.x = roll() * wide; q.y = tall * (0.12F + 0.76F * (static_cast<float>(i) + roll()) / static_cast<float>(many)); q.radius = std::min(wide * 0.10F, 0.085F) * roll(0.45F, 1.0F); q.swell = q.radius * roll(0.15F, 0.55F); q.hollow = roll() < 0.35F ? q.radius * roll(0.2F, 0.6F) : 0.0F; knots.push_back(q); }
@@ -159,7 +170,7 @@ bool Bark::grow(const std::string& name, std::map<std::string, std::string>& set
     if (k.peel != 0 && !twig) {
         const float wanted = k.loose * peel * age * wide * tall / std::max(scale * scale, 0.05F); 
         for (int tries = 0; tries < 60000 && static_cast<float>(peels.size()) < std::min(wanted, film ? 4000.0F : 700.0F); ++tries) {
-            BarkPeel p; p.x = roll() * wide; p.y = roll() * tall; const float crowd = clouds3({p.x / (k.width * 5.0F), p.y / (k.width * 6.0F), 0.0F}, salt + 51U); if (crowd < roll(0.25F, 0.62F)) continue; { bool held = false; for (const BarkKnot& q : knots) { const float dx = around(p.x - q.x, wide), dy = around(p.y - q.y, tall); held = held || dx * dx + dy * dy < 3.2F * q.radius * q.radius; } if (held) continue; }
+            BarkPeel p; p.x = roll() * wide; p.y = roll() * tall; const float crowd = clouds3({p.x / (k.width * 5.0F), p.y / (k.width * 6.0F), 0.0F}, salt + 51U); if (birch ? roll() > birch->curls(p.x / wide, p.y / tall) : crowd < roll(0.25F, 0.62F)) continue; { bool held = false; for (const BarkKnot& q : knots) { const float dx = around(p.x - q.x, wide), dy = around(p.y - q.y, tall); held = held || dx * dx + dy * dy < 3.2F * q.radius * q.radius; } if (held) continue; }
             const float big = 0.45F + 1.5F * std::pow(roll(), 3.0F); p.length = k.reach * big * roll(0.8F, 1.3F); p.width = k.width * big * roll(0.7F, 1.3F); p.curl = k.curl * curl * roll(0.35F, 1.4F); p.lift = roll(0.05F, 0.35F); p.cone = roll(-0.5F, 0.5F) * (k.peel == 's' ? 0.3F : 1.0F); p.thick = std::max(k.thick, 0.0005F) * (k.peel == 's' ? 1.6F : k.peel == 'h' ? 1.8F : 0.7F); p.code = static_cast<std::uint32_t>(roll() * 4.0e9F); const float along = grain(p.x, p.y);
             // turn: the way from the edge that holds to the free one, 0 up the trunk
             if (k.peel == 'r') p.turn = (roll() < 0.5F ? 1.5708F : -1.5708F) + roll(-0.35F, 0.35F); else if (k.peel == 's') p.turn = along + (roll() < 0.68F ? 3.14159F : 0.0F) + roll(-0.10F, 0.10F); else if (k.peel == 'h') p.turn = along + 3.14159F + roll(-0.25F, 0.25F); else p.turn = roll() * kTurn;
@@ -264,11 +275,7 @@ bool Bark::grow(const std::string& name, std::map<std::string, std::string>& set
                 const int nx = period(wide, 0.030F * scale), ny = period(tall, 0.45F * scale); const Cells q = tile_cells(su * static_cast<float>(nx) + 0.5F * (mid - 0.5F) + 0.10F * fibre, sv * static_cast<float>(ny), nx, ny, salt + 94U, 0.9F); const float stripe = soft(0.10F, 0.02F, q.second - q.first) * soft(0.2F, 0.5F, large + 0.2F); const float dark = tile_noise(su * static_cast<float>(nx * 2), sv * static_cast<float>(ny * 2), nx * 2, ny * 2, salt + 95U);
                 color = color * (0.55F + 0.8F * dark); color = mix(color, deep * (0.85F + 0.3F * fibre), stripe); z -= 0.0005F * stripe;
             }
-            if (k.name == std::string_view("birch")) { // black chevrons where limbs were, and a base that has cracked open
-                const int nx = period(wide, 0.16F * scale), ny = period(tall, 0.17F * scale); const Cells q = tile_cells(u * static_cast<float>(nx), v * static_cast<float>(ny), nx, ny, salt + 121U, 0.7F); (void)q; float scar = 0.0F; const int ix = static_cast<int>(std::floor(u * static_cast<float>(nx))), iy = static_cast<int>(std::floor(v * static_cast<float>(ny)));
-                for (int b = -1; b <= 1; ++b) for (int a = -1; a <= 1; ++a) { const float hash = tile_hash(ix + a, iy + b, nx, ny, salt + 122U); if (hash > 0.42F) continue; const float w = 0.10F + 0.85F * hash * (0.5F + tile_hash(ix + a, iy + b, nx, ny, salt + 125U)), kick = 0.45F * tile_hash(ix + a, iy + b, nx, ny, salt + 126U), fat = 0.45F + 1.5F * tile_hash(ix + a, iy + b, nx, ny, salt + 127U), ex = std::abs(u * static_cast<float>(nx) - static_cast<float>(ix + a) - 0.3F - 0.4F * tile_hash(ix + a, iy + b, nx, ny, salt + 123U)) / w, ey = v * static_cast<float>(ny) - static_cast<float>(iy + b) - 0.3F - 0.4F * tile_hash(ix + a, iy + b, nx, ny, salt + 124U) + kick * ex * w / 0.3F + 0.22F * (mid - 0.5F) + 0.10F * (coarse - 0.5F); scar = std::max(scar, soft(1.0F, 0.75F, ex + 0.3F * (fibre - 0.5F)) * soft(0.13F * fat * (1.15F - ex), 0.05F * fat * (1.15F - ex), std::abs(ey + 0.05F * (speck + mid - 1.0F)))); }
-                color = mix(color, deep * (0.5F + 0.9F * speck), 0.94F * scar); z += 0.0045F * scale * scar * (0.4F + speck);
-            }
+            if (birch) { const BirchSkin::Texel q = birch->at(u, v); z = q.height; color = q.color; if (bare[c] > 0.0F && q.cork < 0.5F) { z -= bare[c] * 0.0006F * scale; color = mix(color, inside * (0.8F + 0.4F * fibre), 0.55F * bare[c]); } }
             if (k.name == std::string_view("hackberry")) {
                 const int nx = period(wide, 0.13F * scale), ny = period(tall, 0.42F * scale); const auto line = [&](int mx, int my, std::uint32_t q) { const float a = su * static_cast<float>(mx) + 0.35F * (mid - 0.5F), b = sv * static_cast<float>(my), v0 = tile_noise(a, b, mx, my, q) + 0.4F * tile_noise(a * 2.0F, b * 2.0F, mx * 2, my * 2, q + 1U) - 0.7F, ga = (tile_noise(a + 0.05F, b, mx, my, q) + 0.4F * tile_noise(a * 2.0F + 0.1F, b * 2.0F, mx * 2, my * 2, q + 1U) - 0.7F - v0) / 0.05F; return std::abs(v0) / (std::abs(ga) + 0.25F); };
                 const float cork = soft(0.13F, 0.03F, line(nx, ny, salt + 131U) + 0.012F * (coarse - 0.5F)) * soft(0.30F, 0.52F, large + 0.20F * (mid - 0.5F)), layer = 0.5F + 0.5F * std::sin(cork * 9.0F + 1.2F * fibre), wart = soft(0.70F, 0.85F, tile_noise(u * static_cast<float>(bx * 2), v * static_cast<float>(by * 2), bx * 2, by * 2, salt + 133U)) * soft(0.5F, 0.7F, large + 0.2F * (coarse - 0.5F));
@@ -277,7 +284,7 @@ bool Bark::grow(const std::string& name, std::map<std::string, std::string>& set
             // Knots: rings of lips round a hollow that never closed
             for (const BarkKnot& q : knots) { const float dx = around(x - q.x, wide), dy = around(y - q.y, tall), d = std::sqrt(dx * dx * 0.85F + dy * dy) / q.radius * (1.0F + 0.55F * (mid - 0.5F) + 0.5F * (large - 0.5F)); if (d > 1.9F) continue; const float in = soft(1.15F, 0.75F, d), ring = 0.5F + 0.5F * std::sin(d * 13.0F + 4.0F * mid + 1.6F * coarse); z = std::lerp(z, q.radius * 0.07F * ring + 0.0010F * (fibre - 0.5F) * scale - 0.2F * k.depth, in); color = mix(color, mix(outside * 0.62F, inside, 0.25F) * (0.55F + 0.7F * ring) * (0.8F + 0.4F * fibre), 0.8F * in); if (q.hollow > 0.0F) color = mix(color, deep * 0.35F, soft(0.55F, 0.32F, d + 0.1F * (mid - 0.5F))); }
             // Green film: in the damp, on what has been there longest, more on one side
-            const float damp = std::clamp(algae * (0.55F + 0.45F * std::sin(kTurn * u + 1.0F)) * 2.0F, 0.0F, 1.6F), film0 = soft(0.62F, 0.85F, large * 0.75F + 0.35F * damp + 0.12F * (speck - 0.5F)) * (1.0F - 0.8F * fresh) * (0.45F + 0.55F * (1.0F - soft(0.5F, 1.0F, down))); color = mix(color, Float3{0.13F, 0.17F, 0.065F} * (0.7F + 0.7F * speck), 0.62F * std::min(1.0F, film0 * std::min(1.0F, damp * 1.4F)));
+            const float damp = std::clamp((birch ? 0.25F : 1.0F) * algae * (0.55F + 0.45F * std::sin(kTurn * u + 1.0F)) * 2.0F, 0.0F, 1.6F), film0 = soft(0.62F, 0.85F, large * 0.75F + 0.35F * damp + 0.12F * (speck - 0.5F)) * (1.0F - 0.8F * fresh) * (0.45F + 0.55F * (1.0F - soft(0.5F, 1.0F, down))); color = mix(color, Float3{0.13F, 0.17F, 0.065F} * (0.7F + 0.7F * speck), 0.62F * std::min(1.0F, film0 * std::min(1.0F, damp * 1.4F)));
             height_[c] = z; color_[c] = {std::max(color.x, 0.0F), std::max(color.y, 0.0F), std::max(color.z, 0.0F)}; (void)worn;
         }
     });

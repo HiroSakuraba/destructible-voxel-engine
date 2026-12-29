@@ -20,16 +20,16 @@ make "Southern Live Oak"
 voxel 0.12
 
 preset silver-birch
-about A slender white birch
-tags white summer
-make "Silver Birch"
-voxel 0.12
+about A silver birch with long hanging twigs
+tags white summer weeping
+make woodland:silver-birch
+voxel 0.06
 
 preset golden-birch
 about A white birch with yellow leaves
 tags autumn fall white
-make "Silver Birch" autumn=0.45 yellow=1 orange=0
-voxel 0.12
+make woodland:silver-birch autumn=0.45 yellow=1 orange=0
+voxel 0.06
 
 preset scots-pine
 about A tall pine with an orange upper trunk
@@ -88,8 +88,8 @@ voxel 0.12
 preset golden-aspen
 about An aspen in bright yellow
 tags autumn fall colorado
-make "Quaking Aspen" autumn=0.45 yellow=1 orange=0.1 red=0
-voxel 0.12
+make woodland:quaking-aspen autumn=0.45 yellow=1 orange=0.1 red=0
+voxel 0.06
 
 preset golden-ginkgo
 about A ginkgo in clear yellow
@@ -300,3 +300,57 @@ about A cork oak with deep maroon inner bark under silver cork full of hollows
 tags tree cork oak bark mediterranean
 make cork:maroon-oak
 voxel 0.03
+
+preset old-silver-birch
+about A great old silver birch, its trunk torn open over cork
+tags tree birch white old weeping
+make woodland:old-silver-birch
+voxel 0.06
+
+preset paper-birch
+about Two paper birches from one root
+tags tree birch white
+make woodland:paper-birch
+voxel 0.06
+
+preset yellow-birch
+about A tall yellow birch with shaggy golden bark
+tags tree birch gold
+make woodland:yellow-birch
+voxel 0.06
+
+preset black-birch
+about A black birch with brown plated bark
+tags tree birch brown
+make woodland:black-birch
+voxel 0.06
+
+preset river-birch
+about A river birch of three trunks with salmon peeling bark
+tags tree birch curls
+make woodland:river-birch
+voxel 0.06
+
+preset gray-birch
+about A small gray birch of three thin white trunks
+tags tree birch white
+make woodland:gray-birch
+voxel 0.06
+
+preset quaking-aspen
+about A quaking aspen in summer
+tags tree aspen white summer
+make woodland:quaking-aspen
+voxel 0.06
+
+preset young-aspen
+about A slim young aspen
+tags tree aspen white
+make woodland:young-aspen
+voxel 0.06
+
+preset old-aspen
+about A tall old aspen with furrowed bark
+tags tree aspen old
+make woodland:old-aspen
+voxel 0.06

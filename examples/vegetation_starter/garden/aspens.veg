@@ -1,0 +1,39 @@
+DVE_VEGETATION 1
+# A grove of quaking aspens in gold, young ones at the edge, an old one, and the three barks close by
+field size=90 spacing=0.5 seed=2 quality=film
+wind speed=0.8
+light sky=physical azimuth=235 height=36 shadow_filter=pcss
+ground soil=litter bumps=0.3
+place trunk:young-aspen x=29.40 z=24 radius=.14 length=1.6 seed=2
+place trunk:aspen x=30.00 z=24 radius=.2 length=1.6 seed=2
+place trunk:old-aspen x=30.60 z=24 radius=.25 length=1.6 seed=2
+place woodland:quaking-aspen x=-1.2 z=-4.2 seed=1 height=12.5 autumn=0.49 yellow=1 orange=0.16 turn=108
+place woodland:quaking-aspen x=11.0 z=-6.2 seed=2 height=14.5 autumn=0.49 yellow=1 orange=0.16 turn=0
+place woodland:quaking-aspen x=-8.2 z=-5.2 seed=3 height=16.0 autumn=0.49 yellow=1 orange=0.16 turn=138
+place woodland:quaking-aspen x=3.4 z=0.7 seed=4 height=13.5 autumn=0.49 yellow=1 orange=0.16 turn=303
+place woodland:young-aspen x=-10.6 z=-9.6 seed=1 height=7.5 autumn=0.49 yellow=1 orange=0.16 turn=155
+place woodland:quaking-aspen x=-10.6 z=1.0 seed=2 height=14.5 autumn=0.49 yellow=1 orange=0.16 turn=10
+place woodland:quaking-aspen x=5.0 z=-15.1 seed=3 height=16.0 autumn=0.49 yellow=1 orange=0.16 turn=107
+place woodland:quaking-aspen x=12.5 z=4.3 seed=4 height=13.5 autumn=0.49 yellow=1 orange=0.16 turn=95
+place woodland:quaking-aspen x=4.0 z=-3.1 seed=1 height=12.5 autumn=0.49 yellow=1 orange=0.16 turn=201
+place woodland:young-aspen x=-8.9 z=-15.7 seed=2 height=9.0 autumn=0.49 yellow=1 orange=0.16 turn=308
+place woodland:quaking-aspen x=0.7 z=-14.7 seed=3 height=16.0 autumn=0.49 yellow=1 orange=0.16 turn=328
+place woodland:quaking-aspen x=-8.1 z=-10.9 seed=4 height=13.5 autumn=0.49 yellow=1 orange=0.16 turn=295
+place woodland:quaking-aspen x=-12.2 z=-6.3 seed=1 height=12.5 autumn=0.49 yellow=1 orange=0.16 turn=51
+place woodland:quaking-aspen x=-1.5 z=1.7 seed=2 height=14.5 autumn=0.49 yellow=1 orange=0.16 turn=21
+place woodland:young-aspen x=-1.1 z=-10.2 seed=1 height=7.5 autumn=0.49 yellow=1 orange=0.16 turn=74
+place woodland:quaking-aspen x=8.8 z=-1.1 seed=4 height=13.5 autumn=0.49 yellow=1 orange=0.16 turn=109
+place woodland:quaking-aspen x=-4.8 z=-11.2 seed=1 height=12.5 autumn=0.49 yellow=1 orange=0.16 turn=226
+place woodland:quaking-aspen x=-5.5 z=-14.5 seed=2 height=14.5 autumn=0.49 yellow=1 orange=0.16 turn=132
+place woodland:quaking-aspen x=6.9 z=-7.6 seed=3 height=16.0 autumn=0.49 yellow=1 orange=0.16 turn=4
+place woodland:young-aspen x=11.9 z=1.8 seed=2 height=9.0 autumn=0.49 yellow=1 orange=0.16 turn=312
+place woodland:quaking-aspen x=-13.0 z=-11.6 seed=1 height=12.5 autumn=0.49 yellow=1 orange=0.16 turn=168
+place woodland:quaking-aspen x=-11.1 z=-2.8 seed=2 height=14.5 autumn=0.49 yellow=1 orange=0.16 turn=151
+place woodland:quaking-aspen x=7.2 z=-10.3 seed=3 height=16.0 autumn=0.49 yellow=1 orange=0.16 turn=197
+place woodland:quaking-aspen x=1.5 z=-6.6 seed=4 height=13.5 autumn=0.49 yellow=1 orange=0.16 turn=37
+place woodland:young-aspen x=-8.0 z=-0.6 seed=1 height=7.5 autumn=0.49 yellow=1 orange=0.16 turn=38
+place woodland:quaking-aspen x=-10.0 z=-7.2 seed=2 height=14.5 autumn=0.49 yellow=1 orange=0.16 turn=46
+place woodland:old-aspen x=17.5 z=-3 seed=2 autumn=0.36 yellow=1 orange=0.1
+view grove x=1 z=24 eye=1.7 to_x=1 to_z=-4 to_eye=6.6 fov=54
+view inside x=1.2 z=6 eye=1.6 to_x=0.4 to_z=-6 to_eye=3.4 fov=62
+view trunks x=30 z=26.4 eye=1.0 to_x=30 to_z=24 to_eye=0.85 fov=44

@@ -391,7 +391,7 @@ std::unique_ptr<VegetationField> load_vegetation(std::string_view text, std::opt
         for (PlantChoice& c : layer.plants) { c.group = choices.size(); choices.push_back(&c); layer.params.mesh_ids.push_back(static_cast<int>(c.group)); layer.params.mesh_weights.push_back(c.weight); }
     }
     // The same plant with the same seed and dials grows once, however often it is placed
-    const auto shares = [](const std::string& species) { if (species.find(':') == std::string::npos) return true; for (const char* kind : {"orchard:", "wild:", "cork:", "bush:", "flower:", "crop:", "desert:", "sea:", "grass:", "fruit:", "vegetable:", "nut:"}) if (species.starts_with(kind)) return true; return false; };
+    const auto shares = [](const std::string& species) { if (species.find(':') == std::string::npos) return true; for (const char* kind : {"orchard:", "wild:", "woodland:", "cork:", "bush:", "flower:", "crop:", "desert:", "sea:", "grass:", "fruit:", "vegetable:", "nut:"}) if (species.starts_with(kind)) return true; return false; };
     const std::size_t scattered = choices.size();
     for (Placed& p : places) {
         const PlantChoice& c = p.choice; std::size_t twin = choices.size(); if (shares(c.spec.species)) for (std::size_t i = scattered; i < choices.size() && twin == choices.size(); ++i) { const PlantChoice& o = *choices[i]; if (o.spec.species == c.spec.species && o.spec.seed == c.spec.seed && o.spec.heightMeters == c.spec.heightMeters && o.spec.settings == c.spec.settings && o.glowText == c.glowText && o.heat == c.heat && o.emissivity == c.emissivity && o.infrared == c.infrared && o.voxel == c.voxel && o.mineral == c.mineral && o.shadow == c.shadow && o.drawDistance == c.drawDistance) twin = i; }

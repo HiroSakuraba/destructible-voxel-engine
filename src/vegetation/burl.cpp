@@ -38,7 +38,7 @@ bool BurlDials::take(std::map<std::string, std::string>& settings, const std::st
         count = kind == "buds" ? 36.0F : 3.0F;
     } else { // what such a tree usually has
         const auto is = [&](std::initializer_list<const char*> all) { for (const char* n : all) if (bark == n) return true; return false; };
-        kind = is({"birch", "river-birch", "paperbark-maple", "aspen"}) ? "cracked" : is({"pine", "spruce", "sycamore", "aleppo-pine"}) ? "smooth" : is({"cottonwood", "redwood", "sequoia"}) ? "folded" : is({"oak", "ash", "fir", "sugar-maple"}) ? "brain" : is({"gum", "beech", "cherry"}) ? "folded" : "crusty";
+        kind = is({"birch", "river-birch", "paperbark-maple", "aspen", "golden-birch", "yellow-birch", "paper-birch", "gray-birch", "young-aspen"}) ? "cracked" : is({"pine", "spruce", "sycamore", "aleppo-pine"}) ? "smooth" : is({"cottonwood", "redwood", "sequoia"}) ? "folded" : is({"oak", "ash", "fir", "sugar-maple"}) ? "brain" : is({"gum", "beech", "cherry"}) ? "folded" : "crusty";
     }
     if (kind == "buds") size = 0.26F;
     if (const auto it = settings.find("burl_stone"); it != settings.end()) { stone = it->second; settings.erase(it); if (stone == "none") stone.clear(); else { if (count <= 0.0F) count = 5.0F; size = 0.62F; } }

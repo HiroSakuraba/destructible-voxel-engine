@@ -578,7 +578,7 @@ that bends from the table up the wall: `color`, `width`, `front`, `back`, `tall`
 
 ## Bark: `trunk:NAME`, `stump:NAME`, `log:NAME`, `twig:NAME`
 
-oak, willow, ash, fir, cork-oak, honey-locust, red-maple, silver-maple, sugar-maple, norway-maple, box-elder, striped-maple, dogwood, black-gum, pine, spruce, sycamore, aleppo-pine, shagbark, cedar, river-birch, paperbark-maple, birch, cherry, aspen, beech, redwood, sequoia, hackberry, old-birch, eucalyptus, rainbow-eucalyptus, rotten, driftwood
+oak, willow, ash, fir, cork-oak, honey-locust, red-maple, silver-maple, sugar-maple, norway-maple, box-elder, striped-maple, dogwood, black-gum, pine, spruce, sycamore, aleppo-pine, shagbark, cedar, river-birch, paperbark-maple, birch, old-birch, golden-birch, yellow-birch, old-yellow-birch, black-birch, paper-birch, gray-birch, cherry, aspen, young-aspen, old-aspen, beech, redwood, sequoia, hackberry, eucalyptus, rainbow-eucalyptus, rotten, driftwood
 
 Splits open where the skin is pulled hardest and ease the pull beside them, which spaces them. The grain runs round knots.
 Plates fall off layer by layer and show the fresh colour. Loose pieces are real sheets that hold along one edge and curl.
@@ -729,6 +729,15 @@ into it, and the edge where people cut it off and left the inner bark bare. As v
 | cork_color, cork_deep, cut_color, inner_color, aged_color | colour | outside, in the furrows, cut face, inner bark when fresh and when old |
 
 The dials of shrubs and bends work as well. Example: `examples/vegetation_starter/garden/cork_oaks.veg`.
+
+## Birches and aspens: `woodland:NAME`
+
+Slender trunks with fine limbs, long thin twigs and small leaves with air between them. The bark of each is worked after photos and is a shape on the lower trunk.
+
+- `woodland:` (10) silver-birch, old-silver-birch, paper-birch, yellow-birch, black-birch, river-birch, gray-birch, quaking-aspen, young-aspen, old-aspen
+
+`leaves`, `leaf_size`, `branches` and `shoots` make the crown fuller or thinner, `droop` lets the twigs hang more or less, `stems` makes the trunk thicker,
+`fruit` is for the catkins (0: none). The dials of the bark (`bark_age`, `bark_shed`, `bark_depth`, `bark_relief` ...) and of burls work on them, and so do `autumn` and `height`. Examples: `examples/vegetation_starter/garden/birches.veg` and `aspens.veg`.
 
 ## Fruit and nut trees: `orchard:NAME`, `wild:NAME`
 

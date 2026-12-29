@@ -64,7 +64,7 @@ struct MaterialPreviewWorker::Impl {
     ~Impl(){stop=true;++generation;cv.notify_all();worker.join();}
     void run(){
         while(!stop){Job j;{std::unique_lock lock(mutex);cv.wait(lock,[&]{return stop||pending.has_value();});if(stop)return;j=std::move(*pending);pending.reset();working=true;}
-            auto image=std::make_shared<MaterialPreviewImage>();image->rgb.resize(image->size*image->size);
+            auto image=std::make_shared<MaterialPreviewImage>();if(std::any_of(j.asset.materials.begin(),j.asset.materials.end(),[](const auto& m){return material_has_wear(m);}))image->size=128;image->rgb.resize(image->size*image->size);
             try{
                 if(j.baked)*image=render_material_inspection(j.asset,*j.baked,j.settings,j.channel,j.view,[&]{return generation!=j.generation||stop;});
                 else {

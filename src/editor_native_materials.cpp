@@ -182,6 +182,8 @@ std::vector<MaterialPresetControl> NativeEditorController::material_panel_contro
             continue;
         }
         if(c.advanced&&!materialPanel_.advanced)continue;
+        // Wear dials with worn materials, or all of them under Advanced to wear any other
+        if(unsigned(c.property)>=unsigned(MaterialPresetProperty::Wear)){if(materialPanel_.advanced||material_has_wear(m))r.push_back(c);continue;}
         const bool texturing=unsigned(c.property)>=unsigned(MaterialPresetProperty::TextureTile);
         if(!materialPanel_.advanced && !texturing && unsigned(c.property)>=unsigned(MaterialPresetProperty::DetailSpace) && m.surfaceDetail.pattern==SurfacePattern::NoPattern)continue;
         // Texture-set controls only with a texture set; displacement only with a height source.
@@ -1244,7 +1246,7 @@ const auto support=material_preset_capability(*a,p.backend).support;
     if(p.layerMode){const auto controls=controller.material_panel_layer_controls();for(std::size_t i=0;i<l.fields.size()&&p.controlFirst+i<controls.size();++i){const auto& c=controls[p.controlFirst+i];auto r=l.fields[i];r.width+=30;btn(r,p.layerEditing==c.first?c.second+": "+p.typed:c.second,p.layerEditing==c.first);}}
     const auto fields=p.layerMode?std::vector<MaterialPresetControl>{}:controller.material_panel_controls();
     for(std::size_t i=0;i<l.fields.size()&&p.controlFirst+i<fields.size();++i){const auto c=fields[p.controlFirst+i];std::string value=p.editing==c.property?p.typed:value_text(material_preset_value(p.draft,c.property));
-        const bool overridden=(p.draft.preset.overrides&(std::uint64_t(1)<<unsigned(c.property)))!=0;btn(l.fields[i],std::string(c.label)+(overridden?"* ":" ")+value+" "+std::string(c.unit),p.editing==c.property);btn(l.resets[i],"R");}
+        const bool overridden=(p.draft.preset.overrides&material_preset_override_bit(c.property))!=0;btn(l.fields[i],std::string(c.label)+(overridden?"* ":" ")+value+" "+std::string(c.unit),p.editing==c.property);btn(l.resets[i],"R");}
     if(!p.layerMode && !p.mapsynthOpen){btn(l.reset,"Reset draft");btn(l.update,"Update draft");}
     btn(l.apply,p.layerMode?"Undo stack edit (Ctrl+Z)":"Apply Copy / Make Unique",p.mapsynthOpen);
     btn(l.editSlot,p.layerMode?"Redo stack edit (Ctrl+Y)":"Apply to Slot (shared faces/cells)");

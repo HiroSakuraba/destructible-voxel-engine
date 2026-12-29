@@ -3,6 +3,7 @@
 #include "dve/render/voxel_reference_renderer.hpp"
 #include <functional>
 
+namespace dve { struct SurfaceWearPoint; }
 namespace dve::render {
 // Shared CPU integrator. World coordinates use metersPerUnit; authored lights
 // use metres. Immutable after construction and safe for simultaneous pixel
@@ -29,9 +30,10 @@ public:
                    float primaryDistance = -1.0F) const;
   [[nodiscard]] float sun_visibility(Float3 point, Float3 normal,
                                      std::uint32_t seed) const;
+  // `wear`: what apply_surface_wear found at this point; its scratches and flakes then flash too.
   [[nodiscard]] ShadingLobes direct(Float3 point, Float3 normal, Float3 view,
                                     const VoxelMaterialDefinition &material,
-                                    std::uint32_t seed) const;
+                                    std::uint32_t seed, const SurfaceWearPoint *wear = nullptr) const;
   // Incoming multi-bounce transport scattered at the supplied surface. Includes
   // emission reached by continuation, explicit emitters, shadowed sun and
   // escaped environment.

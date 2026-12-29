@@ -209,6 +209,7 @@ add_library(dve_core
     src/environment_lighting_asset.cpp
     src/gpu_material_parameter_collection.cpp
     src/master_material.cpp
+    src/surface_wear.cpp
     src/gpu_material_buffer.cpp
     src/gpu_material_surface_detail.cpp
     src/gpu_material_mapping.cpp
@@ -814,6 +815,7 @@ if(DVE_BUILD_RHI)
         src/render/ray_lighting_reference.cpp
         src/render/ambient_occlusion.cpp
         src/render/surface_shading.cpp
+        src/render/paint_wear.cpp
         src/render/atmosphere.cpp
         src/render/scene_lighting.cpp
         src/render/ies_profile.cpp
@@ -2157,7 +2159,7 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
             set(_dve_player_spv)
             foreach(_shader IN ITEMS live_ibl_material_vs live_ibl_material_ps live_environment_skybox_vs
                                      live_environment_skybox_ps live_csm_caster_vs live_csm_caster_ps
-                                     player_present_vs player_present_ps player_cloud_ps player_wet_map_ps player_lightning_vs player_lightning_ps player_rtp_volume_ps player_fog_ps player_screen_shadow_ps player_ray_shadow_ps player_stencil_volume_vs player_stencil_depth_ps player_stencil_mark_ps player_virtual_shadow_pages_cs player_crystal_light_cs player_finish_ps player_effects_ps player_crystal_vs player_crystal_ps player_stone_ps player_clear_ps player_gem_ps player_opal_ps player_crystal_guide_ps player_crystal_depth_ps player_crystal_copy_ps player_ssao_ps player_traced_ao_ps player_traced_gi_ps player_rc_cascade_ps player_rc_gather_ps player_gi_temporal_ps player_gi_upsample_ps player_split_rc_surface_cs player_split_rc_trace_cs player_split_rc_upsample_cs player_split_rc_clear_cs player_split_rc_prepare_cs player_split_rc_weighted_merge_cs split_rc_probe_assign_cs split_rc_intervals_cs split_rc_compact_offsets_cs split_rc_build_queries_cs split_rc_accumulate_cs split_rc_resolve_cs split_rc_spatial_merge_cs split_rc_scatter_cs split_rc_diffuse_gather_cs player_foliage_vs player_foliage_shadow_vs player_foliage_depth_ps player_foliage_ps player_temporal_aa_ps)
+                                     player_present_vs player_present_ps player_cloud_ps player_wet_map_ps player_lightning_vs player_lightning_ps player_rtp_volume_ps player_fog_ps player_screen_shadow_ps player_ray_shadow_ps player_stencil_volume_vs player_stencil_depth_ps player_stencil_mark_ps player_virtual_shadow_pages_cs player_crystal_light_cs player_finish_ps player_effects_ps player_effects_worn_ps player_crystal_vs player_crystal_ps player_stone_ps player_clear_ps player_gem_ps player_opal_ps player_crystal_guide_ps player_crystal_depth_ps player_crystal_copy_ps player_ssao_ps player_traced_ao_ps player_traced_gi_ps player_rc_cascade_ps player_rc_gather_ps player_gi_temporal_ps player_gi_upsample_ps player_split_rc_surface_cs player_split_rc_trace_cs player_split_rc_upsample_cs player_split_rc_clear_cs player_split_rc_prepare_cs player_split_rc_weighted_merge_cs split_rc_probe_assign_cs split_rc_intervals_cs split_rc_compact_offsets_cs split_rc_build_queries_cs split_rc_accumulate_cs split_rc_resolve_cs split_rc_spatial_merge_cs split_rc_scatter_cs split_rc_diffuse_gather_cs player_foliage_vs player_foliage_shadow_vs player_foliage_depth_ps player_foliage_ps player_temporal_aa_ps)
                 if(_shader MATCHES "_vs$")
                     set(_profile vs_6_0)
                 elseif(_shader MATCHES "_cs$")
@@ -2183,7 +2185,10 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
                 if(_shader STREQUAL "player_cloud_ps")
                     list(APPEND _shader_headers "${CMAKE_CURRENT_SOURCE_DIR}/shaders/player_present_ps.hlsl")
                 endif()
-                if(_shader STREQUAL "player_effects_ps")
+                if(_shader STREQUAL "player_effects_worn_ps")
+                    list(APPEND _shader_headers "${CMAKE_CURRENT_SOURCE_DIR}/shaders/player_effects_ps.hlsl")
+                endif()
+                if(_shader MATCHES "^player_effects_")
                     list(APPEND _shader_headers "${CMAKE_CURRENT_SOURCE_DIR}/shaders/effects/scene_rays.hlsli" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/effects/scene_bsdf.hlsli")
                 endif()
                 add_custom_command(OUTPUT "${_spv}"
@@ -2242,6 +2247,8 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
     endif()
 
     if(TARGET dve_platform_sdl3)
+        add_executable(dve_render_finishes apps/dve_render_finishes.cpp)
+        target_link_libraries(dve_render_finishes PRIVATE dve::player_runtime)
         add_executable(dve_player apps/dve_player.cpp)
         target_link_libraries(dve_player PRIVATE dve::player_runtime dve::platform_sdl3)
         if(TARGET dve_audio_sdl3)
@@ -2784,6 +2791,10 @@ if(DVE_BUILD_TESTS)
     add_executable(dve_material_parameter_collection_tests tests/test_material_parameter_collection.cpp)
     target_link_libraries(dve_material_parameter_collection_tests PRIVATE dve::core)
     add_test(NAME dve_material_parameter_collection_tests COMMAND dve_material_parameter_collection_tests)
+
+    add_executable(dve_surface_wear_tests tests/test_surface_wear.cpp)
+    target_link_libraries(dve_surface_wear_tests PRIVATE dve::core)
+    add_test(NAME dve_surface_wear_tests COMMAND dve_surface_wear_tests)
 
     add_executable(dve_master_material_tests tests/test_master_material.cpp)
     target_link_libraries(dve_master_material_tests PRIVATE dve::core)

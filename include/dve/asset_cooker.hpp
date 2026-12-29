@@ -18,6 +18,7 @@
 #include "dve/crystal_optics.hpp"
 #include "dve/types.hpp"
 #include "dve/voxel_object.hpp"
+#include "dve/surface_wear.hpp"
 
 namespace dve {
 
@@ -311,6 +312,9 @@ struct VoxelMaterialDefinition {
     // the tracer (outlines, shadows, AO, depth); Parallax (1) shifts only the shading.
     float displacementDepthMeters{0.0F};
     std::uint8_t displacementMode{0};
+    // Scratches, flakes, wax, chips and the rest of what use and paint do (dve/surface_wear.hpp).
+    // Written and hashed only when there is something to see.
+    SurfaceWear wear;
 };
 
 // True when any optical field differs from its default (formats write the optics block, hashes
@@ -393,6 +397,7 @@ inline constexpr std::uint32_t kMaximumVoxelNormalMapDimension = 4096U;
 [[nodiscard]] inline bool material_has_displacement_settings(const VoxelMaterialDefinition& m) noexcept {
     return m.displacementDepthMeters != 0.0F || m.displacementMode != 0U;
 }
+[[nodiscard]] inline bool material_has_wear(const VoxelMaterialDefinition& m) noexcept { return surface_wear_present(m.wear); }
 // Light enters the material (refraction, caustics).
 [[nodiscard]] inline bool material_is_refractive(const VoxelMaterialDefinition& m) noexcept {
     return m.transmission > 0.0F;

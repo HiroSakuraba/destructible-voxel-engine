@@ -6,6 +6,7 @@
 
 #include "dve/polygon_bvh.hpp"
 #include "dve/render/ambient_occlusion.hpp"
+#include "dve/render/paint_wear.hpp"
 #include "dve/render/surface_shading.hpp"
 #include "dve/render/atmosphere.hpp"
 #include "dve/voxel_displacement.hpp"
@@ -345,7 +346,7 @@ Float4 beauty(const LightPasses& light,float alpha) noexcept{const Float3 s=ligh
 // transmission, and emission. Their sum is the image.
 LightPasses shade(const VoxelMaterialDefinition& material,Float4 base,Float3 normal,Float3 view,
                   const RenderEnvironment& environment,bool frontFacing,Float3 transmitted={},
-                  float diffusedSun=-1.0F,float ambientOcclusion=1.0F) noexcept {
+                  float diffusedSun=-1.0F,float ambientOcclusion=1.0F,const SurfaceWearPoint& wear={}) noexcept {
     LightPasses out;
     const Float3 rgb={base.x,base.y,base.z};
     if(material.shadingModel==MaterialShadingModel::Unlit){out.emission=rgb;return out;}
@@ -372,7 +373,8 @@ LightPasses shade(const VoxelMaterialDefinition& material,Float4 base,Float3 nor
     Float3 specularSum=lobes.specular;
     if(material_has_sheen(material))
         specularSum=add(specularSum,sheen_direct(normal,view,light,sunIrradiance,material.sheenColor,material.sheenRoughness));
-    out.directSpecular=multiply(specularSum,kCpuRadianceScale);
+    out.directSpecular=multiply(specularSum,kCpuRadianceScale*surface_wear_keeps(wear));
+    if(wear.worn)out.directSpecular=add(out.directSpecular,multiply(mul3(surface_wear_light(wear,material,base,normal,view,light),sunIrradiance),kCpuRadianceScale));
     if(material.shadingModel==MaterialShadingModel::ClearCoat&&material.clearCoat>0.0F){
         const Float3 coat=fresnel_schlick(std::clamp(dot(view,halfVector),0.0F,1.0F),{0.04F,0.04F,0.04F});
         const float c=std::clamp(material.clearCoat,0.0F,1.0F);
@@ -927,6 +929,15 @@ void raster_triangle(const DeferredTriangle& tri,PolygonRenderTarget& target,con
         if(effective.blendMode==MaterialBlendMode::Masked&&base.w<tri.binding->alphaCutoff){
             ++stats.alphaRejectedFragments;continue;
         }
+        SurfaceWearPoint wear;
+        if(material_has_wear(effective)){   // scratches, chips, flakes and wax, last of all
+            const float units=resolve_meters_per_voxel(options.metersPerUnit);
+            const Float3 face=normalize(interpolatedNormal);
+            const std::array<Float3,3> axes{transform_vector(tri.transform,{1,0,0}),transform_vector(tri.transform,{0,1,0}),transform_vector(tri.transform,{0,0,1})};
+            wear=apply_surface_wear(effective,base,normal,face,multiply(textureObject,units),inverse_transform_vector(tri.transform,face),axes,
+                0.5F*(std::max)(length(textureLod.objectDx),length(textureLod.objectDy))*units,
+                surface_wear_chance(static_cast<unsigned>(index%target.width),static_cast<unsigned>(index/target.width)));
+        }
         const bool debugView = options.materialDebugView != PolygonMaterialDebugView::Lit;
         RenderPassSample passes;
         Float4 shaded{};
@@ -940,7 +951,7 @@ void raster_triangle(const DeferredTriangle& tri,PolygonRenderTarget& target,con
                     polygon_subsurface_light(tri,effective,worldPosition,normal,environment,options,stats),
                     tri.subsurfaceBvh&&material_has_subsurface(effective)&&options.subsurfaceDiffusionSamples>0U
                         ? polygon_diffused_sun(tri,effective,worldPosition,normal,environment,options,index,stats) : -1.0F,
-                    polygon_ambient_occlusion(worldPosition,normal,environment,options,index,stats)*textureOcclusion);
+                    polygon_ambient_occlusion(worldPosition,normal,environment,options,index,stats)*textureOcclusion,wear);
             if(options.surfaceDetail.parallaxSelfShadow&&heightHit&&tri.binding->height.texture){
                 const auto sun=normalize(environment.sunDirection);
                 const Float3 tangentSun{dot(sun,tangent),dot(sun,bitangent),dot(sun,normalize(interpolatedNormal))};
@@ -964,7 +975,7 @@ void raster_triangle(const DeferredTriangle& tri,PolygonRenderTarget& target,con
               effective.baseColor = base;
               const auto local = options.sceneLighting->direct(
                   worldPosition, normal, viewWorld, effective,
-                  static_cast<std::uint32_t>(index));
+                  static_cast<std::uint32_t>(index), &wear);
               passes.light.directDiffuse =
                   add(passes.light.directDiffuse, local.diffuse);
               passes.light.directSpecular =

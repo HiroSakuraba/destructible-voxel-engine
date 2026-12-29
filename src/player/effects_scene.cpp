@@ -139,7 +139,7 @@ Float3 place(const std::array<float, 16>& m, Float3 p, float w) noexcept {
 } // namespace
 
 bool material_needs_surface_record(const VoxelMaterialDefinition& m) noexcept {
-    return material_has_sheen(m) || material_has_iridescence(m) || m.textureAntiTiling > 0.0F || material_has_displacement(m);
+    return material_has_sheen(m) || material_has_iridescence(m) || m.textureAntiTiling > 0.0F || material_has_displacement(m) || material_has_wear(m);
 }
 
 const EffectsScene::Tree& EffectsScene::tree(const EffectsInstance& in, std::uint64_t& key) {
@@ -342,7 +342,8 @@ bool EffectsScene::build(const PlayerRenderView& view, const RenderEnvironment& 
                          const EffectsSceneOptions& options, std::string* error) {
     ++call_;
     wanted_.clear(); firstSurface_.clear(); bent_.clear();
-    std::vector<EffectsRow> surfaces(kEffectsRowsPerSurface, EffectsRow{}), objects, decals, marks, lights, instanceRows;   // surface 0: nothing special
+    std::vector<EffectsRow> surfaces(kEffectsRowsPerSurface, EffectsRow{}), objects, decals, marks, lights, instanceRows, wears;   // surface 0: nothing special
+    std::vector<std::size_t> worn;   // the rows of `surfaces` that point at a set of `wears`, in order
     struct Fix { std::vector<EffectsRow>* rows; std::size_t row, word; };   // where an index into wanted_ becomes a row of bulk_
     std::vector<Fix> fixes;
     std::vector<Box> bounds;
@@ -440,6 +441,14 @@ bool EffectsScene::build(const PlayerRenderView& view, const RenderEnvironment& 
             const float texel = m.heightMap ? tile / static_cast<float>(std::max({m.heightMap->width, m.heightMap->height, 1U})) : std::max(m.surfaceDetail.periodMeters, 1.0e-5F) * 0.01F;
             r[14] = row(b.mapping.baseTransform.rotationRadians, 1.0F / tile, texel, 0.0F);
             r[15] = {b.baseColor.colorSpace == PolygonTextureColorSpace::Srgb ? 1U : 0U, b.emissive.colorSpace == PolygonTextureColorSpace::Srgb ? 1U : 0U, static_cast<std::uint32_t>(in.objectId & 0xFFFFFFFFU), 0U};
+            if (material_has_wear(m)) {   // shaders/common/paint_wear.hlsli, PaintWear: nine rows in the order of its fields
+                const SurfaceWear& w = m.wear;
+                const bool coated = m.shadingModel == MaterialShadingModel::ClearCoat && m.clearCoat > 0.0F;
+                wears.insert(wears.end(), {row(w.amount, w.spacing, w.length, w.width), row(w.direction, w.spread, w.second, w.secondTurn), row(w.curve, w.wander, w.patches, w.patchSize),
+                                           row(w.haze, w.deep, w.rainbow, w.seed), row(w.flakes, w.flakeSize, w.flakeTilt, w.flakeHue), row(w.wax, w.streaks, m.clearCoatRoughness, coated ? 1.0F : 0.0F),
+                                           row(w.pits, w.pitSize, w.runs, w.prints), row(w.scrapes, w.gouges, w.tarnish, w.grain), row(w.lines, w.whiten, w.leather, w.leatherSize)});
+                worn.push_back(at + 15U);
+            }
             seeThrough = seeThrough || m.blendMode != MaterialBlendMode::Opaque || material_is_refractive(m);
             surfaces.insert(surfaces.end(), r.begin(), r.end());
         };
@@ -655,6 +664,9 @@ bool EffectsScene::build(const PlayerRenderView& view, const RenderEnvironment& 
     const auto put = [&](const std::vector<EffectsRow>& rows) { const auto at = static_cast<std::uint32_t>(f.size()); f.insert(f.end(), rows.begin(), rows.end()); return at; };
     // Named offsets first: put() can grow f, and f[0] must not be taken before that
     const std::uint32_t surfacesAt = put(surfaces), objectsAt = put(objects), decalsAt = put(decals);
+    const std::uint32_t wearsAt = put(wears);
+    worn_ = !worn.empty();
+    for (std::size_t i = 0; i < worn.size(); ++i) f[surfacesAt + worn[i]][3] = static_cast<std::uint32_t>(wearsAt + i * 9U);
     f[0] = {surfacesAt, objectsAt, decalsAt, static_cast<std::uint32_t>(sorted.size())};
     const std::uint32_t marksAt = put(marks), lightsAt = put(lights);
     f[1] = {marksAt, markCount, lightsAt, lightCount_};

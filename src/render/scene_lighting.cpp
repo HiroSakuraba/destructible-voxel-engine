@@ -1,5 +1,6 @@
 #include "dve/voxel_textures.hpp"
 #include "dve/render/scene_lighting.hpp"
+#include "dve/render/paint_wear.hpp"
 #include "dve/render/ray_offset.hpp"
 #include "dve/render/subsurface_random_walk.hpp"
 #include "dve/voxel_normal_map.hpp"
@@ -97,6 +98,7 @@ struct Hit {
   OpticalHit optical{};
   bool geometric{};
   float alphaCutoff{.5F};
+  SurfaceWearPoint wear{};
 };
 std::optional<float> intersect(const Emitter &e, Float3 o, Float3 d) {
   if (e.area <= 0)
@@ -445,6 +447,18 @@ struct SceneLighting::Impl {
             unit(inverse_transform_vector(pose,h->shadingNormal)),h->distance*scale*.006F));
         apply_material_surface_detail(material,detailedNormal,{mul(inverse_transform_point(pose,h->position),scale),mul(h->position,scale),{},{},false,pose,{1,0,0},{0,1,0},h->distance*scale*.006F});
       }
+      SurfaceWearPoint worn;
+      if (material_has_wear(material)) {
+        const RigidTransform *pose = h->polygonInstance >= 0 && std::size_t(h->polygonInstance) < meshes.size() ? &meshes[h->polygonInstance].instance->transform
+                                   : h->voxelInstance >= 0 && std::size_t(h->voxelInstance) < tracer.instances().size() ? &tracer.instances()[h->voxelInstance].transform : nullptr;
+        if (pose != nullptr) {
+          const std::array<Float3, 3> axes{transform_vector(*pose, {1, 0, 0}), transform_vector(*pose, {0, 1, 0}), transform_vector(*pose, {0, 0, 1})};
+          const Float3 at = mul(inverse_transform_point(*pose, h->position), scale);
+          const float mixed = (at.x * 91.17F + at.y * 57.31F + at.z * 73.71F) * 1000.F;   // which of two sides, where a curve turns
+          worn = apply_surface_wear(material, material.baseColor, detailedNormal, h->shadingNormal, at, inverse_transform_vector(*pose, h->shadingNormal), axes,
+                                    h->distance * scale * .0008F, mixed - std::floor(mixed));
+        }
+      }
       result = Hit{h->distance,
                    h->position,
                    detailedNormal,
@@ -452,7 +466,8 @@ struct SceneLighting::Impl {
                    h->geometricNormal,
                    *h,
                    true,
-                   cutoff};
+                   cutoff,
+                   worn};
       limit = h->distance;
     }
     for (std::size_t k = 0; k < authoredCount; ++k) {
@@ -637,7 +652,7 @@ struct SceneLighting::Impl {
   }
   ShadingLobes direct(Float3 p, Float3 n, Float3 view,
                       const VoxelMaterialDefinition &m, Rng &rng, bool useMis,
-                      float etaI = 1, float etaT = 1.5F) const {
+                      float etaI = 1, float etaT = 1.5F, const SurfaceWearPoint *wear = nullptr) const {
     ShadingLobes out;
     if (power <= 0)
       return out;
@@ -678,12 +693,13 @@ struct SceneLighting::Impl {
       const float c = dot3(e.n, mul(d, -1));
       if (e.area > 0 && (!e.twoSided && c <= 0))
         continue;
-      float pdf = float(e.weight / power), factor = 1 / d2;
+      float pdf = float(e.weight / power), factor = 1 / d2, share = 1;
       if (e.area > 0) {
         if (std::abs(c) < 1e-7F)
           continue;
         pdf *= d2 / (e.area * std::abs(c));
-        factor =
+        factor = 1.F;
+        share =
             useMis ? mis(float(count) * pdf,
                          evaluate_material_bsdf(m, n, view, d, etaI, etaT).pdf)
                    : 1.F;
@@ -715,8 +731,14 @@ struct SceneLighting::Impl {
         value.baseColor.x*=instance.tint.x;value.baseColor.y*=instance.tint.y;value.baseColor.z*=instance.tint.z;
         radiance=emission(value);
       }
-      const auto li = product(mul(radiance, factor / pdf / float(count)), visibility);
+      const auto whole = product(mul(radiance, factor / pdf / float(count)), visibility);
+      const auto li = mul(whole, share);
       auto l = evaluate_material_bsdf(m, n, view, d, etaI, etaT).value;
+      // Scratches and flakes are only ever found from the lamp's side, so all of their light is counted here
+      if (wear && wear->worn) {
+        l.specular = mul(l.specular, surface_wear_keeps(*wear));
+        out.specular = sum3(out.specular, product(surface_wear_light(*wear, m, m.baseColor, n, view, d), whole));
+      }
       l.diffuse = product(l.diffuse, li);
       l.specular = product(l.specular, li);
       out.diffuse = sum3(out.diffuse, l.diffuse);
@@ -976,7 +998,7 @@ struct SceneLighting::Impl {
       const auto view = mul(direction, -1);
       const bool continuing = depth < depthLimit;
       const auto local = direct(hit->p, normal, view, m, rng, continuing,
-                                info.incident, info.transmitted);
+                                info.incident, info.transmitted, &hit->wear);
       auto lit = sum3(local.diffuse, local.specular);
       if (env.sunIntensity > 0) {
         const auto sun = unit(env.sunDirection);
@@ -988,7 +1010,8 @@ struct SceneLighting::Impl {
             shadow_transmission(spawn(hit->p, geometric, sun), sun,
                                 env.shadowMaxDistanceMeters / scale);
         lit =
-            sum3(lit, product(sum3(value.diffuse, value.specular),
+            sum3(lit, product(sum3(sum3(value.diffuse, mul(value.specular, surface_wear_keeps(hit->wear))),
+                                   surface_wear_light(hit->wear, m, m.baseColor, normal, view, sun)),
                               product(mul(env.sunColor, env.sunIntensity * pi),
                                       visibility)));
       }
@@ -1011,6 +1034,8 @@ struct SceneLighting::Impl {
         out.firstSpecular = sampled.delta || peak(sampled.diffuseShare) < .5F;
       }
       throughput = product(throughput, sampled.weight);
+      if (hit->wear.worn && !sampled.transmitted && peak(sampled.diffuseShare) < .5F)
+        throughput = mul(throughput, surface_wear_keeps(hit->wear));
       if (sampled.transmitted) {
         cross_interface(*hit, info, media);
         etaScale *= info.transmitted * info.transmitted /
@@ -1105,12 +1130,12 @@ float SceneLighting::sun_visibility(Float3 p, Float3 n,
 }
 ShadingLobes SceneLighting::direct(Float3 p, Float3 n, Float3 v,
                                    const VoxelMaterialDefinition &m,
-                                   std::uint32_t seed) const {
+                                   std::uint32_t seed, const SurfaceWearPoint *wear) const {
   if (m.shadingModel == MaterialShadingModel::Unlit ||
       m.shadingModel == MaterialShadingModel::Emissive)
     return {};
   Rng r{seed};
-  return impl_->direct(p, unit(n), unit(v), m, r, false);
+  return impl_->direct(p, unit(n), unit(v), m, r, false, 1, 1.5F, wear);
 }
 ShadingLobes SceneLighting::indirect_lobes(Float3 p, Float3 n, Float3 v,
                                            const VoxelMaterialDefinition &m,

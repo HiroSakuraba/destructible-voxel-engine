@@ -42,6 +42,10 @@ DVE_LIVE_BIND(8,0) StructuredBuffer<uint4> gEffectsBulk : register(t8);
 #include "common/surface_tables.hlsli"
 #include "effects/scene_rays.hlsli"
 #include "effects/scene_bsdf.hlsli"
+#ifdef DVE_EFFECTS_WEAR   // player_effects_worn_ps: for scenes with worn surfaces only, since it is slow to translate
+#include "common/worn_surface.hlsli"
+static bool gWornHere = false;
+#endif
 
 float Highest(float3 c) { return max(c.r, max(c.g, c.b)); }
 float3 Leave(float3 p, float3 normal, float3 direction) {
@@ -169,7 +173,11 @@ DVE_NOINLINE DirectLobes LampLight(float3 p, float3 n, float3 geometric, float3 
             light = Emitted(LoadScenePoint(h, q, d).material);
         }
         const float3 li = light * seen * (factor / density / float(count));
-        sum.diffuse += s.diffuse * li; sum.specular += s.specular * li;
+        sum.diffuse += s.diffuse * li;
+#ifdef DVE_EFFECTS_WEAR
+        [branch] if (gWornHere) { sum.specular += (s.specular * WearKeeps(gWear) + WornLight(n, view, d, m.baseColor, m.metallic, m.layers.clearCoat)) * li; continue; }
+#endif
+        sum.specular += s.specular * li;
     }
     return sum;
 }
@@ -441,6 +449,20 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0 {
     }
 
     float3 light = given.rgb;
+#ifdef DVE_EFFECTS_WEAR
+    const uint wearRow = FrameRow(SurfaceRow(surface) + 15u).w;
+    [branch] if (wearRow != 0u && FrameRow(1u).w != 0u) {
+        const SceneHit own = TraceScene(p + geometric * 2.0e-3F, -geometric, 1.0e-2F + 4.0F * doubt, kNoInstance, false);
+        if (own.instance != kNoInstance && HitSurface(own) == surface) {
+            LoadWear(wearRow);
+            // The size of the pixel on the surface
+            const float across = distance(WorldAt(uv + float2(1.0F, 0.0F) / gViewport.xy, depth), WorldAt(uv, depth));
+            const float3x3 turn = float3x3(InstanceRow3(own.instance, 0u), InstanceRow3(own.instance, 1u), InstanceRow3(own.instance, 2u));
+            PlaceWear(IntoInstance(own.instance, p - InstancePlace(own.instance)), turn, geometric, rng.Next(), 0.5F * across / max(dot(geometric, view), 0.2F));
+            gWornHere = true;
+        }
+    }
+#endif
     const DirectLobes lamps = LampLight(p, n, geometric, view, m, rng, false, 1.0F, 1.5F);
     light += lamps.diffuse + lamps.specular;
     const bool under = m.model == kModelSubsurface && m.subsurfaceDistance > 0.0F && gUnder.x > 0.0F;

@@ -2,6 +2,7 @@
 #include "dve/job_system.hpp"
 
 #include <algorithm>
+#include <limits>
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -619,6 +620,7 @@ const RiggedClip* RigInstance::find_clip(std::string_view name) const noexcept {
 }
 
 bool RigInstance::set_bone_offset(BoneIndex bone, const BoneOffset& offset) {
+    grounds_.clear();
     if (bone >= model_->skeleton.bones.size() || !finite(offset.translation) || !finite(offset.rotation) || !finite(offset.scale)) return false;
     BoneOffset value = offset;
     value.rotation = normalize(value.rotation);
@@ -673,6 +675,7 @@ const RigLayerState* RigInstance::layer(std::string_view clip) const noexcept {
 }
 
 void RigInstance::set_base_pose(std::span<const RigidTransform> pose) {
+    grounds_.clear();
     if (pose.size() != base_.size() || std::equal(pose.begin(), pose.end(), base_.begin(), [](const RigidTransform& a, const RigidTransform& b) {
             return a.position.x == b.position.x && a.position.y == b.position.y && a.position.z == b.position.z && a.rotation.x == b.rotation.x &&
                    a.rotation.y == b.rotation.y && a.rotation.z == b.rotation.z && a.rotation.w == b.rotation.w; })) return;
@@ -920,6 +923,7 @@ bool RigInstance::set_material(std::string_view name, const RigMaterialOverride&
 }
 
 bool RigInstance::set_part_visible(std::string_view name, bool visible) {
+    grounds_.clear();
     bool found = false;
     for (PartState& part : parts_) if (*part.name == name) { part.visible = visible; found = true; }
     return found;
@@ -963,6 +967,51 @@ void RigInstance::draw_items(float alpha, std::vector<RigDrawItem>& output) {
                 affine_rigid_part(compose_affine(previous_[part.bone], restDraw_[part.bone])), item.transform, std::max(alpha, 0.0F));
         output.push_back(item);
     }
+}
+
+float RigInstance::lowest_point() {
+    evaluate();
+    float lowest = std::numeric_limits<float>::max();
+    for (const PartState& part : parts_) {
+        if (!part.visible) continue;
+        if (part.bone != kInvalidBoneIndex) {
+            const AffineTransform drawn = compose_affine(pose_[part.bone], restDraw_[part.bone]);
+            for (const PolygonVertex& vertex : part.mesh().vertices) lowest = std::min(lowest, affine_point(drawn, vertex.position).y);
+            continue;
+        }
+        const RiggedSkin& skin = *model_->skin;
+        std::vector<AffineTransform> joints;
+        for (const RiggedSkinJoint& joint : skin.joints) joints.push_back(compose_affine(pose_[joint.bone], joint.inverseBind));
+        for (std::size_t i = 0; i < skin.mesh.vertices.size(); ++i) {
+            const RiggedSkinInfluence& influence = skin.influences[i];
+            float y = 0.0F;
+            for (std::size_t k = 0; k < kMaximumSkinInfluences; ++k)
+                if (influence.weights[k] > 0.0F) y += affine_point(joints[influence.joints[k]], skin.mesh.vertices[i].position).y * influence.weights[k];
+            lowest = std::min(lowest, y);
+        }
+    }
+    return lowest;
+}
+
+std::optional<float> RigInstance::clip_ground(std::string_view name) {
+    const RiggedClip* clip = find_clip(name);
+    if (!clip) return std::nullopt;
+    if (const auto known = grounds_.find(name); known != grounds_.end()) return known->second;
+    // A second copy of the rig, posed without disturbing this one: same offsets and hidden parts, the one clip.
+    RigInstance trial(model_);
+    trial.base_ = base_;
+    trial.offsets_ = offsets_;
+    for (std::size_t i = 0; i < parts_.size(); ++i) trial.parts_[i].visible = parts_[i].visible;
+    const float rest = trial.lowest_point();
+    if (rest == std::numeric_limits<float>::max() || !trial.play(clip->clip.name, {.speed = 0.0F})) return std::nullopt;
+    constexpr int kMoments = 32;
+    float lowest = std::numeric_limits<float>::max();
+    for (int i = 0; i <= kMoments; ++i) {
+        trial.layers_.front().time = clip->clip.durationSeconds * static_cast<float>(i) / static_cast<float>(kMoments);
+        trial.dirty_ = true;
+        lowest = std::min(lowest, trial.lowest_point());
+    }
+    return grounds_.emplace(std::string(name), rest - lowest).first->second;
 }
 
 std::optional<RigRayHit> RigInstance::raycast(Float3 origin, Float3 direction, float maximumDistance) {
@@ -1016,6 +1065,7 @@ RigSaveState RigInstance::capture_state() const {
 }
 
 bool RigInstance::restore_state(const RigSaveState& state, std::string* error) {
+    grounds_.clear();
     if (state.modelHash != model_->contentHash) return fail(error, "the rigged model changed since the save");
     for (const auto& [bone, offset] : state.offsets)
         if (bone >= model_->skeleton.bones.size() || !finite(offset.translation) || !finite(offset.rotation) || !finite(offset.scale))

@@ -455,6 +455,29 @@ void test_springs(const std::shared_ptr<RiggedModelAsset>& model) {
     CHECK(!rig.set_spring(static_cast<BoneIndex>(999), spring));
 }
 
+// A clip that sinks the whole figure half a metre: the ground is that half metre; one that only bends asks for none.
+void test_ground(const std::shared_ptr<RiggedModelAsset>& model) {
+    const auto base = find_bone(model->skeleton, "Base");
+    CHECK(base.has_value());
+    if (!base) return;
+    auto sinking = std::make_shared<RiggedModelAsset>(*model);
+    const Float3 at = make_bind_pose(sinking->skeleton)[*base].position;
+    RiggedClip sink;
+    sink.clip.name = "Sink";
+    sink.clip.durationSeconds = 1.0F;
+    BoneAnimationTrack track;
+    track.bone = *base;
+    track.translations = {{0.0F, at}, {0.5F, {at.x, at.y - 50.0F, at.z}}, {1.0F, at}};
+    sink.clip.tracks.push_back(track);
+    sinking->clips.push_back(sink);
+    RigInstance rig(sinking);
+    const auto ground = rig.clip_ground("Sink"), bend = rig.clip_ground("Bend");
+    CHECK(ground && std::abs(*ground - 0.5F) < 1.0e-3F);
+    CHECK(bend && std::abs(*bend) < 1.0e-3F);
+    CHECK(rig.layer("Sink") == nullptr);                                        // asking does not play anything
+    CHECK(!rig.clip_ground("Nothing"));
+}
+
 } // namespace
 
 int main() {
@@ -470,6 +493,7 @@ int main() {
         test_file(*model);
         test_pose(model);
         test_springs(model);
+        test_ground(model);
         test_pick_and_materials(model);
         test_world(folder, *model);
         // Imports that do not ask for skins are what they always were.

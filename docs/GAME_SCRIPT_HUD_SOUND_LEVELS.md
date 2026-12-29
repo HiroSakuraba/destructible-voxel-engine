@@ -4,7 +4,9 @@ What a game script can do besides moving objects. Everything is in the table `wo
 
 ## Display
 
-Sizes are in units of a picture 1080 units high, whatever the window; `x` and `y` count inwards from the anchor. An element keeps
+Sizes are in units of a picture 1080 units high, whatever the window. `x` and `y` move an element from its anchor:
+`x` to the right and `y` **down**, except from a right anchor, where `x` goes left, and from a bottom anchor, where `y` goes up
+(both inwards from the edge). From `center`, a negative `y` is above the middle. An element keeps
 what a later call leaves out, so `world.hud_text("score", {text = "120"})` changes the text alone.
 
 | Call | Options |

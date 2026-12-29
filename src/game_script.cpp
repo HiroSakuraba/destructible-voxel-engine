@@ -688,6 +688,17 @@ bool read_color_field(lua_State* L, int table, const char* key, Float4& color) {
     return true;
 }
 
+// world.rig_clip_ground(id, clip) -> metres to raise the object so the clip does not dip below the rest pose.
+int l_rig_clip_ground(lua_State* L) {
+    RigInstance* rig = rig_argument(L);
+    const char* clip = luaL_checkstring(L, 2);
+    if (!rig) return rig_failed(L, "the object has no rig");
+    const auto ground = rig->clip_ground(clip);
+    if (!ground) return rig_failed(L, std::string("the model has no clip '") + clip + "'");
+    lua_pushnumber(L, *ground);
+    return 1;
+}
+
 int l_rig_material(lua_State* L) {
     RigInstance* rig = rig_argument(L);
     const char* material = luaL_checkstring(L, 2);
@@ -3664,6 +3675,7 @@ constexpr luaL_Reg kWorldFunctions[] = {
     {"rig_spring", l_rig_spring},
     {"rig_stop", l_rig_stop},
     {"rig_clip", l_rig_clip},
+    {"rig_clip_ground", l_rig_clip_ground},
     {"rig_material", l_rig_material},
     {"rig_show", l_rig_show},
     {"sphere_overlap", l_sphere_overlap},

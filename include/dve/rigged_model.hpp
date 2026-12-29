@@ -225,6 +225,11 @@ public:
     // Exact against the posed parts; the direction need not be normalised. Hidden parts are skipped.
     [[nodiscard]] std::optional<RigRayHit> raycast(Float3 origin, Float3 direction, float maximumDistance);
 
+    // How far to raise the object so the lowest moment of `clip` stands as low as the rest pose does, no lower: the
+    // ground for a walk or gallop whose motion dips the feet. One figure for the whole clip, so leaps stay leaps.
+    // Negative for a clip that stays clear of it. Nothing without such a clip. Worked out once and remembered.
+    [[nodiscard]] std::optional<float> clip_ground(std::string_view clip);
+
     [[nodiscard]] RigSaveState capture_state() const;
     [[nodiscard]] bool restore_state(const RigSaveState& state, std::string* error = nullptr);
     [[nodiscard]] std::uint64_t state_hash() const noexcept;
@@ -243,6 +248,7 @@ private:
     void apply_overrides(PartState& part, const CookedPolygonAsset& source);
     void update_skin();
     [[nodiscard]] const RiggedClip* find_clip(std::string_view name) const noexcept;
+    [[nodiscard]] float lowest_point();   // of the shown geometry in the current pose, object space
 
     std::shared_ptr<const RiggedModelAsset> model_;
     LocalPose base_;
@@ -257,6 +263,7 @@ private:
     std::vector<PartState> parts_;               // model parts, then the smooth skin if there is one
     bool dirty_{true};
     std::uint64_t poseRevision_{};
+    std::map<std::string, float, std::less<>> grounds_; // clip_ground, until an offset changes
 };
 
 // "-12.34" as lit seven-segment digits, white on black, right-aligned. RGBA8, top row first.

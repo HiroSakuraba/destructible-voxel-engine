@@ -17,7 +17,11 @@ dve_cook_scratches --style 1 --input steel.dmesh --slot 0 --output brushed.dmesh
 ```
 
 Styles 0 through 3 are polishing swirls, brushed steel, cross scratches and
-heavy scuffs. The cooker accepts 512, 1024 or 2048 pixels. The mesh path uses
+heavy scuffs. **Tools → Materials → Clearcoat Scratches** adds four automotive
+finishes. Styles 4 through 7 are clearcoat swirls, wash marks, buffing haze and
+metallic flake. They use a 32 cm tile with a dark paint base and a clear coat.
+Their mesh path replaces the plain slot's finish with the selected paint.
+The cooker accepts 512, 1024 or 2048 pixels. The steel mesh path uses
 the original slot's color, metallic and roughness settings and refuses slots
 with existing main texture bindings. The library path creates a polished
 steel material.

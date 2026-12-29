@@ -425,11 +425,7 @@ bool NativeEditorController::material_panel_import_mapsynth(const std::filesyste
 bool NativeEditorController::material_panel_scratch_finish() {
     auto& panel=materialPanel_;
     if (longJob_ || playSession_.active()) return false;
-    VoxelMaterialDefinition metal;
-    metal.baseColor={.57F,.58F,.6F,1};
-    metal.metallic=1;
-    metal.roughness=.11F;
-    metal.textureTileMeters=.16F;
+    auto metal=scratch_base(panel.scratchStyle);
     if (panel.scratchMode && panel.mapsynthDraft) {
         metal.textureTileMeters=panel.draft.textureTileMeters;
         metal.normalMapStrength=panel.draft.normalMapStrength;
@@ -695,7 +691,7 @@ bool NativeEditorController::material_panel_key(std::string_view key,bool contro
         return apply_material_panel(shift);
     if (p.mapsynthOpen && !p.peelDraft && (key=="up" || key=="down")) {
         auto& style=p.scratchMode?p.scratchStyle:p.mapsynthPreset;
-        style = (style + (key=="up" ? 3U : 1U)) % 4U;
+        style = (style/4)*4 + (style + (key=="up" ? 3U : 1U)) % 4U;
         return true;
     }
     if (p.mapsynthOpen && (key=="enter" || key=="return")) {
@@ -739,11 +735,16 @@ bool NativeEditorController::material_panel_pointer(int x,int y){
         }
         for (unsigned i=0; !p.peelDraft && i<l.surfaces.size(); ++i) {
             if (l.surfaces[i].contains(x,y)) {
-                if (p.scratchMode) p.scratchStyle=i;
+                if (p.scratchMode) p.scratchStyle=(p.scratchStyle/4)*4+i;
                 else p.mapsynthPreset=i;
-                p.message="Generate to load " + std::string(p.scratchMode?scratch_styles[i]:mapsynth_presets[i].label) + ".";
+                p.message="Generate to load " + std::string(p.scratchMode?scratch_styles[p.scratchStyle]:mapsynth_presets[i].label) + ".";
                 return true;
             }
+        }
+        if (p.scratchMode && l.resolution.contains(x,y)) {
+            p.scratchStyle=p.scratchStyle<4 ? 4 : 0;
+            p.mapsynthDraft=false;
+            return material_panel_scratch_finish();
         }
         if (!p.peelDraft && !p.scratchMode && l.resolution.contains(x,y)) {
             p.mapsynthSize=p.mapsynthSize==4096 ? 512 : p.mapsynthSize*2;
@@ -1187,7 +1188,7 @@ void render_material_panel(const IEditorCanvas& canvas,NativeEditorController& c
         text(l.search,p.scratchMode ? p.draft.name : p.mapsynthDraft ? p.draft.name + "   |   " + p.mapsynthSource.filename().string()
                                      : "Choose a surface to generate or select a diffuse PNG in Assets.");
         text({l.panel.x+12,l.panel.y+70,l.panel.width-24,26},
-             p.scratchMode?"Polished steel   /   Normal and roughness maps":
+             p.scratchMode?"Normal and roughness maps   /   Reflections respond to the light":
              p.peelDraft?"Base colour   /   Normal   /   Roughness   /   AO   /   Height":
                          "Base colour   /   OpenGL normal   /   Roughness   /   Height");
         if (p.peelDraft && p.mapsynthDraft) {
@@ -1197,9 +1198,10 @@ void render_material_panel(const IEditorCanvas& canvas,NativeEditorController& c
             btn(l.importSet,"Import PNG or ZIP");
         } else {
             for (unsigned i=0; i<l.surfaces.size(); ++i)
-                btn(l.surfaces[i],p.scratchMode?scratch_styles[i]:mapsynth_presets[i].label,
-                    i==(p.scratchMode?p.scratchStyle:p.mapsynthPreset));
-            if (!p.scratchMode) btn(l.resolution,"Resolution   "+std::to_string(p.mapsynthSize)+" px");
+                btn(l.surfaces[i],p.scratchMode?scratch_styles[(p.scratchStyle/4)*4+i]:mapsynth_presets[i].label,
+                    i==(p.scratchMode?p.scratchStyle%4:p.mapsynthPreset));
+            if (p.scratchMode) btn(l.resolution,p.scratchStyle<4?"Switch to clearcoat":"Switch to steel");
+            else btn(l.resolution,"Resolution   "+std::to_string(p.mapsynthSize)+" px");
             btn(l.seed,"Seed   "+(p.editingSeed?p.typed:std::to_string(p.scratchMode?p.scratchSeed:p.mapsynthSeed)),p.editingSeed);
             btn(l.generate,"Generate   [Enter]",true);
             if (!p.scratchMode) btn(l.importSet,"Import selected PNG");

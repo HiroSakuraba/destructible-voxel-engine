@@ -20,7 +20,7 @@ int main(int argc,char** argv) {
     namespace fs=std::filesystem;
     try {
         if (argc==1 || std::string_view(argv[1])=="--help") {
-            std::cout<<"dve_cook_scratches --output finish.dvematerials [--style 0..3] [--seed N] [--size 512|1024|2048] [--tile-m M]\n"
+            std::cout<<"dve_cook_scratches --output finish.dvematerials [--style 0..7] [--seed N] [--size 512|1024|2048] [--tile-m M]\n"
                        "For a mesh use --input original.dmesh --slot N --output scratched.dmesh\n";
             for (unsigned i=0;i<scratch_styles.size();++i) std::cout<<i<<" "<<scratch_styles[i]<<"\n";
             return 0;
@@ -28,7 +28,7 @@ int main(int argc,char** argv) {
         fs::path input,output;
         unsigned style=0,slot=0,side=1024;
         std::uint64_t seed=7;
-        float tile=0.16F;
+        float tile=0;
         for (int i=1;i<argc;++i) {
             const std::string_view flag=argv[i];
             if (++i>=argc) throw std::invalid_argument("Missing option value");
@@ -43,12 +43,10 @@ int main(int argc,char** argv) {
         }
         if (output.extension()!=(input.empty()?".dvematerials":".dmesh") || fs::exists(output))
             throw std::invalid_argument("Choose a new output path with the appropriate extension");
-        if (!(tile>=.0001F && tile<=10000.0F)) throw std::invalid_argument("Invalid tile width");
-        VoxelMaterialDefinition surface;
-        surface.baseColor={.57F,.58F,.6F,1};
-        surface.metallic=1;
-        surface.roughness=.11F;
-        surface.textureTileMeters=tile;
+        auto surface=scratch_base(style);
+        if (tile!=0) surface.textureTileMeters=tile;
+        if (!(surface.textureTileMeters>=.0001F && surface.textureTileMeters<=10000.0F))
+            throw std::invalid_argument("Invalid tile width");
         std::string error;
         if (input.empty()) {
             auto library=editor::EditorMaterialLibrary::make_default();
@@ -65,9 +63,11 @@ int main(int argc,char** argv) {
                 binding.emissive.texture || binding.opacity.texture || binding.height.texture ||
                 !old.layers.empty() || material_has_textures(old) || old.normalMap)
                 throw std::invalid_argument("Use a plain material slot to avoid replacing existing texture bindings");
-            surface.baseColor=old.baseColor;
-            surface.metallic=old.metallic;
-            surface.roughness=old.roughness;
+            if (style<4) {
+                surface.baseColor=old.baseColor;
+                surface.metallic=old.metallic;
+                surface.roughness=old.roughness;
+            }
             auto finish=make_scratch_finish(surface,style,seed,side);
             if (!apply_mapsynth(mesh.asset,slot,finish,&error) || !write_dmesh(output,mesh.asset,&error))
                 throw std::runtime_error(error);

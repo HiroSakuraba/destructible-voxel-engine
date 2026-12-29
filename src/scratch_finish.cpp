@@ -51,6 +51,26 @@ std::uint8_t unorm(float value) {
 }
 } // namespace
 
+VoxelMaterialDefinition scratch_base(unsigned style) {
+    VoxelMaterialDefinition base;
+    base.baseColor={.57F,.58F,.6F,1};
+    base.metallic=1;
+    base.roughness=.11F;
+    base.textureTileMeters=.16F;
+    if (style>=4) {
+        base.baseColor=style==5 ? Float4{.045F,.085F,.17F,1} : Float4{.027F,.035F,.052F,1};
+        base.metallic=.75F;
+        base.roughness=.13F;
+        base.textureTileMeters=.32F;
+        base.shadingModel=MaterialShadingModel::ClearCoat;
+        base.clearCoat=1;
+        base.clearCoatRoughness=.085F;
+        base.iridescence=style==7 ? .08F : 0;
+        base.iridescenceThicknessNm=340;
+    }
+    return base;
+}
+
 VoxelMaterialDefinition make_scratch_finish(VoxelMaterialDefinition base, unsigned style,
                                             std::uint64_t seed, unsigned side) {
     if (style>=scratch_styles.size() || (side!=512 && side!=1024 && side!=2048))
@@ -62,7 +82,8 @@ VoxelMaterialDefinition make_scratch_finish(VoxelMaterialDefinition base, unsign
     constexpr float tau=6.28318530718F;
     // Shared tool motion in each group gives the fine cuts a common direction.
     // Independently placed, longer cuts break up the polishing pattern.
-    const unsigned groups=style==3 ? 340 : 220;
+    const bool paint=style>=4;
+    const unsigned groups=paint ? 0 : style==3 ? 340 : 220;
     for (unsigned group=0; group<groups; ++group) {
         const float x=unit()*side, y=unit()*side;
         const float angle=style==1 ? (unit()-.5F)*.20F : unit()*tau;
@@ -76,17 +97,72 @@ VoxelMaterialDefinition make_scratch_finish(VoxelMaterialDefinition base, unsign
                 curvature/scale,(.16F+unit()*.39F)*scale,.05F+unit()*.14F,.03F+unit()*.13F});
         }
     }
+    // Randomly oriented fine cuts reflect most strongly when their tangent
+    // is perpendicular to the light's projected half vector. The apparent
+    // centre of the swirls can therefore move with the light.
+    if (paint) {
+        const bool wash=style==5, haze=style==6, flake=style==7;
+        const unsigned count=flake ? 3200 : haze ? 19000 : wash ? 11000 : 5200;
+        for (unsigned i=0;i<count;++i) {
+            const float angle=wash ? .55F+(unit()-.5F)*.38F : unit()*tau;
+            const float length=wash ? 55+unit()*155 : 16+unit()*95;
+            const float curve=(unit()-.5F)*(wash?.0015F:.009F);
+            const float depth=haze ? .035F : .10F;
+            engrave(surface,int(side),{unit()*side,unit()*side,angle,length*scale,
+                curve/scale,(.12F+unit()*.24F)*scale,depth*(.35F+unit()),.018F+unit()*.036F});
+        }
+        // A rotary pad leaves broken arcs with a common centre. Place the
+        // passes in object space, independent of the camera and the light.
+        if (style==4) {
+            for (unsigned group=0;group<12;++group) {
+                const float cx=unit()*side,cy=unit()*side;
+                const float radius=scale*(100+unit()*145);
+                for (unsigned ring=0;ring<16;++ring) {
+                    const float r=radius+scale*(unit()-.5F)*55;
+                    const float angle=unit()*tau;
+                    const float arc=(.35F+unit()*.55F)*r;
+                    const float slope=.10F+unit()*.12F;
+                    const float width=(.16F+unit()*.21F)*scale;
+                    engrave(surface,int(side),{cx+std::cos(angle)*r,cy+std::sin(angle)*r,
+                        angle+tau*.25F,arc,0.5F/r,width,slope,.055F});
+                }
+            }
+        }
+        // Small local passes have a shared direction and radius, with
+        // independent starts and taper. Leave polished areas between them.
+        for (unsigned g=0;g<48;++g) {
+            const float x=unit()*side,y=unit()*side;
+            const float angle=wash ? .55F+(unit()-.5F)*.2F : unit()*tau;
+            const float curve=(unit()-.5F)*(wash?.001F:.009F);
+            for (unsigned k=0;k<10;++k) {
+                const float offset=(unit()-.5F)*24*scale;
+                engrave(surface,int(side),{x-std::sin(angle)*offset,y+std::cos(angle)*offset,
+                    angle+(unit()-.5F)*.08F,(40+unit()*110)*scale,curve/scale,
+                    (.16F+unit()*.32F)*scale,.07F+unit()*.08F,.03F+unit()*.045F});
+            }
+        }
+        // Sparse tiny facets scatter the reflection without painting white dots.
+        for (unsigned i=0;i<(flake?52000U:18000U);++i) {
+            auto& point=surface[std::size_t(random()%surface.size())];
+            const float tilt=unit()*(flake?.16F:.065F);
+            const float angle=unit()*tau;
+            point.dx+=tilt*std::cos(angle);
+            point.dy+=tilt*std::sin(angle);
+            point.roughness+=.02F*unit();
+        }
+    }
     // Fine, scattered abrasion fills the spaces between tool marks.
-    for (unsigned i=0; i<8000; ++i) {
+    for (unsigned i=0; i<(paint?0U:8000U); ++i) {
         const float angle=style==1 ? (unit()-.5F)*.32F : unit()*tau;
         engrave(surface,int(side),{unit()*side,unit()*side,angle,(6+unit()*38)*scale,
             (unit()-.5F)*.009F/scale,(.12F+unit()*.21F)*scale,.035F+unit()*.10F,.025F+unit()*.06F});
     }
-    const unsigned deep=style==2 ? 220 : 58;
+    const unsigned deep=paint ? (style==5 ? 24 : 6) : style==2 ? 220 : 58;
     for (unsigned i=0;i<deep;++i) {
-        const float angle=style==1 ? (unit()-.5F)*.3F : unit()*tau;
+        const float angle=style==1 ? (unit()-.5F)*.3F : style==5 ? .55F+(unit()-.5F)*.3F : unit()*tau;
         engrave(surface,int(side),{unit()*side,unit()*side,angle,(45+unit()*175)*scale,
-            (unit()-.5F)*.0015F/scale,(.35F+unit()*.66F)*scale,.14F+unit()*.32F,.12F+unit()*.24F});
+            (unit()-.5F)*.0015F/scale,(.35F+unit()*.66F)*scale,
+            paint?.05F+unit()*.12F:.14F+unit()*.32F,.12F+unit()*.24F});
     }
     std::vector<std::uint8_t> normals(surface.size()*4), orm(normals.size());
     const float gloss=std::clamp(base.roughness,.04F,.85F);

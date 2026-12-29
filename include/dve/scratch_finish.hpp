@@ -4,9 +4,11 @@
 #include <array>
 
 namespace dve {
-inline constexpr std::array<const char*,4> scratch_styles{
-    "Polishing swirls", "Brushed steel", "Cross scratches", "Heavy scuffs"
+inline constexpr std::array<const char*,8> scratch_styles{
+    "Polishing swirls", "Brushed steel", "Cross scratches", "Heavy scuffs",
+    "Clearcoat swirls", "Wash marks", "Buffing haze", "Metallic flake"
 };
+[[nodiscard]] VoxelMaterialDefinition scratch_base(unsigned style);
 
 // A seamless, metric finish. The caller supplies the underlying material.
 [[nodiscard]] VoxelMaterialDefinition make_scratch_finish(

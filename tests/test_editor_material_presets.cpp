@@ -264,6 +264,10 @@ void mapsynth_workflow(){
     require(finish.materialBindings.back().normal.texture && finish.materialBindings.back().metallicRoughness.texture,
             "scratch maps bind to polygon");
     require(w.commands().undo(d).success,"undo scratches");
+    require(n.dispatch_action("material.paint_scratches"),"open clearcoat scratches");
+    require(panel.draft.clearCoat==1 && panel.draft.name=="Clearcoat swirls","clearcoat finish");
+    require(click(layout.surfaces[1]) && click(layout.generate) && panel.draft.name=="Wash marks","wash direction");
+    require(click(layout.resolution) && panel.draft.clearCoat==0,"return to steel finish");
     n.close_material_panel();
 }
 void native_workflow(){

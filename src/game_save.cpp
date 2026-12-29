@@ -45,6 +45,8 @@ constexpr std::string_view kMaterialOpticsSection = "dve.material_optics";
 constexpr std::string_view kMaterialSheenSection = "dve.material_sheen";
 // Iridescence (KHR_materials_iridescence) of inline materials: another optional section.
 constexpr std::string_view kMaterialIridescenceSection = "dve.material_iridescence";
+// Scratches, flakes, wax and the like (dve/surface_wear.hpp) of inline materials.
+constexpr std::string_view kMaterialWearSection = "dve.material_wear";
 constexpr std::string_view kMaterialSurfaceDetailSection = "dve.material_surface_detail";
 constexpr std::string_view kMaterialNormalMapSection = "dve.material_normal_maps";
 constexpr std::string_view kMaterialTextureSection = "dve.material_textures";
@@ -288,6 +290,7 @@ std::vector<std::byte> material_bytes(const std::vector<VoxelMaterialDefinition>
         }
         if (material_has_displacement_settings(m)) { w.f32(m.displacementDepthMeters); w.u8(m.displacementMode); }
         if (material_has_rules(m)) w.u64(material_rules_hash(m));
+        if (material_has_wear(m)) w.u64(surface_wear_hash(m.wear));
     }
     return std::move(w.bytes());
 }
@@ -1278,6 +1281,25 @@ std::optional<SaveGameDocument> GameSaveCodec::to_document(
         }
     }
     {
+        // Inline materials with wear. From-source tables carry theirs in the source asset.
+        std::vector<std::tuple<GameObjectId, std::uint32_t, const VoxelMaterialDefinition*>> worn;
+        for (const auto& object : world.objects) {
+            if (!inlineMaterials.contains(object.id)) continue;
+            for (std::size_t i = 0; i < object.materials.size(); ++i)
+                if (material_has_wear(object.materials[i])) {
+                    if (!surface_wear_valid(object.materials[i].wear)) return fail(error, "invalid material wear"), std::nullopt;
+                    worn.emplace_back(object.id, static_cast<std::uint32_t>(i), &object.materials[i]);
+                }
+        }
+        if (!worn.empty()) {
+            Writer w(limits_);
+            w.count(worn.size(), limits_.maximumObjects * limits_.maximumMaterialsPerObject, "material wear");
+            for (const auto& [id, index, material] : worn) { w.u64(id); w.u32(index); for (const float v : surface_wear_values(material->wear)) w.f32(v); }
+            if (w.failed()) return fail(error, w.failure()), std::nullopt;
+            document.sections.emplace(std::string(kMaterialWearSection), std::move(w.bytes()));
+        }
+    }
+    {
         std::vector<const GameWorldObjectState*> rigs;
         for (const auto& object : world.objects) if (object.rigState) rigs.push_back(&object);
         if (!rigs.empty()) {
@@ -1833,6 +1855,26 @@ std::optional<GameSaveData> GameSaveCodec::from_document(const SaveGameDocument&
         if (!r.finish()) return corrupt(r);
     }
 
+    if (const auto* bytes = section(kMaterialWearSection)) {
+        Reader r(*bytes, kMaterialWearSection, limits_);
+        std::uint32_t count{};
+        if (!r.count(count, limits_.maximumObjects * limits_.maximumMaterialsPerObject, "material wear")) return corrupt(r);
+        for (std::uint32_t i = 0; i < count; ++i) {
+            GameObjectId id{};
+            std::uint32_t materialIndex{};
+            std::array<float, kSurfaceWearFloatCount> values{};
+            if (!(r.u64(id) && r.u32(materialIndex))) return corrupt(r);
+            for (float& v : values) if (!r.f32(v)) return corrupt(r);
+            SurfaceWear wear;
+            set_surface_wear_values(wear, values);
+            const auto found = indexById.find(id);
+            if (found == indexById.end() || materialIndex >= world.objects[found->second].materials.size() || !surface_wear_valid(wear))
+                return fail(error, "invalid material wear entry"), std::nullopt;
+            world.objects[found->second].materials[materialIndex].wear = wear;
+        }
+        if (!r.finish()) return corrupt(r);
+    }
+
     if (const auto* bytes = section(kMaterialNormalMapSection)) {
         Reader r(*bytes, kMaterialNormalMapSection, limits_);
         std::uint32_t count{};
@@ -2136,7 +2178,7 @@ std::optional<GameSaveData> GameSaveCodec::from_document(const SaveGameDocument&
                 name != kScriptSection && name != kGameplaySection && name != kCameraSection &&
                 name != kAnimationSection && name != kRagdollSection && name != kHairSection && name != kClockSection && name != kRootMotionSection && name != kAxisSection &&
                 name != kMaterialOpticsSection && name != kMaterialNormalMapSection && name != kMaterialTextureSection && name != kMaterialDisplacementSection && name != kMaterialRulesSection && name != kSurfaceMarksSection && name != kMaterialSurfaceDetailSection &&
-                name != kMaterialSheenSection && name != kMaterialIridescenceSection && name != kRigSection)
+                name != kMaterialSheenSection && name != kMaterialIridescenceSection && name != kMaterialWearSection && name != kRigSection)
                 return fail(error, "save has an unknown engine section '" + name + "'"), std::nullopt;
             continue;
         }

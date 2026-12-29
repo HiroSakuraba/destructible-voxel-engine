@@ -55,6 +55,7 @@ public:
     // First surface record of instance i; add the submesh index.
     [[nodiscard]] std::uint32_t first_surface(std::size_t instance) const noexcept { return firstSurface_[instance]; }
     [[nodiscard]] std::uint32_t light_count() const noexcept { return lightCount_; }
+    [[nodiscard]] bool worn() const noexcept { return worn_; }   // some surface has scratches, flakes, ...
 
 private:
     struct Tree {
@@ -80,6 +81,7 @@ private:
     std::uint32_t picture(const std::uint8_t* rgba, std::uint32_t width, std::uint32_t height, std::uint64_t key, std::uint32_t most, bool heights,
                           std::uint32_t& packedSize);
 
+    bool worn_{};
     std::map<std::uint64_t, Tree> trees_;
     std::map<std::uint64_t, Pose> poses_;
     std::vector<std::pair<std::size_t, std::size_t>> bent_;   // rows of bulk_ written over in this build: first, how many

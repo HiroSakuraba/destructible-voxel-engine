@@ -20,7 +20,7 @@
 #include <iomanip>
 namespace dve::editor {
 namespace {
-constexpr std::array<MaterialPresetControl, unsigned(MaterialPresetProperty::Count)> controls{{
+constexpr std::array<MaterialPresetControl, unsigned(MaterialPresetProperty::Wear)> plainControls{{
     {MaterialPresetProperty::ColorR,"Color R","linear","Pigment for dielectric; reflectance for metal",0,1,.025F,false},
     {MaterialPresetProperty::ColorG,"Color G","linear","Pigment for dielectric; reflectance for metal",0,1,.025F,false},
     {MaterialPresetProperty::ColorB,"Color B","linear","Pigment for dielectric; reflectance for metal",0,1,.025F,false},
@@ -67,6 +67,13 @@ constexpr std::array<MaterialPresetControl, unsigned(MaterialPresetProperty::Cou
     {MaterialPresetProperty::DisplacementDepth,"Displacement depth","m","How deep the height map or surface pattern carves voxel faces (capped at half a voxel); 0 is off",0,10,.005F,false},
     {MaterialPresetProperty::DisplacementMode,"Displacement mode","","0 traced (real relief: outlines, shadows), 1 parallax (shading only)",0,1,1,false}
 }};
+const std::array<MaterialPresetControl, unsigned(MaterialPresetProperty::Count)> controls=[]{
+    std::array<MaterialPresetControl, unsigned(MaterialPresetProperty::Count)> all{};std::copy(plainControls.begin(),plainControls.end(),all.begin());
+    unsigned i=unsigned(MaterialPresetProperty::Wear);for(const auto& d:surface_wear_dials()){all[i]={MaterialPresetProperty(i),d.label,d.unit,d.help,d.minimum,d.maximum,d.step,false};++i;}
+    return all;
+}();
+bool is_wear(MaterialPresetProperty p){return unsigned(p)>=unsigned(MaterialPresetProperty::Wear)&&unsigned(p)<unsigned(MaterialPresetProperty::Count);}
+float SurfaceWear::* wear_value(MaterialPresetProperty p){return surface_wear_dials()[unsigned(p)-unsigned(MaterialPresetProperty::Wear)].value;}
 std::string lower(std::string_view s) { std::string r(s); for(char& c:r)c=char(std::tolower(static_cast<unsigned char>(c))); return r; }
 void physical(VoxelMaterialDefinition& to,const VoxelMaterialDefinition& from) {
     to.densityKilogramsPerCubicMeter=from.densityKilogramsPerCubicMeter;
@@ -77,6 +84,7 @@ bool fail(std::string* e,std::string message){if(e)*e=std::move(message);return 
 }
 std::span<const MaterialPresetControl> material_preset_controls(){return controls;}
 float material_preset_value(const VoxelMaterialDefinition& m, MaterialPresetProperty p){
+    if(is_wear(p))return m.wear.*wear_value(p);
     switch(p){
 #define VALUE(P,V) case MaterialPresetProperty::P:return m.V;
     VALUE(ColorR,baseColor.x) VALUE(ColorG,baseColor.y) VALUE(ColorB,baseColor.z)
@@ -101,6 +109,12 @@ bool set_material_preset_value(VoxelMaterialDefinition& m,MaterialPresetProperty
     const auto i=unsigned(p); if(i>=controls.size()||!std::isfinite(v)||v<controls[i].minimum||v>controls[i].maximum)
         return fail(e,"Value outside the displayed finite range");
     auto edited=m;
+    if(is_wear(p)){
+        edited.wear.*wear_value(p)=v;
+        if(!surface_wear_valid(edited.wear))return fail(e,"These wear settings do not go together");
+        m=std::move(edited);if(!m.preset.id.empty())m.preset.overrides|=material_preset_override_bit(p);
+        return true;
+    }
     const bool integer=p==MaterialPresetProperty::Pattern||p==MaterialPresetProperty::DetailSpace||p==MaterialPresetProperty::PatternSeed||p==MaterialPresetProperty::DisplacementMode;
     if(integer&&std::floor(v)!=v)return fail(e,"This control requires an integer");
     switch(p){
@@ -138,7 +152,7 @@ SET(ScatterDistance,subsurfaceScatterDistanceMeters) SET(ScatterR,subsurfaceColo
         else if(v<=0&&m.shadingModel==MaterialShadingModel::Subsurface)m.shadingModel=MaterialShadingModel::StandardPBR;
     }
     m.transparent=m.transmission>0||m.blendMode==MaterialBlendMode::Translucent;
-    if(!m.preset.id.empty())m.preset.overrides|=std::uint64_t(1)<<i;
+    if(!m.preset.id.empty())m.preset.overrides|=material_preset_override_bit(p);
     return true;
 }
 bool validate_material_preset(const MaterialPresetAsset& a,std::string* e){
@@ -232,6 +246,7 @@ MaterialPresetCapability material_preset_capability(const MaterialPresetAsset& a
             return {MaterialPresetSupport::Unavailable,"GPU glass requires a clear, unlayered dielectric with full transmission"};
         return {MaterialPresetSupport::Approximate,"Live GPU clear polygon transport; closed geometry and untextured PBR receivers required; voxel/native viewport parity unverified"};
     }
+    if(material_has_wear(a.defaults))return {MaterialPresetSupport::Supported,"Scratches, flakes and wax run in the live shader on polygons and voxels"};
     for(auto f:a.requirements)if(f==MaterialPresetFeature::SurfaceDetail)return {MaterialPresetSupport::Approximate,"Live GPU polygon pass supports metric color/roughness/bump; voxel and native viewport parity remain unverified"};
     return {MaterialPresetSupport::Approximate,"GPU PBR foundations exist; this preset has not passed backend acceptance"};
 }
@@ -242,7 +257,12 @@ bool reset_material_preset_property(VoxelMaterialDefinition& m,const MaterialPre
     const auto* a=catalog.find(m.preset.id);
     if(!a||a->revision!=m.preset.revision)return fail(e,"Original preset revision unavailable; explicitly update before reset");
     if(!set_material_preset_value(m,p,material_preset_value(a->defaults,p),e))return false;
-    m.preset.overrides&=~(std::uint64_t(1)<<unsigned(p));return true;
+    const auto bit=material_preset_override_bit(p);
+    for(unsigned i=0;i<unsigned(MaterialPresetProperty::Count);++i){   // others of the same bit that still differ keep it
+        const auto q=MaterialPresetProperty(i);
+        if(q!=p&&material_preset_override_bit(q)==bit&&material_preset_value(m,q)!=material_preset_value(a->defaults,q))return true;
+    }
+    m.preset.overrides&=~bit;return true;
 }
 bool update_material_preset(VoxelMaterialDefinition& m,const MaterialPresetAsset& a,bool preserve,std::string* e){
     if(m.preset.id!=a.id)return fail(e,"Preset IDs differ");
@@ -255,7 +275,7 @@ bool update_material_preset(VoxelMaterialDefinition& m,const MaterialPresetAsset
         const float bump=(m.preset.overrides&bumpBit)?m.surfaceDetail.bumpHeightMeters:next.surfaceDetail.bumpHeightMeters;
         next.surfaceDetail.bumpHeightMeters=0;
         for(unsigned i=0;i<unsigned(MaterialPresetProperty::Count);++i)
-            if(i!=unsigned(MaterialPresetProperty::BumpHeight)&&(m.preset.overrides&(std::uint64_t(1)<<i)))
+            if(i!=unsigned(MaterialPresetProperty::BumpHeight)&&(m.preset.overrides&material_preset_override_bit(MaterialPresetProperty(i))))
                 if(!set_material_preset_value(next,MaterialPresetProperty(i),material_preset_value(m,MaterialPresetProperty(i)),e))return false;
         next.surfaceDetail.bumpHeightMeters=bump;
         if(!material_surface_detail_valid(next.surfaceDetail))return fail(e,"Updated scale and bump are incompatible");
@@ -357,6 +377,15 @@ MaterialPresetCatalog MaterialPresetCatalog::starter(){
     foam.defaults.surfaceDetail.colorVariation=.06F;foam.defaults.surfaceDetail.roughnessVariation=.06F;
     foam.requirements.push_back(MaterialPresetFeature::Subsurface);foam.requirements.push_back(MaterialPresetFeature::SurfaceDetail);
     foam.tags+=" froth shaving porous scattering";foam.description="Opaque effective scattering material for dense foam, with metric surface breakup. Individual cells, silhouettes, wet froth and fluid motion require geometry or simulation.";put(std::move(foam));
+    // Scratches, flakes, chips, wax and the rest (dve/surface_wear.hpp)
+    for(const auto& look:surface_wear_looks()){
+        MaterialPresetAsset a;a.id=std::string("dve.wear.")+look.name;a.name=look.label;a.family=look.family;
+        a.tags=std::string(look.family)+" "+look.label+" "+look.name+" scratch scratched wear worn";
+        a.defaults=make_surface_wear_material(look);a.defaults.name=a.name;a.requirements={MaterialPresetFeature::Opaque};
+        if(a.defaults.clearCoat>0)a.requirements.push_back(MaterialPresetFeature::ClearCoat);
+        a.description="Wear worked out where it is seen: no pictures, no repeat, sharp at any distance, on polygons and voxels. Every dial below belongs to it.";
+        put(std::move(a));
+    }
     return c;
 }
 }

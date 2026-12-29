@@ -199,6 +199,10 @@ void mark_polygon_asset_bent(const CookedPolygonAsset& source, CookedPolygonAsse
     const PolygonCookOptions& polygonOptions = {},
     std::vector<ImportDiagnostic>* diagnostics = nullptr);
 
+// Glass that throws a picture (dve/caustic_lens.hpp) as a mesh. It lies level, the picture's way up towards -z.
+struct CausticLens;
+[[nodiscard]] CookedPolygonAsset caustic_lens_polygons(const CausticLens& lens);
+
 // The bytes write_dmesh() would store, for formats that embed meshes.
 [[nodiscard]] std::optional<std::vector<std::byte>> encode_dmesh(
     const CookedPolygonAsset& asset, std::string* error = nullptr);

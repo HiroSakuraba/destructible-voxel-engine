@@ -53,6 +53,9 @@ void HitPrim(uint i, float3 o, float3 d, inout Hit h) {
         if (tn > tf) return;
     }
     if (p.dome > 0) { float a, b; if (!DomeSpan(p, r, d, a, b)) return; if (a > tn) { tn = a; n = DomeNormal(p, DomeSpace(p, r + d * a)); } tf = min(tf, b); if (tn > tf) return; }
+#ifdef DVE_CRYSTAL_RELIEF
+    if (p.dome < 0) { float3 m; const float over = ReliefOver(p, r + d * max(tn, 0), m); if (over < 0 && tn > 0) { float t = tn; if (!ReliefMeet(p, r, d, -1, t, m) || t < tn || t > tf) return; tn = t; n = m; } }
+#endif
     if (p.chipCount > 0) { // go on through the hollows
         float t = max(tn, 0); bool inHollow = false;
         for (int pass = 0; pass < 3; ++pass) {
@@ -93,6 +96,9 @@ bool InsidePrim(uint i, float3 x) {
     if (p.planeCount == 0) return dot(r, r) < p.halfW * p.halfW;
     for (uint k = 0; k < p.planeCount; ++k) { float4 q = planes[p.planeStart + k]; if (dot(q.xyz, r) > q.w - 2e-6F) return false; }
     if (p.dome > 0) { if (DomeGauge(p, r) > -2e-6F) return false; }
+#ifdef DVE_CRYSTAL_RELIEF
+    if (p.dome < 0) { float3 m; if (ReliefOver(p, r, m) < 2e-6F) return false; }
+#endif
     return !Chipped(p, r);
 }
 // Another clear crystal containing x; one of the same mineral wins.

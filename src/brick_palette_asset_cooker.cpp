@@ -95,6 +95,7 @@ void hash_material(std::uint64_t& hash, const VoxelMaterialDefinition& material)
         hash_integer(hash, material.displacementMode);
     }
     if (material_has_rules(material)) hash_integer(hash, material_rules_hash(material));
+    if (material_has_wear(material)) hash_integer(hash, surface_wear_hash(material.wear));
 }
 
 [[nodiscard]] std::uint64_t brick_id(std::uint64_t objectId, BrickKey key) noexcept {

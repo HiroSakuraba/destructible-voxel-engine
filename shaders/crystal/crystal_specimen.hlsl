@@ -11,6 +11,7 @@
 // The same shader draws the voxel version: with frame.grid set, rays step through voxels, and
 // each voxel bends and reflects light like the crystal face it stands for.
 // ============================================================================
+#define DVE_CRYSTAL_RELIEF
 #include "common/mineral_trace.hlsli"
 
 [[vk::binding(8)]] RWStructuredBuffer<float4> image; // summed colour and count, then summed first normal and squared brightness, then summed first colour

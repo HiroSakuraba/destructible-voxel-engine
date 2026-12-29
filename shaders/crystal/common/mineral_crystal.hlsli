@@ -191,6 +191,21 @@ bool DomeSpan(Prim p, float3 r, float3 d, out float near_, out float far_) {
     float3 a = DomeSpace(p, r), b = DomeSpace(p, d); if (DomeRound(p) > 0) { far_ = 0; return RoundMeet(p, a, b, -1, near_) && RoundMeet(p, a, b, 1, far_); } float bb = dot(b, b), ab = dot(a, b), q = ab * ab - bb * (dot(a, a) - 1); near_ = far_ = 0; if (q < 0) return false; q = sqrt(q); near_ = (-ab - q) / bb; far_ = (-ab + q) / bb; return true;
 }
 
+// ---- a face that rises and falls (CrystalRelief in mineral_specimens.hpp): the first one --------------------------
+#ifdef DVE_CRYSTAL_RELIEF
+float3 ReliefAt(Prim p, float2 on) { // how much is missing under the plane, and its slope
+    const uint row = p.planeStart + p.planeCount; const float n = planes[row].x; const float2 g = clamp((on / planes[row].y * .5F + .5F) * n, 0, n - .001F), f = frac(g); const uint side = uint(n) + 1, k = row + 1 + uint(g.y) * side + uint(g.x);
+    return lerp(lerp(planes[k].xyz, planes[k + 1].xyz, f.x), lerp(planes[k + side].xyz, planes[k + side + 1].xyz, f.x), f.y);
+}
+// Along a ray: how high above the uneven face, and its way out
+float ReliefOver(Prim p, float3 r, out float3 n) { const float3 h = ReliefAt(p, float2(dot(r, p.u), dot(r, p.v))); const float4 q = planes[p.planeStart]; n = q.xyz + p.u * h.y + p.v * h.z; return q.w - dot(q.xyz, r) - h.x; }
+// From t, outside glass or at its edge, to the uneven face; `side` 1 on the way out, -1 on the way in
+bool ReliefMeet(Prim p, float3 r, float3 d, float side, inout float t, out float3 n) {
+    [loop] for (int i = 0; i < 7 + gMore; ++i) { const float e = ReliefOver(p, r + d * t, n), k = dot(n, d); if (k * side < 1e-4F) return false; t += e / k; if (abs(e) < 2e-7F * p.halfW) break; }
+    n = normalize(n); return true;
+}
+#endif
+
 // ---- inside a crystal ---------------------------------------------------------
 DVE_KEPT float ExitCrystal(uint i, float3 o, float3 d, out float3 n) {
     Prim p = prims[i]; float3 r = o - p.center; float tf = 1e30F; n = d;
@@ -198,6 +213,9 @@ DVE_KEPT float ExitCrystal(uint i, float3 o, float3 d, out float3 n) {
     for (uint k = 0; k < p.planeCount; ++k) { float4 q = planes[p.planeStart + k]; float dn = dot(q.xyz, d); if (dn > 1e-9F) { float t = (q.w - dot(q.xyz, r)) / dn; if (t < tf) { tf = t; n = q.xyz; } } }
     if (p.dome > 0 && DomeRound(p) > 0) { float b; if (RoundMeet(p, DomeSpace(p, r), DomeSpace(p, d), 1, b) && b < tf) { tf = max(b, 0); n = DomeNormal(p, DomeSpace(p, r + d * tf)); } }
     else if (p.dome > 0) { float a, b; if (DomeSpan(p, r, d, a, b) && b < tf) { tf = b; n = DomeNormal(p, DomeSpace(p, r + d * b)); } }
+#ifdef DVE_CRYSTAL_RELIEF
+    if (p.dome < 0) { float3 m; float t = tf; if (ReliefOver(p, r + d * t, m) < 0 && ReliefMeet(p, r, d, 1, t, m)) { tf = min(tf, t); n = m; } else if (dot(n, planes[p.planeStart].xyz) > .999F) n = normalize(m); }
+#endif
     for (uint c = 0; c < p.chipCount; ++c) { float4 q = planes[p.flawStart + c * 2]; float3 w = r - q.xyz; float b = dot(w, d), e = dot(w, w) - q.w * q.w; if (e <= 0 || b >= 0) continue; float s = b * b - e; if (s <= 0) continue; float t = -b - sqrt(s); if (t < tf) { tf = t; n = -(w + d * t) / q.w; } }
     return max(tf, 0);
 }

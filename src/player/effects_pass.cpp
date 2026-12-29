@@ -13,7 +13,7 @@ EffectsPass::~EffectsPass() {
     std::string ignored;
     if (group_) (void)device_->destroy_bind_group(group_, &ignored);
     if (constants_) (void)device_->destroy_buffer(constants_, &ignored);
-    if (pipeline_) (void)device_->destroy_graphics_pipeline(pipeline_, &ignored);
+    for (const auto pipeline : pipelines_) if (pipeline) (void)device_->destroy_graphics_pipeline(pipeline, &ignored);
     if (layout_) (void)device_->destroy_bind_group_layout(layout_, &ignored);
 }
 
@@ -51,7 +51,8 @@ bool EffectsPass::resize(std::uint32_t width, std::uint32_t height, std::string*
 
 bool EffectsPass::record(const EffectsFrame& frame, std::string* error) {
     using rhi::ResourceState;
-    if (!pipeline_) {
+    auto& pipeline = pipelines_[frame.worn ? 1U : 0U];
+    if (!pipeline) {
         constexpr auto fragment = rhi::ShaderStage::Fragment;
         rhi::BindGroupLayoutDesc layout;
         layout.debugName = "player effects layout";
@@ -65,16 +66,16 @@ bool EffectsPass::record(const EffectsFrame& frame, std::string* error) {
         rhi::GraphicsPipelineDesc desc;
         desc.debugName = "player effects";
         desc.vertexBytecode = bytes(shader_blobs::player_present_vs());
-        desc.fragmentBytecode = bytes(shader_blobs::player_effects_ps());
+        desc.fragmentBytecode = bytes(frame.worn ? shader_blobs::player_effects_worn_ps() : shader_blobs::player_effects_ps());
         desc.bindGroupLayouts = {layout_};
         desc.colorFormat = rhi::TextureFormat::RGBA16Float;
         desc.depthFormat = std::nullopt;
         desc.cullMode = rhi::CullMode::Disabled;
         desc.depthTest = false;
         desc.depthWrite = false;
-        pipeline_ = device_->create_graphics_pipeline(desc, error);
-        if (!pipeline_) return false;
-        constants_ = device_->create_buffer({sizeof(EffectsConstants), rhi::BufferUsage::Constant, rhi::MemoryDomain::Upload, "player effects constants", ResourceState::ShaderRead}, error);
+        pipeline = device_->create_graphics_pipeline(desc, error);
+        if (!pipeline) return false;
+        if (!constants_) constants_ = device_->create_buffer({sizeof(EffectsConstants), rhi::BufferUsage::Constant, rhi::MemoryDomain::Upload, "player effects constants", ResourceState::ShaderRead}, error);
         if (!constants_) return false;
     }
     // The pictures were drawn with constants of their own, so earlier work is finished by now
@@ -116,7 +117,7 @@ bool EffectsPass::record(const EffectsFrame& frame, std::string* error) {
         rhi::RenderPassDesc pass;
         pass.debugName = "player effects";
         pass.colors.push_back({frame.target, first, 0.0F, 0.0F, 0.0F, 1.0F});
-        if ((first && !pictures(true)) || !device_->begin_render_pass(commands, pass, error) || !device_->bind_graphics_pipeline(commands, pipeline_, error) ||
+        if ((first && !pictures(true)) || !device_->begin_render_pass(commands, pass, error) || !device_->bind_graphics_pipeline(commands, pipeline, error) ||
             !device_->bind_graphics_bind_group(commands, 0U, group_, error) ||
             !device_->set_viewport(commands, {0.0F, 0.0F, static_cast<float>(width_), static_cast<float>(height_), 0.0F, 1.0F}, error) ||
             !device_->set_scissor(commands, {static_cast<std::int32_t>(x0), static_cast<std::int32_t>(y0), x1 - x0, y1 - y0}, error) ||

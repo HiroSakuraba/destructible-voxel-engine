@@ -18,6 +18,9 @@ DVE_LIVE_BIND(7,0) StructuredBuffer<uint4> gEffectsBulk : register(t48);
 #include "common/surface_tables.hlsli"
 #include "common/surface_extras.hlsli"
 #include "common/live_material_sampling.hlsli"
+// Scratches, flakes, wax and the rest (dve/surface_wear.hpp) at this pixel
+static bool gWorn = false;
+#include "common/worn_surface.hlsli"
 DVE_LIVE_BIND(14,3) StructuredBuffer<uint> gLayerData : register(t37);
 #include "common/layered_surface.hlsli"
 DVE_LIVE_IMAGE(0,2) TextureCube<float4> gDiffuseIrradiance : register(t18);
@@ -288,6 +291,8 @@ float4 main(float4 position : SV_Position, float3 worldPosition : TEXCOORD0,
     // to where the pictures should be read). The triangle keeps its place for shadow maps and depth.
     const uint surface = (uint)gObjectMaterialParameters.w;
     const float3 faceNormal = normalize(normal), facePosition = objectPosition;
+    const float wearBlur = 0.5F * max(length(ddx(objectPosition)), length(ddy(objectPosition)));
+    float coat = material.clearCoat, coatRoughness = material.clearCoatRoughness;
     float reliefSun = 1.0F, specular = material.specular;
     float2 surfaceExtras = 0.0F.xx;   // anti-tiling band, relief depth
     [branch] if (surface != 0u) surfaceExtras = FrameFloat(SurfaceRow(surface) + 7u).yz;
@@ -392,6 +397,17 @@ float4 main(float4 position : SV_Position, float3 worldPosition : TEXCOORD0,
         }
         baseColor = s.baseColor; alpha = s.opacity; shadingNormal = s.normal; metallic = s.metallic; roughness = s.roughness; specular = s.specular; emissive = s.emissive;
     }
+    uint wearRow = 0u;
+    [branch] if (surface != 0u) wearRow = FrameRow(SurfaceRow(surface) + 15u).w;
+    [branch] if (wearRow != 0u) {
+        gWorn = true;
+        LoadWear(wearRow);
+        PlaceWear(objectPosition, (float3x3)gObjectToWorld, faceNormal, gShadowTurn / 6.2831853F, wearBlur);
+        const WornSurface worn = WearSurface(gWear, gWearSkin, baseColor, metallic, roughness, coat, coatRoughness);
+        baseColor = worn.base; metallic = worn.metallic; roughness = worn.roughness; coat = worn.coat; coatRoughness = worn.coatRoughness;
+        const float side = dot(shadingNormal, faceNormal) < 0.0F ? -1.0F : 1.0F;
+        shadingNormal = normalize(shadingNormal + side * (normalize(gWearU) * gWearSkin.leanX + normalize(gWearV) * gWearSkin.leanY));
+    }
     [branch] if (gWet.x > 0.0F) WetGround(baseColor, roughness, shadingNormal, specular, metallic, worldPosition, faceNormal, distance(gCameraWorldPosition.xyz, worldPosition));
     float infrared = 0.0F;
     if (gBand.x > 0.5F && gBand.x < 1.5F) { infrared = InfraredOf(baseColor, 0.0F, -1.0F); baseColor = InfraredChannels(infrared, baseColor); emissive = InfraredChannels(max(emissive.r, max(emissive.g, emissive.b)), emissive); }
@@ -437,7 +453,7 @@ float4 main(float4 position : SV_Position, float3 worldPosition : TEXCOORD0,
     if (glows) return gEnvironmentParameters.y < -3.5F ? float4(emissive, carried) : float4(emissive * exp2(clamp(gEnvironmentParameters.z,-32.0F,32.0F)) * finiteMappingUse, alpha);
     SurfaceLayers layers = NoSurfaceLayers();
     [branch] if (surface != 0u) layers = LoadSurfaceLayers(surface);
-    if (material.shadingModel == kShadingModelClearCoat) { layers.clearCoat = material.clearCoat; layers.clearCoatRoughness = material.clearCoatRoughness; }
+    if (material.shadingModel == kShadingModelClearCoat) { layers.clearCoat = coat; layers.clearCoatRoughness = coatRoughness; }
     const float3 V = normalize(gCameraWorldPosition.xyz-worldPosition);
     // Ambient occlusion scales the image-based diffuse light and, through the BRDF's specular
     // occlusion term, the reflections; never the direct sun. The AO image has the size of the
@@ -464,56 +480,52 @@ float4 main(float4 position : SV_Position, float3 worldPosition : TEXCOORD0,
         const float open = saturate(pow(facing + ambientOcclusion, exp2(-16.0F * saturate(roughness) - 1.0F)) - 1.0F + ambientOcclusion);
         ibl = max(0.0F.xxx, ibl + mirrored * (f0 * split.x + split.y * saturate(50.0F * f0.g)) * open * (FilmTint(layers, facing, layers.baseIor) - 1.0F));
     }
-    if(material.clearCoat>0){
+    if(coat>0){
         float fresnel=.04F+.96F*pow(1-saturate(dot(shadingNormal,V)),5);
-        float3 coat=EvaluateLiveImageBasedLighting(
-            shadingNormal,V,0.0F.xxx,0.0F,material.clearCoatRoughness,
+        float3 mirrored=EvaluateLiveImageBasedLighting(
+            shadingNormal,V,0.0F.xxx,0.0F,coatRoughness,
             0.5F,1.0F,float4(0.0F,0.0F,0.0F,0.0F),worldPosition);
-        ibl=ibl*(1-saturate(material.clearCoat)*fresnel)+coat*saturate(material.clearCoat);
+        ibl=ibl*(1-saturate(coat)*fresnel)+mirrored*saturate(coat);
     }
     ibl*=ambientGain;
     // Directional shadow maps attenuate direct sunlight only, never the environment integral.
-    float3 sun = 0.0F.xxx;
-    if (gSunDirectionIntensity.w > 0.0F) {
-        const float3 L = normalize(gSunDirectionIntensity.xyz);
-        const float3 geometricNormal = faceNormal;
-        // Back-facing geometry (culling is off) shades with the side facing the camera.
-        const float3 facing = dot(geometricNormal, V) < 0.0F ? -geometricNormal : geometricNormal;
-        const float3 N = dot(shadingNormal, facing) < 0.0F ? -shadingNormal : shadingNormal;
-        const float3 shadowPosition = surfaceExtras.y > 0.0F ? mul(gObjectToWorld, float4(facePosition, 1.0F)).xyz : worldPosition;
-        const float3 radiance = gSunColorShadowStrength.rgb * gSunDirectionIntensity.w;
-        if (dot(facing, L) > 0.0F) {
-            const float visibility = min(reliefSun, LiveSunVisibility(shadowPosition, facing));
-            const DirectLobes lit = ShadeLayeredDirect(N, V, L, radiance * visibility, baseColor, metallic, roughness, specular, layers);
-            sun = lit.diffuse + lit.specular;
+    float3 sun = 0.0F.xxx, local = 0.0F.xxx;
+    // Back-facing geometry (culling is off) shades with the side facing the camera.
+    const float3 facing = dot(faceNormal, V) < 0.0F ? -faceNormal : faceNormal;
+    const float3 N = dot(shadingNormal, facing) < 0.0F ? -shadingNormal : shadingNormal;
+    const float3 shadowPosition = surfaceExtras.y > 0.0F ? mul(gObjectToWorld, float4(facePosition, 1.0F)).xyz : worldPosition;
+    const bool traced = gEnvironmentParameters.y < -3.5F; // rays do the sun, but for what they do not know: scratches
+    // The sun, four points, four lamps: one loop, so that the shading is in the shader once
+    [loop] for (uint i = 0u; i < 9u; ++i) {
+        float3 L = 0.0F.xxx, shine = 0.0F.xxx;
+        if (i == 0u) {
+            if (gSunDirectionIntensity.w <= 0.0F || (traced && !gWorn)) continue;
+            L = normalize(gSunDirectionIntensity.xyz);
+            if (dot(facing, L) > 0.0F) shine = gSunColorShadowStrength.rgb * gSunDirectionIntensity.w * min(reliefSun, LiveSunVisibility(shadowPosition, facing));
+        } else if (i < 5u) {
+            if (i > min((uint)gPointLightCount.x, 4u)) continue;
+            const float3 offset = gPointLightPosition[i - 1u].xyz - worldPosition;
+            const float squared = dot(offset, offset), radius = gPointLightPosition[i - 1u].w;
+            L = offset / sqrt(max(squared, 1.0e-8F));
+            shine = gPointLightIntensity[i - 1u].rgb / (squared + radius * radius);
+        } else {
+            if (gLamp[(i - 5u) * 4u].w <= 0.0F) continue;
+            shine = LampHere(i - 5u, worldPosition, facing, L);
         }
-        if (material.shadingModel == kShadingModelTwoSidedFoliage) {
-            const float wrap = saturate(material.foliageWrap), behind = saturate((-dot(N, L) + wrap) / (1.0F + wrap));
-            if (behind > 0.0F)
-                sun += MaterialFoliageColorRGB(material) * radiance * (behind * saturate(material.foliageTransmittance) / kPi) *
-                       LiveSunVisibility(shadowPosition, dot(facing, L) < 0.0F ? -facing : facing);
-        }
+        if (dot(facing, L) <= 0.0F || !any(shine > 0.0F)) continue;
+        const DirectLobes lit = ShadeLayeredDirect(N, V, L, shine, baseColor, metallic, roughness, specular, layers);
+        float3 all = lit.diffuse + lit.specular;
+        [branch] if (gWorn) all = (traced && i == 0u ? 0.0F.xxx : lit.diffuse + lit.specular * WearKeeps(gWear)) + shine * WornLight(N, V, L, baseColor, metallic, coat);
+        if (i == 0u && !traced) sun = all; else local += all;
     }
-
-    float3 local = 0.0F.xxx;
-    [loop] for (uint i = 0u; i < min((uint)gPointLightCount.x, 4u); ++i) {
-        const float3 offset = gPointLightPosition[i].xyz - worldPosition;
-        const float squared = dot(offset, offset);
-        const float3 geometricNormal = faceNormal;
-        const float3 facing = dot(geometricNormal, V) < 0.0F ? -geometricNormal : geometricNormal;
-        const float3 N = dot(shadingNormal, facing) < 0.0F ? -shadingNormal : shadingNormal;
-        const float radius = gPointLightPosition[i].w;
-        if (dot(facing, offset) > 0.0F) {
-            const DirectLobes lit = ShadeLayeredDirect(N, V, offset / sqrt(max(squared, 1.0e-8F)), gPointLightIntensity[i].rgb / (squared + radius * radius),
-                                                       baseColor, metallic, roughness, specular, layers);
-            local += lit.diffuse + lit.specular;
-        }
+    if (material.shadingModel == kShadingModelTwoSidedFoliage && gSunDirectionIntensity.w > 0.0F && !traced) {
+        const float3 L = normalize(gSunDirectionIntensity.xyz);
+        const float wrap = saturate(material.foliageWrap), behind = saturate((-dot(N, L) + wrap) / (1.0F + wrap));
+        if (behind > 0.0F)
+            sun += MaterialFoliageColorRGB(material) * gSunColorShadowStrength.rgb * (gSunDirectionIntensity.w * behind * saturate(material.foliageTransmittance) / kPi) *
+                   LiveSunVisibility(shadowPosition, dot(facing, L) < 0.0F ? -facing : facing);
     }
     local += LiveBlackLight(worldPosition, shadingNormal, baseColor, V);
-    [loop] for (uint k = 0u; k < 4u; ++k) if (gLamp[k * 4u].w > 0.0F) {
-        const float3 facing = dot(faceNormal, V) < 0.0F ? -faceNormal : faceNormal, N = dot(shadingNormal, facing) < 0.0F ? -shadingNormal : shadingNormal; float3 toLamp; const float3 shine = LampHere(k, worldPosition, facing, toLamp);
-        if (dot(facing, toLamp) > 0.0F && any(shine > 0.0F)) { const DirectLobes lit = ShadeLayeredDirect(N, V, toLamp, shine, baseColor, metallic, roughness, specular, layers); local += lit.diffuse + lit.specular; }
-    }
     if (gBand.z > 0.0F && gBand.x > 0.5F && gBand.x < 1.5F) local += baseColor * (InfraredLamp(worldPosition, dot(shadingNormal, V) < 0.0F ? -shadingNormal : shadingNormal, 0.1F) / kPi);
     const float scatters = 1.0F - metallic * (1.0F - saturate(1.6F * roughness)); // brushed and dull metal spreads light nearly as paint does
     if (scatters > 0.01F) local += baseColor * (scatters / kPi) * LightThroughCrystals(worldPosition, dot(shadingNormal, V) < 0.0F ? -shadingNormal : shadingNormal);

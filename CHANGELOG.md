@@ -1,3 +1,18 @@
+# Unreleased — Glass that throws a picture
+
+- `glass:picture-disc` and `glass:picture-pane` are clear glass whose lower face bends sunlight into a picture on the table. Any picture works: `picture=FILE`. Polygons and voxels, game and film. `docs/CAUSTIC_GLASS.md`
+- In the editor, **Tools > Picture Glass > Make Glass from Picture** makes the glass from a picture of the project, as a mesh in the scene, a file for `lens=`, an `.stl` to cut or print, and a preview. `dve_cook_caustic` does the same from the command line.
+- The shape is solved by our own code (`dve/caustic_lens.hpp`): smooth, without folds or steps, and corrected by rays through the finished glass.
+- `studio:table` is a wooden table top, and `studio:window` a wall with a window that lets slanted sunlight in.
+
+# Unreleased — Worn surfaces and layered paint
+
+- Every material has dials for wear: fine scratches that light up in rings round a lamp, haze, deep scratches, chips, scrapes, gouges, fingerprints, brushed grain, tarnish and moulded trim. `docs/SURFACE_WEAR.md`
+- Layered car paint: metal flakes under a clear coat, scratches in the coat, wax over them that fills the fine ones.
+- No pictures are baked: the marks are worked out where they are seen, so they do not repeat and stay sharp close by. The same model runs in the live shader, the CPU renderers and the ray tracer, on polygons and voxels.
+- Named looks in the material presets of the editor, in the families Scratches, Worn metal, Worn plastic and Car paint.
+- `dve_render_finishes` draws them on a plate or on a car-like form; `dve_cook_scratches --look NAME` puts one on a mesh or into a material library.
+
 # Unreleased — An orange in an opal, trees with stone in them
 
 - `inside=navel-orange` grows a rough opal round an orange, broken or sawn open there; any fruit, vegetable or nut, also in jade, malachite and ocean jasper. Polygons and voxels. Presets `opal-with-an-orange`, `opal-with-an-orange-sawn`

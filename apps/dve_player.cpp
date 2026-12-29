@@ -966,6 +966,7 @@ int run(int argc, char** argv) {
         std::ifstream file(options.vegetation, std::ios::binary);
         text.assign(std::istreambuf_iterator<char>(file), {});
         if (!file) { std::cerr << "dve_player: cannot read " << options.vegetation.string() << '\n'; return kExitContentError; }
+        vegetation::add_picture_folder(std::filesystem::absolute(options.vegetation).parent_path());
         }
         std::optional<vegetation::PlantQuality> quality;
         if (!options.vegetationQuality.empty()) quality = options.vegetationQuality == "film" ? vegetation::PlantQuality::Film : vegetation::PlantQuality::Game;
@@ -1040,6 +1041,7 @@ int run(int argc, char** argv) {
             if (plants->ground) vulkanOptions.shadowDistanceMeters = std::min(vulkanOptions.shadowDistanceMeters, side * 0.75F + (plantView != nullptr ? std::hypot(plantView->position.x, plantView->position.z) : side));
         }
         if (bench) { vulkanOptions.shadowDistanceMeters = 1.2F; vulkanOptions.shadowCascades = 2U; vulkanOptions.shadowCascadeResolution = 2048U; }
+        if (plants && plants->light.shadowMeters > 0.0F) vulkanOptions.shadowDistanceMeters = plants->light.shadowMeters;
         if (options.shadowDistance > 0.0F) vulkanOptions.shadowDistanceMeters = options.shadowDistance;
         if (options.shadowResolution > 0U) vulkanOptions.shadowCascadeResolution = options.shadowResolution;
         // Windowed play keeps the compiled shaders in the save folder; runs without a window write nothing extra.

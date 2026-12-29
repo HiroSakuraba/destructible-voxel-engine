@@ -181,6 +181,21 @@ struct CrystalSkin {
     [[nodiscard]] float code(Vec3 q, float ridge) const { return worked && worked(q) ? 1.0f : 0.45f + 0.4f * ridge; } // what the shader is told: 0.05 groove .. 0.85 ridge, 1 worked
 };
 
+// A face that rises and falls, such as the lower side of glass that throws a picture (dve/caustic_lens.hpp): form[0] with -axis as
+// its way, seen along u and v from -half to half. Rays meet its true shape.
+struct CrystalRelief {
+    std::uint32_t cells{0U};
+    float         half{1.0f};
+    std::vector<std::array<float, 4>> corners{}; // (cells + 1)^2 by v, then u: how much is missing under the plane, its slope along u and v, 0
+    [[nodiscard]] std::array<float, 3> at(float u, float v) const noexcept {
+        if (cells == 0U || half == 0.0f || corners.size() < static_cast<std::size_t>(cells + 1U) * (cells + 1U)) return {};
+        const float n = static_cast<float>(cells), x = std::clamp((u / half * 0.5f + 0.5f) * n, 0.0f, n - 0.001f), y = std::clamp((v / half * 0.5f + 0.5f) * n, 0.0f, n - 0.001f);
+        const auto i = static_cast<std::size_t>(x), j = static_cast<std::size_t>(y); const float a = x - static_cast<float>(i), b = y - static_cast<float>(j); const std::size_t row = cells + 1U, k = j * row + i; std::array<float, 3> o{};
+        for (std::size_t c = 0; c < 3U; ++c) o[c] = (corners[k][c] * (1.0f - a) + corners[k + 1U][c] * a) * (1.0f - b) + (corners[k + row][c] * (1.0f - a) + corners[k + row + 1U][c] * a) * b;
+        return o;
+    }
+};
+
 struct SpecimenCrystal {
     Vec3         center{};
     CrystalFrame frame{};
@@ -198,6 +213,7 @@ struct SpecimenCrystal {
     Vec3         dome_taper{};     // makes such a stone narrower towards one side
     std::vector<float> frost{}; // for every face of `form` 0 polished to 1 as sawn; empty: as the material says
     std::shared_ptr<const CrystalSkin> skin{};
+    std::shared_ptr<const CrystalRelief> relief{}; // without dome and frost
 };
 
 // A tumbled stone: the points where |x/a|^e + |y/b|^e + |z/c|^e = (1 + taper . p)^e. Straight lines meet it twice at most, so rays follow it like a dome
@@ -717,6 +733,7 @@ inline void build_tree(std::vector<SpecimenNodeGPU>& nodes, std::vector<std::uin
             b.planes.push_back({n.x, n.y, n.z, q.d});
         }
         if (c.dome.x > 0.0f) { g.spare = 1.0f; b.planes.push_back({c.dome.x, c.dome.y, c.dome.z, c.dome_round}); if (c.dome_round > 0.0f) b.planes.push_back({c.dome_taper.x, c.dome_taper.y, c.dome_taper.z, 0.0f}); } // right after the faces
+        if (c.relief) { g.spare = -1.0f; b.planes.push_back({static_cast<float>(c.relief->cells), c.relief->half, 0.0f, 0.0f}); b.planes.insert(b.planes.end(), c.relief->corners.begin(), c.relief->corners.end()); }
         if (!c.frost.empty()) for (std::size_t k = 0; k < c.form.size(); k += 4U) { const auto at = [&](std::size_t i) { return i < c.frost.size() ? c.frost[i] : 0.0f; }; b.planes.push_back({at(k), at(k + 1U), at(k + 2U), at(k + 3U)}); } // then how rough each face is, four to a row
         g.flaw_start = static_cast<std::uint32_t>(b.planes.size());
         g.flaw_count = static_cast<std::uint32_t>(c.flaws.size());
@@ -774,6 +791,7 @@ inline void build_tree(std::vector<SpecimenNodeGPU>& nodes, std::vector<std::uin
     float d = -1.0e9f;
     for (const auto& f : c.form) d = std::max(d, dot3(f.n, q) - f.d);
     if (c.dome_round > 0.0f) d = std::max(d, Pebble{c.dome, c.dome_round, c.dome_taper}.distance(q)); else if (c.dome.x > 0.0f) d = std::max(d, (length3({q.x / c.dome.x, q.y / c.dome.y, q.z / c.dome.z}) - 1.0f) * std::min({c.dome.x, c.dome.y, c.dome.z}));
+    if (c.relief) { const auto h = c.relief->at(q.x, q.z); d = std::max(d, (h[0] - q.y - c.form.front().d) / std::sqrt(1.0f + h[1] * h[1] + h[2] * h[2])); }
     for (const auto& f : c.flaws) {
         if (f.kind != FlawKind::Chip) break;
         d = std::max(d, f.r - length3(q - f.p));
@@ -1013,6 +1031,20 @@ inline void carve_chips(PolygonMesh& m, const SpecimenCrystal& c, ChipDetail det
             for (const Vec3 p : k.positions) one.positions.push_back(c.center + f.to_world(p));
             for (const Vec3 n : k.normals) one.normals.push_back(f.to_world(n));
             form.clear();
+        } else if (c.relief) { // spokes and rings on the uneven face, straight sides, a flat back
+            const std::uint32_t rings = std::clamp(c.relief->cells / 3U, 32U, 224U), spokes = rings * 5U / 8U * 8U; const bool mirrored = dot3(cross3(f.u, f.axis), f.v) < 0.0f;
+            const float low = -form.front().d; float top = 1.0e9f; for (const auto& q : form) if (q.n.y > 0.5f) top = std::min(top, q.d / q.n.y);
+            const auto add = [&](Vec3 p, Vec3 n) { one.positions.push_back(c.center + f.to_world(p)); one.normals.push_back(f.to_world(normalize3(n))); return static_cast<std::uint32_t>(one.positions.size()) - 1U; };
+            const auto put = [&](std::uint32_t x, std::uint32_t y, std::uint32_t z) { if (mirrored) std::swap(y, z); one.triangles.insert(one.triangles.end(), {x, y, z}); };
+            const auto under = [&](float x, float z) { const auto h = c.relief->at(x, z); return add({x, low + h[0], z}, {h[1], -1.0f, h[2]}); };
+            struct Rim { float x, z; Vec3 n; }; std::vector<Rim> rim(spokes);
+            for (std::uint32_t i = 0; i < spokes; ++i) { const float a = 6.2831853f * static_cast<float>(i) / static_cast<float>(spokes), x = std::cos(a), z = std::sin(a); float t = 1.0e9f; Vec3 n{}; for (const auto& q : form) if (const float k = q.n.x * x + q.n.z * z; k > 0.1f && q.d / k < t) { t = q.d / k; n = q.n; } rim[i] = {x * t, z * t, n}; }
+            const std::uint32_t middle = under(0.0f, 0.0f), first = middle + 1U;
+            for (std::uint32_t r = 1; r <= rings; ++r) for (const Rim& e : rim) { const float t = static_cast<float>(r) / static_cast<float>(rings); (void)under(e.x * t, e.z * t); }
+            for (std::uint32_t i = 0; i < spokes; ++i) { const std::uint32_t n = (i + 1U) % spokes; put(middle, first + i, first + n); for (std::uint32_t r = 0; r + 1U < rings; ++r) { const std::uint32_t p = first + r * spokes; put(p + i, p + spokes + i, p + spokes + n); put(p + i, p + spokes + n, p + n); } }
+            const std::uint32_t edge = first + rings * spokes; for (const Rim& e : rim) (void)add({e.x, low + c.relief->at(e.x, e.z)[0], e.z}, e.n); for (const Rim& e : rim) (void)add({e.x, top, e.z}, e.n); for (const Rim& e : rim) (void)add({e.x, top, e.z}, {0, 1, 0});
+            const std::uint32_t back = add({0, top, 0}, {0, 1, 0}); for (std::uint32_t i = 0; i < spokes; ++i) { const std::uint32_t n = (i + 1U) % spokes; put(edge + i, edge + spokes + i, edge + spokes + n); put(edge + i, edge + spokes + n, edge + n); put(back, edge + 2U * spokes + n, edge + 2U * spokes + i); }
+            form.clear();
         } else if (c.dome_round > 0.0f) { // a tumbled stone, smooth all round
             constexpr std::uint32_t kRound = 192U, kUp = 96U; const Pebble pebble{c.dome, c.dome_round, c.dome_taper}; const bool mirrored = dot3(cross3(f.u, f.axis), f.v) < 0.0f;
             const auto add = [&](Vec3 way) { const Vec3 p = pebble.at(way); one.positions.push_back(c.center + f.to_world(p)); one.normals.push_back(f.to_world(pebble.normal(p))); return static_cast<std::uint32_t>(one.positions.size()) - 1U; };
@@ -1069,7 +1101,7 @@ inline void carve_chips(PolygonMesh& m, const SpecimenCrystal& c, ChipDetail det
             for (Vec3& p : ring) p = c.center + f.to_world(p);
             face(ring, f.to_world(q.n));
         }
-        if (!c.skin) carve_chips(one, c, chips);
+        if (!c.skin && !c.relief) carve_chips(one, c, chips);
         const auto first = static_cast<std::uint32_t>(m.positions.size());
         m.positions.insert(m.positions.end(), one.positions.begin(), one.positions.end());
         m.normals.insert(m.normals.end(), one.normals.begin(), one.normals.end());

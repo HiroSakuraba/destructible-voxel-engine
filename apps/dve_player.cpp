@@ -49,6 +49,9 @@
 #endif
 #include "dve/player/player_renderer.hpp"
 #include "dve/player/stream_placements.hpp"
+#if defined(DVE_PLAYER_HAVE_RAYSYNAPSE)
+#include "../src/player/raysynapse_renderer.hpp"
+#endif
 #include "dve/scene_looks.hpp"
 #if defined(DVE_PLAYER_HAVE_VULKAN)
 #include "dve/player/vulkan_player_renderer.hpp"
@@ -133,7 +136,7 @@ window / rendering
   --render-size WxH         CPU render resolution (default 480x270 x settings renderScale)
   --render-scale f          render at window size x f instead of a fixed size
   --threads N               CPU render threads (0 = all cores, default)
-  --renderer cpu|vulkan     renderer backend (default cpu). vulkan: GPU raster + swapchain;
+  --renderer cpu|vulkan|raysynapse   renderer backend (default cpu). RaySynapse: optional Windows D3D12;
                             DVE_VULKAN_VALIDATION=1 enables the Khronos validation layer
   --draw-hidden             vulkan: also draw what neither the camera nor a shadow map can see (same picture;
                             to measure what leaving it out saves)
@@ -268,6 +271,7 @@ struct Options {
     std::uint32_t threads{0};
     CpuRenderQuality quality{CpuRenderQuality::Fast};
     bool vulkan{};
+    bool raysynapse{};
     bool vsync{true};
     std::filesystem::path vegetation{};
     std::filesystem::path bakedShadows{}; // kept there between runs
@@ -404,7 +408,12 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
                 return bad("--quality must be fast, balanced or reference");
             options.qualityGiven = true;
         } else if (argument == "--renderer") {
-            if (!(v = value()) || (*v != "cpu" && *v != "vulkan")) return bad("--renderer must be cpu or vulkan");
+            if (!(v = value()) || (*v != "cpu" && *v != "vulkan" && *v != "raysynapse"))
+                return bad("--renderer must be cpu, vulkan or raysynapse");
+#if !defined(DVE_PLAYER_HAVE_RAYSYNAPSE)
+            if (*v == "raysynapse") return bad("RaySynapse requires a Windows build with RAYSYNAPSE_ROOT");
+#endif
+            options.raysynapse = *v == "raysynapse";
 #if !defined(DVE_PLAYER_HAVE_VULKAN)
             if (*v == "vulkan") return bad("--renderer vulkan: this build has no Vulkan backend");
 #endif
@@ -917,7 +926,9 @@ int run(int argc, char** argv) {
         }
         const char* driver = SDL_GetCurrentVideoDriver();
         videoDriver = driver != nullptr ? driver : "unknown";
-        if (options.vulkan) {
+        if (options.raysynapse) {
+            presenter = "raysynapse-d3d12";
+        } else if (options.vulkan) {
             // The Vulkan renderer owns the window's swapchain; an SDL renderer on the same window
             // would fight it for the surface.
             presenter = "vulkan-swapchain(" + std::string(platform::native_surface_kind_name(
@@ -1022,8 +1033,8 @@ int run(int argc, char** argv) {
     std::unique_ptr<render::ImageDenoiser> denoiser;
     StreamPlacements placements;
     if (!options.placements.empty()) {
-        if (!options.vulkan || !load_stream_placements(options.placements, placements, &error)) {
-            std::cerr << "dve_player: " << (options.vulkan ? error : "--placements requires Vulkan") << '\n';
+        if ((!options.vulkan && !options.raysynapse) || !load_stream_placements(options.placements, placements, &error)) {
+            std::cerr << "dve_player: " << (options.vulkan || options.raysynapse ? error : "--placements requires a GPU renderer") << '\n';
             return kExitUsage;
         }
         log("Stream placements=" + std::to_string(placements.instances.size()) +
@@ -1099,6 +1110,20 @@ int run(int argc, char** argv) {
                       << " (run with --renderer cpu)\n";
             return kExitRuntimeError;
         }
+    }
+#endif
+#if defined(DVE_PLAYER_HAVE_RAYSYNAPSE)
+    if (options.raysynapse) {
+        const auto native = host.native_surface_handle();
+        if (!options.headless && native.kind != platform::NativeSurfaceKind::Win32) {
+            std::cerr << "dve_player: RaySynapse requires a Windows window\n";
+            return kExitRuntimeError;
+        }
+        const auto shaders = std::filesystem::absolute(argv[0]).parent_path() / "shaders";
+        const bool capture = options.hash || !options.expectHashes.empty() || options.referenceImage ||
+                             options.writeReference || options.screenshot;
+        renderer = make_raysynapse_renderer(options.headless ? nullptr : native.window, shaders,
+                                            options.vsync, options.antiAliasing.value_or(false), capture, placements.instances);
     }
 #endif
     if (!renderer) {
@@ -1672,6 +1697,10 @@ int run(int argc, char** argv) {
         position << std::fixed << std::setprecision(3) << object.transform.position.x << ','
                  << object.transform.position.y << ',' << object.transform.position.z;
         std::cout << "object." << *object.name << '=' << position.str() << '\n';
+    }
+    if (options.screenshot && !frame) {
+        std::cerr << "dve_player: screenshot requested but the renderer returned no image\n";
+        return kExitRuntimeError;
     }
     if (options.screenshot && frame) {
         const std::string extension = options.screenshot->extension().string();

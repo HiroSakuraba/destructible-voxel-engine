@@ -7634,10 +7634,15 @@ bool NativeEditorController::dispatch_action(std::string_view actionId) {
     if (actionId == "material.open_globals") return dispatch_action("material.globals");
     // Commands that exist in the shortcut set but have no native-editor implementation yet: say
     // so (and what to use instead) instead of reporting success.
+    if (actionId == "material.scratches") {
+        if (!materialPanel_.open) open_material_panel();
+        return materialPanel_.open && material_panel_scratch_finish();
+    }
     if (actionId == "material.mapsynth") {
         if (!materialPanel_.open) open_material_panel();
         if (!materialPanel_.open || longJob_) return false;
-        if (materialPanel_.peelDraft) {
+        if (materialPanel_.peelDraft || materialPanel_.scratchMode) {
+            materialPanel_.scratchMode=false;
             materialPanel_.peelDraft = materialPanel_.mapsynthDraft = false;
         }
         materialPanel_.mapsynthOpen = true;

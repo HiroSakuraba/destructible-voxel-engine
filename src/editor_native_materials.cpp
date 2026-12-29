@@ -1,6 +1,7 @@
 #include "dve/editor_native.hpp"
 #include "dve/mapsynth.hpp"
 #include "dve/peel.hpp"
+#include "dve/scratch_finish.hpp"
 #include "dve/voxel_textures.hpp"
 #include "dve/editor_native_renderer.hpp"
 #include "dve/editor_polygon.hpp"
@@ -358,6 +359,7 @@ void set_mapsynth_draft(NativeEditorController& controller, VoxelMaterialDefinit
     panel.draft = std::move(material);
     panel.mapsynthSource = source;
     panel.peelDraft = peel;
+    panel.scratchMode = false;
     panel.mapsynthDraft = panel.mapsynthOpen = true;
     panel.layerMode = panel.inspection = panel.searchFocus = panel.editingSeed = false;
     panel.selected.clear();
@@ -418,6 +420,32 @@ bool NativeEditorController::material_panel_import_mapsynth(const std::filesyste
     set_mapsynth_draft(*this,std::move(*material),absolute);
     set_status(panel.message);
     return true;
+}
+
+bool NativeEditorController::material_panel_scratch_finish() {
+    auto& panel=materialPanel_;
+    if (longJob_ || playSession_.active()) return false;
+    VoxelMaterialDefinition metal;
+    metal.baseColor={.57F,.58F,.6F,1};
+    metal.metallic=1;
+    metal.roughness=.11F;
+    metal.textureTileMeters=.16F;
+    if (panel.scratchMode && panel.mapsynthDraft) {
+        metal.textureTileMeters=panel.draft.textureTileMeters;
+        metal.normalMapStrength=panel.draft.normalMapStrength;
+        metal.textureSharpness=panel.draft.textureSharpness;
+    }
+    try {
+        auto finish=make_scratch_finish(std::move(metal),panel.scratchStyle,panel.scratchSeed);
+        set_mapsynth_draft(*this,std::move(finish),{});
+        panel.scratchMode=true;
+        panel.message="Choose a wear pattern or seed, then Generate. Apply Copy assigns the preview.";
+        return true;
+    } catch (const std::exception& error) {
+        panel.message=error.what();
+        set_status(panel.message,true);
+        return false;
+    }
 }
 
 bool NativeEditorController::material_panel_import_peel(const std::filesystem::path& path) {
@@ -632,7 +660,8 @@ bool NativeEditorController::material_panel_key(std::string_view key,bool contro
                 p.message="Enter a whole seed from 0 to 18446744073709551615.";
                 return false;
             }
-            p.mapsynthSeed=value;
+            if (p.scratchMode) p.scratchSeed=value;
+            else p.mapsynthSeed=value;
             p.editingSeed=false;
             p.message="Seed updated. Generate to refresh the draft.";
         }
@@ -665,11 +694,14 @@ bool NativeEditorController::material_panel_key(std::string_view key,bool contro
     if (p.mapsynthOpen && p.peelDraft && (key=="enter" || key=="return"))
         return apply_material_panel(shift);
     if (p.mapsynthOpen && !p.peelDraft && (key=="up" || key=="down")) {
-        p.mapsynthPreset = (p.mapsynthPreset + (key=="up" ? 3U : 1U)) % 4U;
+        auto& style=p.scratchMode?p.scratchStyle:p.mapsynthPreset;
+        style = (style + (key=="up" ? 3U : 1U)) % 4U;
         return true;
     }
-    if (p.mapsynthOpen && (key=="enter" || key=="return"))
-        return shift && p.mapsynthDraft ? apply_material_panel(true) : material_panel_import_mapsynth({});
+    if (p.mapsynthOpen && (key=="enter" || key=="return")) {
+        if (shift && p.mapsynthDraft) return apply_material_panel(true);
+        return p.scratchMode ? material_panel_scratch_finish() : material_panel_import_mapsynth({});
+    }
     if (p.mapsynthOpen && !p.mapsynthDraft) return true;
     if(key=="backspace"&&p.searchFocus){if(!p.query.empty())p.query.pop_back();p.first=0;return true;}
     auto entries=material_panel_entries();auto it=std::find_if(entries.begin(),entries.end(),[&](auto* a){return a->id==p.selected;});
@@ -707,12 +739,13 @@ bool NativeEditorController::material_panel_pointer(int x,int y){
         }
         for (unsigned i=0; !p.peelDraft && i<l.surfaces.size(); ++i) {
             if (l.surfaces[i].contains(x,y)) {
-                p.mapsynthPreset=i;
-                p.message="Generate to load " + std::string(mapsynth_presets[i].label) + ".";
+                if (p.scratchMode) p.scratchStyle=i;
+                else p.mapsynthPreset=i;
+                p.message="Generate to load " + std::string(p.scratchMode?scratch_styles[i]:mapsynth_presets[i].label) + ".";
                 return true;
             }
         }
-        if (!p.peelDraft && l.resolution.contains(x,y)) {
+        if (!p.peelDraft && !p.scratchMode && l.resolution.contains(x,y)) {
             p.mapsynthSize=p.mapsynthSize==4096 ? 512 : p.mapsynthSize*2;
             p.message="Resolution updated. Generate to refresh the draft.";
             return true;
@@ -720,11 +753,12 @@ bool NativeEditorController::material_panel_pointer(int x,int y){
         if (!p.peelDraft && l.seed.contains(x,y)) {
             p.editing.reset();
             p.editingSeed=p.replaceText=true;
-            p.typed=std::to_string(p.mapsynthSeed);
+            p.typed=std::to_string(p.scratchMode?p.scratchSeed:p.mapsynthSeed);
             p.message="Type a whole number and press Enter.";
             return true;
         }
-        if (l.generate.contains(x,y)) return material_panel_import_mapsynth({});
+        if (l.generate.contains(x,y)) return p.scratchMode?material_panel_scratch_finish():material_panel_import_mapsynth({});
+        if (p.scratchMode && l.importSet.contains(x,y)) return true;
         if (l.importSet.contains(x,y)) {
             if (dispatch_action(p.peelDraft?"material.import_peel":"material.import_mapsynth")) return true;
             if (!p.mapsynthDraft) p.message = "Select the diffuse PNG in Assets before importing the set.";
@@ -1146,13 +1180,14 @@ void render_material_panel(const IEditorCanvas& canvas,NativeEditorController& c
     auto text=[&](UiRect r,std::string s){painter.text(r.x+5,r.y+17,elide_text_to_width(painter,s,r.width-10),ink);};
     auto btn=[&](UiRect r,std::string s,bool on=false){painter.fill(r,on?0x355f70:button);text(r,s);};
     text({l.panel.x+8,l.panel.y+7,l.mapsynth.x-l.panel.x-14,26},
-        p.mapsynthOpen?(p.peelDraft?"Peel  /  Material import":"MapSynth  /  Material generator"):p.layerMode?"Layered Surface | Assigned slot":"Material presets | Draft preview");
+        p.mapsynthOpen?(p.scratchMode?"Polished scratches":p.peelDraft?"Peel  /  Material import":"MapSynth  /  Material generator"):p.layerMode?"Layered Surface | Assigned slot":"Material presets | Draft preview");
     btn(l.mapsynth,p.mapsynthOpen?"Presets":"MapSynth",p.mapsynthOpen);
     btn(l.close,"X");
     if (p.mapsynthOpen) {
-        text(l.search,p.mapsynthDraft ? p.draft.name + "   |   " + p.mapsynthSource.filename().string()
+        text(l.search,p.scratchMode ? p.draft.name : p.mapsynthDraft ? p.draft.name + "   |   " + p.mapsynthSource.filename().string()
                                      : "Choose a surface to generate or select a diffuse PNG in Assets.");
         text({l.panel.x+12,l.panel.y+70,l.panel.width-24,26},
+             p.scratchMode?"Polished steel   /   Normal and roughness maps":
              p.peelDraft?"Base colour   /   Normal   /   Roughness   /   AO   /   Height":
                          "Base colour   /   OpenGL normal   /   Roughness   /   Height");
         if (p.peelDraft && p.mapsynthDraft) {
@@ -1162,11 +1197,12 @@ void render_material_panel(const IEditorCanvas& canvas,NativeEditorController& c
             btn(l.importSet,"Import PNG or ZIP");
         } else {
             for (unsigned i=0; i<l.surfaces.size(); ++i)
-                btn(l.surfaces[i],mapsynth_presets[i].label,i==p.mapsynthPreset);
-            btn(l.resolution,"Resolution   "+std::to_string(p.mapsynthSize)+" px");
-            btn(l.seed,"Seed   "+(p.editingSeed?p.typed:std::to_string(p.mapsynthSeed)),p.editingSeed);
+                btn(l.surfaces[i],p.scratchMode?scratch_styles[i]:mapsynth_presets[i].label,
+                    i==(p.scratchMode?p.scratchStyle:p.mapsynthPreset));
+            if (!p.scratchMode) btn(l.resolution,"Resolution   "+std::to_string(p.mapsynthSize)+" px");
+            btn(l.seed,"Seed   "+(p.editingSeed?p.typed:std::to_string(p.scratchMode?p.scratchSeed:p.mapsynthSeed)),p.editingSeed);
             btn(l.generate,"Generate   [Enter]",true);
-            btn(l.importSet,"Import selected PNG");
+            if (!p.scratchMode) btn(l.importSet,"Import selected PNG");
         }
         if (!p.mapsynthDraft) {
             text({l.preview.x,l.preview.y,l.panel.x+l.panel.width-l.preview.x-16,28},

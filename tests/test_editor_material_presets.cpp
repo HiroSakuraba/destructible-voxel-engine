@@ -252,6 +252,18 @@ void mapsynth_workflow(){
     const auto& applied=*d.find_object(2)->polygon;
     require(applied.materialBindings.back().ormOcclusionStrength==1,"Peel AO assigned");
     require(w.commands().undo(d).success,"undo Peel");
+    require(n.dispatch_action("material.scratches"),"open scratch finish");
+    require(panel.scratchMode && panel.draft.metallic==1 && panel.draft.normalMap &&
+            panel.draft.ormMap,"scratch finish maps");
+    const auto original=panel.draft.normalMap->contentHash;
+    require(click(layout.generate) && panel.draft.normalMap->contentHash==original,"repeatable wear");
+    require(click(layout.surfaces[1]) && click(layout.generate),"brushed finish");
+    require(panel.draft.normalMap->contentHash!=original,"distinct scratch styles");
+    require(click(layout.apply),panel.message);
+    const auto& finish=*d.find_object(2)->polygon;
+    require(finish.materialBindings.back().normal.texture && finish.materialBindings.back().metallicRoughness.texture,
+            "scratch maps bind to polygon");
+    require(w.commands().undo(d).success,"undo scratches");
     n.close_material_panel();
 }
 void native_workflow(){

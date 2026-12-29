@@ -33,6 +33,7 @@ One thing per line, `key=value` options, `#` starts a comment. The first line is
 | `valley` | a flat floor along z between rising sides: x, width, slope (metres until the side is up), rise, floor, bend, wave, bumps (share of the hills left on the floor) |
 | `river` | winds along z, with its water: x, width, depth, bank, level (height of the water), bend, wave, shallow, deep (colours) |
 | `mesa` | a table mountain: x, z, radius, height, edge (metres its wall takes), rough. A wide edge makes a gentle rise. Walls are bare rock in beds |
+| `waterfall` | water pouring off a rise: x, z (where it starts, on the top), toward (compass angle it runs, 0 is +z, 90 is +x), width, voxels (cubes this wide; 0, the usual, for smooth sheets). It finds the lip, falls down the face and throws up foam where it lands |
 | `layer NAME` | density, spacing, footprint, scale=a..b, slope, height, tilt, align, sink, clumps, clump_radius, clump_spacing, patches, patch_size, avoid=layer:metres |
 | `plant SPECIES` | belongs to the layer above: weight, variants, seed, height, distance, most, shadow, voxels, and the maker's dials |
 | `place SPECIES` | one copy: x, z, turn, lift (metres up), lean, scale, and all of the above |

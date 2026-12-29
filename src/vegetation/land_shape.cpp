@@ -1,5 +1,8 @@
 #include "land_shape.hpp"
 
+#include <array>
+#include <map>
+
 
 #if defined(_MSC_VER)
 #pragma warning(push, 0)
@@ -14,6 +17,108 @@ namespace {
 constexpr float kTurn = 6.2831853F;
 float ease(float t) { t = std::clamp(t, 0.0F, 1.0F); return t * t * (3.0F - 2.0F * t); }
 float mix(float a, float b, float t) { return a + (b - a) * t; }
+
+struct FallPoint { Float3 at; float run; }; // the middle of the water, and how far it has come
+
+// Over the top, over the lip, and down along the face until the ground is level again.
+std::vector<FallPoint> fall_course(const LandFall& f, const std::function<float(float, float)>& ground) {
+    const float dx = std::sin(f.toward / 57.29578F), dz = std::cos(f.toward / 57.29578F);
+    const auto land = [&](float r) { return ground(f.x + dx * r, f.z + dz * r); };
+    const float top = land(0.0F); float lip = 0.0F;
+    while (lip < 500.0F && land(lip + 0.5F) > top - 5.0F) lip += 0.5F;   // bumps on the top are not the drop
+    if (lip < 500.0F) while (lip > 0.0F && land(lip) < top - 2.0F) lip -= 0.5F;
+    std::vector<FallPoint> course; if (lip >= 500.0F) return course;
+    float run = 0.0F;
+    const auto add = [&](float r, float y) {
+        const Float3 p{f.x + dx * r, y, f.z + dz * r};
+        if (!course.empty()) { const Float3 q = course.back().at; run += std::sqrt((p.x - q.x) * (p.x - q.x) + (p.y - q.y) * (p.y - q.y) + (p.z - q.z) * (p.z - q.z)); }
+        course.push_back({p, run});
+    };
+    for (float r = std::max(0.0F, lip - 7.0F); r < lip; r += 1.0F) add(r, land(r) + 0.25F);
+    const float brink = land(lip) + 0.35F; float y = brink;
+    for (float s = 0.0F; s < 220.0F; s += 0.4F) {
+        const float r = lip + s, under = land(r);
+        y = std::min(y, std::max(under + 0.6F, brink - 0.55F * s * s));
+        add(r, y);
+        if (s > 3.0F && y - under < 0.8F && land(r + 3.0F) > under - 0.8F) break;
+    }
+    return course;
+}
+
+void add_fall(CookedPolygonAsset& asset, const LandFall& f, const std::vector<FallPoint>& course, std::uint64_t seed) {
+    const Float3 along{std::sin(f.toward / 57.29578F), 0.0F, std::cos(f.toward / 57.29578F)}, side{along.z, 0.0F, -along.x};
+    std::uint32_t state = static_cast<std::uint32_t>(seed) + 991U;
+    const auto chance = [&] { state = state * 1664525U + 1013904223U; return static_cast<float>(state >> 8U) / 16777216.0F; };
+    const float top = course.front().at.y, drop = std::max(1.0F, top - course.back().at.y);
+    // Long threads of white in blue-grey water, whiter the further it has fallen
+    const auto shade = [&](float across, float run, float fallen) {
+        const float thread = sc::fbm(seed + 71U, across * f.width * 0.9F + 40.0F, run / 11.0F, 3), fine = sc::fbm(seed + 73U, across * f.width * 2.6F + 90.0F, run / 3.5F, 2);
+        return std::clamp((thread - 0.5F) * 3.2F + (fine - 0.5F) * 1.6F + 0.35F + 0.45F * fallen, 0.0F, 1.0F);
+    };
+    const auto color = [](float white) { return Float4{mix(0.30F, 0.93F, white), mix(0.50F, 0.96F, white), mix(0.58F, 1.0F, white), 1.0F}; };
+    const auto at = [&](std::size_t i, float u, float out) {
+        const float fallen = (top - course[i].at.y) / drop, half = 0.5F * f.width * (1.0F + 0.7F * fallen);
+        const float billow = out + (0.3F + 1.6F * fallen) * (sc::fbm(seed + 79U, u * 3.0F + 20.0F, course[i].run / 6.0F, 3) - 0.35F);
+        const Float3 p = course[i].at;
+        return Float3{p.x + side.x * u * half + along.x * billow, p.y, p.z + side.z * u * half + along.z * billow};
+    };
+    const auto vertex = [&](Float3 p, Float3 normal, float white) {
+        PolygonVertex v; v.position = p; v.normal = normal; v.tangent = {side.x, side.y, side.z, 1.0F}; v.texcoord = {p.x / 9.0F, p.y / 9.0F}; v.color = color(white);
+        asset.indices.push_back(static_cast<std::uint32_t>(asset.vertices.size())); asset.vertices.push_back(v);
+    };
+    const Float3 facing{along.x * 0.8F, 0.6F, along.z * 0.8F};
+    if (f.voxel > 0.0F) { // the same water as cubes on a grid
+        std::map<std::array<int, 3>, float> cubes; const float c = f.voxel;
+        for (std::size_t i = 0; i + 1U < course.size(); ++i) {
+            const int steps = 1 + static_cast<int>((course[i + 1U].run - course[i].run) / (0.5F * c)), wide = 2 + static_cast<int>(2.0F * f.width / c);
+            for (int s = 0; s < steps; ++s) for (int k = 0; k <= wide; ++k) {
+                const float u = 2.0F * static_cast<float>(k) / static_cast<float>(wide) - 1.0F, t = static_cast<float>(s) / static_cast<float>(steps);
+                const Float3 a = at(i, u, 0.0F), b = at(i + 1U, u, 0.0F); const float fallen = (top - mix(a.y, b.y, t)) / drop;
+                const float white = shade(u, mix(course[i].run, course[i + 1U].run, t), fallen);
+                if (std::abs(u) > 0.72F && white < 0.45F) continue;
+                cubes.try_emplace({static_cast<int>(std::floor(mix(a.x, b.x, t) / c)), static_cast<int>(std::floor(mix(a.y, b.y, t) / c)), static_cast<int>(std::floor(mix(a.z, b.z, t) / c))}, white);
+            }
+        }
+        for (const auto& [key, white] : cubes) for (int axis = 0; axis < 3; ++axis) for (int way = -1; way <= 1; way += 2) {
+            std::array<int, 3> next = key; next[static_cast<std::size_t>(axis)] += way; if (cubes.contains(next)) continue;
+            float n[3]{}, corner[4][3]{}; n[axis] = static_cast<float>(way);
+            const int b = (axis + 1) % 3, d = (axis + 2) % 3;
+            for (int q = 0; q < 4; ++q) {
+                const int i = way > 0 ? q : 3 - q; corner[q][axis] = (static_cast<float>(key[static_cast<std::size_t>(axis)]) + (way > 0 ? 1.0F : 0.0F)) * c;
+                corner[q][b] = (static_cast<float>(key[static_cast<std::size_t>(b)]) + (i == 1 || i == 2 ? 1.0F : 0.0F)) * c;
+                corner[q][d] = (static_cast<float>(key[static_cast<std::size_t>(d)]) + (i >= 2 ? 1.0F : 0.0F)) * c;
+            }
+            for (const int q : {0, 1, 2, 0, 2, 3}) vertex({corner[q][0], corner[q][1], corner[q][2]}, {n[0], n[1], n[2]}, white);
+        }
+    } else {
+        constexpr int across = 16;
+        for (int layer = 0; layer < 2; ++layer) for (std::size_t i = 0; i + 1U < course.size(); ++i) for (int k = 0; k < across; ++k) {
+            const float u0 = 2.0F * static_cast<float>(k) / across - 1.0F, u1 = 2.0F * static_cast<float>(k + 1) / across - 1.0F, um = 0.5F * (u0 + u1);
+            const float fallen = (top - course[i].at.y) / drop, white = shade(um + 0.37F * static_cast<float>(layer), course[i].run, fallen);
+            if (std::abs(um) > 0.72F && white < 0.45F) continue;            // ragged edges
+            if (layer == 1 && (white < 0.75F || fallen < 0.05F)) continue;   // a second sheet of spray over the thickest threads
+            const float out = layer == 0 ? 0.0F : 0.7F, narrow = layer == 0 ? 1.0F : 0.5F, m0 = um + (u0 - um) * narrow, m1 = um + (u1 - um) * narrow;
+            const Float3 a = at(i, m0, out), b = at(i, m1, out), c0 = at(i + 1U, m0, out), d = at(i + 1U, m1, out);
+            const float w0 = shade(m0, course[i].run, fallen), w1 = shade(m1, course[i].run, fallen), w2 = shade(m0, course[i + 1U].run, fallen), w3 = shade(m1, course[i + 1U].run, fallen);
+            const float lift = layer == 0 ? 0.0F : 0.25F;
+            vertex(a, facing, std::min(1.0F, w0 + lift)); vertex(c0, facing, std::min(1.0F, w2 + lift)); vertex(b, facing, std::min(1.0F, w1 + lift));
+            vertex(b, facing, std::min(1.0F, w1 + lift)); vertex(c0, facing, std::min(1.0F, w2 + lift)); vertex(d, facing, std::min(1.0F, w3 + lift));
+        }
+    }
+    // Foam where it lands
+    const Float3 foot = course.back().at; const float size = f.voxel > 0.0F ? f.voxel : 0.09F * f.width;
+    for (int i = 0; i < 260; ++i) {
+        const float angle = kTurn * chance(), far = chance(), r = far * far * 1.3F * f.width, s = size * (0.3F + 0.9F * chance()) * (1.2F - far);
+        Float3 p{foot.x + std::cos(angle) * r, foot.y - 0.5F + 0.45F * f.width * chance() * chance() * (1.0F - far), foot.z + std::sin(angle) * r};
+        if (f.voxel > 0.0F) p = {std::floor(p.x / size) * size, std::floor(p.y / size) * size, std::floor(p.z / size) * size};
+        const float white = 0.75F + 0.25F * chance();
+        const Float3 tips[6] = {{p.x + s, p.y, p.z}, {p.x, p.y, p.z + s}, {p.x - s, p.y, p.z}, {p.x, p.y, p.z - s}, {p.x, p.y + 0.6F * s, p.z}, {p.x, p.y - 0.6F * s, p.z}};
+        for (int k = 0; k < 4; ++k) for (const int end : {4, 5}) {
+            const Float3 a = tips[k], b = tips[(k + 1) % 4], t = tips[end];
+            vertex(a, {0.0F, 1.0F, 0.0F}, white); vertex(end == 4 ? t : b, {0.0F, 1.0F, 0.0F}, white); vertex(end == 4 ? b : t, {0.0F, 1.0F, 0.0F}, white);
+        }
+    }
+}
 }
 
 float river_center(const LandRiver& r, float z) noexcept {
@@ -44,8 +149,8 @@ float LandShape::height(float x, float z, float hills) const noexcept {
     return h;
 }
 
-std::shared_ptr<const CookedPolygonAsset> make_river_water(const LandShape& land, float size, std::string* error) {
-    if (land.rivers.empty()) return nullptr;
+std::shared_ptr<const CookedPolygonAsset> make_river_water(const LandShape& land, float size, const std::function<float(float, float)>& ground, std::string* error) {
+    if (land.rivers.empty() && land.falls.empty()) return nullptr;
     auto asset = std::make_shared<CookedPolygonAsset>(); asset->objectId = 0x56454700000002ULL;
     // Ripples: many small waves whose lengths fit the square, as a map of normals
     constexpr std::uint32_t n = 512U; std::vector<std::uint8_t> normal(static_cast<std::size_t>(n) * n * 4U);
@@ -75,7 +180,19 @@ std::shared_ptr<const CookedPolygonAsset> make_river_water(const LandShape& land
             const std::uint32_t a = first + i * (across + 1U) + k, b = a + 1U, c = a + across + 1U, d = c + 1U; asset->indices.insert(asset->indices.end(), {a, c, b, b, c, d});
         }
     }
-    asset->submeshes = {{"river", 0U, static_cast<std::uint32_t>(asset->indices.size()), 0U}};
+    const auto rivers = static_cast<std::uint32_t>(asset->indices.size());
+    if (rivers > 0U) asset->submeshes = {{"river", 0U, rivers, 0U}};
+    for (std::size_t i = 0; i < land.falls.size(); ++i) {
+        const auto course = fall_course(land.falls[i], ground);
+        if (course.size() < 4U) { if (error) *error = "waterfall " + std::to_string(i + 1U) + ": the ground does not drop away that way"; return nullptr; }
+        add_fall(*asset, land.falls[i], course, land.seed + 17U * i);
+    }
+    if (!land.falls.empty()) { // falling water is broken into drops: rough, seen from both sides
+        VoxelMaterialDefinition foam; foam.name = "falling water"; foam.roughness = 0.55F; foam.specular = 0.3F;
+        PolygonMaterialBinding both; both.doubleSided = true;
+        asset->submeshes.push_back({"falls", rivers, static_cast<std::uint32_t>(asset->indices.size()) - rivers, static_cast<std::uint32_t>(asset->materials.size())});
+        asset->materials.push_back(foam); asset->materialBindings.push_back(both);
+    }
     asset->bounds = {asset->vertices.front().position, asset->vertices.front().position};
     for (const auto& v : asset->vertices) {
         auto& b = asset->bounds; const Float3 p = v.position;

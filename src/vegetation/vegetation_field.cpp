@@ -335,6 +335,9 @@ std::unique_ptr<VegetationField> load_vegetation(std::string_view text, std::opt
         } else if (line.word == "mesa") {
             LandMesa m; ok = take.number("x", m.x, -2000.0F, 2000.0F) && take.number("z", m.z, -2000.0F, 2000.0F) && take.number("radius", m.radius, 1.0F, 2000.0F) && take.number("height", m.height, -200.0F, 500.0F) && take.number("edge", m.edge, 0.5F, 1000.0F) && take.number("rough", m.rough, 0.0F, 1.0F);
             land.mesas.push_back(m);
+        } else if (line.word == "waterfall") {
+            LandFall w; ok = take.number("x", w.x, -2000.0F, 2000.0F) && take.number("z", w.z, -2000.0F, 2000.0F) && take.number("toward", w.toward, -360.0F, 360.0F) && take.number("width", w.width, 0.5F, 100.0F) && take.number("voxels", w.voxel, 0.0F, 4.0F);
+            land.falls.push_back(w);
         } else if (line.word == "layer") {
             if (line.name.empty()) return fail("a layer needs a name");
             Layer layer; layer.name = line.name; sc::LayerParams& p = layer.params; p.name = line.name;
@@ -383,7 +386,7 @@ std::unique_ptr<VegetationField> load_vegetation(std::string_view text, std::opt
                 Fitted f; f.view = field->viewpoints.size(); ok = ok && take.number("fit", f.fit, 0.05F, 4.0F) && take.number("from", f.from, -360.0F, 360.0F) && take.number("above", f.above, -89.0F, 89.0F); fitted.push_back(f);
             }
             v.verticalFieldOfViewRadians = degrees / 57.29578F; field->viewpoints.push_back(std::move(v));
-        } else return fail("'" + line.word + "' is not known: field, wind, light, ground, valley, river, mesa, layer, plant, place or view");
+        } else return fail("'" + line.word + "' is not known: field, wind, light, ground, valley, river, mesa, waterfall, layer, plant, place or view");
         if (!ok) return fail(problem);
         if (!line.options.empty()) return fail("'" + line.options.begin()->first + "' is not a setting of " + line.word);
     }
@@ -412,7 +415,7 @@ std::unique_ptr<VegetationField> load_vegetation(std::string_view text, std::opt
     if (ground) {
         field->ground = make_ground(*field, soil, cover >= 0.0F ? cover : (soil == "loam" ? 1.0F : 0.0F), field->quality == PlantQuality::Film ? 2048U : 1024U, tile, tint * (shade * (1.0F - 0.45F * field->wetness)), groundSeed, error);
         if (!field->ground) return nullptr;
-        if (!land.rivers.empty() && !(field->water = make_river_water(land, size, error))) return nullptr;
+        if ((!land.rivers.empty() || !land.falls.empty()) && !(field->water = make_river_water(land, size, [&](float x, float z) { return height(x + 0.5F * size, z + 0.5F * size); }, error))) return nullptr;
     }
 
     // Plants grow side by side, each on one thread

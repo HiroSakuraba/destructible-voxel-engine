@@ -1,5 +1,6 @@
 // Picture Glass > Make Glass from Picture: a picture of the project becomes a mesh in the scene
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <iostream>

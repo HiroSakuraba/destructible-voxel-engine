@@ -3,6 +3,7 @@
 // that goes through it so that more of it lands where the picture is bright and less where it is dark. Any picture works.
 // docs/CAUSTIC_GLASS.md
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <functional>

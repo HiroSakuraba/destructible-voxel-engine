@@ -10,6 +10,7 @@
 #include "dve/polygon_asset.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -110,6 +111,11 @@ int run(int argc, char** argv) {
         else if (flag == "--size") { const auto x = value.find('x'); if (x == std::string::npos) throw std::invalid_argument("--size is WxH"); o.width = static_cast<std::uint32_t>(std::stoul(value.substr(0, x))); o.height = static_cast<std::uint32_t>(std::stoul(value.substr(x + 1U))); }
         else throw std::invalid_argument("there is no option " + flag);
     }
+    const auto in = [](float v, float lo, float hi) { return v >= lo && v <= hi; }; // false for NaN
+    if (!(o.voxels == 0.0F || in(o.voxels, 0.0005F, 0.05F))) throw std::invalid_argument("--voxels is metres from 0.0005 to 0.05, or 0 for polygons");
+    if (!in(o.zoom, 0.05F, 50.0F)) throw std::invalid_argument("--zoom goes from 0.05 to 50");
+    if (!in(o.turn, -3600.0F, 3600.0F)) throw std::invalid_argument("--turn is degrees from -3600 to 3600");
+    if (o.width > 8192U || o.height > 8192U || o.frames > 10000U || o.columns > 64) throw std::invalid_argument("--size, --frames or --sheet is too large");
     const bool body = o.shape == "form";
     if (!body && o.shape != "plate") throw std::invalid_argument("--shape is plate or form");
     if (o.width == 0U) { o.width = body ? 1280U : 320U; o.height = body ? 800U : 320U; }
@@ -198,7 +204,9 @@ int run(int argc, char** argv) {
         view.averageFrames = false; need(gpu->render(view, &error) && gpu->present(&error), "frame");
         view.averageFrames = true;
         for (std::uint32_t f = 0; f < o.frames; ++f) need(gpu->render(view, &error) && gpu->present(&error), "frame");
-        const Rgba8Image picture = *gpu->readback();
+        const Rgba8Image* const got = gpu->readback();
+        if (got == nullptr || got->width != o.width || got->height != o.height || got->pixels.size() != static_cast<std::size_t>(o.width) * o.height * 4U) throw std::runtime_error("the picture did not come back");
+        const Rgba8Image picture = *got;
         if (o.columns > 0) {
             const std::size_t at = (static_cast<std::size_t>(n / static_cast<std::size_t>(columns)) * o.height * sheet.width + (n % static_cast<std::size_t>(columns)) * o.width) * 4U;
             for (std::uint32_t y = 0; y < o.height; ++y) std::copy_n(picture.pixels.begin() + static_cast<std::ptrdiff_t>(static_cast<std::size_t>(y) * o.width * 4U), o.width * 4U, sheet.pixels.begin() + static_cast<std::ptrdiff_t>(at + static_cast<std::size_t>(y) * sheet.width * 4U));

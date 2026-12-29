@@ -188,6 +188,7 @@ struct CrystalRelief {
     float         half{1.0f};
     std::vector<std::array<float, 4>> corners{}; // (cells + 1)^2 by v, then u: how much is missing under the plane, its slope along u and v, 0
     [[nodiscard]] std::array<float, 3> at(float u, float v) const noexcept {
+        if (cells == 0U || half == 0.0f || corners.size() < static_cast<std::size_t>(cells + 1U) * (cells + 1U)) return {};
         const float n = static_cast<float>(cells), x = std::clamp((u / half * 0.5f + 0.5f) * n, 0.0f, n - 0.001f), y = std::clamp((v / half * 0.5f + 0.5f) * n, 0.0f, n - 0.001f);
         const auto i = static_cast<std::size_t>(x), j = static_cast<std::size_t>(y); const float a = x - static_cast<float>(i), b = y - static_cast<float>(j); const std::size_t row = cells + 1U, k = j * row + i; std::array<float, 3> o{};
         for (std::size_t c = 0; c < 3U; ++c) o[c] = (corners[k][c] * (1.0f - a) + corners[k + 1U][c] * a) * (1.0f - b) + (corners[k + row][c] * (1.0f - a) + corners[k + row + 1U][c] * a) * b;

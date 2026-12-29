@@ -20,6 +20,7 @@ common_sources="
     $repo_dir/src/material_layer_rules.cpp
     $repo_dir/src/matrix4.cpp
     $repo_dir/src/master_material.cpp
+    $repo_dir/src/surface_wear.cpp
     $repo_dir/src/material_parameter_collection.cpp
     $repo_dir/src/material_mapping.cpp
 "

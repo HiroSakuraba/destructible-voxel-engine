@@ -1,5 +1,6 @@
 // Glass that throws a picture: dve/caustic_lens.hpp
 #include <algorithm>
+#include <cstddef>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -73,6 +74,44 @@ int main() {
     { std::ofstream out(folder / "one.pgm", std::ios::binary); out << "P5\n# a remark\n2 2\n255\n"; out.write("\x00\xff\xff\x00", 4); } check(read_caustic_picture(folder / "one.pgm", read, &error) && read.width == 2U && read.light[0] < 0.01F && read.light[1] > 0.99F, "a .pgm");
     { std::ifstream in(png, std::ios::binary); std::vector<char> all((std::istreambuf_iterator<char>(in)), {}); for (std::size_t cut : {std::size_t{0}, std::size_t{7}, std::size_t{30}, all.size() / 2U, all.size() - 20U}) { std::ofstream(folder / "cut.png", std::ios::binary).write(all.data(), static_cast<std::streamsize>(cut)); error.clear(); check(!read_caustic_picture(folder / "cut.png", read, &error) && !error.empty(), "half a .png is taken: " + std::to_string(cut)); } }
     { std::ofstream(folder / "bad.dveglass") << "DVEGLAS1 nonsense"; CausticLens bad; check(!load_caustic_lens(folder / "bad.dveglass", bad, &error), "nonsense is taken for glass"); }
+
+    // A tRNS chunk makes one colour see-through, in colour and in gray pictures alike.
+    // Hand-made PNGs: one row, stored (unpacked) data, no library.
+    const auto hand_png = [](std::uint8_t kind, const std::vector<std::uint8_t>& trns, const std::vector<std::uint8_t>& row) {
+        std::vector<std::uint8_t> out{0x89, 'P', 'N', 'G', 13, 10, 26, 10};
+        const auto chunk = [&](const char* name, const std::vector<std::uint8_t>& data) {
+            const auto put32 = [&](std::uint32_t v) { for (int k = 3; k >= 0; --k) out.push_back(static_cast<std::uint8_t>(v >> (8 * k))); };
+            put32(static_cast<std::uint32_t>(data.size())); const std::size_t from = out.size();
+            for (int k = 0; k < 4; ++k) out.push_back(static_cast<std::uint8_t>(name[k]));
+            out.insert(out.end(), data.begin(), data.end());
+            std::uint32_t crc = 0xFFFFFFFFU; for (std::size_t i = from; i < out.size(); ++i) { crc ^= out[i]; for (int k = 0; k < 8; ++k) crc = (crc >> 1U) ^ (0xEDB88320U & (0U - (crc & 1U))); }
+            put32(crc ^ 0xFFFFFFFFU);
+        };
+        chunk("IHDR", {0, 0, 0, 2, 0, 0, 0, 1, 8, kind, 0, 0, 0});
+        if (!trns.empty()) chunk("tRNS", trns);
+        std::vector<std::uint8_t> packed{0x78, 0x01, 0x01}; // zlib, one stored block
+        const auto len = static_cast<std::uint16_t>(row.size() + 1U);
+        packed.push_back(static_cast<std::uint8_t>(len)); packed.push_back(static_cast<std::uint8_t>(len >> 8U));
+        packed.push_back(static_cast<std::uint8_t>(~len)); packed.push_back(static_cast<std::uint8_t>(~len >> 8U));
+        packed.push_back(0); packed.insert(packed.end(), row.begin(), row.end());
+        std::uint32_t a = 1, b = 0; const auto feed = [&](std::uint8_t v) { a = (a + v) % 65521U; b = (b + a) % 65521U; };
+        feed(0); for (const std::uint8_t v : row) feed(v);
+        for (const std::uint32_t v : {b, a}) { packed.push_back(static_cast<std::uint8_t>(v >> 8U)); packed.push_back(static_cast<std::uint8_t>(v)); }
+        chunk("IDAT", packed); chunk("IEND", {});
+        std::vector<std::byte> bytes(out.size()); for (std::size_t i = 0; i < out.size(); ++i) bytes[i] = static_cast<std::byte>(out[i]);
+        return bytes;
+    };
+    check(decode_caustic_picture(hand_png(2, {0, 255, 0, 0, 0, 0}, {255, 0, 0, 255, 255, 255}), read, &error) && read.light.size() == 2U && read.light[0] == 0.0F && read.light[1] > 0.99F, "tRNS red is see-through: " + error);
+    check(decode_caustic_picture(hand_png(0, {0, 200}, {200, 100}), read, &error) && read.light.size() == 2U && read.light[0] == 0.0F && read.light[1] > 0.1F, "tRNS gray is see-through: " + error);
+
+    // The turn and the picture shaping come back from a .dveglass file; a file without them still loads
+    { CausticLens lens; lens.cells = 64U; lens.depth.assign(65U * 65U, lens.settings.thicknessMeters); lens.inside.assign(64U * 64U, 1U);
+      lens.settings.turnDegrees = 37.0F; lens.settings.contrast = 2.0F; lens.settings.darkest = 0.05F; lens.settings.rim = 0.3F; lens.settings.negative = true;
+      const auto file = folder / "turned.dveglass"; CausticLens back;
+      check(save_caustic_lens(file, lens, &error) && load_caustic_lens(file, back, &error), "turned glass: " + error);
+      check(back.settings.turnDegrees == 37.0F && back.settings.contrast == 2.0F && back.settings.darkest == 0.05F && back.settings.rim == 0.3F && back.settings.negative, "the turn is lost in the file");
+      std::filesystem::resize_file(file, std::filesystem::file_size(file) - 20U);
+      check(load_caustic_lens(file, back, &error) && back.settings.turnDegrees == 0.0F && !back.settings.negative, "an older .dveglass still loads"); }
 
     // Refusals
     CausticLens none; CausticLensSettings s; s.cells = 100U; check(!make_caustic_lens(picture, s, none, &error) && !error.empty(), "100 cells"); s = {}; s.widthMeters = 0.0F; check(!make_caustic_lens(picture, s, none, &error), "no width");

@@ -3,6 +3,8 @@
 #include "dve/asset_cooker.hpp"
 
 #include <array>
+#include <string_view>
+#include <cstddef>
 #include <bit>
 #include <charconv>
 #include <cmath>

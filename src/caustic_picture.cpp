@@ -2,6 +2,8 @@
 #include "dve/caustic_lens.hpp"
 
 #include <algorithm>
+#include <string_view>
+#include <cstddef>
 #include <array>
 #include <bit>
 #include <cmath>
@@ -86,11 +88,14 @@ bool inflate(std::span<const std::uint8_t> in, std::size_t size, std::vector<std
 
 bool png(Bytes b, CausticPicture& out, std::string* error) {
     std::uint32_t w = 0, h = 0, depth = 0, kind = 0, woven = 0; std::vector<std::uint8_t> packed; std::vector<std::array<float, 2>> palette; // light and cover of each colour
+    std::array<std::uint32_t, 3> clear{0xFFFFFFFFU, 0xFFFFFFFFU, 0xFFFFFFFFU}; // the one see-through colour of a tRNS chunk (gray, or red green blue), as raw samples
     for (std::size_t i = 8U; i + 12U <= b.size();) {
         const std::size_t n = big32(b, i); if (n > b.size() - i - 12U) return set_error(error, "the PNG file is cut short"); const std::string_view name{reinterpret_cast<const char*>(b.data() + i + 4U), 4U}; const std::size_t d = i + 8U; i = d + n + 4U;
         if (name == "IHDR" && n >= 13U) { w = big32(b, d); h = big32(b, d + 4U); depth = at(b, d + 8U); kind = at(b, d + 9U); woven = at(b, d + 12U); }
         else if (name == "PLTE") { palette.clear(); for (std::size_t k = 0; k + 2U < n; k += 3U) palette.push_back({gray(static_cast<float>(at(b, d + k)) / 255.0F, static_cast<float>(at(b, d + k + 1U)) / 255.0F, static_cast<float>(at(b, d + k + 2U)) / 255.0F), 1.0F}); }
         else if (name == "tRNS" && kind == 3U) { for (std::size_t k = 0; k < std::min(n, palette.size()); ++k) palette[k][1] = static_cast<float>(at(b, d + k)) / 255.0F; }
+        else if (name == "tRNS" && kind == 0U && n >= 2U) clear[0] = at(b, d) << 8U | at(b, d + 1U);
+        else if (name == "tRNS" && kind == 2U && n >= 6U) for (std::size_t k = 0; k < 3U; ++k) clear[k] = at(b, d + 2U * k) << 8U | at(b, d + 2U * k + 1U);
         else if (name == "IDAT") { const auto* p = reinterpret_cast<const std::uint8_t*>(b.data() + d); packed.insert(packed.end(), p, p + n); }
         else if (name == "IEND") break;
     }
@@ -113,8 +118,10 @@ bool png(Bytes b, CausticPicture& out, std::string* error) {
             std::memcpy(before.data(), line, n);
             for (std::uint32_t x = 0; x < pw; ++x) {
                 const auto part = [&](std::uint32_t k) -> std::uint32_t { if (depth >= 8U) return line[(static_cast<std::size_t>(x) * parts + k) * (depth / 8U)]; return line[static_cast<std::size_t>(x) * depth / 8U] >> (8U - depth - x * depth % 8U) & ((1U << depth) - 1U); };
+                const auto raw = [&](std::uint32_t k) -> std::uint32_t { if (depth == 16U) { const std::size_t at_ = (static_cast<std::size_t>(x) * parts + k) * 2U; return static_cast<std::uint32_t>(line[at_]) << 8U | line[at_ + 1U]; } return part(k); };
                 float v = 0.0F; if (kind == 3U) { const std::uint32_t k = part(0U); if (k < palette.size()) v = palette[k][0] * palette[k][1]; } else if (parts <= 2U) v = light[depth >= 8U ? part(0U) : part(0U) * 255U / ((1U << depth) - 1U)] * (parts == 2U ? static_cast<float>(part(1U)) / 255.0F : 1.0F);
                 else v = (0.2126F * light[part(0U)] + 0.7152F * light[part(1U)] + 0.0722F * light[part(2U)]) * (parts == 4U ? static_cast<float>(part(3U)) / 255.0F : 1.0F);
+                if ((kind == 0U && raw(0U) == clear[0]) || (kind == 2U && raw(0U) == clear[0] && raw(1U) == clear[1] && raw(2U) == clear[2])) v = 0.0F; // tRNS: this one colour is see-through
                 out.light[static_cast<std::size_t>(p.y + y * p.dy) * w + p.x + x * p.dx] = v;
             }
         }
@@ -172,14 +179,21 @@ bool save_caustic_lens(const std::filesystem::path& path, const CausticLens& l, 
     file.write(kMark.data(), kMark.size()); put(l.cells); put(static_cast<std::uint32_t>((s.round ? 1U : 0U) | (s.roundPicture ? 2U : 0U)));
     for (const float v : {s.widthMeters, s.pictureMeters, s.distanceMeters, s.thicknessMeters, s.indexOfRefraction, s.lightFrom.x, s.lightFrom.y, s.lightFrom.z, s.lampMeters, s.groundUp.x, s.groundUp.y, s.groundUp.z, l.relief, l.error, l.steepestDegrees}) put(v);
     for (const float d : l.depth) put(static_cast<std::uint16_t>(std::clamp((d - s.thicknessMeters) / std::max(l.relief, 1.0e-12F), 0.0F, 1.0F) * 65535.0F + 0.5F)); // steps of a few hundredths of a micrometre
+    for (const float v : {s.turnDegrees, s.contrast, s.darkest, s.rim}) put(v); put(static_cast<std::uint32_t>(s.negative ? 1U : 0U)); // trailing block; older files end before it
     file.close(); if (!file) return set_error(error, "cannot write " + path.string()); return true;
 }
 bool load_caustic_lens(const std::filesystem::path& path, CausticLens& out, std::string* error) {
     std::vector<std::byte> b; if (!read_all(path, b, error)) return false; const auto wrong = [&] { return set_error(error, path.string() + " is no plate made by dve_cook_caustic"); }; constexpr std::size_t kHead = 8U + 8U + 15U * 4U;
     if (b.size() < kHead || std::memcmp(b.data(), kMark.data(), 8U) != 0) return wrong(); std::uint32_t cells = 0U, flags = 0U; std::array<float, 15> v{}; std::memcpy(&cells, b.data() + 8U, 4U); std::memcpy(&flags, b.data() + 12U, 4U); std::memcpy(v.data(), b.data() + 16U, 60U);
-    if (cells < 64U || cells > 2048U || flags > 3U) return wrong(); const std::size_t side = static_cast<std::size_t>(cells) + 1U; if (b.size() != kHead + side * side * 2U) return wrong(); for (const float k : v) if (!std::isfinite(k)) return wrong();
+    if (cells < 64U || cells > 2048U || flags > 3U) return wrong(); const std::size_t side = static_cast<std::size_t>(cells) + 1U; const std::size_t body = kHead + side * side * 2U;
+    if (b.size() != body && b.size() != body + 20U) return wrong(); for (const float k : v) if (!std::isfinite(k)) return wrong();
+    std::array<float, 4> tail{0.0F, 1.0F, 0.02F, 0.10F}; std::uint32_t negative = 0U; // turn, contrast, darkest, rim; absent in older files
+    if (b.size() == body + 20U) { std::memcpy(tail.data(), b.data() + body, 16U); std::memcpy(&negative, b.data() + body + 16U, 4U);
+        const auto in = [](float x, float lo, float hi) { return x >= lo && x <= hi; }; // false for NaN
+        if (!in(tail[0], -360.0F, 360.0F) || !in(tail[1], 0.1F, 8.0F) || !in(tail[2], 0.01F, 1.0F) || !in(tail[3], 0.0F, 1.0F) || negative > 1U) return wrong(); }
     if (!(v[0] >= 0.002F && v[0] <= 20.0F) || !(v[1] >= 0.002F && v[1] <= 50.0F) || !(v[2] >= 0.002F && v[2] <= 200.0F) || !(v[3] >= 0.0001F && v[3] <= 5.0F) || !(v[4] >= 1.1F && v[4] <= 3.0F) || !(v[7] > 0.25F) || !(v[12] >= 0.0F && v[12] <= v[0])) return wrong();
     out = {}; out.cells = cells; CausticLensSettings& s = out.settings; s.cells = cells; s.round = (flags & 1U) != 0U; s.roundPicture = (flags & 2U) != 0U; s.widthMeters = v[0]; s.pictureMeters = v[1]; s.distanceMeters = v[2]; s.thicknessMeters = v[3]; s.indexOfRefraction = v[4]; s.lightFrom = {v[5], v[6], v[7]}; s.lampMeters = v[8]; s.groundUp = {v[9], v[10], v[11]}; out.relief = v[12]; out.error = v[13]; out.steepestDegrees = v[14];
+    s.turnDegrees = tail[0]; s.contrast = tail[1]; s.darkest = tail[2]; s.rim = tail[3]; s.negative = negative != 0U;
     out.depth.resize(side * side); for (std::size_t i = 0; i < out.depth.size(); ++i) { std::uint16_t q = 0U; std::memcpy(&q, b.data() + kHead + 2U * i, 2U); out.depth[i] = s.thicknessMeters + out.relief * static_cast<float>(q) / 65535.0F; }
     out.inside.resize(static_cast<std::size_t>(cells) * cells); const float half = 0.5F * static_cast<float>(cells); for (std::uint32_t y = 0; y < cells; ++y) for (std::uint32_t x = 0; x < cells; ++x) { const float a = static_cast<float>(x) + 0.5F - half, c = static_cast<float>(y) + 0.5F - half; out.inside[static_cast<std::size_t>(y) * cells + x] = !s.round || a * a + c * c < half * half ? 1U : 0U; }
     return true;

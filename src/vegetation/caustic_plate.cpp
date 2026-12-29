@@ -1,6 +1,9 @@
 // `glass:picture-disc`, `glass:picture-pane`: a clear plate on a brass stand whose lower face bends sunlight into a picture on the
 // table (dve/caustic_lens.hpp, docs/CAUSTIC_GLASS.md). picture=FILE is any .png, .ppm or .pgm.
 #include <algorithm>
+#include <map>
+#include <tuple>
+#include <cstddef>
 #include <array>
 #include <cmath>
 #include <cstdint>

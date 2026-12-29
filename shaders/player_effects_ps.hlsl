@@ -462,7 +462,7 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0 {
             // The size of the pixel on the surface
             const float across = distance(WorldAt(uv + float2(1.0F, 0.0F) / gViewport.xy, depth), WorldAt(uv, depth));
             const float3x3 turn = float3x3(InstanceRow3(own.instance, 0u), InstanceRow3(own.instance, 1u), InstanceRow3(own.instance, 2u));
-            PlaceWear(IntoInstance(own.instance, p - InstancePlace(own.instance)), turn, geometric, rng.Next(), 0.5F * across / max(dot(geometric, view), 0.2F));
+            PlaceWear(IntoInstance(own.instance, p - InstancePlace(own.instance)), turn, geometric, rng.Next(), 0.5F * across * length(InstanceRow3(own.instance, 0u)) / max(dot(geometric, view), 0.2F)); // the blur in the instance's own metres
             gKeepLamps = true;
             [loop] for (uint i = 0u; i < kKeptLamps; ++i) { gLampWay[i] = n; gLampShare[i] = 0.0F.xxx; }
         }

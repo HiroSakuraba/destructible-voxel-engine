@@ -396,7 +396,7 @@ std::unique_ptr<VegetationField> load_vegetation(std::string_view text, std::opt
     const std::size_t scattered = choices.size();
     if (field->light.azimuthDegrees) for (Placed& p : places) { // glass that throws a picture is made for the light it stands in
         std::string species = p.choice.spec.species; if (species.starts_with("preset:")) if (const auto known = plant_preset(species)) species = known->spec.species;
-        if (!species.starts_with("glass:")) continue; const float own = std::fmod(*field->light.azimuthDegrees + p.turn + 720.0F, 360.0F);
+        if (!species.starts_with("glass:")) continue; float own = std::fmod(*field->light.azimuthDegrees + p.turn, 360.0F); if (own < 0.0F) own += 360.0F;
         p.choice.spec.settings.try_emplace("sun_azimuth", std::to_string(own)); p.choice.spec.settings.try_emplace("sun_height", std::to_string(field->light.heightDegrees));
     }
     for (Placed& p : places) {

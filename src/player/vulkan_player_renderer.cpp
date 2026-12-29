@@ -2756,7 +2756,6 @@ private:
         device_->before_reuse();
         const bool studio = environment.studioLamps && !physical, sameSize = studio == bakedStudio_;
         const EnvironmentLightingAsset asset = sky_environment_asset(sky_, studio);
-        bakedStudio_ = studio;
         // A new sky (the sun moved, ...) rewrites the baked cubes in place: the live renderer's
         // pipelines and bind groups keep pointing at the same textures.
         if (lighting_.valid() && live_.valid() && sameSize) {
@@ -2769,6 +2768,7 @@ private:
             if (live_.valid() && !render::destroy_live_environment_renderer(*device_, live_, error)) return false;
             // Studio lamps have cubes of another size. Passes still hold the ones of the frames before, so both are kept, not replaced
             if (!sameSize) std::swap(lighting_, otherLighting_);
+            bakedStudio_ = studio; // only once lighting_ holds this size, so a failed destroy above can be retried
             if (lighting_.valid()) { if (!render::refresh_environment_lighting(*device_, asset, lighting_, error)) return false; }
             else if (!render::upload_environment_lighting(*device_, asset, lighting_, error)) return false;
         }

@@ -1,6 +1,7 @@
 #include "dve/caustic_lens.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <array>
 #include <atomic>
 #include <cmath>

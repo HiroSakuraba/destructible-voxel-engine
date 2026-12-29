@@ -5,6 +5,8 @@
 #include "dve/rgba8_png.hpp"
 
 #include <charconv>
+#include <string_view>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <iostream>

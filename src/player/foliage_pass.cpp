@@ -415,7 +415,13 @@ bool FoliagePass::prepare(const vegetation::VegetationField& field, const Foliag
     stats_ = {};
     if (shader_blobs::player_foliage_vs().empty()) { if (error) *error = "the plant shaders were not built"; return false; }
     const bool fresh = field_ != &field || revision_ != field.revision;
-    if (fresh && !upload(field, error)) return false;
+    if (fresh) { // hundreds of textures and meshes: sent together
+        device_->begin_uploads();
+        const bool loaded = upload(field, error);
+        std::string late;
+        if (!device_->end_uploads(&late) && loaded && error) *error = late;
+        if (!loaded || !late.empty()) return false;
+    }
     if (!make_pipelines(live, lighting, atlas, error)) return false;
     const auto start = std::chrono::steady_clock::now();
     select(field, view, plan);

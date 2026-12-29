@@ -361,9 +361,51 @@ make fruit:cashew-apple
 voxel 0.003
 
 preset dragon-fruit
-about Dragon fruit with green tipped scales
+about Red dragon fruit with long green tipped scales and white flesh, one cut open
 tags food market kitchen harvest dragon fruit
-make fruit:dragon-fruit
+make fruit:dragon-fruit cut=half cut_share=0.5
+voxel 0.003
+
+preset red-dragon-fruit
+about Rose red dragon fruit with short scales and bright magenta flesh, one cut open
+tags food market kitchen harvest dragon fruit
+make fruit:red-dragon-fruit count=3 cut=half cut_share=0.4
+voxel 0.003
+
+preset magenta-dragon-fruit
+about Magenta dragon fruit with long rolled scales and dark purple flesh, one cut open
+tags food market kitchen harvest dragon fruit
+make fruit:magenta-dragon-fruit cut=half cut_share=0.5
+voxel 0.003
+
+preset yellow-dragon-fruit
+about Yellow dragon fruit with knobs and thorns, clear flesh and large seeds, one cut open
+tags food market kitchen harvest dragon fruit
+make fruit:yellow-dragon-fruit cut=half cut_share=0.5
+voxel 0.003
+
+preset violet-dragon-fruit
+about Violet dragon fruit with white flesh, one cut open
+tags food market kitchen harvest dragon fruit
+make fruit:violet-dragon-fruit cut=half cut_share=0.5
+voxel 0.003
+
+preset dragon-fruit-standing
+about A red dragon fruit that stands on its stem end
+tags food market kitchen harvest dragon fruit
+make fruit:dragon-fruit count=1 upright=1
+voxel 0.003
+
+preset dragon-fruit-slice
+about A slice of dragon fruit with white flesh, to put a light behind
+tags food market kitchen harvest dragon fruit
+make fruit:dragon-fruit cut=slice count=1 cut_share=1
+voxel 0.003
+
+preset magenta-dragon-fruit-slice
+about A slice of dragon fruit with dark purple flesh, to put a light behind
+tags food market kitchen harvest dragon fruit
+make fruit:magenta-dragon-fruit cut=slice count=1 cut_share=1
 voxel 0.003
 
 preset lychees

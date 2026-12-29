@@ -41,10 +41,12 @@ public:
     void new_leaf() { phase = static_cast<std::uint32_t>(r(0.0F, 254.0F)); }
 };
 
-struct BushKind { const char* name; float height; const char* bark; float leaves, wax; std::array<float, 6> autumn; void (*grow)(BushKit&); float down{0.2F}; Hide hide{Hide::None}; bool still{}; const char* crop{}; }; // leaves: 0 bare in winter; autumn: yellow, orange, red, purple, brown, how much sheds; crop: the fruit it bears, of produce.hpp
+struct BushKind { const char* name; float height; const char* bark; float leaves, wax; std::array<float, 6> autumn; void (*grow)(BushKit&); float down{0.2F}; Hide hide{Hide::None}; bool still{}; const char* crop{}; PlantMaterial (*coat)(std::uint32_t texels, std::uint32_t salt){}; }; // leaves: 0 bare in winter; autumn: yellow, orange, red, purple, brown, how much sheds; crop: the fruit it bears, of produce.hpp; coat: a painted skin of its own in place of the sixth one
 [[nodiscard]] const std::vector<BushKind>& shrubs();                 // bush_kinds.cpp
 [[nodiscard]] const std::vector<BushKind>& climbers_and_fruit();     // bush_climbers.cpp
 [[nodiscard]] const std::vector<BushKind>& desert_plants();        // plants_desert.cpp
+[[nodiscard]] const std::vector<BushKind>& dragon_fruit_plants();  // plants_dragonfruit.cpp
+[[nodiscard]] const std::vector<BushKind>& agaves();               // plants_agave.cpp
 [[nodiscard]] const std::vector<BushKind>& crop_plants();          // plants_crop.cpp
 [[nodiscard]] const std::vector<BushKind>& sea_life();             // plants_sea.cpp
 [[nodiscard]] const std::vector<BushKind>& orchard_trees();        // plants_orchard.cpp

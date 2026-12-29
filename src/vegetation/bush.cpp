@@ -72,7 +72,7 @@ std::vector<const Shoot*> BushKit::pick(int count, float deepest, float lowest) 
 
 namespace {
 struct Family { const char* prefix; const char* noun; std::vector<const std::vector<BushKind>*> kinds; };
-const std::vector<Family>& families() { static const std::vector<Family> all{{"bush:", "bush", {&shrubs(), &climbers_and_fruit()}}, {"desert:", "desert plant", {&desert_plants()}}, {"crop:", "crop", {&crop_plants()}}, {"sea:", "sea life", {&sea_life()}}, {"orchard:", "orchard tree", {&orchard_trees()}}, {"wild:", "wild fruit tree", {&wild_trees()}}}; return all; }
+const std::vector<Family>& families() { static const std::vector<Family> all{{"bush:", "bush", {&shrubs(), &climbers_and_fruit()}}, {"desert:", "desert plant", {&desert_plants(), &agaves(), &dragon_fruit_plants()}}, {"crop:", "crop", {&crop_plants()}}, {"sea:", "sea life", {&sea_life()}}, {"orchard:", "orchard tree", {&orchard_trees()}}, {"wild:", "wild fruit tree", {&wild_trees()}}}; return all; }
 
 // The sixth skin. The colour comes from the plant; this adds the grain, the relief and the gloss.
 PlantMaterial hide_skin(Hide hide, std::uint32_t texels, std::uint32_t salt, float veins) {
@@ -122,7 +122,7 @@ bool grow_bush(const PlantSpec& spec, std::map<std::string, std::string>& settin
         if (!take_number(settings, "painted", w.painted, 0, 1, error) || !take_number(settings, "fallen", w.fallen, 0, 1, error)) return false;
         if (const auto it = settings.find("training"); it != settings.end()) { for (const auto& [name2, code] : {std::pair<const char*, char>{"spindle", 's'}, {"vase", 'v'}, {"leader", 'l'}, {"globe", 'g'}, {"bush", 'b'}, {"row", 'r'}}) if (it->second == name2) w.training = code; if (w.training == 0 || !spec.species.starts_with("orchard:")) { set_error(error, "training must be spindle, row, vase, leader, globe or bush, and is for orchard: trees"); return false; } settings.erase(it); }
         ware = std::make_unique<produce::Ware>(*sort, crop, spec.seed * 5U + 3U, false); }
-    if (kind->hide != Hide::None) { PlantMaterial skin = hide_skin(kind->hide, film ? texels : 2U * texels, spec.seed * 71U + 19U, d.veins); skin.wax = kind->wax; out.materials.push_back(std::move(skin)); }
+    if (kind->hide != Hide::None) { const std::uint32_t fine = film ? texels : 2U * texels, salt = spec.seed * 71U + 19U; PlantMaterial skin = kind->coat != nullptr ? kind->coat(fine, salt) : hide_skin(kind->hide, fine, salt, d.veins); skin.wax = kind->wax; out.materials.push_back(std::move(skin)); }
     if (ware) { if (kind->hide == Hide::None) out.materials.push_back(out.materials[kPlainSkin]); out.materials.push_back(ware->material(film ? 2048U : 1024U)); }
     for (int l = 0; l < 4; ++l) { Builder b{kBushSkins}; produce::Kit k{b, spec.seed, d, l, film}; k.w = w; k.look = look; k.kind = kind; k.ware = ware.get(); k.dial = crop; kind->grow(k); out.levels.push_back(b.take()); }
     look->dress(out.materials, out.autumn, kind->wax);

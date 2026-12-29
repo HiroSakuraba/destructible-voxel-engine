@@ -20,7 +20,7 @@ struct Dials {
     Float3 skin{}, blushColor{}, flesh{}; bool ownSkin{}, ownBlush{}, ownFlesh{};
 };
 struct Spot { Float3 d, p; float v{}, a{}, sun{}, R{}; const One* one{}; const Dials* dial{}; std::uint32_t salt{}; }; // d: from the middle, 1 long; p: metres; v: 0 stem..1 end; sun: -1..1, the side that saw it
-struct Look { Float3 color{}; float height{}, rough{0.35F}; Float3 pass{-1, 0, 0}; float clear{-1}, glands{}; }; // metres; pass, clear: colour and share of the light that crosses 6 mm of it, below 0: worked out from the colour; glands: oil in the peel
+struct Look { Float3 color{}; float height{}, rough{0.35F}; Float3 pass{-1, 0, 0}; float clear{-1}, glands{}, rim{}; }; // metres; pass, clear: colour and share of the light that crosses 6 mm of it, below 0: worked out from the colour; glands: oil in the peel; rim: on a cut face, metres to the skin
 struct Cut { float x{}, y{}, a{}, r{}, rim{}, R{}; bool across{}; std::uint32_t salt{}; float ripe{}; const Dials* dial{}; }; // on a cut face: x, y as shares of the radius, r and a round the middle; rim: metres to the skin
 
 // How a skin is coloured. Lengths in millimetres
@@ -60,7 +60,7 @@ class Ware {
 public:
     [[nodiscard]] int bodies() const { return faces_ ? 6 : 8; } // different ones in one map; with cut faces, those have two places
     Ware(const Kind& kind, const Dials& d, std::uint32_t seed, bool faces);
-    [[nodiscard]] PlantMaterial material(std::uint32_t texels, Slice slice = Slice::Whole, std::uint32_t used = ~0U) const; // used: a bit for each part of the map that is seen (8 and 9: halves of part 7)
+    [[nodiscard]] PlantMaterial material(std::uint32_t texels, Slice slice = Slice::Whole, std::uint32_t used = ~0U) const; // used: a bit for each part of the map that is seen (8 and 9: halves of part 7; from 10: bodies that are shown whole)
     [[nodiscard]] Float3 place(int i, float a, float v, bool swell = true) const; // y from the stem end; metres
     [[nodiscard]] float outline(int i, float a, float v) const;
     [[nodiscard]] float rim(int i, float a, float v) const; // the outline with what stands out on it
@@ -68,6 +68,7 @@ public:
     // y of the frame points from the stem end to the other one
     void put(Builder& b, std::uint32_t part, const Frame& f, int i, float size, int around, int along, std::uint32_t phase, Slice slice = Slice::Whole, Float3 tint = {1, 1, 1}) const;
     [[nodiscard]] Float3 color_at(int i, float a, float v) const { return look(i, a, v).color; }
+    [[nodiscard]] Float3 finish(int i, Float3 color) const; // as it comes out on the skin: natural, with the tone of this one
     [[nodiscard]] const One& one(int i) const { return ones_[static_cast<std::size_t>(i % bodies())]; }
     [[nodiscard]] const Kind& kind() const { return *kind_; }
     [[nodiscard]] float length() const { return kind_->form.length * dial_.longer; }
@@ -91,6 +92,7 @@ void hang(BushKit& k, int count, int cluster, float stalk, float deepest, bool t
 
 // For the kinds
 float pineapple_swell(const Spot& s); void pineapple_skin(const Spot& s, Look& l); void pineapple_inside(const Cut& c, Look& l); void pineapple_trim(Kit& k, const Frame& f, int i, float s); // produce_pineapple.cpp
+void dragon_fruits(std::vector<Kind>& to); // produce_dragonfruit.cpp
 void kiwi_skin(const Spot& s, Look& l); void kiwi_inside(const Cut& c, Look& l); void kiwi_trim(Kit& k, const Frame& f, int i, float s); // produce_kiwi.cpp
 [[nodiscard]] Look coat_look(const Spot& s, const Coat& c);
 struct Dot { float first{}, second{}; int id{}; Float3 to{}; };                    // from the nearest seed of a spiral, as a share of the distance between them; to: towards the stem end is +y
@@ -98,4 +100,11 @@ struct Dot { float first{}, second{}; int id{}; Float3 to{}; };                 
 void woody_stem(Kit& k, const Frame& f, float length, float radius, Float3 low, Float3 high, float lean = 0.35F, float knob = 1.5F); // stands on the stem end
 void small_leaf(Kit& k, const Frame& f, float length, float width, Float3 color, float teeth = 0.0F, float from = 0.0F);
 void star_calyx(Kit& k, const Frame& f, int count, float length, float width, Float3 color, float rise, float bend, float radius = 0.0F);
+// A stiff leaf, cupped round the stem, that rolls away from it: y of the frame to the tip, z to the stem. wide, turn: along v; color: c -1..1 across, v, where
+template <class Wide, class Turn, class Color> Line strap(Kit& k, const Frame& f, float length, float thick, float wrap, float sway, int across, int along, const Wide& wide, const Turn& turn, const Color& color) {
+    constexpr int kSteps = 28; Line l; Float3 q = f.at; for (int i = 0; i <= kSteps; ++i) { const float t = static_cast<float>(i) / kSteps, a = turn(t); l.points.push_back(q); q = q + (f.y * std::cos(a) - f.z * std::sin(a) + f.x * (sway * t)) * (length / kSteps); }
+    const auto place = [&](float a, float v) { const Float3 t = l.way(v), x = unit3(f.x - t * dot3(f.x, t)), z = cross3(x, t); const float w = wide(v), c = std::cos(a), g = wrap * c; return l.at(v) + x * (w * std::sin(g) / wrap) + z * (w * (1.0F - std::cos(g)) / wrap + 0.5F * thick * std::pow(std::max(0.0F, 1.0F - v), 0.4F) * std::sin(a)); };
+    k.b.sheet(k.onTree ? kPlainSkin : kHide, k.cut(across, 5), k.cut(along, 4), k.phase, [&](float u, float v) { return place(-kTurn * u, v); }, [&](float u, float v) { const float a = -kTurn * u; return k.paint(color(std::cos(a), v, place(a, v)), 0.20F); }, [&](float u, float v) { return std::array<float, 2>{u, v * length / 0.12F}; });
+    return l;
+}
 } // namespace dve::vegetation::produce

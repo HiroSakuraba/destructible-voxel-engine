@@ -1,0 +1,29 @@
+DVE_VEGETATION 1
+# Five kinds of dragonfruit in the studio, whole and cut, each on a sweep of paper under soft lamps
+field size=16 spacing=0.5 seed=1 quality=film
+wind speed=0
+light sky=studio azimuth=228 height=46 exposure=0.85 sun=0.75 shadow_filter=pcss shadow_taps=32 sun_size=3.5
+ground none
+place studio:sweep x=0 z=0 color=#F2F1EE width=2 back=0.7 bend=0.5
+place fruit:dragon-fruit x=-0.075 z=0 count=1 upright=1 seed=3 turn=0
+place fruit:dragon-fruit x=0.075 z=0 count=1 upright=1 cut=half cut_share=1 seed=5 turn=0
+place studio:sweep x=2.4 z=0 color=#D8D4CC width=2 back=0.7 bend=0.5
+place fruit:red-dragon-fruit x=2.295 z=-0.03 count=1 upright=1 seed=2 turn=0
+place fruit:red-dragon-fruit x=2.4 z=-0.05 count=1 upright=1 seed=4 turn=0
+place fruit:red-dragon-fruit x=2.505 z=-0.03 count=1 upright=1 seed=7 turn=0
+place fruit:red-dragon-fruit x=2.345 z=0.075 count=1 upright=1 cut=half cut_share=1 seed=3 turn=0
+place fruit:red-dragon-fruit x=2.46 z=0.075 count=1 upright=1 cut=half cut_share=1 seed=6 turn=0
+place studio:sweep x=4.8 z=0 color=#D8D4CC width=2 back=0.7 bend=0.5
+place fruit:magenta-dragon-fruit x=4.72 z=0 count=1 upright=0 seed=4 turn=235
+place fruit:magenta-dragon-fruit x=4.875 z=0.02 count=1 upright=1 cut=half cut_share=1 seed=3 turn=0
+place studio:sweep x=7.2 z=0 color=#8FA6B8 width=2 back=0.7 bend=0.5
+place fruit:yellow-dragon-fruit x=7.13 z=0 count=1 upright=0 seed=3 turn=235
+place fruit:yellow-dragon-fruit x=7.26 z=0.02 count=1 upright=1 cut=half cut_share=1 seed=5 turn=0
+place studio:sweep x=9.6 z=0 color=#D6B48C width=2 back=0.7 bend=0.5
+place fruit:violet-dragon-fruit x=9.52 z=0 count=1 upright=0 seed=2 turn=240
+place fruit:violet-dragon-fruit x=9.675 z=0.02 count=1 upright=1 cut=half cut_share=1 seed=4 turn=0
+view red x=0 z=0.50 eye=0.10 to_x=0 to_z=0 to_eye=0.074 fov=25
+view basket x=2.4 z=0.62 eye=0.17 to_x=2.4 to_z=0 to_eye=0.06 fov=27
+view magenta x=4.8 z=0.50 eye=0.13 to_x=4.8 to_z=0.01 to_eye=0.056 fov=26
+view yellow x=7.2 z=0.44 eye=0.12 to_x=7.2 to_z=0.01 to_eye=0.05 fov=24
+view violet x=9.6 z=0.50 eye=0.13 to_x=9.6 to_z=0.01 to_eye=0.056 fov=26

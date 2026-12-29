@@ -638,7 +638,8 @@ Each kind is built part by part from photographs: petals, stamens, leaves with t
 
 - `flower:` daffodil, snowdrop, crocus, yellow-iris, siberian-iris, foxglove, lupine, coneflower, black-eyed-susan, cornflower, columbine, trillium, lily-of-the-valley, buttercup, marsh-marigold, fireweed, edelweiss, red-hot-poker, fritillary, moth-orchid, corsage-orchid, bromeliad, bird-of-paradise, heliconia, banana, lotus, water-hyacinth, pitcher-plant, monkey-cup, flytrap, sundew
 - `bush:` lilac, camellia, forsythia, azalea, rosemary, sagebrush, red-dogwood, creeping-juniper, gorse, king-protea, bottlebrush, oleander, dog-rose, beautyberry, blueberry, pussy-willow, hibiscus, winterberry, box-hedge, yew-hedge, spiral-topiary, wisteria, grapevine, clematis, honeysuckle, liana, spanish-moss, apple, orange, lemon, peach, cocoa
-- `desert:` saguaro, prickly-pear, old-man-cactus, aloe-vera, tree-aloe, ocotillo, madagascar-palm, living-stones
+- `desert:` saguaro, prickly-pear, old-man-cactus, aloe-vera, tree-aloe, ocotillo, madagascar-palm, living-stones; the agaves parrys-agave, artichoke-agave, silver-agave, blue-agave, century-plant, and what the harvest makes of them: agave-heart, harvested-agave. `support=1` puts the artichoke agave in a nursery pot and the silver agave in an iron bowl of stones; for the century plant it is the height of the trimmed trunk (0: none), and `flowers=0` takes its flower stalk away; dragon-fruit-plant, a climbing cactus on a post, whose fruit
+`variety=violet-dragon-fruit` changes
 - `crop:` potato, lettuce, onion, bell-pepper, sugarcane, cotton, rhubarb
 - `sea:` kelp, sea-lettuce, bladderwrack, staghorn-coral, barrel-sponge, tube-sponge
 
@@ -661,7 +662,7 @@ Examples: `examples/vegetation_starter/garden/flowers.veg`, `garden/bends.veg`.
 A heap of one kind, as it lies on a table. No two are alike: size, shape, ripeness, the side that saw the sun, streaks, dots, rust and scars all
 differ, and another `seed` gives another heap. As polygons or voxels.
 
-- `fruit:` (78) fuji-apple, gala-apple, granny-smith-apple, golden-delicious-apple, red-delicious-apple, honeycrisp-apple, mcintosh-apple, pink-lady-apple, braeburn-apple, cox-orange-apple, russet-apple, arkansas-black-apple, wild-apple, crab-apple, bartlett-pear, bosc-pear, red-anjou-pear, asian-pear, quince, navel-orange, valencia-orange, blood-orange, mandarin, lemon, meyer-lemon, lime, key-lime, kaffir-lime, white-grapefruit, ruby-grapefruit, pomelo, citron, yuzu, kumquat, peach, white-peach, nectarine, apricot, purple-plum, yellow-plum, greengage, sweet-cherry, rainier-cherry, sour-cherry, green-olive, black-olive, mango, papaya, avocado, kiwi, passion-fruit, cashew-apple, dragon-fruit, lychee, rambutan, mangosteen, guava, starfruit, durian, pineapple, coconut, bananas, banana, fig, date, persimmon, pomegranate, watermelon, cantaloupe, honeydew, strawberry, raspberry, blackberry, blueberry, gooseberry, red-currants, green-grapes, red-grapes
+- `fruit:` (82) fuji-apple, gala-apple, granny-smith-apple, golden-delicious-apple, red-delicious-apple, honeycrisp-apple, mcintosh-apple, pink-lady-apple, braeburn-apple, cox-orange-apple, russet-apple, arkansas-black-apple, wild-apple, crab-apple, bartlett-pear, bosc-pear, red-anjou-pear, asian-pear, quince, navel-orange, valencia-orange, blood-orange, mandarin, lemon, meyer-lemon, lime, key-lime, kaffir-lime, white-grapefruit, ruby-grapefruit, pomelo, citron, yuzu, kumquat, peach, white-peach, nectarine, apricot, purple-plum, yellow-plum, greengage, sweet-cherry, rainier-cherry, sour-cherry, green-olive, black-olive, mango, papaya, avocado, kiwi, passion-fruit, cashew-apple, dragon-fruit, red-dragon-fruit, magenta-dragon-fruit, yellow-dragon-fruit, violet-dragon-fruit, lychee, rambutan, mangosteen, guava, starfruit, durian, pineapple, coconut, bananas, banana, fig, date, persimmon, pomegranate, watermelon, cantaloupe, honeydew, strawberry, raspberry, blackberry, blueberry, gooseberry, red-currants, green-grapes, red-grapes
 - `vegetable:` (57) tomato, beefsteak-tomato, purple-heirloom-tomato, yellow-tomato, cherry-tomato, plum-tomato, eggplant, striped-eggplant, white-eggplant, red-pepper, yellow-pepper, green-pepper, orange-pepper, chili, jalapeno, habanero, okra, cucumber, gherkin, zucchini, yellow-squash, pumpkin, butternut-squash, acorn-squash, turban-squash, potato, russet-potato, red-potato, purple-potato, sweet-potato, carrot, purple-carrot, parsnip, beet, turnip, radish, daikon, yellow-onion, red-onion, white-onion, garlic, ginger, sweetcorn, indian-corn, peas, green-beans, broccoli, cauliflower, romanesco, cabbage, red-cabbage, savoy-cabbage, brussels-sprouts, asparagus, artichoke, leek, celery
 - `nut:` (26) walnut, walnut-kernel, black-walnut, green-walnut, green-almond, green-pecan, green-pistachio, green-macadamia, green-chestnut, almond, almond-kernel, hazelnut, pecan, pecan-half, pistachio, macadamia, brazil-nut, cashew, chestnut, chestnut-burr, acorn, peanut, pine-nut, pine-cone, nutmeg, ginkgo-nut
 
@@ -670,6 +671,7 @@ differ, and another `seed` gives another heap. As polygons or voxels.
 | count, heap, spread | 1 .. 200, 0 .. 1, 0.8 .. 6 | how many, whether some lie on top of others, how far apart |
 | cut, cut_share | whole, half, across, wedge, slice; 0 .. 1 | cuts some of them open, and how many |
 | thick, stand | metres (0.006); 0 .. 1 | of `cut=slice`: how thick, and whether it lies flat (0) or stands on its edge (1) |
+| upright | 0, 1 | whole fruits and halves stand on their stem end instead of lying |
 | fruit_size, longer, fruit_bend, ribs, bumps | | size, length, bend, ribs and the bumps of the peel |
 | fruit_vary | 0 .. 4 | how much they differ |
 | ripe | 0 .. 1.3 | from green to overripe |
@@ -687,6 +689,9 @@ Light goes through what is cut. Put the sun or a lamp behind a slice and the jui
 peel lights up in beads. Presets `orange-slice`, `grapefruit-slice`, `lemon-slice`, `lime-slice`, `blood-orange-slice`,
 `pineapple-slice`, `kiwi-slice`; examples `garden/backlit_slices.veg`, `garden/pineapple_backlit.veg`, `garden/pineapple_studio.veg`, `garden/kiwi_backlit.veg`
 and `garden/kiwi_studio.veg`. The hairs of a kiwi are real ones that curl over its skin; `down` sets how many (0 .. 4).
+
+The five dragon fruits differ in their scales, their flesh and the number and size of their seeds; `leaves` sets how long the green scales are and
+`bumps` how far they stand out. Examples `garden/dragonfruit_studio.veg` and `garden/dragonfruit_plant.veg`.
 
 ## Bowls: `vessel:crystal-bowl`, `vessel:glass-bowl`
 

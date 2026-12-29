@@ -2063,12 +2063,15 @@ add_library(dve_vegetation
     src/vegetation/bush_climbers.cpp
     src/vegetation/bush_parts.cpp
     src/vegetation/plants_crop.cpp
+    src/vegetation/plants_agave.cpp
+    src/vegetation/plants_dragonfruit.cpp
     src/vegetation/plants_desert.cpp
     src/vegetation/plants_sea.cpp
     src/vegetation/plants_orchard.cpp
     src/vegetation/produce.cpp
     src/vegetation/produce_fruit.cpp
     src/vegetation/produce_nuts.cpp
+    src/vegetation/produce_dragonfruit.cpp
     src/vegetation/produce_kiwi.cpp
     src/vegetation/produce_pineapple.cpp
     src/vegetation/produce_vegetables.cpp

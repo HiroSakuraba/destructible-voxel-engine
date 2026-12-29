@@ -130,8 +130,62 @@ voxel 0.015
 preset blue-agave
 about A blue rosette of sharp leaves
 tags desert mexico
-make "Blue Agave"
+make desert:blue-agave
 voxel 0.015
+
+preset parrys-agave
+about Parry's agave: an open rosette of broad grey-green leaves with long black spines
+tags desert garden succulent mexico
+make desert:parrys-agave
+voxel 0.006
+
+preset artichoke-agave
+about Artichoke agave: a tight blue-green ball with red-brown spines
+tags desert garden succulent mexico
+make desert:artichoke-agave
+voxel 0.005
+
+preset potted-artichoke-agave
+about An artichoke agave in a black nursery pot with wood chips
+tags garden house nursery succulent
+make desert:artichoke-agave support=1
+voxel 0.006
+
+preset silver-agave
+about A silver-green agave whose outer leaves arch to the ground
+tags desert garden succulent
+make desert:silver-agave
+voxel 0.01
+
+preset agave-in-an-iron-bowl
+about A silver-green agave in a rusty iron bowl of pink stones
+tags desert garden house patio succulent
+make desert:silver-agave support=1
+voxel 0.01
+
+preset century-plant-in-flower
+about A century plant with a trimmed trunk that sends up its one flower stalk
+tags desert garden street mexico
+make desert:century-plant
+voxel 0.02
+
+preset century-plant-without-stalk
+about A century plant on its trimmed trunk, before it flowers
+tags desert garden street mexico
+make desert:century-plant flowers=0
+voxel 0.02
+
+preset trimmed-agave-heart
+about The heart of an agave with its leaves cut to stubs, green, yellow and brown
+tags desert harvest farm mexico
+make desert:agave-heart
+voxel 0.008
+
+preset harvested-agave-heart
+about A heart of agave as it lies in the field, freshly cut and white
+tags desert harvest farm mexico
+make desert:harvested-agave
+voxel 0.008
 
 preset black-rose-succulent
 about A dark purple succulent rose
@@ -252,3 +306,15 @@ about A sea anemone
 tags sea reef underwater
 make weeds:seaAnemone
 voxel 0.015
+
+preset dragon-fruit-plant
+about A dragon fruit cactus on its concrete post, hung with red fruit
+tags garden field harvest tropical cactus dragon fruit
+make desert:dragon-fruit-plant
+voxel 0.02
+
+preset violet-dragon-fruit-plant
+about A dragon fruit cactus on its post, hung with violet fruit
+tags garden field harvest tropical cactus dragon fruit
+make desert:dragon-fruit-plant variety=violet-dragon-fruit
+voxel 0.02

@@ -800,6 +800,8 @@ EditorMenuRegistry EditorMenuRegistry::make_default() {
         {"polygon.collision","Polygon","Collision Settings",""}, {"polygon.streaming","Polygon","Streaming Settings",""},
         {"material.library","Materials","Material Library",""}, {"material.globals","Materials","Global Parameters",""},
         {"material.mapsynth","Materials","MapSynth Generator",""},
+        {"material.scratches","Materials","Polished Scratches",""},
+        {"material.paint_scratches","Materials","Clearcoat Scratches",""},
         {"material.layers","Materials","Material Layers",""}, {"material.rendering","Materials","Shading Models",""},
         {"material.weather","Materials","Add Weathering to Selection",""}, {"material.weather_kind","Materials","Next Weathering Kind",""},
         {"material.import_base_color_map","Materials","Import Base Colour Map",""}, {"material.import_orm_map","Materials","Import ORM Map",""},

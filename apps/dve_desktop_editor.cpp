@@ -104,14 +104,14 @@ int main(int argc, char** argv) {
                    controller.material_panel_import_mapsynth(std::filesystem::absolute(mapsynthDiffuse)));
             if (!loaded)
                 throw std::runtime_error(controller.material_panel().message);
-            if (smoke && !screenshot.empty()) {
-                const auto& preview = controller.material_panel().preview;
-                const auto deadline = SDL_GetTicksNS() + 20'000'000'000ULL;
-                while (!preview->image() && SDL_GetTicksNS() < deadline) SDL_Delay(10);
-                const auto image = preview->image();
-                if (!image || !image->error.empty())
-                    throw std::runtime_error(image ? image->error : "MapSynth preview timed out");
-            }
+        }
+        if (smoke && !screenshot.empty() && controller.material_panel().open && controller.material_panel().preview) {
+            const auto& preview = controller.material_panel().preview;
+            const auto deadline = SDL_GetTicksNS() + 20'000'000'000ULL;
+            while (!preview->image() && SDL_GetTicksNS() < deadline) SDL_Delay(10);
+            const auto image = preview->image();
+            if (!image || !image->error.empty())
+                throw std::runtime_error(image ? image->error : "Material preview timed out");
         }
 
         SdlApplicationHost host;

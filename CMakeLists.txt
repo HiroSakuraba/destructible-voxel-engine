@@ -888,6 +888,7 @@ if(DVE_BUILD_ASSET_COOKER OR DVE_BUILD_BENCHMARK OR DVE_BUILD_EDITOR OR
         src/mapsynth.cpp
         src/mapsynth_relief.cpp
         src/peel.cpp
+        src/scratch_finish.cpp
         src/mapsynth_generator.cpp
         src/editor_materials.cpp
         src/polygon_cooker.cpp
@@ -2295,6 +2296,8 @@ if(DVE_BUILD_ASSET_COOKER)
     target_link_libraries(dve_cook_mesh PRIVATE dve::asset_pipeline)
     add_executable(dve_cook_mapsynth apps/dve_cook_mapsynth.cpp)
     target_link_libraries(dve_cook_mapsynth PRIVATE dve::asset_pipeline)
+    add_executable(dve_cook_scratches apps/dve_cook_scratches.cpp)
+    target_link_libraries(dve_cook_scratches PRIVATE dve::asset_pipeline)
     add_executable(dve_cook_rig apps/dve_cook_rig.cpp)
     target_link_libraries(dve_cook_rig PRIVATE dve::asset_pipeline)
     add_executable(dve_remesh_mesh apps/dve_remesh_mesh.cpp)

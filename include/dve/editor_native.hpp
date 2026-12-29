@@ -672,6 +672,7 @@ public:
     bool material_panel_import_map(unsigned slot, const std::filesystem::path& path);
     bool material_panel_import_mapsynth(const std::filesystem::path& path);
     bool material_panel_import_peel(const std::filesystem::path& path);
+    bool material_panel_scratch_finish();
     void material_panel_clear_maps();
     bool load_material_panel_slot();
     // Layer edits affect assigned polygon slots immediately, one undo transaction each.

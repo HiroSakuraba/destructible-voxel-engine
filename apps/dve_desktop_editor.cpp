@@ -106,8 +106,8 @@ int main(int argc, char** argv) {
                 throw std::runtime_error(controller.material_panel().message);
             if (smoke && !screenshot.empty()) {
                 const auto& preview = controller.material_panel().preview;
-                const auto deadline = SDL_GetTicks() + 20000;
-                while (!preview->image() && SDL_GetTicks() < deadline) SDL_Delay(10);
+                const auto deadline = SDL_GetTicksNS() + 20'000'000'000ULL;
+                while (!preview->image() && SDL_GetTicksNS() < deadline) SDL_Delay(10);
                 const auto image = preview->image();
                 if (!image || !image->error.empty())
                     throw std::runtime_error(image ? image->error : "MapSynth preview timed out");

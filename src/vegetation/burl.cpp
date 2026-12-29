@@ -43,6 +43,7 @@ bool BurlDials::take(std::map<std::string, std::string>& settings, const std::st
     if (kind == "buds") size = 0.26F;
     if (const auto it = settings.find("burl_stone"); it != settings.end()) { stone = it->second; settings.erase(it); if (stone == "none") stone.clear(); else { if (count <= 0.0F) count = 5.0F; size = 0.62F; } }
     if (const auto it = settings.find("burl_style"); it != settings.end()) { style = it->second; settings.erase(it); }
+    if (!stone.empty() && stone != "ocean-jasper" && stone != "jade" && stone != "malachite" && stone != "rhodochrosite" && stone != "tigers-eye" && stone != "olivine") { set_error(error, "burl_stone is a stone that is not clear: ocean-jasper, jade, malachite, rhodochrosite, tigers-eye or olivine"); return false; }
     if (stone.empty() && !style.empty()) { set_error(error, "burl_style needs a burl_stone"); return false; }
     if (!take_number(settings, "burl_polish", polish, 0, 1, error) || !take_number(settings, "burl_grain", grain, 0.2F, 5, error) || !take_number(settings, "burl_side", side, -1, 1, error)) return false;
     return take_number(settings, "burls", count, 0, 200, error) && take_number(settings, "burl_size", size, 0.03F, 3, error) && take_number(settings, "burl_out", out, 0.1F, 1.6F, error) && take_number(settings, "burl_low", low, 0, 1, error) && take_number(settings, "burl_moss", moss, 0, 1, error) && take_number(settings, "burl_at", at, 0, 1, error) && take_color(settings, "burl_color", color, error);

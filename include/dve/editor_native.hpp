@@ -196,6 +196,7 @@ enum class TextEditKind : std::uint8_t {
     ExactVariableFillet,                    // one exact edge, start/end radius and endpoints
     ExactFaceFillet,                        // two adjacent CAD face indices and radius
     ExactCopeGap,                           // Cope Tube A to B: typed fit-up gap (mm)
+    BeamLighting,
     InverseMask,
     PictureGlass,                           // Picture Glass: typed "disc 12 distance 20 tilt 20 sun 42"
     ExactMiter                              // Plane Cut / Miter: typed "47.5 [high|low] [u|v] [at mm]"

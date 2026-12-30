@@ -2,11 +2,11 @@
 // on demand so its 1/h tail also reaches pixels outside the beam's block.
 #include "r3v_common.hlsli"
 
-float3 R3vBeamTerms(R3vBeam g, float3 startSpan, float3 endSpan, float3 o, float3 v, float sEnter, float sExit, float sigmaS, float sigmaT, float R) {
+float3 R3vBeamTerms(R3vViewBeam vb, R3vBeam g, float3 startSpan, float3 endSpan, float3 o, float3 v, float sEnter, float sExit, float sigmaS, float sigmaT, float R) {
     const float3 a = g.startWidth.xyz, ab = g.endExtinction.xyz - a;
     const float L = length(ab); const float3 dir = ab / max(L, 1.0e-6F);
     const float w = g.startWidth.w;
-    const R3vViewBeam vb = R3vGeometry(o, v, a, dir);
+
     const float s0 = sEnter - vb.sClosest, s1 = sExit - vb.sClosest;
     float3 light = 0.0F.xxx;
     // (2) correction, inside |x| <= sqrt(R^2 - d^2); amplitude A + B x through the point nearest the closest approach
@@ -66,7 +66,7 @@ float3 FieldSample(float3 pos, inout uint mask) {
     return result;
 }
 
-float3 R3vFog(float3 o, float3 v, float reach) {
+float3 R3vFog(float3 o, float3 v, float reach, bool surface) {
     const float R = 0.375F;
     const float sigmaT = gVolumetric.x;
     const uint base = (uint)gDistanceColor.w;
@@ -77,17 +77,28 @@ float3 R3vFog(float3 o, float3 v, float reach) {
     [branch] if (cached) {
         mask=0;
         const float end=min(reach,24.);
-        const uint steps=max(1u,(uint)ceil(end/.375));
-        const float stride=end/steps;
+        // Grid intervals widen away from the eye. Keep near samples dense,
+        // then use 75 cm intervals inside the conservative mask padding.
+        const float nearEnd=min(4.5,end);
+        const uint closeSteps=max(1u,(uint)ceil(nearEnd/.375));
+        const uint farSteps=(uint)ceil((end-nearEnd)/.75);
+        const uint steps=closeSteps+farSteps;
+        const float nearStride=nearEnd/closeSteps,farStride=(end-nearEnd)/max(1u,farSteps);
         [loop] for(uint j=0;j<steps;j++) {
-            float t=(j+.5)*stride;
+            float stride=j<closeSteps ? nearStride : farStride;
+            float t=j<closeSteps ? (j+.5)*stride : nearEnd+(j-closeSteps+.5)*stride;
             light+=FieldSample(o+v*t-gFogData[base].yzw,mask)*exp(-sigmaT*t)*stride;
         }
         light*=gVolumetricAlbedo.rgb*gVolumetricAlbedo.rgb;
         if (reach>24.) mask=0xffffffffu;
     }
-    [loop] for (uint i = 0; i < count; ++i) {
-        if (i<32 && !(mask & (1u<<(i&31)))) continue;
+    // Walk occupied bins directly. Unmasked overflow remains exact.
+    if (count<32) mask&=(1u<<(count&31))-1u;
+    uint overflow=32;
+    [loop] while (mask!=0 || overflow<count) {
+        uint i;
+        if (mask!=0) { i=firstbitlow(mask); mask&=mask-1u; }
+        else { i=overflow++; }
         const uint k = base + 1u + 5u * i;
         R3vBeam g;
         g.startWidth = gFogData[k];
@@ -98,7 +109,20 @@ float3 R3vFog(float3 o, float3 v, float reach) {
         const R3vViewBeam vb = R3vGeometry(o, v, g.startWidth.xyz, axis);
         const float t = clamp(vb.sClosest, 0.0F, reach);
         const float sigmaS = sigmaT * exp(-gVolumetric.y * max(o.y + v.y * t - gVolumetric.z, 0.0F));
-        light += gVolumetricAlbedo.rgb * R3vBeamTerms(g, gFogData[k+3].xyz, gFogData[k+4].xyz, o, v, 0, reach, sigmaS, sigmaT, R);
+        const float4 tag=gFogData[k+3];
+        if (surface && tag.w<0) {
+            // Gaussian footprint projected along the incident axis onto the receiver.
+            float3 offset=o+v*reach-g.endExtinction.xyz;
+            float w=g.startWidth.w;
+            float incidence=saturate(-dot(tag.xyz,axis));
+            float3 radial=offset-axis*dot(offset,axis);
+            if (abs(dot(offset,tag.xyz))<max(.001,w*.15) && dot(offset,offset)<400*w*w) {
+                float falloff=exp(-.5*dot(radial,radial)/(w*w));
+                float optical=sigmaT*reach+g.endExtinction.w*length(g.endExtinction.xyz-g.startWidth.xyz);
+                light+=g.powerPhase.rgb*(.35*incidence*falloff*exp(-optical)/(2*kR3vPi*kR3vPi*w*w));
+            }
+        }
+        light += gVolumetricAlbedo.rgb * R3vBeamTerms(vb,g, tag.w<0 ? float3(0,0,0) : tag.xyz, gFogData[k+4].xyz, o, v, 0, reach, sigmaS, sigmaT, R);
         if (cached) continue;
         // Simpson 3/8 on both sides of the closest point. Quadratic spacing
         // concentrates samples near the beam while bounding work on sky rays.

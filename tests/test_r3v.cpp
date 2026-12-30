@@ -22,6 +22,10 @@ static double quad(const std::function<double(double)>& f, double a, double b, i
 }
 
 int main() {
+    using dve::render::spectral_index;
+    const float spread=spectral_index(1.52F,486.13F)-spectral_index(1.52F,656.27F);
+    check(std::abs(spread-.52F/60)<1.e-6,"Cauchy F-C spread",spread,.52/60);
+    check(spectral_index(1.7F,0)==1.7F,"broadband unchanged",spectral_index(1.7F,0),1.7);
     const double along = correction_along_view(0., 0.01, 0., 0., 2., 1., 0., 0.375);
     const double expected = 2.0 * (100.0 - kernel(0.01, 0.375));
     check(std::abs(along - expected) < 1.e-9, "parallel correction", along, expected);

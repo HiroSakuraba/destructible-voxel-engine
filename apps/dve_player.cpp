@@ -53,6 +53,7 @@
 #include "dve/rtp_plugin.hpp"
 #endif
 #include "dve/player/player_renderer.hpp"
+#include "prism_gallery.hpp"
 #include "dve/scene_looks.hpp"
 #if defined(DVE_PLAYER_HAVE_VULKAN)
 #include "dve/player/vulkan_player_renderer.hpp"
@@ -203,6 +204,7 @@ window / rendering
   --beam-edit               live emitter controls in the player. Tab selects, X/Y/Z move,
                             J/K/L aim, P power, B width, R reverse increments, F sun sheets,
                             N adds a copy, M removes, O prints reusable launch arguments
+  --prism-gallery           underwater glass and spectrum demonstration (Vulkan)
   --caustic-fog             trace sunlight through glass and ocean waves in Vulkan fog
   --r3v                     Vulkan fog beam preview (camera-relative if no --laser)
   --laser X,Y,Z,DX,DY,DZ,R,G,B,WIDTH,RANGE
@@ -301,7 +303,7 @@ struct Options {
     std::uint32_t threads{0};
     CpuRenderQuality quality{CpuRenderQuality::Fast};
     bool vulkan{};
-    bool r3v{}, causticFog{}, beamEdit{};
+    bool r3v{}, causticFog{}, beamEdit{}, gallery{};
     float inverseVoxelPixels{};
     std::vector<LaserEmitter> lasers;
     bool vsync{true};
@@ -568,6 +570,8 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
             if (!(v=value()) || std::sscanf(v->c_str(),"%f%c",&options.inverseVoxelPixels,&extra)!=1 ||
                 !(options.inverseVoxelPixels>0 && options.inverseVoxelPixels<=64))
                 return bad("--voxel-lod expects a cell size in pixels above 0 and at most 64");
+        } else if (argument == "--prism-gallery") {
+            options.gallery=true;
         } else if (argument == "--beam-edit") {
             options.beamEdit=true;
             options.r3v=true;
@@ -717,7 +721,7 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
         if (!options.antiAliasing && options.vulkan) options.antiAliasing = true;
     }
     if (options.inverseVoxelPixels>0 && !options.vulkan) return bad("--voxel-lod needs --renderer vulkan");
-    if ((options.r3v || options.causticFog) && !options.vulkan) return bad("--r3v needs --renderer vulkan");
+    if ((options.r3v || options.causticFog || options.gallery) && !options.vulkan) return bad("--r3v needs --renderer vulkan");
     if (options.halfResolutionClouds && !options.vulkan) return bad("--cloud-resolution half needs --renderer vulkan");
     if (options.cloudSteps && !options.vulkan) return bad("--cloud-steps needs --renderer vulkan");
     if ((options.weather.value_or(0U) != 0U || !options.weatherDials.empty()) && !options.vulkan) return bad("--weather needs --renderer vulkan");
@@ -1291,7 +1295,23 @@ int run(int argc, char** argv) {
     // Opt-in fly camera, independent of gameplay and the saved scene camera.
     auto emitters=options.lasers;
     bool sunSheets=options.causticFog;
-    bool placed=!emitters.empty();
+    BeamLighting rig;
+    const bool savedLighting=options.vulkan && (!options.r3v || options.beamEdit) && options.lasers.empty() && !options.causticFog &&
+        std::filesystem::is_directory(location,statError) && rig.load(location);
+    if (savedLighting) {
+        sunSheets=rig.sun;
+        for (const auto& slot:rig.slots) if (slot) emitters.push_back(*slot);
+        std::cout<<"Project lighting: "<<emitters.size()<<" lasers, sun "<<sunSheets<<'\n';
+    }
+    std::unique_ptr<PrismGallery> gallery;
+    if (options.gallery) {
+        gallery=std::make_unique<PrismGallery>();
+        if (!savedLighting) {
+            sunSheets=true;
+            if (emitters.empty()) emitters.push_back({{-6.4F,0,-3.23F},{1,0,.25F},{54,54,54},.017F,14});
+        }
+    }
+    bool placed=savedLighting || !emitters.empty();
     std::size_t beamIndex=0;
     float beamStep=1;
     auto chosenLight = options.light; auto chosenSight = options.sight; // by option, then by key
@@ -1478,9 +1498,14 @@ int run(int argc, char** argv) {
         view.weatherSeconds = options.still && bolt ? stillMoment : effectsSeconds;
         if (view.weather == ::rtp::atmo::WeatherPreset::Dusk && !options.sun)
             view.environment.sunDirection = {0.12F, 0.015F, -0.993F};
+        if (gallery) gallery->apply(view,effectsSeconds,options.exposure);
         LaserEmitter preview;
         view.causticFog=sunSheets;
-        if (options.r3v || options.causticFog) {
+        if (gallery || options.r3v || options.causticFog || (savedLighting && (sunSheets || !emitters.empty()))) {
+            if (savedLighting) {
+                view.environment.volumetricFogDensityPerMeter=rig.density;
+                view.environment.volumetricFogMaxDistanceMeters=24;
+            }
             if (!(view.environment.volumetricFogDensityPerMeter > 0)) {
                 view.environment.volumetricFogDensityPerMeter = 0.045F;
                 view.environment.volumetricFogMaxDistanceMeters = 24.0F;

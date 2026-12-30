@@ -1,5 +1,6 @@
 // Picture Glass > Make Glass from Picture: a picture of the project becomes a mesh in the scene
 #include <cmath>
+#include "dve/beam_lighting.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -114,6 +115,18 @@ int main() {
         c.asset_browser_state().selectedId = picture->id; c.refresh_menu_state(); check(entry->enabled, "with a picture the entry is on");
         const std::size_t before = c.workspace().document().objects().size();
 
+        check(c.dispatch_action("beam.0"),"open caustics");
+        c.text_input("1 0.08"); (void)c.key_down("enter",false,false,false);
+        check(c.dispatch_action("beam.8"),"open last slot");
+        c.text_input("1 2 3 0 0 0 9 2 1 .02 12"); (void)c.key_down("enter",false,false,false);
+        check(c.status().error,"reject zero direction");
+        c.text_input("1 2 3 0 0 -1 9 2 1 .02 12"); (void)c.key_down("enter",false,false,false);
+        player::BeamLighting restored;
+        check(restored.load(root) && restored.sun && restored.density==.08F && restored.slots[7] &&
+              restored.slots[7]->power.x==9 && !restored.slots[0],"restore project beams");
+        check(c.dispatch_action("beam.8") && c.text_edit().buffer==restored.row(8),"reopen laser");
+        c.text_input("off"); (void)c.key_down("enter",false,false,false);
+        check(restored.load(root) && !restored.slots[7] && restored.sun,"remove one laser");
         check(c.dispatch_action("inverse.mask") && c.text_edit().kind==TextEditKind::InverseMask, "inverse field opens");
         c.text_input("65 2 .04 20");
         (void)c.key_down("enter", false, false, false);

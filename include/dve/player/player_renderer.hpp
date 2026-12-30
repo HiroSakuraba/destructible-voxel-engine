@@ -1,3 +1,4 @@
+#include "dve/beam_lighting.hpp"
 #pragma once
 // Rendering seam of dve_player. The frame loop, content and GameWorld code only see
 // IPlayerRenderer; a backend turns a PlayerRenderView (backend-neutral: GameWorld's
@@ -40,12 +41,6 @@ namespace dve { struct LightningFlash; }
 namespace dve::vegetation { struct VegetationField; }
 
 namespace dve::player {
-
-// A world-space beam in metres. The caller owns the emitters for the draw.
-struct LaserEmitter {
-    Float3 origin{}, direction{0, 0, -1}, power{1, 1, 1};
-    float width{0.01F}, range{12.0F};
-};
 
 struct PlayerRenderView {
     std::span<const GameRenderObject> objects;   // GameWorld::render_objects()

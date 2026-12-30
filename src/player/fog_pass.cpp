@@ -28,6 +28,14 @@ struct BeamWriter {
     std::array<LaserEmitter,2> reflected{};
     unsigned count{};
 
+    void mark_hit(const render::LightPathResult& hit,size_t before) {
+        if (!hit.landed || data.size()==before) return;
+        const auto& end=data[data.size()-4];
+        if (length_squared(subtract(hit.position,{end[0],end[1],end[2]}))>1.e-8F) return;
+        // A negative tag distinguishes a receiver normal from a ribbon span.
+        data[data.size()-2]=four(hit.normal,-1);
+    }
+
     static void reflect(void* context,const render::LightPathSegment& leg) {
         auto& w=*static_cast<BeamWriter*>(context);
         if (w.remaining<.001F || w.count>=w.reflected.size()) return;
@@ -86,7 +94,10 @@ void sun_ribbons(const PlayerRenderView& view,const render::OpticalScene& scene,
         const auto side=std::abs(toward.x)>.95F ? normalize(Float3{-toward.y,toward.x,0})
                                                 : normalize(Float3{0,-toward.z,toward.y});
         const float step=radius*.2F;
-        for (int color=0;color<3;++color) {
+        constexpr float wavelengths[]={660,610,575,535,495,445};
+        constexpr Float3 weights[]={{.50F,0,0},{.35F,.1F,0},{.15F,.25F,0},
+                                     {0,.45F,.05F},{0,.2F,.35F},{0,0,.60F}};
+        for (int color=0;color<6;++color) {
             SunExit previous;
             for (int i=-4;i<=4;++i) {
                 const auto origin=add(add(center,multiply(side,float(i)*step)),multiply(toward,radius+.01F));
@@ -94,7 +105,7 @@ void sun_ribbons(const PlayerRenderView& view,const render::OpticalScene& scene,
                 render::LightPathSettings path;
                 path.context=&edge;
                 path.maximumDistance=2*radius+reach+.02F;
-                path.iorOffset=float(color-1)*.012F;
+                path.wavelengthNm=wavelengths[color];
                 path.segment=[](void* ctx,const render::LightPathSegment& leg) {
                     auto& exit=*static_cast<SunExit*>(ctx);
                     if (!leg.air) { ++exit.interfaces; exit.valid=false; return; }
@@ -109,7 +120,8 @@ void sun_ribbons(const PlayerRenderView& view,const render::OpticalScene& scene,
                     const auto d=subtract(edge.b,edge.a);
                     if (length(d)>reach) edge.b=add(edge.a,multiply(normalize(d),reach));
                     const auto p=edge.power;
-                    edge.power=multiply({color==0?p.x*sun.x:0,color==1?p.y*sun.y:0,color==2?p.z*sun.z:0},step*step);
+                    const auto w=weights[color];
+                    edge.power=multiply({w.x*p.x*sun.x,w.y*p.y*sun.y,w.z*p.z*sun.z},step*step);
                 }
                 if (length(subtract(previous.a,edge.a))<3*step)
                     ribbon(words,previous,edge,std::clamp(.1F*step,.002F,.06F),sigma,phase);
@@ -159,23 +171,71 @@ bool pack_beams(const PlayerRenderView& view, std::vector<FogFloat4>& words, flo
         if (!finite(laser.origin) || !finite(v) || !finite(p) || !(len > 1.e-6F && len < 1.e6F) ||
             !(laser.width >= 0.001F && laser.width <= 1.0F && laser.range > 0 && laser.range <= 10000.0F) ||
             std::min({p.x,p.y,p.z}) < 0) return fail("Invalid R3V emitter");
-        BeamWriter writer{words, laser, laser.range, view.environment.volumetricFogDensityPerMeter,
-                          std::clamp(view.environment.volumetricFogAnisotropy, -0.98F, 0.98F)};
-        render::LightPathSettings settings;
-        settings.maximumDistance = laser.range;
-        settings.segment = BeamWriter::append;
-        settings.context = &writer;
-        settings.reflection = BeamWriter::reflect;
-        (void)render::follow_light_transmitted(scene, laser.origin, v, settings);
-        settings.reflection=nullptr;
-        for (unsigned i=0;i<writer.count;++i) {
-            const auto& bounce=writer.reflected[i];
-            BeamWriter branch{words,bounce,bounce.range,writer.extinction,writer.phase};
-            settings.maximumDistance=bounce.range;
-            settings.context=&branch;
-            (void)render::follow_light_transmitted(scene,bounce.origin,bounce.direction,settings);
+        const auto trace=[&](const LaserEmitter& source,float wavelength) {
+            const auto start=words.size();
+            BeamWriter writer{words,source,source.range,view.environment.volumetricFogDensityPerMeter,
+                              std::clamp(view.environment.volumetricFogAnisotropy,-.98F,.98F)};
+            render::LightPathSettings settings;
+            settings.maximumDistance=source.range;
+            settings.wavelengthNm=wavelength;
+            settings.segment=BeamWriter::append;
+            settings.context=&writer;
+            settings.reflection=BeamWriter::reflect;
+            const auto hit=render::follow_light_transmitted(scene,source.origin,v,settings);
+            writer.mark_hit(hit,start);
+            settings.reflection=nullptr;
+            for (unsigned i=0;i<writer.count;++i) {
+                const auto& bounce=writer.reflected[i];
+                BeamWriter branch{words,bounce,bounce.range,writer.extinction,writer.phase};
+                settings.maximumDistance=bounce.range;
+                settings.context=&branch;
+                const auto first=words.size();
+                branch.mark_hit(render::follow_light_transmitted(scene,bounce.origin,bounce.direction,settings),first);
+            }
+            return hit.refractions;
+        };
+        if (p.x==0 && p.y==0 && p.z==0) continue;
+        const auto start=words.size();
+        const float wavelength=p.x>0 ? 638.F : (p.y>0 ? 532.F : 450.F);
+        // Split a mixed source only when it actually traverses a dielectric.
+        if (trace(laser,wavelength) && (int(p.x>0)+int(p.y>0)+int(p.z>0)>1)) {
+            words.resize(start);
+            auto line=laser;
+            if (view.causticFog && p.x==p.y && p.y==p.z) {
+                // A neutral source in caustic mode approximates a continuous spectrum.
+                // Preserve the input integral in each channel.
+                line.power={.5F*p.x,0,0}; trace(line,660);
+                line.power={.35F*p.x,.1F*p.y,0}; trace(line,610);
+                line.power={.15F*p.x,.25F*p.y,0}; trace(line,575);
+                line.power={0,.45F*p.y,.05F*p.z}; trace(line,535);
+                line.power={0,.2F*p.y,.35F*p.z}; trace(line,495);
+                line.power={0,0,.6F*p.z}; trace(line,445);
+                continue;
+            }
+            if (p.x>0) { line.power={p.x,0,0}; trace(line,638); }
+            if (p.y>0) { line.power={0,p.y,0}; trace(line,532); }
+            if (p.z>0) { line.power={0,0,p.z}; trace(line,450); }
         }
     }
+    // Spectral samples share the incoming leg and often the first reflection.
+    // Their scattering and impact contributions are linear in RGB power.
+    // Compare all other words exactly so nearby refracted legs remain separate.
+    const auto end=words.size();
+    size_t next=base+1;
+    for (size_t k=next;k<end;k+=5) {
+        size_t j=base+1;
+        for (;j<next;j+=5) {
+            if (words[j]==words[k] && words[j+1]==words[k+1] && words[j+2][3]==words[k+2][3] &&
+                words[j+3]==words[k+3] && words[j+4]==words[k+4]) break;
+        }
+        if (j<next) {
+            for (unsigned c=0;c<3;++c) words[j+2][c]+=words[k+2][c];
+        } else {
+            if (next!=k) std::copy_n(words.begin()+k,5,words.begin()+next);
+            next+=5;
+        }
+    }
+    words.resize(next);
     if (view.causticFog) sun_ribbons(view,scene,words,sunShare);
     words[base][0] = static_cast<float>((words.size() - base - 1) / 5);
     return true;
@@ -447,7 +507,7 @@ bool FogPass::record(const PlayerRenderView& view, const FogFrame& frame, std::s
         const std::size_t capacity = std::max<std::size_t>(bytes + bytes / 2U, 1024U);
         slot.data = device_->create_buffer({capacity, rhi::BufferUsage::Storage, rhi::MemoryDomain::Upload, "player fog volumes", rhi::ResourceState::ShaderRead}, error);
         if (!slot.data) return false;
-        slot.dataBytes = capacity; slot.revision = 0U;
+        slot.dataBytes = capacity; slot.revision = 0U; slot.previousBeams.clear();
     }
     if (!slot.group) {
         rhi::BindGroupDesc group;
@@ -464,9 +524,11 @@ bool FogPass::record(const PlayerRenderView& view, const FogFrame& frame, std::s
         if (!slot.group) return false;
         slot.gridCells = gridCells; slot.gridCellBytes = gridCellBytes; slot.atlas = frame.atlas->depthAtlasView;
     }
-    if (beams || slot.revision != packer_.revision()) {
+    if (beams ? combined!=slot.previousBeams : slot.revision != packer_.revision()) {
         if (!device_->write_buffer(slot.data, 0U, std::as_bytes(std::span(words)), error)) return false;
         slot.revision = beams ? 0U : packer_.revision();
+        if (beams) slot.previousBeams=std::move(combined);
+        else slot.previousBeams.clear();
     }
 
     FogConstants c;

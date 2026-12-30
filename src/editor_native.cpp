@@ -1,3 +1,4 @@
+#include "dve/beam_lighting.hpp"
 #include "dve/editor_native.hpp"
 #include "editor_native_long_job.hpp"
 #include "dve/editor_exact_cad.hpp"
@@ -3570,6 +3571,18 @@ void NativeEditorController::commit_text_edit() {
     if (kind == TextEditKind::ExactTube || kind == TextEditKind::ExactTubeResize || kind == TextEditKind::ExactEdgeFillet || kind == TextEditKind::ExactVariableFillet || kind == TextEditKind::ExactFaceFillet || kind == TextEditKind::ExactCopeGap || kind == TextEditKind::ExactMiter) {
         (void)commit_exact_tube_text();
         return;
+    }
+    if (kind == TextEditKind::BeamLighting) {
+        player::BeamLighting rig;
+        std::error_code ec;
+        if (projectRoot_.empty() || (std::filesystem::exists(rig.file(projectRoot_),ec) && !rig.load(projectRoot_)))
+            textEdit_.error="Cannot read project lighting.";
+        else if (!rig.parse(textEdit_.objectId,textEdit_.buffer))
+            textEdit_.error=textEdit_.objectId ? "Enter XYZ, direction XYZ, power RGB, width, range or off." : "Enter 0 or 1 followed by density (0.0001 to 2).";
+        else if (!rig.save(projectRoot_)) textEdit_.error="Could not save beam_lighting.txt.";
+        else { textEdit_={}; set_status("Lighting saved. Relaunch the Vulkan player to preview.",false); return; }
+        textEdit_.replaceOnNextInput=true;
+        set_status(textEdit_.error,true); return;
     }
     if (kind == TextEditKind::InverseMask) { (void)commit_inverse_mask(); return; }
     if (kind == TextEditKind::PictureGlass) {
@@ -7372,6 +7385,21 @@ bool NativeEditorController::dispatch_action(std::string_view actionId) {
         textEdit_.buffer = shadow ? "shadow 64 20" : "litho 128 15 0.8 3.2 1.2";
         set_status(shadow ? "Shadow | size 32-96, width cm, optional second filename from the same folder. Bright pixels cast shadow."
                           : "Lithophane | size 32-256, width cm, thin mm, thick mm, absorption per mm.", false, 0.0F);
+        return true;
+    }
+    if (actionId.size()==6 && actionId.substr(0,5)=="beam." && actionId[5]>='0' && actionId[5]<='8') {
+        player::BeamLighting rig;
+        std::error_code ec;
+        if (projectRoot_.empty() || !std::filesystem::is_directory(projectRoot_,ec)) {
+            set_status("Open a project before editing caustics.",true); return false;
+        }
+        if (std::filesystem::exists(rig.file(projectRoot_),ec) && !rig.load(projectRoot_)) {
+            set_status("Check beam_lighting.txt before editing.",true); return false;
+        }
+        const unsigned index=actionId[5]-'0';
+        begin_text_edit(TextEditKind::BeamLighting,index,rig.row(index));
+        set_status(index ? "Position XYZ, direction XYZ, power RGB, width and range in metres. Example 0 1 0 1 0 0 8 2 1 0.01 5 or off"
+                         : "Sun caustics (0 or 1) and fog density (0.0001 to 2). Example 1 0.045",false,0.F);
         return true;
     }
     if (actionId == "inverse.mask") return open_picture_glass(true);

@@ -193,6 +193,14 @@ int run() {
     for (auto& l:batch) l.power={};
     require(red()==baseline,"stale cached field after power change");
     laserView.lasers={};
+    LaserEmitter point{{0,1,0},{0,-1,0},{.08F,0,0},.06F,.99F};
+    laserView.lasers=std::span(&point,1);
+    const int shortRay=red();
+    point.range=2;
+    require(red()>shortRay+15,"laser receiver missing");
+    point.range=.99F;
+    require(red()==shortRay,"stale laser impact");
+    laserView.lasers={};
     // A clear block casts a sheet of sunlight into the fog below it.
     VoxelObject prism{4};
     for (int x=-6;x<6;++x) for (int z=-6;z<6;++z) for (int y=12;y<16;++y)

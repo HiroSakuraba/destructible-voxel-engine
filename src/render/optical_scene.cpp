@@ -350,7 +350,7 @@ LightPathResult follow_light_impl(const OpticalScene& scene, Float3 origin, Floa
     Float3 dir = unit3(direction);
     float sinceInterface = 0.0F;
     const auto ior=[&](const VoxelMaterialDefinition* m) {
-        return std::max(1.F,m->indexOfRefraction+settings.iorOffset);
+        return std::max(1.F,spectral_index(m->indexOfRefraction,settings.wavelengthNm)+settings.iorOffset);
     };
     const auto current_ior = [&] { return media.empty() ? 1.0F : ior(media.back().material); };
     for (std::uint32_t interaction = 0; interaction <= settings.maximumInteractions; ++interaction) {

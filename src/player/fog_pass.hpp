@@ -92,6 +92,7 @@ private:
         rhi::BufferHandle constants, data, fieldInput;
         rhi::BindGroupHandle fieldGroup;
         bool beams{};
+        std::vector<FogFloat4> previousBeams;
         rhi::BindGroupHandle group;
         std::size_t dataBytes{};
         std::uint64_t revision{};

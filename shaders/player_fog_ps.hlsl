@@ -364,7 +364,7 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0 {
         fog.rgb += LampBeam(origin, direction, farthest, surface, jitter, gUvPlace, gUvWay, gUvMore, VioletOf(gUvMore), gUvShadow);
     }
 #ifdef DVE_R3V
-    fog.rgb += R3vFog(origin, direction, min(reach, gVolumetric.w));
+    fog.rgb += R3vFog(origin, direction, min(reach, gVolumetric.w), surface && reach<=gVolumetric.w);
 #endif
     return fog;
 }

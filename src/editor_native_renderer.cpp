@@ -5738,9 +5738,10 @@ void render_native_editor(const IEditorCanvas& painter, NativeEditorController& 
     // Naming a selection set: a small field at the top of the viewport.
     if (controller.text_edit().kind == TextEditKind::SelectionSetName || controller.text_edit().kind == TextEditKind::CadDetail ||
         controller.text_edit().kind == TextEditKind::ExactTube || controller.text_edit().kind == TextEditKind::ExactTubeResize || controller.text_edit().kind == TextEditKind::ExactEdgeFillet || controller.text_edit().kind == TextEditKind::ExactVariableFillet || controller.text_edit().kind == TextEditKind::ExactFaceFillet || controller.text_edit().kind == TextEditKind::ExactCopeGap ||
-        controller.text_edit().kind == TextEditKind::ExactMiter || controller.text_edit().kind == TextEditKind::PictureGlass) {
+        controller.text_edit().kind == TextEditKind::ExactMiter || controller.text_edit().kind == TextEditKind::BeamLighting || controller.text_edit().kind == TextEditKind::PictureGlass) {
         const UiRect viewport = controller.layout().viewport;
-        const int fieldWidth = std::min(420, std::max(160, viewport.width - 32));
+        const bool beamField=controller.text_edit().kind==TextEditKind::BeamLighting;
+        const int fieldWidth = std::min(beamField ? 820 : 420, std::max(160, viewport.width - 32));
         const UiRect field{viewport.x + (viewport.width - fieldWidth) / 2, viewport.y + 12, fieldWidth, 30};
         painter.fill(field, panel2);
         painter.outline(field, accent);
@@ -5752,11 +5753,25 @@ void render_native_editor(const IEditorCanvas& painter, NativeEditorController& 
                                   controller.text_edit().kind == TextEditKind::ExactFaceFillet ? "Face fillet: " :
                                   controller.text_edit().kind == TextEditKind::ExactCopeGap ? "Cope gap (mm): " :
                                   controller.text_edit().kind == TextEditKind::ExactMiter ? "Plane cut (deg): " :
+                                  beamField ? (controller.text_edit().objectId ? "Laser "+std::to_string(controller.text_edit().objectId)+": " : "Sun / fog: ") :
                                   controller.text_edit().kind == TextEditKind::PictureGlass ? "Glass (cm): " : "Set name: ";
         painter.text(field.x + 10, field.y + 20, label, muted);
         const int labelWidth = painter.text_width(label);
-        painter.text(field.x + 10 + labelWidth, field.y + 20,
-                     elide_text_to_width(painter, controller.text_edit().buffer + "|", field.width - 20 - labelWidth), text);
+        std::string value=controller.text_edit().buffer+"|";
+        const int room=field.width-20-labelWidth;
+        if (beamField) {
+            while (value.size()>1 && painter.text_width(value)>room) value.erase(0,1);
+            if (controller.text_edit().error.empty()) {
+                const auto hint=controller.text_edit().objectId
+                    ? "Position XYZ   Direction XYZ   Power RGB   Width (m)   Range (m)    /    off to disable"
+                    : "Sun 0 or 1    Fog density 0.0001 to 2    /    Enter to save";
+                const auto lines=wrap_text_to_width(painter,hint,field.width-20,4U);
+                painter.fill({field.x,field.y+31,field.width,static_cast<int>(lines.size())*17+10},panel2);
+                for (std::size_t i=0;i<lines.size();++i)
+                    painter.text(field.x+10,field.y+49+static_cast<int>(i)*17,lines[i],muted);
+            }
+        }
+        painter.text(field.x + 10 + labelWidth, field.y + 20, elide_text_to_width(painter,value,room), text);
         // A refused value: the reason under the field, wrapped (it can be a full sentence), while the
         // field stays open for the correction.
         if (!controller.text_edit().error.empty()) {

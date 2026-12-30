@@ -791,7 +791,6 @@ if(DVE_BUILD_RHI)
     src/render/octahedral_impostor.cpp
     src/render/spatiotemporal_noise.cpp
     src/render/heightfield_gpu_sync.cpp
-    src/render/vfx_gpu_executor.cpp
         src/render/brick_palette_rhi.cpp
         src/render/brick_palette_gpu_resolve.cpp
         src/render/brickmap_rhi_mirror.cpp
@@ -870,6 +869,9 @@ if(DVE_BUILD_RHI)
     target_include_directories(dve_render_bridge PUBLIC ${DVE_PUBLIC_INCLUDE_DIRS})
     target_compile_features(dve_render_bridge PUBLIC cxx_std_23)
     target_link_libraries(dve_render_bridge PUBLIC dve::core dve::rhi PRIVATE ${CMAKE_DL_LIBS})
+    if(DVE_ENABLE_VFX_PARTICLES)
+        target_sources(dve_render_bridge PRIVATE src/render/vfx_gpu_executor.cpp)
+    endif()
     if(MSVC)
         target_compile_options(dve_render_bridge PRIVATE /W4 /permissive-)
     else()
@@ -4282,31 +4284,33 @@ if(DVE_BUILD_TESTS AND DVE_BUILD_RHI)
         add_executable(dve_vulkan_oidn_interop_tests tests/test_vulkan_oidn_interop.cpp)
         target_link_libraries(dve_vulkan_oidn_interop_tests PRIVATE dve::render_bridge dve::rhi_vulkan)
         add_test(NAME dve_vulkan_oidn_interop_tests COMMAND dve_vulkan_oidn_interop_tests)
-        add_executable(dve_vfx_gpu_executor_tests tests/test_vfx_gpu_executor.cpp)
-        target_link_libraries(dve_vfx_gpu_executor_tests PRIVATE dve::render_bridge dve::rhi_vulkan)
-        target_compile_definitions(dve_vfx_gpu_executor_tests PRIVATE
-            DVE_VFX_GPU_SPV_PATH="${CMAKE_CURRENT_BINARY_DIR}/vfx_particle_step_cs.spv")
-        if(DVE_DXC_EXECUTABLE)
-            add_custom_command(
-                OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/vfx_particle_step_cs.spv"
-                COMMAND "${DVE_DXC_EXECUTABLE}" -spirv -T cs_6_0 -E main
-                    -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
-                    -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common"
-                    "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vfx_particle_step_cs.hlsl"
-                    -Fo "${CMAKE_CURRENT_BINARY_DIR}/vfx_particle_step_cs.spv"
-                DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vfx_particle_step_cs.hlsl"
-                        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common/live_bindings.hlsli"
-                VERBATIM)
-            add_custom_target(dve_vfx_gpu_shader DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/vfx_particle_step_cs.spv")
-            add_dependencies(dve_vfx_gpu_executor_tests dve_vfx_gpu_shader)
+        if(DVE_ENABLE_VFX_PARTICLES)
+            add_executable(dve_vfx_gpu_executor_tests tests/test_vfx_gpu_executor.cpp)
+            target_link_libraries(dve_vfx_gpu_executor_tests PRIVATE dve::render_bridge dve::rhi_vulkan)
+            target_compile_definitions(dve_vfx_gpu_executor_tests PRIVATE
+                DVE_VFX_GPU_SPV_PATH="${CMAKE_CURRENT_BINARY_DIR}/vfx_particle_step_cs.spv")
+            if(_dve_dxc_spirv)
+                add_custom_command(
+                    OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/vfx_particle_step_cs.spv"
+                    COMMAND "${DVE_DXC_EXECUTABLE}" -spirv -T cs_6_0 -E main
+                        -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
+                        -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common"
+                        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vfx_particle_step_cs.hlsl"
+                        -Fo "${CMAKE_CURRENT_BINARY_DIR}/vfx_particle_step_cs.spv"
+                    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vfx_particle_step_cs.hlsl"
+                            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common/live_bindings.hlsli"
+                    VERBATIM)
+                add_custom_target(dve_vfx_gpu_shader DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/vfx_particle_step_cs.spv")
+                add_dependencies(dve_vfx_gpu_executor_tests dve_vfx_gpu_shader)
+            endif()
+            add_test(NAME dve_vfx_gpu_executor_tests COMMAND dve_vfx_gpu_executor_tests)
         endif()
-        add_test(NAME dve_vfx_gpu_executor_tests COMMAND dve_vfx_gpu_executor_tests)
         add_executable(dve_gpu_parity_suite_tests tests/test_gpu_parity_suite.cpp)
         target_link_libraries(dve_gpu_parity_suite_tests PRIVATE dve::core dve::render_bridge dve::rhi_vulkan)
         target_compile_definitions(dve_gpu_parity_suite_tests PRIVATE
             DVE_NNTC_EVAL_SPV_PATH="${CMAKE_CURRENT_BINARY_DIR}/nntc_decode_eval_cs.spv"
             DVE_IMPOSTOR_EVAL_SPV_PATH="${CMAKE_CURRENT_BINARY_DIR}/octahedral_impostor_eval_cs.spv")
-        if(DVE_DXC_EXECUTABLE)
+        if(_dve_dxc_spirv)
             add_custom_command(
                 OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/nntc_decode_eval_cs.spv"
                 COMMAND "${DVE_DXC_EXECUTABLE}" -spirv -T cs_6_0 -E main
@@ -4411,7 +4415,7 @@ if(DVE_BUILD_TESTS AND DVE_BUILD_RHI)
         target_link_libraries(dve_atmosphere_gpu_tests PRIVATE dve::rhi_vulkan)
         target_compile_definitions(dve_atmosphere_gpu_tests PRIVATE DVE_ATMOSPHERE_HAS_VULKAN=1)
     endif()
-    if(DVE_DXC_EXECUTABLE)
+    if(_dve_dxc_spirv)
         add_custom_command(
             OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/atmosphere_sky_irradiance.spv"
             COMMAND "${DVE_DXC_EXECUTABLE}" -spirv -fspv-target-env=vulkan1.1

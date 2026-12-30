@@ -3506,7 +3506,11 @@ private:
             }
             return lut;
         }();
-        const auto display = [](float c) { c = std::clamp(c, 0.0F, 1.0F); return c <= 0.0031308F ? 12.92F * c : 1.055F * std::pow(c, 1.0F / 2.4F) - 0.055F; };
+        const auto display = [](float c) {
+            if (!std::isfinite(c)) c = 0.0F;
+            c = std::clamp(c, 0.0F, 1.0F);
+            return c <= 0.0031308F ? 12.92F * c : 1.055F * std::pow(c, 1.0F / 2.4F) - 0.055F;
+        };
         s.color.resize(n);
         s.albedo.resize(n);
         s.shine.resize(n);
@@ -3525,19 +3529,22 @@ private:
             const float x = static_cast<float>(i % width_) + 0.5F, y = static_cast<float>(i / width_) + 0.5F;
             const bool sky = guideDepth_[i] >= 1.0F;
             auto p = place(back, {2.0F * x / w - 1.0F, 2.0F * y / h - 1.0F, sky ? 1.0F : guideDepth_[i], 1.0F});
-            for (std::size_t k = 0; k < 4U; ++k) p[k] /= k < 3U ? p[3] : 1.0F;
+            const float invW = std::abs(p[3]) > 1.0e-6F ? 1.0F / p[3] : 0.0F;
+            for (std::size_t k = 0; k < 3U; ++k) p[k] *= invW;
             p[3] = 1.0F;
             const auto here = place(now, p), old = place(before, p);
-            if (old[3] > 1.0e-4F) s.motion[i] = {(0.5F * old[0] / old[3] + 0.5F) * w - x, (0.5F * old[1] / old[3] + 0.5F) * h - y, sky ? 0.0F : old[3] - here[3]};
+            if (invW != 0.0F && old[3] > 1.0e-4F) s.motion[i] = {(0.5F * old[0] / old[3] + 0.5F) * w - x, (0.5F * old[1] / old[3] + 0.5F) * h - y, sky ? 0.0F : old[3] - here[3]};
             else s.motion[i] = {};
             s.depth[i] = sky ? std::numeric_limits<float>::infinity() : here[3];
             s.rough[i] = 1.0F;
             if (sky) { s.albedo[i] = {1.0F, 1.0F, 1.0F}; s.shine[i] = {}; s.normal[i] = {}; continue; }
-            const Float3 base{half(1U, i * 4U), half(1U, i * 4U + 1U), half(1U, i * 4U + 2U)};
+            auto finite01 = [](float v) noexcept { return std::isfinite(v) ? std::clamp(v, 0.0F, 1.0F) : 0.0F; };
+            const Float3 base{finite01(half(1U, i * 4U)), finite01(half(1U, i * 4U + 1U)), finite01(half(1U, i * 4U + 2U))};
             Float3 d{half(2U, i * 4U), half(2U, i * 4U + 1U), half(2U, i * 4U + 2U)};
-            const float metal = std::clamp(half(2U, i * 4U + 3U), 0.0F, 1.0F), length = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+            if (!std::isfinite(d.x) || !std::isfinite(d.y) || !std::isfinite(d.z)) d = {0.0F, 0.0F, 1.0F};
+            const float metal = finite01(half(2U, i * 4U + 3U)), length = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
             if (length > 1.0e-4F) d = {d.x / length, d.y / length, d.z / length};
-            s.rough[i] = std::clamp(half(1U, i * 4U + 3U), 0.0F, 1.0F); s.normal[i] = d;
+            s.rough[i] = finite01(half(1U, i * 4U + 3U)); s.normal[i] = d;
             // Karis' fit of the reflected share
             const Float3 view = unit({guideEye_.x - p[0], guideEye_.y - p[1], guideEye_.z - p[2]}, d);
             const float facing = std::clamp(view.x * d.x + view.y * d.y + view.z * d.z, 0.0F, 1.0F);
@@ -3638,6 +3645,9 @@ private:
 
     void destroy_targets() {
         if (!device_) return;
+        for (auto& pic : guidePictures_) std::vector<std::uint16_t>().swap(pic);
+        std::vector<float>().swap(guideDepth_);
+        denoiserScratch_ = {};
         if (crystals_) crystals_->destroy_targets();
         std::string ignored;
         destroy_aa_targets();

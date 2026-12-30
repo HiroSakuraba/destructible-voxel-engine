@@ -23,7 +23,7 @@ void ShEvalL2(float3 d, out float basis[9]) {
     basis[8] = 0.54627422F * (d.x * d.x - d.y * d.y);
 }
 
-[numthreads(kThreads, 1, 1)]
+[numthreads(64, 1, 1)]
 void main(uint3 tid : SV_GroupThreadID) {
     float3 localSum[10];
     [unroll] for (uint c = 0u; c < 10u; ++c) localSum[c] = 0.0F.xxx;

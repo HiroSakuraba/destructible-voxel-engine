@@ -145,6 +145,7 @@ struct ImageDenoiser::Impl {
     struct SharedSpatial {
         Handle filter{}, color{}, albedo{}, normal{}, output{};
         VulkanSharedSpatialIo io{};
+        float exposure{-1.0F};
     } sharedStill;
 
     void drop(Filter& f) { if (f.filter != nullptr) api.releaseFilter(f.filter); if (f.memory != nullptr) api.releaseBuffer(f.memory); f = {}; }
@@ -219,6 +220,13 @@ bool ImageDenoiser::prepare_vulkan_shared_spatial(const VulkanSharedSpatialIo& i
         s.io.width == io.width && s.io.height == io.height &&
         s.io.colorBuffer == io.colorBuffer && s.io.albedoBuffer == io.albedoBuffer &&
         s.io.normalBuffer == io.normalBuffer && s.io.outputBuffer == io.outputBuffer) {
+        if (s.exposure != exposure) {
+            if (exposure > 0.0F) impl_->api.setFilterFloat(s.filter, "exposure", exposure);
+            else impl_->api.unsetFilterParam(s.filter, "exposure");
+            impl_->api.commitFilter(s.filter);
+            if (!impl_->fine(error)) { impl_->drop_shared(); return false; }
+            s.exposure = exposure;
+        }
         return true;
     }
     impl_->drop_shared();
@@ -244,6 +252,7 @@ bool ImageDenoiser::prepare_vulkan_shared_spatial(const VulkanSharedSpatialIo& i
         impl_->drop_shared();
         return false;
     }
+    s.exposure = exposure;
     return true;
 }
 

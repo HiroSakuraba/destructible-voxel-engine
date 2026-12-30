@@ -10,6 +10,9 @@
 #ifndef DVE_NNTC_DECODE_HLSLI
 #define DVE_NNTC_DECODE_HLSLI
 
+#ifdef DVE_LIVE_BIND
+DVE_LIVE_BIND(1,0)
+#endif
 cbuffer DveNntcConstants : register(b1) {
     float4 dve_nntc_lo0;
     float4 dve_nntc_hi0;
@@ -22,10 +25,10 @@ cbuffer DveNntcConstants : register(b1) {
 };
 
 void dve_nntc_decode_features(float4 z0, float4 z1, out float outv[18]) {
-    const int C0 = dve_nntc_dims.x;
-    const int C1 = dve_nntc_dims.y;
-    const int nin = dve_nntc_dims.z;
-    const int nout = dve_nntc_dims.w;
+    const int C0 = clamp(dve_nntc_dims.x, 0, 4);
+    const int C1 = clamp(dve_nntc_dims.y, 0, 4);
+    const int nin = clamp(dve_nntc_dims.z, 0, 24);
+    const int nout = clamp(dve_nntc_dims.w, 0, 18);
     float phi[24];
     [unroll] for (int i = 0; i < 24; ++i) phi[i] = 0.0;
     int k = 0;
@@ -61,7 +64,7 @@ void dve_nntc_sample_material(Texture2D lat0, Texture2D lat0b, Texture2D lat1,
 }
 
 float3 dve_nntc_extract_rgb(const float outv[18], int texIndex) {
-    const int base = texIndex * 3;
+    const int base = clamp(texIndex, 0, 5) * 3;
     return saturate(float3(outv[base], outv[base + 1], outv[base + 2]));
 }
 

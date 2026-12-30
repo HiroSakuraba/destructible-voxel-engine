@@ -468,12 +468,20 @@ bool create_live_environment_renderer(rhi::IDevice& device,
                              bool depthTest, bool depthWrite, rhi::CullMode cull) {
         rhi::GraphicsPipelineDesc desc;
         const bool meshPipeline=name!="Live environment skybox";
+        const bool shadowCasterPipeline=name.find("shadow caster")!=std::string::npos;
         desc.debugName = std::move(name);
         if(meshPipeline){
             desc.vertexBuffer=rhi::VertexBufferLayoutDesc{sizeof(GpuPolygonVertex),false};
-            desc.vertexAttributes={{0U,rhi::VertexFormat::Float3,0U},{1U,rhi::VertexFormat::Float3,12U},
-                {2U,rhi::VertexFormat::Float4,24U},{3U,rhi::VertexFormat::Float2,40U},
-                {4U,rhi::VertexFormat::Float4,48U},{5U,rhi::VertexFormat::Float2,64U}};
+            if(shadowCasterPipeline){
+                // Shadow caster VS (live_csm_caster_vs.hlsl) omits location 2 (TANGENT).
+                desc.vertexAttributes={{0U,rhi::VertexFormat::Float3,0U},{1U,rhi::VertexFormat::Float3,12U},
+                    {3U,rhi::VertexFormat::Float2,40U},{4U,rhi::VertexFormat::Float4,48U},
+                    {5U,rhi::VertexFormat::Float2,64U}};
+            } else {
+                desc.vertexAttributes={{0U,rhi::VertexFormat::Float3,0U},{1U,rhi::VertexFormat::Float3,12U},
+                    {2U,rhi::VertexFormat::Float4,24U},{3U,rhi::VertexFormat::Float2,40U},
+                    {4U,rhi::VertexFormat::Float4,48U},{5U,rhi::VertexFormat::Float2,64U}};
+            }
         }
         desc.vertexBytecode = vs;
         desc.fragmentBytecode = ps;

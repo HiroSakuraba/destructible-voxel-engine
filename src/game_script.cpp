@@ -2282,14 +2282,24 @@ int l_set_environment_scalar(lua_State* L) {
         environment.localLightSamples = static_cast<std::uint32_t>(value);
     } else if (name == "GlobalIlluminationIntensity") environment.globalIlluminationIntensity = value;
     else if (name == "GlobalIlluminationMaxDistanceMeters") environment.globalIlluminationMaxDistanceMeters = value;
-    else if (name == "GlobalIlluminationSamples") environment.globalIlluminationSamples = static_cast<std::uint32_t>(std::max(0.0F, std::round(value)));
+    else if (name == "GlobalIlluminationSamples" || name == "ShadowSamples" ||
+             name == "AmbientOcclusionSamples" || name == "VolumetricFogSamples") {
+        if (!std::isfinite(value) || value < 0.0F || value > 65536.0F) {
+            lua_pushboolean(L, 0);
+            lua_pushstring(L, "sample count must be a finite number in [0, 65536]");
+            return 2;
+        }
+        const auto count = static_cast<std::uint32_t>(std::round(value));
+        if (name == "GlobalIlluminationSamples") environment.globalIlluminationSamples = count;
+        else if (name == "ShadowSamples") environment.shadowSamples = count;
+        else if (name == "AmbientOcclusionSamples") environment.ambientOcclusionSamples = count;
+        else environment.volumetricFogSamples = count;
+    }
     else if (name == "ShadowStrength") environment.shadowStrength = value;
     else if (name == "ShadowSoftnessRadians") environment.shadowSoftnessRadians = value;
-    else if (name == "ShadowSamples") environment.shadowSamples = static_cast<std::uint32_t>(std::max(0.0F, std::round(value)));
     else if (name == "ShadowMaxDistanceMeters") environment.shadowMaxDistanceMeters = value;
     else if (name == "ContactShadowDistanceMeters") environment.contactShadowDistanceMeters = value;
     else if (name == "ShadowBiasMeters") environment.shadowBiasMeters = value;
-    else if (name == "AmbientOcclusionSamples") environment.ambientOcclusionSamples = static_cast<std::uint32_t>(std::max(0.0F, std::round(value)));
     else if (name == "AmbientOcclusionMaxDistanceMeters") environment.ambientOcclusionMaxDistanceMeters = value;
     else if (name == "FogDensityPerMeter") environment.fogDensityPerMeter = value;
     else if (name == "FogStartMeters") environment.fogStartMeters = value;
@@ -2309,7 +2319,6 @@ int l_set_environment_scalar(lua_State* L) {
     else if (name == "VolumetricFogBaseHeightMeters") environment.volumetricFogBaseHeightMeters = value;
     else if (name == "VolumetricFogAnisotropy") environment.volumetricFogAnisotropy = value;
     else if (name == "VolumetricFogMaxDistanceMeters") environment.volumetricFogMaxDistanceMeters = value;
-    else if (name == "VolumetricFogSamples") environment.volumetricFogSamples = static_cast<std::uint32_t>(std::max(0.0F, std::round(value)));
     else known = false;
     if (!known) {
         lua_pushboolean(L, 0);

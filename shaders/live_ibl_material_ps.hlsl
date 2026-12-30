@@ -188,7 +188,12 @@ DVE_NOINLINE float BlackLightVisibility(float3 p, float3 n) {
 }
 // Light of lamp k on a surface that faces it, with its shadow
 float3 LampHere(uint k, float3 p, float3 n, out float3 toLamp) {
-    const float4 place = gLamp[k * 4u], color = gLamp[k * 4u + 2u]; toLamp = normalize(place.xyz - p); if (place.w <= 0.0F) return 0.0F.xxx;
+    const float4 place = gLamp[k * 4u], color = gLamp[k * 4u + 2u];
+    toLamp = float3(0.0F, 1.0F, 0.0F);
+    if (place.w <= 0.0F) return 0.0F.xxx;
+    const float3 delta = place.xyz - p;
+    const float lenSq = dot(delta, delta);
+    toLamp = lenSq > 1.0e-12F ? delta * rsqrt(lenSq) : float3(0.0F, 1.0F, 0.0F);
     const float e = UltravioletAt(place, gLamp[k * 4u + 1u], float4(0, 0, -1, color.w), p, toLamp, 0.0F); if (e <= 1.0e-5F) return 0.0F.xxx;
     return color.rgb * (e * LampVisibility(k, p, n));
 }
@@ -322,7 +327,10 @@ float4 main(float4 position : SV_Position, float3 worldPosition : TEXCOORD0,
             gHeightLevel = max(0.0F, log2(max(reach * FrameFloat(5u).x, 1.0e-9F) / relief.texel));
             relief.texel *= exp2(gHeightLevel);
         }
-        const float3 size = FrameFloat(object + 2u).xyz, toSun = mul(transpose(turn), normalize(gSunDirectionIntensity.xyz));
+        const float3 sunDirRaw = gSunDirectionIntensity.xyz;
+        const float sunDirLenSq = dot(sunDirRaw, sunDirRaw);
+        const float3 sunDirSafe = sunDirLenSq > 1.0e-12F ? sunDirRaw * rsqrt(sunDirLenSq) : float3(0.0F, 1.0F, 0.0F);
+        const float3 size = FrameFloat(object + 2u).xyz, toSun = mul(transpose(turn), sunDirSafe);
         const int across = MainAxis(face);
         float3 inside = objectPosition / size;
         inside[across] = round(inside[across]) - 0.5F * sign(face[across]);
@@ -406,17 +414,20 @@ float4 main(float4 position : SV_Position, float3 worldPosition : TEXCOORD0,
         if (detailFade > 1.0e-4F) {
             if (hasDetailBaseColor) {
                 const float3 detailCol = SampleLiveDetailMapParallax(
-                    gLiveDetailBaseColorTexture, gDetailBaseColorSampler, mapping, uv, uv1, parallax).rgb;
+                    gLiveDetailBaseColorTexture, gDetailBaseColorSampler, mapping, uv, uv1,
+                    mapping.detailTexcoord, parallax).rgb;
                 baseColor = max(BlendDetailColor(baseColor, detailCol, mapping.detailColorStrength * detailFade), 0.0F.xxx);
             }
             if (hasDetailRoughness) {
                 const float detailRough = SampleLiveDetailMapParallax(
-                    gLiveDetailRoughnessTexture, gDetailRoughnessSampler, mapping, uv, uv1, parallax).g;
+                    gLiveDetailRoughnessTexture, gDetailRoughnessSampler, mapping, uv, uv1,
+                    (mapping.additionalTexcoords >> 4u) & 1u, parallax).g;
                 roughness = BlendDetailRoughness(roughness, detailRough, mapping.detailRoughnessStrength * detailFade);
             }
             if (hasDetailNormal) {
                 shadingNormal = SampleLiveDetailNormalParallax(
                     gLiveDetailNormalTexture, gDetailNormalSampler, mapping, uv, uv1,
+                    (mapping.additionalTexcoords >> 3u) & 1u,
                     worldPosition, shadingNormal, mapping.detailNormalStrength * detailFade, parallax);
             }
         }
@@ -506,7 +517,9 @@ float4 main(float4 position : SV_Position, float3 worldPosition : TEXCOORD0,
     SurfaceLayers layers = NoSurfaceLayers();
     [branch] if (surface != 0u) layers = LoadSurfaceLayers(surface);
     if (material.shadingModel == kShadingModelClearCoat) { layers.clearCoat = coat; layers.clearCoatRoughness = coatRoughness; }
-    const float3 V = normalize(gCameraWorldPosition.xyz-worldPosition);
+    const float3 toCam = gCameraWorldPosition.xyz - worldPosition;
+    const float toCamLenSq = dot(toCam, toCam);
+    const float3 V = toCamLenSq > 1.0e-12F ? toCam * rsqrt(toCamLenSq) : float3(0.0F, 0.0F, 1.0F);
     // Ambient occlusion scales the image-based diffuse light and, through the BRDF's specular
     // occlusion term, the reflections; never the direct sun. The AO image has the size of the
     // render target, so SV_Position pixels map straight to its texels.
@@ -555,11 +568,11 @@ float4 main(float4 position : SV_Position, float3 worldPosition : TEXCOORD0,
             L = normalize(gSunDirectionIntensity.xyz);
             if (dot(facing, L) > 0.0F) shine = gSunColorShadowStrength.rgb * gSunDirectionIntensity.w * min(reliefSun, LiveSunVisibility(shadowPosition, facing));
         } else if (i < 5u) {
-            if (i > min((uint)gPointLightCount.x, 4u)) continue;
+            if (i > min((uint)max(gPointLightCount.x, 0.0F), 4u)) continue;
             const float3 offset = gPointLightPosition[i - 1u].xyz - worldPosition;
             const float squared = dot(offset, offset), radius = gPointLightPosition[i - 1u].w;
             L = offset / sqrt(max(squared, 1.0e-8F));
-            shine = gPointLightIntensity[i - 1u].rgb / (squared + radius * radius);
+            shine = gPointLightIntensity[i - 1u].rgb / max(squared + radius * radius, 1.0e-6F);
         } else {
             if (gLamp[(i - 5u) * 4u].w <= 0.0F) continue;
             shine = LampHere(i - 5u, worldPosition, facing, L);

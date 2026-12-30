@@ -112,8 +112,9 @@ void MaterialTriplanarCoordinates(float3 position, float scale, out float2 xProj
 float MaterialDetailFade(float cameraDistanceMeters, float fadeStartMeters,
                          float fadeEndMeters) {
     if (fadeEndMeters <= fadeStartMeters) return cameraDistanceMeters <= fadeStartMeters ? 1.0f : 0.0f;
-    return 1.0f - saturate((cameraDistanceMeters - fadeStartMeters) /
-                          (fadeEndMeters - fadeStartMeters));
+    const float alpha = saturate((cameraDistanceMeters - fadeStartMeters) /
+                                 (fadeEndMeters - fadeStartMeters));
+    return 1.0f - alpha * alpha * (3.0f - 2.0f * alpha);
 }
 
 float3 ReorientTriplanarNormalX(float3 tangentNormal, float axisSign) {

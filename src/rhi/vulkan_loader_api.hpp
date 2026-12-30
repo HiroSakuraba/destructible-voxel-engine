@@ -322,6 +322,7 @@ inline constexpr CommandPoolCreateFlags CommandPoolCreateResetCommandBufferBit =
 inline constexpr CommandBufferUsageFlags CommandBufferUsageOneTimeSubmitBit = 0x00000001U;
 inline constexpr FenceCreateFlags FenceCreateSignaledBit = 0x00000001U;
 inline constexpr SharingMode SharingModeExclusive = 0;
+inline constexpr SharingMode SharingModeConcurrent = 1;
 inline constexpr CommandBufferLevel CommandBufferLevelPrimary = 0;
 inline constexpr std::uint32_t QueueFamilyIgnored = 0xFFFFFFFFU;
 inline constexpr DeviceSize WholeSize = ~DeviceSize{0};

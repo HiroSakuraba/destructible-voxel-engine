@@ -76,7 +76,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
 
     if (gPassKind == 1u) {
-        if (i >= gCapacity) return;
+        if (gSpawnCount == 0u || i >= gCapacity) return;
         if (gParticles[i].flagsSeed.x != 0u) return;
         uint slot = 0u;
         InterlockedAdd(gCounters[1], 1u, slot);
@@ -140,7 +140,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         if (gParticles[i].flagsSeed.x != 1u) return;
         uint dst = 0u;
         InterlockedAdd(gCounters[3], 1u, dst);
-        gAliveIndices[dst] = i;
+        if (dst < gCapacity) gAliveIndices[dst] = i;
         return;
     }
 

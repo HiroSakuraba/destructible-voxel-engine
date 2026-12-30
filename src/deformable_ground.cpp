@@ -187,10 +187,14 @@ void DeformableGround::step_recovery(float dtSeconds, float infillRate) noexcept
 }
 
 bool DeformableGround::query(float worldX, float worldZ, GroundQueryResult& out) const noexcept {
+    if (!std::isfinite(worldX) || !std::isfinite(worldZ)) return false;
     const float u = (worldX - x0_) / dx_;
     const float v = (worldZ - z0_) / dz_;
-    if (!(u >= 0.0F && v >= 0.0F && u <= static_cast<float>(cols_ - 1U) + 1e-6F &&
-          v <= static_cast<float>(rows_ - 1U) + 1e-6F)) {
+    const float maxU = static_cast<float>(cols_ - 1U);
+    const float maxV = static_cast<float>(rows_ - 1U);
+    const float epsU = std::max(1.0e-5F, maxU * 1.0e-5F);
+    const float epsV = std::max(1.0e-5F, maxV * 1.0e-5F);
+    if (!(u >= -epsU && v >= -epsV && u <= maxU + epsU && v <= maxV + epsV)) {
         return false;
     }
     const auto i = std::min(cols_ - 2U, static_cast<std::uint32_t>(std::floor(u)));

@@ -295,30 +295,45 @@ float3 SampleLiveMaterialNormalParallax(Texture2D<float4> image, SamplerState sa
     return local ? normalize(mul(objectRotation, normal)) : normal;
 }
 
-// Detail-map UV transform (independent scale/offset/rotation and optional UV channel).
-float2 LiveDetailUv(PolygonMaterialMappingRecord m, float2 uv0, float2 uv1) {
-    return TransformMaterialUV((m.detailTexcoord == 1u) ? uv1 : uv0,
+// Detail-map UV transform (independent scale/offset/rotation and per-channel UV stream).
+float2 LiveDetailUv(PolygonMaterialMappingRecord m, float2 uv0, float2 uv1, uint channel) {
+    return TransformMaterialUV((channel == 1u) ? uv1 : uv0,
         float2(m.detailScaleX, m.detailScaleY),
         float2(m.detailOffsetX, m.detailOffsetY),
         m.detailRotationRadians);
 }
 
+// Converts a parallax offset computed in base-UV space back to raw UV space and into detail-UV space.
+float2 LiveDetailParallaxShift(PolygonMaterialMappingRecord m, LiveParallaxState parallax) {
+    if (!parallax.active || parallax.triplanar) return 0.0F.xx;
+    const float cb = cos(-m.baseRotationRadians), sb = sin(-m.baseRotationRadians);
+    const float2 unrot = float2(cb * parallax.uvOffset.x - sb * parallax.uvOffset.y,
+                                sb * parallax.uvOffset.x + cb * parallax.uvOffset.y);
+    const float2 rawDelta = float2(
+        abs(m.baseScaleX) > 1.0e-6F ? unrot.x / m.baseScaleX : 0.0F,
+        abs(m.baseScaleY) > 1.0e-6F ? unrot.y / m.baseScaleY : 0.0F);
+    return TransformMaterialUV(rawDelta, float2(m.detailScaleX, m.detailScaleY),
+                               0.0F.xx, m.detailRotationRadians);
+}
+
 float4 SampleLiveDetailMapParallax(Texture2D<float4> image, SamplerState samplerState,
-    PolygonMaterialMappingRecord m, float2 uv0, float2 uv1, LiveParallaxState parallax) {
-    const float2 uv = LiveDetailUv(m, uv0, uv1);
-    const float2 shift = parallax.triplanar ? 0.0F.xx : parallax.uvOffset;
+    PolygonMaterialMappingRecord m, float2 uv0, float2 uv1, uint channel, LiveParallaxState parallax) {
+    const float2 uv = LiveDetailUv(m, uv0, uv1, channel);
+    const float2 shift = LiveDetailParallaxShift(m, parallax);
     return image.SampleGrad(samplerState, uv + shift, ddx(uv), ddy(uv));
 }
 
 float3 SampleLiveDetailNormalParallax(Texture2D<float4> image, SamplerState samplerState,
-    PolygonMaterialMappingRecord m, float2 uv0, float2 uv1, float3 worldPosition,
+    PolygonMaterialMappingRecord m, float2 uv0, float2 uv1, uint channel, float3 worldPosition,
     float3 shadingNormal, float strength, LiveParallaxState parallax) {
     if (strength <= 0.0F) return normalize(shadingNormal);
-    const float2 uv = LiveDetailUv(m, uv0, uv1);
-    const float2 shift = parallax.triplanar ? 0.0F.xx : parallax.uvOffset;
+    const float2 uv = LiveDetailUv(m, uv0, uv1, channel);
+    const float2 shift = LiveDetailParallaxShift(m, parallax);
+    // kMaterialFlagNormalBc5 is scoped to the main Normal channel only; strip it for detail normals.
+    const uint detailFlags = m.mappingFlags & ~kMaterialFlagNormalBc5;
     const float3 encoded = DecodeMaterialNormalSample(
         image.SampleGrad(samplerState, uv + shift, ddx(uv), ddy(uv)).xyz,
-        m.mappingFlags);
+        detailFlags);
     return ApplyLiveDerivativeNormal(shadingNormal, worldPosition, uv, encoded,
                                      strength * max(m.detailNormalScale, 0.0F));
 }

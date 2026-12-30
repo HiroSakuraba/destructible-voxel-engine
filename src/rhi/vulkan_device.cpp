@@ -1684,9 +1684,12 @@ struct VulkanDevice::Impl {
                            vk::MemoryPropertyFlags required,
                            vk::MemoryPropertyFlags preferred,
                            RawBuffer& output, std::string* error, bool addressed = false) {
+        const bool concurrent = addressed && hasDedicatedComputeQueue && computeQueueFamily != queueFamily;
+        const std::uint32_t familyIndices[2]{queueFamily, computeQueueFamily};
         const vk::BufferCreateInfo bufferInfo{
             vk::StructureTypeBufferCreateInfo, nullptr, 0U, bytes, usage,
-            vk::SharingModeExclusive, 0U, nullptr};
+            concurrent ? vk::SharingModeConcurrent : vk::SharingModeExclusive,
+            concurrent ? 2U : 0U, concurrent ? familyIndices : nullptr};
         if (!check(fn.createBuffer(device, &bufferInfo, nullptr, &output.buffer),
                    "vkCreateBuffer", error)) return false;
         vk::MemoryRequirements requirements{};
@@ -3281,7 +3284,9 @@ ComputePipelineHandle VulkanDevice::create_compute_pipeline(const ComputePipelin
     }
     const auto index = allocate_slot(impl_->computePipelines);
     auto& slot = impl_->computePipelines[index];
-    slot.alive = true; slot.desc = desc; slot.pipeline = pipeline; slot.layout = pipelineLayout;
+    slot.alive = true; slot.desc = desc;
+    std::vector<std::byte>().swap(slot.desc.bytecode);
+    slot.pipeline = pipeline; slot.layout = pipelineLayout;
     return {index, slot.generation};
 }
 
@@ -3492,7 +3497,10 @@ GraphicsPipelineHandle VulkanDevice::create_graphics_pipeline_impl(const Graphic
     if (ok && async) {
         const auto index = allocate_slot(impl_->graphicsPipelines);
         auto& slot = impl_->graphicsPipelines[index];
-        slot.alive = true; slot.desc = desc; slot.pipeline = {};
+        slot.alive = true; slot.desc = desc;
+        std::vector<std::byte>().swap(slot.desc.vertexBytecode);
+        std::vector<std::byte>().swap(slot.desc.fragmentBytecode);
+        slot.pipeline = {};
         slot.layout = layout; slot.compatibleRenderPass = compatible;
         slot.buildingVertex = vertex; slot.buildingFragment = fragment; slot.waitAtSubmit = false;
         ++impl_->pipelineBuildsInFlight;
@@ -3503,6 +3511,13 @@ GraphicsPipelineHandle VulkanDevice::create_graphics_pipeline_impl(const Graphic
             });
         } catch (...) {
             --impl_->pipelineBuildsInFlight;
+            if (fragment) impl_->fn.destroyShaderModule(impl_->device, fragment, nullptr);
+            impl_->fn.destroyShaderModule(impl_->device, vertex, nullptr);
+            impl_->fn.destroyPipelineLayout(impl_->device, layout, nullptr);
+            impl_->fn.destroyRenderPass(impl_->device, compatible, nullptr);
+            slot.layout = {}; slot.compatibleRenderPass = {};
+            slot.buildingVertex = {}; slot.buildingFragment = {};
+            retire_slot(slot);
             throw;
         }
         return {index, slot.generation};
@@ -3528,7 +3543,10 @@ GraphicsPipelineHandle VulkanDevice::create_graphics_pipeline_impl(const Graphic
     }
     const auto index = allocate_slot(impl_->graphicsPipelines);
     auto& slot = impl_->graphicsPipelines[index];
-    slot.alive = true; slot.desc = desc; slot.pipeline = pipeline;
+    slot.alive = true; slot.desc = desc;
+    std::vector<std::byte>().swap(slot.desc.vertexBytecode);
+    std::vector<std::byte>().swap(slot.desc.fragmentBytecode);
+    slot.pipeline = pipeline;
     slot.layout = layout; slot.compatibleRenderPass = compatible;
     return {index, slot.generation};
 }

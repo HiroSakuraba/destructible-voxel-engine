@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstring>
 #include <span>
@@ -109,11 +110,16 @@ bool VfxGpuExecutor::initialize(const VfxGpuFramePlan& plan,
         return false;
     }
 
-    // Zero-initialize particle flags so every slot begins dead.
-    const std::vector<std::byte> zeros(static_cast<std::size_t>(plan_.maximumParticles) * sizeof(GpuVfxParticle));
-    if (!device_.write_buffer(particles_, 0U, zeros, error)) {
-        shutdown();
-        return false;
+    // Zero-initialize particle flags in bounded 1 MiB chunks to avoid a 64 MiB one-shot spike.
+    const std::size_t totalBytes = static_cast<std::size_t>(plan_.maximumParticles) * sizeof(GpuVfxParticle);
+    constexpr std::size_t kChunkBytes = 1024U * 1024U;
+    const std::vector<std::byte> zeros(std::min(totalBytes, kChunkBytes));
+    for (std::size_t offset = 0U; offset < totalBytes; offset += zeros.size()) {
+        const std::size_t slice = std::min(zeros.size(), totalBytes - offset);
+        if (!device_.write_buffer(particles_, offset, std::span(zeros).first(slice), error)) {
+            shutdown();
+            return false;
+        }
     }
 
     rhi::BindGroupLayoutDesc ld{};
@@ -160,21 +166,28 @@ bool VfxGpuExecutor::step(const VfxGpuStepParams& params,
                           VfxGpuTelemetry* outTelemetry,
                           std::string* error) {
     if (!ready()) return fail(error, "VfxGpuExecutor is not initialized");
+    auto finite_or = [](float v, float fallback) noexcept { return std::isfinite(v) ? v : fallback; };
+    const float dt = std::max(0.0F, finite_or(params.deltaSeconds, 0.0F));
+    const float drag = std::max(0.0F, finite_or(params.drag, 0.0F));
+    const float lifetime = std::max(0.05F, finite_or(params.lifetimeSeconds, 1.0F));
+    const float radius = std::max(0.0F, finite_or(params.spawnRadius, 0.0F));
+    const float spread = std::max(0.0F, finite_or(params.speedSpread, 0.0F));
+    const float size = std::max(0.01F, finite_or(params.particleSize, 0.15F));
     GpuVfxConstants c{};
     c.capacity = plan_.maximumParticles;
-    c.spawnCount = params.spawnCount;
-    c.deltaSeconds = params.deltaSeconds;
-    c.originRadius[0] = params.origin.x; c.originRadius[1] = params.origin.y;
-    c.originRadius[2] = params.origin.z; c.originRadius[3] = params.spawnRadius;
-    c.velocitySpread[0] = params.initialVelocity.x; c.velocitySpread[1] = params.initialVelocity.y;
-    c.velocitySpread[2] = params.initialVelocity.z; c.velocitySpread[3] = params.speedSpread;
-    c.gravityDrag[0] = params.gravity.x; c.gravityDrag[1] = params.gravity.y;
-    c.gravityDrag[2] = params.gravity.z; c.gravityDrag[3] = params.drag;
-    c.cameraLifetime[0] = params.cameraPosition.x; c.cameraLifetime[1] = params.cameraPosition.y;
-    c.cameraLifetime[2] = params.cameraPosition.z; c.cameraLifetime[3] = params.lifetimeSeconds;
+    c.spawnCount = std::min(params.spawnCount, plan_.maximumParticles);
+    c.deltaSeconds = dt;
+    c.originRadius[0] = finite_or(params.origin.x, 0.0F); c.originRadius[1] = finite_or(params.origin.y, 0.0F);
+    c.originRadius[2] = finite_or(params.origin.z, 0.0F); c.originRadius[3] = radius;
+    c.velocitySpread[0] = finite_or(params.initialVelocity.x, 0.0F); c.velocitySpread[1] = finite_or(params.initialVelocity.y, 0.0F);
+    c.velocitySpread[2] = finite_or(params.initialVelocity.z, 0.0F); c.velocitySpread[3] = spread;
+    c.gravityDrag[0] = finite_or(params.gravity.x, 0.0F); c.gravityDrag[1] = finite_or(params.gravity.y, 0.0F);
+    c.gravityDrag[2] = finite_or(params.gravity.z, 0.0F); c.gravityDrag[3] = drag;
+    c.cameraLifetime[0] = finite_or(params.cameraPosition.x, 0.0F); c.cameraLifetime[1] = finite_or(params.cameraPosition.y, 0.0F);
+    c.cameraLifetime[2] = finite_or(params.cameraPosition.z, 0.0F); c.cameraLifetime[3] = lifetime;
     c.frameSeed = params.frameSeed;
     c.eventCapacity = eventCapacity_;
-    c.particleSize = params.particleSize;
+    c.particleSize = size;
     c.sortCount = std::min(params.sortCount, plan_.maximumParticles);
 
     for (const auto& d : plan_.dispatches) {
@@ -198,7 +211,7 @@ bool VfxGpuExecutor::step(const VfxGpuStepParams& params,
             return false;
         }
         outTelemetry->aliveCount = counters[0];
-        outTelemetry->spawnedCount = counters[1];
+        outTelemetry->spawnedCount = std::min(counters[1], c.spawnCount);
         outTelemetry->eventCount = counters[2];
         outTelemetry->compactedCount = counters[3];
         outTelemetry->indirectVertexCount = indirect[0];

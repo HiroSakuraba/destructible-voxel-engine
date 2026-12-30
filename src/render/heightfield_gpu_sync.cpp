@@ -9,6 +9,7 @@ namespace dve::render {
 namespace {
 
 std::uint16_t float_to_half(float value) noexcept {
+    if (!std::isfinite(value)) return 0U;
     const std::uint32_t bits = std::bit_cast<std::uint32_t>(value);
     const std::uint32_t sign = (bits >> 16U) & 0x8000U;
     const std::int32_t exp = static_cast<std::int32_t>((bits >> 23U) & 0xFFU) - 127 + 15;
@@ -65,7 +66,7 @@ void GroundGpuTexture::shutdown() noexcept {
     if (view_) { (void)device_.destroy_texture_view(view_); view_ = {}; }
     if (texture_) { (void)device_.destroy_texture(texture_); texture_ = {}; }
     width_ = height_ = 0U;
-    staging_.clear();
+    std::vector<std::uint16_t>().swap(staging_);
 }
 
 bool GroundGpuTexture::upload(const DeformableGround& ground, std::string* error) {
@@ -84,12 +85,17 @@ bool GroundGpuTexture::upload(const DeformableGround& ground, std::string* error
     const float dz = ground.dz();
     const float x0 = ground.x0();
     const float z0 = ground.z0();
+    const float maxX = x0 + static_cast<float>(w - 1U) * dx;
+    const float maxZ = z0 + static_cast<float>(h - 1U) * dz;
     for (std::uint32_t r = 0U; r < h; ++r) {
-        const float wz = z0 + static_cast<float>(r) * dz;
+        const float wz = (r + 1U == h) ? std::nextafter(maxZ, z0) : (z0 + static_cast<float>(r) * dz);
         for (std::uint32_t c = 0U; c < w; ++c) {
-            const float wx = x0 + static_cast<float>(c) * dx;
+            const float wx = (c + 1U == w) ? std::nextafter(maxX, x0) : (x0 + static_cast<float>(c) * dx);
             GroundQueryResult q{};
-            (void)ground.query(wx, wz, q);
+            if (!ground.query(wx, wz, q)) {
+                if (error) *error = "GroundGpuTexture: query failed at border cell";
+                return false;
+            }
             const std::size_t o = (static_cast<std::size_t>(r) * w + c) * 4U;
             staging_[o + 0U] = float_to_half(q.height);
             staging_[o + 1U] = float_to_half(q.normal.x);
@@ -108,7 +114,7 @@ void CarvingGpuTexture::shutdown() noexcept {
     if (view_) { (void)device_.destroy_texture_view(view_); view_ = {}; }
     if (texture_) { (void)device_.destroy_texture(texture_); texture_ = {}; }
     width_ = height_ = 0U;
-    staging_.clear();
+    std::vector<std::uint16_t>().swap(staging_);
 }
 
 bool CarvingGpuTexture::upload(const CarvingStock& stock, float referenceHeight, std::string* error) {

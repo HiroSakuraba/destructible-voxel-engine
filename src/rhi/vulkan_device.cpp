@@ -643,11 +643,12 @@ struct VulkanDevice::Impl {
     struct DrawIndexedCommand { std::uint32_t indexCount; std::uint32_t instanceCount; std::uint32_t firstIndex; std::int32_t vertexOffset; std::uint32_t firstInstance; };
     struct TimestampCommand { TimestampQueryPoolHandle pool; std::uint32_t index{}; };
     struct DebugLabelCommand { std::string label; bool end{}; };
+    struct NativeCallbackCommand { std::function<void(void*)> callback; };
     using RecordedCommand = std::variant<CopyCommand, BarrierCommand, TextureBarrierCommand,
         BeginRenderPassCommand, EndRenderPassCommand, BindPipelineCommand, BindComputeGroupCommand,
         BindGraphicsGroupCommand, DispatchCommand, ViewportCommand, ScissorCommand,
         ClearDepthRegionCommand, VertexBufferCommand, IndexBufferCommand,
-        DrawIndexedCommand, TimestampCommand, DebugLabelCommand>;
+        DrawIndexedCommand, TimestampCommand, DebugLabelCommand, NativeCallbackCommand>;
     struct CommandSlot {
         std::uint32_t generation{1};
         bool alive{};
@@ -723,6 +724,7 @@ struct VulkanDevice::Impl {
     vk::PhysicalDeviceMemoryProperties memoryProperties{};
     DeviceCapabilities capabilities{};
     bool samplerAnisotropyEnabled{};
+    bool bufferDeviceAddressEnabled{};
     bool bcCompressionEnabled{}, etcCompressionEnabled{}, astcCompressionEnabled{};
     bool debugUtilsLabels{};
     DeviceStatistics statistics{};
@@ -1106,32 +1108,46 @@ struct VulkanDevice::Impl {
             }
             if (swapchainExtension) deviceExtensions.push_back("VK_KHR_swapchain");
         }
-        // Ray hardware, when the card has all of it. DVE_RAY_QUERIES=0 leaves it alone.
+        // Enable bufferDeviceAddress whenever Vulkan 1.2+ supports it (for ray queries and
+        // interop such as oidn3-vulkan). Ray queries additionally require the KHR RT extensions.
         vk::RayQueryFeatures rayFeature{vk::StructureTypeRayQueryFeatures, nullptr, 0U};
         vk::AccelerationFeatures structureFeature{vk::StructureTypeAccelerationFeatures, &rayFeature, 0U, 0U, 0U, 0U, 0U};
-        vk::BufferDeviceAddressFeatures addressFeature{vk::StructureTypeBufferDeviceAddressFeatures, &structureFeature, 0U, 0U, 0U};
+        vk::BufferDeviceAddressFeatures addressFeature{vk::StructureTypeBufferDeviceAddressFeatures, nullptr, 0U, 0U, 0U};
         const char* rayWish = std::getenv("DVE_RAY_QUERIES");
-        if (requestedApiVersion >= vk::ApiVersion12 && capabilities.apiVersion >= vk::ApiVersion12 && !(rayWish != nullptr && std::strcmp(rayWish, "0") == 0)) {
+        if (requestedApiVersion >= vk::ApiVersion12 && capabilities.apiVersion >= vk::ApiVersion12) {
             const auto list = function_pointer<vk::PFN_EnumerateDeviceExtensionProperties>(fn.getInstanceProcAddr(instance, "vkEnumerateDeviceExtensionProperties"));
             const auto features2 = function_pointer<vk::PFN_GetPhysicalDeviceFeatures2>(fn.getInstanceProcAddr(instance, "vkGetPhysicalDeviceFeatures2"));
             const auto properties2 = function_pointer<vk::PFN_GetPhysicalDeviceProperties2>(fn.getInstanceProcAddr(instance, "vkGetPhysicalDeviceProperties2"));
             constexpr std::array<const char*, 3> wants{"VK_KHR_acceleration_structure", "VK_KHR_ray_query", "VK_KHR_deferred_host_operations"}; std::uint32_t count = 0U, matched = 0U;
-            if (list && features2 && properties2 && list(physicalDevice, nullptr, &count, nullptr) == vk::Success && count > 0U) {
+            if (!(rayWish != nullptr && std::strcmp(rayWish, "0") == 0) &&
+                list && features2 && properties2 && list(physicalDevice, nullptr, &count, nullptr) == vk::Success && count > 0U) {
                 std::vector<vk::ExtensionProperties> has(count);
                 if (list(physicalDevice, nullptr, &count, has.data()) == vk::Success) for (const char* want : wants) if (std::any_of(has.begin(), has.end(), [&](const vk::ExtensionProperties& e) { return std::strcmp(e.extensionName, want) == 0; })) ++matched;
             }
-            if (matched == wants.size()) {
-                vk::PhysicalDeviceFeatures2 asked{vk::StructureTypePhysicalDeviceFeatures2, &addressFeature, {}}; features2(physicalDevice, &asked);
-                capabilities.rayQueries = rayFeature.rayQuery != 0U && structureFeature.accelerationStructure != 0U && addressFeature.bufferDeviceAddress != 0U;
-                rayFeature.rayQuery = structureFeature.accelerationStructure = addressFeature.bufferDeviceAddress = 1U; addressFeature.captureReplay = addressFeature.multiDevice = structureFeature.captureReplay = structureFeature.indirectBuild = structureFeature.hostCommands = structureFeature.updateAfterBind = 0U;
-            }
-            if (capabilities.rayQueries) {
-                deviceExtensions.insert(deviceExtensions.end(), wants.begin(), wants.end()); vk::AccelerationProperties limits{}; limits.sType = vk::StructureTypeAccelerationProperties;
-                vk::PhysicalDeviceProperties2 all{}; all.sType = vk::StructureTypePhysicalDeviceProperties2; all.pNext = &limits; properties2(physicalDevice, &all); rayScratchAlignment = std::max<vk::DeviceSize>(limits.scratchAlignment, 1U);
+            if (features2) {
+                const bool queryRays = matched == wants.size();
+                addressFeature.pNext = queryRays ? &structureFeature : nullptr;
+                vk::PhysicalDeviceFeatures2 asked{vk::StructureTypePhysicalDeviceFeatures2, &addressFeature, {}};
+                features2(physicalDevice, &asked);
+                bufferDeviceAddressEnabled = addressFeature.bufferDeviceAddress != 0U;
+                capabilities.rayQueries = queryRays && rayFeature.rayQuery != 0U && structureFeature.accelerationStructure != 0U && bufferDeviceAddressEnabled;
+                if (bufferDeviceAddressEnabled) {
+                    addressFeature.bufferDeviceAddress = 1U;
+                    addressFeature.captureReplay = addressFeature.multiDevice = 0U;
+                }
+                if (capabilities.rayQueries) {
+                    rayFeature.rayQuery = structureFeature.accelerationStructure = 1U;
+                    structureFeature.captureReplay = structureFeature.indirectBuild = structureFeature.hostCommands = structureFeature.updateAfterBind = 0U;
+                    deviceExtensions.insert(deviceExtensions.end(), wants.begin(), wants.end());
+                    vk::AccelerationProperties limits{}; limits.sType = vk::StructureTypeAccelerationProperties;
+                    vk::PhysicalDeviceProperties2 all{}; all.sType = vk::StructureTypePhysicalDeviceProperties2; all.pNext = &limits; properties2(physicalDevice, &all); rayScratchAlignment = std::max<vk::DeviceSize>(limits.scratchAlignment, 1U);
+                } else {
+                    addressFeature.pNext = nullptr;
+                }
             }
         }
         const vk::DeviceCreateInfo deviceInfo{
-            vk::StructureTypeDeviceCreateInfo, capabilities.rayQueries ? &addressFeature : nullptr, 0U, 1U, &queueInfo,
+            vk::StructureTypeDeviceCreateInfo, bufferDeviceAddressEnabled ? &addressFeature : nullptr, 0U, 1U, &queueInfo,
             0U, nullptr, static_cast<std::uint32_t>(deviceExtensions.size()),
             deviceExtensions.empty() ? nullptr : deviceExtensions.data(), &enabledFeatures};
         if (!check(fn.createDevice(physicalDevice, &deviceInfo, nullptr, &device),
@@ -4207,6 +4223,13 @@ FenceHandle VulkanDevice::submit(CommandListHandle commands, std::string* error)
                     }
                 }
                 return true;
+            } else if constexpr (std::is_same_v<T, Impl::NativeCallbackCommand>) {
+                if (nativePassOpen) {
+                    set_error(error, "native Vulkan callback cannot run inside an open render pass");
+                    return false;
+                }
+                if (item.callback) item.callback(native);
+                return true;
             }
             return false;
         }, command);
@@ -4219,7 +4242,7 @@ FenceHandle VulkanDevice::submit(CommandListHandle commands, std::string* error)
                     "end_render_pass", "bind_graphics_pipeline", "bind_compute_bind_group",
                     "bind_graphics_bind_group", "dispatch", "set_viewport", "set_scissor",
                     "clear_depth_region", "bind_vertex_buffer", "bind_index_buffer", "draw_indexed",
-                    "write_timestamp", "debug_label"};
+                    "write_timestamp", "debug_label", "native_callback"};
                 *error = std::string("Vulkan command list '") + list->debugName + "' rejected " +
                          kNames[command.index()] + " (command " +
                          std::to_string(&command - list->commands.data()) +
@@ -4325,8 +4348,92 @@ VulkanNativeHandles VulkanDevice::native_handles() const noexcept {
     handles.queue = impl_->queue;
     handles.queueFamily = impl_->queueFamily;
     handles.apiVersion = std::min(impl_->requestedApiVersion, impl_->capabilities.apiVersion);
-    handles.bufferDeviceAddress = impl_->capabilities.rayQueries;
+    handles.bufferDeviceAddress = impl_->bufferDeviceAddressEnabled;
     return handles;
+}
+
+BufferHandle VulkanDevice::create_device_address_buffer(const BufferDesc& desc, std::string* error) {
+    if (!impl_->ready(error)) return {};
+    if (!impl_->bufferDeviceAddressEnabled) {
+        set_error(error, "Vulkan bufferDeviceAddress feature is not enabled on this device");
+        return {};
+    }
+    if (desc.bytes == 0U) { set_error(error, "Vulkan buffer size must be nonzero"); return {}; }
+    vk::MemoryPropertyFlags required{};
+    vk::MemoryPropertyFlags preferred{};
+    switch (desc.memory) {
+    case MemoryDomain::DeviceLocal:
+        required = vk::MemoryPropertyDeviceLocalBit;
+        preferred = vk::MemoryPropertyDeviceLocalBit;
+        break;
+    case MemoryDomain::Upload:
+        required = vk::MemoryPropertyHostVisibleBit | vk::MemoryPropertyHostCoherentBit;
+        preferred = required;
+        break;
+    case MemoryDomain::Readback:
+        required = vk::MemoryPropertyHostVisibleBit | vk::MemoryPropertyHostCoherentBit;
+        preferred = required | vk::MemoryPropertyHostCachedBit;
+        break;
+    }
+    const vk::BufferUsageFlags usage = vulkan_buffer_usage(desc.usage) | vk::BufferUsageDeviceAddressBit;
+    Impl::RawBuffer raw;
+    if (!impl_->create_raw_buffer(desc.bytes, usage, required, preferred, raw, error, true)) {
+        if (desc.memory == MemoryDomain::DeviceLocal) {
+            if (!impl_->create_raw_buffer(desc.bytes, usage, 0U, vk::MemoryPropertyDeviceLocalBit,
+                                          raw, error, true)) return {};
+        } else return {};
+    }
+    const auto index = allocate_slot(impl_->buffers);
+    auto& slot = impl_->buffers[index];
+    slot.alive = true;
+    slot.desc = desc;
+    slot.state = desc.initialState;
+    slot.buffer = raw.buffer;
+    slot.memory = raw.memory;
+    slot.allocationBytes = raw.bytes;
+    slot.memoryProperties = raw.properties;
+    slot.madeAfter = impl_->lastSubmitted;
+    impl_->name_object(vk::ObjectTypeBuffer, raw.buffer, desc.debugName);
+    ++impl_->statistics.buffersCreated;
+    return {index, slot.generation};
+}
+
+void* VulkanDevice::native_buffer(BufferHandle handle) const noexcept {
+    if (!impl_) return nullptr;
+    const auto* slot = impl_->buffer(handle, nullptr);
+    return slot ? reinterpret_cast<void*>(static_cast<std::uintptr_t>(slot->buffer)) : nullptr;
+}
+
+bool VulkanDevice::native_texture(TextureHandle texHandle, TextureViewHandle viewHandle,
+                                  VulkanNativeTexture& out) const noexcept {
+    out = {};
+    if (!impl_) return false;
+    const auto* tex = impl_->texture(texHandle, nullptr);
+    const auto* view = impl_->texture_view(viewHandle, nullptr);
+    if (!tex || !view) return false;
+    out.image = reinterpret_cast<void*>(static_cast<std::uintptr_t>(tex->image));
+    out.imageView = reinterpret_cast<void*>(static_cast<std::uintptr_t>(view->view));
+    out.vkFormat = static_cast<int>(vulkan_format(tex->desc.format));
+    out.width = tex->desc.width;
+    out.height = tex->desc.height;
+    return true;
+}
+
+bool VulkanDevice::record_native_callback(CommandListHandle handle,
+                                          std::function<void(void* vkCommandBuffer)> callback,
+                                          std::string* error) {
+    auto* list = impl_->command(handle, error);
+    if (!list) return false;
+    if (list->renderPassOpen) {
+        set_error(error, "native Vulkan callback cannot be recorded inside a render pass");
+        return false;
+    }
+    if (!callback) {
+        set_error(error, "native Vulkan callback must be non-empty");
+        return false;
+    }
+    list->commands.emplace_back(Impl::NativeCallbackCommand{std::move(callback)});
+    return true;
 }
 
 } // namespace dve::rhi

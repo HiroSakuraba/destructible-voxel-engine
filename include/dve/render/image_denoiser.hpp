@@ -42,10 +42,25 @@ struct DenoiseFrame {
     bool restart{};                              // forget the frames before (a cut)
 };
 
+// Opaque handles for sharing an existing Vulkan device with oidn3-vulkan (no <vulkan/vulkan.h> dependency).
+struct VulkanSharedDevice {
+    void* instance{};
+    void* physicalDevice{};
+    void* device{};
+    void* internalQueue{};
+    std::uint32_t queueFamilyIndex{};
+    bool fastMode{};
+    bool float16{};
+};
+
 class ImageDenoiser {
 public:
     // Null with a reason when the library is missing, is not version 3, or has no device to run on.
     [[nodiscard]] static std::unique_ptr<ImageDenoiser> create(const std::filesystem::path& folder = {}, std::string* error = nullptr);
+    // Creates a denoiser bound to an existing Vulkan 1.2+ device (with bufferDeviceAddress enabled)
+    // via oidn3-vulkan's oidnNewVulkanDevice. Returns null with a reason when unsupported or missing.
+    [[nodiscard]] static std::unique_ptr<ImageDenoiser> create_vulkan(
+        const VulkanSharedDevice& vk, const std::filesystem::path& folder = {}, std::string* error = nullptr);
     ~ImageDenoiser();
     ImageDenoiser(const ImageDenoiser&) = delete;
     ImageDenoiser& operator=(const ImageDenoiser&) = delete;
@@ -57,7 +72,9 @@ public:
     [[nodiscard]] bool denoise(const DenoiseFrame& frame, std::span<Float3> output, float exposure = 0.0F, std::string* error = nullptr);
     // Optional oidn3-vulkan async command-buffer execution hook (oidnExecuteVulkanFilterAsync).
     // Returns false cleanly when the loaded OIDN build does not expose Vulkan async symbols.
+    [[nodiscard]] bool is_shared_vulkan() const noexcept;
     [[nodiscard]] bool has_vulkan_async() const noexcept;
+    [[nodiscard]] bool has_vulkan_shared_buffer() const noexcept;
     [[nodiscard]] bool execute_vulkan_async(void* vkCommandBuffer, bool temporal = false, std::string* error = nullptr);
     [[nodiscard]] double last_milliseconds() const noexcept; // of the filter itself, without the copying
 

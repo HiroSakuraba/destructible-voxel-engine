@@ -57,7 +57,10 @@ struct Api {
     void (*commitFilter)(Handle){};
     void (*executeFilter)(Handle){};
     void (*releaseFilter)(Handle){};
-    // Optional oidn3-vulkan async extension symbol.
+    // Optional oidn3-vulkan extension symbols.
+    bool (*isVulkanDeviceSupported)(void*, void*){};
+    Handle (*newVulkanDevice)(void*, void*, void*, void*, std::uint32_t){};
+    Handle (*newSharedBufferFromVulkan)(Handle, void*, std::size_t){};
     void (*executeVulkanFilterAsync)(Handle, void*){};
 };
 
@@ -134,7 +137,7 @@ int parse_requested_device_type(const std::string& raw, bool* valid) {
 } // namespace
 
 struct ImageDenoiser::Impl {
-    Api api; Handle device{}; std::string version; double milliseconds{};
+    Api api; Handle device{}; std::string version; double milliseconds{}; bool sharedVulkan{};
     struct Image { const char* name; int channels; };
     // A filter and the memory its images live in; both stay while the size does
     struct Filter { Handle filter{}, memory{}; std::size_t width{}, height{}, outWidth{}, outHeight{}, bytes{}; bool exposed{}; };
@@ -165,7 +168,9 @@ ImageDenoiser::ImageDenoiser(std::unique_ptr<Impl> impl) : impl_(std::move(impl)
 ImageDenoiser::~ImageDenoiser() = default;
 const std::string& ImageDenoiser::version() const noexcept { return impl_->version; }
 double ImageDenoiser::last_milliseconds() const noexcept { return impl_->milliseconds; }
+bool ImageDenoiser::is_shared_vulkan() const noexcept { return impl_->sharedVulkan; }
 bool ImageDenoiser::has_vulkan_async() const noexcept { return impl_->api.executeVulkanFilterAsync != nullptr; }
+bool ImageDenoiser::has_vulkan_shared_buffer() const noexcept { return impl_->api.newSharedBufferFromVulkan != nullptr; }
 
 bool ImageDenoiser::execute_vulkan_async(void* vkCommandBuffer, bool temporal, std::string* error) {
     if (impl_->api.executeVulkanFilterAsync == nullptr) {
@@ -195,6 +200,9 @@ std::unique_ptr<ImageDenoiser> ImageDenoiser::create(const std::filesystem::path
     a.setDeviceBool = reinterpret_cast<decltype(a.setDeviceBool)>(symbol(library, "oidnSetDeviceBool"));
     get(a.newBuffer, "oidnNewBuffer"); get(a.writeBuffer, "oidnWriteBuffer"); get(a.readBuffer, "oidnReadBuffer"); get(a.releaseBuffer, "oidnReleaseBuffer"); get(a.newFilter, "oidnNewFilter"); get(a.setFilterImage, "oidnSetFilterImage"); get(a.unsetFilterParam, "oidnUnsetFilterParam");
     get(a.setFilterBool, "oidnSetFilterBool"); get(a.setFilterFloat, "oidnSetFilterFloat"); get(a.setFilterFloat2, "oidnSetFilterFloat2"); get(a.commitFilter, "oidnCommitFilter"); get(a.executeFilter, "oidnExecuteFilter"); get(a.releaseFilter, "oidnReleaseFilter");
+    a.isVulkanDeviceSupported = reinterpret_cast<decltype(a.isVulkanDeviceSupported)>(symbol(library, "oidnIsVulkanDeviceSupported"));
+    a.newVulkanDevice = reinterpret_cast<decltype(a.newVulkanDevice)>(symbol(library, "oidnNewVulkanDevice"));
+    a.newSharedBufferFromVulkan = reinterpret_cast<decltype(a.newSharedBufferFromVulkan)>(symbol(library, "oidnNewSharedBufferFromVulkan"));
     a.executeVulkanFilterAsync = reinterpret_cast<decltype(a.executeVulkanFilterAsync)>(symbol(library, "oidnExecuteVulkanFilterAsync"));
     if (!missing.empty()) { fail(error, "this Open Image Denoise has no " + missing + "; version 3 is needed"); return nullptr; }
     bool validDevice = true;
@@ -210,6 +218,72 @@ std::unique_ptr<ImageDenoiser> ImageDenoiser::create(const std::filesystem::path
     }
     a.commitDevice(impl->device); if (!impl->fine(error)) return nullptr;
     const int major = a.getDeviceInt(impl->device, "versionMajor"); impl->version = std::to_string(major) + '.' + std::to_string(a.getDeviceInt(impl->device, "versionMinor")) + '.' + std::to_string(a.getDeviceInt(impl->device, "versionPatch"));
+    if (major != 3) { fail(error, "Open Image Denoise " + impl->version + " was found; version 3 is needed"); return nullptr; }
+    return std::unique_ptr<ImageDenoiser>(new ImageDenoiser(std::move(impl)));
+}
+
+std::unique_ptr<ImageDenoiser> ImageDenoiser::create_vulkan(
+    const VulkanSharedDevice& vk, const std::filesystem::path& folder, std::string* error) {
+    static_assert(sizeof(Float3) == 3U * sizeof(float));
+    if (vk.instance == nullptr || vk.physicalDevice == nullptr || vk.device == nullptr || vk.internalQueue == nullptr) {
+        fail(error, "create_vulkan requires non-null instance, physicalDevice, device, and internalQueue handles");
+        return nullptr;
+    }
+    std::vector<std::filesystem::path> places;
+    if (!folder.empty()) places.push_back(folder);
+    else {
+        if (const std::string named = folder_from_environment(); !named.empty()) places.emplace_back(named);
+        places.push_back(program_folder() / "oidn");
+    }
+    void* library = nullptr; std::string looked;
+    for (const auto& place : places) for (const char* name : kNames) {
+        std::error_code ignored;
+        const auto file = std::filesystem::absolute(place / name, ignored);
+        if (library == nullptr && std::filesystem::exists(file, ignored)) library = open_library(file);
+    }
+    for (const auto& place : places) looked += (looked.empty() ? "" : ", ") + place.string();
+    if (library == nullptr) {
+        fail(error, "Open Image Denoise was not found, or did not load, in: " + looked + " (see docs/IMAGE_DENOISER.md)");
+        return nullptr;
+    }
+    auto impl = std::make_unique<Impl>(); Api& a = impl->api; std::string missing;
+    const auto get = [&](auto& to, const char* name) {
+        to = reinterpret_cast<std::remove_reference_t<decltype(to)>>(symbol(library, name));
+        if (to == nullptr && missing.empty()) missing = name;
+    };
+    get(a.newDevice, "oidnNewDevice"); get(a.commitDevice, "oidnCommitDevice"); get(a.getDeviceError, "oidnGetDeviceError");
+    get(a.getDeviceInt, "oidnGetDeviceInt"); get(a.releaseDevice, "oidnReleaseDevice");
+    a.setDeviceBool = reinterpret_cast<decltype(a.setDeviceBool)>(symbol(library, "oidnSetDeviceBool"));
+    get(a.newBuffer, "oidnNewBuffer"); get(a.writeBuffer, "oidnWriteBuffer"); get(a.readBuffer, "oidnReadBuffer"); get(a.releaseBuffer, "oidnReleaseBuffer");
+    get(a.newFilter, "oidnNewFilter"); get(a.setFilterImage, "oidnSetFilterImage"); get(a.unsetFilterParam, "oidnUnsetFilterParam");
+    get(a.setFilterBool, "oidnSetFilterBool"); get(a.setFilterFloat, "oidnSetFilterFloat"); get(a.setFilterFloat2, "oidnSetFilterFloat2");
+    get(a.commitFilter, "oidnCommitFilter"); get(a.executeFilter, "oidnExecuteFilter"); get(a.releaseFilter, "oidnReleaseFilter");
+    get(a.isVulkanDeviceSupported, "oidnIsVulkanDeviceSupported");
+    get(a.newVulkanDevice, "oidnNewVulkanDevice");
+    a.newSharedBufferFromVulkan = reinterpret_cast<decltype(a.newSharedBufferFromVulkan)>(symbol(library, "oidnNewSharedBufferFromVulkan"));
+    a.executeVulkanFilterAsync = reinterpret_cast<decltype(a.executeVulkanFilterAsync)>(symbol(library, "oidnExecuteVulkanFilterAsync"));
+    if (!missing.empty()) {
+        fail(error, "this Open Image Denoise has no " + missing + "; oidn3-vulkan is required for create_vulkan()");
+        return nullptr;
+    }
+    if (!a.isVulkanDeviceSupported(vk.instance, vk.physicalDevice)) {
+        fail(error, "Open Image Denoise reports the supplied Vulkan physical device is unsupported");
+        return nullptr;
+    }
+    impl->device = a.newVulkanDevice(vk.instance, vk.physicalDevice, vk.device, vk.internalQueue, vk.queueFamilyIndex);
+    if (impl->device == nullptr) {
+        const char* text = nullptr; (void)a.getDeviceError(nullptr, &text);
+        fail(error, std::string("oidnNewVulkanDevice failed: ") + (text != nullptr ? text : "unknown problem"));
+        return nullptr;
+    }
+    impl->sharedVulkan = true;
+    if (a.setDeviceBool != nullptr) {
+        if (vk.fastMode || env_flag_enabled("DVE_OIDN_FAST_MODE")) a.setDeviceBool(impl->device, "vulkanFastMode", true);
+        if (vk.float16 || env_flag_enabled("DVE_OIDN_FLOAT16")) a.setDeviceBool(impl->device, "vulkanFloat16Input", true);
+    }
+    a.commitDevice(impl->device); if (!impl->fine(error)) return nullptr;
+    const int major = a.getDeviceInt(impl->device, "versionMajor");
+    impl->version = std::to_string(major) + '.' + std::to_string(a.getDeviceInt(impl->device, "versionMinor")) + '.' + std::to_string(a.getDeviceInt(impl->device, "versionPatch"));
     if (major != 3) { fail(error, "Open Image Denoise " + impl->version + " was found; version 3 is needed"); return nullptr; }
     return std::unique_ptr<ImageDenoiser>(new ImageDenoiser(std::move(impl)));
 }

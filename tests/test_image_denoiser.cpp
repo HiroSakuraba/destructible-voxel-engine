@@ -35,6 +35,7 @@ double error_of(const std::vector<Float3>& a, const std::vector<Float3>& b) { do
 int main() {
     std::string why; check(ImageDenoiser::create("no/such/folder", &why) == nullptr && why.find("no") != std::string::npos && why.find("IMAGE_DENOISER.md") != std::string::npos, "a missing library is explained");
     check(ImageDenoiser::create("no/such/folder") == nullptr, "no place for the reason");
+    check(ImageDenoiser::create_vulkan({}, "no/such/folder", &why) == nullptr && why.find("non-null") != std::string::npos, "null shared vulkan handles rejected");
     const auto denoiser = ImageDenoiser::create({}, &why);
     if (!denoiser) { std::cout << "image denoiser: refusals only; " << why << '\n'; return problems == 0 ? 0 : 1; }
     std::cout << "Open Image Denoise " << denoiser->version() << (denoiser->has_vulkan_async() ? " (vulkan async available)\n" : "\n");

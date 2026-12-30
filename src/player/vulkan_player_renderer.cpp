@@ -3489,57 +3489,70 @@ private:
     }
 
     // The finished frame (sky and display curve included, back in linear light) goes through the network, which keeps
-    // what earlier frames showed itself.
+    // what earlier frames showed itself. Scratch buffers persist across frames to avoid per-frame heap churn.
     bool resolve_with_denoiser(std::string* error) {
         const std::size_t n = static_cast<std::size_t>(width_) * height_;
-        std::vector<std::uint8_t> shown(n * 4U);
-        if (!device_->read_texture(aaFrame_, 0U, 0U, std::as_writable_bytes(std::span(shown)), static_cast<std::size_t>(width_) * 4U, error)) return false;
-        const auto linear = [](float c) { return c <= 0.04045F ? c / 12.92F : std::pow((c + 0.055F) / 1.055F, 2.4F); };
+        auto& s = denoiserScratch_;
+        s.shown.resize(n * 4U);
+        if (!device_->read_texture(aaFrame_, 0U, 0U, std::as_writable_bytes(std::span(s.shown)), static_cast<std::size_t>(width_) * 4U, error)) return false;
+        static const std::array<float, 256> light = [] {
+            std::array<float, 256> lut{};
+            for (std::size_t i = 0; i < lut.size(); ++i) {
+                const float c = static_cast<float>(i) / 255.0F;
+                lut[i] = c <= 0.04045F ? c / 12.92F : std::pow((c + 0.055F) / 1.055F, 2.4F);
+            }
+            return lut;
+        }();
         const auto display = [](float c) { c = std::clamp(c, 0.0F, 1.0F); return c <= 0.0031308F ? 12.92F * c : 1.055F * std::pow(c, 1.0F / 2.4F) - 0.055F; };
-        std::array<float, 256> light{};
-        for (std::size_t i = 0; i < light.size(); ++i) light[i] = linear(static_cast<float>(i) / 255.0F);
-        std::vector<Float3> color(n), albedo(n), shine(n), normal(n), motion(n), out(n);
-        std::vector<float> rough(n), depth(n);
+        s.color.resize(n);
+        s.albedo.resize(n);
+        s.shine.resize(n);
+        s.normal.resize(n);
+        s.motion.resize(n);
+        s.out.resize(n);
+        s.rough.resize(n);
+        s.depth.resize(n);
+        s.texels.resize(n * 4U);
         const Matrix back = invert(aaSteady_), &now = aaSteady_, &before = aaHasHistory_ ? aaPrevious_ : aaSteady_;
         const float w = static_cast<float>(width_), h = static_cast<float>(height_);
         const auto place = [](const Matrix& m, const std::array<float, 4>& p) { std::array<float, 4> q{}; for (std::size_t r = 0; r < 4U; ++r) q[r] = m[r] * p[0] + m[r + 4U] * p[1] + m[r + 8U] * p[2] + m[r + 12U] * p[3]; return q; };
         const auto half = [&](std::size_t picture, std::size_t i) { return half_to_float(guidePictures_[picture][i]); };
         for (std::size_t i = 0; i < n; ++i) {
-            color[i] = {light[shown[i * 4U]], light[shown[i * 4U + 1U]], light[shown[i * 4U + 2U]]};
+            s.color[i] = {light[s.shown[i * 4U]], light[s.shown[i * 4U + 1U]], light[s.shown[i * 4U + 2U]]};
             const float x = static_cast<float>(i % width_) + 0.5F, y = static_cast<float>(i / width_) + 0.5F;
             const bool sky = guideDepth_[i] >= 1.0F;
             auto p = place(back, {2.0F * x / w - 1.0F, 2.0F * y / h - 1.0F, sky ? 1.0F : guideDepth_[i], 1.0F});
             for (std::size_t k = 0; k < 4U; ++k) p[k] /= k < 3U ? p[3] : 1.0F;
             p[3] = 1.0F;
             const auto here = place(now, p), old = place(before, p);
-            if (old[3] > 1.0e-4F) motion[i] = {(0.5F * old[0] / old[3] + 0.5F) * w - x, (0.5F * old[1] / old[3] + 0.5F) * h - y, sky ? 0.0F : old[3] - here[3]};
-            depth[i] = sky ? std::numeric_limits<float>::infinity() : here[3];
-            rough[i] = 1.0F;
-            if (sky) { albedo[i] = {1.0F, 1.0F, 1.0F}; continue; }
+            if (old[3] > 1.0e-4F) s.motion[i] = {(0.5F * old[0] / old[3] + 0.5F) * w - x, (0.5F * old[1] / old[3] + 0.5F) * h - y, sky ? 0.0F : old[3] - here[3]};
+            else s.motion[i] = {};
+            s.depth[i] = sky ? std::numeric_limits<float>::infinity() : here[3];
+            s.rough[i] = 1.0F;
+            if (sky) { s.albedo[i] = {1.0F, 1.0F, 1.0F}; s.shine[i] = {}; s.normal[i] = {}; continue; }
             const Float3 base{half(1U, i * 4U), half(1U, i * 4U + 1U), half(1U, i * 4U + 2U)};
             Float3 d{half(2U, i * 4U), half(2U, i * 4U + 1U), half(2U, i * 4U + 2U)};
             const float metal = std::clamp(half(2U, i * 4U + 3U), 0.0F, 1.0F), length = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
             if (length > 1.0e-4F) d = {d.x / length, d.y / length, d.z / length};
-            rough[i] = std::clamp(half(1U, i * 4U + 3U), 0.0F, 1.0F); normal[i] = d;
+            s.rough[i] = std::clamp(half(1U, i * 4U + 3U), 0.0F, 1.0F); s.normal[i] = d;
             // Karis' fit of the reflected share
             const Float3 view = unit({guideEye_.x - p[0], guideEye_.y - p[1], guideEye_.z - p[2]}, d);
             const float facing = std::clamp(view.x * d.x + view.y * d.y + view.z * d.z, 0.0F, 1.0F);
-            const float r0 = 1.0F - rough[i], r1 = 0.0425F - 0.0275F * rough[i], r2 = 1.04F - 0.572F * rough[i], r3 = 0.022F * rough[i] - 0.04F;
+            const float r0 = 1.0F - s.rough[i], r1 = 0.0425F - 0.0275F * s.rough[i], r2 = 1.04F - 0.572F * s.rough[i], r3 = 0.022F * s.rough[i] - 0.04F;
             const float a = std::min(r0 * r0, std::exp2(-9.28F * facing)) * r0 + r1, scale = -1.04F * a + r2, bias = 1.04F * a + r3;
             const auto reflected = [&](float c) { return std::clamp((0.04F + (c - 0.04F) * metal) * scale + bias, 0.0F, 1.0F); };
-            shine[i] = {reflected(base.x), reflected(base.y), reflected(base.z)};
-            albedo[i] = {base.x * (1.0F - metal), base.y * (1.0F - metal), base.z * (1.0F - metal)};
+            s.shine[i] = {reflected(base.x), reflected(base.y), reflected(base.z)};
+            s.albedo[i] = {base.x * (1.0F - metal), base.y * (1.0F - metal), base.z * (1.0F - metal)};
         }
         render::DenoiseFrame f;
         f.width = f.outputWidth = width_; f.height = f.outputHeight = height_;
-        f.color = color; f.diffuseAlbedo = albedo; f.specularAlbedo = shine; f.normal = normal; f.roughness = rough; f.depth = depth; f.motion = motion;
+        f.color = s.color; f.diffuseAlbedo = s.albedo; f.specularAlbedo = s.shine; f.normal = s.normal; f.roughness = s.rough; f.depth = s.depth; f.motion = s.motion;
         f.jitterX = aaJitter_[0]; f.jitterY = aaJitter_[1]; f.restart = !aaHasHistory_;
-        if (!options_.denoiser->denoise(f, out, 1.0F, error)) return false;
-        std::vector<std::uint16_t> texels(n * 4U);
+        if (!options_.denoiser->denoise(f, s.out, 1.0F, error)) return false;
         for (std::size_t i = 0; i < n; ++i) {
-            texels[i * 4U] = float_to_half(display(out[i].x)); texels[i * 4U + 1U] = float_to_half(display(out[i].y)); texels[i * 4U + 2U] = float_to_half(display(out[i].z)); texels[i * 4U + 3U] = 0x3C00U;
+            s.texels[i * 4U] = float_to_half(display(s.out[i].x)); s.texels[i * 4U + 1U] = float_to_half(display(s.out[i].y)); s.texels[i * 4U + 2U] = float_to_half(display(s.out[i].z)); s.texels[i * 4U + 3U] = 0x3C00U;
         }
-        if (!device_->write_texture(aaHistory_[aaLatest_], 0U, 0U, std::as_bytes(std::span(texels)), static_cast<std::size_t>(width_) * 8U, error)) return false;
+        if (!device_->write_texture(aaHistory_[aaLatest_], 0U, 0U, std::as_bytes(std::span(s.texels)), static_cast<std::size_t>(width_) * 8U, error)) return false;
         aaPrevious_ = aaSteady_; aaHasHistory_ = true; aaResolved_ = frameIndex_;
         return true;
     }
@@ -3749,6 +3762,12 @@ private:
     std::array<float, 2> aaJitter_{};
     std::array<std::vector<std::uint16_t>, 3> guidePictures_; // light, colour + roughness, direction + metal
     std::vector<float> guideDepth_;
+    struct DenoiserScratch {
+        std::vector<std::uint8_t> shown;
+        std::vector<Float3> color, albedo, shine, normal, motion, out;
+        std::vector<float> rough, depth;
+        std::vector<std::uint16_t> texels;
+    } denoiserScratch_;
     Float3 guideEye_{};
     bool aaHasHistory_{};
     rhi::TextureHandle hdr_{};

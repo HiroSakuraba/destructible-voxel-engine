@@ -68,4 +68,5 @@ std::span<const std::byte> split_rc_resolve_cs() noexcept { return {}; }
 std::span<const std::byte> split_rc_spatial_merge_cs() noexcept { return {}; }
 std::span<const std::byte> split_rc_scatter_cs() noexcept { return {}; }
 std::span<const std::byte> split_rc_diffuse_gather_cs() noexcept { return {}; }
+std::span<const std::byte> openpbr_restir_shade_cs() noexcept { return {}; }
 } // namespace dve::player::shader_blobs

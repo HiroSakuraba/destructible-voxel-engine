@@ -929,7 +929,7 @@ PolygonEditResult join_editor_polygons(const EditorDocument& document,EditorObje
             auto binding=i<source.materialBindings.size()?source.materialBindings[i]:PolygonMaterialBinding{};
             const auto shift=[&](PolygonTextureBinding& b) { if(b.texture) *b.texture+=textureOffset; };
             for(auto* b:{&binding.baseColor,&binding.metallicRoughness,&binding.normal,&binding.emissive,&binding.opacity,
-                         &binding.height,&binding.detailBaseColor,&binding.detailNormal,&binding.detailRoughness}) shift(*b);
+                         &binding.height,&binding.detailBaseColor,&binding.detailNormal,&binding.detailRoughness,&binding.occlusion}) shift(*b);
             for(auto& layer:binding.layers) { shift(layer.mask); shift(layer.height); }
             mesh.materialBindings.push_back(std::move(binding));
         }

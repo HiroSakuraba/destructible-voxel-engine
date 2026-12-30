@@ -15,6 +15,8 @@
 #include "ray_shadow_pass.hpp"
 #include "dve/render/light_probe_bake.hpp"
 #include "foliage_pass.hpp"
+#include "motion_pass.hpp"
+#include "grid_stream.hpp"
 #include "rtp_volume_pass.hpp"
 #include "dve/player/split_rc_probe_layout.hpp"
 #include "dve/player/indirect_lighting_ownership.hpp"
@@ -31,6 +33,7 @@
 #include <cstring>
 #include <future>
 #include <iterator>
+#include <map>
 #include <optional>
 #include <tuple>
 #include <numbers>
@@ -329,6 +332,149 @@ const std::array<VoxelMaterialDefinition, 256>& default_palette() {
     return palette;
 }
 
+// Cache prototype order and bounds across frames. Compute produces one bit per
+// placement. A dedicated coherent buffer is polled only after its producer finishes.
+struct ScatterStream {
+    using Row = std::array<float, 4>;
+    std::vector<const StreamPlacement*> order;
+    std::vector<Row> rows;
+    std::vector<std::uint32_t> mask;
+    std::uint64_t revision{};
+    const StreamPlacement* source{};
+    rhi::BufferHandle input{}, output{};
+    rhi::BindGroupLayoutHandle layout{};
+    rhi::BindGroupHandle group{};
+    rhi::ComputePipelineHandle pipeline{};
+    rhi::FenceHandle pending{};
+    bool valid{}, dirty{true}, disabled{};
+    std::size_t capacity{};
+    Float3 anchor{}, heading{};
+
+    void release(rhi::VulkanDevice& device) {
+        if (pending) (void)device.wait(pending, nullptr);
+        if (group) (void)device.destroy_bind_group(group, nullptr);
+        if (input) (void)device.destroy_buffer(input, nullptr);
+        if (output) (void)device.destroy_buffer(output, nullptr);
+        if (pipeline) (void)device.destroy_compute_pipeline(pipeline, nullptr);
+        if (layout) (void)device.destroy_bind_group_layout(layout, nullptr);
+        group = {}; input = {}; output = {}; pipeline = {}; layout = {}; pending = {};
+        capacity = 0;
+    }
+
+    bool allocate(rhi::VulkanDevice& device) {
+        if (capacity >= rows.size()) return true;
+        release(device);
+        rhi::BindGroupLayoutDesc ld;
+        ld.bindings = {{0U,rhi::BindingType::StorageBufferReadOnly,rhi::ShaderStage::Compute},
+                       {1U,rhi::BindingType::StorageBufferReadWrite,rhi::ShaderStage::Compute}};
+        layout = device.create_bind_group_layout(ld, nullptr);
+        if (!layout) return false;
+        rhi::ComputePipelineDesc pd;
+        pd.debugName = "scatter residency";
+        pd.bytecode = copy_bytes(shader_blobs::player_scatter_cs());
+        pd.bindGroupLayouts = {layout};
+        pipeline = device.create_compute_pipeline(pd, nullptr);
+        if (!pipeline) return false;
+        capacity = std::bit_ceil(rows.size());
+        const auto bytes = capacity * sizeof(Row);
+        const auto words = (capacity / 32) * sizeof(std::uint32_t);
+        input = device.create_buffer({bytes,rhi::BufferUsage::Storage | rhi::BufferUsage::CopyDestination,
+            rhi::MemoryDomain::Upload,"scatter bounds",ResourceState::ShaderRead}, nullptr);
+        output = device.create_buffer({words,rhi::BufferUsage::Storage | rhi::BufferUsage::CopySource,
+            rhi::MemoryDomain::Readback,"scatter visibility",ResourceState::ShaderRead}, nullptr);
+        if (!input || !output) return false;
+        rhi::BindGroupDesc gd;
+        gd.layout = layout;
+        gd.entries = {{0U,input,{},0U,bytes,{}},{1U,output,{},0U,words,{}}};
+        group = device.create_bind_group(gd, nullptr);
+        return static_cast<bool>(group);
+    }
+
+    bool dispatch(rhi::VulkanDevice& device) {
+        if (!allocate(device)) return false;
+        const auto upload = std::span(rows).first(dirty ? rows.size() : 2U);
+        if (!device.write_buffer(input, 0, std::as_bytes(upload), nullptr)) return false;
+        const auto cmd = device.begin_commands(rhi::QueueKind::Compute,"scatter visibility", nullptr);
+        if (!cmd || !device.bind_compute_bind_group(cmd,0U,group,nullptr) ||
+            !device.dispatch(cmd,pipeline,static_cast<std::uint32_t>(mask.size()),1U,1U,nullptr)) return false;
+        pending = device.submit(cmd, nullptr);
+        return static_cast<bool>(pending);
+    }
+
+    void prepare(rhi::VulkanDevice& device, const PlayerRenderView& view,
+                 const VulkanPlayerRendererOptions& options, const CameraFrame& camera,
+                 PlayerRenderStats& stats) {
+        const auto ground = view.groundInstances;
+        const auto count = ground.size() + options.placements.size();
+        stats.scatterTotal = count;
+        const bool changed = order.size() != count || source != ground.data() ||
+            revision != view.groundRevision || (!ground.empty() && !view.groundRevision);
+        if (changed) {
+            source = ground.data();
+            revision = view.groundRevision;
+            order.clear();
+            for (const auto& e : options.placements) order.push_back(&e);
+            for (const auto& e : ground) order.push_back(&e);
+            std::stable_sort(order.begin() + options.placements.size(),order.end(),[](auto a,auto b) {
+                return a->prototype->contentHash < b->prototype->contentHash;
+            });
+            dirty = true;
+            valid = false;
+            mask.clear();
+            if (options.scatterRange > 0 && options.skipHidden && count) {
+                mask.resize((count + 31) / 32);
+                rows.assign(mask.size()*32 + 2, Row{0,0,0,-1});
+                for (std::size_t i = 0; i < count; ++i) {
+                    const auto& e = *order[i];
+                    const auto& b = e.prototype->bounds;
+                    const auto p = e.transform.position;
+                    auto extent = [](float a, float b, float scale) {
+                        return std::max(std::abs(a),std::abs(b))*scale;
+                    };
+                    const Float3 r{extent(b.minimum.x,b.maximum.x,e.scale.x),
+                        extent(b.minimum.y,b.maximum.y,e.scale.y),extent(b.minimum.z,b.maximum.z,e.scale.z)};
+                    rows[i+2] = {p.x,p.y,p.z,std::sqrt(vdot(r,r))};
+                }
+            }
+        }
+        if (mask.empty()) return;
+        if (pending && device.fence_complete(pending)) {
+            if (!dirty) {
+                valid = device.read_completed_buffer(output,pending,std::as_writable_bytes(std::span(mask)));
+                if (!valid) disabled = true;
+            }
+            pending = {};
+        }
+        const float guard = std::clamp(options.scatterRange * .05F, .25F, 4.F);
+        const Float3 dir = options.scatterVr ? Float3{} : camera.forward;
+        const auto d = vsub(camera.position,anchor);
+        const auto turn = vsub(dir,heading);
+        if (valid && vdot(d,d) <= guard*guard && vdot(turn,turn) <= .0025F) {
+            stats.scatterGpu = true;
+            return;
+        }
+        valid = false;
+        const float reach = options.scatterRange + guard;
+        const float rear = options.scatterRange * .25F + guard;
+        if (!pending && !disabled && mask.size() <= 65535) {
+            anchor = camera.position;
+            heading = dir;
+            rows[0] = {anchor.x,anchor.y,anchor.z,reach};
+            rows[1] = {dir.x,dir.y,dir.z,rear};
+            disabled = !dispatch(device);
+            dirty = false;
+        }
+        // First frame, teleport, changed population or unavailable compute.
+        std::fill(mask.begin(),mask.end(),0U);
+        for (std::size_t i = 0; i < count; ++i) {
+            const auto& b = rows[i+2];
+            auto delta = vsub(Float3{b[0],b[1],b[2]},camera.position);
+            if (vdot(delta,delta) <= (reach+b[3])*(reach+b[3]) && vdot(delta,dir) >= -rear-b[3])
+                mask[i/32] |= 1U << (i%32);
+        }
+    }
+};
+
 class VulkanPlayerRenderer final : public IPlayerRenderer {
 public:
     explicit VulkanPlayerRenderer(VulkanPlayerRendererOptions options) : options_(std::move(options)) {}
@@ -338,6 +484,7 @@ public:
         device_->before_reuse();
         std::string ignored;
         crystals_.reset(); crystalLight_.reset();
+        motion_.reset();
         voxelMeshes_.clear(); sharedVoxelMeshes_.clear();
         polygonMeshes_.clear();
         foliage_.reset();
@@ -356,6 +503,7 @@ public:
         if (depthSampler_) (void)device_->destroy_sampler(depthSampler_, &ignored);
         for(const auto& entry:splitBufferCache_)if(entry.second.buffer)(void)device_->destroy_buffer(entry.second.buffer,&ignored);
         for(const auto& entry:splitStageCache_){if(entry.second.pipeline)(void)device_->destroy_compute_pipeline(entry.second.pipeline,&ignored);if(entry.second.layout)(void)device_->destroy_bind_group_layout(entry.second.layout,&ignored);}
+        scatter_.release(*device_);
         if (splitProbePipeline_) (void)device_->destroy_compute_pipeline(splitProbePipeline_, &ignored);
         if (splitProbeLayout_) (void)device_->destroy_bind_group_layout(splitProbeLayout_, &ignored);
         if (splitTracePipeline_) (void)device_->destroy_compute_pipeline(splitTracePipeline_, &ignored);
@@ -392,6 +540,8 @@ public:
         if (aoPipeline_) (void)device_->destroy_graphics_pipeline(aoPipeline_, &ignored);
         if (aoLayout_) (void)device_->destroy_bind_group_layout(aoLayout_, &ignored);
         if (gridBuffer_) (void)device_->destroy_buffer(gridBuffer_, &ignored);
+        if (stagedBuffer_) (void)device_->destroy_buffer(stagedBuffer_, &ignored);
+        if (stagedPalette_) (void)device_->destroy_buffer(stagedPalette_, &ignored);
         if (effectsFrame_) (void)device_->destroy_buffer(effectsFrame_, &ignored);
         if (effectsBulk_) (void)device_->destroy_buffer(effectsBulk_, &ignored);
         if (aoConstants_) (void)device_->destroy_buffer(aoConstants_, &ignored);
@@ -407,6 +557,7 @@ public:
         if (atlas_.valid()) (void)render::destroy_cascaded_shadow_atlas(*device_, atlas_, &ignored);
         if (swapchain_) (void)device_->destroy_swapchain(swapchain_, &ignored);
         if (gpuTimestamps_) (void)device_->destroy_timestamp_query_pool(gpuTimestamps_, &ignored);
+        if (liveClock_) (void)device_->destroy_timestamp_query_pool(liveClock_, &ignored);
     }
 
     bool initialize(std::string* error) {
@@ -941,6 +1092,7 @@ public:
         stats_ = {};
         const std::uint64_t uploadedBefore = device_->statistics().uploadedBytes, submittedBefore = device_->statistics().commandListsSubmitted;
         ++frameIndex_;
+        if (options_.liveGpuTimings && !begin_live_timing(error)) return false;
         const RenderEnvironment& environment = view.environment;
         if (!environment.validate(error)) return false;
         if (!ensure_environment(environment, error)) return false;
@@ -971,6 +1123,7 @@ public:
             const float jx = (halton(step, 2U) - 0.5F) * 2.0F / static_cast<float>(width_), jy = (halton(step, 3U) - 0.5F) * 2.0F / static_cast<float>(height_);
             aaJitter_ = {0.5F * jx * static_cast<float>(width_), 0.5F * jy * static_cast<float>(height_)};
             for (std::size_t c = 0; c < 4U; ++c) { camera.viewProjection[c * 4U] += jx * camera.viewProjection[c * 4U + 3U]; camera.viewProjection[c * 4U + 1U] += jy * camera.viewProjection[c * 4U + 3U]; }
+            aaJittered_ = camera.viewProjection;
         }
         const Float3 loss = environment.waterExtinction;
         const bool submerged = loss.x > 0.0F || loss.y > 0.0F || loss.z > 0.0F;
@@ -1047,6 +1200,39 @@ public:
                 sceneInstances_.push_back({asset, draw.objectToWorld, nullptr, {}, object.id, true});
             } else if (object.kind == GameGeometryKind::Voxel || object.kind == GameGeometryKind::Polygon) {
                 ++stats_.skippedObjects;
+            }
+        }
+        // Keep equal prototypes adjacent for the shared depth/material instancing pass.
+        const auto appendPlacement = [&](const StreamPlacement& entry) {
+            auto* mesh = polygon_mesh(*entry.prototype, error);
+            if (!mesh) return false;
+            const auto* asset = mesh->bound ? mesh->bound.get() : entry.prototype;
+            render::LivePolygonDraw draw{mesh->mirror.get(), asset, 1U};
+            draw.objectToWorld = rigid_matrix(entry.transform);
+            for (std::size_t i = 0; i < 3; ++i) {
+                draw.objectToWorld[i] *= entry.scale.x;
+                draw.objectToWorld[i + 4] *= entry.scale.y;
+                draw.objectToWorld[i + 8] *= entry.scale.z;
+            }
+            draw.tint = entry.tint;
+            draws_.push_back(draw);
+            // Keep sidecar identities separate from the game's own objects.
+            sceneInstances_.push_back({asset, draw.objectToWorld, nullptr, {}, entry.id | (1ULL << 63U), true, entry.support});
+            ++stats_.polygonInstances;
+            return true;
+        };
+        scatter_.prepare(*device_,view,options_,camera,stats_);
+        if (scatter_.mask.empty()) {
+            for (auto* entry : scatter_.order) if (!appendPlacement(*entry)) return false;
+            stats_.scatterResident = scatter_.order.size();
+        } else {
+            for (std::size_t i = 0; i < scatter_.mask.size(); ++i) {
+                for (auto bits = scatter_.mask[i]; bits; bits &= bits-1) {
+                    const auto index = i*32 + std::countr_zero(bits);
+                    if (index >= scatter_.order.size()) continue;
+                    if (!appendPlacement(*scatter_.order[index])) return false;
+                    ++stats_.scatterResident;
+                }
             }
         }
         prune_caches();
@@ -1230,7 +1416,8 @@ public:
         // Switching GI owners must never reuse the previous split RC texture.
         if(!giCascades)splitStaticFrameValid_=false;
         const bool fogOn = fog_wanted(view) && !shader_blobs::player_fog_ps().empty();
-        if ((aoTraced || giTraced || (fogOn && fog_needs_scene_grid(view))) && !update_scene_grid(view, view.camera.position, error))
+        if ((aoTraced || giTraced || (fogOn && fog_needs_scene_grid(view))) &&
+            !update_scene_grid(view, view.camera.position, giTraced && options_.meshGi, error))
             return stage_failed("scene voxel grid", error);
         contact_ = {};
         const bool screenShadowsOn = ScreenShadowPass::wanted(environment) && !draws_.empty() && !shader_blobs::player_screen_shadow_ps().empty();
@@ -1569,7 +1756,7 @@ public:
     // Packs what the material tables lack and gives every draw its records. Without any such surface nothing is bound
     // and the frame is drawn as it always was.
     bool update_surface_records(const PlayerRenderView& view, const RenderEnvironment& environment, const CameraFrame& camera, std::string* error) {
-        surfaceRecords_ = !view.decals.empty() || !view.surfaceMarks.empty();
+        surfaceRecords_ = view.ground || !view.decals.empty() || !view.surfaceMarks.empty();
         surfaceRecords_ = surfaceRecords_ || traced_.on;
         for (const EffectsInstance& in : sceneInstances_) {
             if (surfaceRecords_) break;
@@ -2094,8 +2281,30 @@ public:
         return true;
     }
 
-    // Builds the scene voxel grid from this frame's voxel objects and uploads it when it changed.
-    bool update_scene_grid(const PlayerRenderView& view, Float3 focus, std::string* error) {
+    void add_polygon_light_proxies(const PlayerRenderView& view, render::SceneVoxelGridSettings& settings) {
+        const bool onlyMeshes = gridObjects_.empty();
+        const float cell = settings.cellMeters > 0.0F ? settings.cellMeters : 0.1F;
+        for (const auto& object : view.objects) {
+            if (!object.enabled || object.kind != GameGeometryKind::Polygon || !object.polygon || object.crystals) continue;
+            // Use the stable rest shape for a rig. Rigid motion only changes the grid placement.
+            const auto& mesh = object.rigRestMesh ? *object.rigRestMesh : *object.polygon;
+            if (mesh.deformation || mesh.indices.empty()) continue;
+            const auto key = mesh.contentHash ? mesh.contentHash : polygon_asset_content_hash(mesh);
+            auto [it, fresh] = lightProxies_.try_emplace(key);
+            auto& cached = it->second;
+            if (fresh) cached.proxy = render::make_polygon_light_proxy(mesh, cell);
+            cached.frame = frameIndex_;
+            const auto& proxy = cached.proxy;
+            if (!proxy.voxels.occupied_bounds().valid) continue;
+            const float size = proxy.cellMeters;
+            gridObjects_.push_back({object.id, &proxy.voxels, object.transform, {size, size, size}, proxy.materials});
+        }
+        std::erase_if(lightProxies_, [&](const auto& item) { return item.second.frame != frameIndex_; });
+        if (onlyMeshes && !gridObjects_.empty()) settings.cellMeters = cell;
+    }
+
+    // Builds and uploads the voxel light grid only when its content or placement changes.
+    bool update_scene_grid(const PlayerRenderView& view, Float3 focus, bool meshGi, std::string* error) {
         gridObjects_.clear();
         for (const GameRenderObject& object : view.objects) {
             if (!object.enabled || object.kind != GameGeometryKind::Voxel || object.voxels == nullptr) continue;
@@ -2117,24 +2326,29 @@ public:
         render::SceneVoxelGridSettings settings;
         settings.cellMeters = options_.tracedAoCellMeters;
         settings.maximumDimension = options_.tracedAoMaximumDimension;
-        const bool changed = grid_.update(gridObjects_, settings, focus);
-        if(changed){
-            ++splitGridRevision_;
-            splitStaticFrameValid_=false;
-            // A changed voxel material, destroyed wall, or shifted proxy can
-            // invalidate the previous one-bounce GI even at fixed camera depth.
-            historyValid_=false;
+        if (meshGi) add_polygon_light_proxies(view, settings);
+        const bool staged = options_.gridUploadBytes != 0;
+        auto& requested = staged ? gridStream_.requested : grid_;
+        const bool changed = requested.update(gridObjects_, settings, focus);
+        if (requested.empty()) {
+            if (changed) {
+                gridStream_.active.reset();
+                gridStream_.latest.reset();
+                grid_ = {};
+                invalidate_grid_history();
+            }
+            return true;
         }
-        if (grid_.empty()) return true;
+        if (!changed && staged) return stage_grid(error);
         if (!changed && gridUploaded_) return true;
-        const auto cells = grid_.cells();
+        const auto cells = requested.cells();
         // Fine cells, padded to whole words, then one occupancy byte per 8x8x8 block (see
         // scene_voxel_trace.hlsli).
-        const auto dims = grid_.dimensions();
+        const auto dims = requested.dimensions();
         const std::array<std::uint32_t, 3> coarseDims{(dims[0] + 7U) / 8U, (dims[1] + 7U) / 8U, (dims[2] + 7U) / 8U};
         std::vector<std::uint8_t> padded(cells.begin(), cells.end());
         padded.resize((padded.size() + 3U) & ~std::size_t{3U});
-        coarseOffsetWords_ = static_cast<std::uint32_t>(padded.size() / 4U);
+        const auto coarseOffset = static_cast<std::uint32_t>(padded.size() / 4U);
         std::vector<std::uint8_t> coarse(static_cast<std::size_t>(coarseDims[0]) * coarseDims[1] * coarseDims[2], 0U);
         for (std::uint32_t z = 0; z < dims[2]; ++z)
             for (std::uint32_t y = 0; y < dims[1]; ++y) {
@@ -2145,14 +2359,73 @@ public:
             }
         padded.insert(padded.end(), coarse.begin(), coarse.end());
         padded.resize((padded.size() + 3U) & ~std::size_t{3U});
+        const auto palette = requested.palette();
+        if (staged) {
+            GridImage image;
+            image.grid = requested.snapshot();
+            image.coarseOffsetWords = coarseOffset;
+            image.paletteOffset = padded.size();
+            image.bytes = std::move(padded);
+            const auto* data = reinterpret_cast<const std::uint8_t*>(palette.data());
+            if (!palette.empty()) image.bytes.insert(image.bytes.end(), data, data + palette.size_bytes());
+            image.prioritize(focus);
+            gridStream_.enqueue(std::move(image));
+            return stage_grid(error);
+        }
+        if (changed) invalidate_grid_history();
+        coarseOffsetWords_ = coarseOffset;
         if (!ensure_grid_buffer(padded.size(), error)) return false;
         if (!device_->write_buffer(gridBuffer_, 0U, std::as_bytes(std::span(padded)), error)) return false;
-        const auto palette = grid_.palette();
         if (!palette.empty() &&
             !device_->write_buffer(gridPalette_, 0U, std::as_bytes(palette.first(std::min<std::size_t>(palette.size(), 255U))), error))
             return false;
         gridUploaded_ = true;
         return true;
+    }
+
+    void invalidate_grid_history() {
+        ++splitGridRevision_;
+        splitStaticFrameValid_ = false;
+        historyValid_ = false;
+    }
+
+    bool stage_grid(std::string* error) {
+        if (!gridStream_.active) return true;
+        auto& image = *gridStream_.active;
+        if (!stagedPalette_) {
+            stagedPalette_ = device_->create_buffer({256U * sizeof(render::SceneGridMaterial),
+                rhi::BufferUsage::Storage, rhi::MemoryDomain::Upload, "Pending light palette",
+                ResourceState::ShaderRead}, error);
+            if (!stagedPalette_) return false;
+        }
+        if (!stagedBuffer_ || stagedCapacity_ < image.paletteOffset) {
+            if (stagedBuffer_) (void)device_->destroy_buffer(stagedBuffer_, nullptr);
+            stagedCapacity_ = (image.paletteOffset + 15U) & ~std::size_t{15U};
+            stagedBuffer_ = device_->create_buffer({stagedCapacity_, rhi::BufferUsage::Storage,
+                rhi::MemoryDomain::Upload, "Pending light grid", ResourceState::ShaderRead}, error);
+            if (!stagedBuffer_) return false;
+        }
+        const auto write = [&](std::size_t offset, std::span<const std::byte> bytes) {
+            const bool palette = offset >= image.paletteOffset;
+            return device_->write_buffer(palette ? stagedPalette_ : stagedBuffer_,
+                palette ? offset - image.paletteOffset : offset, bytes, error);
+        };
+        if (!image.stage(options_.gridUploadBytes, write)) return false;
+        if (!image.complete()) return true;
+        // Publish the cells, palette and addressing metadata together. Retire
+        // the old resources through the RHI so in-flight readers keep them.
+        const auto oldBuffer = std::exchange(gridBuffer_, std::exchange(stagedBuffer_, {}));
+        const auto oldPalette = std::exchange(gridPalette_, std::exchange(stagedPalette_, {}));
+        gridCapacity_ = std::exchange(stagedCapacity_, 0U);
+        grid_ = std::move(image.grid);
+        coarseOffsetWords_ = image.coarseOffsetWords;
+        gridStream_.advance();
+        invalidate_grid_history();
+        gridUploaded_ = true;
+        const bool ready = rebuild_ao_group(error);
+        if (oldBuffer) (void)device_->destroy_buffer(oldBuffer, nullptr);
+        if (oldPalette) (void)device_->destroy_buffer(oldPalette, nullptr);
+        return ready;
     }
 
     // Everything pressed flat onto one level floor along the sun's rays, as the camera sees it there: the screen shadow
@@ -2517,6 +2790,7 @@ public:
             if (!present_swapchain(error)) return false;
             stats_.presentMilliseconds = milliseconds_since(presentStart);
         }
+        if (options_.liveGpuTimings && !finish_live_timing(error)) return false;
         if (traceFrames_) {
             const auto end = device_->statistics();
             auto& trace = stats_.trace;
@@ -2568,12 +2842,83 @@ private:
         std::unique_ptr<CookedPolygonAsset> bound;   // a copy whose materials' own pictures are bound as textures
     };
 
+    // A static mesh's content hash covers the vertices, topology, materials and
+    // textures. Poses share that hash, so their mutable vertex buffers stay private.
+    using MeshKey = std::pair<std::uint64_t, const CookedPolygonAsset*>;
+    MeshKey mesh_key(const CookedPolygonAsset& asset) const {
+        if (!shareMeshes_ || asset.deformation || !asset.contentHash) return {0U, &asset};
+        return {asset.contentHash, nullptr};
+    }
+
     static bool stage_failed(const char* stage, std::string* error) {
         if (error && error->empty()) *error = std::string("Vulkan player renderer: ") + stage + " failed";
         return false;
     }
 
-    static bool gpu_timestamps_enabled() {
+    // Each slot remains owned by its producer until the end marker completes.
+    // The synchronous per-pass capture path remains available independently.
+    struct LiveSample {
+        rhi::FenceHandle fence{};
+        std::uint64_t frame{};
+    };
+    std::array<LiveSample, 4> liveSamples_{};
+    rhi::TimestampQueryPoolHandle liveClock_{};
+    std::uint64_t lastSample_{}, skippedSamples_{};
+    double lastSampleMs_{};
+    bool measuring_{};
+
+    rhi::FenceHandle live_marker(std::uint32_t index, std::string* error) {
+        const auto commands = device_->begin_commands(rhi::QueueKind::Graphics, "Live frame timestamp", error);
+        if (!commands || !device_->write_timestamp(commands, liveClock_, index, error)) return {};
+        return device_->submit(commands, error);
+    }
+
+    bool begin_live_timing(std::string* error) {
+        measuring_ = false;
+        if (!device_->capabilities().timestampQueries) { ++skippedSamples_; return true; }
+        if (!liveClock_) {
+            liveClock_ = device_->create_timestamp_query_pool(2U * static_cast<std::uint32_t>(liveSamples_.size()),
+                                                               "Live GPU intervals", error);
+            if (!liveClock_) return false;
+        }
+        for (std::uint32_t i = 0; i < liveSamples_.size(); ++i) {
+            auto& sample = liveSamples_[i];
+            if (!sample.fence) continue;
+            std::array<std::uint64_t, 2> ticks{};
+            bool ready = false;
+            if (!device_->poll_timestamps(sample.fence, liveClock_, i * 2U, ticks, ready, error)) return false;
+            if (!ready) continue;
+            if (sample.frame > lastSample_) {
+                lastSample_ = sample.frame;
+                lastSampleMs_ = timestamp_delta_ms(ticks[0], ticks[1]);
+            }
+            sample = {};
+        }
+        const auto slot = static_cast<std::uint32_t>(frameIndex_ % liveSamples_.size());
+        if (liveSamples_[slot].fence) { ++skippedSamples_; return true; }
+        measuring_ = static_cast<bool>(live_marker(slot * 2U, error));
+        return measuring_;
+    }
+
+    bool finish_live_timing(std::string* error) {
+        if (measuring_) {
+            const auto slot = static_cast<std::uint32_t>(frameIndex_ % liveSamples_.size());
+            const auto fence = live_marker(slot * 2U + 1U, error);
+            if (!fence) return false;
+            liveSamples_[slot] = {fence, frameIndex_};
+            measuring_ = false;
+        }
+        auto& gpu = stats_.gpu;
+        gpu.valid = lastSample_ != 0;
+        gpu.sampleFrame = lastSample_;
+        gpu.ageFrames = lastSample_ ? frameIndex_ - lastSample_ : 0;
+        gpu.skippedQueries = skippedSamples_;
+        gpu.totalGpuMs = lastSampleMs_;
+        return true;
+    }
+
+    bool gpu_timestamps_enabled() const {
+        if (options_.liveGpuTimings) return false;
         const char* flag = std::getenv("DVE_GPU_TIMESTAMPS");
         return flag && std::strcmp(flag, "1") == 0;
     }
@@ -2959,7 +3304,7 @@ private:
         // Only touch a cache entry after matching its current content.
         for (const auto& level : object.polygonLods) {
             if (!level.asset) continue;
-            const auto cached = polygonMeshes_.find(level.asset);
+            const auto cached = polygonMeshes_.find(mesh_key(*level.asset));
             if (cached != polygonMeshes_.end() && cached->second.contentHash == level.asset->contentHash)
                 cached->second.lastFrame = frameIndex_;
         }
@@ -2978,7 +3323,7 @@ private:
     }
 
     PolygonMesh* polygon_mesh(const CookedPolygonAsset& asset, std::string* error) {
-        auto& mesh = polygonMeshes_[&asset];
+        auto& mesh = polygonMeshes_[mesh_key(asset)];
         mesh.lastFrame = frameIndex_;
         const bool compatible = mesh.mirror && mesh.contentHash == asset.contentHash;
         if (compatible && mesh.deformation == asset.deformation) return &mesh;
@@ -3508,8 +3853,14 @@ private:
         rhi::BindGroupLayoutDesc layout;
         layout.debugName = "player edge smoothing layout";
         layout.bindings = {{0U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment}, {1U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment},
-                           {2U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment}, {3U, rhi::BindingType::UniformBuffer, rhi::ShaderStage::Fragment}};
+                           {2U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment}, {3U, rhi::BindingType::UniformBuffer, rhi::ShaderStage::Fragment},
+                           {4U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment}};
         if (!(aaLayout_ = device_->create_bind_group_layout(layout, error))) return false;
+        const char* flag = std::getenv("DVE_MOTION");
+        if (!options_.denoiser && (!flag || std::strcmp(flag, "0") != 0)) {
+            motion_ = std::make_unique<MotionPass>(*device_);
+            if (!motion_->initialize(error)) return false;
+        }
         for (rhi::BufferHandle& b : aaConstants_)
             if (!(b = device_->create_buffer({sizeof(AaConstants), rhi::BufferUsage::Constant, rhi::MemoryDomain::Upload, "player edge smoothing constants", ResourceState::ShaderRead}, error))) return false;
         AaConstants copy{}; copy.mode = {1.0F, 2.0F, 0.0F, 0.0F};
@@ -3531,13 +3882,23 @@ private:
         if (options_.denoiser != nullptr) d.usage = d.usage | rhi::TextureUsage::CopySource | rhi::TextureUsage::CopyDestination;
         if (!(aaFrame_ = device_->create_texture(d, error)) || !(aaFrameView_ = device_->create_texture_view({aaFrame_, 0U, 1U, 0U, 1U, "player frame view"}, error))) return false;
         d.format = rhi::TextureFormat::RGBA16Float; d.initialState = ResourceState::ShaderRead; d.debugName = "player smoothed frame";
+        if (motion_) {
+            d.debugName = "Previous screen coordinates";
+            motionTarget_ = device_->create_texture(d, error);
+            if (!motionTarget_) return false;
+            motionView_ = device_->create_texture_view({motionTarget_, 0U, 1U, 0U, 1U, "Motion view"}, error);
+            if (!motionView_) return false;
+            d.debugName = "player smoothed frame";
+        }
         for (std::size_t i = 0; i < 2U; ++i)
             if (!(aaHistory_[i] = device_->create_texture(d, error)) || !(aaHistoryViews_[i] = device_->create_texture_view({aaHistory_[i], 0U, 1U, 0U, 1U, "player smoothed frame view"}, error))) return false;
         for (std::size_t i = 0; i < 2U; ++i) {
             rhi::BindGroupDesc g; g.layout = aaLayout_; g.debugName = "player edge smoothing group";
             g.entries = {{0U, {}, aaFrameView_, 0U, 0U, presentSampler_}, {1U, {}, aaHistoryViews_[i], 0U, 0U, presentSampler_}, {2U, {}, depthView_, 0U, 0U, depthSampler_}, {3U, aaConstants_[0], {}, 0U, sizeof(AaConstants), {}}};
+            g.entries.push_back({4U, {}, motion_ ? motionView_ : aaFrameView_, 0U, 0U, depthSampler_});
             if (!(aaGroups_[i] = device_->create_bind_group(g, error))) return false;
             g.entries = {{0U, {}, aaHistoryViews_[i], 0U, 0U, presentSampler_}, {1U, {}, aaHistoryViews_[i], 0U, 0U, presentSampler_}, {2U, {}, depthView_, 0U, 0U, depthSampler_}, {3U, aaConstants_[1], {}, 0U, sizeof(AaConstants), {}}};
+            g.entries.push_back({4U, {}, aaHistoryViews_[i], 0U, 0U, depthSampler_});
             if (!(aaCopyGroups_[i] = device_->create_bind_group(g, error))) return false;
         }
         aaHasHistory_ = false;
@@ -3555,6 +3916,10 @@ private:
         if (aaFrameView_) (void)device_->destroy_texture_view(aaFrameView_, &ignored);
         if (aaFrame_) (void)device_->destroy_texture(aaFrame_, &ignored);
         aaFrameView_ = {}; aaFrame_ = {};
+        if (motion_) motion_->reset();
+        if (motionView_) (void)device_->destroy_texture_view(motionView_, &ignored);
+        if (motionTarget_) (void)device_->destroy_texture(motionTarget_, &ignored);
+        motionView_ = {}; motionTarget_ = {};
     }
 
     bool read_half(rhi::TextureHandle texture, std::vector<std::uint16_t>& to, std::string* error) {
@@ -3642,11 +4007,17 @@ private:
     bool resolve_over_time(std::string* error) {
         if (!tonemap_into(aaFrame_, ResourceState::RenderTarget, presentPipelineOffscreen_, width_, height_, false, error)) return false;
         if (options_.denoiser != nullptr) return resolve_with_denoiser(error) || stage_failed("denoising", error);
+        if (motion_ && !motion_->prepare(draws_, sceneInstances_, aaJittered_, aaPrevious_, frameIndex_, error))
+            return stage_failed("motion history", error);
         AaConstants c{};
         c.inverseViewProjection = invert(seen_from(aaSteady_, aaEye_)); c.previousViewProjection = seen_from(aaPrevious_, aaEye_);
         c.size = {static_cast<float>(width_), static_cast<float>(height_), 1.0F / static_cast<float>(width_), 1.0F / static_cast<float>(height_)};
         const bool averaging = aaAveraged_ > 0U;
         c.mode = {!aaHasHistory_ || aaAveraged_ == 1U ? 1.0F : averaging ? 1.0F / static_cast<float>(aaAveraged_) : 0.1F, averaging ? 1.0F : 0.0F, 0.0F, 0.0F};
+        if (motion_ && !averaging) {
+            c.mode[2] = motion_->active() ? 1.0F : 0.0F;
+            c.mode[3] = 1.0F;
+        }
         // The strokes of a flash are two or three frames apart: what was before must not smear them into one glow.
         const float bright = strike_.light + strike_.glow; if (!averaging) c.mode[0] = std::max(c.mode[0], std::min(1.5F * std::abs(bright - strikeBefore_) / (0.15F + std::max(bright, strikeBefore_)), 1.0F));
         strikeBefore_ = bright;
@@ -3654,6 +4025,8 @@ private:
         const std::size_t next = 1U - aaLatest_;
         const auto commands = device_->begin_commands(rhi::QueueKind::Graphics, "player edge smoothing", error);
         if (!commands) return false;
+        if (motion_ && !averaging && !motion_->record(commands, motionTarget_, depth_, width_, height_, error))
+            return stage_failed("motion pass", error);
         rhi::RenderPassDesc pass; pass.debugName = "player edge smoothing"; pass.colors.push_back({aaHistory_[next], true, 0.0F, 0.0F, 0.0F, 1.0F});
         if (!device_->transition_texture(commands, aaFrame_, ResourceState::RenderTarget, ResourceState::ShaderRead, error) ||
             !device_->transition_texture(commands, depth_, ResourceState::DepthWrite, ResourceState::ShaderRead, error) ||
@@ -3790,6 +4163,7 @@ private:
     Float3 aaEye_{}; // where aaSteady_ looks from
     struct AaConstants { Matrix inverseViewProjection{}, previousViewProjection{}; std::array<float, 4> size{}, mode{}; };
     VulkanPlayerRendererOptions options_;
+    ScatterStream scatter_;
     std::unique_ptr<rhi::VulkanDevice> device_;
     rhi::TimestampQueryPoolHandle gpuTimestamps_{};
     rhi::SwapchainHandle swapchain_{};
@@ -3847,6 +4221,10 @@ private:
     std::array<rhi::TextureViewHandle, 2> aaHistoryViews_{};
     std::array<rhi::BindGroupHandle, 2> aaGroups_{}, aaCopyGroups_{};
     Matrix aaSteady_{}, aaPrevious_{};
+    Matrix aaJittered_{};
+    std::unique_ptr<MotionPass> motion_;
+    rhi::TextureHandle motionTarget_{};
+    rhi::TextureViewHandle motionView_{};
     std::size_t aaLatest_{};
     std::uint32_t aaAveraged_{};
     std::uint64_t aaResolved_{};
@@ -3936,6 +4314,14 @@ private:
     std::size_t gridCapacity_{};
     bool gridUploaded_{};
     render::SceneVoxelGrid grid_;
+    GridStream gridStream_;
+    rhi::BufferHandle stagedBuffer_{}, stagedPalette_{};
+    std::size_t stagedCapacity_{};
+    struct CachedLightProxy {
+        render::PolygonLightProxy proxy;
+        std::uint64_t frame{};
+    };
+    std::unordered_map<std::uint64_t, CachedLightProxy> lightProxies_;
     std::vector<render::SceneGridObject> gridObjects_;
     rhi::TextureHandle aoTexture_{};
     rhi::TextureViewHandle aoView_{};
@@ -3988,8 +4374,12 @@ private:
     std::uint64_t effectsBulkRevision_{};
     bool surfaceRecords_{};
     std::unordered_map<GameObjectId, VoxelMesh> voxelMeshes_;
+    const bool shareMeshes_ = [] {
+        const char* flag = std::getenv("DVE_SHARE_MESHES");
+        return !flag || std::strcmp(flag, "0") != 0;
+    }();
+    std::map<MeshKey, PolygonMesh> polygonMeshes_;
     std::unordered_map<std::uint64_t, VoxelMesh> sharedVoxelMeshes_; // by GameRenderObject::sharedShape
-    std::unordered_map<const CookedPolygonAsset*, PolygonMesh> polygonMeshes_;
     std::unordered_map<GameObjectId, LodHistory> polygonLods_;
     std::vector<render::LivePolygonDraw> draws_;
     std::uint64_t frameIndex_{};
@@ -4026,7 +4416,7 @@ private:
     std::vector<std::uint32_t> rtpWords_;
     bool rtpActive_{};
     PlayerRenderStats stats_{};
-    bool traceFrames_ = [] {
+    bool traceFrames_ = options_.liveGpuTimings || [] {
         const auto* flag = std::getenv("DVE_FRAME_TRACE");
         return flag && *flag && std::strcmp(flag, "0") != 0;
     }();

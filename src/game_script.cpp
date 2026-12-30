@@ -19,6 +19,7 @@
 #include "dve/weathering.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <bit>
 #include <chrono>
@@ -48,6 +49,9 @@ extern "C" {
 namespace dve {
 
 struct GameScriptHost::Impl {
+    inline static std::atomic<std::uint64_t> nextScatter{1};
+    std::uint64_t scatterRevision = nextScatter++;
+    player::StreamPlacements scatter;
     lua_State* L{nullptr};
     GameWorld* world{nullptr};
     std::vector<int> tickRefs;
@@ -469,6 +473,222 @@ int l_damage_sphere(lua_State* L) {
     if (!removed) { lua_pushnil(L); return 1; }
     lua_pushinteger(L, static_cast<lua_Integer>(*removed));
     return 1;
+}
+
+int push_ground(lua_State* L, const GroundSample& s) {
+    if (!s.hit) { lua_pushnil(L); return 1; }
+    lua_newtable(L);
+    const auto number = [L](const char* key, double value) {
+        lua_pushnumber(L, value);
+        lua_setfield(L, -2, key);
+    };
+    lua_pushinteger(L, static_cast<lua_Integer>(s.cell.objectId)); lua_setfield(L, -2, "id");
+    push_float3_table(L, s.position); lua_setfield(L, -2, "position");
+    push_float3_table(L, s.normal); lua_setfield(L, -2, "normal");
+    number("material", s.material);
+    number("kind", static_cast<int>(s.step.kind));
+    number("film", s.film);
+    number("soak", s.soak);
+    number("wet", s.wet);
+    number("puddle", s.puddleMeters);
+    number("traffic", s.traffic);
+    number("headingCos2", s.headingCos2);
+    number("headingSin2", s.headingSin2);
+    number("sink", s.sinkMeters);
+    number("compaction", s.compaction);
+    number("snow", static_cast<int>(s.snow));
+    number("snowDepth", s.snowDepthMeters);
+    return 1;
+}
+
+float ground_number(lua_State* L, int index, float fallback, float low, float high) {
+    const float value = static_cast<float>(luaL_optnumber(L, index, fallback));
+    luaL_argcheck(L, std::isfinite(value) && value >= low && value <= high, index, "ground value outside range");
+    return value;
+}
+
+int l_ground_at(lua_State* L) {
+    return push_ground(L, world_from_state(L).ground_at(check_float3(L, 1), ground_number(L, 4, 1.5F, 0.01F, 100.F)));
+}
+
+int l_ground_step(lua_State* L) {
+    GroundStep step;
+    step.worldPosition = check_float3(L, 1);
+    step.heading = {ground_number(L, 4, 0, -1, 1), 0, ground_number(L, 5, 1, -1, 1)};
+    step.massKg = ground_number(L, 6, 75, 0.1F, 1000000.F);
+    step.worldVelocity.y = -ground_number(L, 7, 0, 0, 100);
+    step.footLength = ground_number(L, 8, 0.27F, 0.01F, 10.F);
+    step.footWidth = ground_number(L, 9, std::min(step.footLength, 0.1F), 0.01F, step.footLength);
+    return push_ground(L, world_from_state(L).ground_step(step));
+}
+
+int apply_ground_weather(lua_State* L, bool transition) {
+    const std::string_view name = luaL_checkstring(L,1);
+    GroundWeatherSegment weather{};
+    unsigned duration = 60;
+    const char* sky = "calm";
+    if (name == "rain") { weather = {0,180,0,10,0}; sky = "rain"; }
+    else if (name == "storm") { weather = {0,255,0,8,0}; sky = "storm"; }
+    else if (name == "snow") { weather = {0,0,255,-6,0}; duration = 1800; }
+    else if (name == "thaw") { weather = {0,0,0,12,180}; duration = 3600; }
+    else if (name == "dry") { weather = {0,0,0,24,255}; duration = 86400; }
+    else return luaL_argerror(L,1,"expected dry, rain, storm, snow or thaw");
+    if (transition) {
+        world_from_state(L).ground_transition(weather,ground_number(L,2,10,0,86400));
+        return 0;
+    }
+    const auto seconds = static_cast<unsigned>(ground_number(L,2,static_cast<float>(duration),0,86400));
+    auto& settings = impl_from_state(L)->environment.weather;
+    settings.sky = find_weather_sky(sky).value_or(0U);
+    settings.rain = weather.rain / 255.F;
+    world_from_state(L).ground_preview(weather,seconds);
+    return 0;
+}
+
+int l_ground_preset(lua_State* L) { return apply_ground_weather(L,false); }
+int l_ground_transition(lua_State* L) { return apply_ground_weather(L,true); }
+
+int l_ground_finish(lua_State* L) {
+    world_from_state(L).ground_finish({ground_number(L,1,0.2F,0,1),ground_number(L,2,0.15F,0,1),
+                                       ground_number(L,3,0.1F,0,1),ground_number(L,4,0.8F,0,1)});
+    return 0;
+}
+
+int l_ground_blend(lua_State* L) {
+    const float amount = ground_number(L,1,0.75F,0,1);
+    Float3 seam{};
+    if (!lua_isnoneornil(L,2)) {
+        const float x = ground_number(L,2,0,-1e5F,1e5F);
+        const float z = ground_number(L,3,0,-1e5F,1e5F);
+        const float yaw = ground_number(L,4,0,-360,360)*0.01745329252F;
+        const float width = ground_number(L,5,0.5F,0.01F,1000);
+        seam.x = std::cos(yaw)/width;
+        seam.y = -std::sin(yaw)/width;
+        seam.z = -x*seam.x-z*seam.y;
+    }
+    world_from_state(L).ground_blend(amount,seam);
+    return 0;
+}
+
+// Generate before instancing so the first prop cannot intercept the next placement ray.
+int l_ground_scatter(lua_State* L) {
+    luaL_checktype(L,1,LUA_TTABLE);
+    const auto option = [L](const char* key, float fallback, float low, float high) {
+        lua_getfield(L,1,key);
+        const float value = ground_number(L,-1,fallback,low,high);
+        lua_pop(L,1);
+        return value;
+    };
+    const Float3 center{option("x",0,-1e5F,1e5F),option("y",0,-1e5F,1e5F),option("z",0,-1e5F,1e5F)};
+    const float radius = option("radius",2,0.01F,1000);
+    const float spacing = option("spacing",0.25F,0,1000);
+    const float probe = option("probe",4,0.01F,100);
+    const float slope = std::cos(option("slope",35,0,90)*0.01745329252F);
+    const float maxWater = option("water",0.005F,0,100);
+    const float traffic = option("traffic",1,0,1);
+    const float minScale = option("min_scale",0.8F,0.001F,100);
+    const float maxScale = option("max_scale",std::max(minScale,1.2F),minScale,100);
+    const int kind = static_cast<int>(option("kind",-1,-1,255));
+    const int count = static_cast<int>(option("count",32,0,512));
+    auto state = static_cast<std::uint32_t>(option("seed",1,0,16777215));
+    auto random = [&]() {
+        state = state*1664525U + 1013904223U;
+        return static_cast<float>(state >> 8U) / 16777216.F;
+    };
+    std::array<Float3,512> points{};
+    int accepted = 0;
+    lua_createtable(L,count,0);
+    for (int i=0; i<count*16 && accepted<count; ++i) {
+        const float dx = 2*random()-1, dz = 2*random()-1;
+        if (dx*dx+dz*dz>1) continue;
+        const Float3 p{center.x+radius*dx,center.y,center.z+radius*dz};
+        if (std::any_of(points.begin(),points.begin()+accepted,[&](Float3 q) {
+            const float x = p.x-q.x, z = p.z-q.z;
+            return x*x+z*z < spacing*spacing;
+        })) continue;
+        const auto hit = world_from_state(L).ground_at(p,probe);
+        if (!hit.hit || hit.normal.y<slope || hit.puddleMeters>maxWater || hit.traffic>traffic ||
+            (kind>=0 && static_cast<int>(hit.step.kind)!=kind)) continue;
+        points[accepted++] = hit.position;
+        push_ground(L,hit);
+        lua_pushnumber(L,360*random()); lua_setfield(L,-2,"yaw");
+        lua_pushnumber(L,minScale+(maxScale-minScale)*random()); lua_setfield(L,-2,"scale");
+        lua_rawseti(L,-2,accepted);
+    }
+    return 1;
+}
+
+int l_ground_area(lua_State* L) {
+    const auto p = check_float3(L,1);
+    const float pitch = ground_number(L,6,0.1F,0.025F,1.F);
+    const float radius = ground_number(L,4,std::min(3.F,pitch*64),0.01F,pitch*64);
+    world_from_state(L).ground_area(p,radius,ground_number(L,5,0.55F,0.F,10.F),pitch);
+    return 0;
+}
+
+int l_ground_tire(lua_State* L) {
+    const auto a=check_float3(L,1), b=check_float3(L,4);
+    luaL_argcheck(L,std::hypot(a.x-b.x,a.z-b.z)<=32.F,4,"split tracks over 32 metres");
+    world_from_state(L).ground_tire(a,b,ground_number(L,7,0.2F,0.05F,0.8F),ground_number(L,8,400,1,10000));
+    return 0;
+}
+
+int l_ground_clear(lua_State* L) {
+    auto* host = impl_from_state(L);
+    host->scatter.instances.clear();
+    host->scatterRevision = host->nextScatter++;
+    return 0;
+}
+
+// Shared render-only props. The script host owns prototypes for the life of the scene.
+int l_ground_instance(lua_State* L) {
+    const char* path=luaL_checkstring(L,1);
+    const auto position=check_float3(L,2);
+    const float yaw=ground_number(L,5,0,-360,360)*0.01745329252F;
+    const float scale=ground_number(L,6,1,0.001F,100);
+    auto* host=impl_from_state(L);
+    auto& scatter=host->scatter;
+    if (scatter.instances.size()>=16384) return luaL_error(L,"ground instance limit reached");
+    auto found=scatter.prototypes.find(path);
+    if (found==scatter.prototypes.end()) {
+        if (scatter.prototypes.size()>=128) return luaL_error(L,"ground prototype limit reached");
+        PolygonAssetReadResult asset;
+        if (host->content) {
+            ContentError error;
+            auto bytes=host->content->read(path,&error);
+            if (!bytes) { lua_pushnil(L); lua_pushstring(L,error.message.c_str()); return 2; }
+            asset=read_dmesh(*bytes);
+        } else asset=read_dmesh(std::filesystem::path(path));
+        if (!asset) { lua_pushnil(L); lua_pushstring(L,asset.error.c_str()); return 2; }
+        found=scatter.prototypes.emplace(path,std::move(asset.asset)).first;
+    }
+    const auto hit=host->world->ground_at(position);
+    if (!hit.hit) { lua_pushnil(L); lua_pushliteral(L,"no supporting ground"); return 2; }
+    const auto transform=make_rigid_transform(position,quaternion_from_euler_xyz({0,yaw,0}));
+    scatter.instances.push_back({(1ULL<<62U)+scatter.instances.size(),&found->second,transform,
+                                 {scale,scale,scale},{1,1,1},hit.cell});
+    lua_pushinteger(L,static_cast<lua_Integer>(scatter.instances.size()));
+    return 1;
+}
+
+int l_ground_weather(lua_State* L) {
+    GroundWeatherSegment w;
+    w.rain = static_cast<std::uint8_t>(255 * ground_number(L, 1, 0, 0, 1));
+    w.snowfall = static_cast<std::uint8_t>(255 * ground_number(L, 2, 0, 0, 1));
+    w.airCelsius = static_cast<std::int8_t>(ground_number(L, 3, 5, -100, 100));
+    w.sun = static_cast<std::uint8_t>(255 * ground_number(L, 4, 0, 0, 1));
+    world_from_state(L).ground_weather(w);
+    return 0;
+}
+
+int l_ground_patch(lua_State* L) {
+    world_from_state(L).ground_patch(check_float3(L, 1), static_cast<int>(ground_number(L, 4, 8, 0, 32)));
+    return 0;
+}
+
+int l_ground_traffic(lua_State* L) {
+    world_from_state(L).ground_traffic(check_float3(L, 1), ground_number(L, 4, 1, 0, 1));
+    return 0;
 }
 
 // world.shatter(id, x,y,z, radius[, {pieces=, speed=, up=, life=, gravity=, jagged=, seed=}]) -> cubes broken off, or nil
@@ -3815,6 +4035,20 @@ constexpr luaL_Reg kWorldFunctions[] = {
     {"apply_force", l_apply_force},
     {"damage_sphere", l_damage_sphere}, {"shatter", l_shatter}, {"set_near_fade", l_set_near_fade},
     {"raycast", l_raycast},
+    {"ground_at", l_ground_at},
+    {"ground_step", l_ground_step},
+    {"ground_weather", l_ground_weather},
+    {"ground_transition", l_ground_transition},
+    {"ground_preset", l_ground_preset},
+    {"ground_finish", l_ground_finish},
+    {"ground_blend", l_ground_blend},
+    {"ground_scatter", l_ground_scatter},
+    {"ground_traffic", l_ground_traffic},
+    {"ground_patch", l_ground_patch},
+    {"ground_area", l_ground_area},
+    {"ground_tire", l_ground_tire},
+    {"ground_instance", l_ground_instance},
+    {"ground_clear", l_ground_clear},
     {"rig_info", l_rig_info},
     {"rig_turn", l_rig_turn},
     {"rig_slide", l_rig_slide},
@@ -4337,6 +4571,11 @@ std::size_t GameScriptHost::save_handler_count() const noexcept { return impl_->
 std::size_t GameScriptHost::load_handler_count() const noexcept { return impl_->loadRefs.size(); }
 void GameScriptHost::set_save_request_handler(SaveRequestHandler handler) { impl_->saveRequests = std::move(handler); }
 
+std::uint64_t GameScriptHost::ground_revision() const { return impl_->scatterRevision; }
+
+const std::vector<player::StreamPlacement>& GameScriptHost::ground_instances() const {
+    return impl_->scatter.instances;
+}
 void GameScriptHost::set_level_request_handler(LevelRequestHandler handler) { impl_->levelRequests = std::move(handler); }
 void GameScriptHost::set_data_store(DataStore store) { impl_->dataStore = std::move(store); }
 bool GameScriptHost::set_level(std::string name, std::vector<std::byte> data, std::string* error) {

@@ -7,6 +7,7 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <cmath>
 #include <limits>
@@ -43,9 +44,43 @@ struct PreparedSubmesh {
     std::uint32_t submeshIndex{};
     const MainMaterialDescriptor* mainDescriptor{};
     std::uint64_t seenBy{~std::uint64_t{0U}};
+    std::uint32_t instances{1U};
 };
 
+struct ObjectUpload {
+    GpuLiveObjectConstants object;
+    std::array<std::uint32_t, 4> instanceInfo{};
+    std::array<float, 4> tint{};
+};
+static_assert(sizeof(ObjectUpload) == 144U);
+
 constexpr std::uint64_t kSeenByCamera = std::uint64_t{1U} << 63U;
+
+// Batch only adjacent opaque draws. Preserve order and individual shadow
+// visibility. The depth and material passes use the same instance ranges.
+void batch_visible_submeshes(std::span<PreparedSubmesh> prepared) {
+    const char* flag = std::getenv("DVE_INSTANCE_MESHES");
+    if (flag && std::strcmp(flag, "0") == 0) return;
+    const auto eligible = [](const PreparedSubmesh& item) {
+        return !item.dashr && !item.draw->shadowOnly && (item.seenBy & kSeenByCamera) &&
+            item.draw->instanceCount == 1U && !item.draw->asset->deformation &&
+            item.draw->asset->materials[item.submesh->materialIndex].blendMode == MaterialBlendMode::Opaque &&
+            item.draw->asset->materials[item.submesh->materialIndex].transmission == 0.0F;
+    };
+    for (std::size_t i = 0; i < prepared.size(); ++i) {
+        auto& head = prepared[i];
+        if (!eligible(head)) continue;
+        while (i + 1 < prepared.size()) {
+            auto& next = prepared[i + 1];
+            if (!eligible(next) || head.draw->mirror != next.draw->mirror ||
+                head.submeshIndex != next.submeshIndex || head.mainMaterialGroup != next.mainMaterialGroup) break;
+            next.instances = 0;
+            ++head.instances;
+            ++i;
+        }
+    }
+}
+
 
 constexpr std::size_t kSurfaceFallbackBytes = 256U;
 
@@ -333,7 +368,8 @@ bool create_live_environment_renderer(rhi::IDevice& device,
     const std::size_t uniformAlignment = std::max<std::size_t>(
         16U, device.capabilities().minUniformBufferOffsetAlignment);
     r.frameConstantCapacity = maximumFrameConstantBytes;
-    r.objectConstantStride = align_up(sizeof(GpuLiveObjectConstants), uniformAlignment);
+    r.objectConstantStride = align_up(sizeof(ObjectUpload),
+        std::max<std::size_t>(uniformAlignment, device.capabilities().minStorageBufferOffsetAlignment));
     r.cascadeConstantStride = align_up(sizeof(GpuLiveCascadeConstants), uniformAlignment);
     r.objectConstantCapacity = align_up(kDefaultObjectConstantCapacity, r.objectConstantStride);
     r.cascadeConstantCapacity = align_up(std::max<std::size_t>(kDefaultCascadeConstantCapacity, kMaximumShadowMaps * r.cascadeConstantStride), r.cascadeConstantStride);
@@ -360,7 +396,9 @@ bool create_live_environment_renderer(rhi::IDevice& device,
     const std::array<ProbeFloat4,kLocalProbeHeaderWords> emptyProbeData{};
     if(!device.write_buffer(r.localProbeData,0U,
             std::as_bytes(std::span(emptyProbeData)),&local))return fail(local);
-    r.objectConstants = create_constant_buffer(r.objectConstantCapacity, "Live environment object constants");
+    r.objectConstants = device.create_buffer({r.objectConstantCapacity,
+        rhi::BufferUsage::Constant | rhi::BufferUsage::Storage | rhi::BufferUsage::CopyDestination,
+        rhi::MemoryDomain::Upload, "Live environment object constants", rhi::ResourceState::ShaderRead}, &local);
     if (!r.objectConstants) return fail(local);
     r.cascadeConstants = create_constant_buffer(r.cascadeConstantCapacity, "Live environment cascade constants");
     if (!r.cascadeConstants) return fail(local);
@@ -384,6 +422,8 @@ bool create_live_environment_renderer(rhi::IDevice& device,
     rhi::BindGroupLayoutDesc objectLayout;
     objectLayout.debugName = "Live environment object layout";
     objectLayout.bindings = {{0U, rhi::BindingType::UniformBuffer,
+                              rhi::ShaderStage::Vertex | rhi::ShaderStage::Fragment},
+                             {1U, rhi::BindingType::StorageBufferReadOnly,
                               rhi::ShaderStage::Vertex | rhi::ShaderStage::Fragment}};
     r.objectLayout = device.create_bind_group_layout(objectLayout, &local);
     if (!r.objectLayout) return fail(local);
@@ -802,20 +842,29 @@ bool record_live_environment_frame(rhi::IDevice& device,
             }
             // Its materials are ready all the same, so turning the camera costs nothing
             if (seenBy == 0U) { ++stats.hiddenSubmeshes; continue; }
-            if (objectOffset + sizeof(GpuLiveObjectConstants) > renderer.objectConstantCapacity) {
+            if (objectOffset + sizeof(ObjectUpload) > renderer.objectConstantCapacity) {
                 set_error(error, "live environment object constant capacity exceeded");
                 return fail();
             }
+            const ObjectUpload upload{constants, {draw.instanceCount == 1U ?
+                static_cast<std::uint32_t>(renderer.objectConstantStride / 16U) : 0U, 0U, 0U, 0U},
+                {draw.tint.x, draw.tint.y, draw.tint.z, 1.0F}};
             if (!device.write_buffer(renderer.objectConstants, objectOffset,
-                                     std::as_bytes(std::span(&constants, 1U)), error)) return fail();
+                                     std::as_bytes(std::span(&upload, 1U)), error)) return fail();
             const std::size_t objectSlot = objectOffset / renderer.objectConstantStride;
             if (objectSlot >= renderer.objectSlotGroups.size())
                 renderer.objectSlotGroups.resize(objectSlot + 1U);
             rhi::BindGroupHandle& group = renderer.objectSlotGroups[objectSlot];
             if (!group) {
-                if (!create_range_group(device, renderer.objectLayout, renderer.objectConstants,
-                                        objectOffset, sizeof(constants),
-                                        "Live object constant range", group, error)) return fail();
+                rhi::BindGroupDesc objectGroup;
+                objectGroup.layout = renderer.objectLayout;
+                objectGroup.debugName = "Live object constant range";
+                objectGroup.entries = {
+                    {0U, renderer.objectConstants, {}, objectOffset, sizeof(upload), {}},
+                    {1U, renderer.objectConstants, {}, objectOffset, renderer.objectConstantCapacity - objectOffset, {}}
+                };
+                group = device.create_bind_group(objectGroup, error);
+                if (!group) return fail();
             }
             prepared.push_back({&draw, &submesh, group, shadowMaterialGroup,
                                 mainDescriptor->bindGroup, masked, alphaTexture,
@@ -823,8 +872,10 @@ bool record_live_environment_frame(rhi::IDevice& device,
                                 mainDescriptor, seenBy});
             objectOffset += renderer.objectConstantStride;
             ++stats.objectConstantRanges;
+            prepared.back().instances = draw.instanceCount;
         }
     }
+    if (!hasGlass) batch_visible_submeshes(prepared);
 
     const bool keepMaps = frame.keepStillShadows && frame.drawShadowCasters && !shadowPlan.keepOtherMaps && frame.refreshStaticShadowCasters && frame.extraGeometry == nullptr &&
         frame.dirtyCascades.empty() && frame.staticDirtyCascades.empty() && frame.dynamicDirtyCascades.empty();
@@ -914,13 +965,13 @@ bool record_live_environment_frame(rhi::IDevice& device,
             !device.bind_graphics_pipeline(commands, renderer.depthPrepassPipeline, error) ||
             !device.bind_graphics_bind_group(commands, 0U, renderer.frameGroup, error)) return fail();
         for (const auto& item : prepared) {
-            if (item.dashr || item.draw->shadowOnly || (item.seenBy & kSeenByCamera) == 0U || item.draw->asset->materials[item.submesh->materialIndex].transmission > 0) continue;
+            if (!item.instances || item.dashr || item.draw->shadowOnly || (item.seenBy & kSeenByCamera) == 0U || item.draw->asset->materials[item.submesh->materialIndex].transmission > 0) continue;
             if (!device.bind_graphics_bind_group(commands, 1U, item.objectGroup, error) ||
                 !bind_mesh(device, commands, *item.draw, error) ||
-                !device.draw_indexed(commands, item.submesh->indexCount, item.draw->instanceCount,
+                !device.draw_indexed(commands, item.submesh->indexCount, item.instances,
                                      item.submesh->firstIndex, 0, 0U, error)) return fail();
             stats.materialTriangles += static_cast<std::uint64_t>(item.submesh->indexCount / 3U) *
-                                       item.draw->instanceCount;
+                                       item.instances;
         }
         if (frame.extraGeometry != nullptr &&
             !frame.extraGeometry->record_depth(device, commands, renderer.frameGroup, error)) return fail();
@@ -1184,7 +1235,7 @@ bool record_live_environment_frame(rhi::IDevice& device,
         auto activePipeline=renderer.materialPipeline;
         const bool cameraInMedium=hasGlass&&renderer.opticalScene&&renderer.opticalScene->data().settings.mediumCount>0;
         for (const auto& item : prepared) {
-            if (item.dashr || item.draw->shadowOnly || (item.seenBy & kSeenByCamera) == 0U) continue;
+            if (!item.instances || item.dashr || item.draw->shadowOnly || (item.seenBy & kSeenByCamera) == 0U) continue;
             // A camera inside a dielectric must attenuate every primary hit, including opaque
             // receivers, so all draws then use the optical transport pipeline.
             const bool glass=!frame.glassReplacedLater&&(item.draw->asset->materials[item.submesh->materialIndex].transmission>0||cameraInMedium);
@@ -1200,14 +1251,14 @@ bool record_live_environment_frame(rhi::IDevice& device,
                 !device.bind_graphics_bind_group(commands, 3U, item.mainMaterialGroup, error) ||
                 !bind_mesh(device, commands, *item.draw, error) ||
                 !device.draw_indexed(commands, item.submesh->indexCount,
-                                     item.draw->instanceCount, item.submesh->firstIndex,
+                                     item.instances, item.submesh->firstIndex,
                                      0, 0U, error)) return fail();
             ++stats.materialDraws;
             ++stats.mainMaterialDescriptorsBound;
             ++stats.gpuMaterialRecordsBound;
             ++stats.gpuMappingRecordsBound;
             stats.materialTriangles += static_cast<std::uint64_t>(item.submesh->indexCount / 3U) *
-                                       item.draw->instanceCount;
+                                       item.instances;
         }
     }
     if (frame.extraGeometry != nullptr &&

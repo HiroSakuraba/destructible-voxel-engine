@@ -945,7 +945,89 @@ void test_two_fragments_sharing_a_brick() {
     CHECK(secondProng && secondProng->objectId != id);
 }
 
+static void test_ground_relief() {
+    GameWorld world(std::make_unique<ReferenceRigidBodyWorld>());
+    CookedVoxelAsset slab;
+    slab.voxelSizeMeters=0.1F;
+    slab.materials.resize(2);
+    slab.materials[1].name="Soil";
+    for (int z=-5;z<=5;++z) for (int x=-5;x<=5;++x)
+        slab.object.set_voxel({x,x==0 && z==0 ? -1 : 0,z},1);
+    CHECK(world.spawn_cooked_asset(std::move(slab),"Hollow",make_rigid_transform({},{}),false)!=kInvalidGameObjectId);
+    GroundGpuMirror mirror;
+    world.ground_area({0,0.1F,0},0.5F,0.4F,0.1F);
+    world.ground_mirror(mirror);
+    int deposits=0;
+    for (const auto& cell : mirror.cells) if ((cell[2]>>19U)&31U) ++deposits;
+    CHECK(deposits==1); // one hollow, no material or owner boundary
+}
+
+static void test_ground_edges_and_tread() {
+    GameWorld world(std::make_unique<ReferenceRigidBodyWorld>());
+    CookedVoxelAsset slab;
+    slab.voxelSizeMeters=0.1F;
+    slab.materials.resize(3);
+    slab.materials[1].name="Soil";
+    slab.materials[2].name="Sand";
+    for (int z=-15;z<15;++z) for (int x=-15;x<15;++x)
+        slab.object.set_voxel({x,0,z},x*x+z*z<36 ? 2 : 1);
+    const auto id=world.spawn_cooked_asset(std::move(slab),"Ring",make_rigid_transform({},{}),false);
+    CHECK(id!=kInvalidGameObjectId);
+    world.ground_area({0,0.1F,0},1.5F,0.4F,0.1F);
+    GroundGpuMirror mirror;
+    world.ground_mirror(mirror);
+    CHECK(mirror.cells.size()==900);
+    std::size_t join=0, fade=0;
+    for (const auto& cell : mirror.cells) {
+        const auto weight=(cell[2]>>19U)&31U;
+        if (weight==31) ++join;
+        if (weight>0 && weight<31) ++fade;
+    }
+    CHECK(join>=40 && join<100 && fade>join);
+    world.ground_tire({0,0.1F,-1},{0,0.1F,1},0.24F,420);
+    world.ground_mirror(mirror);
+    CHECK(!mirror.tiles.empty() && mirror.tiles.size()%8==0);
+    int imprinted=0;
+    for (int i=-70;i<70;++i)
+        if (world.ground_at({0.04F,0.1F,i*0.0125F}).sinkMeters>0) ++imprinted;
+    CHECK(imprinted>45 && imprinted<135);
+    CHECK(world.ground_sounds().empty());
+}
+
+static void test_ground_contacts() {
+    GameWorld world(std::make_unique<ReferenceRigidBodyWorld>());
+    CookedVoxelAsset slab;
+    slab.voxelSizeMeters = 0.1F;
+    slab.materials.resize(2);
+    slab.materials[0].name = "Air";
+    slab.materials[1].name = "Garden soil";
+    for (int z = -6; z <= 6; ++z)
+        for (int x = -6; x <= 6; ++x)
+            slab.object.set_voxel({x, 0, z}, 1);
+    const auto id = world.spawn_cooked_asset(std::move(slab), "Soil", make_rigid_transform({2,0,3}, {}), false);
+    CHECK(id != kInvalidGameObjectId);
+    GroundStep step;
+    step.worldPosition = {1.95F, 0.1F, 3.05F};
+    const auto hit = world.ground_step(step);
+    CHECK(hit.hit && hit.cell.objectId == id && hit.cell.voxel.x == -1 && hit.cell.face == 2);
+    CHECK(hit.step.kind == StepKind::Soil && hit.traffic > 0 && hit.sinkMeters > 0);
+    CHECK(world.ground_sounds().size() == 1);
+    world.ground_weather({0, 255, 0, 8, 0});
+    for (int i = 0; i < 120; ++i) world.tick(1.0F / 60);
+    CHECK(world.ground_at(step.worldPosition).film > 0);
+    CHECK(world.ground_at({2.45F,0.1F,3.45F}).film > 0);
+    GroundGpuMirror mirror;
+    world.ground_mirror(mirror);
+    CHECK(!mirror.cells.empty() && !mirror.tiles.empty());
+    CHECK(world.destroy_object(id));
+    world.ground_mirror(mirror);
+    CHECK(mirror.cells.empty() && !world.ground_at(step.worldPosition).hit);
+}
+
 int main() {
+    test_ground_relief();
+    test_ground_edges_and_tread();
+    test_ground_contacts();
     test_marker_objects();
     test_static_object_is_immovable();
     test_dynamic_object_impulse_moves_it();

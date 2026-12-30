@@ -54,6 +54,7 @@ struct Smoke final : EyeRenderer {
     };
     std::array<Eye,2> eyes;
     std::array<EyeTarget,2> targets{};
+    unsigned visibleEyes = 3U;
     std::array<EyeBounds,2> bounds{};
     std::array<std::array<float,16>,2> projections{};
     Representation detail = Representation::DetailedMesh;
@@ -241,6 +242,8 @@ struct Smoke final : EyeRenderer {
         for (size_t i = 0; i < eyes.size(); ++i)
             if (!vulkan_projection(stereo.views[i].fov, nearPlane, 100, projections[i], message))
                 return false;
+        visibleEyes = stereo_visibility(bounds, nearPlane, 100);
+        if (!visibleEyes) return true;
         // The marker uses two screen patterns to expose the shared LOD state.
         const Candidate coarse{Representation::MeshLod, 0.001f, true};
         detail = select_representation(bounds, nearPlane, &coarse, 1, detail);
@@ -297,7 +300,7 @@ struct Smoke final : EyeRenderer {
             render.clearValueCount = 1;
             render.pClearValues = &background;
             vkCmdBeginRenderPass(command,&render,VK_SUBPASS_CONTENTS_INLINE);
-            draw_marker(eye, render.renderArea.extent);
+            if (visibleEyes & (1U << eye)) draw_marker(eye, render.renderArea.extent);
             vkCmdEndRenderPass(command);
             vk_check(vkEndCommandBuffer(command), "end command");
             VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};

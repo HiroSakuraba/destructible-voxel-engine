@@ -1,4 +1,5 @@
 #pragma once
+#include "dve/ground_query.hpp"
 // What the graphics card needs to know about the scene beyond its triangles in the raster passes: a two-level
 // bounding volume tree for exact rays, every surface's material, the lamps, decals, damage marks, height maps and
 // voxel occupancy (traced displacement). Read by shaders/common/effects_scene.hlsli and surface_extras.hlsli.
@@ -27,7 +28,8 @@ struct EffectsInstance {
     const GameRenderObject* object{};        // the voxel object behind a surface mesh; null for polygons and crystals
     Float3 cellMeters{};                     // voxel objects
     std::uint64_t objectId{};
-    bool visible{true};                      // false: only casts a shadow
+    bool visible{true};
+    GroundCellKey support{};                      // false: only casts a shadow
 };
 
 struct EffectsSceneOptions {

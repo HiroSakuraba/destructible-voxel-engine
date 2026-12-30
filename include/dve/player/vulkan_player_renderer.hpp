@@ -34,6 +34,7 @@
 
 #include "dve/platform/application_host.hpp"
 #include "dve/player/player_renderer.hpp"
+#include "dve/player/stream_placements.hpp"
 #include "dve/rhi/device.hpp"
 
 namespace dve::render { class ImageDenoiser; }
@@ -84,6 +85,8 @@ struct VulkanPlayerRendererOptions {
     std::uint32_t shadowCascadeResolution{1024};
     float shadowDistanceMeters{80.0F};
     // Draw nothing that neither the camera nor a shadow map can see. The picture is the same without; for comparisons.
+    float scatterRange{};
+    bool scatterVr{};
     bool skipHidden{true};   // and of the shadow maps, those in which nothing has changed are kept
     // Prepare the next frame while the graphics card still draws this one. The picture is the same without.
     bool overlapFrames{true};
@@ -102,6 +105,10 @@ struct VulkanPlayerRendererOptions {
     // Rays per traced-GI texel (one-bounce GI runs at half resolution, so this is 4x per pixel
     // averaged over a few frames of accumulation). 0 uses the environment's globalIlluminationSamples.
     std::uint32_t globalIlluminationRays{32U};
+    bool meshGi{};  // Include coarse opaque polygon surfaces in the traced light grid.
+    std::size_t gridUploadBytes{}; // 0: immediate grid update. Otherwise stage a whole generation.
+    bool liveGpuTimings{};        // Poll finished timestamp pairs, without waiting for the GPU.
+    std::span<const StreamPlacement> placements{}; // Owned by the caller for the lifetime of the renderer.
     // Experimental: asynchronously fit SHE coefficients for glossy environment
     // reflections; use split-sum until ready and for sharp specular lobes.
     bool sheGlossyReflections{};

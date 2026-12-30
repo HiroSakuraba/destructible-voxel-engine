@@ -5,6 +5,7 @@
 //    editing voxels invalidates that object;
 //  * the greedy mesher merges a solid cube to 6 quads and covers exactly the exposed faces.
 #include <cmath>
+#include <cstring>
 #include <iostream>
 #include <numbers>
 #include <stdexcept>
@@ -12,6 +13,7 @@
 #include <vector>
 
 #include "dve/render/scene_voxel_grid.hpp"
+#include "../src/player/grid_stream.hpp"
 #include "dve/render/voxel_surface_mesher.hpp"
 #include "dve/transform.hpp"
 #include "dve/voxel_textures.hpp"
@@ -195,12 +197,98 @@ void grid_tests() {
     require(grid.cell_at_world({0.05F, 0.05F, 0.05F}) == 0U, "carved voxel must be air in the grid");
 }
 
+void grid_stream_tests() {
+    player::GridStream stream;
+    VoxelObject object(1);
+    (void)object.set_voxel({0, 0, 0}, 1);
+    std::array objects{make_object(1, object, {})};
+    const auto stage = [&](float x) {
+        objects[0].transform.position.x = x;
+        require(stream.requested.update(objects, {}, {x, 0, 0}), "changed light grid");
+        player::GridImage image;
+        image.grid = stream.requested.snapshot();
+        image.bytes.assign(image.grid.cells().begin(), image.grid.cells().end());
+        image.paletteOffset = image.bytes.size();
+        image.bytes.resize(image.paletteOffset + 32, 127);
+        image.prioritize({x, 0, 0});
+        stream.enqueue(std::move(image));
+    };
+    stage(0);
+    const auto expected = stream.active->bytes;
+    std::vector<std::uint8_t> received(expected.size());
+    const auto write = [&](std::size_t start, std::span<const std::byte> data) {
+        std::memcpy(received.data() + start, data.data(), data.size());
+        return true;
+    };
+    const auto bounded = [&] {
+        std::size_t bytes = 0;
+        const auto copy = [&](std::size_t start, std::span<const std::byte> data) {
+            bytes += data.size();
+            return write(start, data);
+        };
+        require(stream.active->stage(300, copy) && bytes <= 300, "strict per-frame transfer cap");
+    };
+    bounded();
+    require(!stream.active->complete(), "partial generation");
+    stage(10);
+    stage(20);
+    require(stream.active->grid.cell_at_world({.05F,.05F,.05F}) != 0, "teleport preserves active generation");
+    while (!stream.active->complete()) bounded();
+    require(received == expected, "sliced upload matches full rebuild");
+    stream.advance();
+    require(stream.active && stream.active->grid.cell_at_world({20.05F,.05F,.05F}) != 0,
+            "newest pending generation follows active one");
+    while (!stream.active->complete()) bounded();
+    const auto published = stream.active->grid.snapshot();
+    const auto full = stream.requested.snapshot();
+    const auto checkEye = [&](float x) {
+        for (int z = -10; z <= 10; ++z) {
+            const Float3 sample{x, 0.05F, float(z) * 0.1F + 0.05F};
+            require(published.cell_at_world(sample) == full.cell_at_world(sample), "stereo snapshot parity");
+        }
+    };
+    checkEye(20.018F);
+    checkEye(20.082F);
+    checkEye(20.082F);
+    checkEye(20.018F);
+}
+
+void polygon_light_tests() {
+    CookedPolygonAsset mesh;
+    mesh.bounds = {{-1, 0, -1}, {1, 0, 1}};
+    mesh.vertices.resize(4);
+    mesh.vertices[0].position = {-1, 0, -1};
+    mesh.vertices[1].position = {1, 0, -1};
+    mesh.vertices[2].position = {1, 0, 1};
+    mesh.vertices[3].position = {-1, 0, 1};
+    mesh.indices = {0, 1, 2, 0, 2, 3};
+    mesh.submeshes.push_back({"wall", 0, 6, 0});
+    mesh.materials.emplace_back().baseColor = {1, 0, 0, 1};
+    const auto proxy = make_polygon_light_proxy(mesh, 0.1F);
+    SceneGridObject a = make_object(1, proxy.voxels, {});
+    a.materials = proxy.materials;
+    SceneGridObject b = a;
+    b.id = 2;
+    b.transform.position.y = 1.0F;
+    std::array objects{a, b};
+    SceneVoxelGrid grid;
+    require(grid.update(objects, {}, {}), "mesh light grid");
+    const auto red = grid.cell_at_world({-0.45F, 0.05F, 0.35F});
+    require(red && grid.palette()[red-1].albedo.x == 1.0F && grid.palette()[red-1].albedo.y == 0.0F, "red wall");
+    require(grid.cell_at_world({0.25F, 1.05F, 0.05F}) == red, "shared mesh proxy");
+    require(!grid.update(objects, {}, {}) && grid.last_rasterized_objects() == 0, "cached light grid");
+    mesh.materials[0].transmission = 1.0F;
+    require(!make_polygon_light_proxy(mesh, 0.1F).voxels.occupied_bounds().valid, "clear surface passes light");
+}
+
 } // namespace
 
 int main() {
     try {
         mesher_tests();
         grid_tests();
+        polygon_light_tests();
+        grid_stream_tests();
     } catch (const std::exception& e) {
         std::cerr << "FAIL: " << e.what() << '\n';
         return 1;

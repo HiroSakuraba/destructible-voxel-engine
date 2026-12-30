@@ -32,11 +32,19 @@ sizes and CRCs, stored or deflated. It does not extract files to disk.
 | `wall_roughness.png` | linear ORM green, blue fixed to zero |
 | `wall_height.png` | normalized height, no assumed physical displacement |
 
-For GLB, the occlusion and metallic/roughness entries must reference the
-same packed texture and UV set. DMESH 1.11 stores the occlusion strength on
-the binding. Without this binding, red in a metallic/roughness map has no
-effect. The main CPU raster and Vulkan IBL paths apply it to indirect light.
-Standalone glTF occlusion textures with independent sampling issue a warning.
+For GLB, DMESH 1.11 stores the strength of packed occlusion. DMESH 1.13
+also supports a separate occlusion texture or UV set. The CPU raster and
+Vulkan IBL paths use the red channel to attenuate indirect light. An ordinary
+metallic/roughness texture with no occlusion binding leaves indirect light alone.
+
+For a regular atlas, use `--peel-atlas 2x1` with a library output. Set
+`--tile-m` to the width of one patch. The cooker splits all four maps in
+row-major order and generates mips separately for each tile. The atlas must
+have equal-size cells and dimensions divisible by the column and row counts.
+
+```powershell
+dve_cook_mapsynth --peel bump.png --peel-atlas 2x1 --tile-m 1 --output patches.dvematerials
+```
 
 Peel's height inference can turn a painted shadow into a groove. Check
 directional lighting and the patch against the original photo before approving

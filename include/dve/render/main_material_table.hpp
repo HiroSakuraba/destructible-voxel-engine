@@ -19,7 +19,7 @@ namespace dve::render {
 
 struct ResidentTexture; // Optional external BC5/RGBA8 residency snapshot.
 
-inline constexpr std::uint32_t kMainMaterialTextureChannelCount = 9U;
+inline constexpr std::uint32_t kMainMaterialTextureChannelCount = 10U;
 
 enum class MainMaterialTextureChannel : std::uint32_t {
     BaseColor = 0U,
@@ -31,6 +31,7 @@ enum class MainMaterialTextureChannel : std::uint32_t {
     DetailBaseColor = 6U,
     DetailNormal = 7U,
     DetailRoughness = 8U,
+    Occlusion = 9U,
 };
 
 struct MainMaterialDescriptor {

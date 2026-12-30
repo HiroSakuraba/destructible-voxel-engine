@@ -695,6 +695,10 @@ void test_mapsynth(const std::filesystem::path& temp) {
     const auto peel=dve::import_peel(peelPath,2,&error);
     require(peel && peel->ormMap->rgba8[0]==17 && peel->ormMap->rgba8[1]==17 &&
             peel->ormMap->rgba8[2]==0 && peel->heightMap->rgba8[4]==64,"Peel loose maps");
+    const auto tiles = dve::split_peel_atlas(*peel, 2, 1);
+    require(tiles.size() == 2 && tiles[0].baseColorMap->width == 1, "Peel atlas split");
+    require(tiles[0].ormMap->mips.back().rgba8[0] == 73 &&
+            tiles[1].ormMap->mips.back().rgba8[0] == 160, "Peel tiles filter independently");
     const auto edges=dve::read_mapsynth_edges(file("disp"),2);
     require(std::abs(edges.front()+0.01F)<1e-7F && std::abs(edges.back()-0.01F)<1e-7F &&
             std::abs(edges[2])<1e-6F,"masonry edge distances in metres");

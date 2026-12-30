@@ -20,6 +20,7 @@ void LiveMaterialProjections(PolygonMaterialMappingRecord m,float3 p,
 static bool gMapFootprintGiven=false;
 static float3 gMapDx=0.0F.xxx,gMapDy=0.0F.xxx;
 static float gMapBand=0.0F;
+static bool gPreserveTileContrast=false;
 #endif
 float4 SampleLiveProjection(Texture2D<float4> image,SamplerState samplerState,PolygonMaterialMappingRecord m,float2 uv,float2 dx,float2 dy,int projection) {
 #ifdef DVE_LIVE_SURFACE_EXTRAS
@@ -33,6 +34,15 @@ float4 SampleLiveProjection(Texture2D<float4> image,SamplerState samplerState,Po
         const UntiledTaps t=UntiledAt(uv,gMapBand,projection);
         float4 sum=0.0F.xxxx;
         [unroll] for(uint i=0u;i<4u;++i)sum+=t.weight[i]*image.SampleGrad(samplerState,uv+t.shift[i],dx,dy);
+        // The coarsest mip is the colour mean in linear space. Data maps keep the original weights.
+        if (gPreserveTileContrast) {
+            const UntiledVp vp = UntiledVpWeights(t.weight[0], t.weight[1], t.weight[2], t.weight[3], 1.0F);
+            if (vp.gain > 1.0F) {
+                const float3 lum = float3(0.2126F, 0.7152F, 0.0722F);
+                const float mean = dot(image.SampleLevel(samplerState, 0.5F.xx, 32.0F).rgb, lum);
+                sum.rgb = max(0.0F.xxx, sum.rgb + UntiledVpLift(dot(sum.rgb, lum), mean, vp.gain));
+            }
+        }
         return sum;
     }
 #endif

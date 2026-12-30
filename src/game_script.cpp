@@ -1,4 +1,5 @@
 #include "dve/deformable_ground.hpp"
+#include "dve/material_carving.hpp"
 #include "dve/game_script.hpp"
 
 #include "dve/game_ui.hpp"
@@ -87,6 +88,7 @@ struct GameScriptHost::Impl {
     std::vector<std::string> pictures; std::string land; bool quit{};
     struct Shape { std::shared_ptr<const CookedVoxelAsset> asset; Float3 size{}; }; std::map<std::string, Shape, std::less<>> shapes; // world.make_voxels
     std::unique_ptr<DeformableGround> deformableGround; // world.ground_* (GroundsJS)
+    std::unique_ptr<CarvingStock> carvingStock;         // world.carve_* (cutrail)
 };
 
 namespace {
@@ -767,6 +769,62 @@ int l_ground_query(lua_State* L) {
     lua_pushnumber(L, q.footprint); lua_setfield(L, -2, "footprint");
     lua_pushnumber(L, q.wetness); lua_setfield(L, -2, "wetness");
     lua_pushnumber(L, q.density); lua_setfield(L, -2, "density");
+    return 1;
+}
+
+int l_carve_init(lua_State* L) {
+    const auto sx = static_cast<std::uint32_t>(std::clamp<lua_Integer>(luaL_checkinteger(L, 1), 2, 1024));
+    const auto sz = static_cast<std::uint32_t>(std::clamp<lua_Integer>(luaL_checkinteger(L, 2), 2, 1024));
+    const float wx = static_cast<float>(luaL_checknumber(L, 3));
+    const float wz = static_cast<float>(luaL_checknumber(L, 4));
+    const float initialHeight = static_cast<float>(luaL_optnumber(L, 5, 1.0));
+    if (!(wx > 0.0F) || !(wz > 0.0F) || !std::isfinite(wx) || !std::isfinite(wz) || !std::isfinite(initialHeight)) {
+        return luaL_error(L, "carve_init: worldSizeX, worldSizeZ, and initialHeight must be finite (sizes > 0)");
+    }
+    impl_from_state(L)->carvingStock = std::make_unique<CarvingStock>(sx, sz, wx, wz, initialHeight);
+    return 0;
+}
+
+int l_carve_segment(lua_State* L) {
+    auto* stock = impl_from_state(L)->carvingStock.get();
+    if (!stock) return luaL_error(L, "carve_segment: call world.carve_init first");
+    const std::string_view kindStr = luaL_checkstring(L, 1);
+    CarvingTool tool{};
+    if (kindStr == "flat") tool.kind = CarvingToolKind::FlatEndMill;
+    else if (kindStr == "ball") tool.kind = CarvingToolKind::BallEndMill;
+    else if (kindStr == "bullnose") tool.kind = CarvingToolKind::BullNoseEndMill;
+    else return luaL_error(L, "carve_segment: kind must be 'flat', 'ball', or 'bullnose'");
+    tool.radius = static_cast<float>(luaL_checknumber(L, 2));
+    const Float3 start{static_cast<float>(luaL_checknumber(L, 3)),
+                       static_cast<float>(luaL_checknumber(L, 4)),
+                       static_cast<float>(luaL_checknumber(L, 5))};
+    const Float3 end{static_cast<float>(luaL_checknumber(L, 6)),
+                     static_cast<float>(luaL_checknumber(L, 7)),
+                     static_cast<float>(luaL_checknumber(L, 8))};
+    tool.cornerRadius = static_cast<float>(luaL_optnumber(L, 9, tool.radius * 0.25F));
+    const auto substeps = static_cast<std::uint32_t>(std::clamp<lua_Integer>(luaL_optinteger(L, 10, 16), 1, 4096));
+    const double removed = stock->carve_segment(tool, start, end, substeps);
+    lua_pushnumber(L, removed);
+    return 1;
+}
+
+int l_carve_height(lua_State* L) {
+    const auto* stock = impl_from_state(L)->carvingStock.get();
+    if (!stock) { lua_pushnil(L); return 1; }
+    const lua_Integer ix = luaL_checkinteger(L, 1);
+    const lua_Integer iz = luaL_checkinteger(L, 2);
+    if (ix < 0 || iz < 0 || static_cast<std::uint32_t>(ix) >= stock->size_x() ||
+        static_cast<std::uint32_t>(iz) >= stock->size_z()) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_pushnumber(L, stock->height_at(static_cast<std::uint32_t>(ix), static_cast<std::uint32_t>(iz)));
+    return 1;
+}
+
+int l_carve_volume(lua_State* L) {
+    const auto* stock = impl_from_state(L)->carvingStock.get();
+    lua_pushnumber(L, stock ? stock->removed_volume() : 0.0);
     return 1;
 }
 
@@ -3762,6 +3820,10 @@ constexpr luaL_Reg kWorldFunctions[] = {
     {"ground_stamp_wheel", l_ground_stamp_wheel},
     {"ground_recover", l_ground_recover},
     {"ground_query", l_ground_query},
+    {"carve_init", l_carve_init},
+    {"carve_segment", l_carve_segment},
+    {"carve_height", l_carve_height},
+    {"carve_volume", l_carve_volume},
     {"rig_material", l_rig_material},
     {"rig_show", l_rig_show},
     {"sphere_overlap", l_sphere_overlap},

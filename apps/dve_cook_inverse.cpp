@@ -3,7 +3,7 @@
 
 int main(int argc, char** argv) {
     if (argc<3) {
-        std::cerr<<"Usage: dve_cook_inverse picture output_folder [size steps cutoff width_cm [negative]]\nOr append shadow size width_cm [side.png] or litho size width_cm thin_mm thick_mm absorption\n";
+        std::cerr<<"Usage: dve_cook_inverse picture output_folder [size steps cutoff width_cm [negative]]\nOr append shadow size width_cm [side.png] or litho size width_cm thin_mm thick_mm absorption\nOr lantern size diameter_cm wall_cm separation_mm or engrave size width_cm depth_mm azimuth elevation\n";
         return 2;
     }
     dve::InverseMaskSettings settings;

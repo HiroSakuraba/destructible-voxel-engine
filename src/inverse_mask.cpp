@@ -168,6 +168,20 @@ bool parse_inverse_mask(std::string_view text, InverseMaskSettings& settings, st
     in.imbue(std::locale::classic());
     InverseMaskSettings s;
     std::string mode, extra;
+    if (text.starts_with("lantern") || text.starts_with("engrave")) {
+        const bool lamp=text.starts_with("lantern");
+        s.mode=lamp?InverseMode::Lantern:InverseMode::Engraving;
+        if ((in>>mode>>s.size>>s.widthCm) && (lamp ?
+                (mode=="lantern" && (in>>s.distanceCm>>s.separationMm)) :
+                (mode=="engrave" && (in>>s.depthMm>>s.azimuth>>s.elevation))) &&
+                !(in>>extra) && valid_optical_design(s)) {
+            settings=s;
+            return true;
+        }
+        error=lamp?"Try lantern 96 16 80 2. Wall distance must exceed diameter. Light spacing up to half the diameter."
+                  :"Try engrave 192 12 4 240 6. Depth 0.1-20 mm, azimuth 0-360, elevation 5-85.";
+        return false;
+    }
     if (text.starts_with("shadow") || text.starts_with("litho")) {
         if (in>>mode>>s.size>>s.widthCm && s.widthCm>=1 && s.widthCm<=500 && s.size>=32) {
             if (mode=="shadow" && s.size<=96) {

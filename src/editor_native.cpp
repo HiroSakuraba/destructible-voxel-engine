@@ -2085,6 +2085,8 @@ void NativeEditorController::refresh_menu_state() noexcept {
                     playActive ? "Stop Play or Simulate before importing."
                                : "Select an OBJ, glTF, GLB or DMESH model in the Assets panel first.");
             { const auto reason = picture_glass_disabled_reason(); enabled("glass.from_picture", reason.empty(), reason); enabled("inverse.mask", reason.empty(), reason);
+              enabled("inverse.lantern", reason.empty(), reason);
+              enabled("inverse.engrave", reason.empty(), reason);
               enabled("inverse.shadow", reason.empty(), reason);
               enabled("inverse.litho", reason.empty(), reason); }
             enabled("polygon.import_exact", asset && is_exact_cad_source(asset->relativePath) && !playActive,
@@ -7355,6 +7357,14 @@ bool NativeEditorController::dispatch_action(std::string_view actionId) {
         for(auto id:workspace_.selected_objects()) { const auto* object=workspace_.document().find_object(id);
             if(object && object->is_nurbs()) {set_status("Use NURBS controls or Bake to New Polygon before polygon editing",true);return false;}
         }
+    }
+    if (actionId == "inverse.lantern" || actionId == "inverse.engrave") {
+        if (!open_picture_glass(true)) return false;
+        const bool lamp = actionId == "inverse.lantern";
+        textEdit_.buffer = lamp ? "lantern 96 16 80 2" : "engrave 192 12 4 240 6";
+        set_status(lamp ? "Lantern | size 32-128, diameter cm, wall distance cm, two-light separation mm (0 for one)."
+                        : "Engraving | size 32-256, width cm, cut depth mm, light azimuth and elevation in degrees.", false, 0.0F);
+        return true;
     }
     if (actionId == "inverse.shadow" || actionId == "inverse.litho") {
         if (!open_picture_glass(true)) return false;

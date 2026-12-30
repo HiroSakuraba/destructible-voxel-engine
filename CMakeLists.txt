@@ -922,6 +922,8 @@ if(DVE_BUILD_ASSET_COOKER OR DVE_BUILD_BENCHMARK OR DVE_BUILD_EDITOR OR
         src/asset_cooker.cpp
         src/inverse_mask.cpp
         src/inverse_optics.cpp
+        src/inverse_lantern.cpp
+        src/inverse_engraving.cpp
         src/mapsynth.cpp
         src/mapsynth_relief.cpp
         src/peel.cpp

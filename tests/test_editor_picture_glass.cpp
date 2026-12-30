@@ -74,6 +74,26 @@ int main() {
         s.sideImage="blank.png";
         check(bake_inverse_mask(image,dest,s,result,error) && result.frontMiss==0 && result.sideMiss>0,
               "incompatible shadow rows reported");
+        check(!parse_inverse_mask("lantern 32 20 10 5",s,error),"reject wall inside shade");
+        check(!parse_inverse_mask("lantern 32 20 80 150",s,error),"reject light outside shade");
+        check(!parse_inverse_mask("engrave 64 20 1 90 0",s,error),"reject horizontal light");
+        check(parse_inverse_mask("lantern 48 20 80 4",s,error),"wall settings");
+        check(bake_inverse_mask(image,dest,s,result,error) && result.finalRmse<result.initialRmse,
+              "two lamps improve the projected circle");
+        check(bool(read_dmesh(result.folder/"lantern.dmesh")) &&
+              std::filesystem::file_size(result.folder/"lantern.stl",none)>84,"lantern exports");
+        s.separationMm=0;
+        check(bake_inverse_mask(image,dest,s,result,error),"single lamp bake");
+        check(parse_inverse_mask("engrave 64 12 3 210 10",s,error),"engraving settings");
+        check(bake_inverse_mask(image,dest,s,result,error) && result.finalRmse<result.initialRmse,
+              "directional shading fit");
+        auto plate=read_dmesh(result.folder/"engraving.dmesh");
+        check(plate && plate.asset.bounds.minimum.y==0 && plate.asset.bounds.maximum.y<=.004001F &&
+              plate.asset.bounds.maximum.y>.001F,"depth limit and backing");
+        auto path=result.folder;
+        check(!bake_inverse_mask(image,dest,s,result,error,[](float k){return k<.9F;}) &&
+              result.folder==path && !std::filesystem::exists(dest/"spot Engraving 2"),
+              "late cancellation leaves no partial geometry");
         // Same unresolved contact array as the NumPy reconstruction. Never return a worse mask.
         std::vector<std::uint8_t> dots(256*256*4,0);
         for (int y=65; y<=191; y+=14) for (int x=65; x<=191; x+=14)
@@ -112,7 +132,7 @@ int main() {
         c.asset_browser_state().selectedId = picture->id;
         c.refresh_menu_state();
 
-        for (const auto id : {"inverse.shadow","inverse.litho"}) {
+        for (const auto id : {"inverse.shadow","inverse.litho","inverse.lantern","inverse.engrave"}) {
             check(c.dispatch_action(id),"open optics tool");
             (void)c.key_down("enter",false,false,false);
             while (c.wait_for_long_job(110.0)) {}

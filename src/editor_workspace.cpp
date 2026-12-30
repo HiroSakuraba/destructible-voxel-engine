@@ -803,6 +803,8 @@ EditorMenuRegistry EditorMenuRegistry::make_default() {
         {"polygon.lod","Polygon","LOD Settings",""},
         {"polygon.collision","Polygon","Collision Settings",""}, {"polygon.streaming","Polygon","Streaming Settings",""},
         {"glass.from_picture","Picture Glass","Make Glass from Picture...",""},
+        {"inverse.lantern","Picture Glass","Inverse Designer / Lantern and Wall...",""},
+        {"inverse.engrave","Picture Glass","Inverse Designer / Engraved Relief...",""},
         {"inverse.shadow","Picture Glass","Inverse Designer / Shadow Sculpture...",""},
         {"inverse.litho","Picture Glass","Inverse Designer / Lithophane...",""},
         {"inverse.mask","Picture Glass","Inverse Designer / Make Stencil...",""},

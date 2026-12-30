@@ -1,4 +1,4 @@
-#include "dve/inverse_mask.hpp"
+#include "inverse_optics_internal.hpp"
 #include "dve/caustic_lens.hpp"
 #include "dve/dvox.hpp"
 #include "dve/polygon_asset.hpp"
@@ -15,12 +15,7 @@
 #include <vector>
 
 namespace dve {
-namespace {
-namespace fs = std::filesystem;
-using Bytes = std::vector<std::uint8_t>;
-using Grid = std::vector<double>;
-using Progress = std::function<bool(float)>;
-
+namespace optics {
 void tick(const Progress& callback, float value) {
     if (callback && !callback(value)) throw std::runtime_error("Cancelled");
 }
@@ -174,21 +169,16 @@ void viewer(std::ostream& html,const ImportedMesh& mesh,double width,bool relief
 </script>)VIEW";
 }
 
-void litho(const Grid& light,const InverseMaskSettings& s,InverseMaskResult& result,
-           std::ostream& html,const Progress& progress) {
-    const auto n=s.size, offset=n*n;
-    const double bright=std::exp(-s.absorption*s.thinMm), dark=std::exp(-s.absorption*s.thickMm);
-    const float width=float(s.widthCm*.01);
+ImportedMesh plate(const Grid& mm,unsigned n,float width,const char* name) {
     ImportedMesh m;
-    m.name="Lithophane";
-    Grid prediction(offset);
+    m.name=name;
+    const unsigned offset=n*n;
     for (unsigned layer=0;layer<2;++layer) {
         for (unsigned y=0;y<n;++y) for (unsigned x=0;x<n;++x) {
             unsigned i=y*n+x;
-            double t=-std::log(dark+(bright-dark)*light[i])/s.absorption;
+            double t=mm[i];
             float u=float(x)/(n-1), v=float(y)/(n-1);
             m.vertices.push_back({{(u-.5F)*width,layer?0.F:float(.001*t),(v-.5F)*width},{},{u,v}});
-            if (!layer) prediction[i]=std::exp(-s.absorption*t);
         }
     }
     for (unsigned y=0;y+1<n;++y) for (unsigned x=0;x+1<n;++x) {
@@ -203,6 +193,20 @@ void litho(const Grid& light,const InverseMaskSettings& s,InverseMaskResult& res
         wall(k*n,(k+1)*n);
         wall((k+2)*n-1,(k+1)*n-1);
     }
+    return m;
+}
+
+void litho(const Grid& light,const InverseMaskSettings& s,InverseMaskResult& result,
+           std::ostream& html,const Progress& progress) {
+    const auto n=s.size, offset=n*n;
+    const double bright=std::exp(-s.absorption*s.thinMm), dark=std::exp(-s.absorption*s.thickMm);
+    const float width=float(s.widthCm*.01);
+    Grid prediction(offset),mm(offset);
+    for (unsigned i=0;i<offset;++i) {
+        mm[i]=-std::log(dark+(bright-dark)*light[i])/s.absorption;
+        prediction[i]=std::exp(-s.absorption*mm[i]);
+    }
+    auto m=plate(mm,n,width,"Lithophane");
     tick(progress,.56F);
     result.mesh="lithophane.dmesh";
     const auto& folder=result.folder;
@@ -378,8 +382,9 @@ $('side').onclick=()=>{$('other').value=90;$('mix').value=100;draw()};
     viewer(html,mesh,s.widthCm*.01,false);
     meshFile(folder/result.mesh,std::move(mesh),false);
 }
-} // namespace
+} // namespace optics
 
+using namespace optics;
 bool bake_inverse_optics(const fs::path& image,const fs::path& parent,
         const InverseMaskSettings& s, InverseMaskResult& out,std::string& error,
         const Progress& progress) {
@@ -387,7 +392,10 @@ bool bake_inverse_optics(const fs::path& image,const fs::path& parent,
     error.clear();
     try {
         const bool sculpt=s.mode==InverseMode::Shadow;
-        if (!(s.widthCm>=1 && s.widthCm<=500 && s.size>=32 && s.size<=(sculpt?96U:256U)) ||
+        const bool lamp=s.mode==InverseMode::Lantern, relief=s.mode==InverseMode::Engraving;
+        if (lamp || relief) {
+            if (!valid_optical_design(s)) throw std::runtime_error("Invalid design settings");
+        } else if (!(s.widthCm>=1 && s.widthCm<=500 && s.size>=32 && s.size<=(sculpt?96U:256U)) ||
             (!sculpt && !(s.thinMm>=.1 && s.thickMm>s.thinMm && s.thickMm<=20 &&
                            s.absorption>=.05 && s.absorption<=10)))
             throw std::runtime_error("Invalid optical settings");
@@ -401,7 +409,7 @@ bool bake_inverse_optics(const fs::path& image,const fs::path& parent,
         }
         tick(progress,.1F);
         fs::create_directories(parent);
-        const std::string name=sculpt?"Shadow":"Lithophane";
+        const std::string name=lamp?"Lantern":relief?"Engraving":sculpt?"Shadow":"Lithophane";
         for (int i=1;i<=9999;++i) {
             auto dir=parent/image.stem();
             dir+=" "+name;
@@ -427,15 +435,19 @@ button{background:#aaf2e4;color:#132b32;padding:8px 24px;border:0;border-radius:
 <script>const $=id=>document.getElementById(id),n=)VIEW"<<s.size<<R"VIEW(;
 const previewCanvas=$('preview');previewCanvas.width=previewCanvas.height=n;
 const ctx=previewCanvas.getContext('2d');</script>)VIEW";
-        if (sculpt) shadow(std::move(front),std::move(side),s,result,html,progress);
+        if (lamp) lantern(front,s,result,html,progress);
+        else if (relief) engrave(front,s,result,html,progress);
+        else if (sculpt) shadow(std::move(front),std::move(side),s,result,html,progress);
         else litho(front,s,result,html,progress);
         html<<"<script>document.querySelectorAll('body > label input').forEach(el=>el.oninput=draw);draw()</script></html>";
         html.close();
         std::ofstream settings(result.folder/"settings.txt");
         settings.exceptions(std::ios::badbit|std::ios::failbit);
         settings.imbue(std::locale::classic());
-        settings<<(sculpt?"shadow ":"litho ")<<s.size<<" "<<s.widthCm;
-        if (!sculpt) settings<<" "<<s.thinMm<<" "<<s.thickMm<<" "<<s.absorption;
+        settings<<(lamp?"lantern ":relief?"engrave ":sculpt?"shadow ":"litho ")<<s.size<<" "<<s.widthCm;
+        if (lamp) settings<<" "<<s.distanceCm<<" "<<s.separationMm;
+        else if (relief) settings<<" "<<s.depthMm<<" "<<s.azimuth<<" "<<s.elevation;
+        else if (!sculpt) settings<<" "<<s.thinMm<<" "<<s.thickMm<<" "<<s.absorption;
         else if (!s.sideImage.empty()) settings<<" "<<s.sideImage;
         settings<<"\n"<<result.summary<<"\n";
         settings.close();
@@ -446,7 +458,8 @@ const ctx=previewCanvas.getContext('2d');</script>)VIEW";
         error=e.what();
         if (!result.folder.empty()) {
             std::error_code ec;
-            for (auto file:{"settings.txt","review.html","target.png","preview.png","side.png",
+            for (auto file:{"lantern.dmesh","lantern.stl","openings.png","engraving.stl","engraving.dmesh",
+                            "height.png","settings.txt","review.html","target.png","preview.png","side.png",
                             "side-print.png","sculpture.dvox","sculpture.dmesh","lithophane.stl","lithophane.dmesh"})
                 fs::remove(result.folder/file,ec);
             fs::remove(result.folder,ec);

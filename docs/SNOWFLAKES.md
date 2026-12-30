@@ -1,6 +1,6 @@
 # Snowflakes
 
-The `Snowflake` node grows one snow crystal from a tiny seed by the phase-field model of Demange and others (2017,
+The `Snowflake` node grows one snow crystal from a tiny seed by one of two models (see below): for needles and columns the phase-field model of Demange and others (2017,
 arXiv:1611.03394): water vapour diffuses to the crystal and freezes onto it, faster along some directions than others.
 The same dials always give the same crystal. Files to open in the editor: `snowflake.graph`,
 `snowflake_kinds.graph` (the classic kinds) and `snowflake_photos.graph` (set up after photographs).
@@ -44,6 +44,19 @@ the dials of the node beside the name. Ten named presets (`snow-dendrite`, `snow
 `assets/vegetation/presets/snowflakes.presets`. In a scene they are solid polygons or voxels with smooth ice colours; the clear,
 path-traced look is that of the specimen renderer and the time-lapse recorder.
 
+## Two growth models
+
+| crystals | model | where it runs |
+| --- | --- | --- |
+| flat: plates, stars, dendrites, ferns | Gravner and Griffeath, *Modeling snow crystal growth II* (2008): vapour, a wet skin and ice on a honeycomb lattice | processor, seconds |
+| needles, columns, capped columns | phase field, Demange and others (2017) | graphics card or processor |
+
+The phase field could not make thin arms at a grid of this size; the planar model does, with side branches, plates on the tips
+and ridges. Its thickness is the ice that froze in each place. `humidity` picks a recipe, from dry (plain plate) through
+sectored plate, arms with plate ends, broad branches and dendrite to fern. A change of weather (`change_at`, `later_humidity`)
+puts plates on the tips of a branched crystal. These crystals are very touchy, so `imperfections` leaves the six arms alike
+up to 0.2 and roughens them above it.
+
 ## The grid
 
 Each layer is grown on a honeycomb lattice, so every cell has six neighbours 60 degrees apart and no arm is favoured.
@@ -63,3 +76,6 @@ afterwards: terraces follow the outlines the crystal had while it grew.
 
 Real arms can be much thinner than these, with flat hexagons at the tips; the model at this resolution gives broader
 arms.
+
+For flat crystals the ridges down the arms come out of the growth itself, so `ridges` only adds gentle terraces to them.
+

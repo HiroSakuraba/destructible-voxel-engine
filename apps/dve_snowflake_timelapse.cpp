@@ -42,6 +42,9 @@ int main(int argc, char** argv) try {
         else if (name == "facets") dials.facets = x;
         else if (name == "lean") dials.lean = x;
         else if (name == "seed") dials.seed = static_cast<std::uint32_t>(x);
+        else if (name == "change_at") dials.change_at = x;
+        else if (name == "later_temperature") dials.later_temperature_c = x;
+        else if (name == "later_humidity") dials.later_humidity = x;
         else if (name == "detail") dials.detail = static_cast<int>(x);
         else if (name == "thickness") thickness = x;
         else if (name == "ridges") ridges = x;

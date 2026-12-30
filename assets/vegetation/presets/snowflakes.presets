@@ -30,6 +30,18 @@ tags snow snowflake ice crystal winter fern lace
 make snow:fern
 voxel 0.002
 
+preset snow-plate-tips
+about Thin arms with side branches, each ending in a six-sided plate
+tags snow snowflake ice crystal winter stellar plates classic
+make snow:dendrite change_at=0.55 later_humidity=0.25
+voxel 0.002
+
+preset snow-broad-tips
+about A small branching star whose arms end in broad six-sided plates
+tags snow snowflake ice crystal winter sectored flower
+make snow:dendrite change_at=0.4 later_humidity=0.05
+voxel 0.002
+
 preset snow-twelve-arms
 about Two plates joined and turned, giving twelve arms
 tags snow snowflake ice crystal winter double rare

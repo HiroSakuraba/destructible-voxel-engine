@@ -2,6 +2,7 @@
 // variation of the surface energy: A^2 grad(phi) + |grad(phi)|^2 A dA/d(grad phi). Stored cells are mirrored where the
 // crystal is symmetric: always through the middle plane, and also in x and y while the air is perfectly even.
 #include "dve/cryo/snowflake_grow.hpp"
+#include "snowflake_planar.hpp"
 
 #include "dve/cryo/snowflake_physics.hpp"
 #include "dve/job_system.hpp"
@@ -537,7 +538,8 @@ SnowflakeField shaped_snowflake(const SnowflakeField& g, float thickness, float 
                     const float step = std::clamp((when - static_cast<float>(spell) - 0.8f) / 0.2f, 0.0f, 1.0f);
                     terrace = level(spell) * (1.0f - step) + level(spell + 1) * step;
                 }
-                tall[at] = squeeze * std::max(0.35f, 1.0f + relief * (1.1f * rib + 0.55f * terrace));
+                const float ribbed = g.grown_relief ? 0.6f * terrace : 1.1f * rib + 0.55f * terrace; // what grew is not shaped twice
+                tall[at] = squeeze * std::max(0.35f, 1.0f + relief * ribbed);
                 // the other face is nearly flat
                 flat[at] = squeeze * (1.0f + 0.2f * relief * terrace);
                 most = std::max({most, tall[at], flat[at]});
@@ -571,6 +573,7 @@ void set_snowflake_stepper_factory(std::function<std::unique_ptr<SnowflakeSteppe
 }
 
 SnowflakeField grow_snowflake_in_stages(const SnowflakeDials& dials, int stages, const std::function<void(const SnowflakeField&, int)>& stage) {
+    if (is_planar_snowflake(dials)) return grow_planar_snowflake(dials, stages, stage);
     std::unique_ptr<SnowflakeStepper> stepper;
     {
         const std::lock_guard lock(g_factory_mutex);

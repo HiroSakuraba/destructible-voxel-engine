@@ -32,6 +32,7 @@ struct SnowflakeField {
     int nx{0}, ny{0}, nz{0};       ///< cells; x and y centred on the middle, z counts up from the middle plane
     float dx{0.8f};
     std::vector<float> phi{};
+    bool grown_relief{false};      ///< the ribs and ridges came out of the growth and need not be shaped
     std::vector<float> born{};     ///< for each column (nx * ny): when it first froze, in tau0; -1 = never
     float radius{0.0f};            ///< furthest ice from the c axis, W0
     float half_height{0.0f};       ///< furthest ice from the middle plane, W0

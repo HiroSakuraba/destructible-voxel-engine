@@ -104,6 +104,7 @@ message(STATUS "DVE geometry profile: ${DVE_GEOMETRY_MODE_NORMALIZED}")
 add_library(dve_core
     src/cryo/snowflake_physics.cpp
     src/cryo/snowflake_grow.cpp
+    src/cryo/snowflake_planar.cpp
     src/render/wavelet_env_sampler.cpp
     src/render/lighting_options.cpp
     src/render/regional_light_importance.cpp

@@ -148,6 +148,7 @@ void test_growth_and_dials() {
     // the same small crystal both ways, then everything else on the card, which is many times faster
     auto little = d;
     little.growth = 0.4f;
+    little.temperature_c = -6.0f; // a needle: flat crystals are grown on the processor alone
     const auto by_processor = grow_snowflake(little);
     std::string why;
     if (use_snowflake_gpu(&why)) {

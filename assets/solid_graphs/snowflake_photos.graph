@@ -7,3 +7,5 @@ rimed = Snowflake temperature=-15 humidity=0.6 growth=0.9 rime=0.12 imperfection
 twelve = Snowflake temperature=-15 humidity=0.9 growth=0.9 second=0.85 turn=30
 double = Snowflake temperature=-15 humidity=0.7 growth=0.9 second=0.45 turn=0
 all = Collection in=@tips,@rings,@centre,@fern,@night,@rimed,@twelve,@double columns=4 spacing=0.18
+plate_tips = Snowflake temperature=-15 humidity=0.75 change_at=0.55 later_humidity=0.25 growth=0.9 backdrop=0.62,0.6,0.52
+broad_tips = Snowflake temperature=-15 humidity=0.75 change_at=0.4 later_humidity=0.05 growth=0.9 backdrop=0.35,0.36,0.72

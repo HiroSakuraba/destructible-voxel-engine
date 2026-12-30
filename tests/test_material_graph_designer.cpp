@@ -1,6 +1,8 @@
 #include "dve/material_graph_designer.hpp"
 
 #include <cmath>
+#include <vector>
+#include <limits>
 #include <iostream>
 #include <algorithm>
 #include <cstddef>
@@ -146,12 +148,66 @@ bool test_photo_to_material_matcher() {
     return true;
 }
 
+
+// Regression (#312 review): bogus output ids and NaN dials must not read OOB
+// or cast NaN to int; outputs stay finite and sized.
+bool test_bogus_outputs_and_nan_dials() {
+    const float qnan = std::numeric_limits<float>::quiet_NaN();
+    dve::MaterialDesignerGraph g;
+    dve::DesignerNode perlin{};
+    perlin.kind = dve::DesignerNodeKind::PerlinFbm;
+    perlin.scaleX = qnan;
+    perlin.scaleY = 1e30F;
+    perlin.param0 = qnan;
+    const auto idPerlin = g.add_node(perlin);
+    dve::DesignerNode brick{};
+    brick.kind = dve::DesignerNodeKind::BrickTile;
+    brick.scaleX = qnan;
+    brick.param2 = qnan;  // row shift
+    const auto idBrick = g.add_node(brick);
+    (void)idPerlin;
+    // Height/AO/roughness/metallic point at a stale id; albedo is valid.
+    g.set_outputs(idBrick, 9999U, 8888U, 7777U, 6666U, 5555U);
+    const auto out = g.evaluate(32U, 32U);
+    if (out.albedo.rgb.size() != 32U * 32U || out.heightMap.size() != 32U * 32U ||
+        out.ao.size() != 32U * 32U || out.roughness.size() != 32U * 32U ||
+        out.metallic.size() != 32U * 32U || out.normal.rgb.size() != 32U * 32U) {
+        return fail("bogus output ids produced wrongly sized outputs");
+    }
+    for (const auto& c : out.albedo.rgb) {
+        if (!std::isfinite(c.x) || !std::isfinite(c.y) || !std::isfinite(c.z)) {
+            return fail("NaN dials produced non-finite albedo");
+        }
+    }
+    for (float v : out.heightMap) if (!std::isfinite(v)) return fail("non-finite height");
+    // Inconsistent hand-built texture must sample as empty, not read OOB.
+    dve::DesignerTexture2D bad{};
+    bad.width = 64U;
+    bad.height = 64U;
+    bad.rgb.assign(3U, {1.0F, 0.0F, 0.0F});
+    const auto sampled = bad.sample_periodic(qnan, qnan);
+    if (sampled.x != 0.0F || sampled.y != 0.0F || sampled.z != 0.0F) {
+        return fail("inconsistent texture sampled out of bounds");
+    }
+    // Inverted/NaN tunable bounds must not trip std::clamp UB in the fitter.
+    dve::DesignerTexture2D target{};
+    target.width = 8U;
+    target.height = 8U;
+    target.rgb.assign(64U, {0.5F, 0.5F, 0.5F});
+    std::vector<dve::DesignerTunableParam> tunables{{idBrick, dve::DesignerParamSlot::ScaleX, 10.0F, -10.0F},
+                                                   {idBrick, dve::DesignerParamSlot::Param0, qnan, qnan}};
+    const auto fit = dve::fit_material_graph_to_target(g, target, tunables, 16U, 2U);
+    if (!std::isfinite(fit.finalLoss)) return fail("fitter with inverted/NaN bounds produced non-finite loss");
+    return true;
+}
+
 }  // namespace
 
 int main() {
     if (!test_builtin_recipes_and_tileability()) return 1;
     if (!test_filter_dag_pipeline()) return 1;
     if (!test_photo_to_material_matcher()) return 1;
-    std::cout << "[material_graph_designer_test] All 3 tests passed.\n";
+    if (!test_bogus_outputs_and_nan_dials()) return 1;
+    std::cout << "[material_graph_designer_test] All 4 tests passed.\n";
     return 0;
 }

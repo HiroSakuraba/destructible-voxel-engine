@@ -18,6 +18,20 @@ constexpr float kTwoPi = 6.28318530717958647692F;
     if (!std::isfinite(x)) return 0.0F;
     return std::clamp(x, 0.0F, 1.0F);
 }
+[[nodiscard]] float finite_or(float x, float fallback) noexcept {
+    return std::isfinite(x) ? x : fallback;
+}
+[[nodiscard]] float clamp_finite(float x, float lo, float hi, float fallback) noexcept {
+    return std::clamp(finite_or(x, fallback), lo, hi);
+}
+[[nodiscard]] bool finite3(const Float3& v) noexcept {
+    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+}
+[[nodiscard]] bool valid_triangle(const PainterMeshView& mesh, std::uint32_t i0, std::uint32_t i1,
+                                  std::uint32_t i2) noexcept {
+    const std::size_t n = mesh.positions.size();
+    return i0 < n && i1 < n && i2 < n && mesh.normals.size() == n && mesh.uvs.size() == n;
+}
 [[nodiscard]] float lerp(float a, float b, float t) noexcept { return a + (b - a) * t; }
 [[nodiscard]] Float3 add3(const Float3& a, const Float3& b) noexcept { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
 [[nodiscard]] Float3 sub3(const Float3& a, const Float3& b) noexcept { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
@@ -51,7 +65,9 @@ constexpr float kTwoPi = 6.28318530717958647692F;
 }
 
 // 3D value-noise fBm for seam-free world-space smart-mask grunge breakup.
-[[nodiscard]] float noise_3d(const Float3& p, std::uint32_t seed) noexcept {
+[[nodiscard]] float noise_3d(const Float3& pIn, std::uint32_t seed) noexcept {
+    const Float3 p{clamp_finite(pIn.x, -1e6F, 1e6F, 0.0F), clamp_finite(pIn.y, -1e6F, 1e6F, 0.0F),
+                   clamp_finite(pIn.z, -1e6F, 1e6F, 0.0F)};
     const int ix = static_cast<int>(std::floor(p.x));
     const int iy = static_cast<int>(std::floor(p.y));
     const int iz = static_cast<int>(std::floor(p.z));
@@ -137,6 +153,7 @@ void build_onb(const Float3& n, Float3& t, Float3& b) noexcept {
         const std::uint32_t i0 = mesh.indices[t * 3U + 0U];
         const std::uint32_t i1 = mesh.indices[t * 3U + 1U];
         const std::uint32_t i2 = mesh.indices[t * 3U + 2U];
+        if (!valid_triangle(mesh, i0, i1, i2)) continue;
         float hitT = 0.0F;
         if (intersect_ray_triangle(orig, dir, mesh.positions[i0], mesh.positions[i1], mesh.positions[i2],
                                    tMin, bestT, hitT)) {
@@ -171,6 +188,7 @@ void build_onb(const Float3& n, Float3& t, Float3& b) noexcept {
         const std::uint32_t i0 = mesh.indices[t * 3U + 0U];
         const std::uint32_t i1 = mesh.indices[t * 3U + 1U];
         const std::uint32_t i2 = mesh.indices[t * 3U + 2U];
+        if (!valid_triangle(mesh, i0, i1, i2)) continue;
         add_edge(i0, i1);
         add_edge(i1, i2);
         add_edge(i2, i0);
@@ -179,7 +197,7 @@ void build_onb(const Float3& n, Float3& t, Float3& b) noexcept {
     std::vector<float> curv(nVerts, 0.5F);
     for (std::size_t i = 0; i < nVerts; ++i) {
         const float k = (weight[i] > 0.0F) ? (accum[i] / weight[i]) : 0.0F;
-        curv[i] = saturate(0.5F + 0.5F * std::tanh(k * scale * 0.35F));
+        curv[i] = saturate(0.5F + 0.5F * std::tanh(k * clamp_finite(scale, -64.0F, 64.0F, 1.0F) * 0.35F));
     }
     return curv;
 }
@@ -249,10 +267,16 @@ void dilate_buffer(
 
 }  // namespace
 
-BakedMeshMaps bake_mesh_maps(const PainterMeshView& mesh, const MeshBakeConfig& config) {
+BakedMeshMaps bake_mesh_maps(const PainterMeshView& mesh, const MeshBakeConfig& configIn) {
+    MeshBakeConfig config = configIn;
+    config.aoRays = std::min(config.aoRays, 1024U);
+    config.thicknessRays = std::min(config.thicknessRays, 1024U);
+    config.gutterDilationPixels = std::min(config.gutterDilationPixels, 64U);
+    config.aoMaxDistance = clamp_finite(config.aoMaxDistance, 0.0F, 1e4F, 1.5F);
+    config.thicknessMaxDistance = clamp_finite(config.thicknessMaxDistance, 0.0F, 1e4F, 1.5F);
     BakedMeshMaps out{};
-    const std::uint32_t w = std::max(config.width, 1U);
-    const std::uint32_t h = std::max(config.height, 1U);
+    const std::uint32_t w = std::clamp(config.width, 1U, 4096U);
+    const std::uint32_t h = std::clamp(config.height, 1U, 4096U);
     const std::size_t count = static_cast<std::size_t>(w) * h;
 
     out.width = w;
@@ -277,9 +301,11 @@ BakedMeshMaps bake_mesh_maps(const PainterMeshView& mesh, const MeshBakeConfig& 
     Float3 bMax{-std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity(),
                 -std::numeric_limits<float>::infinity()};
     for (const auto& p : mesh.positions) {
+        if (!finite3(p)) continue;
         bMin.x = std::min(bMin.x, p.x); bMin.y = std::min(bMin.y, p.y); bMin.z = std::min(bMin.z, p.z);
         bMax.x = std::max(bMax.x, p.x); bMax.y = std::max(bMax.y, p.y); bMax.z = std::max(bMax.z, p.z);
     }
+    if (!finite3(bMin) || !finite3(bMax)) { bMin = {}; bMax = {}; }
     out.boundsMin = bMin;
     out.boundsMax = bMax;
     const Float3 bSpan{
@@ -296,19 +322,36 @@ BakedMeshMaps bake_mesh_maps(const PainterMeshView& mesh, const MeshBakeConfig& 
         const std::uint32_t i0 = mesh.indices[t * 3U + 0U];
         const std::uint32_t i1 = mesh.indices[t * 3U + 1U];
         const std::uint32_t i2 = mesh.indices[t * 3U + 2U];
+        if (!valid_triangle(mesh, i0, i1, i2)) continue;
+        if (!finite3(mesh.positions[i0]) || !finite3(mesh.positions[i1]) || !finite3(mesh.positions[i2]) ||
+            !finite3(mesh.normals[i0]) || !finite3(mesh.normals[i1]) || !finite3(mesh.normals[i2]) ||
+            !std::isfinite(mesh.uvs[i0].x) || !std::isfinite(mesh.uvs[i0].y) ||
+            !std::isfinite(mesh.uvs[i1].x) || !std::isfinite(mesh.uvs[i1].y) ||
+            !std::isfinite(mesh.uvs[i2].x) || !std::isfinite(mesh.uvs[i2].y)) {
+            continue;
+        }
 
         const Float2 uv0{mesh.uvs[i0].x * static_cast<float>(w), mesh.uvs[i0].y * static_cast<float>(h)};
         const Float2 uv1{mesh.uvs[i1].x * static_cast<float>(w), mesh.uvs[i1].y * static_cast<float>(h)};
         const Float2 uv2{mesh.uvs[i2].x * static_cast<float>(w), mesh.uvs[i2].y * static_cast<float>(h)};
 
         const float area = (uv1.x - uv0.x) * (uv2.y - uv0.y) - (uv2.x - uv0.x) * (uv1.y - uv0.y);
-        if (std::abs(area) < 1e-7F) continue;
+        if (!std::isfinite(area) || std::abs(area) < 1e-7F) continue;
         const float invArea = 1.0F / area;
 
-        const int minX = std::clamp(static_cast<int>(std::floor(std::min({uv0.x, uv1.x, uv2.x}))), 0, static_cast<int>(w) - 1);
-        const int maxX = std::clamp(static_cast<int>(std::ceil(std::max({uv0.x, uv1.x, uv2.x}))), 0, static_cast<int>(w) - 1);
-        const int minY = std::clamp(static_cast<int>(std::floor(std::min({uv0.y, uv1.y, uv2.y}))), 0, static_cast<int>(h) - 1);
-        const int maxY = std::clamp(static_cast<int>(std::ceil(std::max({uv0.y, uv1.y, uv2.y}))), 0, static_cast<int>(h) - 1);
+        // Clamp in float before the int cast: huge/NaN UVs are UB otherwise.
+        auto pixel_lo = [](float v, std::uint32_t extent) {
+            return std::clamp(static_cast<int>(std::floor(clamp_finite(v, -4096.0F, 8192.0F, 0.0F))), 0,
+                              static_cast<int>(extent) - 1);
+        };
+        auto pixel_hi = [](float v, std::uint32_t extent) {
+            return std::clamp(static_cast<int>(std::ceil(clamp_finite(v, -4096.0F, 8192.0F, 0.0F))), 0,
+                              static_cast<int>(extent) - 1);
+        };
+        const int minX = pixel_lo(std::min({uv0.x, uv1.x, uv2.x}), w);
+        const int maxX = pixel_hi(std::max({uv0.x, uv1.x, uv2.x}), w);
+        const int minY = pixel_lo(std::min({uv0.y, uv1.y, uv2.y}), h);
+        const int maxY = pixel_hi(std::max({uv0.y, uv1.y, uv2.y}), h);
 
         const Float3 triId = (t < mesh.triangleIdColors.size()) ? mesh.triangleIdColors[t] : Float3{1.0F, 1.0F, 1.0F};
 
@@ -411,6 +454,13 @@ std::vector<float> evaluate_smart_mask(const BakedMeshMaps& maps, const SmartMas
     const std::size_t count = static_cast<std::size_t>(maps.width) * maps.height;
     std::vector<float> mask(count, 1.0F);
     if (config.preset == SmartMaskPreset::Disabled || count == 0) return mask;
+    if (maps.worldPosition.size() < count || maps.position01.size() < count ||
+        maps.worldNormal.size() < count || maps.curvature.size() < count ||
+        maps.ambientOcclusion.size() < count || maps.thickness.size() < count) {
+        return std::vector<float>(count, 0.0F);
+    }
+    const float grungeScale = clamp_finite(config.grungeScale, 0.0F, 1e4F, 6.0F);
+    const float heightLimit = clamp_finite(config.heightLimit, 0.02F, 4.0F, 0.35F);
 
     const float balance = saturate(config.balance);
     const float contrast = saturate(config.contrast);
@@ -418,7 +468,7 @@ std::vector<float> evaluate_smart_mask(const BakedMeshMaps& maps, const SmartMas
     const float grunge = saturate(config.grungeAmount);
 
     for (std::size_t i = 0; i < count; ++i) {
-        const float n3d = fbm_3d(scale3(maps.worldPosition[i], config.grungeScale), config.seed);
+        const float n3d = fbm_3d(scale3(maps.worldPosition[i], grungeScale), config.seed);
         float raw = 0.0F;
         switch (config.preset) {
             case SmartMaskPreset::MetalEdgeWear: {
@@ -440,7 +490,7 @@ std::vector<float> evaluate_smart_mask(const BakedMeshMaps& maps, const SmartMas
             }
             case SmartMaskPreset::GroundGrime: {
                 const float y01 = maps.position01[i].y;
-                const float hMask = saturate(1.0F - y01 / std::max(config.heightLimit, 0.02F));
+                const float hMask = saturate(1.0F - y01 / heightLimit);
                 raw = saturate(hMask + (n3d - 0.5F) * grunge * 0.7F);
                 break;
             }
@@ -475,7 +525,7 @@ std::uint32_t MaterialPainterDocument::add_fill_layer(
     l.id = static_cast<std::uint32_t>(layers_.size());
     l.name = std::move(name);
     l.kind = PainterLayerKind::Fill;
-    l.fillAlbedo = albedo;
+    l.fillAlbedo = {saturate(albedo.x), saturate(albedo.y), saturate(albedo.z)};
     l.fillRoughness = saturate(roughness);
     l.fillMetallic = saturate(metallic);
     l.fillHeight = saturate(height);
@@ -497,6 +547,11 @@ std::uint32_t MaterialPainterDocument::add_paint_layer(std::string name, Painter
     l.paintHeight.assign(count, 0.5F);
     l.paintEmission.assign(count, {});
     l.paintAlpha.assign(count, 0.0F);
+    l.paintAlphaAlbedo.assign(count, 0.0F);
+    l.paintAlphaRoughness.assign(count, 0.0F);
+    l.paintAlphaMetallic.assign(count, 0.0F);
+    l.paintAlphaHeight.assign(count, 0.0F);
+    l.paintAlphaEmission.assign(count, 0.0F);
     layers_.push_back(std::move(l));
     return layers_.back().id;
 }
@@ -511,9 +566,17 @@ const PainterLayer* MaterialPainterDocument::layer(std::uint32_t id) const noexc
 
 std::uint32_t MaterialPainterDocument::stamp_brush_3d(std::uint32_t layerId, const PainterBrushStroke& stroke) {
     auto* l = layer(layerId);
-    if (!l || stroke.radius <= 1e-6F) return 0U;
+    // NaN radius/center must stamp nothing (a NaN comparison is false, which
+    // previously let a NaN brush dab every covered texel).
+    if (!l || !std::isfinite(stroke.radius) || stroke.radius <= 1e-6F || !finite3(stroke.worldCenter)) {
+        return 0U;
+    }
+    if (!stroke.paintMaskOnly && stroke.channelMask == 0U) return 0U;
     const std::size_t count = static_cast<std::size_t>(maps_.width) * maps_.height;
-    if (count == 0) return 0U;
+    if (count == 0 || maps_.coverage.size() < count || maps_.worldPosition.size() < count ||
+        maps_.worldNormal.size() < count) {
+        return 0U;
+    }
 
     if (stroke.paintMaskOnly) {
         if (l->paintMask.size() != count) l->paintMask.assign(count, 1.0F);
@@ -521,11 +584,31 @@ std::uint32_t MaterialPainterDocument::stamp_brush_3d(std::uint32_t layerId, con
         return 0U;
     }
 
-    const float r = stroke.radius;
+    const float r = std::min(stroke.radius, 1e6F);
     const float rSq = r * r;
     const float hard = saturate(stroke.hardness);
     const float strength = saturate(stroke.flow) * saturate(stroke.opacity);
+    const float alignMin = clamp_finite(stroke.normalAlignmentMin, -1.0F, 1.0F, -0.1F);
+    const Float3 brushAlbedo{saturate(stroke.albedo.x), saturate(stroke.albedo.y), saturate(stroke.albedo.z)};
+    const Float3 brushEmission{saturate(stroke.emission.x), saturate(stroke.emission.y),
+                               saturate(stroke.emission.z)};
     const Float3 bNorm = normalize_or(stroke.worldNormal, {0.0F, 1.0F, 0.0F});
+    if (!stroke.paintMaskOnly && l->kind == PainterLayerKind::Paint) {
+        auto ensure_alpha = [&](std::vector<float>& alpha) {
+            if (alpha.size() != count) alpha.assign(count, 0.0F);
+        };
+        ensure_alpha(l->paintAlpha);
+        ensure_alpha(l->paintAlphaAlbedo);
+        ensure_alpha(l->paintAlphaRoughness);
+        ensure_alpha(l->paintAlphaMetallic);
+        ensure_alpha(l->paintAlphaHeight);
+        ensure_alpha(l->paintAlphaEmission);
+        if (l->paintAlbedo.size() != count || l->paintRoughness.size() != count ||
+            l->paintMetallic.size() != count || l->paintHeight.size() != count ||
+            l->paintEmission.size() != count) {
+            return 0U;
+        }
+    }
 
     std::array<Float3, 2> centers{stroke.worldCenter, {-stroke.worldCenter.x, stroke.worldCenter.y, stroke.worldCenter.z}};
     std::array<Float3, 2> normals{bNorm, {-bNorm.x, bNorm.y, bNorm.z}};
@@ -537,8 +620,8 @@ std::uint32_t MaterialPainterDocument::stamp_brush_3d(std::uint32_t layerId, con
             if (!maps_.coverage[i]) continue;
             const Float3 d = sub3(maps_.worldPosition[i], centers[p]);
             const float d2 = dot3(d, d);
-            if (d2 >= rSq) continue;
-            if (dot3(maps_.worldNormal[i], normals[p]) < stroke.normalAlignmentMin) continue;
+            if (!(d2 < rSq)) continue;
+            if (dot3(maps_.worldNormal[i], normals[p]) < alignMin) continue;
 
             const float dist01 = std::sqrt(d2) / r;
             float falloff = 1.0F;
@@ -553,17 +636,44 @@ std::uint32_t MaterialPainterDocument::stamp_brush_3d(std::uint32_t layerId, con
             if (stroke.paintMaskOnly) {
                 l->paintMask[i] = stroke.erase ? saturate(l->paintMask[i] - dab) : saturate(l->paintMask[i] + dab);
             } else if (stroke.erase) {
-                l->paintAlpha[i] = saturate(l->paintAlpha[i] - dab);
+                if (stroke.channelMask & kPaintAlbedo) l->paintAlphaAlbedo[i] = saturate(l->paintAlphaAlbedo[i] - dab);
+                if (stroke.channelMask & kPaintRoughness) l->paintAlphaRoughness[i] = saturate(l->paintAlphaRoughness[i] - dab);
+                if (stroke.channelMask & kPaintMetallic) l->paintAlphaMetallic[i] = saturate(l->paintAlphaMetallic[i] - dab);
+                if (stroke.channelMask & kPaintHeight) l->paintAlphaHeight[i] = saturate(l->paintAlphaHeight[i] - dab);
+                if (stroke.channelMask & kPaintEmission) l->paintAlphaEmission[i] = saturate(l->paintAlphaEmission[i] - dab);
+                l->paintAlpha[i] = std::max({l->paintAlphaAlbedo[i], l->paintAlphaRoughness[i],
+                                             l->paintAlphaMetallic[i], l->paintAlphaHeight[i],
+                                             l->paintAlphaEmission[i]});
             } else {
-                const float prevA = l->paintAlpha[i];
-                const float newA = saturate(prevA + dab * (1.0F - prevA));
-                const float mix = (newA > 1e-5F) ? (dab / newA) : 1.0F;
-                if (stroke.channelMask & kPaintAlbedo) l->paintAlbedo[i] = lerp3(l->paintAlbedo[i], stroke.albedo, mix);
-                if (stroke.channelMask & kPaintRoughness) l->paintRoughness[i] = lerp(l->paintRoughness[i], stroke.roughness, mix);
-                if (stroke.channelMask & kPaintMetallic) l->paintMetallic[i] = lerp(l->paintMetallic[i], stroke.metallic, mix);
-                if (stroke.channelMask & kPaintHeight) l->paintHeight[i] = lerp(l->paintHeight[i], stroke.height, mix);
-                if (stroke.channelMask & kPaintEmission) l->paintEmission[i] = lerp3(l->paintEmission[i], stroke.emission, mix);
-                l->paintAlpha[i] = newA;
+                auto dab_channel = [&](std::vector<float>& alpha) {
+                    const float prevA = alpha[i];
+                    const float newA = saturate(prevA + dab * (1.0F - prevA));
+                    alpha[i] = newA;
+                    return (newA > 1e-5F) ? (dab / newA) : 1.0F;
+                };
+                if (stroke.channelMask & kPaintAlbedo) {
+                    const float mix = dab_channel(l->paintAlphaAlbedo);
+                    l->paintAlbedo[i] = lerp3(l->paintAlbedo[i], brushAlbedo, mix);
+                }
+                if (stroke.channelMask & kPaintRoughness) {
+                    const float mix = dab_channel(l->paintAlphaRoughness);
+                    l->paintRoughness[i] = lerp(l->paintRoughness[i], saturate(stroke.roughness), mix);
+                }
+                if (stroke.channelMask & kPaintMetallic) {
+                    const float mix = dab_channel(l->paintAlphaMetallic);
+                    l->paintMetallic[i] = lerp(l->paintMetallic[i], saturate(stroke.metallic), mix);
+                }
+                if (stroke.channelMask & kPaintHeight) {
+                    const float mix = dab_channel(l->paintAlphaHeight);
+                    l->paintHeight[i] = lerp(l->paintHeight[i], saturate(stroke.height), mix);
+                }
+                if (stroke.channelMask & kPaintEmission) {
+                    const float mix = dab_channel(l->paintAlphaEmission);
+                    l->paintEmission[i] = lerp3(l->paintEmission[i], brushEmission, mix);
+                }
+                l->paintAlpha[i] = std::max({l->paintAlphaAlbedo[i], l->paintAlphaRoughness[i],
+                                             l->paintAlphaMetallic[i], l->paintAlphaHeight[i],
+                                             l->paintAlphaEmission[i]});
             }
         }
     }
@@ -589,33 +699,52 @@ PainterFlattenedOutput MaterialPainterDocument::flatten(float normalHeightStreng
         if (hasSmart) smart = evaluate_smart_mask(maps_, l.smartMask);
         const bool hasPaintMask = (l.paintMask.size() == count);
 
+        const bool paintBuffersOk = l.kind != PainterLayerKind::Paint ||
+            (l.paintAlbedo.size() == count && l.paintRoughness.size() == count &&
+             l.paintMetallic.size() == count && l.paintHeight.size() == count &&
+             l.paintEmission.size() == count && l.paintAlpha.size() == count);
+        if (!paintBuffersOk) continue;
+        auto channel_alpha = [&](const std::vector<float>& alpha, std::size_t i) {
+            return saturate(alpha.size() == count ? alpha[i] : l.paintAlpha[i]);
+        };
+
         for (std::size_t i = 0; i < count; ++i) {
-            float m = saturate(l.opacity);
-            if (hasSmart) m *= smart[i];
-            if (hasPaintMask) m *= l.paintMask[i];
+            float base = saturate(l.opacity);
+            if (hasSmart) base *= smart[i];
+            if (hasPaintMask) base *= saturate(l.paintMask[i]);
 
             Float3 lAlb = l.fillAlbedo;
             float lRough = l.fillRoughness;
             float lMetal = l.fillMetallic;
             float lHeight = l.fillHeight;
             Float3 lEmis = l.fillEmission;
+            float aAlb = 1.0F, aRough = 1.0F, aMetal = 1.0F, aHeight = 1.0F, aEmis = 1.0F;
 
             if (l.kind == PainterLayerKind::Paint) {
-                m *= l.paintAlpha[i];
+                aAlb = channel_alpha(l.paintAlphaAlbedo, i);
+                aRough = channel_alpha(l.paintAlphaRoughness, i);
+                aMetal = channel_alpha(l.paintAlphaMetallic, i);
+                aHeight = channel_alpha(l.paintAlphaHeight, i);
+                aEmis = channel_alpha(l.paintAlphaEmission, i);
                 lAlb = l.paintAlbedo[i];
                 lRough = l.paintRoughness[i];
                 lMetal = l.paintMetallic[i];
                 lHeight = l.paintHeight[i];
                 lEmis = l.paintEmission[i];
             }
-            if (m <= 1e-5F) continue;
+            if (base <= 1e-5F) continue;
 
-            if (l.blendMode == PainterLayerBlend::HeightBlend) {
-                const float c = std::max(l.heightBlendContrast, 0.01F);
-                m = saturate(0.5F + ((lHeight + (m - 0.5F)) - out.heightMap[i]) / c);
-            }
+            auto channel_m = [&](float alpha) {
+                float m = base * alpha;
+                if (l.blendMode == PainterLayerBlend::HeightBlend) {
+                    const float c = clamp_finite(l.heightBlendContrast, 0.01F, 16.0F, 0.15F);
+                    m = saturate(0.5F + ((lHeight + (m - 0.5F)) - out.heightMap[i]) / c);
+                }
+                return m;
+            };
 
             if (l.channelMask & kPaintAlbedo) {
+                const float m = channel_m(aAlb);
                 out.albedo[i] = {
                     blend_channel(out.albedo[i].x, lAlb.x, m, l.blendMode),
                     blend_channel(out.albedo[i].y, lAlb.y, m, l.blendMode),
@@ -623,15 +752,16 @@ PainterFlattenedOutput MaterialPainterDocument::flatten(float normalHeightStreng
                 };
             }
             if (l.channelMask & kPaintRoughness) {
-                out.roughness[i] = saturate(blend_channel(out.roughness[i], lRough, m, l.blendMode));
+                out.roughness[i] = saturate(blend_channel(out.roughness[i], lRough, channel_m(aRough), l.blendMode));
             }
             if (l.channelMask & kPaintMetallic) {
-                out.metallic[i] = saturate(blend_channel(out.metallic[i], lMetal, m, l.blendMode));
+                out.metallic[i] = saturate(blend_channel(out.metallic[i], lMetal, channel_m(aMetal), l.blendMode));
             }
             if (l.channelMask & kPaintHeight) {
-                out.heightMap[i] = saturate(blend_channel(out.heightMap[i], lHeight, m, l.blendMode));
+                out.heightMap[i] = saturate(blend_channel(out.heightMap[i], lHeight, channel_m(aHeight), l.blendMode));
             }
             if (l.channelMask & kPaintEmission) {
+                const float m = channel_m(aEmis);
                 out.emission[i] = {
                     blend_channel(out.emission[i].x, lEmis.x, m, l.blendMode),
                     blend_channel(out.emission[i].y, lEmis.y, m, l.blendMode),

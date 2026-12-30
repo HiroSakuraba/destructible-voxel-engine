@@ -72,11 +72,33 @@ bool test_framing_solver_and_take_recording() {
     return true;
 }
 
+
+// Regression (#312 review): NaN mark times and overflowing take duration.
+bool test_record_take_nan_marks_and_huge_duration() {
+    const float qnan = std::numeric_limits<float>::quiet_NaN();
+    dve::WeightedCameraRig rig(dve::CameraMountKind::ShoulderRig, dve::CinemaLensPreset::Classic35mm);
+    std::vector<dve::CameraShotMark> marks;
+    marks.push_back({0.0F, {0.0F, 1.6F, 5.0F}, {0.0F, 1.4F, 0.0F}, 0.0F, 0.0F});
+    marks.push_back({qnan, {qnan, qnan, qnan}, {0.0F, 1.4F, 0.0F}, qnan, 0.0F});
+    marks.push_back({1.0F, {0.0F, 1.6F, 4.0F}, {0.0F, 1.4F, 0.0F}, 0.0F, 0.0F});
+    const auto frames = rig.record_take(marks, 0.0F, 1.0F, 30.0F);
+    if (frames.empty()) return fail("record_take with a NaN mark produced no frames");
+    for (const auto& f : frames) {
+        if (!std::isfinite(f.position.x) || !std::isfinite(f.position.y) || !std::isfinite(f.position.z)) {
+            return fail("record_take with a NaN mark produced non-finite frames");
+        }
+    }
+    const auto huge = rig.record_take(marks, -3e38F, 3e38F, 60.0F);
+    if (huge.size() > 100000U) return fail("record_take huge duration exceeded frame cap");
+    return true;
+}
+
 }  // namespace
 
 int main() {
     if (!test_footstep_coupling_and_handoff()) return 1;
     if (!test_framing_solver_and_take_recording()) return 1;
-    std::cout << "[camera_rig_weights_test] All 2 tests passed.\n";
+    if (!test_record_take_nan_marks_and_huge_duration()) return 1;
+    std::cout << "[camera_rig_weights_test] All 3 tests passed.\n";
     return 0;
 }

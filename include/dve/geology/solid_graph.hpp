@@ -30,6 +30,9 @@
 //   ruin  = Cracked stone=@block size=0.2
 // ============================================================================
 
+#include <cmath>
+
+#include "dve/cryo/snowflake_grow.hpp"
 #include "graph_formula.hpp"
 #include "mineral_controls.hpp"
 #include "rock_types.hpp"
@@ -79,6 +82,13 @@ struct Solid {
     std::shared_ptr<const SpecimenScene> scene{}; // a mineral specimen with its full optical materials
     // The specimens it was put together from, so a renderer can look into clear crystals. Empty once space was bent.
     std::vector<CrystalPlace> crystals{};
+    // A grown snow crystal, for a picture maker that can see into ice. `ice_unit`: metres for one unit of its grid.
+    std::shared_ptr<const dve::cryo::SnowflakeField> ice{};
+    float ice_unit{1.0f};
+    bool  ice_upright{false};        // its c axis points up, not at the viewer
+    Vec3  ice_backdrop{0.16f, 0.30f, 0.62f};
+    bool  ice_gem{false};
+    float ice_fire{0.5f};
     bool  whole{true};               // the crystals are complete: nothing was cut from them or added to them
     SolidPtr rest{};                 // with whole crystals: everything else, or null when there is nothing else
 };
@@ -105,6 +115,47 @@ struct Solid {
         return matter_look(s->at(p - n * (0.35f * cell)), p, n, 0.5f * cell);
     };
     return out;
+}
+
+// A grown snow crystal as a solid, `size` metres across. A plate faces the viewer; a column stands upright.
+[[nodiscard]] inline std::shared_ptr<Solid> snowflake_solid(std::shared_ptr<const dve::cryo::SnowflakeField> f, float size, Vec3 tint) {
+    const float half_w = std::max({f->radius, f->half_height, f->dx});
+    const float k = size / (2.0f * half_w); // metres for one unit of the grid
+    const bool column = f->half_height > f->radius;
+    // how thick the ice is above each cell: thick ridges show white, thin ice deeper and bluer
+    auto thick = std::make_shared<std::vector<float>>(static_cast<std::size_t>(f->nx) * f->ny, 0.0f);
+    float most = 1.0f;
+    for (int z = 0; z < f->nz; ++z)
+        for (int y = 0; y < f->ny; ++y)
+            for (int x = 0; x < f->nx; ++x)
+                if (f->at(x, y, z) > 0.0f) most = std::max((*thick)[static_cast<std::size_t>(y) * f->nx + x] += 1.0f, most);
+    const auto look = std::make_shared<const LookFn>([f, thick, most, k, column, tint](Vec3 p, Vec3) {
+        const float a = p.x / k, b = (column ? p.z : p.y) / k;
+        const int x = std::clamp(static_cast<int>(a / f->dx + 0.5f * static_cast<float>(f->nx)), 0, f->nx - 1);
+        const int y = std::clamp(static_cast<int>(b / f->dx + 0.5f * static_cast<float>(f->ny)), 0, f->ny - 1);
+        const float t = std::sqrt(clamp01((*thick)[static_cast<std::size_t>(y) * f->nx + x] / most));
+        SurfaceLook l{};
+        l.color = {clamp01((0.30f + 0.60f * t) * tint.x), clamp01((0.45f + 0.49f * t) * tint.y), clamp01((0.66f + 0.32f * t) * tint.z)};
+        l.roughness = 0.10f + 0.12f * t;
+        return l;
+    });
+    auto s = std::make_shared<Solid>();
+    const float r = f->radius * k + 2.0f * f->dx * k, h = f->half_height * k + 2.0f * f->dx * k;
+    s->min = column ? Vec3{-r, -h, -r} : Vec3{-r, -r, -h};
+    s->max = s->min * -1.0f;
+    s->bounded = true;
+    s->detail = std::max(f->dx * k, size / 260.0f);
+    s->ice = f; s->ice_unit = k; s->ice_upright = column;
+    const auto distance = [f, k, column, hi = s->max](Vec3 p) {
+        const float out = std::max({std::fabs(p.x) - hi.x, std::fabs(p.y) - hi.y, std::fabs(p.z) - hi.z});
+        const float phi = std::clamp(column ? f->sample(p.x / k, p.z / k, p.y / k) : f->sample(p.x / k, p.y / k, p.z / k), -0.995f, 0.995f);
+        // phi is tanh across the surface; 0.6 keeps the distance from overshooting where the c axis is squeezed
+        const float d = -0.6f * 1.4142135f * std::atanh(phi) * k;
+        return std::max(d, out);
+    };
+    s->quick = distance;
+    s->at = [distance, look](Vec3 p) { Matter m{}; m.distance = distance(p); m.look = look.get(); m.local = p; return m; };
+    return s;
 }
 
 class GraphError : public std::runtime_error {
@@ -948,6 +999,40 @@ struct Sheet {
                 s->min = {-r, -r, -r}; s->max = {r, r, r}; s->bounded = true; s->detail = r / 50.0f;
                 s->at = [=](Vec3 p) { Matter m{}; m.distance = length3(p) - r; m.rock = b.get(); m.local = p; return m; };
                 return SolidPtr(s);
+            }});
+        t.push_back({"Snowflake", "Shape", "A snow crystal grown from a seed by ice physics; the same dials give the same crystal", false,
+            {number("humidity", "0.75", 0.0f, 1.0f, "spare water vapour: low grows plain plates, high grows feathery arms"),
+             number("temperature", "-15", -30.0f, -1.0f, "degrees C: about -15 grows stars and ferns, -6 needles and columns"),
+             number("growth", "0.8", 0.05f, 1.0f, "how far it has grown from the seed"),
+             number("imperfections", "0.15", 0.0f, 1.0f, "uneven air: 0 is perfectly six-fold, more makes each arm its own"),
+             number("flutter", "0.3", 0.0f, 1.0f, "changes in the air that every arm meets alike: ridges and side branches"),
+             number("facets", "1", 0.0f, 1.5f, "how strongly it keeps flat faces and straight arms"),
+             number("thickness", "0.35", 0.1f, 1.0f, "a plate squeezed flatter than it grew; 1 = as grown"),
+             number("ridges", "0.45", 0.0f, 1.0f, "raised ribs down the arms and rings from each spell of richer air"),
+             number("lean", "0.25", 0.0f, 0.9f, "how much less vapour one face meets than the other: 0 makes both faces alike"),
+             number("second", "0", 0.0f, 1.0f, "a second plate this wide on a short stem above the first; 0 = one plate"),
+             number("turn", "30", 0.0f, 60.0f, "degrees the second plate is turned; 30 gives twelve arms"),
+             number("rime", "0", 0.0f, 1.0f, "frozen cloud droplets stuck to it"),
+             color("backdrop", "0.16,0.30,0.62", 0.0f, 4.0f, "behind the crystal in the film picture; black gives a dark-field picture"),
+             number("gem", "0", 0.0f, 1.0f, "1 = gem shot: on velvet of the backdrop's colour, coloured lamps, caustics"),
+             number("fire", "0.5", 0.0f, 1.0f, "gem shot: how far the light splits into colours; real ice splits very little"),
+             number("change_at", "0", 0.0f, 1.0f, "0 never; otherwise the weather changes at this share of the growth"),
+             number("later_temperature", "-15", -30.0f, -1.0f, "temperature after the change"), number("later_humidity", "0.75", 0.0f, 1.0f, "humidity after the change"),
+             number("detail", "320", 64.0f, 400.0f, "grid cells across: finer arms, longer to grow"),
+             number("size", "0.15", 0.001f, 100.0f, "metres across, for looking at"), color("tint", "1,1,1", 0.0f, 2.0f, "colour of the ice"), seed},
+            [](const NodeInputs& in) -> GraphValue {
+                dve::cryo::SnowflakeDials d{};
+                d.humidity = in.num("humidity"); d.temperature_c = in.num("temperature"); d.growth = in.num("growth"); d.lean = in.num("lean"); d.imperfections = in.num("imperfections");
+                d.flutter = in.num("flutter"); d.facets = in.num("facets"); d.change_at = in.num("change_at");
+                d.later_temperature_c = in.num("later_temperature"); d.later_humidity = in.num("later_humidity");
+                d.detail = static_cast<int>(in.num("detail")); d.seed = in.seed();
+                const auto grown = dve::cryo::grown_snowflake(d);
+                auto shaped = std::make_shared<const dve::cryo::SnowflakeField>(dve::cryo::shaped_snowflake(*grown, in.num("thickness"), in.num("ridges"), d.seed, in.num("rime"), in.num("second"), in.num("turn")));
+                auto flake = snowflake_solid(std::move(shaped), in.num("size"), in.color("tint"));
+                flake->ice_backdrop = in.color("backdrop");
+                flake->ice_gem = in.num("gem") >= 0.5f;
+                flake->ice_fire = in.num("fire");
+                return SolidPtr(flake);
             }});
         { // every dial of the mineral specimens
             NodeType m{"Mineral", "Shape", "One of the mineral specimens with all its dials", false, {{"specimen", K::Choice, "azurite", 0.0f, 0.0f, minerals, "which one"}, number("size", "0.15", 0.001f, 100.0f, "metres across, about")}, {}};

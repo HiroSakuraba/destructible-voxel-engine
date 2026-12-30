@@ -65,11 +65,13 @@ void EditorMaterialStudio::load_designer_recipe(MaterialStudioRecipe recipe, std
             designerGraph_ = MaterialDesignerGraph::make_brushed_metal_graph(seed);
             previewOpenPbr_.baseMetalness = 0.96F;
             previewOpenPbr_.specularRoughness = 0.28F;
+            previewOpenPbr_.fuzzWeight = 0.0F;
             break;
         case MaterialStudioRecipe::WeatheredWood:
             designerGraph_ = MaterialDesignerGraph::make_weathered_wood_graph(seed);
             previewOpenPbr_.baseMetalness = 0.0F;
             previewOpenPbr_.specularRoughness = 0.65F;
+            previewOpenPbr_.fuzzWeight = 0.0F;
             break;
         case MaterialStudioRecipe::FabricWeave:
             designerGraph_ = MaterialDesignerGraph::make_fabric_weave_graph(seed);
@@ -82,6 +84,7 @@ void EditorMaterialStudio::load_designer_recipe(MaterialStudioRecipe recipe, std
             designerGraph_ = MaterialDesignerGraph::make_brick_wall_graph(seed);
             previewOpenPbr_.baseMetalness = 0.0F;
             previewOpenPbr_.specularRoughness = 0.78F;
+            previewOpenPbr_.fuzzWeight = 0.0F;
             break;
     }
 }
@@ -101,8 +104,14 @@ MaterialFitResult EditorMaterialStudio::match_designer_to_reference(
 }
 
 bool EditorMaterialStudio::bake_painter_mesh(const PainterMeshView& mesh, const MeshBakeConfig& cfg) {
-    if (mesh.positions.empty() || mesh.indices.size() < 3U) return false;
+    if (mesh.positions.empty() || mesh.indices.size() < 3U ||
+        mesh.normals.size() != mesh.positions.size() || mesh.uvs.size() != mesh.positions.size()) {
+        return false;
+    }
     auto maps = bake_mesh_maps(mesh, cfg);
+    bool anyCoverage = false;
+    for (const auto covered : maps.coverage) anyCoverage = anyCoverage || covered != 0U;
+    if (!anyCoverage) return false;
     painterDoc_.emplace(std::move(maps));
     undoStack_.clear();
     redoStack_.clear();
@@ -142,10 +151,12 @@ std::uint32_t EditorMaterialStudio::stamp_brush_3d_undoable(
     std::uint32_t layerId,
     const PainterBrushStroke& stroke) {
     if (!painterDoc_) return 0U;
+    auto savedRedo = redoStack_;
     push_undo_snapshot();
     const std::uint32_t stamped = painterDoc_->stamp_brush_3d(layerId, stroke);
     if (stamped == 0U && !undoStack_.empty()) {
         undoStack_.pop_back();
+        redoStack_ = std::move(savedRedo);
     }
     return stamped;
 }

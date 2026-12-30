@@ -24,6 +24,11 @@ DVE_LIVE_BIND(0,0) cbuffer WaterWhitewaterFxConstants : register(b0) {
 DVE_LIVE_BIND(1,0) StructuredBuffer<WaterFxSampleGpu> gSamples : register(t0);
 DVE_LIVE_BIND(2,0) RWStructuredBuffer<float4> gShadedOut : register(u0);
 
+float3 SafeNormalize(float3 v, float3 fallback) {
+    float lenSq = dot(v, v);
+    return (lenSq > 1e-12F && lenSq == lenSq) ? v * rsqrt(lenSq) : fallback;
+}
+
 [numthreads(64, 1, 1)]
 void main(uint3 tid : SV_DispatchThreadID) {
     uint idx = tid.x;
@@ -40,8 +45,8 @@ void main(uint3 tid : SV_DispatchThreadID) {
         float glint = EvaluateSnowSparkleGlint(
             s.worldPosDepth.xyz,
             float3(0.0F, 1.0F, 0.0F),
-            normalize(gViewDirFlowSpeed.xyz),
-            normalize(gLightDirDensity.xyz),
+            SafeNormalize(gViewDirFlowSpeed.xyz, float3(0.0F, 0.0F, 1.0F)),
+            SafeNormalize(gLightDirDensity.xyz, float3(0.0F, 1.0F, 0.0F)),
             max(gLightDirDensity.w, 8.0F),
             saturate(s.worldPosDepth.w),
             gSeed);

@@ -1,6 +1,8 @@
 #include "dve/gaussian_splat_lod.hpp"
 
 #include <cmath>
+#include <vector>
+#include <limits>
 #include <iostream>
 
 namespace {
@@ -79,11 +81,44 @@ bool test_visibility_pruning_and_budget_reduction() {
     return true;
 }
 
+
+// Regression (#312 review): NaN-mean splats are pruned, huge spread is safe.
+bool test_nan_mean_and_huge_spread() {
+    const float qnan = std::numeric_limits<float>::quiet_NaN();
+    std::vector<dve::GaussianSplat3D> splats;
+    for (int i = 0; i < 40; ++i) {
+        dve::GaussianSplat3D s{};
+        s.mean = {static_cast<float>(i) * 0.1F, 0.0F, 0.0F};
+        s.cov = {{0.01F, 0.0F, 0.0F, 0.01F, 0.0F, 0.01F}};
+        s.opacity = 0.9F;
+        splats.push_back(s);
+    }
+    dve::GaussianSplat3D nanSplat = splats[0];
+    nanSplat.mean = {qnan, qnan, qnan};
+    splats.push_back(nanSplat);
+    dve::GaussianSplat3D farSplat = splats[0];
+    farSplat.mean = {1e30F, 0.0F, 0.0F};
+    splats.push_back(farSplat);
+    dve::GaussianSplatLodConfig cfg{};
+    cfg.targetCount = 8U;
+    cfg.mergeCellSize = 1e-4F;
+    dve::GaussianSplatLodStats stats{};
+    const auto out = dve::reduce_gaussian_splats_lod(splats, {}, cfg, &stats);
+    if (out.size() > 8U) return fail("LOD output exceeded target with NaN/huge splats");
+    for (const auto& s : out) {
+        if (!std::isfinite(s.mean.x) || !std::isfinite(s.mean.y) || !std::isfinite(s.mean.z)) {
+            return fail("LOD output contains non-finite mean");
+        }
+    }
+    return true;
+}
+
 }  // namespace
 
 int main() {
     if (!test_moment_matched_merging_exactness()) return 1;
     if (!test_visibility_pruning_and_budget_reduction()) return 1;
-    std::cout << "[gaussian_splat_lod_test] All 2 tests passed.\n";
+    if (!test_nan_mean_and_huge_spread()) return 1;
+    std::cout << "[gaussian_splat_lod_test] All 3 tests passed.\n";
     return 0;
 }

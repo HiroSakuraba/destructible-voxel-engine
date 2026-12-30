@@ -126,7 +126,14 @@ struct PainterLayer {
     std::vector<float> paintMetallic{};
     std::vector<float> paintHeight{};
     std::vector<Float3> paintEmission{};
-    std::vector<float> paintAlpha{};  // [0, 1] stroke coverage
+    std::vector<float> paintAlpha{};  // [0, 1] stroke coverage (max of the per-channel alphas)
+    // Per-channel stroke coverage: a stroke masked to one channel must not
+    // make the other channels' default values opaque in flatten().
+    std::vector<float> paintAlphaAlbedo{};
+    std::vector<float> paintAlphaRoughness{};
+    std::vector<float> paintAlphaMetallic{};
+    std::vector<float> paintAlphaHeight{};
+    std::vector<float> paintAlphaEmission{};
 };
 
 struct PainterBrushStroke {

@@ -1,0 +1,73 @@
+DVE_PRESETS 1
+
+preset snow-plate
+about A plain six-sided ice plate, grown in dry cold air
+tags snow ice crystal winter simple hexagon
+make snow:plate
+voxel 0.002
+
+preset snow-ringed-plate
+about A broad plate with rings of terraces, like tree rings in ice
+tags snow ice crystal winter terraces
+make snow:plate ridges=1 lean=0.1 thickness=0.6
+voxel 0.002
+
+preset snow-stellar
+about A six-armed star with short side branches
+tags snow ice crystal winter star classic
+make snow:star
+voxel 0.002
+
+preset snow-dendrite
+about A branching snowflake, the shape on winter cards
+tags snow snowflake ice crystal winter classic branches
+make snow:dendrite
+voxel 0.002
+
+preset snow-fern
+about A feathery flake with side branches all along its arms
+tags snow snowflake ice crystal winter fern lace
+make snow:fern
+voxel 0.002
+
+preset snow-plate-tips
+about Thin arms with side branches, each ending in a six-sided plate
+tags snow snowflake ice crystal winter stellar plates classic
+make snow:dendrite change_at=0.55 later_humidity=0.25
+voxel 0.002
+
+preset snow-broad-tips
+about A small branching star whose arms end in broad six-sided plates
+tags snow snowflake ice crystal winter sectored flower
+make snow:dendrite change_at=0.4 later_humidity=0.05
+voxel 0.002
+
+preset snow-twelve-arms
+about Two plates joined and turned, giving twelve arms
+tags snow snowflake ice crystal winter double rare
+make snow:dendrite second=0.85 turn=30
+voxel 0.002
+
+preset snow-rimed
+about A flake that fell through cloud and picked up frozen droplets
+tags snow ice crystal winter rime graupel rough
+make snow:dendrite rime=0.12 imperfections=0.4
+voxel 0.002
+
+preset snow-needle
+about A thin ice needle, grown just below freezing
+tags snow ice crystal winter needle long
+make snow:needle
+voxel 0.002
+
+preset snow-column
+about A six-sided ice column, grown in very cold air
+tags snow ice crystal winter column prism
+make snow:column
+voxel 0.002
+
+preset snow-capped-column
+about A column with a plate on each end, like a cotton reel
+tags snow ice crystal winter column cap rare
+make snow:column temperature=-6 change_at=0.55 later_temperature=-15 later_humidity=0.6
+voxel 0.002

@@ -21,6 +21,12 @@ constexpr float kInvPi = 0.31830988618379067154F;
 [[nodiscard]] Float3 saturate3(const Float3& v) noexcept {
     return {saturate(v.x), saturate(v.y), saturate(v.z)};
 }
+[[nodiscard]] float finite_or(float x, float fallback) noexcept {
+    return std::isfinite(x) ? x : fallback;
+}
+[[nodiscard]] float clamp_finite(float x, float lo, float hi, float fallback) noexcept {
+    return std::clamp(finite_or(x, fallback), lo, hi);
+}
 [[nodiscard]] Float3 add3(const Float3& a, const Float3& b) noexcept {
     return {a.x + b.x, a.y + b.y, a.z + b.z};
 }
@@ -48,9 +54,9 @@ constexpr float kInvPi = 0.31830988618379067154F;
 }
 
 [[nodiscard]] float dielectric_f0(float ior, float iorLevel) noexcept {
-    const float safeIor = std::max(ior, 1.0001F);
+    const float safeIor = clamp_finite(ior, 1.0001F, 4.0F, 1.5F);
     const float r = (safeIor - 1.0F) / (safeIor + 1.0F);
-    return saturate(r * r * std::clamp(2.0F * iorLevel, 0.0F, 2.0F));
+    return saturate(r * r * clamp_finite(2.0F * iorLevel, 0.0F, 2.0F, 1.0F));
 }
 
 [[nodiscard]] float fresnel_schlick_scalar(float f0, float cosTheta) noexcept {
@@ -58,8 +64,11 @@ constexpr float kInvPi = 0.31830988618379067154F;
 }
 
 void roughness_to_alpha(float roughness, float anisotropy, float& ax, float& ay) noexcept {
-    const float r2 = std::max(roughness * roughness, 1e-4F);
-    const float aniso = std::clamp(anisotropy, 0.0F, 0.99F);
+    // NaN roughness/anisotropy dials must not poison the BRDF: std::max and
+    // std::clamp both pass NaN through.
+    const float r = clamp_finite(roughness, 0.0F, 1.0F, 0.3F);
+    const float r2 = std::max(r * r, 1e-4F);
+    const float aniso = clamp_finite(anisotropy, 0.0F, 0.99F, 0.0F);
     const float aspect = std::sqrt(std::max(1.0F - 0.9F * aniso, 1e-4F));
     ax = std::clamp(r2 / aspect, 1e-4F, 1.0F);
     ay = std::clamp(r2 * aspect, 1e-4F, 1.0F);
@@ -124,7 +133,7 @@ void roughness_to_alpha(float roughness, float anisotropy, float& ax, float& ay)
 }
 
 [[nodiscard]] float d_charlie(float roughness, float NoH) noexcept {
-    const float r = std::max(roughness, 0.04F);
+    const float r = clamp_finite(roughness, 0.04F, 1.0F, 0.5F);
     const float invR = 1.0F / r;
     const float sin2H = std::max(1.0F - NoH * NoH, 0.0F);
     return (2.0F + invR) * std::pow(sin2H, 0.5F * invR) / (2.0F * kPi);
@@ -191,13 +200,14 @@ Float3 openpbr_thin_film_fresnel(
     float cosThetaI,
     float thicknessNm,
     float filmIor) noexcept {
-    const float nFilm = std::max(filmIor, 1.01F);
-    const float sin2T = std::max(0.0F, (1.0F - cosThetaI * cosThetaI) / (nFilm * nFilm));
+    const float nFilm = clamp_finite(filmIor, 1.01F, 4.0F, 1.5F);
+    const float cosI = saturate(cosThetaI);
+    const float sin2T = std::max(0.0F, (1.0F - cosI * cosI) / (nFilm * nFilm));
     const float cosThetaT = std::sqrt(std::max(1.0F - sin2T, 1e-4F));
-    const float opd = 2.0F * nFilm * std::max(thicknessNm, 0.0F) * cosThetaT;
+    const float opd = 2.0F * nFilm * clamp_finite(thicknessNm, 0.0F, 1e5F, 400.0F) * cosThetaT;
 
     const float r01 = (1.0F - nFilm) / (1.0F + nFilm);
-    const float R01 = fresnel_schlick_scalar(r01 * r01, cosThetaI);
+    const float R01 = fresnel_schlick_scalar(r01 * r01, cosI);
     const float r01Amp = std::sqrt(saturate(R01));
 
     auto eval_ch = [&](float baseVal, float lambdaNm) {
@@ -309,10 +319,11 @@ Float3 evaluate_openpbr_surface(
         totalBrdf = add3(fuzzBrdf, scale3(coatedBrdf, 1.0F - fuzzAlb));
     }
 
+    auto finite_nonneg = [](float v) { return std::isfinite(v) ? std::max(v, 0.0F) : 0.0F; };
     return {
-        std::max(totalBrdf.x * NoL, 0.0F),
-        std::max(totalBrdf.y * NoL, 0.0F),
-        std::max(totalBrdf.z * NoL, 0.0F),
+        finite_nonneg(totalBrdf.x * NoL),
+        finite_nonneg(totalBrdf.y * NoL),
+        finite_nonneg(totalBrdf.z * NoL),
     };
 }
 
@@ -349,7 +360,8 @@ float pdf_openpbr_surface(
         pdfCoat = d_ggx_aniso(H, N, T, B, cax, cay) * NoH / std::max(4.0F * VoH, 1e-6F);
     }
 
-    return wDiff * pdfDiff + wSpec * pdfSpec + wCoat * pdfCoat;
+    const float pdf = wDiff * pdfDiff + wSpec * pdfSpec + wCoat * pdfCoat;
+    return std::isfinite(pdf) ? std::max(pdf, 0.0F) : 0.0F;
 }
 
 OpenPbrBsdfSample sample_openpbr_surface(
@@ -364,13 +376,14 @@ OpenPbrBsdfSample sample_openpbr_surface(
     OpenPbrBsdfSample out{};
     if (dot3(N, V) <= 1e-5F) return out;
 
-    const float s1 = std::clamp(u1, 1e-5F, 1.0F - 1e-5F);
-    const float s2 = std::clamp(u2, 1e-5F, 1.0F - 1e-5F);
+    const float s1 = clamp_finite(u1, 1e-5F, 1.0F - 1e-5F, 0.5F);
+    const float s2 = clamp_finite(u2, 1e-5F, 1.0F - 1e-5F, 0.5F);
+    const float lobe = clamp_finite(uLobe, 0.0F, 1.0F - 1e-6F, 0.0F);
     float wDiff = 0.0F, wSpec = 0.0F, wCoat = 0.0F;
     compute_lobe_weights(p, wDiff, wSpec, wCoat);
 
     Float3 L{};
-    if (uLobe < wDiff) {
+    if (lobe < wDiff) {
         // Cosine-weighted hemisphere sample
         const float r = std::sqrt(s1);
         const float phi = 2.0F * kPi * s2;
@@ -380,7 +393,7 @@ OpenPbrBsdfSample sample_openpbr_surface(
         L = normalize3(add3(add3(scale3(T, x), scale3(B, y)), scale3(N, z)));
     } else {
         float ax = 0.09F, ay = 0.09F;
-        if (uLobe < wDiff + wSpec) {
+        if (lobe < wDiff + wSpec) {
             roughness_to_alpha(p.specularRoughness, p.specularRoughnessAnisotropy, ax, ay);
         } else {
             roughness_to_alpha(p.coatRoughness, p.coatRoughnessAnisotropy, ax, ay);

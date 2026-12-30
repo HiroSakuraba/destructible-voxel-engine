@@ -64,11 +64,39 @@ bool test_hull_wake_and_wet_rock() {
     return true;
 }
 
+
+// Regression (#312 review): NaN config dials and extreme hull velocity.
+bool test_nan_config_and_extreme_hull() {
+    const float qnan = std::numeric_limits<float>::quiet_NaN();
+    dve::WhitewaterConfig cfg{};
+    cfg.crestEmitThreshold = qnan;
+    cfg.sprayDrag = qnan;
+    cfg.bubbleBuoyancyAccel = qnan;
+    dve::WhitewaterSystem ww(cfg);
+    if (ww.emit_breaking_zone({0.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 0.0F}, 0.5F, 0.9F, 60U) == 0U) {
+        return fail("NaN crest threshold blocked all emission");
+    }
+    dve::HullWakeEmitter hull{};
+    hull.velocity = {1e30F, 0.0F, 0.0F};
+    hull.draftMeters = qnan;
+    (void)ww.emit_hull_wake(hull, 1.0F / 60.0F);
+    auto field = [](float, float) { return dve::WaterFieldSample{0.0F, {0.0F, 0.0F, 0.0F}, 0.0F, 0.0F}; };
+    for (int i = 0; i < 30; ++i) (void)ww.step(1.0F / 60.0F, field);
+    for (const auto& p : ww.particles()) {
+        if (!std::isfinite(p.position.x) || !std::isfinite(p.position.y) || !std::isfinite(p.position.z) ||
+            !std::isfinite(p.velocity.x) || !std::isfinite(p.velocity.y) || !std::isfinite(p.velocity.z)) {
+            return fail("NaN config / extreme hull poisoned particle state");
+        }
+    }
+    return true;
+}
+
 }  // namespace
 
 int main() {
     if (!test_spray_bubble_foam_lifecycle()) return 1;
     if (!test_hull_wake_and_wet_rock()) return 1;
-    std::cout << "[water_whitewater_test] All 2 tests passed.\n";
+    if (!test_nan_config_and_extreme_hull()) return 1;
+    std::cout << "[water_whitewater_test] All 3 tests passed.\n";
     return 0;
 }

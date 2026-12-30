@@ -158,9 +158,14 @@ void ComputeRadianceHashKey(
     float camDist = length(worldPos - cameraPos);
     float lodFloat = floor(log2(max(camDist * 0.25F, 1.0F)));
     uint lodLevel = uint(clamp(lodFloat, 0.0F, 12.0F));
-    float cellSize = max(baseCellSize, 1e-3F) * exp2(float(lodLevel));
+    float safeCell = (baseCellSize == baseCellSize) ? clamp(baseCellSize, 1e-3F, 1e4F) : 0.25F;
+    float cellSize = safeCell * exp2(float(lodLevel));
 
-    int3 cell = int3(floor(worldPos / cellSize));
+    float3 cellF = worldPos / cellSize;
+    cellF = float3((cellF.x == cellF.x) ? clamp(cellF.x, -1e8F, 1e8F) : 0.0F,
+                   (cellF.y == cellF.y) ? clamp(cellF.y, -1e8F, 1e8F) : 0.0F,
+                   (cellF.z == cellF.z) ? clamp(cellF.z, -1e8F, 1e8F) : 0.0F);
+    int3 cell = int3(floor(cellF));
     // Quantize normal to 6 principal cube faces for directional cache coherence
     float3 an = abs(worldNormal);
     uint nFace = 0U;
@@ -176,7 +181,7 @@ void ComputeRadianceHashKey(
                               uint(cell.z) * 83492791U ^ (lodLevel * 2654435761U) ^ (nFace * 1597334677U));
     uint h1 = RadianceHashMix(uint(cell.x) * 0x9e3779b1U ^ uint(cell.y) * 0x85ebca77U ^
                               uint(cell.z) * 0xc2b2ae3dU ^ ((lodLevel << 4U) | nFace));
-    hashBucket = h0;
+    hashBucket = h0 & 16383U; // matches the CPU radiance cache table size
     checksum = max(h1, 1U); // 0 reserved for empty slot
 }
 
@@ -185,8 +190,10 @@ uint ComputeAdaptiveSpp(float luminanceVariance, float motionPixels, uint minSpp
     float varNorm = saturate(sqrt(max(luminanceVariance, 0.0F)) * 2.5F);
     float motNorm = saturate(motionPixels * 0.125F);
     float need = max(varNorm, motNorm);
-    float sppF = lerp(float(minSpp), float(maxSpp), need);
-    return clamp(uint(round(sppF)), minSpp, maxSpp);
+    uint loSpp = min(minSpp, maxSpp);
+    uint hiSpp = max(minSpp, maxSpp);
+    float sppF = lerp(float(loSpp), float(hiSpp), need);
+    return clamp(uint(round(sppF)), loSpp, hiSpp);
 }
 
 #endif // DVE_RESTIR_PATH_TRACER_HLSLI

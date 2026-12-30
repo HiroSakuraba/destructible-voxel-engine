@@ -1,6 +1,7 @@
 #include "dve/restir_path_tracer.hpp"
 
 #include <cmath>
+#include <limits>
 #include <iostream>
 #include <algorithm>
 #include <cstddef>
@@ -178,11 +179,55 @@ bool test_oidn_guides_and_indirect_color_bleeding() {
     return true;
 }
 
+
+// Regression (#312 review): sky indirect light survives the ReSTIR GI path,
+// and inverted SPP / NaN radius dials do not UB.
+bool test_sky_gi_and_bad_config_dials() {
+    dve::PtScene scene{};
+    scene.skyZenith = {2.0F, 2.0F, 2.0F};
+    scene.skyHorizon = {2.0F, 2.0F, 2.0F};
+    dve::OpenPbrSurfaceParams floorMat{};
+    floorMat.baseColor = {0.8F, 0.8F, 0.8F};
+    floorMat.specularRoughness = 0.9F;
+    scene.triangles.push_back({{-5.0F, 0.0F, -5.0F}, {5.0F, 0.0F, -5.0F}, {5.0F, 0.0F, 5.0F},
+                               {0.0F, 1.0F, 0.0F}, floorMat});
+    scene.triangles.push_back({{-5.0F, 0.0F, -5.0F}, {5.0F, 0.0F, 5.0F}, {-5.0F, 0.0F, 5.0F},
+                               {0.0F, 1.0F, 0.0F}, floorMat});
+    dve::ReSTIRPathTracerConfig cfg{};
+    cfg.width = 16U;
+    cfg.height = 16U;
+    cfg.minSpp = 8U;   // inverted on purpose
+    cfg.maxSpp = 1U;
+    cfg.spatialRadiusPixels = std::numeric_limits<float>::quiet_NaN();
+    cfg.cacheBaseCellSize = std::numeric_limits<float>::quiet_NaN();
+    dve::ReSTIRPathTracer tracer(cfg);
+    dve::PtCamera cam{};
+    cam.position = {0.0F, 2.0F, 2.0F};
+    cam.lookAt = {0.0F, 0.0F, 0.0F};
+    const auto frame = tracer.render_frame(scene, cam);
+    double lum = 0.0;
+    for (const auto& px : frame.beautyHdr) {
+        if (!std::isfinite(px.x) || !std::isfinite(px.y) || !std::isfinite(px.z)) {
+            return fail("bad config dials produced non-finite beauty");
+        }
+        lum += px.x + px.y + px.z;
+    }
+    // No lights: any floor brightness is sky indirect through ReSTIR GI.
+    // (Sky pixels themselves also contribute, so require clearly more than
+    // the dark result the dropped-sky bug produced on the floor rows.)
+    if (lum / static_cast<double>(frame.beautyHdr.size()) < 0.5) {
+        std::cerr << "meanLum=" << lum / static_cast<double>(frame.beautyHdr.size()) << "\n";
+        return fail("sky indirect light missing under ReSTIR GI");
+    }
+    return true;
+}
+
 }  // namespace
 
 int main() {
     if (!test_restir_di_variance_reduction()) return 1;
     if (!test_oidn_guides_and_indirect_color_bleeding()) return 1;
-    std::cout << "[restir_path_tracer_test] All 2 tests passed.\n";
+    if (!test_sky_gi_and_bad_config_dials()) return 1;
+    std::cout << "[restir_path_tracer_test] All 3 tests passed.\n";
     return 0;
 }

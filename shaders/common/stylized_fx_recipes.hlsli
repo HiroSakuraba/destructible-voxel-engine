@@ -32,8 +32,12 @@ float EvaluateSnowSparkleGlint(
     float trackDepth01,
     uint seed
 ) {
-    float density = max(crystalDensity, 1.0F);
-    int3 cell = int3(floor(worldPos * density));
+    float density = (crystalDensity == crystalDensity) ? clamp(crystalDensity, 1.0F, 5000.0F) : 100.0F;
+    float3 cellF = worldPos * density;
+    cellF = float3((cellF.x == cellF.x) ? clamp(cellF.x, -1e8F, 1e8F) : 0.0F,
+                   (cellF.y == cellF.y) ? clamp(cellF.y, -1e8F, 1e8F) : 0.0F,
+                   (cellF.z == cellF.z) ? clamp(cellF.z, -1e8F, 1e8F) : 0.0F);
+    int3 cell = int3(floor(cellF));
     uint h0 = FxHash3(cell, seed);
     uint h1 = FxHash3(cell, seed ^ 0x9e3779b9U);
     uint h2 = FxHash3(cell, seed ^ 0x51a7e3U);

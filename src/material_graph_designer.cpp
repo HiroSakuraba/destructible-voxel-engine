@@ -19,6 +19,24 @@ constexpr float kTwoPi = 6.28318530717958647692F;
     return std::clamp(x, 0.0F, 1.0F);
 }
 
+// Node dials are user/author controlled: sanitize before any clamp or
+// float->int cast, because std::clamp/std::max pass NaN through and casting
+// NaN/inf/huge floats to int is undefined behaviour.
+[[nodiscard]] float finite_or(float x, float fallback) noexcept {
+    return std::isfinite(x) ? x : fallback;
+}
+[[nodiscard]] float clamp_finite(float x, float lo, float hi, float fallback) noexcept {
+    return std::clamp(finite_or(x, fallback), lo, hi);
+}
+[[nodiscard]] int int_dial(float x, int lo, int hi, int fallback) noexcept {
+    return static_cast<int>(std::round(
+        clamp_finite(x, static_cast<float>(lo), static_cast<float>(hi), static_cast<float>(fallback))));
+}
+[[nodiscard]] bool texture_consistent(const DesignerTexture2D& t) noexcept {
+    return t.width > 0U && t.height > 0U &&
+           t.rgb.size() >= static_cast<std::size_t>(t.width) * t.height;
+}
+
 [[nodiscard]] int wrap_int(int v, int period) noexcept {
     if (period <= 0) return 0;
     const int r = v % period;
@@ -61,8 +79,8 @@ constexpr float kTwoPi = 6.28318530717958647692F;
 
 // Tileable 2D periodic gradient Perlin noise in [0, 1].
 [[nodiscard]] float periodic_perlin(float u, float v, int px, int py, std::uint32_t seed) noexcept {
-    const int periodX = std::max(px, 1);
-    const int periodY = std::max(py, 1);
+    const int periodX = std::clamp(px, 1, 4096);
+    const int periodY = std::clamp(py, 1, 4096);
     const float fx = u * static_cast<float>(periodX);
     const float fy = v * static_cast<float>(periodY);
     const int ix = static_cast<int>(std::floor(fx));
@@ -98,16 +116,16 @@ constexpr float kTwoPi = 6.28318530717958647692F;
     float sum = 0.0F;
     float norm = 0.0F;
     float amp = 1.0F;
-    int freqX = std::max(baseX, 1);
-    int freqY = std::max(baseY, 1);
+    int freqX = std::clamp(baseX, 1, 512);
+    int freqY = std::clamp(baseY, 1, 512);
     const int safeOct = std::clamp(octaves, 1, 8);
-    const float pers = std::clamp(persistence, 0.1F, 0.9F);
+    const float pers = clamp_finite(persistence, 0.1F, 0.9F, 0.5F);
     for (int o = 0; o < safeOct; ++o) {
         sum += amp * periodic_perlin(u, v, freqX, freqY, seed + static_cast<std::uint32_t>(o) * 0x9e3779b9U);
         norm += amp;
         amp *= pers;
-        freqX *= 2;
-        freqY *= 2;
+        freqX = std::min(freqX * 2, 4096);
+        freqY = std::min(freqY * 2, 4096);
     }
     return norm > 0.0F ? saturate(sum / norm) : 0.5F;
 }
@@ -120,13 +138,13 @@ constexpr float kTwoPi = 6.28318530717958647692F;
     int mode,
     float jitter,
     std::uint32_t seed) noexcept {
-    const int cxN = std::max(cellsX, 1);
-    const int cyN = std::max(cellsY, 1);
+    const int cxN = std::clamp(cellsX, 1, 512);
+    const int cyN = std::clamp(cellsY, 1, 512);
     const float px = u * static_cast<float>(cxN);
     const float py = v * static_cast<float>(cyN);
     const int ix = static_cast<int>(std::floor(px));
     const int iy = static_cast<int>(std::floor(py));
-    const float j = std::clamp(jitter, 0.0F, 1.0F);
+    const float j = clamp_finite(jitter, 0.0F, 1.0F, 0.5F);
 
     float f1 = 1e9F;
     float f2 = 1e9F;
@@ -185,29 +203,36 @@ constexpr float kTwoPi = 6.28318530717958647692F;
     return saturate(lerp(a, r, saturate(m)));
 }
 
-[[nodiscard]] Float3 sample_gradient(const std::vector<DesignerGradientStop>& stops, float t) noexcept {
+[[nodiscard]] Float3 sample_gradient(const std::vector<DesignerGradientStop>& stops, float tIn) noexcept {
+    const float t = saturate(tIn);
+    auto stop_color = [](const DesignerGradientStop& stop) {
+        return Float3{saturate(stop.color.x), saturate(stop.color.y), saturate(stop.color.z)};
+    };
     if (stops.empty()) return {t, t, t};
-    if (stops.size() == 1 || t <= stops.front().position) return stops.front().color;
-    if (t >= stops.back().position) return stops.back().color;
+    if (stops.size() == 1 || t <= finite_or(stops.front().position, 0.0F)) return stop_color(stops.front());
+    if (t >= finite_or(stops.back().position, 1.0F)) return stop_color(stops.back());
     for (std::size_t i = 0; i + 1 < stops.size(); ++i) {
-        if (t >= stops[i].position && t <= stops[i + 1].position) {
-            const float span = std::max(stops[i + 1].position - stops[i].position, 1e-5F);
-            return lerp3(stops[i].color, stops[i + 1].color, (t - stops[i].position) / span);
+        const float p0 = finite_or(stops[i].position, 0.0F);
+        const float p1 = finite_or(stops[i + 1].position, 1.0F);
+        if (t >= p0 && t <= p1) {
+            const float span = std::max(p1 - p0, 1e-5F);
+            return lerp3(stop_color(stops[i]), stop_color(stops[i + 1]), saturate((t - p0) / span));
         }
     }
-    return stops.back().color;
+    return stop_color(stops.back());
 }
 
 [[nodiscard]] DesignerTexture2D compute_height_to_normal(const DesignerTexture2D& hTex, float strength) {
     const std::uint32_t w = hTex.width;
     const std::uint32_t h = hTex.height;
     auto out = make_tex(w, h, {0.0F, 0.0F, 1.0F});
+    if (!texture_consistent(hTex)) return out;
     auto at = [&](int x, int y) {
         const int wx = wrap_int(x, static_cast<int>(w));
         const int wy = wrap_int(y, static_cast<int>(h));
         return luma(hTex.rgb[static_cast<std::size_t>(wy) * w + static_cast<std::size_t>(wx)]);
     };
-    const float s = std::max(strength, 0.01F);
+    const float s = clamp_finite(strength, 0.01F, 64.0F, 1.5F);
     for (std::uint32_t y = 0; y < h; ++y) {
         for (std::uint32_t x = 0; x < w; ++x) {
             const int ix = static_cast<int>(x);
@@ -229,8 +254,9 @@ constexpr float kTwoPi = 6.28318530717958647692F;
     const std::uint32_t w = hTex.width;
     const std::uint32_t h = hTex.height;
     auto out = make_tex(w, h, {1.0F, 1.0F, 1.0F});
-    const int rad = std::clamp(static_cast<int>(std::round(radiusPx)), 1, 12);
-    const float str = std::max(intensity, 0.0F);
+    if (!texture_consistent(hTex)) return out;
+    const int rad = int_dial(radiusPx, 1, 12, 4);
+    const float str = clamp_finite(intensity, 0.0F, 16.0F, 0.85F);
     auto at = [&](int x, int y) {
         return luma(hTex.rgb[static_cast<std::size_t>(wrap_int(y, static_cast<int>(h))) * w +
                              static_cast<std::size_t>(wrap_int(x, static_cast<int>(w)))]);
@@ -263,6 +289,8 @@ constexpr float kTwoPi = 6.28318530717958647692F;
     const std::uint32_t w = hTex.width;
     const std::uint32_t h = hTex.height;
     auto out = make_tex(w, h, {0.5F, 0.5F, 0.5F});
+    if (!texture_consistent(hTex)) return out;
+    const float safeStrength = clamp_finite(strength, -64.0F, 64.0F, 1.0F);
     auto at = [&](int x, int y) {
         return luma(hTex.rgb[static_cast<std::size_t>(wrap_int(y, static_cast<int>(h))) * w +
                              static_cast<std::size_t>(wrap_int(x, static_cast<int>(w)))]);
@@ -273,7 +301,7 @@ constexpr float kTwoPi = 6.28318530717958647692F;
             const int iy = static_cast<int>(y);
             const float center = at(ix, iy);
             const float avg = 0.25F * (at(ix + 1, iy) + at(ix - 1, iy) + at(ix, iy + 1) + at(ix, iy - 1));
-            const float curv = saturate(0.5F + (center - avg) * strength * 4.0F);
+            const float curv = saturate(0.5F + (center - avg) * safeStrength * 4.0F);
             out.rgb[static_cast<std::size_t>(y) * w + x] = {curv, curv, curv};
         }
     }
@@ -284,6 +312,7 @@ constexpr float kTwoPi = 6.28318530717958647692F;
     const std::uint32_t w = in.width;
     const std::uint32_t h = in.height;
     const int r = std::clamp(radius, 1, 12);
+    if (!texture_consistent(in)) return make_tex(w, h);
     auto tmp = make_tex(w, h);
     auto out = make_tex(w, h);
     const float invCount = 1.0F / static_cast<float>(2 * r + 1);
@@ -342,7 +371,7 @@ struct ImageStats {
     if (n == 0) return st;
     double mr = 0.0, mg = 0.0, mb = 0.0;
     for (const auto& c : tex.rgb) {
-        mr += c.x; mg += c.y; mb += c.z;
+        mr += finite_or(c.x, 0.0F); mg += finite_or(c.y, 0.0F); mb += finite_or(c.z, 0.0F);
     }
     st.mean = {
         static_cast<float>(mr / static_cast<double>(n)),
@@ -351,9 +380,12 @@ struct ImageStats {
     };
     double vr = 0.0, vg = 0.0, vb = 0.0;
     for (const auto& c : tex.rgb) {
-        vr += static_cast<double>((c.x - st.mean.x) * (c.x - st.mean.x));
-        vg += static_cast<double>((c.y - st.mean.y) * (c.y - st.mean.y));
-        vb += static_cast<double>((c.z - st.mean.z) * (c.z - st.mean.z));
+        const float dx = finite_or(c.x, 0.0F) - st.mean.x;
+        const float dy = finite_or(c.y, 0.0F) - st.mean.y;
+        const float dz = finite_or(c.z, 0.0F) - st.mean.z;
+        vr += static_cast<double>(dx * dx);
+        vg += static_cast<double>(dy * dy);
+        vb += static_cast<double>(dz * dz);
     }
     st.stdDev = {
         static_cast<float>(std::sqrt(vr / static_cast<double>(n))),
@@ -361,6 +393,7 @@ struct ImageStats {
         static_cast<float>(std::sqrt(vb / static_cast<double>(n))),
     };
     double ge = 0.0;
+    if (!texture_consistent(tex)) return st;
     for (std::uint32_t y = 0; y < tex.height; ++y) {
         const std::uint32_t yn = (y + 1U) % tex.height;
         for (std::uint32_t x = 0; x < tex.width; ++x) {
@@ -377,8 +410,10 @@ struct ImageStats {
 
 }  // namespace
 
-Float3 DesignerTexture2D::sample_periodic(float u, float v) const noexcept {
-    if (width == 0 || height == 0 || rgb.empty()) return {};
+Float3 DesignerTexture2D::sample_periodic(float uIn, float vIn) const noexcept {
+    if (!texture_consistent(*this)) return {};
+    const float u = finite_or(uIn, 0.0F);
+    const float v = finite_or(vIn, 0.0F);
     const float fu = (u - std::floor(u)) * static_cast<float>(width);
     const float fv = (v - std::floor(v)) * static_cast<float>(height);
     const int x0 = wrap_int(static_cast<int>(std::floor(fu)), static_cast<int>(width));
@@ -428,8 +463,8 @@ void MaterialDesignerGraph::set_outputs(
 }
 
 MaterialDesignerOutputs MaterialDesignerGraph::evaluate(std::uint32_t width, std::uint32_t height) const {
-    const std::uint32_t w = std::max(width, 1U);
-    const std::uint32_t h = std::max(height, 1U);
+    const std::uint32_t w = std::clamp(width, 1U, 4096U);
+    const std::uint32_t h = std::clamp(height, 1U, 4096U);
     std::unordered_map<std::uint32_t, DesignerTexture2D> cache;
 
     auto eval_node = [&](auto&& self, std::uint32_t id, int depth) -> const DesignerTexture2D& {
@@ -447,9 +482,9 @@ MaterialDesignerOutputs MaterialDesignerGraph::evaluate(std::uint32_t width, std
                 break;
 
             case DesignerNodeKind::PerlinFbm: {
-                const int sx = std::max(static_cast<int>(std::round(n.scaleX)), 1);
-                const int sy = std::max(static_cast<int>(std::round(n.scaleY)), 1);
-                const int oct = std::clamp(static_cast<int>(std::round(n.param0)), 1, 8);
+                const int sx = int_dial(n.scaleX, 1, 512, 4);
+                const int sy = int_dial(n.scaleY, 1, 512, 4);
+                const int oct = int_dial(n.param0, 1, 8, 4);
                 for (std::uint32_t y = 0; y < h; ++y) {
                     const float v = (static_cast<float>(y) + 0.5F) * invH;
                     for (std::uint32_t x = 0; x < w; ++x) {
@@ -462,9 +497,9 @@ MaterialDesignerOutputs MaterialDesignerGraph::evaluate(std::uint32_t width, std
             }
 
             case DesignerNodeKind::WorleyCellular: {
-                const int sx = std::max(static_cast<int>(std::round(n.scaleX)), 1);
-                const int sy = std::max(static_cast<int>(std::round(n.scaleY)), 1);
-                const int mode = static_cast<int>(std::round(n.param2));
+                const int sx = int_dial(n.scaleX, 1, 512, 4);
+                const int sy = int_dial(n.scaleY, 1, 512, 4);
+                const int mode = int_dial(n.param2, 0, 2, 0);
                 for (std::uint32_t y = 0; y < h; ++y) {
                     const float v = (static_cast<float>(y) + 0.5F) * invH;
                     for (std::uint32_t x = 0; x < w; ++x) {
@@ -477,11 +512,11 @@ MaterialDesignerOutputs MaterialDesignerGraph::evaluate(std::uint32_t width, std
             }
 
             case DesignerNodeKind::BrickTile: {
-                const int cols = std::max(static_cast<int>(std::round(n.scaleX)), 1);
-                const int rows = std::max(static_cast<int>(std::round(n.scaleY)), 1);
-                const float mortar = std::clamp(n.param0, 0.005F, 0.4F);
-                const float bevel = std::clamp(n.param1, 0.005F, 0.4F);
-                const float rowShift = n.param2;
+                const int cols = int_dial(n.scaleX, 1, 512, 4);
+                const int rows = int_dial(n.scaleY, 1, 512, 4);
+                const float mortar = clamp_finite(n.param0, 0.005F, 0.4F, 0.08F);
+                const float bevel = clamp_finite(n.param1, 0.005F, 0.4F, 0.06F);
+                const float rowShift = clamp_finite(n.param2, -8.0F, 8.0F, 0.5F);
                 const float jitter = saturate(n.param3);
                 for (std::uint32_t y = 0; y < h; ++y) {
                     const float v = (static_cast<float>(y) + 0.5F) * invH * static_cast<float>(rows);
@@ -505,11 +540,11 @@ MaterialDesignerOutputs MaterialDesignerGraph::evaluate(std::uint32_t width, std
             }
 
             case DesignerNodeKind::Scratches: {
-                const int count = std::clamp(static_cast<int>(std::round(n.scaleX * 12.0F)), 4, 256);
-                const float scratchLen = std::clamp(n.param0, 0.03F, 0.5F);
-                const float scratchWidth = std::clamp(n.param1, 0.002F, 0.04F);
-                const float baseAngle = n.param2;
-                const float angleSpread = n.param3;
+                const int count = int_dial(n.scaleX * 12.0F, 4, 256, 48);
+                const float scratchLen = clamp_finite(n.param0, 0.03F, 0.5F, 0.2F);
+                const float scratchWidth = clamp_finite(n.param1, 0.002F, 0.04F, 0.01F);
+                const float baseAngle = clamp_finite(n.param2, -64.0F, 64.0F, 0.0F);
+                const float angleSpread = clamp_finite(n.param3, -64.0F, 64.0F, 0.5F);
                 std::fill(tex.rgb.begin(), tex.rgb.end(), Float3{0.0F, 0.0F, 0.0F});
                 for (int i = 0; i < count; ++i) {
                     const std::uint32_t hi = hash_u32(n.seed ^ static_cast<std::uint32_t>(i * 7919));
@@ -546,8 +581,8 @@ MaterialDesignerOutputs MaterialDesignerGraph::evaluate(std::uint32_t width, std
             }
 
             case DesignerNodeKind::WoodGrain: {
-                const float rings = std::max(n.scaleX, 1.0F);
-                const float warp = n.param0;
+                const float rings = clamp_finite(n.scaleX, 1.0F, 512.0F, 8.0F);
+                const float warp = clamp_finite(n.param0, -8.0F, 8.0F, 0.5F);
                 const float fiber = n.param1;
                 for (std::uint32_t y = 0; y < h; ++y) {
                     const float v = (static_cast<float>(y) + 0.5F) * invH;
@@ -564,9 +599,9 @@ MaterialDesignerOutputs MaterialDesignerGraph::evaluate(std::uint32_t width, std
             }
 
             case DesignerNodeKind::Weave: {
-                const int threadsX = std::max(static_cast<int>(std::round(n.scaleX)), 2);
-                const int threadsY = std::max(static_cast<int>(std::round(n.scaleY)), 2);
-                const float tightness = std::clamp(n.param0, 0.2F, 0.98F);
+                const int threadsX = int_dial(n.scaleX, 2, 512, 16);
+                const int threadsY = int_dial(n.scaleY, 2, 512, 16);
+                const float tightness = clamp_finite(n.param0, 0.2F, 0.98F, 0.8F);
                 for (std::uint32_t y = 0; y < h; ++y) {
                     const float v = (static_cast<float>(y) + 0.5F) * invH * static_cast<float>(threadsY);
                     const int iy = static_cast<int>(std::floor(v));
@@ -587,9 +622,9 @@ MaterialDesignerOutputs MaterialDesignerGraph::evaluate(std::uint32_t width, std
             }
 
             case DesignerNodeKind::Splatter: {
-                const int count = std::clamp(static_cast<int>(std::round(n.scaleX * 8.0F)), 4, 256);
-                const float radius = std::clamp(n.param0, 0.01F, 0.25F);
-                const float softness = std::clamp(n.param1, 0.05F, 1.0F);
+                const int count = int_dial(n.scaleX * 8.0F, 4, 256, 32);
+                const float radius = clamp_finite(n.param0, 0.01F, 0.25F, 0.05F);
+                const float softness = clamp_finite(n.param1, 0.05F, 1.0F, 0.5F);
                 std::fill(tex.rgb.begin(), tex.rgb.end(), Float3{0.0F, 0.0F, 0.0F});
                 for (int i = 0; i < count; ++i) {
                     const std::uint32_t hi = hash_u32(n.seed ^ static_cast<std::uint32_t>(i * 6271));
@@ -621,9 +656,10 @@ MaterialDesignerOutputs MaterialDesignerGraph::evaluate(std::uint32_t width, std
                 const auto& src = self(self, n.inputA, depth + 1);
                 const auto& warpMap = self(self, n.inputB, depth + 1);
                 if (src.rgb.empty()) break;
-                const float intensity = n.param0;
-                const float dirX = std::cos(n.param1);
-                const float dirY = std::sin(n.param1);
+                const float intensity = clamp_finite(n.param0, -4.0F, 4.0F, 0.25F);
+                const float warpAngle = clamp_finite(n.param1, -64.0F, 64.0F, 0.0F);
+                const float dirX = std::cos(warpAngle);
+                const float dirY = std::sin(warpAngle);
                 for (std::uint32_t y = 0; y < h; ++y) {
                     const float v = (static_cast<float>(y) + 0.5F) * invH;
                     for (std::uint32_t x = 0; x < w; ++x) {
@@ -640,9 +676,9 @@ MaterialDesignerOutputs MaterialDesignerGraph::evaluate(std::uint32_t width, std
                 const auto& src = self(self, n.inputA, depth + 1);
                 const auto& slope = self(self, n.inputB, depth + 1);
                 if (src.rgb.empty()) break;
-                const float intensity = std::clamp(n.param0, 0.0F, 0.25F);
-                const int samples = std::clamp(static_cast<int>(std::round(n.param2)), 2, 16);
-                const int mode = static_cast<int>(std::round(n.param1));  // 0=avg, 1=min, 2=max
+                const float intensity = clamp_finite(n.param0, 0.0F, 0.25F, 0.05F);
+                const int samples = int_dial(n.param2, 2, 16, 8);
+                const int mode = int_dial(n.param1, 0, 2, 0);  // 0=avg, 1=min, 2=max
                 const float epsU = invW;
                 const float epsV = invH;
                 for (std::uint32_t y = 0; y < h; ++y) {
@@ -697,9 +733,9 @@ MaterialDesignerOutputs MaterialDesignerGraph::evaluate(std::uint32_t width, std
             case DesignerNodeKind::Levels: {
                 const auto& src = self(self, n.inputA, depth + 1);
                 if (src.rgb.empty()) break;
-                const float inLow = n.param2;
-                const float inHigh = std::max(n.param3, inLow + 1e-4F);
-                const float gamma = std::max(n.param1, 0.05F);
+                const float inLow = clamp_finite(n.param2, -4.0F, 4.0F, 0.0F);
+                const float inHigh = std::max(clamp_finite(n.param3, -4.0F, 8.0F, 1.0F), inLow + 1e-4F);
+                const float gamma = clamp_finite(n.param1, 0.05F, 16.0F, 1.0F);
                 const float outLow = n.colorA.x;
                 const float outHigh = n.colorB.x;
                 auto map_ch = [&](float c) {
@@ -724,7 +760,7 @@ MaterialDesignerOutputs MaterialDesignerGraph::evaluate(std::uint32_t width, std
             case DesignerNodeKind::Blur: {
                 const auto& src = self(self, n.inputA, depth + 1);
                 if (!src.rgb.empty()) {
-                    tex = compute_blur(src, static_cast<int>(std::round(n.param0)));
+                    tex = compute_blur(src, int_dial(n.param0, 1, 12, 1));
                 }
                 break;
             }
@@ -735,7 +771,7 @@ MaterialDesignerOutputs MaterialDesignerGraph::evaluate(std::uint32_t width, std
                 const auto& mask = self(self, n.inputMask, depth + 1);
                 if (a.rgb.empty() && b.rgb.empty()) break;
                 const float opacity = saturate(n.param0);
-                const float contrast = std::max(n.param3, 0.01F);
+                const float contrast = clamp_finite(n.param3, 0.01F, 16.0F, 0.15F);
                 for (std::size_t i = 0; i < tex.rgb.size(); ++i) {
                     const Float3 ca = a.rgb.empty() ? n.colorA : a.rgb[i];
                     const Float3 cb = b.rgb.empty() ? n.colorB : b.rgb[i];
@@ -793,37 +829,41 @@ MaterialDesignerOutputs MaterialDesignerGraph::evaluate(std::uint32_t width, std
     out.height = h;
     const std::size_t count = static_cast<std::size_t>(w) * h;
 
-    out.albedo = (albedoOut_ != DesignerNode::kNone)
+    // A stale/bogus output id must fall back to the defaults, never index the
+    // empty texture eval_node returns for an unknown id.
+    auto valid_output = [&](std::uint32_t id) { return id != DesignerNode::kNone && id < nodes_.size(); };
+    auto fill_scalar = [&](std::vector<float>& dst, const DesignerTexture2D& tex) {
+        if (tex.rgb.size() < count) return;
+        for (std::size_t i = 0; i < count; ++i) dst[i] = saturate(luma(tex.rgb[i]));
+    };
+
+    out.albedo = valid_output(albedoOut_)
                      ? eval_node(eval_node, albedoOut_, 0)
                      : make_tex(w, h, {0.5F, 0.5F, 0.5F});
+    if (!texture_consistent(out.albedo)) out.albedo = make_tex(w, h, {0.5F, 0.5F, 0.5F});
 
-    const auto& hTex = (heightOut_ != DesignerNode::kNone)
+    const auto& hTex = valid_output(heightOut_)
                            ? eval_node(eval_node, heightOut_, 0)
                            : make_tex(w, h, {0.5F, 0.5F, 0.5F});
-    out.heightMap.resize(count);
-    for (std::size_t i = 0; i < count; ++i) out.heightMap[i] = saturate(luma(hTex.rgb[i]));
+    out.heightMap.assign(count, 0.5F);
+    fill_scalar(out.heightMap, hTex);
 
-    out.normal = (normalOut_ != DesignerNode::kNone)
+    out.normal = valid_output(normalOut_)
                      ? eval_node(eval_node, normalOut_, 0)
                      : compute_height_to_normal(hTex, 1.5F);
+    if (!texture_consistent(out.normal)) out.normal = compute_height_to_normal(hTex, 1.5F);
 
-    const auto& aoTex = (aoOut_ != DesignerNode::kNone)
+    const auto& aoTex = valid_output(aoOut_)
                             ? eval_node(eval_node, aoOut_, 0)
                             : compute_height_to_ao(hTex, 4.0F, 0.85F);
-    out.ao.resize(count);
-    for (std::size_t i = 0; i < count; ++i) out.ao[i] = saturate(luma(aoTex.rgb[i]));
+    out.ao.assign(count, 1.0F);
+    fill_scalar(out.ao, aoTex);
 
     out.roughness.assign(count, 0.5F);
-    if (roughnessOut_ != DesignerNode::kNone) {
-        const auto& rTex = eval_node(eval_node, roughnessOut_, 0);
-        for (std::size_t i = 0; i < count; ++i) out.roughness[i] = saturate(luma(rTex.rgb[i]));
-    }
+    if (valid_output(roughnessOut_)) fill_scalar(out.roughness, eval_node(eval_node, roughnessOut_, 0));
 
     out.metallic.assign(count, 0.0F);
-    if (metallicOut_ != DesignerNode::kNone) {
-        const auto& mTex = eval_node(eval_node, metallicOut_, 0);
-        for (std::size_t i = 0; i < count; ++i) out.metallic[i] = saturate(luma(mTex.rgb[i]));
-    }
+    if (valid_output(metallicOut_)) fill_scalar(out.metallic, eval_node(eval_node, metallicOut_, 0));
     return out;
 }
 
@@ -1030,8 +1070,15 @@ MaterialFitResult fit_material_graph_to_target(
     res.initialLoss = bestLoss;
 
     std::vector<float> stepSizes(tunables.size());
+    std::vector<float> boundLo(tunables.size());
+    std::vector<float> boundHi(tunables.size());
     for (std::size_t i = 0; i < tunables.size(); ++i) {
-        stepSizes[i] = 0.25F * (tunables[i].maxVal - tunables[i].minVal);
+        float lo = finite_or(tunables[i].minVal, 0.0F);
+        float hi = finite_or(tunables[i].maxVal, 1.0F);
+        if (hi < lo) std::swap(lo, hi);
+        boundLo[i] = lo;
+        boundHi[i] = hi;
+        stepSizes[i] = 0.25F * (hi - lo);
     }
 
     for (std::uint32_t iter = 0; iter < maxIterations; ++iter) {
@@ -1046,7 +1093,7 @@ MaterialFitResult fit_material_graph_to_target(
 
             float bestLocalVal = orig;
             for (float dir : {1.0F, -1.0F}) {
-                const float cand = std::clamp(orig + dir * step, tunables[i].minVal, tunables[i].maxVal);
+                const float cand = std::clamp(finite_or(orig, boundLo[i]) + dir * step, boundLo[i], boundHi[i]);
                 if (std::abs(cand - orig) < 1e-6F) continue;
                 val = cand;
                 const float loss = evaluate_loss();

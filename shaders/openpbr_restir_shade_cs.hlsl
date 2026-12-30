@@ -31,6 +31,11 @@ DVE_LIVE_BIND(3,0) RWStructuredBuffer<float4> gRadianceOut : register(u0);
 DVE_LIVE_BIND(4,0) RWStructuredBuffer<ReSTIRReservoir> gReservoirsOut : register(u1);
 DVE_LIVE_BIND(5,0) RWStructuredBuffer<uint2> gRadianceHashKeys : register(u2);
 
+float3 SafeNormalize(float3 v, float3 fallback) {
+    float lenSq = dot(v, v);
+    return (lenSq > 1e-12F && lenSq == lenSq) ? v * rsqrt(lenSq) : fallback;
+}
+
 [numthreads(64, 1, 1)]
 void main(uint3 tid : SV_DispatchThreadID) {
     uint idx = tid.x;
@@ -39,21 +44,23 @@ void main(uint3 tid : SV_DispatchThreadID) {
     }
 
     OpenPbrShadeInputGpu inp = gSurfaceInputs[idx];
-    float3 N = normalize(inp.normalMetalness.xyz);
-    float3 T = normalize(inp.tangentCoat.xyz);
-    float3 B = normalize(cross(N, T));
-    float3 V = normalize(inp.viewFuzz.xyz);
-    float3 L = normalize(gSunDirIntensity.xyz);
+    float3 N = SafeNormalize(inp.normalMetalness.xyz, float3(0.0F, 1.0F, 0.0F));
+    float3 T = SafeNormalize(inp.tangentCoat.xyz, float3(1.0F, 0.0F, 0.0F));
+    float3 B = SafeNormalize(cross(N, T), float3(0.0F, 0.0F, 1.0F));
+    float3 V = SafeNormalize(inp.viewFuzz.xyz, float3(0.0F, 0.0F, 1.0F));
+    float3 L = SafeNormalize(gSunDirIntensity.xyz, float3(0.0F, 1.0F, 0.0F));
 
     OpenPbrSurfaceParams mat = DefaultOpenPbrSurfaceParams();
     mat.baseColor = inp.baseColorThinFilm.rgb;
     mat.baseMetalness = saturate(inp.normalMetalness.w);
-    mat.specularRoughness = clamp(inp.worldPosRoughness.w, 0.04F, 1.0F);
+    mat.specularRoughness = (inp.worldPosRoughness.w == inp.worldPosRoughness.w)
+        ? clamp(inp.worldPosRoughness.w, 0.04F, 1.0F) : 0.3F;
     mat.thinFilmWeight = saturate(inp.baseColorThinFilm.w);
     mat.coatWeight = saturate(inp.tangentCoat.w);
     mat.fuzzWeight = saturate(inp.viewFuzz.w);
 
-    float3 direct = EvaluateOpenPbrSurface(mat, N, T, B, V, L) * gSunDirIntensity.w;
+    float sunIntensity = (gSunDirIntensity.w == gSunDirIntensity.w) ? max(gSunDirIntensity.w, 0.0F) : 0.0F;
+    float3 direct = EvaluateOpenPbrSurface(mat, N, T, B, V, L) * sunIntensity;
 
     ReSTIRReservoir prev = gPrevReservoirs[idx];
     ReSTIRReservoir cur = EmptyReSTIRReservoir();
@@ -66,7 +73,8 @@ void main(uint3 tid : SV_DispatchThreadID) {
     uint chk = 0U;
     ComputeRadianceHashKey(inp.worldPosRoughness.xyz, N, gCameraPosCellSize.xyz, max(gCameraPosCellSize.w, 0.05F), bucket, chk);
     uint adaptiveSpp = ComputeAdaptiveSpp(ReSTIRLuminance(direct) * 0.05F, 0.0F, max(gMinSpp, 1U), max(gMaxSpp, 1U));
-    gRadianceHashKeys[idx] = uint2(bucket, chk ^ adaptiveSpp);
+    (void)adaptiveSpp; // reported through the CPU path; kept for parity checks
+    gRadianceHashKeys[idx] = uint2(bucket, chk); // checksum identity must not depend on SPP
 
     float ditherFactor = 1.0F;
     if (gEnableDither != 0U) {

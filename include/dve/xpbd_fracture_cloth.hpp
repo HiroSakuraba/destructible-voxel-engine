@@ -64,7 +64,7 @@ public:
     //   holdStiffness > 0  -> soft spring hold (N/m) toward target position
     void set_vertex_hold(std::uint32_t vertexIndex, float holdStiffness, const Float3& targetPos) noexcept;
 
-    void set_fabric(const ClothFabricSpec& spec) noexcept { fabric_ = spec; }
+    void set_fabric(const ClothFabricSpec& spec) noexcept;  // sanitizes non-finite dials
     [[nodiscard]] const ClothFabricSpec& fabric() const noexcept { return fabric_; }
 
     ClothStepStats step(

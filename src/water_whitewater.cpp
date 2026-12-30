@@ -26,6 +26,11 @@ WhitewaterSystem::WhitewaterSystem(WhitewaterConfig config) noexcept
     : config_(config), rngState_(config.seed ? config.seed : 1U) {
     config_.maxParticles = std::clamp(config_.maxParticles, 64U, 262144U);
     config_.gravity = std::clamp(finite_or(config_.gravity, 9.81F), 0.1F, 50.0F);
+    config_.crestEmitThreshold = saturate(config_.crestEmitThreshold);
+    config_.sprayDrag = std::clamp(finite_or(config_.sprayDrag, 0.35F), 0.0F, 100.0F);
+    config_.bubbleBuoyancyAccel = std::clamp(finite_or(config_.bubbleBuoyancyAccel, 3.8F), -50.0F, 50.0F);
+    config_.foamDecayRate = std::clamp(finite_or(config_.foamDecayRate, 0.35F), 0.0F, 100.0F);
+    config_.wetRockDryRate = std::clamp(finite_or(config_.wetRockDryRate, 0.08F), 0.0F, 100.0F);
 }
 
 std::uint32_t WhitewaterSystem::emit_breaking_zone(
@@ -90,8 +95,8 @@ std::uint32_t WhitewaterSystem::emit_breaking_zone(
 
 std::uint32_t WhitewaterSystem::emit_hull_wake(const HullWakeEmitter& hull, float dtSeconds) {
     const float dt = std::clamp(finite_or(dtSeconds, 0.0F), 0.0F, 0.1F);
-    const float vx = finite_or(hull.velocity.x, 0.0F);
-    const float vz = finite_or(hull.velocity.z, 0.0F);
+    const float vx = std::clamp(finite_or(hull.velocity.x, 0.0F), -1e4F, 1e4F);
+    const float vz = std::clamp(finite_or(hull.velocity.z, 0.0F), -1e4F, 1e4F);
     const float speed = std::sqrt(vx * vx + vz * vz);
     if (speed < 0.4F || dt <= 0.0F) return 0U;
 
@@ -100,8 +105,8 @@ std::uint32_t WhitewaterSystem::emit_hull_wake(const HullWakeEmitter& hull, floa
     const float rightX = -dirZ;
     const float rightZ = dirX;
     const float halfBeam = std::clamp(finite_or(hull.beamWidthMeters, 2.0F) * 0.5F, 0.1F, 40.0F);
-    const std::uint32_t count = std::min<std::uint32_t>(
-        static_cast<std::uint32_t>(std::ceil(speed * dt * 18.0F)), 64U);
+    const std::uint32_t count = static_cast<std::uint32_t>(
+        std::clamp(std::ceil(speed * dt * 18.0F), 0.0F, 64.0F));
 
     std::uint32_t emitted = 0U;
     for (std::uint32_t i = 0U; i < count; ++i) {
@@ -111,7 +116,7 @@ std::uint32_t WhitewaterSystem::emit_hull_wake(const HullWakeEmitter& hull, floa
         p.kind = (i % 3U == 0U) ? WhitewaterParticleKind::Bubble : WhitewaterParticleKind::Foam;
         p.position = {
             finite_or(hull.position.x, 0.0F) + rightX * (side * halfBeam * (0.7F + 0.3F * next_rand(rngState_))),
-            finite_or(hull.position.y, 0.0F) - (p.kind == WhitewaterParticleKind::Bubble ? 0.35F * hull.draftMeters : 0.0F),
+            finite_or(hull.position.y, 0.0F) - (p.kind == WhitewaterParticleKind::Bubble ? 0.35F * std::clamp(finite_or(hull.draftMeters, 0.8F), 0.0F, 100.0F) : 0.0F),
             finite_or(hull.position.z, 0.0F) + rightZ * (side * halfBeam * (0.7F + 0.3F * next_rand(rngState_))),
         };
         // Kelvin wake angle spreads outward ~19.5 deg

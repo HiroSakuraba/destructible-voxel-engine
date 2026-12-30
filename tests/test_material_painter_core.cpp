@@ -1,6 +1,8 @@
 #include "dve/material_painter_core.hpp"
 
 #include <cmath>
+#include <algorithm>
+#include <limits>
 #include <iostream>
 #include <vector>
 #include <cstddef>
@@ -162,11 +164,63 @@ bool test_layer_stack_and_seam_free_3d_brush() {
     return true;
 }
 
+
+// Regression (#312 review): bad mesh indices, NaN brush, per-channel stroke mask.
+bool test_bad_indices_nan_brush_and_channel_mask() {
+    const float qnan = std::numeric_limits<float>::quiet_NaN();
+    auto mesh = make_uv_cube();
+    mesh.idx.push_back(999999U);
+    mesh.idx.push_back(0U);
+    mesh.idx.push_back(1U);
+    dve::MeshBakeConfig cfg{};
+    cfg.width = 48U;
+    cfg.height = 48U;
+    cfg.aoRays = 4U;
+    cfg.thicknessRays = 4U;
+    const auto maps = dve::bake_mesh_maps(mesh.view(), cfg);
+    std::size_t covered = 0U;
+    for (auto c : maps.coverage) covered += c ? 1U : 0U;
+    if (covered == 0U) return fail("bake with one bad triangle lost all coverage");
+
+    dve::MaterialPainterDocument doc(maps);
+    const auto paintId = doc.add_paint_layer("Masked");
+    dve::PainterBrushStroke nanStroke{};
+    nanStroke.worldCenter = {0.0F, 0.5F, 0.0F};
+    nanStroke.radius = qnan;
+    if (doc.stamp_brush_3d(paintId, nanStroke) != 0U) return fail("NaN brush stamped texels");
+    nanStroke.radius = 0.3F;
+    nanStroke.worldCenter = {qnan, qnan, qnan};
+    if (doc.stamp_brush_3d(paintId, nanStroke) != 0U) return fail("NaN brush center stamped texels");
+
+    // Roughness-only stroke: albedo must stay at the flatten default (0.5),
+    // roughness must move toward the stroke value somewhere covered.
+    dve::PainterBrushStroke roughOnly{};
+    roughOnly.worldCenter = {0.0F, 0.5F, 0.0F};
+    roughOnly.worldNormal = {0.0F, 1.0F, 0.0F};
+    roughOnly.radius = 0.3F;
+    roughOnly.hardness = 1.0F;
+    roughOnly.albedo = {1.0F, 0.0F, 0.0F};
+    roughOnly.roughness = 0.05F;
+    roughOnly.channelMask = dve::kPaintRoughness;
+    if (doc.stamp_brush_3d(paintId, roughOnly) == 0U) return fail("roughness-only stroke stamped nothing");
+    const auto flat = doc.flatten();
+    float minRough = 1.0F;
+    for (std::size_t i = 0; i < flat.albedo.size(); ++i) {
+        if (std::abs(flat.albedo[i].x - 0.5F) > 1e-4F) {
+            return fail("roughness-only stroke leaked into albedo channel");
+        }
+        minRough = std::min(minRough, flat.roughness[i]);
+    }
+    if (minRough > 0.3F) return fail("roughness-only stroke did not change roughness");
+    return true;
+}
+
 }  // namespace
 
 int main() {
     if (!test_mesh_bake_and_smart_masks()) return 1;
     if (!test_layer_stack_and_seam_free_3d_brush()) return 1;
-    std::cout << "[material_painter_core_test] All 2 tests passed.\n";
+    if (!test_bad_indices_nan_brush_and_channel_mask()) return 1;
+    std::cout << "[material_painter_core_test] All 3 tests passed.\n";
     return 0;
 }

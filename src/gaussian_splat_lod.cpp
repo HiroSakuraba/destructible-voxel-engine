@@ -52,7 +52,8 @@ std::vector<float> compute_splat_visibility_importance(
         const float rad = splat_radius_approx(s);
         if (views.empty()) {
             // View-agnostic importance: opacity * volume^(2/3)
-            scores[i] = alpha * rad * rad;
+            const float score = alpha * rad * rad;
+            scores[i] = std::isfinite(score) ? score : 0.0F;
             continue;
         }
         float maxScreenContrib = 0.0F;
@@ -72,7 +73,7 @@ std::vector<float> compute_splat_visibility_importance(
             const float solidAngle = (rad * rad) / distSq;
             maxScreenContrib = std::max(maxScreenContrib, alpha * solidAngle);
         }
-        scores[i] = maxScreenContrib;
+        scores[i] = std::isfinite(maxScreenContrib) ? maxScreenContrib : 0.0F;
     }
     return scores;
 }
@@ -150,6 +151,11 @@ std::vector<GaussianSplat3D> reduce_gaussian_splats_lod(
     const float minFoot = std::max(finite_or(config.minScreenFootprint, 0.0F), 0.0F);
     working.reserve(splats.size());
     for (std::size_t i = 0U; i < splats.size(); ++i) {
+        if (!std::isfinite(splats[i].mean.x) || !std::isfinite(splats[i].mean.y) ||
+            !std::isfinite(splats[i].mean.z)) {
+            ++stats.prunedCount;
+            continue;
+        }
         if (saturate(splats[i].opacity) < minOp || importance[i] < minFoot) {
             ++stats.prunedCount;
             continue;
@@ -184,11 +190,14 @@ std::vector<GaussianSplat3D> reduce_gaussian_splats_lod(
         std::unordered_map<CellKey, std::vector<GaussianSplat3D>, CellKeyHash> buckets;
         buckets.reserve(working.size());
         const float invCell = 1.0F / std::max(cellSize, 1e-5F);
+        auto cell_coord = [&](float v) {
+            return static_cast<int>(std::floor(std::clamp(finite_or(v, 0.0F), -1e8F, 1e8F)));
+        };
         for (const auto& s : working) {
             const CellKey key{
-                static_cast<int>(std::floor((s.mean.x - bMin.x) * invCell)),
-                static_cast<int>(std::floor((s.mean.y - bMin.y) * invCell)),
-                static_cast<int>(std::floor((s.mean.z - bMin.z) * invCell)),
+                cell_coord((s.mean.x - bMin.x) * invCell),
+                cell_coord((s.mean.y - bMin.y) * invCell),
+                cell_coord((s.mean.z - bMin.z) * invCell),
             };
             buckets[key].push_back(s);
         }

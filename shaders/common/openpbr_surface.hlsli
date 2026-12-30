@@ -140,8 +140,10 @@ float3 OpenPbrThinFilmFresnel(float3 baseF, float cosThetaI, float thicknessNm, 
 }
 
 void OpenPbrRoughnessToAlpha(float roughness, float anisotropy, out float ax, out float ay) {
-    float r2 = max(roughness * roughness, 1e-4F);
-    float aniso = clamp(anisotropy, 0.0F, 0.99F);
+    // HLSL clamp() NaN behaviour is undefined; guard NaN dials explicitly.
+    float r = (roughness == roughness) ? clamp(roughness, 0.0F, 1.0F) : 0.3F;
+    float r2 = max(r * r, 1e-4F);
+    float aniso = (anisotropy == anisotropy) ? clamp(anisotropy, 0.0F, 0.99F) : 0.0F;
     float aspect = sqrt(max(1.0F - 0.9F * aniso, 1e-4F));
     ax = clamp(r2 / aspect, 1e-4F, 1.0F);
     ay = clamp(r2 * aspect, 1e-4F, 1.0F);
@@ -184,7 +186,7 @@ float3 OpenPbrEvaluateDiffuseEON(float3 albedo, float roughness, float3 N, float
 
 // Charlie microfiber grazing sheen/fuzz lobe (Estevez & Kulla).
 float OpenPbrD_Charlie(float roughness, float NoH) {
-    float r = max(roughness, 0.04F);
+    float r = (roughness == roughness) ? clamp(roughness, 0.04F, 1.0F) : 0.5F;
     float invR = 1.0F / r;
     float sin2H = max(1.0F - NoH * NoH, 0.0F);
     return (2.0F + invR) * pow(sin2H, 0.5F * invR) / (2.0F * DVE_OPENPBR_PI);

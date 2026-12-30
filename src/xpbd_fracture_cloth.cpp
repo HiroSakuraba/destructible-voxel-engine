@@ -9,6 +9,19 @@ namespace dve {
 namespace {
 
 [[nodiscard]] float finite_or(float x, float fb) noexcept { return std::isfinite(x) ? x : fb; }
+[[nodiscard]] float clamp_finite(float x, float lo, float hi, float fb) noexcept {
+    return std::clamp(finite_or(x, fb), lo, hi);
+}
+[[nodiscard]] ClothFabricSpec sanitize_fabric(ClothFabricSpec spec) noexcept {
+    spec.arealDensityKgPerM2 = clamp_finite(spec.arealDensityKgPerM2, 0.01F, 10.0F, 0.18F);
+    spec.stretchCompliance = clamp_finite(spec.stretchCompliance, 0.0F, 1.0F, 1e-5F);
+    spec.bendCompliance = clamp_finite(spec.bendCompliance, 0.0F, 1.0F, 2e-3F);
+    spec.airDragCoeff = clamp_finite(spec.airDragCoeff, 0.0F, 10.0F, 0.45F);
+    spec.airLiftCoeff = clamp_finite(spec.airLiftCoeff, 0.0F, 10.0F, 0.15F);
+    spec.tearStrainThreshold = clamp_finite(spec.tearStrainThreshold, 0.0F, 100.0F, 0.35F);
+    spec.damping = clamp_finite(spec.damping, 0.0F, 10.0F, 0.02F);
+    return spec;
+}
 [[nodiscard]] Float3 add3(const Float3& a, const Float3& b) noexcept { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
 [[nodiscard]] Float3 sub3(const Float3& a, const Float3& b) noexcept { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
 [[nodiscard]] Float3 scale3(const Float3& a, float s) noexcept { return {a.x * s, a.y * s, a.z * s}; }
@@ -101,6 +114,10 @@ XpbdClothMesh XpbdClothMesh::make_grid(
         }
     }
     return m;
+}
+
+void XpbdClothMesh::set_fabric(const ClothFabricSpec& spec) noexcept {
+    fabric_ = sanitize_fabric(spec);
 }
 
 void XpbdClothMesh::set_vertex_hold(std::uint32_t vertexIndex, float holdStiffness, const Float3& targetPos) noexcept {
@@ -254,16 +271,18 @@ std::vector<FractureShard> compute_brittle_fracture_shards(const BrittleFracture
         std::max(finite_or(req.bodyMin.z, -0.5F), finite_or(req.bodyMax.z, 0.5F)),
     };
     const Float3 span{
-        std::max(bMax.x - bMin.x, 0.02F),
-        std::max(bMax.y - bMin.y, 0.02F),
-        std::max(bMax.z - bMin.z, 0.02F),
+        std::clamp(bMax.x - bMin.x, 0.02F, 1e4F),
+        std::clamp(bMax.y - bMin.y, 0.02F, 1e4F),
+        std::clamp(bMax.z - bMin.z, 0.02F, 1e4F),
     };
+    const Float3 impactPoint{finite_or(req.impactPoint.x, 0.0F), finite_or(req.impactPoint.y, 0.0F),
+                             finite_or(req.impactPoint.z, 0.0F)};
     const float totalVol = span.x * span.y * span.z;
     const float shardVol = totalVol / static_cast<float>(count);
     const float density = std::clamp(finite_or(req.densityKgPerM3, 2400.0F), 10.0F, 25000.0F);
     const float baseRadius = std::cbrt(shardVol) * 0.5F;
-    const float impulse = std::max(finite_or(req.impactImpulseNs, 0.0F), 0.0F);
-    const float toughness = std::max(finite_or(req.materialToughness, 1.0F), 0.01F);
+    const float impulse = clamp_finite(req.impactImpulseNs, 0.0F, 1e9F, 0.0F);
+    const float toughness = clamp_finite(req.materialToughness, 0.01F, 1e9F, 1.0F);
     const Float3 impDir = normalize_or(req.impactDirection, {0.0F, 0.0F, -1.0F});
 
     std::uint32_t rng = req.seed ? req.seed : 1U;
@@ -285,7 +304,7 @@ std::vector<FractureShard> compute_brittle_fracture_shards(const BrittleFracture
         };
         sh.massKg = std::max(density * shardVol * (0.75F + 0.5F * next_rand(rng)), 0.02F);
 
-        const Float3 fromImp = sub3(sh.center, req.impactPoint);
+        const Float3 fromImp = sub3(sh.center, impactPoint);
         const float dist = len3(fromImp);
         const float localStress = impulse / (dist * dist + 0.15F);
         sh.stressRatio = localStress / toughness;

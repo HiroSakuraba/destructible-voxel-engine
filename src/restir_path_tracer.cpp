@@ -17,6 +17,35 @@ constexpr float kTwoPi = 6.28318530717958647692F;
     if (!std::isfinite(x)) return 0.0F;
     return std::clamp(x, 0.0F, 1.0F);
 }
+[[nodiscard]] float finite_or(float x, float fallback) noexcept {
+    return std::isfinite(x) ? x : fallback;
+}
+[[nodiscard]] float clamp_finite(float x, float lo, float hi, float fallback) noexcept {
+    return std::clamp(finite_or(x, fallback), lo, hi);
+}
+[[nodiscard]] bool finite3(const Float3& v) noexcept {
+    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+}
+[[nodiscard]] Float3 saturate3(const Float3& v) noexcept {
+    return {saturate(v.x), saturate(v.y), saturate(v.z)};
+}
+[[nodiscard]] Float3 finite_nonneg3(const Float3& v) noexcept {
+    auto ch = [](float x) { return std::isfinite(x) ? std::max(x, 0.0F) : 0.0F; };
+    return {ch(v.x), ch(v.y), ch(v.z)};
+}
+void sanitize_config(ReSTIRPathTracerConfig& c) noexcept {
+    c.width = std::clamp(c.width, 1U, 4096U);
+    c.height = std::clamp(c.height, 1U, 4096U);
+    c.initialLightCandidates = std::clamp(c.initialLightCandidates, 1U, 256U);
+    c.spatialNeighbors = std::min(c.spatialNeighbors, 256U);
+    c.spatialRadiusPixels = clamp_finite(c.spatialRadiusPixels, 0.0F, 256.0F, 12.0F);
+    c.maxTemporalM = std::min(c.maxTemporalM, 10000U);
+    c.maxBounces = std::min(c.maxBounces, 32U);
+    c.minSpp = std::clamp(c.minSpp, 1U, 64U);
+    c.maxSpp = std::clamp(c.maxSpp, c.minSpp, 256U);
+    c.cacheBaseCellSize = clamp_finite(c.cacheBaseCellSize, 1e-3F, 1e4F, 0.25F);
+    c.maxReservoirW = clamp_finite(c.maxReservoirW, 0.0F, 1e4F, 25.0F);
+}
 [[nodiscard]] Float3 add3(const Float3& a, const Float3& b) noexcept { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
 [[nodiscard]] Float3 sub3(const Float3& a, const Float3& b) noexcept { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
 [[nodiscard]] Float3 mul3(const Float3& a, const Float3& b) noexcept { return {a.x * b.x, a.y * b.y, a.z * b.z}; }
@@ -282,14 +311,14 @@ bool merge_reservoir(
 WorldRadianceHashCache::WorldRadianceHashCache(std::uint32_t tableSizePow2, float baseCellSize)
     : table_(next_pow2(tableSizePow2)),
       mask_(static_cast<std::uint32_t>(table_.size() - 1U)),
-      baseCellSize_(std::max(baseCellSize, 1e-3F)) {}
+      baseCellSize_(clamp_finite(baseCellSize, 1e-3F, 1e4F, 0.25F)) {}
 
 void WorldRadianceHashCache::clear() noexcept {
     for (auto& c : table_) c = {};
 }
 
 void WorldRadianceHashCache::decay(float retainFactor) noexcept {
-    const float f = std::clamp(retainFactor, 0.0F, 1.0F);
+    const float f = clamp_finite(retainFactor, 0.0F, 1.0F, 0.95F);
     for (auto& c : table_) {
         if (c.sampleCount > 0U) {
             c.radianceSum = scale3(c.radianceSum, f);
@@ -308,14 +337,18 @@ void WorldRadianceHashCache::compute_key(
     const Float3& cameraPos,
     std::uint32_t& bucket,
     std::uint32_t& checksum) const noexcept {
-    const float camDist = len3(sub3(worldPos, cameraPos));
+    const float camDist = finite_or(len3(sub3(worldPos, cameraPos)), 0.0F);
     const float lodFloat = std::floor(std::log2(std::max(camDist * 0.25F, 1.0F)));
-    const std::uint32_t lod = static_cast<std::uint32_t>(std::clamp(lodFloat, 0.0F, 12.0F));
+    const std::uint32_t lod = static_cast<std::uint32_t>(clamp_finite(lodFloat, 0.0F, 12.0F, 0.0F));
     const float cellSize = baseCellSize_ * std::exp2(static_cast<float>(lod));
 
-    const int cx = static_cast<int>(std::floor(worldPos.x / cellSize));
-    const int cy = static_cast<int>(std::floor(worldPos.y / cellSize));
-    const int cz = static_cast<int>(std::floor(worldPos.z / cellSize));
+    // Clamp in float before the int cast (NaN/huge positions are UB otherwise).
+    auto cell_coord = [&](float v) {
+        return static_cast<int>(std::floor(clamp_finite(v / cellSize, -1e8F, 1e8F, 0.0F)));
+    };
+    const int cx = cell_coord(worldPos.x);
+    const int cy = cell_coord(worldPos.y);
+    const int cz = cell_coord(worldPos.z);
 
     const float ax = std::abs(worldNormal.x);
     const float ay = std::abs(worldNormal.y);
@@ -348,7 +381,7 @@ void WorldRadianceHashCache::accumulate(
     const Float3& worldNormal,
     const Float3& cameraPos,
     const Float3& radiance) noexcept {
-    if (!std::isfinite(radiance.x) || !std::isfinite(radiance.y) || !std::isfinite(radiance.z)) return;
+    if (!finite3(radiance) || !finite3(worldPos) || !finite3(worldNormal) || !finite3(cameraPos)) return;
     std::uint32_t bucket = 0U, chk = 0U;
     compute_key(worldPos, worldNormal, cameraPos, bucket, chk);
     // Linear probe up to 4 slots to reduce collisions
@@ -378,6 +411,7 @@ bool WorldRadianceHashCache::lookup(
     const Float3& cameraPos,
     std::uint32_t minSamples,
     Float3& outRadiance) const noexcept {
+    if (!finite3(worldPos) || !finite3(worldNormal) || !finite3(cameraPos)) return false;
     std::uint32_t bucket = 0U, chk = 0U;
     compute_key(worldPos, worldNormal, cameraPos, bucket, chk);
     for (std::uint32_t probe = 0U; probe < 4U; ++probe) {
@@ -402,7 +436,9 @@ std::uint32_t WorldRadianceHashCache::populated_cells() const noexcept {
 
 ReSTIRPathTracer::ReSTIRPathTracer(ReSTIRPathTracerConfig config)
     : config_(config),
-      radianceCache_(16384U, config.cacheBaseCellSize) {}
+      radianceCache_(16384U, clamp_finite(config.cacheBaseCellSize, 1e-3F, 1e4F, 0.25F)) {
+    sanitize_config(config_);
+}
 
 void ReSTIRPathTracer::reset_history() {
     frameIndex_ = 0U;
@@ -415,8 +451,9 @@ void ReSTIRPathTracer::reset_history() {
 }
 
 ReSTIRFrameOutput ReSTIRPathTracer::render_frame(const PtScene& scene, const PtCamera& camera) {
-    const std::uint32_t w = std::max(config_.width, 1U);
-    const std::uint32_t h = std::max(config_.height, 1U);
+    sanitize_config(config_);  // config() is mutable; re-validate dials each frame
+    const std::uint32_t w = config_.width;
+    const std::uint32_t h = config_.height;
     const std::size_t nPixels = static_cast<std::size_t>(w) * h;
 
     if (prevGBuffer_.size() != nPixels) {
@@ -466,8 +503,8 @@ ReSTIRFrameOutput ReSTIRPathTracer::render_frame(const PtScene& scene, const PtC
             const RayHit hit = trace_scene(scene, camera.position, rayDir);
             if (!hit.hit) {
                 const Float3 sky = eval_sky(scene, rayDir);
-                out.beautyHdr[idx] = sky;
-                out.guideAlbedo[idx] = sky;
+                out.beautyHdr[idx] = finite_nonneg3(sky);
+                out.guideAlbedo[idx] = saturate3(sky);
                 out.guideNormal[idx] = scale3(rayDir, -1.0F);
                 continue;
             }
@@ -480,7 +517,7 @@ ReSTIRFrameOutput ReSTIRPathTracer::render_frame(const PtScene& scene, const PtC
             gp.depth = hit.t;
             gp.material = hit.material;
 
-            out.guideAlbedo[idx] = hit.material.baseColor;
+            out.guideAlbedo[idx] = saturate3(hit.material.baseColor);
             out.guideNormal[idx] = hit.normal;
         }
     }
@@ -589,6 +626,9 @@ ReSTIRFrameOutput ReSTIRPathTracer::render_frame(const PtScene& scene, const PtC
     // 4. Multi-Bounce Indirect GI + World-Space Radiance Hash Cache + Adaptive SPP
     std::vector<ReSTIRReservoir> giTemp(nPixels);
     std::vector<Float3> indirectLight(nPixels, Float3{});
+    // Sky seen by bounce-1 rays has no reservoir candidate; keep it separate
+    // so the ReSTIR GI path does not silently drop all sky indirect light.
+    std::vector<Float3> skyIndirect(nPixels, Float3{});
     double sppSum = 0.0;
 
     for (std::size_t idx = 0; idx < nPixels; ++idx) {
@@ -610,6 +650,7 @@ ReSTIRFrameOutput ReSTIRPathTracer::render_frame(const PtScene& scene, const PtC
         Rng rng(hash_mix(config_.seed ^ static_cast<std::uint32_t>(idx * 9157U) ^ (frameIndex_ * 123457U)));
         ReSTIRReservoir giRes{};
         Float3 rawIndirectSum{};
+        Float3 skyIndirectSum{};
 
         for (std::uint32_t s = 0U; s < spp; ++s) {
             // Bounce 1 direction from OpenPBR importance sampling
@@ -624,6 +665,7 @@ ReSTIRFrameOutput ReSTIRPathTracer::render_frame(const PtScene& scene, const PtC
             if (!hit1.hit) {
                 const Float3 sky = eval_sky(scene, bsdf1.direction);
                 rawIndirectSum = add3(rawIndirectSum, mul3(bsdf1.throughput, sky));
+                skyIndirectSum = add3(skyIndirectSum, mul3(bsdf1.throughput, sky));
                 continue;
             }
 
@@ -725,6 +767,7 @@ ReSTIRFrameOutput ReSTIRPathTracer::render_frame(const PtScene& scene, const PtC
                 }
             }
             giTemp[idx] = giRes;
+            skyIndirect[idx] = scale3(skyIndirectSum, 1.0F / static_cast<float>(spp));
         } else {
             indirectLight[idx] = scale3(rawIndirectSum, 1.0F / static_cast<float>(spp));
         }
@@ -772,6 +815,7 @@ ReSTIRFrameOutput ReSTIRPathTracer::render_frame(const PtScene& scene, const PtC
                                                           gp.tangent, gp.bitangent, gp.viewDir, combined.sample);
                     indirectLight[idx] = scale3(c, combined.W);
                 }
+                indirectLight[idx] = add3(indirectLight[idx], finite_nonneg3(skyIndirect[idx]));
             }
 
             const Float3 total = add3(directLight[idx], indirectLight[idx]);

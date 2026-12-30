@@ -5,6 +5,9 @@
 //
 // This file is only glue: argument parsing, the SDL window/texture presenter and the
 // optional audio device. Everything else is platform-neutral in dve_player_runtime.
+#ifdef DVE_HAVE_SNOWFLAKE_GPU
+#include "dve/cryo/snowflake_gpu.hpp"
+#endif
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 
@@ -2044,6 +2047,9 @@ int run(int argc, char** argv) {
 } // namespace
 
 int main(int argc, char** argv) {
+#ifdef DVE_HAVE_SNOWFLAKE_GPU
+    (void)dve::cryo::use_snowflake_gpu(); // without a card the processor grows them
+#endif
     try {
         return run(argc, argv);
     } catch (const std::exception& exception) {

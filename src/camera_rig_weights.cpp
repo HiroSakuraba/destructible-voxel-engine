@@ -311,11 +311,25 @@ std::vector<CameraRigFrame> WeightedCameraRig::record_take(
     }
     const float safeFps = std::clamp(finite_or(fps, 60.0F), 1.0F, 240.0F);
     const float dt = 1.0F / safeFps;
-    const std::size_t nFrames = std::min<std::size_t>(
-        static_cast<std::size_t>(std::ceil((endSeconds - startSeconds) * safeFps)) + 1U, 100000U);
+    // Duration can overflow float even when both endpoints are finite; clamp
+    // in double before any size_t cast.
+    const double duration = static_cast<double>(endSeconds) - static_cast<double>(startSeconds);
+    const std::size_t nFrames = static_cast<std::size_t>(
+        std::min(std::ceil(duration * static_cast<double>(safeFps)) + 1.0, 100000.0));
     frames.reserve(nFrames);
 
-    auto sorted = marks;
+    // A NaN mark time violates std::sort's strict weak ordering (UB); drop
+    // non-finite marks and sanitize the rest.
+    std::vector<CameraShotMark> sorted;
+    sorted.reserve(marks.size());
+    for (auto mark : marks) {
+        if (!std::isfinite(mark.timeSeconds)) continue;
+        mark.position = finite3(mark.position);
+        mark.lookAt = finite3(mark.lookAt);
+        mark.rollRadians = finite_or(mark.rollRadians, 0.0F);
+        sorted.push_back(mark);
+    }
+    if (sorted.empty()) return frames;
     std::sort(sorted.begin(), sorted.end(), [](const CameraShotMark& a, const CameraShotMark& b) {
         return a.timeSeconds < b.timeSeconds;
     });

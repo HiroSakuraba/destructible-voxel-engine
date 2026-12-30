@@ -1,6 +1,7 @@
 #include "dve/openpbr_surface.hpp"
 
 #include <cmath>
+#include <limits>
 #include <iostream>
 #include <cstdint>
 
@@ -134,12 +135,43 @@ bool test_anisotropy_and_reciprocity() {
     return true;
 }
 
+
+// Regression (#312 review): NaN roughness/anisotropy/coat/fuzz dials stay finite.
+bool test_nan_dials_stay_finite() {
+    const float qnan = std::numeric_limits<float>::quiet_NaN();
+    const dve::Float3 N{0.0F, 1.0F, 0.0F};
+    const dve::Float3 T{1.0F, 0.0F, 0.0F};
+    const dve::Float3 B{0.0F, 0.0F, 1.0F};
+    const dve::Float3 V{0.0F, 0.8F, 0.6F};
+    const dve::Float3 L{0.3F, 0.8F, 0.52F};
+    dve::OpenPbrSurfaceParams p{};
+    p.specularRoughness = qnan;
+    p.specularRoughnessAnisotropy = qnan;
+    p.coatWeight = 0.8F;
+    p.coatRoughness = qnan;
+    p.fuzzWeight = 0.8F;
+    p.fuzzRoughness = qnan;
+    p.specularIor = qnan;
+    const auto f = dve::evaluate_openpbr_surface(p, N, T, B, V, L);
+    if (!std::isfinite(f.x) || !std::isfinite(f.y) || !std::isfinite(f.z)) {
+        return fail("NaN OpenPBR dials produced non-finite BRDF");
+    }
+    const float pdf = dve::pdf_openpbr_surface(p, N, T, B, V, L);
+    if (!std::isfinite(pdf) || pdf < 0.0F) return fail("NaN OpenPBR dials produced invalid pdf");
+    const auto sample = dve::sample_openpbr_surface(p, N, T, B, V, qnan, qnan, qnan);
+    if (sample.valid && (!std::isfinite(sample.throughput.x) || !std::isfinite(sample.pdf))) {
+        return fail("NaN sample inputs produced non-finite sample");
+    }
+    return true;
+}
+
 }  // namespace
 
 int main() {
     if (!test_energy_conservation()) return 1;
     if (!test_thin_film_and_fuzz()) return 1;
     if (!test_anisotropy_and_reciprocity()) return 1;
-    std::cout << "[openpbr_surface_test] All 3 tests passed.\n";
+    if (!test_nan_dials_stay_finite()) return 1;
+    std::cout << "[openpbr_surface_test] All 4 tests passed.\n";
     return 0;
 }

@@ -75,10 +75,32 @@ bool test_designer_pack_and_painter_undo_redo() {
     return true;
 }
 
+
+// Regression (#312 review): bake_painter_mesh rejects mismatched normals/UVs
+// and meshes whose triangles are all invalid, without creating a document.
+bool test_bake_rejects_bad_mesh() {
+    dve::EditorMaterialStudio studio;
+    std::vector<dve::Float3> pos{{0.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 0.0F}, {0.0F, 0.0F, 1.0F}};
+    std::vector<dve::Float3> norm{{0.0F, 1.0F, 0.0F}};
+    std::vector<dve::Float2> uv{{0.0F, 0.0F}, {1.0F, 0.0F}, {0.0F, 1.0F}};
+    std::vector<std::uint32_t> idx{0U, 1U, 2U};
+    dve::PainterMeshView bad{pos, norm, uv, idx, {}};
+    if (studio.bake_painter_mesh(bad)) return fail("bake accepted mismatched normals");
+    if (studio.pack_painter_rgba8().has_value()) return fail("failed bake still created a painter document");
+    std::vector<dve::Float3> norm3(3U, {0.0F, 1.0F, 0.0F});
+    std::vector<std::uint32_t> badIdx{0U, 1U, 9999U};
+    dve::PainterMeshView bad2{pos, norm3, uv, badIdx, {}};
+    if (studio.bake_painter_mesh(bad2)) return fail("bake accepted all-invalid triangles");
+    dve::PainterMeshView good{pos, norm3, uv, idx, {}};
+    if (!studio.bake_painter_mesh(good)) return fail("bake rejected a valid triangle");
+    return true;
+}
+
 }  // namespace
 
 int main() {
     if (!test_designer_pack_and_painter_undo_redo()) return 1;
-    std::cout << "[editor_material_studio_test] All 1 tests passed.\n";
+    if (!test_bake_rejects_bad_mesh()) return 1;
+    std::cout << "[editor_material_studio_test] All 2 tests passed.\n";
     return 0;
 }

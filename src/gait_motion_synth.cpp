@@ -198,8 +198,9 @@ std::vector<GaitFramePose> generate_gait_clip(
         const float t = static_cast<float>(i) * dt;
         const float u = std::clamp(t / std::max(dur, 1e-4F), 0.0F, 1.0F);
         GaitSynthParams p{};
-        p.speedMetersPerSec = lerp(finite_or(startSpeedMps, 1.3F), finite_or(endSpeedMps, 1.3F), u);
-        p.bodyHeightMeters = bodyHeightMeters;
+        p.speedMetersPerSec = std::clamp(
+            lerp(finite_or(startSpeedMps, 1.3F), finite_or(endSpeedMps, 1.3F), u), 0.0F, 30.0F);
+        p.bodyHeightMeters = std::clamp(finite_or(bodyHeightMeters, 1.75F), 0.1F, 10.0F);
         auto pose = evaluate_humanoid_gait_pose(t, p);
         if (i > 0U) accumZ += p.speedMetersPerSec * dt;
         pose.rootPosition.z = accumZ;

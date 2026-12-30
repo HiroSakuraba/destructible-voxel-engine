@@ -1,6 +1,7 @@
 #include "dve/xpbd_fracture_cloth.hpp"
 
 #include <cmath>
+#include <limits>
 #include <iostream>
 #include <cstdint>
 
@@ -59,11 +60,36 @@ bool test_brittle_fracture_shards() {
     return true;
 }
 
+
+// Regression (#312 review): NaN fabric spec via set_fabric stays finite.
+bool test_nan_fabric_spec() {
+    const float qnan = std::numeric_limits<float>::quiet_NaN();
+    auto cloth = dve::XpbdClothMesh::make_grid(6U, 5U, 1.0F, 0.8F, {0.0F, 2.0F, 0.0F},
+                                               dve::ClothFabricPreset::Cotton);
+    dve::ClothFabricSpec spec{};
+    spec.damping = qnan;
+    spec.stretchCompliance = qnan;
+    spec.bendCompliance = qnan;
+    spec.airDragCoeff = qnan;
+    spec.tearStrainThreshold = qnan;
+    cloth.set_fabric(spec);
+    for (int i = 0; i < 30; ++i) {
+        (void)cloth.step(1.0F / 60.0F, {0.0F, -9.81F, 0.0F}, {0.0F, 0.0F, 5.0F});
+    }
+    for (const auto& p : cloth.positions()) {
+        if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) {
+            return fail("NaN fabric spec poisoned cloth positions");
+        }
+    }
+    return true;
+}
+
 }  // namespace
 
 int main() {
     if (!test_cloth_wind_hold_and_tearing()) return 1;
     if (!test_brittle_fracture_shards()) return 1;
-    std::cout << "[xpbd_fracture_cloth_test] All 2 tests passed.\n";
+    if (!test_nan_fabric_spec()) return 1;
+    std::cout << "[xpbd_fracture_cloth_test] All 3 tests passed.\n";
     return 0;
 }

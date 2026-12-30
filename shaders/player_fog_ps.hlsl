@@ -332,6 +332,9 @@ float3 WorldAt(float2 uv, float depth) {
     return world.xyz / world.w;
 }
 
+#ifdef DVE_R3V
+#include "common/r3v_fog.hlsli"
+#endif
 float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0 {
     const float3 origin = gCameraPosition.xyz;
     const float depth = gSceneDepth.SampleLevel(gDepthSampler, uv, 0.0F);
@@ -360,5 +363,8 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0 {
         [loop] for (uint k = 0u; k < 4u; ++k) fog.rgb += LampBeam(origin, direction, farthest, surface, jitter, gLamp[k * 4u], gLamp[k * 4u + 1u], float4(0.0F, 0.0F, -1.0F, gLamp[k * 4u + 2u].w), gLamp[k * 4u + 2u].rgb, gLamp[k * 4u + 3u]);
         fog.rgb += LampBeam(origin, direction, farthest, surface, jitter, gUvPlace, gUvWay, gUvMore, VioletOf(gUvMore), gUvShadow);
     }
+#ifdef DVE_R3V
+    fog.rgb += R3vFog(origin, direction, min(reach, gVolumetric.w));
+#endif
     return fog;
 }

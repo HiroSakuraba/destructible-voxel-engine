@@ -156,6 +156,30 @@ int run() {
         if (!lit) { std::cout << "FAIL: " << c.name << ": the scene is not lit as the test needs it\n"; good = false; }
         if (g.mean > c.mean || g.worst > c.worst) { std::cout << "FAIL: " << c.name << ": allowed " << c.mean << " and " << c.worst << "\n"; good = false; }
     }
+    // Exercise pipeline switching and reuse of the same three upload slots.
+    PlayerRenderView laserView = base;
+    laserView.environment.sunIntensity = 0;
+    laserView.environment.volumetricFogDensityPerMeter = 0.08F;
+    laserView.environment.volumetricFogMaxDistanceMeters = 12;
+    laserView.environment.volumetricFogAlbedo = {1, 1, 1};
+    LaserEmitter beam{{-1,1,1}, {1,0,0}, {8,0,0}, 0.04F, 3};
+    auto red = [&]() {
+        require(gpu->render(laserView, &error) && gpu->present(&error), "R3V frame failed " + error);
+        const auto image = *gpu->readback();
+        int peak = 0;
+        for (std::size_t i = 0; i < image.pixels.size(); i += 4)
+            peak = std::max(peak, int(image.pixels[i]) - int(image.pixels[i+1]));
+        return peak;
+    };
+    const int baseline = red();
+    laserView.lasers = std::span(&beam, 1);
+    require(red() > baseline + 30, "R3V beam missing");
+    beam.origin.y = 2;
+    require(red() > baseline + 30, "R3V moving beam missing");
+    beam.power.x = 0;
+    require(red() == baseline, "R3V zero power leaked");
+    laserView.lasers = {};
+    require(red() == baseline, "stale R3V after disabling");
     // Refused like on the CPU
     std::vector<render::CpuFogVolume> many(33, clouds[1]);
     PlayerRenderView crowded = base;

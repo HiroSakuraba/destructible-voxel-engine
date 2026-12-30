@@ -41,6 +41,12 @@ namespace dve::vegetation { struct VegetationField; }
 
 namespace dve::player {
 
+// A world-space beam in metres. The caller owns the emitters for the draw.
+struct LaserEmitter {
+    Float3 origin{}, direction{0, 0, -1}, power{1, 1, 1};
+    float width{0.01F}, range{12.0F};
+};
+
 struct PlayerRenderView {
     std::span<const GameRenderObject> objects;   // GameWorld::render_objects()
     render::PolygonCamera camera;                // world space, metres
@@ -58,6 +64,7 @@ struct PlayerRenderView {
     // Optional local media supplied by the scene owner, in metre space.
     std::span<const render::CpuFogVolume> fogVolumes{};
     render::CpuFogSettings fogSettings{};
+    std::span<const LaserEmitter> lasers{};
     render::CpuSurfaceDetailSettings surfaceDetail{};
     const PrototypeHud* prototypeHud{};
     // A game's display, drawn over the finished picture; both or neither.

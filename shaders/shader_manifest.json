@@ -3806,6 +3806,75 @@
       ]
     },
     {
+      "name": "player_r3v_ps",
+      "source": "player_r3v_ps.hlsl",
+      "stage": "pixel",
+      "entry": "main",
+      "profile": "ps_6_0",
+      "bindings": [
+        {
+          "name": "PlayerFogConstants",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b0"
+        },
+        {
+          "name": "gDepthSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s0"
+        },
+        {
+          "name": "gStaticShadowSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s5"
+        },
+        {
+          "name": "gDynamicShadowSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s6"
+        },
+        {
+          "name": "gSceneDepth",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t0"
+        },
+        {
+          "name": "gGridCells",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t2"
+        },
+        {
+          "name": "gGridPalette",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t3"
+        },
+        {
+          "name": "gFogData",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t4"
+        },
+        {
+          "name": "gStaticShadowDepth",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t5"
+        },
+        {
+          "name": "gDynamicShadowDepth",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t6"
+        }
+      ]
+    },
+    {
       "name": "player_foliage_depth_ps",
       "source": "player_foliage_depth_ps.hlsl",
       "stage": "pixel",

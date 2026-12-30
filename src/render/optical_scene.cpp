@@ -354,6 +354,9 @@ LightPathResult follow_light_impl(const OpticalScene& scene, Float3 origin, Floa
         const bool inVoxelMedium = !media.empty() && media.back().entry.voxelInstance >= 0;
         const auto hit = inVoxelMedium ? scene.trace_inside_voxels(media.back().entry, position, dir, settings.maximumDistance)
                                        : scene.trace(position, dir, settings.maximumDistance);
+        if (settings.segment)
+            settings.segment(settings.context, {position, dir, result.throughput,
+                                                hit ? hit->distance : settings.maximumDistance, media.empty()});
         if (!hit) return result;
         if (!media.empty())
             result.throughput = mul3(result.throughput, medium_transmittance(*media.back().material, hit->distance, scene.meters_per_unit()));

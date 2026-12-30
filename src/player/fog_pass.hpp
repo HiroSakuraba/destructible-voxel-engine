@@ -103,7 +103,7 @@ private:
     FogVolumePacker packer_;
     rhi::BufferHandle noGrid_{};   // bound when the scene grid was never built; the shader does not read it then
     rhi::BindGroupLayoutHandle layout_{};
-    rhi::GraphicsPipelineHandle pipeline_{};
+    rhi::GraphicsPipelineHandle pipeline_{}, beamPipeline_{};
     rhi::TextureHandle texture_{};
     rhi::TextureViewHandle view_{};
     std::uint32_t width_{}, height_{};

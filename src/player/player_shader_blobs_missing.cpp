@@ -14,6 +14,7 @@ std::span<const std::byte> player_present_ps() noexcept { return {}; }
 std::span<const std::byte> player_cloud_ps() noexcept { return {}; }
 std::span<const std::byte> player_rtp_volume_ps() noexcept { return {}; }
 std::span<const std::byte> player_fog_ps() noexcept { return {}; }
+std::span<const std::byte> player_r3v_ps() noexcept { return {}; }
 std::span<const std::byte> player_screen_shadow_ps() noexcept { return {}; }
 std::span<const std::byte> player_wet_map_ps() noexcept { return {}; }
 std::span<const std::byte> player_lightning_vs() noexcept { return {}; }

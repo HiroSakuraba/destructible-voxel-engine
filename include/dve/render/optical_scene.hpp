@@ -95,10 +95,18 @@ private:
 
 // Sunlight followed forward from `origin` along `direction` through refractive media until it
 // lands on a receiver (an opaque or diffuse surface).
+struct LightPathSegment {
+    Float3 start, direction, throughput;
+    float distance;
+    bool air;
+};
 struct LightPathSettings {
     std::uint32_t maximumInteractions{12};
     float maximumDistance{1.0e5F};
     float surfaceOffset{1.0e-4F};   // world units, along the new direction after each interface
+    // Optional observer for deterministic beam rendering. Includes the final escape.
+    void (*segment)(void*, const LightPathSegment&){};
+    void* context{};
 };
 struct LightPathResult {
     bool landed{};                 // reached a receiver

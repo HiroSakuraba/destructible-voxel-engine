@@ -199,6 +199,10 @@ window / rendering
   --vegetation-view NAME    look from a view of the file
   --season 0..1             override the file's season: 0 summer, 0.45 full colour, 1 dry
   --wetness 0..1 --rain 0..1   override the file's water on leaves
+  --r3v                     Vulkan fog beam preview (camera-relative if no --laser)
+  --laser X,Y,Z,DX,DY,DZ,R,G,B,WIDTH,RANGE
+                            world metres, direction, RGB watts, sigma and range in metres
+                            implies --r3v, repeat for up to eight sources
   --sun AZIMUTH,ELEVATION   override the sun's direction, degrees
   --light KIND              vulkan: scene|sunlight|moonlight|starlight|led|limelight|incandescent|candle|uv|infrared
   --see HOW                 vulkan: eye|infrared|aerochrome|false-color|night|night-white|heat|heat-black|heat-iron|heat-rainbow
@@ -292,6 +296,8 @@ struct Options {
     std::uint32_t threads{0};
     CpuRenderQuality quality{CpuRenderQuality::Fast};
     bool vulkan{};
+    bool r3v{};
+    std::vector<LaserEmitter> lasers;
     bool vsync{true};
     std::filesystem::path vegetation{}, plantStore{};
     std::filesystem::path bakedShadows{}; // kept there between runs
@@ -551,6 +557,17 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
             if (!(v = value()) || !(options.light = render::find_light_kind(*v))) return bad("--light is one of " + render::light_kind_names());
         } else if (argument == "--see") {
             if (!(v = value()) || !(options.sight = render::find_sight(*v))) return bad("--see is one of " + render::sight_names());
+        } else if (argument == "--r3v") {
+            options.r3v = true;
+        } else if (argument == "--laser") {
+            LaserEmitter l;
+            char extra{};
+            if (!(v = value()) || std::sscanf(v->c_str(), "%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f%c",
+                &l.origin.x, &l.origin.y, &l.origin.z, &l.direction.x, &l.direction.y, &l.direction.z,
+                &l.power.x, &l.power.y, &l.power.z, &l.width, &l.range, &extra) != 11 || options.lasers.size() >= 8U)
+                return bad("--laser expects X,Y,Z,DX,DY,DZ,R,G,B,WIDTH,RANGE (up to eight beams)");
+            options.r3v = true;
+            options.lasers.push_back(l);
         } else if (argument == "--sun") {
             float azimuth{}, elevation{}; char extra{};
             if (!(v = value()) || std::sscanf(v->c_str(), "%f,%f%c", &azimuth, &elevation, &extra) != 2 || !(std::abs(azimuth) <= 360.0F) || !(std::abs(elevation) <= 90.0F))
@@ -683,6 +700,7 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
         if (!options.qualityGiven) options.quality = CpuRenderQuality::Balanced;
         if (!options.antiAliasing && options.vulkan) options.antiAliasing = true;
     }
+    if (options.r3v && !options.vulkan) return bad("--r3v needs --renderer vulkan");
     if (options.halfResolutionClouds && !options.vulkan) return bad("--cloud-resolution half needs --renderer vulkan");
     if (options.cloudSteps && !options.vulkan) return bad("--cloud-steps needs --renderer vulkan");
     if ((options.weather.value_or(0U) != 0U || !options.weatherDials.empty()) && !options.vulkan) return bad("--weather needs --renderer vulkan");
@@ -1437,6 +1455,25 @@ int run(int argc, char** argv) {
         view.weatherSeconds = options.still && bolt ? stillMoment : effectsSeconds;
         if (view.weather == ::rtp::atmo::WeatherPreset::Dusk && !options.sun)
             view.environment.sunDirection = {0.12F, 0.015F, -0.993F};
+        LaserEmitter preview;
+        if (options.r3v) {
+            if (!(view.environment.volumetricFogDensityPerMeter > 0)) {
+                view.environment.volumetricFogDensityPerMeter = 0.045F;
+                view.environment.volumetricFogMaxDistanceMeters = 24.0F;
+                view.environment.volumetricFogHeightFalloffPerMeter = 0;
+            }
+            view.lasers = options.lasers;
+            if (view.lasers.empty()) {
+                const auto a = view.camera.position, b = view.camera.target;
+                const float x = b.x-a.x, y = b.y-a.y, z = b.z-a.z;
+                const float scale = 2.0F / std::max(std::hypot(x,y,z), 1.e-5F);
+                const float h = std::hypot(x,z);
+                const Float3 right = h > 1.e-5F ? Float3{-z/h, 0, x/h} : Float3{1,0,0};
+                preview = {{a.x+x*scale-right.x, a.y+y*scale-0.3F, a.z+z*scale-right.z},
+                           {right.x, 0.3F, right.z}, {0.1F, 3.0F, 8.0F}, 0.009F, 2.09F};
+                view.lasers = std::span(&preview, 1);
+            }
+        }
         if (options.cloudSteps) view.environment.cloudSteps = *options.cloudSteps;
         if (chosenLight) view.environment.lightKind = *chosenLight;
         if (chosenSight) view.environment.vision.sight = *chosenSight;

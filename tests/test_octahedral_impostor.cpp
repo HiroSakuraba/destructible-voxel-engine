@@ -70,6 +70,21 @@ int main() {
     const auto empty = [](std::uint32_t, std::uint32_t, dve::Float2) { return ImpostorSample{0.25F, 0.0F}; };
     check(!march_impostor_frame(p, 4U, 4U, {0.0F, 3.0F, 0.0F}, {0.0F, -1.0F, 0.0F}, empty).hit, "empty coverage misses");
 
+    // 3-tier LOD selection driven by render.impostor.* config.
+    ImpostorLodConfig lodCfg;
+    lodCfg.enabled = true;
+    lodCfg.switchDistanceMeters = 50.0F;
+    lodCfg.standardDistanceMeters = 100.0F;
+    lodCfg.transitionBandMeters = 10.0F;
+    const auto nearLod = select_impostor_lod(20.0F, lodCfg);
+    const auto midLod = select_impostor_lod(75.0F, lodCfg);
+    const auto farLod = select_impostor_lod(140.0F, lodCfg);
+    check(nearLod.tier == ImpostorLodTier::RealMesh && near(nearLod.meshFade01, 1.0F), "LOD near = real mesh");
+    check(midLod.tier == ImpostorLodTier::HighImpostor && near(midLod.meshFade01, 0.0F), "LOD mid = high impostor");
+    check(farLod.tier == ImpostorLodTier::StandardImpostor && near(farLod.highTierFade01, 0.0F), "LOD far = standard impostor");
+    lodCfg.enabled = false;
+    check(select_impostor_lod(200.0F, lodCfg).tier == ImpostorLodTier::RealMesh, "LOD disabled stays real mesh");
+
     if (failures == 0) std::cout << "octahedral impostor tests passed\n";
     return failures == 0 ? 0 : 1;
 }

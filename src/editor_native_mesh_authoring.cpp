@@ -343,7 +343,7 @@ bool NativeEditorController::dispatch_mesh_authoring_action(std::string_view act
         s.kind=NativeMeshAuthoringState::Kind::Uv;s.object=object->id;s.channel=0;s.center={.5F,.5F};s.zoom=1;s.tool=0;s.uvFocus=true;s.corners.clear();
         s.showUvSeams=true;
         if(!refresh_uv_flags(s,*object))set_status(s.uvFlagsError,true);
-        else set_status("UV Workspace: P saved pins; M mark seam, Shift+M clear; U unwrap, K pack; Tab channel");
+        else set_status("UV Workspace: P saved pins; M mark seam, Shift+M clear; U unwrap, K pack, Shift+K auto-pack; Tab channel");
         return true;
     }
     if(action=="mesh.hull_fit"||action=="mesh.hull_edit"){
@@ -644,7 +644,7 @@ bool NativeEditorController::mesh_authoring_key(std::string_view key,bool contro
         if((key=="u" || key=="k") && !refresh_uv_flags(s,*object)) { set_status(s.uvFlagsError,true); return true; }
         if(s.uvFlags.enabled)settings.seams=s.uvFlags.seams[s.channel];
         const auto pins=s.uvFlags.enabled?s.uvFlags.pins[s.channel]:std::set<std::uint32_t>{};
-        for(auto c:pins)if(c<object->polygon->indices.size())settings.pins[c]=texcoord(object->polygon->vertices[object->polygon->indices[c]],s.channel);if(key=="d")settings.vector={.05F,0};auto op=key=="u"?UvEdit::Unwrap:key=="k"?UvEdit::Pack:key=="h"?UvEdit::FlipU:key=="v"?UvEdit::FlipV:key=="j"?UvEdit::Stitch:UvEdit::Split;
+        for(auto c:pins)if(c<object->polygon->indices.size())settings.pins[c]=texcoord(object->polygon->vertices[object->polygon->indices[c]],s.channel);if(key=="d")settings.vector={.05F,0};auto op=key=="u"?UvEdit::Unwrap:key=="k"?(shift?UvEdit::AutoPack:UvEdit::Pack):key=="h"?UvEdit::FlipU:key=="v"?UvEdit::FlipV:key=="j"?UvEdit::Stitch:UvEdit::Split;
         (void)commit(edit_polygon_uv(*object->polygon,s.corners,op,settings),*object->polygon);return true;
     }
     if(key=="enter"||key=="return"){if(s.uvBefore){auto edited=*object->polygon, before=*s.uvBefore;cancel_mesh_authoring_drag();if(edited.contentHash!=before.contentHash){PolygonEditResult r;r.mesh=std::move(edited);(void)commit(std::move(r),before);}}return true;}
@@ -815,7 +815,7 @@ void NativeEditorController::draw_mesh_authoring(const IEditorCanvas& canvas,UiR
     if(s.kind!=NativeMeshAuthoringState::Kind::Uv)return;
     (void)refresh_uv_flags(s,*object);
     auto panel=uv_panel(viewport),rect=uv_canvas(viewport);RectClipCanvas painter(canvas,rect);canvas.fill(panel,color(20,27,36));canvas.text(panel.x+12,panel.y+23,"UV WORKSPACE | channel "+std::to_string(s.channel)+" | "+std::to_string(s.corners.size())+" corners"+(s.uvFlags.enabled?" | Tab channel":" | flags disabled"),color(120,215,255));const int modeWidth=std::max(1,(panel.width-16)/4),actionWidth=std::max(1,(panel.width-16)/5);
-    const char* modes[]={"1 Vertex","2 Edge","3 Face","4 Island"};const char* actions[]={"G Move","R Rotate","S Scale","U Unwrap","K Pack"};const char* densityActions[]={"B Measure","I Target","N Match","O Align U","L Align V"};
+    const char* modes[]={"1 Vertex","2 Edge","3 Face","4 Island"};const char* actions[]={"G Move","R Rotate","S Scale","U Unwrap","K/ShK Pack"};const char* densityActions[]={"B Measure","I Target","N Match","O Align U","L Align V"};
     for(unsigned i=0;i<4;++i){UiRect button{panel.x+8+int(i)*modeWidth,panel.y+28,modeWidth-2,20};canvas.fill(button,s.uvMode==i?color(80,92,112):color(38,48,64));canvas.text(button.x+4,button.y+15,modes[i],color(225,230,240));}
     for(unsigned i=0;i<5;++i){UiRect button{panel.x+8+int(i)*actionWidth,panel.y+50,actionWidth-2,20};canvas.fill(button,color(38,48,64));canvas.text(button.x+4,button.y+15,actions[i],color(225,230,240));}
     for(unsigned i=0;i<5;++i){UiRect button{panel.x+8+int(i)*actionWidth,panel.y+72,actionWidth-2,20};canvas.fill(button,color(38,48,64));canvas.text(button.x+4,button.y+15,densityActions[i],color(225,230,240));}

@@ -1473,4 +1473,38 @@ FiringOrderTelemetry FiringOrderEngine::telemetry() const noexcept {
     return out;
 }
 
+DecodedAudioAsset bake_firing_order_clip(std::size_t presetIndex,
+                                         float durationSeconds,
+                                         double throttle,
+                                         bool warmStart) {
+    const float clamped = std::clamp(durationSeconds, 0.05F, 30.0F);
+    const std::size_t frames = static_cast<std::size_t>(std::lround(clamped * static_cast<float>(kFiringOrderSampleRate)));
+    FiringOrderEngine engine(presetIndex, true);
+    if (warmStart) engine.warm_start();
+    else engine.start();
+    engine.set_throttle(std::clamp(throttle, 0.0, 1.0));
+
+    std::vector<float> left(frames), right(frames);
+    engine.render(left.data(), right.data(), frames);
+
+    DecodedAudioAsset asset;
+    asset.metadata.name = std::string(engine.name());
+    asset.metadata.sampleRate = kFiringOrderSampleRate;
+    asset.metadata.channels = 2U;
+    asset.metadata.frameCount = frames;
+    asset.metadata.durationSeconds = static_cast<double>(frames) / static_cast<double>(kFiringOrderSampleRate);
+    asset.samples.resize(frames * 2U);
+    float peak = 0.0F;
+    double sumSq = 0.0;
+    for (std::size_t i = 0; i < frames; ++i) {
+        asset.samples[i * 2U + 0U] = left[i];
+        asset.samples[i * 2U + 1U] = right[i];
+        peak = std::max(peak, std::max(std::abs(left[i]), std::abs(right[i])));
+        sumSq += static_cast<double>(left[i]) * left[i] + static_cast<double>(right[i]) * right[i];
+    }
+    asset.metadata.peakLinear = peak;
+    asset.metadata.rmsLinear = static_cast<float>(std::sqrt(sumSq / static_cast<double>(std::max<std::size_t>(frames * 2U, 1U))));
+    return asset;
+}
+
 } // namespace dve::audio

@@ -93,6 +93,12 @@ struct VulkanPlayerRendererOptions {
     // With temporalAntiAliasing: the frames are resolved by this network instead (docs/IMAGE_DENOISER.md). For stills
     // and tests: every frame is drawn three times and goes through main memory. Must outlive the renderer.
     render::ImageDenoiser* denoiser{nullptr};
+    // Filter-adapted spatiotemporal R2/blue-noise decorrelation (render.stbn.enabled).
+    bool spatiotemporalNoise{true};
+    // Hemi-octahedral parallax impostor settings for distant vegetation LODs (render.impostor.*).
+    bool impostorsEnabled{true};
+    std::uint32_t impostorGridSize{12U};
+    float impostorDistanceMeters{50.0F};
     // Screen-space ambient occlusion, driven by the environment (ambientOcclusionSamples,
     // ambientOcclusionMaxDistanceMeters; off when the samples are 0 or global illumination is
     // Off). Costs a depth pre-pass and one full-screen pass. false disables it regardless.

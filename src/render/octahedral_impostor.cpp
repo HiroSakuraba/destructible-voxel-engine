@@ -29,6 +29,50 @@ bool in_unit_uv(Float2 uv) noexcept {
 
 } // namespace
 
+ImpostorLodDecision select_impostor_lod(float distanceMeters,
+                                         const ImpostorLodConfig& config) noexcept {
+    ImpostorLodDecision d{};
+    if (!config.enabled || !std::isfinite(distanceMeters) || distanceMeters < 0.0F) {
+        d.tier = ImpostorLodTier::RealMesh;
+        d.meshFade01 = 1.0F;
+        return d;
+    }
+    const float halfBand = std::max(config.transitionBandMeters, 0.0F) * 0.5F;
+    const float sw = std::max(config.switchDistanceMeters, 1.0F);
+    const float stdDist = std::max(config.standardDistanceMeters, sw + halfBand);
+
+    if (distanceMeters <= sw - halfBand) {
+        d.tier = ImpostorLodTier::RealMesh;
+        d.meshFade01 = 1.0F;
+        d.highTierFade01 = 1.0F;
+        return d;
+    }
+    if (distanceMeters >= stdDist + halfBand) {
+        d.tier = ImpostorLodTier::StandardImpostor;
+        d.meshFade01 = 0.0F;
+        d.highTierFade01 = 0.0F;
+        return d;
+    }
+    if (distanceMeters < sw + halfBand) {
+        const float t = halfBand > 1e-5F ? std::clamp((distanceMeters - (sw - halfBand)) / (2.0F * halfBand), 0.0F, 1.0F) : 1.0F;
+        d.meshFade01 = 1.0F - t;
+        d.highTierFade01 = 1.0F;
+        d.tier = t < 0.5F ? ImpostorLodTier::RealMesh : ImpostorLodTier::HighImpostor;
+        return d;
+    }
+    if (distanceMeters <= stdDist - halfBand) {
+        d.tier = ImpostorLodTier::HighImpostor;
+        d.meshFade01 = 0.0F;
+        d.highTierFade01 = 1.0F;
+        return d;
+    }
+    const float t = halfBand > 1e-5F ? std::clamp((distanceMeters - (stdDist - halfBand)) / (2.0F * halfBand), 0.0F, 1.0F) : 1.0F;
+    d.meshFade01 = 0.0F;
+    d.highTierFade01 = 1.0F - t;
+    d.tier = t < 0.5F ? ImpostorLodTier::HighImpostor : ImpostorLodTier::StandardImpostor;
+    return d;
+}
+
 Float2 oct_encode(Float3 n) noexcept {
     const float l1 = std::abs(n.x) + std::abs(n.y) + std::abs(n.z);
     if (l1 <= 1e-20F) return {0.0F, 0.0F};

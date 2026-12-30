@@ -154,6 +154,8 @@ int main() {
     std::vector<float> outNan(desc.nout);
     check(!dve::evaluate_nntc_pixel(desc, {std::numeric_limits<float>::quiet_NaN(), 0.0F, 0.0F, 0.0F}, {}, outNan, false, &err),
           "rejects non-finite latent sample");
+    dve::NntcMaterialBundle bundle;
+    check(!dve::load_nntc_material_bundle("no/such/material_nntc.json", bundle, &err), "missing bundle rejected");
 
     if (failures == 0) std::cout << "nntc material tests passed\n";
     return failures == 0 ? 0 : 1;

@@ -37,7 +37,8 @@ int main() {
     check(ImageDenoiser::create("no/such/folder") == nullptr, "no place for the reason");
     const auto denoiser = ImageDenoiser::create({}, &why);
     if (!denoiser) { std::cout << "image denoiser: refusals only; " << why << '\n'; return problems == 0 ? 0 : 1; }
-    std::cout << "Open Image Denoise " << denoiser->version() << '\n';
+    std::cout << "Open Image Denoise " << denoiser->version() << (denoiser->has_vulkan_async() ? " (vulkan async available)\n" : "\n");
+    check(!denoiser->execute_vulkan_async(nullptr, false, &why), "null command buffer rejected");
 
     for (const auto& [w, h] : {std::pair{320U, 200U}, std::pair{333U, 177U}, std::pair{320U, 200U}}) {
         const Scene s = scene(w, h, 0.0F, 7U); std::vector<Float3> out(s.truth.size()); check(denoiser->denoise(DenoiseImages{w, h, s.grainy, s.albedo, s.normal}, out, 0.0F, &why), why.c_str());

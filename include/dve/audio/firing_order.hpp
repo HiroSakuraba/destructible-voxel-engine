@@ -7,6 +7,7 @@
 // and drivetrain simulation for 18 presets with zero external dependencies and no allocations
 // during render().
 
+#include "dve/audio/audio_asset.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -86,5 +87,11 @@ private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };
+
+// Bakes a stereo 48 kHz AudioAsset clip from any Firing Order preset (ready for AudioMixer / .dvesample).
+[[nodiscard]] DecodedAudioAsset bake_firing_order_clip(std::size_t presetIndex,
+                                                       float durationSeconds,
+                                                       double throttle = 0.35,
+                                                       bool warmStart = true);
 
 } // namespace dve::audio

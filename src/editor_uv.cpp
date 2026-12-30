@@ -1,4 +1,5 @@
 #include "dve/editor_mesh_authoring.hpp"
+#include "dve/uv_auto_pack.hpp"
 #include "dve/voxel_metric.hpp"
 #include <algorithm>
 #include <charconv>
@@ -405,7 +406,7 @@ PolygonEditResult edit_polygon_uv(const CookedPolygonAsset& source,const std::se
         const auto edges=polygon_all_components(source,PolygonSelectionMode::Edge);
         for(const auto edge : settings.seams) if(!edges.contains(edge)) return fail("UV seam selection is stale");
     }
-    if((operation==UvEdit::Unwrap||operation==UvEdit::Pack||operation==UvEdit::MatchDensity||
+    if((operation==UvEdit::Unwrap||operation==UvEdit::Pack||operation==UvEdit::AutoPack||operation==UvEdit::MatchDensity||
         operation==UvEdit::AlignIslandU||operation==UvEdit::AlignIslandV)&&corners.size()>60000)return fail("Select at most 20,000 UV faces per unwrap/pack operation");
     if(operation==UvEdit::Scale&&(!(settings.vector.x>0)||!(settings.vector.y>0)))return fail("UV scale factors must be positive");
     if(operation==UvEdit::MatchDensity||operation==UvEdit::AlignIslandU||operation==UvEdit::AlignIslandV) {
@@ -418,7 +419,7 @@ PolygonEditResult edit_polygon_uv(const CookedPolygonAsset& source,const std::se
     auto& m=r.mesh;std::set<std::uint32_t> outside;for(std::uint32_t c=0;c<source.indices.size();++c)if(!corners.contains(c))outside.insert(source.indices[c]);std::map<std::uint32_t,std::uint32_t> remap;
     for(auto c:corners){auto old=source.indices[c];auto [it,added]=remap.emplace(old,old);if(added&&outside.contains(old)){it->second=std::uint32_t(m.vertices.size());m.vertices.push_back(source.vertices[old]);}m.indices[c]=it->second;r.selection.components.insert(c/3);}
     std::set<std::uint32_t> selected;for(auto c:corners)selected.insert(m.indices[c]);
-    if(operation==UvEdit::Unwrap||operation==UvEdit::Pack||operation==UvEdit::MatchDensity||
+    if(operation==UvEdit::Unwrap||operation==UvEdit::Pack||operation==UvEdit::AutoPack||operation==UvEdit::MatchDensity||
        operation==UvEdit::AlignIslandU||operation==UvEdit::AlignIslandV){
         std::set<std::uint32_t> faces;for(auto c:corners)faces.insert(c/3);for(auto f:faces)for(unsigned j=0;j<3;++j)if(!corners.contains(f*3+j))return fail("Select complete faces/islands for Unwrap or Pack");
         // Density and per-island alignment intentionally reject partial islands.
@@ -457,7 +458,56 @@ PolygonEditResult edit_polygon_uv(const CookedPolygonAsset& source,const std::se
                     scale=double(settings.targetTexelsPerMeter)/density.texelsPerMeter;
                     if(!(scale>0.0)||!std::isfinite(scale)||scale>1.0e7)
                         return fail("Requested density change exceeds the UV numeric budget");
-                } else {
+                } else if (operation == UvEdit::AutoPack) {
+            if (!(settings.padding >= 0.0F && settings.padding < 0.25F)) return fail("UV padding must be between 0 and 0.25");
+            const std::uint32_t atlasRes = std::clamp(std::max(settings.textureWidth, settings.textureHeight), 64U, 1024U);
+            const std::uint32_t marginPx = static_cast<std::uint32_t>(std::clamp(std::lround(settings.padding * static_cast<float>(atlasRes)), 0L, 16L));
+            std::vector<dve::UvIslandInput> packInputs;
+            std::vector<std::vector<std::uint32_t>> chartVerts;
+            packInputs.reserve(charts.size());
+            chartVerts.reserve(charts.size());
+            for (const auto& chart : charts) {
+                std::map<std::uint32_t, std::uint32_t> localMap;
+                dve::UvIslandInput item;
+                std::vector<std::uint32_t> verts;
+                for (auto f : chart) {
+                    for (unsigned j = 0; j < 3U; ++j) {
+                        const std::uint32_t v = m.indices[f * 3U + j];
+                        auto [it, inserted] = localMap.emplace(v, static_cast<std::uint32_t>(item.uvs.size()));
+                        if (inserted) {
+                            item.uvs.push_back(uv(m.vertices[v], settings.channel));
+                            verts.push_back(v);
+                        }
+                        item.indices.push_back(it->second);
+                    }
+                }
+                packInputs.push_back(std::move(item));
+                chartVerts.push_back(std::move(verts));
+            }
+            const auto packed = dve::pack_uv_islands_bitboard(packInputs, atlasRes, marginPx, 4U);
+            if (!packed.allPlaced) return fail("Bitboard UV auto-pack could not fit selected islands");
+            for (std::size_t i = 0; i < charts.size(); ++i) {
+                const auto& pl = packed.placements[i];
+                const float cs = std::cos(pl.rotationRad);
+                const float sn = std::sin(pl.rotationRad);
+                float minX = 1e30F, minY = 1e30F;
+                for (const Float2 p : packInputs[i].uvs) {
+                    const float rx = p.x * cs - p.y * sn;
+                    const float ry = p.x * sn + p.y * cs;
+                    minX = std::min(minX, rx);
+                    minY = std::min(minY, ry);
+                }
+                const float padNorm = static_cast<float>(marginPx) / static_cast<float>(atlasRes);
+                for (std::uint32_t v : chartVerts[i]) {
+                    const Float2 p = uv(m.vertices[v], settings.channel);
+                    const float rx = p.x * cs - p.y * sn;
+                    const float ry = p.x * sn + p.y * cs;
+                    set_uv(m.vertices[v], settings.channel,
+                           {pl.offset.x + padNorm + (rx - minX) * packed.scale,
+                            pl.offset.y + padNorm + (ry - minY) * packed.scale});
+                }
+            }
+        } else {
                     // Longest actual UV chart edge is a stable, artist-readable
                     // orientation reference. Rotating about the island centroid
                     // preserves its exact signed triangle areas and aspect ratio.
@@ -481,6 +531,55 @@ PolygonEditResult edit_polygon_uv(const CookedPolygonAsset& source,const std::se
                     if(!std::isfinite(p.x)||!std::isfinite(p.y))
                         return fail("Resulting UV coordinates overflowed");
                     set_uv(m.vertices[index],settings.channel,p);
+                }
+            }
+        } else if (operation == UvEdit::AutoPack) {
+            if (!(settings.padding >= 0.0F && settings.padding < 0.25F)) return fail("UV padding must be between 0 and 0.25");
+            const std::uint32_t atlasRes = std::clamp(std::max(settings.textureWidth, settings.textureHeight), 64U, 1024U);
+            const std::uint32_t marginPx = static_cast<std::uint32_t>(std::clamp(std::lround(settings.padding * static_cast<float>(atlasRes)), 0L, 16L));
+            std::vector<dve::UvIslandInput> packInputs;
+            std::vector<std::vector<std::uint32_t>> chartVerts;
+            packInputs.reserve(charts.size());
+            chartVerts.reserve(charts.size());
+            for (const auto& chart : charts) {
+                std::map<std::uint32_t, std::uint32_t> localMap;
+                dve::UvIslandInput item;
+                std::vector<std::uint32_t> verts;
+                for (auto f : chart) {
+                    for (unsigned j = 0; j < 3U; ++j) {
+                        const std::uint32_t v = m.indices[f * 3U + j];
+                        auto [it, inserted] = localMap.emplace(v, static_cast<std::uint32_t>(item.uvs.size()));
+                        if (inserted) {
+                            item.uvs.push_back(uv(m.vertices[v], settings.channel));
+                            verts.push_back(v);
+                        }
+                        item.indices.push_back(it->second);
+                    }
+                }
+                packInputs.push_back(std::move(item));
+                chartVerts.push_back(std::move(verts));
+            }
+            const auto packed = dve::pack_uv_islands_bitboard(packInputs, atlasRes, marginPx, 4U);
+            if (!packed.allPlaced) return fail("Bitboard UV auto-pack could not fit selected islands");
+            for (std::size_t i = 0; i < charts.size(); ++i) {
+                const auto& pl = packed.placements[i];
+                const float cs = std::cos(pl.rotationRad);
+                const float sn = std::sin(pl.rotationRad);
+                float minX = 1e30F, minY = 1e30F;
+                for (const Float2 p : packInputs[i].uvs) {
+                    const float rx = p.x * cs - p.y * sn;
+                    const float ry = p.x * sn + p.y * cs;
+                    minX = std::min(minX, rx);
+                    minY = std::min(minY, ry);
+                }
+                const float padNorm = static_cast<float>(marginPx) / static_cast<float>(atlasRes);
+                for (std::uint32_t v : chartVerts[i]) {
+                    const Float2 p = uv(m.vertices[v], settings.channel);
+                    const float rx = p.x * cs - p.y * sn;
+                    const float ry = p.x * sn + p.y * cs;
+                    set_uv(m.vertices[v], settings.channel,
+                           {pl.offset.x + padNorm + (rx - minX) * packed.scale,
+                            pl.offset.y + padNorm + (ry - minY) * packed.scale});
                 }
             }
         } else {

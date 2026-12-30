@@ -9,6 +9,7 @@
 // matrix decoder. Decoding runs from ordinary hardware-filtered Sample() calls with zero
 // runtime library dependencies.
 
+#include "dve/compressed_texture.hpp"
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -101,6 +102,19 @@ struct NntcGpuConstants {
 [[nodiscard]] bool load_nntc_descriptor(const std::filesystem::path& path,
                                         NntcMaterialDescriptor& out,
                                         std::string* error = nullptr);
+
+// Complete NNTC runtime asset loaded from `*_nntc.json` plus its latent `.dds` planes.
+struct NntcMaterialBundle {
+    NntcMaterialDescriptor descriptor;
+    NntcGpuConstants gpuConstants{};
+    std::vector<CompressedTextureAsset> level0Textures; // 1 or 2 DDS textures
+    CompressedTextureAsset level1Texture;
+};
+
+// Loads an NNTC descriptor and every referenced latent `.dds` plane via DVE's compressed loader.
+[[nodiscard]] bool load_nntc_material_bundle(const std::filesystem::path& descriptorPath,
+                                             NntcMaterialBundle& out,
+                                             std::string* error = nullptr);
 
 // Packs a parsed descriptor into GPU shader constants for `shaders/common/nntc_decode.hlsli`.
 [[nodiscard]] NntcGpuConstants pack_nntc_gpu_constants(const NntcMaterialDescriptor& desc,

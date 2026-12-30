@@ -68,6 +68,12 @@ int main() {
         check(ok, "special preset renders finite audio");
     }
 
+    // Bake helper returns stereo interleaved 48 kHz AudioAsset clip.
+    {
+        const auto clip = bake_firing_order_clip(0U, 0.25F, 0.4, true);
+        check(clip.metadata.sampleRate == 48000U && clip.metadata.channels == 2U && clip.metadata.frameCount > 0U && !clip.samples.empty(), "baked clip format");
+    }
+
     if (failures == 0) std::cout << "firing-order audio tests passed\n";
     return failures == 0 ? 0 : 1;
 }

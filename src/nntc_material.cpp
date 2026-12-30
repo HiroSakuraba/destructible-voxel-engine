@@ -519,6 +519,28 @@ bool load_nntc_descriptor(const std::filesystem::path& path, NntcMaterialDescrip
     return true;
 }
 
+bool load_nntc_material_bundle(const std::filesystem::path& descriptorPath,
+                               NntcMaterialBundle& out,
+                               std::string* error) {
+    NntcMaterialBundle bundle;
+    if (!load_nntc_descriptor(descriptorPath, bundle.descriptor, error)) return false;
+    bundle.gpuConstants = pack_nntc_gpu_constants(bundle.descriptor, 0U);
+    bundle.level0Textures.reserve(bundle.descriptor.levels[0].files.size());
+    for (const auto& f : bundle.descriptor.levels[0].files) {
+        CompressedTextureAsset tex;
+        if (!load_compressed_texture(f.file, tex, error)) return false;
+        bundle.level0Textures.push_back(std::move(tex));
+    }
+    if (bundle.descriptor.levels[1].files.empty()) {
+        return fail(error, "NNTC bundle: level 1 has no latent texture file");
+    }
+    if (!load_compressed_texture(bundle.descriptor.levels[1].files[0].file, bundle.level1Texture, error)) {
+        return false;
+    }
+    out = std::move(bundle);
+    return true;
+}
+
 NntcGpuConstants pack_nntc_gpu_constants(const NntcMaterialDescriptor& desc,
                                          std::uint32_t defaultTextureIndex) noexcept {
     NntcGpuConstants c{};

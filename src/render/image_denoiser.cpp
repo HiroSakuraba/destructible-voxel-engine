@@ -57,6 +57,8 @@ struct Api {
     void (*commitFilter)(Handle){};
     void (*executeFilter)(Handle){};
     void (*releaseFilter)(Handle){};
+    // Optional oidn3-vulkan async extension symbol.
+    void (*executeVulkanFilterAsync)(Handle, void*){};
 };
 
 #if defined(_WIN32)
@@ -163,6 +165,22 @@ ImageDenoiser::ImageDenoiser(std::unique_ptr<Impl> impl) : impl_(std::move(impl)
 ImageDenoiser::~ImageDenoiser() = default;
 const std::string& ImageDenoiser::version() const noexcept { return impl_->version; }
 double ImageDenoiser::last_milliseconds() const noexcept { return impl_->milliseconds; }
+bool ImageDenoiser::has_vulkan_async() const noexcept { return impl_->api.executeVulkanFilterAsync != nullptr; }
+
+bool ImageDenoiser::execute_vulkan_async(void* vkCommandBuffer, bool temporal, std::string* error) {
+    if (impl_->api.executeVulkanFilterAsync == nullptr) {
+        return fail(error, "loaded Open Image Denoise library does not export oidnExecuteVulkanFilterAsync");
+    }
+    if (vkCommandBuffer == nullptr) {
+        return fail(error, "execute_vulkan_async requires a non-null VkCommandBuffer");
+    }
+    auto& f = temporal ? impl_->moving : impl_->still;
+    if (f.filter == nullptr) {
+        return fail(error, "no prepared OIDN filter to execute asynchronously");
+    }
+    impl_->api.executeVulkanFilterAsync(f.filter, vkCommandBuffer);
+    return impl_->fine(error);
+}
 
 std::unique_ptr<ImageDenoiser> ImageDenoiser::create(const std::filesystem::path& folder, std::string* error) {
     static_assert(sizeof(Float3) == 3U * sizeof(float));
@@ -177,6 +195,7 @@ std::unique_ptr<ImageDenoiser> ImageDenoiser::create(const std::filesystem::path
     a.setDeviceBool = reinterpret_cast<decltype(a.setDeviceBool)>(symbol(library, "oidnSetDeviceBool"));
     get(a.newBuffer, "oidnNewBuffer"); get(a.writeBuffer, "oidnWriteBuffer"); get(a.readBuffer, "oidnReadBuffer"); get(a.releaseBuffer, "oidnReleaseBuffer"); get(a.newFilter, "oidnNewFilter"); get(a.setFilterImage, "oidnSetFilterImage"); get(a.unsetFilterParam, "oidnUnsetFilterParam");
     get(a.setFilterBool, "oidnSetFilterBool"); get(a.setFilterFloat, "oidnSetFilterFloat"); get(a.setFilterFloat2, "oidnSetFilterFloat2"); get(a.commitFilter, "oidnCommitFilter"); get(a.executeFilter, "oidnExecuteFilter"); get(a.releaseFilter, "oidnReleaseFilter");
+    a.executeVulkanFilterAsync = reinterpret_cast<decltype(a.executeVulkanFilterAsync)>(symbol(library, "oidnExecuteVulkanFilterAsync"));
     if (!missing.empty()) { fail(error, "this Open Image Denoise has no " + missing + "; version 3 is needed"); return nullptr; }
     bool validDevice = true;
     const std::string requested = env_value("DVE_OIDN_DEVICE");

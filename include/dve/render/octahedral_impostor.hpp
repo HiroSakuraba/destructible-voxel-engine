@@ -52,6 +52,30 @@ struct ImpostorMarchHit {
     std::array<std::uint32_t, 2> cell{};
 };
 
+enum class ImpostorLodTier : std::uint8_t {
+    RealMesh,
+    HighImpostor,
+    StandardImpostor,
+};
+
+struct ImpostorLodConfig {
+    bool enabled{true};
+    std::uint32_t gridSize{12U};
+    float switchDistanceMeters{50.0F}; // mesh -> high-detail impostor
+    float standardDistanceMeters{100.0F}; // high-detail -> standard impostor
+    float transitionBandMeters{8.0F};  // stochastic cross-fade band width
+};
+
+struct ImpostorLodDecision {
+    ImpostorLodTier tier{ImpostorLodTier::RealMesh};
+    float meshFade01{};     // 1 = full real mesh, 0 = full impostor
+    float highTierFade01{}; // 1 = high-detail impostor, 0 = standard impostor
+};
+
+// Evaluates the 3-tier vegetation impostor LOD chain (driven by render.impostor.* settings).
+[[nodiscard]] ImpostorLodDecision select_impostor_lod(float distanceMeters,
+                                                      const ImpostorLodConfig& config) noexcept;
+
 // Full-sphere octahedral encode/decode (Y pole axis). Encode returns [-1, 1]^2.
 [[nodiscard]] Float2 oct_encode(Float3 n) noexcept;
 [[nodiscard]] Float3 oct_decode(Float2 e) noexcept;

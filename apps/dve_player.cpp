@@ -17,6 +17,7 @@
 #include <cstring>
 #include <filesystem>
 #include <iomanip>
+#include <cctype>
 #include <fstream>
 #include <iostream>
 #include <map>
@@ -1076,11 +1077,50 @@ int run(int argc, char** argv) {
     }
 
     // --- Renderer ---------------------------------------------------------------------------
+    // Optional editor_settings.txt overrides for new rendering modules (CLI flags win).
+    bool stbnEnabled = true;
+    bool impostorsEnabled = true;
+    std::uint32_t impostorGridSize = 12U;
+    float impostorDistanceMeters = 50.0F;
+    bool denoiserFastMode = false;
+    bool denoiserFloat16 = false;
+    std::string settingsDenoiser;
+    if (std::filesystem::is_directory(location, statError)) {
+        for (const auto& rel : {std::filesystem::path(".dve/project/editor_settings.txt"), std::filesystem::path("editor_settings.txt")}) {
+            std::ifstream sf(location / rel);
+            if (!sf) continue;
+            std::string line;
+            while (std::getline(sf, line)) {
+                const auto eq = line.find('=');
+                if (eq == std::string::npos) continue;
+                auto trim = [](std::string_view sv) -> std::string_view {
+                    while (!sv.empty() && std::isspace(static_cast<unsigned char>(sv.front()))) sv.remove_prefix(1);
+                    while (!sv.empty() && std::isspace(static_cast<unsigned char>(sv.back()))) sv.remove_suffix(1);
+                    return sv;
+                };
+                const std::string_view k = trim(std::string_view(line).substr(0, eq));
+                const std::string_view v = trim(std::string_view(line).substr(eq + 1));
+                if (k == "render.denoiser") settingsDenoiser = std::string(v);
+                else if (k == "render.denoiser.vulkan_fast_mode") denoiserFastMode = (v == "true" || v == "1");
+                else if (k == "render.denoiser.vulkan_float16") denoiserFloat16 = (v == "true" || v == "1");
+                else if (k == "render.stbn.enabled") stbnEnabled = (v != "false" && v != "0");
+                else if (k == "render.impostor.enabled") impostorsEnabled = (v != "false" && v != "0");
+                else if (k == "render.impostor.grid_size") impostorGridSize = static_cast<std::uint32_t>(std::clamp(std::atoi(std::string(v).c_str()), 4, 24));
+                else if (k == "render.impostor.distance_meters") impostorDistanceMeters = std::clamp(std::strtof(std::string(v).c_str(), nullptr), 5.0F, 500.0F);
+            }
+            break;
+        }
+    }
+    const std::string activeDenoise = options.denoise.empty() ? settingsDenoiser : options.denoise;
     std::unique_ptr<render::ImageDenoiser> denoiser;
     std::unique_ptr<IPlayerRenderer> renderer;
 #if defined(DVE_PLAYER_HAVE_VULKAN)
     if (options.vulkan) {
         VulkanPlayerRendererOptions vulkanOptions;
+        vulkanOptions.spatiotemporalNoise = stbnEnabled;
+        vulkanOptions.impostorsEnabled = impostorsEnabled;
+        vulkanOptions.impostorGridSize = impostorGridSize;
+        vulkanOptions.impostorDistanceMeters = impostorDistanceMeters;
         vulkanOptions.halfResolutionClouds = options.halfResolutionClouds && !options.still;
         vulkanOptions.reuseClouds = options.reuseClouds;
         vulkanOptions.quality = options.quality;
@@ -1106,22 +1146,26 @@ int run(int argc, char** argv) {
             }
         }
         vulkanOptions.temporalAntiAliasing = options.antiAliasing.value_or(plants != nullptr);
-        if (options.denoise == "off") vulkanOptions.temporalAntiAliasing = false;
-        else if (!options.denoise.empty()) vulkanOptions.temporalAntiAliasing = true;
-        if (options.denoise == "intel" || options.denoise == "vulkan") {
+        if (activeDenoise == "off") vulkanOptions.temporalAntiAliasing = false;
+        else if (!activeDenoise.empty()) vulkanOptions.temporalAntiAliasing = true;
+        if (activeDenoise == "intel" || activeDenoise == "vulkan") {
 #if defined(_WIN32)
-            if (options.denoise == "vulkan") {
+            if (activeDenoise == "vulkan") {
                 char* cur = nullptr; std::size_t len = 0;
                 if (_dupenv_s(&cur, &len, "DVE_OIDN_DEVICE") != 0 || cur == nullptr || cur[0] == '\0')
                     (void)_putenv_s("DVE_OIDN_DEVICE", "vulkan");
                 std::free(cur);
             }
+            if (denoiserFastMode) (void)_putenv_s("DVE_OIDN_FAST_MODE", "1");
+            if (denoiserFloat16) (void)_putenv_s("DVE_OIDN_FLOAT16", "1");
 #else
-            if (options.denoise == "vulkan" && (std::getenv("DVE_OIDN_DEVICE") == nullptr || std::getenv("DVE_OIDN_DEVICE")[0] == '\0'))
+            if (activeDenoise == "vulkan" && (std::getenv("DVE_OIDN_DEVICE") == nullptr || std::getenv("DVE_OIDN_DEVICE")[0] == '\0'))
                 (void)setenv("DVE_OIDN_DEVICE", "vulkan", 0);
+            if (denoiserFastMode) (void)setenv("DVE_OIDN_FAST_MODE", "1", 0);
+            if (denoiserFloat16) (void)setenv("DVE_OIDN_FLOAT16", "1", 0);
 #endif
             denoiser = render::ImageDenoiser::create({}, &error);
-            if (!denoiser) { std::cerr << "dve_player: --denoise " << options.denoise << ": " << error << '\n'; return kExitRuntimeError; }
+            if (!denoiser) { std::cerr << "dve_player: --denoise " << activeDenoise << ": " << error << '\n'; return kExitRuntimeError; }
             vulkanOptions.denoiser = denoiser.get();
         }
         if (plants) {

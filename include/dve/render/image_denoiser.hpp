@@ -55,6 +55,10 @@ public:
     [[nodiscard]] bool denoise(const DenoiseImages& images, std::span<Float3> output, float exposure = 0.0F, std::string* error = nullptr);
     // Frames of one sequence in order; what earlier frames showed is kept inside.
     [[nodiscard]] bool denoise(const DenoiseFrame& frame, std::span<Float3> output, float exposure = 0.0F, std::string* error = nullptr);
+    // Optional oidn3-vulkan async command-buffer execution hook (oidnExecuteVulkanFilterAsync).
+    // Returns false cleanly when the loaded OIDN build does not expose Vulkan async symbols.
+    [[nodiscard]] bool has_vulkan_async() const noexcept;
+    [[nodiscard]] bool execute_vulkan_async(void* vkCommandBuffer, bool temporal = false, std::string* error = nullptr);
     [[nodiscard]] double last_milliseconds() const noexcept; // of the filter itself, without the copying
 
 private:

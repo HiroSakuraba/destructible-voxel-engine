@@ -1,3 +1,4 @@
+#include "dve/deformable_ground.hpp"
 #include "dve/game_script.hpp"
 
 #include "dve/game_ui.hpp"
@@ -85,6 +86,7 @@ struct GameScriptHost::Impl {
     std::vector<ScriptSoundCommand> sounds; std::uint64_t nextSound{1};
     std::vector<std::string> pictures; std::string land; bool quit{};
     struct Shape { std::shared_ptr<const CookedVoxelAsset> asset; Float3 size{}; }; std::map<std::string, Shape, std::less<>> shapes; // world.make_voxels
+    std::unique_ptr<DeformableGround> deformableGround; // world.ground_* (GroundsJS)
 };
 
 namespace {
@@ -695,6 +697,79 @@ bool read_color_field(lua_State* L, int table, const char* key, Float4& color) {
 }
 
 // world.rig_clip_ground(id, clip) -> metres to raise the object so the clip does not dip below the rest pose.
+int l_ground_init(lua_State* L) {
+    const auto cols = static_cast<std::uint32_t>(std::clamp<lua_Integer>(luaL_checkinteger(L, 1), 2, 512));
+    const auto rows = static_cast<std::uint32_t>(std::clamp<lua_Integer>(luaL_checkinteger(L, 2), 2, 512));
+    const float sx = static_cast<float>(luaL_checknumber(L, 3));
+    const float sz = static_cast<float>(luaL_checknumber(L, 4));
+    if (!(sx > 0.0F) || !(sz > 0.0F) || !std::isfinite(sx) || !std::isfinite(sz)) {
+        return luaL_error(L, "ground_init: sizeX and sizeZ must be finite positive numbers");
+    }
+    const std::string_view mat = luaL_optstring(L, 5, "snow");
+    GroundMaterial m = GroundMaterial::Snow;
+    if (mat == "mud") m = GroundMaterial::Mud;
+    else if (mat == "sand") m = GroundMaterial::Sand;
+    else if (mat == "moss") m = GroundMaterial::Moss;
+    else if (mat == "earth") m = GroundMaterial::Earth;
+    impl_from_state(L)->deformableGround = std::make_unique<DeformableGround>(cols, rows, sx, sz, 0.0F, 0.0F, m);
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+int l_ground_stamp_foot(lua_State* L) {
+    auto* g = impl_from_state(L)->deformableGround.get();
+    if (!g) return luaL_error(L, "ground_stamp_foot: call world.ground_init first");
+    g->stamp_footprint(static_cast<float>(luaL_checknumber(L, 1)),
+                       static_cast<float>(luaL_checknumber(L, 2)),
+                       static_cast<float>(luaL_optnumber(L, 3, 0.0)),
+                       static_cast<float>(luaL_optnumber(L, 4, 0.14)),
+                       static_cast<float>(luaL_optnumber(L, 5, 0.24)),
+                       static_cast<float>(luaL_optnumber(L, 6, 1.0)));
+    return 0;
+}
+
+int l_ground_stamp_wheel(lua_State* L) {
+    auto* g = impl_from_state(L)->deformableGround.get();
+    if (!g) return luaL_error(L, "ground_stamp_wheel: call world.ground_init first");
+    g->stamp_wheel_segment(static_cast<float>(luaL_checknumber(L, 1)),
+                           static_cast<float>(luaL_checknumber(L, 2)),
+                           static_cast<float>(luaL_checknumber(L, 3)),
+                           static_cast<float>(luaL_checknumber(L, 4)),
+                           static_cast<float>(luaL_optnumber(L, 5, 0.28)),
+                           static_cast<float>(luaL_optnumber(L, 6, 1.0)));
+    return 0;
+}
+
+int l_ground_recover(lua_State* L) {
+    auto* g = impl_from_state(L)->deformableGround.get();
+    if (!g) return 0;
+    g->step_recovery(static_cast<float>(luaL_checknumber(L, 1)),
+                     static_cast<float>(luaL_optnumber(L, 2, 0.0)));
+    return 0;
+}
+
+int l_ground_query(lua_State* L) {
+    auto* g = impl_from_state(L)->deformableGround.get();
+    if (!g) { lua_pushnil(L); return 1; }
+    GroundQueryResult q{};
+    if (!g->query(static_cast<float>(luaL_checknumber(L, 1)),
+                  static_cast<float>(luaL_checknumber(L, 2)), q)) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_newtable(L);
+    lua_pushnumber(L, q.height); lua_setfield(L, -2, "height");
+    lua_pushnumber(L, q.normal.x); lua_setfield(L, -2, "nx");
+    lua_pushnumber(L, q.normal.y); lua_setfield(L, -2, "ny");
+    lua_pushnumber(L, q.normal.z); lua_setfield(L, -2, "nz");
+    lua_pushnumber(L, q.rut); lua_setfield(L, -2, "rut");
+    lua_pushnumber(L, q.ridge); lua_setfield(L, -2, "ridge");
+    lua_pushnumber(L, q.footprint); lua_setfield(L, -2, "footprint");
+    lua_pushnumber(L, q.wetness); lua_setfield(L, -2, "wetness");
+    lua_pushnumber(L, q.density); lua_setfield(L, -2, "density");
+    return 1;
+}
+
 int l_rig_clip_ground(lua_State* L) {
     RigInstance* rig = rig_argument(L);
     const char* clip = luaL_checkstring(L, 2);
@@ -3682,6 +3757,11 @@ constexpr luaL_Reg kWorldFunctions[] = {
     {"rig_stop", l_rig_stop},
     {"rig_clip", l_rig_clip},
     {"rig_clip_ground", l_rig_clip_ground},
+    {"ground_init", l_ground_init},
+    {"ground_stamp_foot", l_ground_stamp_foot},
+    {"ground_stamp_wheel", l_ground_stamp_wheel},
+    {"ground_recover", l_ground_recover},
+    {"ground_query", l_ground_query},
     {"rig_material", l_rig_material},
     {"rig_show", l_rig_show},
     {"sphere_overlap", l_sphere_overlap},

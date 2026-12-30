@@ -1,0 +1,2 @@
+# One snow crystal, grown by ice physics. Click the node and move its sliders.
+flake = Snowflake humidity=0.7 temperature=-15 growth=0.85 imperfections=0.15 flutter=0.5

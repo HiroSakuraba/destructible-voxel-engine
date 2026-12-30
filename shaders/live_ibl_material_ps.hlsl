@@ -17,6 +17,8 @@ DVE_LIVE_BIND(7,0) StructuredBuffer<uint4> gEffectsBulk : register(t48);
 #include "common/surface_layers.hlsli"
 #include "common/surface_tables.hlsli"
 #include "common/surface_extras.hlsli"
+#include "common/ground_fields.hlsli"
+#include "common/ground_lookup.hlsli"
 #include "common/live_material_sampling.hlsli"
 // Scratches, flakes, wax and the rest (dve/surface_wear.hpp) at this pixel
 static bool gWorn = false;
@@ -43,6 +45,7 @@ DVE_LIVE_IMAGE(7,3) Texture2D<float4> gLiveHeightTexture : register(t64);
 DVE_LIVE_IMAGE(8,3) Texture2D<float4> gLiveDetailBaseColorTexture : register(t65);
 DVE_LIVE_IMAGE(9,3) Texture2D<float4> gLiveDetailNormalTexture : register(t66);
 DVE_LIVE_IMAGE(10,3) Texture2D<float4> gLiveDetailRoughnessTexture : register(t67);
+DVE_LIVE_IMAGE(15,3) Texture2D<float4> gLiveOcclusionTexture : register(t78);
 DVE_LIVE_IMAGE(0,2) SamplerState gEnvironmentSampler : register(s1);
 DVE_LIVE_IMAGE(1,2) SamplerState gSpecularSampler : register(s5);
 DVE_LIVE_IMAGE(2,2) SamplerState gBrdfSampler : register(s6);
@@ -57,6 +60,7 @@ DVE_LIVE_IMAGE(7,3) SamplerState gHeightSampler : register(s26);
 DVE_LIVE_IMAGE(8,3) SamplerState gDetailBaseColorSampler : register(s27);
 DVE_LIVE_IMAGE(9,3) SamplerState gDetailNormalSampler : register(s28);
 DVE_LIVE_IMAGE(10,3) SamplerState gDetailRoughnessSampler : register(s29);
+DVE_LIVE_IMAGE(15,3) SamplerState gLiveOcclusionSampler : register(s31);
 // Screen-space ambient occlusion (.r, 1 = open). Frame set binding 1; the live renderer binds a
 // 1x1 white fallback when the frame has none, so the factor is then exactly 1.
 DVE_LIVE_IMAGE(1,0) Texture2D<float4> gAmbientOcclusion : register(t41);
@@ -205,9 +209,7 @@ float3 LiveBlackLight(float3 p, float3 n, float3 base, float3 V) {
     const float green = saturate((base.g - max(base.r, base.b)) / max(base.g, 0.02F) * 2.0F);
     return e * (pow(max(lerp(base, dot(base, float3(0.30F, 0.55F, 0.15F)).xxx, 0.6F), 0.0F.xxx), 0.6F) * VioletOf(gUvMore) + (gUvMore.z < 0.0F ? green * float3(0.16F, 0.006F, 0.008F) : 0.0F.xxx));
 }
-DVE_LIVE_BIND(0,1) cbuffer LiveObjectConstants : register(b9) {
-    float4x4 gObjectToWorld;uint4 gObjectIdentityAndFlags;float4 gObjectMaterialParameters;
-};
+#include "common/live_object.hlsli"
 
 // The SHE path does not fetch or evaluate the legacy prefiltered specular
 // cubemap. It shares the exact diffuse, Fresnel, AO and GI policy with the
@@ -293,7 +295,10 @@ static float3 gReliefNormal = 0.0F.xxx;
 float4 main(float4 position : SV_Position, float3 worldPosition : TEXCOORD0,
             float3 normal : TEXCOORD1, float2 uv : TEXCOORD2,
             float4 color : COLOR0, float3 objectPosition : TEXCOORD3,
-            float2 uv1 : TEXCOORD4, float4 worldTangent : TEXCOORD5) : SV_Target0 {
+            float2 uv1 : TEXCOORD4, float4 worldTangent : TEXCOORD5,
+            nointerpolation uint instance : TEXCOORD6) : SV_Target0 {
+    const float4x4 gObjectToWorld = ObjectTransform(instance);
+    const float4 gObjectMaterialParameters = ObjectParameters(instance);
     BeginShade(position.xy);
     const MaterialRecord material = gLiveMaterialRecords[0];
     const PolygonMaterialMappingRecord mapping = gLiveMaterialMappings[0];
@@ -384,8 +389,11 @@ float4 main(float4 position : SV_Position, float3 worldPosition : TEXCOORD0,
         reliefSun = min(reliefSun, lerp(1.0F, parallax.sunVisibility, saturate(gSunColorShadowStrength.w)));
     }
 
+    if (surface != 0u && gMapBand > 0.0F)
+        gPreserveTileContrast = FrameFloat(SurfaceRow(surface) + 14u).w > 0.0F;
     const float4 baseColorSample = hasBaseColor
         ? SampleLiveMaterialMapParallax(gLiveBaseColorTexture,gBaseColorSampler,mapping,uv,uv1,mapping.baseTexcoord,worldPosition,objectPosition,normal,(float3x3)gObjectToWorld,parallax) : 1.0F.xxxx;
+    gPreserveTileContrast = false;
     const float4 metallicRoughnessSample = hasMetallicRoughness
         ? SampleLiveMaterialMapParallax(gLiveMetallicRoughnessTexture,gMetallicRoughnessSampler,mapping,uv,uv1,mapping.additionalTexcoords & 1U,worldPosition,objectPosition,normal,(float3x3)gObjectToWorld,parallax) : 1.0F.xxxx;
     const float4 emissiveSample = hasEmissive
@@ -445,11 +453,15 @@ float4 main(float4 position : SV_Position, float3 worldPosition : TEXCOORD0,
     ApplySurfaceDetail(gLiveSurfaceDetails[0],objectPosition,worldPosition,uv,uv1,
         (float3x3)gObjectToWorld,worldTangent,baseColor,roughness,shadingNormal);
     if(material.blendMode==kBlendModeMasked)clip(alpha-mapping.alphaCutoff);
-    [branch] if (surface != 0u && (FrameRow(0u).w | FrameRow(1u).y) != 0u) {
+    float2 trafficHeading = 0.0F.xx;
+    [branch] if (surface != 0u && (FrameRow(0u).w | FrameRow(1u).y | FrameRow(5u).w) != 0u) {
         ExtraSurface s;
         s.baseColor = baseColor; s.opacity = alpha; s.normal = shadingNormal; s.metallic = metallic; s.roughness = roughness; s.specular = specular; s.emissive = emissive;
         const uint owner = FrameRow(SurfaceRow(surface) + 12u).w;
         const float3 eye = gCameraWorldPosition.xyz - worldPosition;
+        if (FrameRow(5u).w != 0u && owner != kNoRow)
+            ApplyGround(s, owner, objectPosition, worldPosition, normalize(mul(transpose((float3x3)gObjectToWorld), faceNormal)),
+                        (float3x3)gObjectToWorld, wearBlur, trafficHeading);
         if (FrameRow(1u).y != 0u && owner != kNoRow) ApplySurfaceMarks(s, FrameRow(FrameRow(0u).y + owner + 3u).xy, objectPosition, length(eye) * FrameFloat(5u).x);
         if (FrameRow(0u).w != 0u) {
             // Decals look at the side that faces the camera
@@ -465,6 +477,11 @@ float4 main(float4 position : SV_Position, float3 worldPosition : TEXCOORD0,
     [branch] if (wearRow != 0u) {
         gWorn = true;
         LoadWear(wearRow);
+        if (dot(trafficHeading, trafficHeading) > 1.0e-6F) {
+            const float2 authored = float2(cos(2.0F * gWear.direction), sin(2.0F * gWear.direction));
+            const float2 lane = authored * (1.0F - saturate(length(trafficHeading))) + trafficHeading;
+            if (dot(lane, lane) > 1.0e-6F) gWear.direction = 0.5F * atan2(lane.y, lane.x);
+        }
         PlaceWear(objectPosition, (float3x3)gObjectToWorld, faceNormal, gShadowTurn / 6.2831853F, wearBlur);
         const WornSurface worn = WearSurface(gWear, gWearSkin, baseColor, metallic, roughness, coat, coatRoughness);
         baseColor = worn.base; metallic = worn.metallic; roughness = worn.roughness; coat = worn.coat; coatRoughness = worn.coatRoughness;
@@ -525,8 +542,16 @@ float4 main(float4 position : SV_Position, float3 worldPosition : TEXCOORD0,
     // render target, so SV_Position pixels map straight to its texels.
     uint aoWidth, aoHeight;
     gAmbientOcclusion.GetDimensions(aoWidth, aoHeight);
-    const float bakedOcclusion = (mapping.mappingFlags & kMaterialFlagVoxelOrmOcclusion) != 0u
-        ? lerp(1.0F, saturate(metallicRoughnessSample.r), mapping.reserved2 == 0u ? 1.0F : asfloat(mapping.reserved2)) : 1.0F;
+    float bakedOcclusion = 1.0F;
+    if ((mapping.mappingFlags & kMaterialFlagSeparateOcclusion) != 0u) {
+        const float ao = SampleLiveMaterialMap(gLiveOcclusionTexture, gLiveOcclusionSampler, mapping,
+            uv, uv1, (mapping.additionalTexcoords >> 5U) & 1U, worldPosition, objectPosition, normal,
+            (float3x3)gObjectToWorld).r;
+        bakedOcclusion = lerp(1.0F, saturate(ao), asfloat(mapping.reserved2));
+    } else if ((mapping.mappingFlags & kMaterialFlagVoxelOrmOcclusion) != 0u) {
+        bakedOcclusion = lerp(1.0F, saturate(metallicRoughnessSample.r),
+            mapping.reserved2 == 0u ? 1.0F : asfloat(mapping.reserved2));
+    }
     const float ambientOcclusion = bakedOcclusion * saturate(gAmbientOcclusion.SampleLevel(
         gAmbientOcclusionSampler, position.xy / float2(max(aoWidth, 1u), max(aoHeight, 1u)), 0.0F).r);
     uint giWidth, giHeight;

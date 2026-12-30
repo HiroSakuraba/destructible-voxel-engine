@@ -45,6 +45,7 @@ option(DVE_ENABLE_XFT "Use Xft for scalable editor text in the X11 host when ava
 option(DVE_FETCH_SDL3 "Fetch the pinned SDL 3.4.12 source when no installed package is available" OFF)
 option(DVE_SDL3_PREFER_FETCH "With DVE_FETCH_SDL3, build the pinned SDL statically even when an installed SDL3 exists" OFF)
 option(DVE_BUILD_PLAYER "Build the dve_player runtime library and the SDL3 dve_player executable" ON)
+set(RAYSYNAPSE_ROOT "" CACHE PATH "Optional RaySynapse checkout for the Windows D3D12 player")
 option(DVE_BUILD_SDL3_CONTRACT_TESTS "Compile and execute SDL host/editor logic against the deterministic SDL API shim" ON)
 option(DVE_ENABLE_VULKAN_BUFFER_BACKEND "Build the dynamically loaded Vulkan offscreen graphics backend" ON)
 option(DVE_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
@@ -101,6 +102,9 @@ endif()
 message(STATUS "DVE geometry profile: ${DVE_GEOMETRY_MODE_NORMALIZED}")
 
 add_library(dve_core
+    src/cryo/snowflake_physics.cpp
+    src/cryo/snowflake_grow.cpp
+    src/cryo/snowflake_planar.cpp
     src/render/wavelet_env_sampler.cpp
     src/render/lighting_options.cpp
     src/render/regional_light_importance.cpp
@@ -116,6 +120,18 @@ add_library(dve_core
     src/terrain_locomotion.cpp
     src/surface_fractal_dither.cpp
     src/lightweight_rigid_solver.cpp
+    src/openpbr_surface.cpp
+    src/material_graph_designer.cpp
+    src/material_painter_core.cpp
+    src/restir_path_tracer.cpp
+    src/camera_rig_weights.cpp
+    src/water_whitewater.cpp
+    src/gaussian_splat_lod.cpp
+    src/stylized_fx_recipes.cpp
+    src/gait_motion_synth.cpp
+    src/symplectic_integrator.cpp
+    src/editor_material_studio.cpp
+    src/xpbd_fracture_cloth.cpp
     src/texture_native_cook.cpp
     src/brick.cpp
     src/inverse_voxel_lod.cpp
@@ -171,6 +187,10 @@ add_library(dve_core
     src/physics2d.cpp
     src/character_controller2d.cpp
     src/game_world.cpp
+    src/ground_query.cpp
+    src/ground_fields.cpp
+    src/ground_puddles.cpp
+    src/voxel_textures_vp.cpp
     src/gameplay_runtime.cpp
     src/prototype_components.cpp
     src/racing_game.cpp
@@ -885,6 +905,9 @@ if(DVE_BUILD_RHI)
     if(DVE_ENABLE_VFX_PARTICLES)
         target_sources(dve_render_bridge PRIVATE src/render/vfx_gpu_executor.cpp)
     endif()
+    target_sources(dve_render_bridge PRIVATE
+        src/render/openpbr_restir_gpu_executor.cpp
+        src/render/water_whitewater_gpu_executor.cpp)
     if(MSVC)
         target_compile_options(dve_render_bridge PRIVATE /W4 /permissive-)
     else()
@@ -2071,6 +2094,7 @@ add_library(dve_vegetation
     src/vegetation/granite.cpp
     src/vegetation/marble.cpp
     src/vegetation/slab.cpp
+    src/vegetation/snow.cpp
     src/vegetation/lapidary.cpp
     src/vegetation/lapidary_facets.cpp
     src/vegetation/wall.cpp
@@ -2137,7 +2161,7 @@ add_library(dve_vegetation
     src/vegetation/plant_store.cpp
     src/vegetation/vegetation_field.cpp)
 # Grown plants on disk belong to the exact generators that made them
-file(GLOB _dve_growers CONFIGURE_DEPENDS src/vegetation/*.cpp src/vegetation/*.hpp include/dve/vegetation.hpp include/dve/lapidary.hpp include/dve/geology/*.hpp assets/vegetation/presets/*.presets assets/vegetation/weedsjs.dveplants)
+file(GLOB _dve_growers CONFIGURE_DEPENDS src/vegetation/*.cpp src/vegetation/*.hpp src/cryo/*.cpp src/cryo/*.hpp include/dve/cryo/*.hpp include/dve/vegetation.hpp include/dve/lapidary.hpp include/dve/geology/*.hpp assets/vegetation/presets/*.presets assets/vegetation/weedsjs.dveplants)
 file(GLOB_RECURSE _dve_treegen CONFIGURE_DEPENDS third_party/treegen_native/*.c third_party/treegen_native/*.cpp third_party/treegen_native/*.h third_party/treegen_native/*.hpp third_party/treegen_native/*.inc)
 list(APPEND _dve_growers ${_dve_treegen})
 list(FILTER _dve_growers EXCLUDE REGEX "/(plant_store|vegetation_field|land_shape)\\.")
@@ -2176,6 +2200,7 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
     target_link_libraries(dve_polygon_render_bench PRIVATE dve::render_bridge)
     add_library(dve_player_runtime
         src/player/frame_image.cpp
+        src/player/stream_placements.cpp
         src/player/player_input.cpp
         src/player/lapidary_bench.cpp
         src/player/cpu_player_renderer.cpp
@@ -2197,6 +2222,7 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
     if(TARGET dve_rhi_vulkan)
         target_sources(dve_player_runtime PRIVATE src/player/vulkan_player_renderer.cpp src/player/crystal_pass.cpp src/player/crystal_light_pass.cpp src/player/foliage_pass.cpp src/player/cloud_shapes.cpp src/player/wet_map_pass.cpp src/player/lightning_pass.cpp src/player/hud_pass.cpp
         src/player/fog_pass.cpp src/player/screen_shadow_pass.cpp src/player/shadow_scene.cpp src/player/stencil_shadow_pass.cpp src/player/ray_shadow_pass.cpp src/player/baked_shadow_pass.cpp src/player/virtual_shadow_pass.cpp src/player/effects_scene.cpp src/player/effects_pass.cpp src/player/finish_pass.cpp)
+        target_sources(dve_player_runtime PRIVATE src/player/motion_pass.cpp)
         target_link_libraries(dve_player_runtime PUBLIC dve::rhi_vulkan)
         target_compile_definitions(dve_player_runtime PUBLIC DVE_PLAYER_HAVE_VULKAN=1)
         find_program(DVE_DXC_EXECUTABLE NAMES dxc HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin")
@@ -2220,7 +2246,7 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
             set(_dve_player_spv)
             foreach(_shader IN ITEMS live_ibl_material_vs live_ibl_material_ps live_environment_skybox_vs
                                      live_environment_skybox_ps live_csm_caster_vs live_csm_caster_ps
-                                     player_present_vs player_present_ps player_cloud_ps player_wet_map_ps player_lightning_vs player_lightning_ps player_hud_vs player_hud_ps player_rtp_volume_ps player_fog_ps player_r3v_ps player_r3v_field_cs player_screen_shadow_ps player_ray_shadow_ps player_stencil_volume_vs player_stencil_depth_ps player_stencil_mark_ps player_virtual_shadow_pages_cs player_crystal_light_cs player_finish_ps player_effects_ps player_effects_worn_ps player_crystal_vs player_crystal_ps player_stone_ps player_clear_ps player_gem_ps player_opal_ps player_crystal_guide_ps player_crystal_depth_ps player_crystal_copy_ps player_ssao_ps player_traced_ao_ps player_traced_gi_ps player_rc_cascade_ps player_rc_gather_ps player_gi_temporal_ps player_gi_upsample_ps player_split_rc_surface_cs player_split_rc_trace_cs player_split_rc_upsample_cs player_split_rc_clear_cs player_split_rc_prepare_cs player_split_rc_weighted_merge_cs split_rc_probe_assign_cs split_rc_intervals_cs split_rc_compact_offsets_cs split_rc_build_queries_cs split_rc_accumulate_cs split_rc_resolve_cs split_rc_spatial_merge_cs split_rc_scatter_cs split_rc_diffuse_gather_cs player_foliage_vs player_foliage_shadow_vs player_foliage_depth_ps player_foliage_ps player_temporal_aa_ps)
+                                     player_present_vs player_present_ps player_cloud_ps player_wet_map_ps player_lightning_vs player_lightning_ps player_hud_vs player_hud_ps player_rtp_volume_ps player_fog_ps player_r3v_ps player_r3v_field_cs player_screen_shadow_ps player_ray_shadow_ps player_stencil_volume_vs player_stencil_depth_ps player_stencil_mark_ps player_virtual_shadow_pages_cs player_crystal_light_cs player_finish_ps player_effects_ps player_effects_worn_ps player_crystal_vs player_crystal_ps player_stone_ps player_clear_ps player_gem_ps player_opal_ps player_crystal_guide_ps player_crystal_depth_ps player_crystal_copy_ps player_ssao_ps player_traced_ao_ps player_traced_gi_ps player_rc_cascade_ps player_rc_gather_ps player_gi_temporal_ps player_gi_upsample_ps player_split_rc_surface_cs player_split_rc_trace_cs player_split_rc_upsample_cs player_split_rc_clear_cs player_split_rc_prepare_cs player_split_rc_weighted_merge_cs player_scatter_cs split_rc_probe_assign_cs split_rc_intervals_cs split_rc_compact_offsets_cs split_rc_build_queries_cs split_rc_accumulate_cs split_rc_resolve_cs split_rc_spatial_merge_cs split_rc_scatter_cs split_rc_diffuse_gather_cs player_foliage_vs player_foliage_shadow_vs player_foliage_depth_ps player_foliage_ps player_temporal_aa_ps player_motion_vs player_motion_ps)
                 if(_shader MATCHES "_vs$")
                     set(_profile vs_6_0)
                 elseif(_shader MATCHES "_cs$")
@@ -2280,6 +2306,44 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
             target_include_directories(dve_player_runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/player")
             message(STATUS "dve_player: Vulkan renderer enabled (shaders: ${DVE_DXC_EXECUTABLE})")
 
+            # Snow crystals grown on the graphics card, for the programs that grow them
+            set(_snow_spv)
+            foreach(_job IN ITEMS "snowflake_flux|FluxMain|snowflake_grow" "snowflake_update|UpdateMain|snowflake_grow" "snowflake_picture|PictureMain|snowflake_picture" "snowflake_photons|PhotonMain|snowflake_picture")
+                string(REPLACE "|" ";" _job "${_job}")
+                list(GET _job 0 _name)
+                list(GET _job 1 _entry)
+                list(GET _job 2 _source)
+                set(_spv "${CMAKE_CURRENT_BINARY_DIR}/shaders/cryo/${_name}.spv")
+                add_custom_command(OUTPUT "${_spv}"
+                    COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/shaders/cryo"
+                    COMMAND "${DVE_DXC_EXECUTABLE}" -spirv -fspv-target-env=vulkan1.2 -fvk-use-dx-layout -T cs_6_0 -E ${_entry}
+                        -Fo "${_spv}" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/cryo/${_source}.hlsl"
+                    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/cryo/${_source}.hlsl"
+                    COMMENT "DXC (SPIR-V) ${_name}"
+                    VERBATIM)
+                list(APPEND _snow_spv "${_spv}")
+            endforeach()
+            set(_snow_blobs "${CMAKE_CURRENT_BINARY_DIR}/generated/snowflake_shader_blobs.cpp")
+            string(REPLACE ";" "|" _snow_spv_arg "${_snow_spv}")
+            add_custom_command(OUTPUT "${_snow_blobs}"
+                COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/generated"
+                COMMAND "${CMAKE_COMMAND}" "-DDVE_EMBED_OUTPUT=${_snow_blobs}" "-DDVE_EMBED_NAMESPACE=dve::cryo::shader_blobs"
+                    "-DDVE_EMBED_INPUTS=${_snow_spv_arg}" -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/DveEmbedSpirv.cmake"
+                DEPENDS ${_snow_spv} "${CMAKE_CURRENT_SOURCE_DIR}/cmake/DveEmbedSpirv.cmake"
+                VERBATIM)
+            add_library(dve_cryo_gpu STATIC src/cryo/snowflake_gpu.cpp "${_snow_blobs}")
+            add_library(dve::cryo_gpu ALIAS dve_cryo_gpu)
+            target_include_directories(dve_cryo_gpu PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/cryo")
+            target_link_libraries(dve_cryo_gpu PUBLIC dve::core dve::rhi_vulkan)
+            target_compile_definitions(dve_cryo_gpu INTERFACE DVE_HAVE_SNOWFLAKE_GPU=1)
+            foreach(_snow_user dve_solid_graph_editor dve_cook_solid_graph dve_grow_plant)
+                if(TARGET ${_snow_user})
+                    target_link_libraries(${_snow_user} PRIVATE dve::cryo_gpu)
+                endif()
+            endforeach()
+
+        add_executable(dve_snowflake_timelapse apps/dve_snowflake_timelapse.cpp)
+        target_link_libraries(dve_snowflake_timelapse PRIVATE dve::core dve::cryo_gpu)
             # Game and film pictures for the solid graph editor, which looks for them in render/
             if(WIN32 AND TARGET dve_solid_graph_editor AND TARGET dve_rhi_vulkan)
                 set(_crystal_dir "${CMAKE_CURRENT_SOURCE_DIR}/shaders/crystal")
@@ -2301,7 +2365,7 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
                     list(APPEND _crystal_spv "${_spv}")
                 endforeach()
                 add_executable(dve_render_specimens apps/dve_render_specimens.cpp ${_crystal_spv})
-                target_link_libraries(dve_render_specimens PRIVATE dve::rhi_vulkan dve::render_bridge)
+                target_link_libraries(dve_render_specimens PRIVATE dve::rhi_vulkan dve::render_bridge dve::cryo_gpu)
                 set_target_properties(dve_render_specimens PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${_crystal_out}")
             endif()
         else()
@@ -2315,6 +2379,30 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
         target_link_libraries(dve_render_finishes PRIVATE dve::player_runtime)
         add_executable(dve_player apps/dve_player.cpp)
         target_link_libraries(dve_player PRIVATE dve::player_runtime dve::platform_sdl3)
+        if(TARGET dve_cryo_gpu) # snow presets grow on the card
+            target_link_libraries(dve_player PRIVATE dve::cryo_gpu)
+        endif()
+        if(RAYSYNAPSE_ROOT)
+            if(NOT WIN32 OR NOT EXISTS "${RAYSYNAPSE_ROOT}/engine/CMakeLists.txt")
+                message(FATAL_ERROR "RaySynapse needs Windows and a valid RAYSYNAPSE_ROOT checkout")
+            endif()
+            block()
+                set(BUILD_TESTING OFF)
+                set(ENGINE_BUILD_DEVICE ON)
+                set(ENGINE_EXPERIMENTAL_VULKAN OFF)
+                add_subdirectory("${RAYSYNAPSE_ROOT}/engine" raysynapse EXCLUDE_FROM_ALL)
+            endblock()
+            find_package(PNG REQUIRED)
+            target_sources(dve_player PRIVATE src/player/raysynapse_renderer.cpp)
+            target_link_libraries(dve_player PRIVATE engine::device PNG::PNG)
+            target_compile_definitions(dve_player PRIVATE DVE_PLAYER_HAVE_RAYSYNAPSE=1)
+            engine_stage_pipeline(dve_player)
+            engine_stage_photometric(dve_player)
+            engine_stage_sky(dve_player)
+            add_custom_command(TARGET dve_player POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different "${RAYSYNAPSE_ROOT}/LICENSE"
+                        "$<TARGET_FILE_DIR:dve_player>/RaySynapse-LICENSE.txt")
+        endif()
         if(TARGET dve_audio_sdl3)
             target_link_libraries(dve_player PRIVATE dve::audio_sdl3)
             target_compile_definitions(dve_player PRIVATE DVE_PLAYER_HAVE_AUDIO=1)
@@ -2513,6 +2601,42 @@ if(DVE_BUILD_TESTS)
     add_executable(dve_lightweight_rigid_solver_tests tests/test_lightweight_rigid_solver.cpp)
     target_link_libraries(dve_lightweight_rigid_solver_tests PRIVATE dve::core)
     add_test(NAME dve_lightweight_rigid_solver_tests COMMAND dve_lightweight_rigid_solver_tests)
+    add_executable(dve_openpbr_surface_tests tests/test_openpbr_surface.cpp)
+    target_link_libraries(dve_openpbr_surface_tests PRIVATE dve::core)
+    add_test(NAME dve_openpbr_surface_tests COMMAND dve_openpbr_surface_tests)
+    add_executable(dve_material_graph_designer_tests tests/test_material_graph_designer.cpp)
+    target_link_libraries(dve_material_graph_designer_tests PRIVATE dve::core)
+    add_test(NAME dve_material_graph_designer_tests COMMAND dve_material_graph_designer_tests)
+    add_executable(dve_material_painter_core_tests tests/test_material_painter_core.cpp)
+    target_link_libraries(dve_material_painter_core_tests PRIVATE dve::core)
+    add_test(NAME dve_material_painter_core_tests COMMAND dve_material_painter_core_tests)
+    add_executable(dve_restir_path_tracer_tests tests/test_restir_path_tracer.cpp)
+    target_link_libraries(dve_restir_path_tracer_tests PRIVATE dve::core)
+    add_test(NAME dve_restir_path_tracer_tests COMMAND dve_restir_path_tracer_tests)
+    add_executable(dve_camera_rig_weights_tests tests/test_camera_rig_weights.cpp)
+    target_link_libraries(dve_camera_rig_weights_tests PRIVATE dve::core)
+    add_test(NAME dve_camera_rig_weights_tests COMMAND dve_camera_rig_weights_tests)
+    add_executable(dve_water_whitewater_tests tests/test_water_whitewater.cpp)
+    target_link_libraries(dve_water_whitewater_tests PRIVATE dve::core)
+    add_test(NAME dve_water_whitewater_tests COMMAND dve_water_whitewater_tests)
+    add_executable(dve_gaussian_splat_lod_tests tests/test_gaussian_splat_lod.cpp)
+    target_link_libraries(dve_gaussian_splat_lod_tests PRIVATE dve::core)
+    add_test(NAME dve_gaussian_splat_lod_tests COMMAND dve_gaussian_splat_lod_tests)
+    add_executable(dve_stylized_fx_recipes_tests tests/test_stylized_fx_recipes.cpp)
+    target_link_libraries(dve_stylized_fx_recipes_tests PRIVATE dve::core)
+    add_test(NAME dve_stylized_fx_recipes_tests COMMAND dve_stylized_fx_recipes_tests)
+    add_executable(dve_gait_motion_synth_tests tests/test_gait_motion_synth.cpp)
+    target_link_libraries(dve_gait_motion_synth_tests PRIVATE dve::core)
+    add_test(NAME dve_gait_motion_synth_tests COMMAND dve_gait_motion_synth_tests)
+    add_executable(dve_symplectic_integrator_tests tests/test_symplectic_integrator.cpp)
+    target_link_libraries(dve_symplectic_integrator_tests PRIVATE dve::core)
+    add_test(NAME dve_symplectic_integrator_tests COMMAND dve_symplectic_integrator_tests)
+    add_executable(dve_editor_material_studio_tests tests/test_editor_material_studio.cpp)
+    target_link_libraries(dve_editor_material_studio_tests PRIVATE dve::core)
+    add_test(NAME dve_editor_material_studio_tests COMMAND dve_editor_material_studio_tests)
+    add_executable(dve_xpbd_fracture_cloth_tests tests/test_xpbd_fracture_cloth.cpp)
+    target_link_libraries(dve_xpbd_fracture_cloth_tests PRIVATE dve::core)
+    add_test(NAME dve_xpbd_fracture_cloth_tests COMMAND dve_xpbd_fracture_cloth_tests)
 
     if(TARGET dve_rhi_vulkan)
         add_executable(dve_pso_cache_file_tests tests/test_pipeline_cache_file.cpp)
@@ -3283,6 +3407,9 @@ if(DVE_BUILD_TESTS)
         add_test(NAME dve_clockwork_tests COMMAND dve_clockwork_tests)
     endif()
     add_executable(dve_game_world_tests tests/test_game_world.cpp)
+    add_executable(dve_ground_fields_tests tests/test_ground_fields.cpp)
+    target_link_libraries(dve_ground_fields_tests PRIVATE dve::core)
+    add_test(NAME dve_ground_fields_tests COMMAND dve_ground_fields_tests)
     target_link_libraries(dve_game_world_tests PRIVATE dve::core)
     add_test(NAME dve_game_world_tests COMMAND dve_game_world_tests)
 
@@ -3456,6 +3583,12 @@ if(DVE_BUILD_TESTS)
     target_link_libraries(dve_game_scene_loader_tests PRIVATE dve::core)
     target_compile_definitions(dve_game_scene_loader_tests PRIVATE DVE_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME dve_game_scene_loader_tests COMMAND dve_game_scene_loader_tests)
+    add_executable(dve_snowflake_tests tests/test_snowflake.cpp)
+    target_link_libraries(dve_snowflake_tests PRIVATE dve::core)
+    if(TARGET dve_cryo_gpu)
+        target_link_libraries(dve_snowflake_tests PRIVATE dve::cryo_gpu)
+    endif()
+    add_test(NAME dve_snowflake_tests COMMAND dve_snowflake_tests)
     add_executable(dve_solid_graph_asset_tests tests/test_solid_graph_asset.cpp)
     target_link_libraries(dve_solid_graph_asset_tests PRIVATE dve::core)
     target_compile_definitions(dve_solid_graph_asset_tests PRIVATE DVE_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
@@ -4364,6 +4497,60 @@ if(DVE_BUILD_TESTS AND DVE_BUILD_RHI)
                 add_dependencies(dve_vfx_gpu_executor_tests dve_vfx_gpu_shader)
             endif()
             add_test(NAME dve_vfx_gpu_executor_tests COMMAND dve_vfx_gpu_executor_tests)
+        endif()
+        add_executable(dve_openpbr_restir_gpu_executor_tests tests/test_openpbr_restir_gpu_executor.cpp)
+        target_link_libraries(dve_openpbr_restir_gpu_executor_tests PRIVATE dve::render_bridge dve::rhi_vulkan)
+        target_compile_definitions(dve_openpbr_restir_gpu_executor_tests PRIVATE
+            DVE_OPENPBR_RESTIR_SPV_PATH="${CMAKE_CURRENT_BINARY_DIR}/openpbr_restir_shade_cs.spv")
+        add_executable(dve_water_whitewater_gpu_executor_tests tests/test_water_whitewater_gpu_executor.cpp)
+        target_link_libraries(dve_water_whitewater_gpu_executor_tests PRIVATE dve::render_bridge dve::rhi_vulkan)
+        target_compile_definitions(dve_water_whitewater_gpu_executor_tests PRIVATE
+            DVE_WHITEWATER_FX_SPV_PATH="${CMAKE_CURRENT_BINARY_DIR}/water_whitewater_fx_cs.spv")
+        if(_dve_dxc_spirv)
+            add_custom_command(
+                OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/openpbr_restir_shade_cs.spv"
+                COMMAND "${DVE_DXC_EXECUTABLE}" -spirv -fspv-target-env=vulkan1.2 -fvk-use-dx-layout -T cs_6_0 -E main
+                    -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
+                    -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/shaders/openpbr_restir_shade_cs.hlsl"
+                    -Fo "${CMAKE_CURRENT_BINARY_DIR}/openpbr_restir_shade_cs.spv"
+                DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/openpbr_restir_shade_cs.hlsl"
+                        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common/live_bindings.hlsli"
+                        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common/openpbr_surface.hlsli"
+                        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common/restir_path_tracer.hlsli"
+                        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common/surface_fractal_dither.hlsli"
+                VERBATIM)
+            add_custom_command(
+                OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/water_whitewater_fx_cs.spv"
+                COMMAND "${DVE_DXC_EXECUTABLE}" -spirv -fspv-target-env=vulkan1.2 -fvk-use-dx-layout -T cs_6_0 -E main
+                    -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
+                    -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/shaders/water_whitewater_fx_cs.hlsl"
+                    -Fo "${CMAKE_CURRENT_BINARY_DIR}/water_whitewater_fx_cs.spv"
+                DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/water_whitewater_fx_cs.hlsl"
+                        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common/live_bindings.hlsli"
+                        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common/water_whitewater.hlsli"
+                        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common/stylized_fx_recipes.hlsli"
+                VERBATIM)
+            add_custom_target(dve_wave5_gpu_shaders DEPENDS
+                "${CMAKE_CURRENT_BINARY_DIR}/openpbr_restir_shade_cs.spv"
+                "${CMAKE_CURRENT_BINARY_DIR}/water_whitewater_fx_cs.spv")
+            add_dependencies(dve_openpbr_restir_gpu_executor_tests dve_wave5_gpu_shaders)
+            add_dependencies(dve_water_whitewater_gpu_executor_tests dve_wave5_gpu_shaders)
+        endif()
+        add_test(NAME dve_openpbr_restir_gpu_executor_tests COMMAND dve_openpbr_restir_gpu_executor_tests)
+        add_test(NAME dve_water_whitewater_gpu_executor_tests COMMAND dve_water_whitewater_gpu_executor_tests)
+        if(DVE_ENABLE_VFX_PARTICLES)
+            add_executable(dve_wave5_soak_validation_tests tests/test_wave5_soak_validation.cpp)
+            target_link_libraries(dve_wave5_soak_validation_tests PRIVATE dve::render_bridge dve::rhi_vulkan)
+            target_compile_definitions(dve_wave5_soak_validation_tests PRIVATE
+                DVE_OPENPBR_RESTIR_SPV_PATH="${CMAKE_CURRENT_BINARY_DIR}/openpbr_restir_shade_cs.spv"
+                DVE_WHITEWATER_FX_SPV_PATH="${CMAKE_CURRENT_BINARY_DIR}/water_whitewater_fx_cs.spv"
+                DVE_VFX_GPU_SPV_PATH="${CMAKE_CURRENT_BINARY_DIR}/vfx_particle_step_cs.spv")
+            if(_dve_dxc_spirv)
+                add_dependencies(dve_wave5_soak_validation_tests dve_wave5_gpu_shaders dve_vfx_gpu_shader)
+            endif()
+            add_test(NAME dve_wave5_soak_validation_tests COMMAND dve_wave5_soak_validation_tests)
         endif()
         add_executable(dve_gpu_parity_suite_tests tests/test_gpu_parity_suite.cpp)
         target_link_libraries(dve_gpu_parity_suite_tests PRIVATE dve::core dve::render_bridge dve::rhi_vulkan)

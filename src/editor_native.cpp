@@ -2124,8 +2124,15 @@ void NativeEditorController::refresh_menu_state() noexcept {
         enabled("audio.import", false, kAudioImportUnavailable);
         for (std::string_view id : {"create.polygon", "polygon.create_plane",
                                     "create.deformable_ground", "create.carving_stock",
-                                    "create.vfx_emitter", "create.engine_audio"})
+                                    "create.vfx_emitter", "create.engine_audio",
+                                    "create.openpbr_material", "create.material_painter",
+                                    "create.restir_path_tracer", "create.weighted_camera",
+                                    "create.whitewater_emitter", "create.terrain_locomotion",
+                                    "create.gaussian_splat_lod", "create.fireworks_emitter",
+                                    "create.xpbd_cloth"})
             enabled(id, !playActive && workspace_.mode() == EditorMode::Edit, kCreatePolygonBlocked);
+        enabled("material.studio_painter_undo", materialStudio_.can_undo(), "No Material Studio brush stroke to undo.");
+        enabled("material.studio_painter_redo", materialStudio_.can_redo(), "No Material Studio brush stroke to redo.");
         const std::string joinReason = voxel_join_disabled_reason();
         enabled("voxel.join", joinReason.empty(), joinReason);
         const std::string joinBlocked = voxelJoin_.blocked_reason(workspace_.document());
@@ -7713,6 +7720,11 @@ bool NativeEditorController::dispatch_action(std::string_view actionId) {
         materialPanel_.scratchMode=false;
         return materialPanel_.open && material_panel_scratch_finish();
     }
+    if (actionId == "material.ground") {
+        const bool opened = groundLauncher_ && groundLauncher_();
+        set_status(opened ? "Opened Ground Studio" : "Ground Studio needs Python 3 with Tk and tools/ground_studio.py");
+        return opened;
+    }
     if (actionId == "material.mapsynth") {
         if (!materialPanel_.open) open_material_panel();
         if (!materialPanel_.open || longJob_) return false;
@@ -8641,20 +8653,66 @@ camera_menu_dispatch_complete:
         set_status(actionId == "create.empty" ? "Created empty object" : "Created voxel object");
         return true;
     }
+    if (actionId == "material.studio_designer_brick" || actionId == "material.studio_designer_metal" ||
+        actionId == "material.studio_designer_wood" || actionId == "material.studio_designer_fabric") {
+        const MaterialStudioRecipe recipe =
+            actionId == "material.studio_designer_metal"  ? MaterialStudioRecipe::BrushedMetal
+          : actionId == "material.studio_designer_wood"   ? MaterialStudioRecipe::WeatheredWood
+          : actionId == "material.studio_designer_fabric" ? MaterialStudioRecipe::FabricWeave
+                                                          : MaterialStudioRecipe::BrickWall;
+        materialStudio_.load_designer_recipe(recipe);
+        const auto& out = materialStudio_.evaluate_designer(128U);
+        set_status("Material Studio evaluated " + std::to_string(out.width) + "x" +
+                   std::to_string(out.height) + " PBR texture set");
+        return true;
+    }
+    if (actionId == "material.studio_painter_undo") {
+        if (!materialStudio_.undo()) { set_status("Nothing to undo in Material Studio", true); return false; }
+        set_status("Undid Material Studio brush/layer step");
+        return true;
+    }
+    if (actionId == "material.studio_painter_redo") {
+        if (!materialStudio_.redo()) { set_status("Nothing to redo in Material Studio", true); return false; }
+        set_status("Redid Material Studio brush/layer step");
+        return true;
+    }
     if (actionId == "create.deformable_ground" || actionId == "create.carving_stock" ||
-        actionId == "create.vfx_emitter" || actionId == "create.engine_audio") {
+        actionId == "create.vfx_emitter" || actionId == "create.engine_audio" ||
+        actionId == "create.openpbr_material" || actionId == "create.material_painter" ||
+        actionId == "create.restir_path_tracer" || actionId == "create.weighted_camera" ||
+        actionId == "create.whitewater_emitter" || actionId == "create.terrain_locomotion" ||
+        actionId == "create.gaussian_splat_lod" || actionId == "create.fireworks_emitter" ||
+        actionId == "create.xpbd_cloth") {
         if (workspace_.mode() != EditorMode::Edit || playSession_.active()) {
             set_status(std::string(kCreatePolygonBlocked), true);
             return false;
         }
-        const char* name = actionId == "create.deformable_ground" ? "Deformable Ground"
-                         : actionId == "create.carving_stock"     ? "Carving Stock"
-                         : actionId == "create.vfx_emitter"       ? "GPU Particle Emitter"
-                                                                  : "Engine Audio Emitter";
-        const char* compType = actionId == "create.deformable_ground" ? "dve.deformable_ground"
-                             : actionId == "create.carving_stock"     ? "dve.carving_stock"
-                             : actionId == "create.vfx_emitter"       ? "dve.vfx_emitter"
-                                                                      : "dve.engine_audio";
+        const char* name = actionId == "create.deformable_ground"  ? "Deformable Ground"
+                         : actionId == "create.carving_stock"      ? "Carving Stock"
+                         : actionId == "create.vfx_emitter"        ? "GPU Particle Emitter"
+                         : actionId == "create.engine_audio"       ? "Engine Audio Emitter"
+                         : actionId == "create.openpbr_material"   ? "OpenPBR Surface Object"
+                         : actionId == "create.material_painter"   ? "Material Painter Asset"
+                         : actionId == "create.restir_path_tracer" ? "ReSTIR Path Tracer Volume"
+                         : actionId == "create.weighted_camera"    ? "Weighted Cinema Camera"
+                         : actionId == "create.whitewater_emitter" ? "Whitewater & Wake Emitter"
+                         : actionId == "create.terrain_locomotion" ? "Terrain Locomotion Rig"
+                         : actionId == "create.gaussian_splat_lod" ? "Gaussian Splat LOD"
+                         : actionId == "create.fireworks_emitter"  ? "Fireworks Burst Emitter"
+                                                                   : "XPBD Tearable Cloth";
+        const char* compType = actionId == "create.deformable_ground"  ? "dve.deformable_ground"
+                             : actionId == "create.carving_stock"      ? "dve.carving_stock"
+                             : actionId == "create.vfx_emitter"        ? "dve.vfx_emitter"
+                             : actionId == "create.engine_audio"       ? "dve.engine_audio"
+                             : actionId == "create.openpbr_material"   ? "dve.openpbr_material"
+                             : actionId == "create.material_painter"   ? "dve.material_painter"
+                             : actionId == "create.restir_path_tracer" ? "dve.restir_path_tracer"
+                             : actionId == "create.weighted_camera"    ? "dve.camera_rig_weights"
+                             : actionId == "create.whitewater_emitter" ? "dve.whitewater_emitter"
+                             : actionId == "create.terrain_locomotion" ? "dve.terrain_locomotion"
+                             : actionId == "create.gaussian_splat_lod" ? "dve.gaussian_splat_lod"
+                             : actionId == "create.fireworks_emitter"  ? "dve.fireworks_emitter"
+                                                                       : "dve.xpbd_cloth";
         static const ComponentTypeRegistry registry = ComponentTypeRegistry::make_default();
         std::string compError;
         auto component = make_component_from_schema(compType, 1U, registry, &compError);

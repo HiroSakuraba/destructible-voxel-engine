@@ -5,6 +5,9 @@
 //
 // This file is only glue: argument parsing, the SDL window/texture presenter and the
 // optional audio device. Everything else is platform-neutral in dve_player_runtime.
+#ifdef DVE_HAVE_SNOWFLAKE_GPU
+#include "dve/cryo/snowflake_gpu.hpp"
+#endif
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 
@@ -54,6 +57,10 @@
 #endif
 #include "dve/player/player_renderer.hpp"
 #include "prism_gallery.hpp"
+#include "dve/player/stream_placements.hpp"
+#if defined(DVE_PLAYER_HAVE_RAYSYNAPSE)
+#include "../src/player/raysynapse_renderer.hpp"
+#endif
 #include "dve/scene_looks.hpp"
 #if defined(DVE_PLAYER_HAVE_VULKAN)
 #include "dve/player/vulkan_player_renderer.hpp"
@@ -85,6 +92,43 @@ using Clock = std::chrono::steady_clock;
 
 
 #if defined(DVE_PLAYER_HAVE_AUDIO)
+void play_ground_step(audio::AudioMixer& mixer, const GameWorld::GroundSound& sound) {
+    using enum StepKind;
+    const auto preset = [](StepKind kind) {
+        switch (kind) {
+        case Wood: return "Wooden Floor Footsteps";
+        case Metal: return "Metal Catwalk Footsteps";
+        case Gravel: return "Gravel Path Footsteps";
+        case Grass: case Soil: return "Grass Footsteps";
+        case Mud: return "Deep Mud Footsteps";
+        case Sand: return "Dry Quartz Sand Footstep";
+        case Ice: case Snow: return "Powder Snow Footstep Squeak";
+        case Glass: return "Broken Glass Footsteps";
+        case Carpet: return "Carpet Footsteps";
+        case Leaves: return "Dry Forest Leaves Crackle";
+        case Water: return "Wet Swash Sand Squelch";
+        default: return "Concrete Footsteps";
+        }
+    };
+    const auto& step = sound.audio;
+    auto patch = audio::procedural_preset_patch(preset(step.family));
+    if (!patch) return;
+    if (step.blend > 0.0F) {
+        if (auto other = audio::procedural_preset_patch(preset(step.blendFamily)))
+            *patch = audio::morph_procedural_patches(*patch, *other, step.blend);
+    }
+    patch->set("pace", 0);
+    patch->set("weight", step.weight);
+    patch->set("heel", step.heel);
+    patch->set("wet", step.wet);
+    patch->set("squeak", step.squeak);
+    patch->set("thud_ring", patch->get("thud_ring") * step.decayScale);
+    audio::PlayProceduralDesc desc;
+    desc.patch = std::move(*patch);
+    desc.emitter.position = {sound.position.x, sound.position.y, sound.position.z};
+    (void)mixer.play_procedural(desc);
+}
+
 // M5 mecha audio is synthesized into five short resident samples. The callback
 // never synthesizes, allocates, or reads the game world; it only mixes resident voices.
 class MechaAudioDriver {
@@ -155,7 +199,7 @@ window / rendering
   --render-size WxH         CPU render resolution (default 480x270 x settings renderScale)
   --render-scale f          render at window size x f instead of a fixed size
   --threads N               CPU render threads (0 = all cores, default)
-  --renderer cpu|vulkan     renderer backend (default cpu). vulkan: GPU raster + swapchain;
+  --renderer cpu|vulkan|raysynapse   renderer backend (default cpu). RaySynapse: optional Windows D3D12;
                             DVE_VULKAN_VALIDATION=1 enables the Khronos validation layer
   --draw-hidden             vulkan: also draw what neither the camera nor a shadow map can see (same picture;
                             to measure what leaving it out saves)
@@ -171,10 +215,16 @@ window / rendering
                             (--fixed-dt), so the video plays at game speed. No sound
   --ao screen|voxel|off     vulkan: ambient occlusion method (default screen: depth-buffer
                             marching; voxel: rays through the scene voxel grid; off: none)
-  --gi ambient|bounce|cascades
+  --gi ambient|bounce|cascades|restir
                             vulkan: indirect light (default ambient: sky/ground hemisphere;
                             bounce: rays through the scene voxel grid, one bounce of sun and sky;
                             cascades: radiance cascades)
+  --mesh-gi on|off          include opaque polygon surfaces in the bounce grid (default off)
+  --grid-upload-kib N      stage the traced light grid in at most N KiB/frame (0 = immediate)
+  --gpu-timing-live        poll completed GPU frame timings and report age and skipped samples
+  --scatter-range M        stream Vulkan scatter within 1..5000 m (default unlimited)
+  --scatter-vr             omnidirectional scatter residency (60 m unless overridden)
+  --placements FILE        load a Stream placement sidecar and its sibling .dmesh prototypes (Vulkan)
   --gi-rays N               vulkan: rays per texel for bounce GI (default 32; half-resolution texels,
                             accumulated over frames; more = smoother, slower)
   --rtp-preset PATH         play a RealTimeParticle (.rtpp) fire or smoke effect in the scene
@@ -255,6 +305,7 @@ window / rendering
   --free-camera             Maya-style Alt+mouse orbit/pan/dolly; RMB look; WASD move
   --no-vsync                vulkan: present without waiting for vertical blank (mailbox
                             when available, else immediate, which can tear)
+  --tile-contrast           preserve base colour contrast at anti-tiled seams (Vulkan)
   --quality fast|balanced|reference   lighting cost (default fast: hard shadows,
                             ambient GI; reference = scene environment unchanged)
   --headless                no window at all (render + readback only)
@@ -306,6 +357,7 @@ struct Options {
     bool r3v{}, causticFog{}, beamEdit{}, gallery{};
     float inverseVoxelPixels{};
     std::vector<LaserEmitter> lasers;
+    bool raysynapse{};
     bool vsync{true};
     std::filesystem::path vegetation{}, plantStore{};
     std::filesystem::path bakedShadows{}; // kept there between runs
@@ -319,9 +371,12 @@ struct Options {
     float shadowDistance{};
     float exposure{1.0F};
     std::uint32_t shadowResolution{};
+    float scatterRange{};
+    bool scatterVr{};
     bool drawHidden{};
     bool noOverlap{};
     std::filesystem::path frameTimes{};
+    std::filesystem::path placements{};
     std::string aoMode{"screen"};   // vulkan: screen | voxel | off
     std::filesystem::path rtpPreset{};
     std::string rtpQuality{"medium"};       // low | medium | high
@@ -329,7 +384,10 @@ struct Options {
     float rtpHalfWidth{};                   // 0: the effect's own size
     bool rtpLoop{true};
     bool rtpImpacts{};
-    std::string giMode{"ambient"};  // vulkan: ambient | bounce | cascades
+    std::string giMode{"ambient"};  // vulkan: ambient | bounce | cascades | restir
+    bool meshGi{};
+    std::size_t gridUploadBytes{};
+    bool liveGpuTimings{};
     std::uint32_t giRays{32};       // vulkan: rays per traced-GI texel
     std::optional<std::uint32_t> weather;   // WeatherSettings::sky
     std::string weatherDials;
@@ -349,6 +407,7 @@ struct Options {
     std::filesystem::path lapidaryMachines{"assets/lapidary"};
     std::optional<std::filesystem::path> lapidarySave;
     bool headless{};
+    bool preserveTileContrast{};
     bool noAudio{};
     bool noScript{};
     Physics3DBackend physics{Physics3DBackend::Automatic};
@@ -435,12 +494,19 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
         } else if (argument == "--threads") {
             if (!(v = value())) return bad("--threads needs a number");
             options.threads = static_cast<std::uint32_t>(std::strtoul(v->c_str(), nullptr, 10));
+        } else if (argument == "--tile-contrast") {
+            options.preserveTileContrast = true;
         } else if (argument == "--quality") {
             if (!(v = value()) || !parse_cpu_render_quality(*v, options.quality))
                 return bad("--quality must be fast, balanced or reference");
             options.qualityGiven = true;
         } else if (argument == "--renderer") {
-            if (!(v = value()) || (*v != "cpu" && *v != "vulkan")) return bad("--renderer must be cpu or vulkan");
+            if (!(v = value()) || (*v != "cpu" && *v != "vulkan" && *v != "raysynapse"))
+                return bad("--renderer must be cpu, vulkan or raysynapse");
+#if !defined(DVE_PLAYER_HAVE_RAYSYNAPSE)
+            if (*v == "raysynapse") return bad("RaySynapse requires a Windows build with RAYSYNAPSE_ROOT");
+#endif
+            options.raysynapse = *v == "raysynapse";
 #if !defined(DVE_PLAYER_HAVE_VULKAN)
             if (*v == "vulkan") return bad("--renderer vulkan: this build has no Vulkan backend");
 #endif
@@ -449,6 +515,14 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
             if (!(v = value()) || (*v != "screen" && *v != "voxel" && *v != "off"))
                 return bad("--ao must be screen, voxel or off");
             options.aoMode = *v;
+        } else if (argument == "--scatter-vr") {
+            options.scatterVr = true;
+        } else if (argument == "--scatter-range") {
+            if (!(v = value())) return bad("--scatter-range needs metres");
+            char* end{};
+            options.scatterRange = std::strtof(v->c_str(), &end);
+            if (*end || !(options.scatterRange >= 1 && options.scatterRange <= 5000))
+                return bad("--scatter-range must be 1..5000");
         } else if (argument == "--draw-hidden") {
             options.drawHidden = true;
         } else if (argument == "--no-overlap") {
@@ -456,6 +530,20 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
         } else if (argument == "--frame-times") {
             if (!(v = value())) return bad("--frame-times needs a file");
             options.frameTimes = *v;
+        } else if (argument == "--placements") {
+            if (!(v = value())) return bad("--placements needs a file");
+            options.placements = *v;
+        } else if (argument == "--gpu-timing-live") {
+            options.liveGpuTimings = true;
+        } else if (argument == "--grid-upload-kib") {
+            if (!(v = value())) return bad("--grid-upload-kib needs a number");
+            char* end = nullptr;
+            const auto kib = std::strtoul(v->c_str(), &end, 10);
+            if (end == v->c_str() || *end || kib > 65536UL) return bad("--grid-upload-kib must be 0..65536");
+            options.gridUploadBytes = static_cast<std::size_t>(kib) * 1024U;
+        } else if (argument == "--mesh-gi") {
+            if (!(v = value()) || (*v != "on" && *v != "off")) return bad("--mesh-gi must be on or off");
+            options.meshGi = *v == "on";
         } else if (argument == "--gi-rays") {
             if (!(v = value())) return bad("--gi-rays needs a number");
             char* end = nullptr;
@@ -521,8 +609,8 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
             if (!(v = value()) || (*v != "colors" && *v != "physical")) return bad("--sky must be colors or physical");
             options.skyOverride = *v;
         } else if (argument == "--gi") {
-            if (!(v = value()) || (*v != "ambient" && *v != "bounce" && *v != "cascades"))
-                return bad("--gi must be ambient, bounce or cascades");
+            if (!(v = value()) || (*v != "ambient" && *v != "bounce" && *v != "cascades" && *v != "restir"))
+                return bad("--gi must be ambient, bounce, cascades or restir");
             options.giMode = *v;
         } else if (argument == "--free-camera") {
             options.freeCamera = true;
@@ -985,7 +1073,9 @@ int run(int argc, char** argv) {
         }
         const char* driver = SDL_GetCurrentVideoDriver();
         videoDriver = driver != nullptr ? driver : "unknown";
-        if (options.vulkan) {
+        if (options.raysynapse) {
+            presenter = "raysynapse-d3d12";
+        } else if (options.vulkan) {
             // The Vulkan renderer owns the window's swapchain; an SDL renderer on the same window
             // would fight it for the surface.
             presenter = "vulkan-swapchain(" + std::string(platform::native_surface_kind_name(
@@ -1160,6 +1250,15 @@ int run(int argc, char** argv) {
     }
     const std::string activeDenoise = options.denoise.empty() ? settingsDenoiser : options.denoise;
     std::unique_ptr<render::ImageDenoiser> denoiser;
+    StreamPlacements placements;
+    if (!options.placements.empty()) {
+        if ((!options.vulkan && !options.raysynapse) || !load_stream_placements(options.placements, placements, &error)) {
+            std::cerr << "dve_player: " << (options.vulkan || options.raysynapse ? error : "--placements requires a GPU renderer") << '\n';
+            return kExitUsage;
+        }
+        log("Stream placements=" + std::to_string(placements.instances.size()) +
+            " prototypes=" + std::to_string(placements.prototypes.size()));
+    }
     std::unique_ptr<IPlayerRenderer> renderer;
 #if defined(DVE_PLAYER_HAVE_VULKAN)
     if (options.vulkan) {
@@ -1169,10 +1268,17 @@ int run(int argc, char** argv) {
         vulkanOptions.reuseClouds = options.reuseClouds;
         vulkanOptions.quality = options.quality;
         vulkanOptions.globalIlluminationRays = options.giRays;
+        vulkanOptions.meshGi = options.meshGi;
+        vulkanOptions.gridUploadBytes = options.gridUploadBytes;
+        vulkanOptions.liveGpuTimings = options.liveGpuTimings;
+        vulkanOptions.placements = placements.instances;
         vulkanOptions.sheGlossyReflections = options.sheGlossyReflections;
-        vulkanOptions.globalIllumination = options.giMode == "bounce" ? PlayerGlobalIlluminationMode::VoxelOneBounce
+        vulkanOptions.globalIllumination = options.giMode == "bounce"   ? PlayerGlobalIlluminationMode::VoxelOneBounce
                                          : options.giMode == "cascades" ? PlayerGlobalIlluminationMode::RadianceCascades
+                                         : options.giMode == "restir"   ? PlayerGlobalIlluminationMode::ReSTIRPathTrace
                                                                         : PlayerGlobalIlluminationMode::Ambient;
+        vulkanOptions.scatterVr = options.scatterVr;
+        vulkanOptions.scatterRange = options.scatterVr && !options.scatterRange ? 60.F : options.scatterRange;
         vulkanOptions.skipHidden = !options.drawHidden;
         vulkanOptions.overlapFrames = !options.noOverlap;
         vulkanOptions.ambientOcclusion = options.aoMode != "off";
@@ -1248,6 +1354,20 @@ int run(int argc, char** argv) {
         }
     }
 #endif
+#if defined(DVE_PLAYER_HAVE_RAYSYNAPSE)
+    if (options.raysynapse) {
+        const auto native = host.native_surface_handle();
+        if (!options.headless && native.kind != platform::NativeSurfaceKind::Win32) {
+            std::cerr << "dve_player: RaySynapse requires a Windows window\n";
+            return kExitRuntimeError;
+        }
+        const auto shaders = std::filesystem::absolute(argv[0]).parent_path() / "shaders";
+        const bool capture = options.hash || !options.expectHashes.empty() || options.referenceImage ||
+                             options.writeReference || options.screenshot;
+        renderer = make_raysynapse_renderer(options.headless ? nullptr : native.window, shaders,
+                                            options.vsync, options.antiAliasing.value_or(false), capture, placements.instances);
+    }
+#endif
     if (!renderer) {
         CpuPlayerRendererOptions rendererOptions;
         rendererOptions.threadCount = options.threads;
@@ -1277,7 +1397,7 @@ int run(int argc, char** argv) {
     bool recordFailed = false;
     const auto videoRate = static_cast<unsigned>(std::max(1.0F, std::round(1.0F / options.fixedDt)));
     const auto* traceFlag = std::getenv("DVE_FRAME_TRACE");
-    const bool traceFrames = traceFlag && *traceFlag && std::strcmp(traceFlag, "0") != 0;
+    const bool traceFrames = options.liveGpuTimings || (traceFlag && *traceFlag && std::strcmp(traceFlag, "0") != 0);
     if (traceFrames)
         std::cout << "frame_trace,frame,frame_ms,view_ms,render_ms,resolve_ms,present_ms,gpu_valid,gpu_ms,"
                      "polygon_uploads,polygon_bytes,polygon_ms,invalidations,native_submits,fence_wait_ms,"
@@ -1358,10 +1478,13 @@ int run(int argc, char** argv) {
             racingAudio->update(state, elapsed);
         }
         if(mechaAudio)mechaAudio->update(app->prototype_hud());
+        if (mixer) for (const auto& sound : app->world().ground_sounds()) play_ground_step(*mixer, sound);
 #endif
+        app->world().clear_ground_sounds();
         const bool timing = traceFrames || frameTimesFile.is_open();
         const auto viewStart = timing ? Clock::now() : Clock::time_point{};
         PlayerRenderView view = app->render_view(objects, aspect, interpolationAlpha);
+        view.preserveTileContrast = options.preserveTileContrast;
         const double viewMs = timing ? std::chrono::duration<double, std::milli>(Clock::now()-viewStart).count() : 0;
         if (!options.bakedShadows.empty()) view.bakedShadowFolder = &options.bakedShadows;
         const double effectsSeconds = options.still ? options.at : deterministic ? static_cast<double>(framesRendered) * options.fixedDt
@@ -1611,7 +1734,8 @@ int run(int argc, char** argv) {
                 ", bricks rebuilt "+std::to_string(stats.voxelLodBricks));
         renderTimes.add(stats.renderMilliseconds);
         lastStats = stats;
-        if (stats.gpu.valid) gpuFrames.push_back(stats.gpu);
+        if (stats.gpu.valid && (!stats.gpu.sampleFrame || gpuFrames.empty() ||
+            stats.gpu.sampleFrame != gpuFrames.back().sampleFrame)) gpuFrames.push_back(stats.gpu);
         const double frameMs = std::chrono::duration<double, std::milli>(Clock::now() - frameStart).count();
         frameTimes.add(frameMs);
         if (frameTimesFile.is_open())
@@ -1634,6 +1758,10 @@ int run(int argc, char** argv) {
                  << ',' << t.idleWaitMs << ',' << t.uploadedBytes << ',' << t.readbackBytes
                  << ',' << t.indexedDraws << ',' << t.triangles << '\n';
             std::cout << line.str();
+            if (options.liveGpuTimings)
+                std::cout << "gpu_sample," << framesRendered << ',' << stats.gpu.sampleFrame << ','
+                          << stats.gpu.ageFrames << ',' << stats.gpu.skippedQueries << ','
+                          << stats.gpu.totalGpuMs << '\n';
         }
         return true;
     };
@@ -1903,6 +2031,10 @@ int run(int argc, char** argv) {
               << "render_ms_max=" << format_ms(renderTimes.maximum) << '\n'
               << "frame_ms_avg=" << format_ms(frameTimes.average()) << '\n'
               << "tick_ms_avg=" << format_ms(tickTimes.average()) << '\n';
+    if (lastStats.scatterTotal)
+        std::cout << "scatter_resident=" << lastStats.scatterResident << " of " << lastStats.scatterTotal
+                  << " gpu_mask=" << lastStats.scatterGpu << '\n';
+
     if (plants)
         std::cout << "vegetation_copies=" << lastStats.vegetationCopies << " of " << plants->instance_count() << '\n'
                   << "vegetation_triangles=" << lastStats.vegetationTriangles << " shadow=" << lastStats.vegetationShadowTriangles << '\n'
@@ -1960,6 +2092,10 @@ int run(int argc, char** argv) {
         position << std::fixed << std::setprecision(3) << object.transform.position.x << ','
                  << object.transform.position.y << ',' << object.transform.position.z;
         std::cout << "object." << *object.name << '=' << position.str() << '\n';
+    }
+    if (options.screenshot && !frame) {
+        std::cerr << "dve_player: screenshot requested but the renderer returned no image\n";
+        return kExitRuntimeError;
     }
     if (options.screenshot && frame) {
         const std::string extension = options.screenshot->extension().string();
@@ -2041,6 +2177,9 @@ int run(int argc, char** argv) {
 } // namespace
 
 int main(int argc, char** argv) {
+#ifdef DVE_HAVE_SNOWFLAKE_GPU
+    (void)dve::cryo::use_snowflake_gpu(); // without a card the processor grows them
+#endif
     try {
         return run(argc, argv);
     } catch (const std::exception& exception) {

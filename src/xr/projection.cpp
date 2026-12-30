@@ -29,6 +29,31 @@ bool vulkan_projection(const XrFovf& fov,float nearPlane,float farPlane,
     return true;
 }
 
+unsigned stereo_visibility(const std::array<EyeBounds,2>& eyes, float nearMeters, float farMeters) {
+    if (!(nearMeters > 0 && farMeters > nearMeters && std::isfinite(farMeters))) return 3U;
+    unsigned mask = 3U;
+    for (unsigned i = 0; i < 2; ++i) {
+        const auto& e = eyes[i];
+        const auto& f = e.fov;
+        const double x = e.center.x, y = e.center.y, depth = -e.center.z;
+        const double r = e.radiusMeters;
+        if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(depth) ||
+            !std::isfinite(r) || r < 0 || !valid_angle(f.angleLeft) || !valid_angle(f.angleRight) ||
+            !valid_angle(f.angleDown) || !valid_angle(f.angleUp) ||
+            f.angleLeft >= f.angleRight || f.angleDown >= f.angleUp) continue;
+        // Signed distances to unit side planes of this eye's asymmetric frustum.
+        const auto side = [depth](double p, double angle) {
+            return p*std::cos(angle) - depth*std::sin(angle);
+        };
+        const double pad = r + 1.e-6 * std::max(1.,std::abs(depth));
+        if (depth + pad < nearMeters || depth - pad > farMeters ||
+            side(x,f.angleLeft) < -pad || side(x,f.angleRight) > pad ||
+            side(y,f.angleDown) < -pad || side(y,f.angleUp) > pad)
+            mask &= ~(1U << i);
+    }
+    return mask;
+}
+
 double stereo_error_pixels(const std::array<EyeBounds,2>& eyes, float nearMeters,
                            float errorMeters) {
     constexpr double invalid = std::numeric_limits<double>::infinity();

@@ -32,6 +32,16 @@ struct SceneGridObject {
     std::span<const VoxelMaterialDefinition> materials; // empty: default_voxel_material
 };
 
+// A local-space light proxy is shared by all instances of a shape. Only the
+// diffuse, metallic and emissive factors are needed in the tracing palette.
+struct PolygonLightProxy {
+    VoxelObject voxels;
+    std::vector<VoxelMaterialDefinition> materials;
+    float cellMeters{};
+};
+
+[[nodiscard]] PolygonLightProxy make_polygon_light_proxy(const CookedPolygonAsset& mesh, float cellMeters);
+
 struct SceneGridMaterial {
     Float3 albedo{};       // base colour, linear
     float metallic{};
@@ -55,6 +65,16 @@ public:
                 Float3 focus);
 
     [[nodiscard]] bool empty() const noexcept { return cells_.empty(); }
+    // Immutable tracing data only. Do not duplicate the per-object raster cache.
+    [[nodiscard]] SceneVoxelGrid snapshot() const {
+        SceneVoxelGrid result;
+        result.dimensions_ = dimensions_;
+        result.origin_ = origin_;
+        result.cellMeters_ = cellMeters_;
+        result.cells_ = cells_;
+        result.palette_ = palette_;
+        return result;
+    }
     [[nodiscard]] std::array<std::uint32_t, 3> dimensions() const noexcept { return dimensions_; }
     // World position of the grid's minimum corner, metres.
     [[nodiscard]] Float3 origin() const noexcept { return origin_; }

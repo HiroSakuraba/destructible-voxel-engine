@@ -20,6 +20,7 @@
 #include "dve/component.hpp"
 #include "dve/damage.hpp"
 #include "dve/editor_materials.hpp"
+#include "dve/ground_fields.hpp"
 #include "dve/surface_marks.hpp"
 #include "dve/fragment.hpp"
 #include "dve/geometry_build.hpp"
@@ -135,6 +136,8 @@ struct GameRaycastHit {
     float distance{};
     MaterialId material{};
     std::string bone;   // rigged models: the bone whose geometry was hit
+    Int3 voxel{};
+    Int3 voxelNormal{};
 };
 
 
@@ -289,6 +292,13 @@ struct GameWorldSaveState {
     std::vector<GameWorldPoolState> pools;       // sorted by id
     // Damage marks (GameWorld::surface_marks): the live marks, oldest first, the settings and
     // the seed counter.
+    std::shared_ptr<const GroundFields> ground;
+    GroundTransition transition{};
+    bool groundOverride{};
+    std::uint64_t groundOffset{};
+    std::array<float,4> groundFinish{0,0,0,-1};
+    float groundBlend{};
+    Float3 groundSeam{};
     std::vector<SurfaceMark> surfaceMarks;
     SurfaceMarkSettings surfaceMarkSettings{};
     std::uint32_t nextSurfaceMarkSeed{1};
@@ -358,6 +368,24 @@ public:
     ~GameWorld();
     GameWorld(const GameWorld&) = delete;
     GameWorld& operator=(const GameWorld&) = delete;
+
+    // Ground history is session-local and allocated on the first write.
+    [[nodiscard]] GroundSample ground_at(Float3 position, float probeMeters = 1.5F) const;
+    [[nodiscard]] GroundSample ground_step(const GroundStep& step, float probeMeters = 1.5F);
+    void ground_transition(GroundWeatherSegment target, float seconds);
+    const GroundTransition& ground_climate() const { return transition_; }
+    void ground_weather(GroundWeatherSegment weather, bool fromEnvironment = false);
+    void ground_preview(GroundWeatherSegment weather, unsigned seconds);
+    void ground_finish(std::array<float,4> finish) { groundFinish_=finish; }
+    void ground_blend(float amount, Float3 seam = {});
+    struct GroundSound { Float3 position; StepAudio audio; };
+    [[nodiscard]] std::span<const GroundSound> ground_sounds() const { return groundSounds_; }
+    void clear_ground_sounds() { groundSounds_.clear(); }
+    void ground_patch(Float3 center, int radius);
+    void ground_area(Float3 center, float radius, float feather, float pitch);
+    void ground_tire(Float3 from, Float3 to, float width, float load);
+    void ground_traffic(Float3 position, float amount);
+    void ground_mirror(GroundGpuMirror& mirror) const;
 
     [[nodiscard]] GameObjectId create_object(GameObjectDesc desc, std::string* error = nullptr);
     // Loads a .dvox cooked voxel asset (see dvox.hpp) and spawns it as a new object at the
@@ -770,6 +798,16 @@ private:
     std::map<GameObjectId, RigidTransform> presentationPrevious_;
 
     struct Object;
+    struct GroundAdapter;
+    std::unique_ptr<GroundFields> groundFields_;
+    std::vector<GroundSound> groundSounds_;
+    GroundTransition transition_{};
+    bool explicitGroundWeather_{};
+    std::uint64_t groundOffset_{};
+    std::array<float,4> groundFinish_{0,0,0,-1};
+    float groundBlend_{};
+    Float3 groundSeam_{};
+    GroundFields& ensure_ground_fields();
     [[nodiscard]] GameObjectId spawn_polygon_object(
         std::shared_ptr<const SharedPolygon> geometry, std::shared_ptr<const RiggedModelAsset> rig, std::string name,
         const RigidTransform& transform, bool dynamic, bool structural, bool visualOnly, std::string* error);

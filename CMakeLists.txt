@@ -102,6 +102,9 @@ endif()
 message(STATUS "DVE geometry profile: ${DVE_GEOMETRY_MODE_NORMALIZED}")
 
 add_library(dve_core
+    src/cryo/snowflake_physics.cpp
+    src/cryo/snowflake_grow.cpp
+    src/cryo/snowflake_planar.cpp
     src/render/wavelet_env_sampler.cpp
     src/render/lighting_options.cpp
     src/render/regional_light_importance.cpp
@@ -2070,6 +2073,7 @@ add_library(dve_vegetation
     src/vegetation/granite.cpp
     src/vegetation/marble.cpp
     src/vegetation/slab.cpp
+    src/vegetation/snow.cpp
     src/vegetation/lapidary.cpp
     src/vegetation/lapidary_facets.cpp
     src/vegetation/wall.cpp
@@ -2136,7 +2140,7 @@ add_library(dve_vegetation
     src/vegetation/plant_store.cpp
     src/vegetation/vegetation_field.cpp)
 # Grown plants on disk belong to the exact generators that made them
-file(GLOB _dve_growers CONFIGURE_DEPENDS src/vegetation/*.cpp src/vegetation/*.hpp include/dve/vegetation.hpp include/dve/lapidary.hpp include/dve/geology/*.hpp assets/vegetation/presets/*.presets assets/vegetation/weedsjs.dveplants)
+file(GLOB _dve_growers CONFIGURE_DEPENDS src/vegetation/*.cpp src/vegetation/*.hpp src/cryo/*.cpp src/cryo/*.hpp include/dve/cryo/*.hpp include/dve/vegetation.hpp include/dve/lapidary.hpp include/dve/geology/*.hpp assets/vegetation/presets/*.presets assets/vegetation/weedsjs.dveplants)
 file(GLOB_RECURSE _dve_treegen CONFIGURE_DEPENDS third_party/treegen_native/*.c third_party/treegen_native/*.cpp third_party/treegen_native/*.h third_party/treegen_native/*.hpp third_party/treegen_native/*.inc)
 list(APPEND _dve_growers ${_dve_treegen})
 list(FILTER _dve_growers EXCLUDE REGEX "/(plant_store|vegetation_field|land_shape)\\.")
@@ -2278,6 +2282,44 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
             target_include_directories(dve_player_runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/player")
             message(STATUS "dve_player: Vulkan renderer enabled (shaders: ${DVE_DXC_EXECUTABLE})")
 
+            # Snow crystals grown on the graphics card, for the programs that grow them
+            set(_snow_spv)
+            foreach(_job IN ITEMS "snowflake_flux|FluxMain|snowflake_grow" "snowflake_update|UpdateMain|snowflake_grow" "snowflake_picture|PictureMain|snowflake_picture" "snowflake_photons|PhotonMain|snowflake_picture")
+                string(REPLACE "|" ";" _job "${_job}")
+                list(GET _job 0 _name)
+                list(GET _job 1 _entry)
+                list(GET _job 2 _source)
+                set(_spv "${CMAKE_CURRENT_BINARY_DIR}/shaders/cryo/${_name}.spv")
+                add_custom_command(OUTPUT "${_spv}"
+                    COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/shaders/cryo"
+                    COMMAND "${DVE_DXC_EXECUTABLE}" -spirv -fspv-target-env=vulkan1.2 -fvk-use-dx-layout -T cs_6_0 -E ${_entry}
+                        -Fo "${_spv}" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/cryo/${_source}.hlsl"
+                    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/cryo/${_source}.hlsl"
+                    COMMENT "DXC (SPIR-V) ${_name}"
+                    VERBATIM)
+                list(APPEND _snow_spv "${_spv}")
+            endforeach()
+            set(_snow_blobs "${CMAKE_CURRENT_BINARY_DIR}/generated/snowflake_shader_blobs.cpp")
+            string(REPLACE ";" "|" _snow_spv_arg "${_snow_spv}")
+            add_custom_command(OUTPUT "${_snow_blobs}"
+                COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/generated"
+                COMMAND "${CMAKE_COMMAND}" "-DDVE_EMBED_OUTPUT=${_snow_blobs}" "-DDVE_EMBED_NAMESPACE=dve::cryo::shader_blobs"
+                    "-DDVE_EMBED_INPUTS=${_snow_spv_arg}" -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/DveEmbedSpirv.cmake"
+                DEPENDS ${_snow_spv} "${CMAKE_CURRENT_SOURCE_DIR}/cmake/DveEmbedSpirv.cmake"
+                VERBATIM)
+            add_library(dve_cryo_gpu STATIC src/cryo/snowflake_gpu.cpp "${_snow_blobs}")
+            add_library(dve::cryo_gpu ALIAS dve_cryo_gpu)
+            target_include_directories(dve_cryo_gpu PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/cryo")
+            target_link_libraries(dve_cryo_gpu PUBLIC dve::core dve::rhi_vulkan)
+            target_compile_definitions(dve_cryo_gpu INTERFACE DVE_HAVE_SNOWFLAKE_GPU=1)
+            foreach(_snow_user dve_solid_graph_editor dve_cook_solid_graph dve_grow_plant)
+                if(TARGET ${_snow_user})
+                    target_link_libraries(${_snow_user} PRIVATE dve::cryo_gpu)
+                endif()
+            endforeach()
+
+        add_executable(dve_snowflake_timelapse apps/dve_snowflake_timelapse.cpp)
+        target_link_libraries(dve_snowflake_timelapse PRIVATE dve::core dve::cryo_gpu)
             # Game and film pictures for the solid graph editor, which looks for them in render/
             if(WIN32 AND TARGET dve_solid_graph_editor AND TARGET dve_rhi_vulkan)
                 set(_crystal_dir "${CMAKE_CURRENT_SOURCE_DIR}/shaders/crystal")
@@ -2299,7 +2341,7 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
                     list(APPEND _crystal_spv "${_spv}")
                 endforeach()
                 add_executable(dve_render_specimens apps/dve_render_specimens.cpp ${_crystal_spv})
-                target_link_libraries(dve_render_specimens PRIVATE dve::rhi_vulkan dve::render_bridge)
+                target_link_libraries(dve_render_specimens PRIVATE dve::rhi_vulkan dve::render_bridge dve::cryo_gpu)
                 set_target_properties(dve_render_specimens PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${_crystal_out}")
             endif()
         else()
@@ -2313,6 +2355,9 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
         target_link_libraries(dve_render_finishes PRIVATE dve::player_runtime)
         add_executable(dve_player apps/dve_player.cpp)
         target_link_libraries(dve_player PRIVATE dve::player_runtime dve::platform_sdl3)
+        if(TARGET dve_cryo_gpu) # snow presets grow on the card
+            target_link_libraries(dve_player PRIVATE dve::cryo_gpu)
+        endif()
         if(RAYSYNAPSE_ROOT)
             if(NOT WIN32 OR NOT EXISTS "${RAYSYNAPSE_ROOT}/engine/CMakeLists.txt")
                 message(FATAL_ERROR "RaySynapse needs Windows and a valid RAYSYNAPSE_ROOT checkout")
@@ -3462,6 +3507,12 @@ if(DVE_BUILD_TESTS)
     target_link_libraries(dve_game_scene_loader_tests PRIVATE dve::core)
     target_compile_definitions(dve_game_scene_loader_tests PRIVATE DVE_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME dve_game_scene_loader_tests COMMAND dve_game_scene_loader_tests)
+    add_executable(dve_snowflake_tests tests/test_snowflake.cpp)
+    target_link_libraries(dve_snowflake_tests PRIVATE dve::core)
+    if(TARGET dve_cryo_gpu)
+        target_link_libraries(dve_snowflake_tests PRIVATE dve::cryo_gpu)
+    endif()
+    add_test(NAME dve_snowflake_tests COMMAND dve_snowflake_tests)
     add_executable(dve_solid_graph_asset_tests tests/test_solid_graph_asset.cpp)
     target_link_libraries(dve_solid_graph_asset_tests PRIVATE dve::core)
     target_compile_definitions(dve_solid_graph_asset_tests PRIVATE DVE_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")

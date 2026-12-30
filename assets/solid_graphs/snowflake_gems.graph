@@ -1,0 +1,4 @@
+star = Snowflake temperature=-15 humidity=0.6 growth=0.9 gem=1 backdrop=0.022,0.04,0.14 thickness=0.6 ridges=0.8
+rings = Snowflake temperature=-15 humidity=0.05 growth=0.8 ridges=1 lean=0.1 gem=1 backdrop=0.11,0.014,0.04 thickness=0.6
+fern = Snowflake temperature=-15 humidity=1 flutter=1 imperfections=0.08 growth=0.95 gem=1 backdrop=0.018,0.026,0.09 thickness=0.6 detail=360
+twelve = Snowflake temperature=-15 humidity=0.9 growth=0.9 second=0.85 turn=30 gem=1 backdrop=0.01,0.065,0.065

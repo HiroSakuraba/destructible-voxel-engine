@@ -464,6 +464,7 @@ void presets() {
     for (const char* name : {"golden-topaz", "leafy-green-malachite", "silver-hematite-plates"}) { // clear, solid, metal
         const PlantAsset a = grow(std::string("preset:") + name, {}); check(sound(a, name) && a.stone, std::string(name) + " is broken"); check((std::string(name) == "golden-topaz") == (a.crystals != nullptr), std::string(name) + ": clear part"); if (a.crystals) continue; PlantAsset built; const auto cubes = voxelize_plant(a, 0.006F, 3U, &why); check(cubes && plant_of_voxels(a, *cubes, built, &why), std::string(name) + " as voxels: " + why);
     }
+    { const PlantAsset a = grow("preset:snow-dendrite", {{"detail", "64"}, {"growth", "0.5"}}); check(sound(a, "snow-dendrite") && a.stone, "snow-dendrite is broken"); refuses("snow:plate", {{"humidity", "3"}}, "humidity must be"); refuses("snow:hail", {}, "no snow crystal is called"); }
     refuses("crystal:topaz", {{"growth", "9"}}, "growth must be"); refuses("crystal:glass", {}, "no crystal is called");
     // A camera that finds its own place: the thing fills the picture
     if (stone) { PlantSpec asked; asked.seed = 2U; asked.settings = {{"moss_cover", "0.1"}}; const std::string scene = preset_scene(*stone, 0.0F, false, &asked); check(scene.find("seed=2") != std::string::npos && scene.find("moss_cover=0.1") != std::string::npos, "a scene of a preset drops what was asked beside its name: " + scene); check(load_vegetation(scene, std::nullopt, &why) != nullptr, "the scene with overrides: " + why); }

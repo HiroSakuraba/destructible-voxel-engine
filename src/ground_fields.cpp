@@ -297,8 +297,13 @@ void GroundFields::tick(const GroundWorld& world, std::span<const Float3> viewer
 }
 
 // --- writes ----------------------------------------------------------------------------------
-void GroundFields::track_surface(const GroundWorld& world, const GroundSample& s) {
-    if (s.hit) (void)touch(world, s.cell, s.position);
+void GroundFields::track_surface(const GroundWorld& world, const GroundSample& s, int seam) {
+    if (!s.hit) return;
+    const auto at = touch(world, s.cell, s.position);
+    if (at && seam >= 0) {
+        auto& flags = pages_[at->page].cells[at->slot].flags;
+        flags = static_cast<std::uint8_t>((flags & 7U) | (std::min(seam,31) << 3));
+    }
 }
 
 void GroundFields::seed_traffic(const GroundWorld& world, const GroundCellKey& key, float traffic) {
@@ -341,7 +346,7 @@ void GroundFields::deposit_step(const GroundWorld& world, const GroundSample& s,
     if (s.step.printable() || c.snowDepthMm > 0U) stamp(world, s, step);
 }
 
-// Alvarado et al. 2022 force -> stress -> plastic compression, rasterised into 4x4 texels per voxel
+// Alvarado et al. 2022 force -> stress -> plastic compression, rasterised into 8x8 texels per voxel
 // face; displaced volume goes to a rim on unmarked texels only.
 void GroundFields::stamp(const GroundWorld& world, const GroundSample& s, const GroundStep& step) {
     const auto centre = world.to_voxel_space(s.cell.objectId, step.worldPosition);
@@ -358,7 +363,7 @@ void GroundFields::stamp(const GroundWorld& world, const GroundSample& s, const 
     const float area = step.footLength * step.footWidth * 0.86F;   // rounded ends
     const float radius = step.footWidth * 0.5F, halfLong = step.footLength * 0.5F - radius;
     if (!(vm > 0.0F) || !(area > 0.0F) || !std::isfinite(force)) return;
-    const int reach = static_cast<int>(std::clamp(std::ceil((step.footLength * 0.5F + kRimWidthMeters) / vm), 0.0F, 32.0F));
+    const int reach = static_cast<int>(std::clamp(std::ceil((std::max(step.footWidth,step.footLength) * 0.5F + kRimWidthMeters) / vm), 0.0F, 32.0F));
     struct Texel { GroundCellKey key; std::size_t index; float sdf; };
     std::vector<Texel> texels;
     std::vector<GroundCellKey> keys;
@@ -379,7 +384,7 @@ void GroundFields::stamp(const GroundWorld& world, const GroundSample& s, const 
         }
     // Pass 1: compression under the sole (only ever deeper), cell by cell.
     double displaced = 0.0;
-    const float texelMeters = vm * 0.25F;
+    const float texelMeters = vm * 0.125F;
     for (const GroundCellKey& key : keys) {
         const auto at = touch(world, key, s.position);
         if (!at) continue;
@@ -395,12 +400,19 @@ void GroundFields::stamp(const GroundWorld& world, const GroundSample& s, const 
         if (c.tile == kNoTile) { c.tile = take_tile(); if (c.tile == kNoTile) continue; }
         GroundTile& tile = tiles_[c.tile];
         bool pressed = false;
-        for (std::size_t i = 0; i < 16U; ++i) {
-            const float pu = (static_cast<float>(axis(key.voxel, u)) + (static_cast<float>(i % 4) + 0.5F) * 0.25F - axis(*centre, u)) * vm;
-            const float pv = (static_cast<float>(axis(key.voxel, v)) + (static_cast<float>(i / 4) + 0.5F) * 0.25F - axis(*centre, v)) * vm;
+        for (std::size_t i = 0; i < 64U; ++i) {
+            const float pu = (static_cast<float>(axis(key.voxel, u)) + (static_cast<float>(i % 8) + 0.5F) * 0.125F - axis(*centre, u)) * vm;
+            const float pv = (static_cast<float>(axis(key.voxel, v)) + (static_cast<float>(i / 8) + 0.5F) * 0.125F - axis(*centre, v)) * vm;
             const float along = pu * hu + pv * hv, across = -pu * hv + pv * hu;
             const float qa = std::abs(along) - halfLong, qc = std::abs(across);
-            const float sdf = std::sqrt(std::max(qa, 0.0F) * std::max(qa, 0.0F) + qc * qc) - radius; // capsule
+            float sdf = std::sqrt(std::max(qa, 0.0F) * std::max(qa, 0.0F) + qc * qc) - radius;
+            if (step.tire) {
+                // Anchor chevrons in terrain coordinates so successive wheel samples agree.
+                const float run = along + vm*(axis(*centre,u)*hu + axis(*centre,v)*hv);
+                const float lug = std::abs(std::remainder(run + qc*0.55F, 0.095F));
+                sdf = std::max({qc-radius, std::abs(along)-step.footLength*0.5F,
+                                std::min(0.014F-lug, std::abs(qc-radius*0.72F)-0.012F)});
+            }
             if (sdf < 0.0F) {
                 const std::uint8_t next = q8(depth / kSinkScaleMeters);
                 if (next > tile.sink[i]) { displaced += (next - tile.sink[i]) / 255.0 * kSinkScaleMeters * texelMeters * texelMeters; tile.sink[i] = next; }
@@ -504,9 +516,9 @@ void GroundFields::fill_sample(const GroundWorld& world, GroundSample& s, Float3
     const auto local = world.to_voxel_space(s.cell.objectId, probe);
     if (!local) return;
     int u = 0, v = 2; face_axes(s.cell.face, u, v);
-    const int iu = std::clamp(static_cast<int>((axis(*local, u) - static_cast<float>(axis(s.cell.voxel, u))) * 4.0F), 0, 3);
-    const int iv = std::clamp(static_cast<int>((axis(*local, v) - static_cast<float>(axis(s.cell.voxel, v))) * 4.0F), 0, 3);
-    s.sinkMeters = tiles_[c->tile].sink[static_cast<std::size_t>(iu + 4 * iv)] / 255.0F * kSinkScaleMeters;
+    const int iu = std::clamp(static_cast<int>((axis(*local, u) - static_cast<float>(axis(s.cell.voxel, u))) * 8.0F), 0, 7);
+    const int iv = std::clamp(static_cast<int>((axis(*local, v) - static_cast<float>(axis(s.cell.voxel, v))) * 8.0F), 0, 7);
+    s.sinkMeters = tiles_[c->tile].sink[static_cast<std::size_t>(iu + 8 * iv)] / 255.0F * kSinkScaleMeters;
 }
 
 // --- GPU mirror and hashing ------------------------------------------------------------------
@@ -539,10 +551,11 @@ void GroundFields::build_gpu_mirror(const GroundWorld& world, GroundGpuMirror& m
             const GroundCell c = advanced(raw, world.step_data(p.key.objectId, raw.material));
             std::uint32_t tile = 0xFFFFU;
             if (c.tile != kNoTile) {
-                tile = static_cast<std::uint32_t>(m.tiles.size() / 2U);
-                std::array<std::uint32_t, 4> a{}, b{};
-                std::memcpy(a.data(), tiles_[c.tile].sink.data(), 16U); std::memcpy(b.data(), tiles_[c.tile].rim.data(), 16U);
-                m.tiles.push_back(a); m.tiles.push_back(b);
+                tile = static_cast<std::uint32_t>(m.tiles.size() / 8U);
+                const auto first = m.tiles.size();
+                m.tiles.resize(first + 8);
+                std::memcpy(m.tiles[first].data(), tiles_[c.tile].sink.data(), 64U);
+                std::memcpy(m.tiles[first+4].data(), tiles_[c.tile].rim.data(), 64U);
             }
             m.cells.push_back({static_cast<std::uint32_t>(c.traffic >> 8U) | static_cast<std::uint32_t>(c.film >> 8U) << 8U | static_cast<std::uint32_t>(c.soak >> 8U) << 16U | static_cast<std::uint32_t>(c.compaction >> 8U) << 24U,
                                static_cast<std::uint32_t>(static_cast<std::uint8_t>(c.headX)) | static_cast<std::uint32_t>(static_cast<std::uint8_t>(c.headY)) << 8U | static_cast<std::uint32_t>(c.snow) << 16U | std::min<std::uint32_t>(c.snowDepthMm / 4U, 255U) << 24U,

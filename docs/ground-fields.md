@@ -1,4 +1,14 @@
-# Ground contacts in the DVE player
+# Ground Studio
+
+Open **Materials > Ground Studio** in the SDL desktop editor. The panel runs as a separate Python 3 process using Tk. Keep the source tools and example assets available. Build the editor and player into the same directory. For a standalone launch use `python tools/ground_studio.py --bin <build-directory>`.
+
+1. Choose **Rain garden**, **Frosted meadow**, **Dry gravel**, **Forest floor** or **Storm trail**. Change weather independently of the placement recipe.
+2. Set the radius, seed, candidate counts, spacing and maximum slope. The combined candidate limit is 512. Rejections for spacing, water, slope and reserved paths reduce the actual count. Toggle **Leave a walking path** and **Add a tire track** as needed. **Soil strength** enables the common soil layer. **Edge fade** controls how far automatic joins reach in metres.
+3. Click **Preview** for a Vulkan still on the mixed terrain sample, or **Play sample** for interactive weather. The sample uses the origin and the supplied assets. Large radii extend beyond its 4.8 m square. This preview does not load the current editor document.
+4. Save and load JSON presets to reuse the settings. To use the setup in a game, set the centre in world metres and select **Apply to project**. Choose the folder containing `game.dvegame`. The studio backs up the existing Lua startup file next to it, adds or replaces its marked block and copies missing example meshes. Applying replaces the previous studio layer. It also clears earlier script scatter at startup. To undo, restore the backup. Reload the game to see changes.
+5. For manual integration use **Export Lua**. Place the block after the terrain is loaded. Copy the two .dmesh assets from the sample or change their paths in the exported code. A project using custom script control flow or multiple scatter layers should use this option.
+
+## Player sample
 
 Run the mixed polygon and voxel sample from the repository root with a built player on your path.
 
@@ -6,28 +16,29 @@ Run the mixed polygon and voxel sample from the repository root with a built pla
 dve_player --project examples/ground_starter --renderer vulkan --tile-contrast --quality fast --ao off --sun 190,19 --free-camera
 ```
 
-Nine footfalls cross a polygon soil ramp onto destructible sand. The script checks rain on both surfaces, a shallow basin and reproducible rock placements. See [walk.lua](../examples/ground_starter/walk.lua) for a runnable example.
+Nine footfalls cross a polygon soil ramp onto destructible sand. Rain reaches both surfaces. The basin on the right collects water and the rocks and grass use a fixed seed. See [walk.lua](../examples/ground_starter/walk.lua) for a runnable example.
 
 Use **1** for dry, **2** for rain, **3** for storm, **4** for snow, **5** for thaw and **6** to toggle the dirt blend. Each press applies a preset once. Repeated snow presses build a deeper layer.
 
 ## Quick setup
 
 ```lua
-world.ground_patch(-1,0,0,20) -- one call per terrain object
-world.ground_patch(1,0,0,20)
+world.ground_area(0,0,0,2.4,0.6)
 world.ground_preset("rain")
-world.ground_blend(0.8,0,0,0,0.75)
+world.ground_blend(0.8)
 local sites = world.ground_scatter{seed=82, count=40, radius=2, spacing=0.3, slope=25, traffic=0.2}
 for _,site in ipairs(sites) do
     local p = site.position
-    local id = assert(world.spawn_asset("Stone.dmesh",p.x,p.y,p.z,false,false))
-    world.set_rotation(id,0,site.yaw,0)
+    assert(world.ground_instance("Stone.dmesh",p.x,p.y,p.z,site.yaw,site.scale))
 end
 ```
 
+- `ground_area(x,y,z,radius,feather[,pitch])` casts an 8 m downward probe from 2 m above the centre height on a square grid, with up to 64 steps per side of the centre. Default pitch is 0.1 m. A two-pass distance field feathers changes of object or material within two pitches of height. Run it again after editing the terrain. Use adjacent patches for larger landscapes. Zero feather disables automatic joins. Only visible top surfaces participate. This is a material transition and leaves mesh geometry unchanged.
+- `ground_instance(path,x,y,z,yaw,scale)` shares a cooked polygon prototype with other visual props. The Vulkan player groups matching opaque submeshes for instancing. Snow uses the supporting cell and upward face direction. Use tracked terrain and place the pivot on the ground. Limits are 128 prototypes and 16,384 placements per host. These visual instances have no collision bodies. Use `ground_clear()` to clear script instances before reseeding. Use ordinary game objects for interactive props.
+- `ground_tire(x1,y1,z1,x2,y2,z2[,width,load])` stamps a tread segment up to 32 m long. Width defaults to 0.2 m and supported mass to 400 kg per wheel. Feed consecutive wheel positions when a vehicle moves. There is no automatic vehicle hookup.
 - `ground_preset(name[,seconds])` sets the sky and rain dial and advances only the ground clock. Defaults are rain and storm (60 seconds), snow (30 minutes), thaw (one hour) and dry (one day). Pass 0 for natural timing. This advances wear recovery too. Snow accumulates on surfaces under a calm sky. Thaw and dry depend on the previous snow depth. Use `ground_weather` for custom rates.
 - `ground_blend(amount)` mixes a common procedural dirt pattern into tracked top surfaces in world coordinates, including roughness and metallic response. Zero disables it. Values up to 1 increase coverage. To feather a join, use `ground_blend(amount,x,z,yaw,halfWidth)`. The line passes through (x,z), runs along +Z at zero degrees and turns toward +X. The half-width is in metres. Both materials converge on the same soil colour and roughness at that line. One line is active per world. The layer suits stationary terrain. It does not weld geometry or copy neighbouring texture maps.
-- `ground_scatter{...}` returns ground hits in a disk around x, y, z (default origin). Radius defaults to 2 metres, count 32 (maximum 512), seed 1, minimum horizontal spacing 0.25 metres and probe length 4 metres. Optional filters are maximum slope in degrees (35), maximum water depth in metres (0.005), maximum traffic (1) and kind (any StepKind by default). It tries up to 16 candidates per requested point. Dense settings can produce fewer hits. Each result includes yaw in degrees and scale in [min_scale,max_scale] (default 0.8 to 1.2). The example uses fixed-size assets. Collect all sites before spawning to avoid projecting onto earlier props. For many instances feed a placement system instead of spawning individual physics objects.
+- `ground_scatter{...}` returns ground hits in a disk around x, y, z (default origin). Radius defaults to 2 metres, count 32 (maximum 512), seed 1, minimum horizontal spacing 0.25 metres and probe length 4 metres. Optional filters are maximum slope in degrees (35), maximum water depth in metres (0.005), maximum traffic (1) and kind (any StepKind by default). It tries up to 16 candidates per requested point. Dense settings can produce fewer hits. Each result includes yaw in degrees and scale in [min_scale,max_scale] (default 0.8 to 1.2). The example passes the scale to each render instance.
 
 ## Ground contacts
 
@@ -57,8 +68,8 @@ end
 
 ## Limits
 
-Ground history resets on world restore. Defaults cap storage at 131,072 cells, 16,384 impression tiles and 4,096 pages. Each print uses four by four samples per face. Shading changes leave collision geometry intact. Puddle depth comes from a local flood with a sixteen-column apron around a brick. Larger drainage networks may cross this boundary. Use upright, uniformly scaled voxel terrain for physical footprint and basin dimensions. Material names and metallic values select step defaults. Polygon terrain uses the topmost mesh surface at 10 cm local column centres. Use upright, stationary terrain with material slots 0 through 254. Field material IDs are the polygon slot plus one. Overhangs, stacked layers, narrow edges, very steep slopes and deformed rigs are outside this model. Polygon heights are quantized for drainage. The original triangles still determine ray hits and physics. Footprints belong to the object under each contact and can clip at an object seam.
+Ground history resets on world restore. Defaults cap storage at 131,072 cells, 16,384 impression tiles and 4,096 pages. Each print uses eight by eight samples per face (1.25 cm pitch on a 10 cm voxel). Shading changes leave collision geometry intact. Puddle depth comes from a local flood with a sixteen-column apron around a brick. Larger drainage networks may cross this boundary. Use upright, uniformly scaled voxel terrain for physical footprint and basin dimensions. Material names and metallic values select step defaults. Polygon terrain uses the topmost mesh surface at 10 cm local column centres. Use upright, stationary terrain with material slots 0 through 254. Field material IDs are the polygon slot plus one. Overhangs, stacked layers, narrow edges, very steep slopes and deformed rigs are outside this model. Polygon heights are quantized for drainage. The original triangles still determine ray hits and physics. Footprints belong to the object under each contact and can clip at an object seam.
 
 The GPU uses packed signed brick coordinates (16 bits for X/Z and 14 for Y), an eight-probe page table and the existing effects frame buffer. The compact mirror is rebuilt for active frames. The CPU query remains authoritative. Ground effects are session-local and excluded from save files.
 
-Run dve_ground_fields_tests, dve_game_world_tests, dve_game_script_tests, dve_voxel_textures_tests, dve_player_surfaces_tests and dve_player_runtime_tests after changing the integration.
+Run dve_ground_fields_tests, dve_game_world_tests, dve_game_script_tests, dve_voxel_textures_tests, dve_player_surfaces_tests and dve_player_runtime_tests after changing the integration. On a graphical desktop, run `python tests/test_ground_studio.py <path-to-dve_player>` for preset generation, backup, asset conflict and Vulkan preview checks.

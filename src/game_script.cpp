@@ -42,6 +42,7 @@ extern "C" {
 namespace dve {
 
 struct GameScriptHost::Impl {
+    player::StreamPlacements scatter;
     lua_State* L{nullptr};
     GameWorld* world{nullptr};
     std::vector<int> tickRefs;
@@ -549,6 +550,57 @@ int l_ground_scatter(lua_State* L) {
         lua_pushnumber(L,minScale+(maxScale-minScale)*random()); lua_setfield(L,-2,"scale");
         lua_rawseti(L,-2,accepted);
     }
+    return 1;
+}
+
+int l_ground_area(lua_State* L) {
+    const auto p = check_float3(L,1);
+    const float pitch = ground_number(L,6,0.1F,0.025F,1.F);
+    const float radius = ground_number(L,4,std::min(3.F,pitch*64),0.01F,pitch*64);
+    world_from_state(L).ground_area(p,radius,ground_number(L,5,0.55F,0.F,10.F),pitch);
+    return 0;
+}
+
+int l_ground_tire(lua_State* L) {
+    const auto a=check_float3(L,1), b=check_float3(L,4);
+    luaL_argcheck(L,std::hypot(a.x-b.x,a.z-b.z)<=32.F,4,"split tracks over 32 metres");
+    world_from_state(L).ground_tire(a,b,ground_number(L,7,0.2F,0.05F,0.8F),ground_number(L,8,400,1,10000));
+    return 0;
+}
+
+int l_ground_clear(lua_State* L) {
+    impl_from_state(L)->scatter.instances.clear();
+    return 0;
+}
+
+// Shared render-only props. The script host owns prototypes for the life of the scene.
+int l_ground_instance(lua_State* L) {
+    const char* path=luaL_checkstring(L,1);
+    const auto position=check_float3(L,2);
+    const float yaw=ground_number(L,5,0,-360,360)*0.01745329252F;
+    const float scale=ground_number(L,6,1,0.001F,100);
+    auto* host=impl_from_state(L);
+    auto& scatter=host->scatter;
+    if (scatter.instances.size()>=16384) return luaL_error(L,"ground instance limit reached");
+    auto found=scatter.prototypes.find(path);
+    if (found==scatter.prototypes.end()) {
+        if (scatter.prototypes.size()>=128) return luaL_error(L,"ground prototype limit reached");
+        PolygonAssetReadResult asset;
+        if (host->content) {
+            ContentError error;
+            auto bytes=host->content->read(path,&error);
+            if (!bytes) { lua_pushnil(L); lua_pushstring(L,error.message.c_str()); return 2; }
+            asset=read_dmesh(*bytes);
+        } else asset=read_dmesh(std::filesystem::path(path));
+        if (!asset) { lua_pushnil(L); lua_pushstring(L,asset.error.c_str()); return 2; }
+        found=scatter.prototypes.emplace(path,std::move(asset.asset)).first;
+    }
+    const auto hit=host->world->ground_at(position);
+    if (!hit.hit) { lua_pushnil(L); lua_pushliteral(L,"no supporting ground"); return 2; }
+    const auto transform=make_rigid_transform(position,quaternion_from_euler_xyz({0,yaw,0}));
+    scatter.instances.push_back({(1ULL<<62U)+scatter.instances.size(),&found->second,transform,
+                                 {scale,scale,scale},{1,1,1},hit.cell});
+    lua_pushinteger(L,static_cast<lua_Integer>(scatter.instances.size()));
     return 1;
 }
 
@@ -3415,6 +3467,10 @@ constexpr luaL_Reg kWorldFunctions[] = {
     {"ground_scatter", l_ground_scatter},
     {"ground_traffic", l_ground_traffic},
     {"ground_patch", l_ground_patch},
+    {"ground_area", l_ground_area},
+    {"ground_tire", l_ground_tire},
+    {"ground_instance", l_ground_instance},
+    {"ground_clear", l_ground_clear},
     {"rig_info", l_rig_info},
     {"rig_turn", l_rig_turn},
     {"rig_slide", l_rig_slide},
@@ -3912,6 +3968,10 @@ bool GameScriptHost::load_state(std::span<const std::byte> bytes, std::string* e
 std::size_t GameScriptHost::save_handler_count() const noexcept { return impl_->saveRefs.size(); }
 std::size_t GameScriptHost::load_handler_count() const noexcept { return impl_->loadRefs.size(); }
 void GameScriptHost::set_save_request_handler(SaveRequestHandler handler) { impl_->saveRequests = std::move(handler); }
+
+const std::vector<player::StreamPlacement>& GameScriptHost::ground_instances() const {
+    return impl_->scatter.instances;
+}
 
 const ui::GameHudModel& GameScriptHost::hud_model() const { return impl_->hud; }
 const MaterialLibrary& GameScriptHost::material_library() const { return impl_->materials; }

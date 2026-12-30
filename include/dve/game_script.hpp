@@ -1,4 +1,5 @@
 #pragma once
+#include "dve/player/stream_placements.hpp"
 
 #include <filesystem>
 #include <functional>
@@ -242,6 +243,7 @@ public:
     // select_next_tool. A host application's own rendering code reads this to know what to
     // draw; nothing in this codebase renders it (see the notes doc for what "HUD binding"
     // does and does not include).
+    [[nodiscard]] const std::vector<player::StreamPlacement>& ground_instances() const;
     [[nodiscard]] const ui::GameHudModel& hud_model() const;
 
     // Lighting/exposure/tonemap/bloom settings a script has adjusted via

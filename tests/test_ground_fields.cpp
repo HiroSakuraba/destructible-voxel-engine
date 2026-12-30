@@ -186,8 +186,8 @@ void snow_states() {
 int printed_texels(const MockWorld& w, const GroundFields& f) {
     int n = 0;
     for (int x = 0; x < 16; ++x) for (int z = 0; z < 16; ++z)
-        for (int i = 0; i < 16; ++i) {
-            GroundSample s = ground_at(w, &f, Float3{x * 0.1F + (i % 4 + 0.5F) * 0.025F, 0.5F, z * 0.1F + (i / 4 + 0.5F) * 0.025F});
+        for (int i = 0; i < 64; ++i) {
+            GroundSample s = ground_at(w, &f, Float3{x * 0.1F + (i % 8 + 0.5F) * 0.0125F, 0.5F, z * 0.1F + (i / 8 + 0.5F) * 0.0125F});
             n += s.sinkMeters > 0.0F ? 1 : 0;
         }
     return n;
@@ -202,7 +202,7 @@ void impressions() {
     require(dl > 0.0F && dh > dl * 1.5F, "heavier walker sinks deeper: " + std::to_string(dl) + " " + std::to_string(dh));
     const int area = printed_texels(w, heavy);
     std::cout << "  soil print 60 kg " << dl * 1000.0F << " mm, 120 kg " << dh * 1000.0F << " mm, sole texels " << area << "\n";
-    require(area >= 20 && area <= 60, "a 27x10 cm sole covers ~43 texels of 2.5 cm: " + std::to_string(area));
+    require(area >= 130 && area <= 200, "a 27x10 cm sole covers ~160 texels of 1.25 cm: " + std::to_string(area));
     heavy.deposit_step(w, probe(w, &heavy, 0.8F, 0.5F, 0.8F), walker(0.8F, 0.1F, 0.8F, 40.0F));
     require(probe(w, &heavy, 0.8F, 0.5F, 0.8F).sinkMeters == dh, "plastic: a lighter step never raises a print");
     // Snow: deep and soft when fresh, barely a mark when icy; never deeper than the layer.

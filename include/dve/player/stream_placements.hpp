@@ -1,4 +1,5 @@
 #pragma once
+#include "dve/ground_query.hpp"
 
 #include <filesystem>
 #include <map>
@@ -16,6 +17,7 @@ struct StreamPlacement {
     RigidTransform transform{};
     Float3 scale{1, 1, 1};
     Float3 tint{1, 1, 1};
+    GroundCellKey support{};
 };
 
 struct StreamPlacements {

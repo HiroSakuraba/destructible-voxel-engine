@@ -400,6 +400,14 @@ bool EffectsScene::build(const PlayerRenderView& view, const RenderEnvironment& 
             objects.push_back(row(in.cellMeters, 0.0F));
             objects.push_back({static_cast<std::uint32_t>(in.objectId & 0xFFFFFFFFU), static_cast<std::uint32_t>(in.objectId >> 32U), 0U, 0U});
         }
+        else if (view.ground && in.support.objectId) {
+            objectRow = static_cast<std::uint32_t>(objects.size());
+            const auto& v=in.support.voxel;
+            objects.push_back({static_cast<unsigned>(v.x),static_cast<unsigned>(v.y),static_cast<unsigned>(v.z),kNone});
+            objects.push_back({static_cast<unsigned>(in.support.objectId),static_cast<unsigned>(in.support.objectId>>32U),in.support.face,0U});
+            objects.push_back(row(0.F,0.F,0.F,2.F));
+            objects.push_back({static_cast<unsigned>(in.objectId),static_cast<unsigned>(in.objectId>>32U),0U,0U});
+        }
         else if (view.ground && in.objectId != 0 && asset.deformation == 0U) {
             objectRow = static_cast<std::uint32_t>(objects.size());
             objects.push_back({0U,0U,0U,kNone});

@@ -469,6 +469,65 @@ void GameWorld::ground_blend(float amount, Float3 seam) {
     groundBlend_ = std::clamp(amount, 0.F, 1.F);
 }
 
+void GameWorld::ground_tire(Float3 from, Float3 to, float width, float load) {
+    const float dx = to.x-from.x, dz = to.z-from.z;
+    const float length = std::hypot(dx,dz);
+    if (!std::isfinite(length) || length<0.001F || length>32.F) return;
+    GroundStep wheel;
+    wheel.tire = true;
+    wheel.footWidth = std::clamp(width,0.05F,0.8F);
+    wheel.footLength = 0.15F;
+    wheel.massKg = std::clamp(load,1.F,10000.F);
+    wheel.heading = {dx/length,0,dz/length};
+    const int n = static_cast<int>(std::ceil(length/0.1F));
+    const GroundAdapter adapter(*this);
+    for (int i=0;i<=n;++i) {
+        const float t = static_cast<float>(i)/n;
+        wheel.worldPosition = {from.x+t*dx,from.y+(to.y-from.y)*t,from.z+t*dz};
+        const auto hit = ground_at(wheel.worldPosition);
+        if (hit.hit) ensure_ground_fields().deposit_step(adapter,hit,wheel);
+    }
+}
+
+// Project a common grid onto the visible surfaces. Distance from a change of
+// owner/material drives the same feather on either side, including curved edges.
+void GameWorld::ground_area(Float3 center, float radius, float feather, float pitch) {
+    pitch = std::clamp(pitch,0.025F,1.F);
+    const int half = std::clamp(static_cast<int>(std::ceil(radius/pitch)),1,64);
+    const int n = half*2+1;
+    const GroundAdapter adapter(*this);
+    std::vector<GroundSample> hits(n*n);
+    std::vector<float> dist(n*n,1e6F);
+    for (int z=0;z<n;++z) for (int x=0;x<n;++x) {
+        const int i=z*n+x;
+        auto& h=hits[i];
+        h=dve::ground_at(adapter,nullptr,{center.x+(x-half+0.5F)*pitch,center.y,center.z+(z-half+0.5F)*pitch},{0,-1,0},8.F);
+        if (!h.hit || h.normal.y<0.5F) { h.hit=false; continue; }
+        const auto edge=[&](int j) {
+            const auto& b=hits[j];
+            if (b.hit && (h.cell.objectId!=b.cell.objectId || h.material!=b.material) &&
+                std::abs(h.position.y-b.position.y)<2*pitch) dist[i]=dist[j]=0;
+        };
+        if (x) edge(i-1);
+        if (z) edge(i-n);
+    }
+    for (int d : {1,-1}) for (int k=0;k<n*n;++k) {
+        const int i=d>0?k:n*n-1-k;
+        const int x=i%n, z=i/n;
+        if (x-d>=0 && x-d<n) dist[i]=std::min(dist[i],dist[i-d]+pitch);
+        if (z-d>=0 && z-d<n) {
+            dist[i]=std::min(dist[i],dist[i-d*n]+pitch);
+            for (int j : {-1,1}) if (x+j>=0 && x+j<n)
+                dist[i]=std::min(dist[i],dist[i-d*n+j]+1.414214F*pitch);
+        }
+    }
+    auto& fields=ensure_ground_fields();
+    for (int i=0;i<n*n;++i) if (hits[i].hit) {
+        const float mask=feather>0 ? std::max(0.F,1.F-dist[i]/feather) : 0.F;
+        fields.track_surface(adapter,hits[i],static_cast<int>(mask*31.F+0.5F));
+    }
+}
+
 void GameWorld::ground_patch(Float3 center, int radius) {
     const GroundAdapter adapter(*this);
     const auto hit = dve::ground_at(adapter, nullptr, center);

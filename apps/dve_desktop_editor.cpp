@@ -77,6 +77,23 @@ int main(int argc, char** argv) {
             std::filesystem::current_path() / ".dve" / "user" / "editor_settings.txt",
             projectRoot / ".dve" / "project" / "editor_settings.txt"};
         controller.configure_ai_assistant(projectRoot);
+#if defined(SDL_MAJOR_VERSION) && SDL_MAJOR_VERSION >= 3
+        controller.set_ground_launcher([&, bin=std::filesystem::absolute(argv[0]).parent_path()] {
+            const auto tool = std::filesystem::path(__FILE__).parent_path().parent_path() / "tools" / "ground_studio.py";
+            if (!std::filesystem::is_regular_file(tool)) return false;
+            const auto file=tool.string(), folder=bin.string(), project=projectRoot.string();
+#ifdef _WIN32
+            const char* interpreter="pythonw";
+#else
+            const char* interpreter="python3";
+#endif
+            const char* args[]{interpreter,file.c_str(),"--bin",folder.c_str(),"--project",project.c_str(),nullptr};
+            auto* child=SDL_CreateProcess(args,false);
+            if (!child) return false;
+            SDL_DestroyProcess(child);
+            return true;
+        });
+#endif
         if (cliZoom) {
             // Session-scope override for this run; hotkeys / Settings > Apply persist to User.
             (void)controller.workspace().settings().set(SettingScope::Session, kUiZoomSettingId,

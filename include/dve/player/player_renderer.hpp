@@ -1,4 +1,5 @@
 #pragma once
+#include "dve/player/stream_placements.hpp"
 // Rendering seam of dve_player. The frame loop, content and GameWorld code only see
 // IPlayerRenderer; a backend turns a PlayerRenderView (backend-neutral: GameWorld's
 // read-only render objects + a metre-space camera + the environment) into pixels and owns
@@ -68,6 +69,7 @@ struct PlayerRenderView {
     // (world metres).
     std::span<const SurfaceMark> surfaceMarks{};
     const GroundGpuMirror* ground{};
+    std::span<const StreamPlacement> groundInstances{};
     bool preserveTileContrast{};
     std::span<const MaterialDecal> decals{};
     // Optional active RealTimeParticle volumetric plume (world metres).

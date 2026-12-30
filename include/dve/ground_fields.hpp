@@ -16,7 +16,7 @@ namespace dve {
 
 struct GroundFieldSettings {
     std::uint32_t maximumCells{131072};   // x 24 B = 3 MiB hard cap
-    std::uint32_t maximumTiles{16384};    // x 32 B = 512 KiB of 4x4 impression texels
+    std::uint32_t maximumTiles{16384};    // x 128 B = 2 MiB of 8x8 impression texels
     std::uint32_t maximumPages{4096};     // page headers; also the GPU page table's capacity
     float retireMeters{96.0F};            // pages farther than this from every viewer retire on tick()
     float teleportMeters{64.0F};          // a viewer jump larger than this retires every unseeded page
@@ -50,11 +50,11 @@ struct GroundCell {               // 24 bytes
 static_assert(sizeof(GroundCell) == 24U);
 enum GroundCellFlag : std::uint8_t { kGroundSheltered = 1U, kGroundSeeded = 2U, kGroundPrinted = 4U };
 
-struct GroundTile {               // 4x4 texels over one voxel face: 2.5 cm at 10 cm voxels
-    std::array<std::uint8_t, 16> sink{};   // Q8 of the cell's loose depth (or snow depth)
-    std::array<std::uint8_t, 16> rim{};    // Q8 of 4 cm
+struct GroundTile {               // 8x8 texels over one voxel face: 1.25 cm at 10 cm voxels
+    std::array<std::uint8_t, 64> sink{};   // Q8 of the cell's loose depth (or snow depth)
+    std::array<std::uint8_t, 64> rim{};    // Q8 of 4 cm
 };
-static_assert(sizeof(GroundTile) == 32U);
+static_assert(sizeof(GroundTile) == 128U);
 
 struct GroundPageKey {
     std::uint64_t objectId{};
@@ -88,6 +88,7 @@ struct GroundStep {
     float massKg{75.0F};
     float support{1.0F};                   // share of the weight on this foot (balance), 0..1
     float footLength{0.27F}, footWidth{0.10F};
+    bool tire{};
     float impactSeconds{0.05F};            // Alvarado's characteristic contact time
 };
 
@@ -98,7 +99,7 @@ struct GroundGpuMirror {
     std::vector<std::array<std::uint32_t, 4>> table;  // open addressing, kGroundProbe probes max
     std::vector<std::array<std::uint32_t, 4>> pages;  // 5 x uint4 per page: key, then 512-bit mask
     std::vector<std::array<std::uint32_t, 4>> cells;  // 1 x uint4 per cell
-    std::vector<std::array<std::uint32_t, 4>> tiles;  // 2 x uint4 per tile
+    std::vector<std::array<std::uint32_t, 4>> tiles;  // 8 x uint4 per tile
 };
 inline constexpr std::uint32_t kGroundProbe = 8U;
 
@@ -113,7 +114,7 @@ public:
 
     // Writes, all bounded by the settings' caps.
     void deposit_step(const GroundWorld&, const GroundSample& at, const GroundStep& step);
-    void track_surface(const GroundWorld&, const GroundSample&);
+    void track_surface(const GroundWorld&, const GroundSample&, int seam = -1);
     void seed_traffic(const GroundWorld&, const GroundCellKey&, float traffic); // authored worn lanes
 
     // Destruction and lifetime.

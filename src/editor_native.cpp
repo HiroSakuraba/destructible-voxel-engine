@@ -7647,6 +7647,11 @@ bool NativeEditorController::dispatch_action(std::string_view actionId) {
         materialPanel_.scratchMode=false;
         return materialPanel_.open && material_panel_scratch_finish();
     }
+    if (actionId == "material.ground") {
+        const bool opened = groundLauncher_ && groundLauncher_();
+        set_status(opened ? "Opened Ground Studio" : "Ground Studio needs Python 3 with Tk and tools/ground_studio.py");
+        return opened;
+    }
     if (actionId == "material.mapsynth") {
         if (!materialPanel_.open) open_material_panel();
         if (!materialPanel_.open || longJob_) return false;

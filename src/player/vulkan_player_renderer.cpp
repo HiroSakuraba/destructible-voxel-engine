@@ -1011,7 +1011,8 @@ public:
                 ++stats_.skippedObjects;
             }
         }
-        for (const auto& entry : options_.placements) {
+        // Keep equal prototypes adjacent for the shared depth/material instancing pass.
+        const auto appendPlacement = [&](const StreamPlacement& entry) {
             auto* mesh = polygon_mesh(*entry.prototype, error);
             if (!mesh) return false;
             const auto* asset = mesh->bound ? mesh->bound.get() : entry.prototype;
@@ -1025,9 +1026,18 @@ public:
             draw.tint = entry.tint;
             draws_.push_back(draw);
             // Keep sidecar identities separate from the game's own objects.
-            sceneInstances_.push_back({asset, draw.objectToWorld, nullptr, {}, entry.id | (1ULL << 63U), true});
+            sceneInstances_.push_back({asset, draw.objectToWorld, nullptr, {}, entry.id | (1ULL << 63U), true, entry.support});
             ++stats_.polygonInstances;
-        }
+            return true;
+        };
+        for (const auto& entry : options_.placements) if (!appendPlacement(entry)) return false;
+        std::vector<const StreamPlacement*> grouped;
+        grouped.reserve(view.groundInstances.size());
+        for (const auto& entry : view.groundInstances) grouped.push_back(&entry);
+        std::stable_sort(grouped.begin(),grouped.end(),[](const auto* a,const auto* b) {
+            return a->prototype->contentHash < b->prototype->contentHash;
+        });
+        for (const auto* entry : grouped) if (!appendPlacement(*entry)) return false;
         prune_caches();
         plan_traced_light(view);
         if (!update_surface_records(view, environment, camera, error)) return stage_failed("surface records", error);

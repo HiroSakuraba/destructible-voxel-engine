@@ -56,10 +56,10 @@ GroundCellGpu GroundCellAt(uint2 objectId, int3 voxel, uint face) {
 // The print under a point of a cell's face: sink and rim in metres (the CPU's Q8 scales).
 float2 GroundPrintAt(uint tile, float2 faceUv) {
     if (tile == 0xFFFFu) return float2(0.0F, 0.0F);
-    const uint2 t = min(uint2(saturate(faceUv) * 4.0F), uint2(3u, 3u));
-    const uint i = t.x + 4u * t.y;
-    const uint base = FrameRow(FrameRow(5u).w).w + tile * 2u;
-    const uint4 sink = FrameRow(base), rim = FrameRow(base + 1u);
+    const uint2 t = min(uint2(saturate(faceUv) * 8.0F), uint2(7u, 7u));
+    const uint i = t.x + 8u * (t.y & 1u);
+    const uint base = FrameRow(FrameRow(5u).w).w + tile * 8u + (t.y >> 1u);
+    const uint4 sink = FrameRow(base), rim = FrameRow(base + 4u);
     const uint s = (sink[i >> 2u] >> ((i & 3u) * 8u)) & 0xFFu, r = (rim[i >> 2u] >> ((i & 3u) * 8u)) & 0xFFu;
     return float2(float(s) / 255.0F * 0.32F, float(r) / 255.0F * 0.04F);
 }
@@ -85,6 +85,19 @@ void ApplyGround(inout ExtraSurface s, uint owner, float3 position, float3 world
     trafficHeading = 0.0F.xx;
     const uint object = FrameRow(0u).y + owner;
     const float3 scale = FrameFloat(object + 2u).xyz;
+    if (FrameFloat(object + 2u).w == 2.F) {
+        // Use the weather at the root, with coverage falling off on vertical faces.
+        const uint4 support = FrameRow(object + 1u);
+        const GroundCellGpu root = GroundCellAt(support.xy,asint(FrameRow(object).xyz),support.z);
+        if (!root.found || root.snowDepth <= 0.F) return;
+        const float up = normalize(mul(rotation,normal)).y;
+        const float fleck = GroundGrain(worldPosition.xz*67.F + worldPosition.y*21.F);
+        const float cap = saturate(root.snowDepth/0.035F)*smoothstep(0.02F,0.63F,up + (fleck-0.5F)*0.31F);
+        s.baseColor = lerp(s.baseColor,float3(0.78F,0.85F,0.94F),cap);
+        s.roughness = lerp(s.roughness,0.88F,cap);
+        s.metallic *= 1.F-cap;
+        return;
+    }
     if (any(scale <= 0.0F)) return;
     const float3 a = abs(normal);
     const bool mesh = FrameFloat(object + 2u).w > 0.F;
@@ -102,11 +115,11 @@ void ApplyGround(inout ExtraSurface s, uint owner, float3 position, float3 world
     trafficHeading = c.heading * c.traffic;
     if (c.tile != 0xFFFFu) {
         const float2 meters = axis == 0u ? scale.zy : (axis == 1u ? scale.xz : scale.xy);
-        const float2 dx = float2(0.25F, 0.0F);
+        const float2 dx = float2(0.125F, 0.0F);
         const float2 dy = dx.yx;
         float2 slope = float2(GroundHeight(c.tile, uv + dx) - GroundHeight(c.tile, uv - dx),
                               GroundHeight(c.tile, uv + dy) - GroundHeight(c.tile, uv - dy));
-        slope = clamp(2.0F * slope / meters, -0.6F, 0.6F);
+        slope = clamp(4.0F * slope / meters, -0.6F, 0.6F);
         const float3 tilt = axis == 0u ? float3(0, slope.y, slope.x) :
                            (axis == 1u ? float3(slope.x, 0, slope.y) : float3(slope, 0));
         const float visible = 1.0F - smoothstep(0.1F, 0.5F, footprint / min(meters.x, meters.y));
@@ -119,7 +132,9 @@ void ApplyGround(inout ExtraSurface s, uint owner, float3 position, float3 world
         const float broad = GroundGrain(p*1.7F);
         const float grit = lerp(GroundGrain(p*39.F),0.5F,saturate(footprint*39.F));
         const float distanceToJoin = abs(dot(setup.yzw,float3(p,1.F)));
-        const float join = any(setup.yz != 0.F) ? 1.F-smoothstep(0.08F,0.65F+0.7F*broad,distanceToJoin) : 0.F;
+        const float lineMask = any(setup.yz != 0.F) ? 1.F-smoothstep(0.08F,0.65F+0.7F*broad,distanceToJoin) : 0.F;
+        const float edge = float(c.flags >> 3u)/31.F;
+        const float join = max(lineMask,smoothstep(0.03F,0.94F,edge + edge*(1.F-edge)*(broad-0.5F)));
         const float mask = lerp(blend * smoothstep(0.14F,0.8F,broad*0.73F + grit*0.27F + c.traffic*0.25F),1.F,join);
         s.normal = normalize(lerp(s.normal,float3(0,1,0),join*0.6F));
         s.baseColor = lerp(s.baseColor,lerp(float3(0.075,0.044,0.022),float3(0.36,0.245,0.13),grit),mask);

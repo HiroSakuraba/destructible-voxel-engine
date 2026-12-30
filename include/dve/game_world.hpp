@@ -368,6 +368,8 @@ public:
     [[nodiscard]] std::span<const GroundSound> ground_sounds() const { return groundSounds_; }
     void clear_ground_sounds() { groundSounds_.clear(); }
     void ground_patch(Float3 center, int radius);
+    void ground_area(Float3 center, float radius, float feather, float pitch);
+    void ground_tire(Float3 from, Float3 to, float width, float load);
     void ground_traffic(Float3 position, float amount);
     void ground_mirror(GroundGpuMirror& mirror) const;
 

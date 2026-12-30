@@ -243,6 +243,7 @@ public:
     // select_next_tool. A host application's own rendering code reads this to know what to
     // draw; nothing in this codebase renders it (see the notes doc for what "HUD binding"
     // does and does not include).
+    [[nodiscard]] std::uint64_t ground_revision() const;
     [[nodiscard]] const std::vector<player::StreamPlacement>& ground_instances() const;
     [[nodiscard]] const ui::GameHudModel& hud_model() const;
 

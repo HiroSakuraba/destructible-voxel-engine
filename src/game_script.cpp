@@ -17,6 +17,7 @@
 #include "dve/weathering.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -42,6 +43,8 @@ extern "C" {
 namespace dve {
 
 struct GameScriptHost::Impl {
+    inline static std::atomic<std::uint64_t> nextScatter{1};
+    std::uint64_t scatterRevision = nextScatter++;
     player::StreamPlacements scatter;
     lua_State* L{nullptr};
     GameWorld* world{nullptr};
@@ -582,7 +585,9 @@ int l_ground_tire(lua_State* L) {
 }
 
 int l_ground_clear(lua_State* L) {
-    impl_from_state(L)->scatter.instances.clear();
+    auto* host = impl_from_state(L);
+    host->scatter.instances.clear();
+    host->scatterRevision = host->nextScatter++;
     return 0;
 }
 
@@ -3983,6 +3988,8 @@ bool GameScriptHost::load_state(std::span<const std::byte> bytes, std::string* e
 std::size_t GameScriptHost::save_handler_count() const noexcept { return impl_->saveRefs.size(); }
 std::size_t GameScriptHost::load_handler_count() const noexcept { return impl_->loadRefs.size(); }
 void GameScriptHost::set_save_request_handler(SaveRequestHandler handler) { impl_->saveRequests = std::move(handler); }
+
+std::uint64_t GameScriptHost::ground_revision() const { return impl_->scatterRevision; }
 
 const std::vector<player::StreamPlacement>& GameScriptHost::ground_instances() const {
     return impl_->scatter.instances;

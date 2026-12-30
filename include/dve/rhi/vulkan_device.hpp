@@ -55,6 +55,8 @@ public:
     [[nodiscard]] BufferHandle create_buffer(const BufferDesc&, std::string* = nullptr) override;
     bool destroy_buffer(BufferHandle, std::string* = nullptr) override;
     bool write_buffer(BufferHandle, std::size_t, std::span<const std::byte>, std::string* = nullptr) override;
+    // Dedicated coherent output only. Caller guarantees no later writes to this buffer.
+    bool read_completed_buffer(BufferHandle, FenceHandle, std::span<std::byte>);
     bool read_buffer(BufferHandle, std::size_t, std::span<std::byte>, std::string* = nullptr) override;
     bool write_texture(TextureHandle, std::uint32_t, std::uint32_t, std::span<const std::byte>,
                        std::size_t, std::string* = nullptr) override;

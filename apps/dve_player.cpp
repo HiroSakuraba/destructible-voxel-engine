@@ -190,6 +190,8 @@ window / rendering
   --mesh-gi on|off          include opaque polygon surfaces in the bounce grid (default off)
   --grid-upload-kib N      stage the traced light grid in at most N KiB/frame (0 = immediate)
   --gpu-timing-live        poll completed GPU frame timings and report age and skipped samples
+  --scatter-range M        stream Vulkan scatter within 1..5000 m (default unlimited)
+  --scatter-vr             omnidirectional scatter residency (60 m unless overridden)
   --placements FILE        load a Stream placement sidecar and its sibling .dmesh prototypes (Vulkan)
   --gi-rays N               vulkan: rays per texel for bounce GI (default 32; half-resolution texels,
                             accumulated over frames; more = smoother, slower)
@@ -323,6 +325,8 @@ struct Options {
     float shadowDistance{};
     float exposure{1.0F};
     std::uint32_t shadowResolution{};
+    float scatterRange{};
+    bool scatterVr{};
     bool drawHidden{};
     bool noOverlap{};
     std::filesystem::path frameTimes{};
@@ -463,6 +467,14 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
             if (!(v = value()) || (*v != "screen" && *v != "voxel" && *v != "off"))
                 return bad("--ao must be screen, voxel or off");
             options.aoMode = *v;
+        } else if (argument == "--scatter-vr") {
+            options.scatterVr = true;
+        } else if (argument == "--scatter-range") {
+            if (!(v = value())) return bad("--scatter-range needs metres");
+            char* end{};
+            options.scatterRange = std::strtof(v->c_str(), &end);
+            if (*end || !(options.scatterRange >= 1 && options.scatterRange <= 5000))
+                return bad("--scatter-range must be 1..5000");
         } else if (argument == "--draw-hidden") {
             options.drawHidden = true;
         } else if (argument == "--no-overlap") {
@@ -1097,6 +1109,8 @@ int run(int argc, char** argv) {
         vulkanOptions.globalIllumination = options.giMode == "bounce" ? PlayerGlobalIlluminationMode::VoxelOneBounce
                                          : options.giMode == "cascades" ? PlayerGlobalIlluminationMode::RadianceCascades
                                                                         : PlayerGlobalIlluminationMode::Ambient;
+        vulkanOptions.scatterVr = options.scatterVr;
+        vulkanOptions.scatterRange = options.scatterVr && !options.scatterRange ? 60.F : options.scatterRange;
         vulkanOptions.skipHidden = !options.drawHidden;
         vulkanOptions.overlapFrames = !options.noOverlap;
         vulkanOptions.ambientOcclusion = options.aoMode != "off";
@@ -1684,6 +1698,10 @@ int run(int argc, char** argv) {
               << "render_ms_max=" << format_ms(renderTimes.maximum) << '\n'
               << "frame_ms_avg=" << format_ms(frameTimes.average()) << '\n'
               << "tick_ms_avg=" << format_ms(tickTimes.average()) << '\n';
+    if (lastStats.scatterTotal)
+        std::cout << "scatter_resident=" << lastStats.scatterResident << " of " << lastStats.scatterTotal
+                  << " gpu_mask=" << lastStats.scatterGpu << '\n';
+
     if (plants)
         std::cout << "vegetation_copies=" << lastStats.vegetationCopies << " of " << plants->instance_count() << '\n'
                   << "vegetation_triangles=" << lastStats.vegetationTriangles << " shadow=" << lastStats.vegetationShadowTriangles << '\n'

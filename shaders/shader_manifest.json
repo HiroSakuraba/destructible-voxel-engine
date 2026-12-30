@@ -2219,6 +2219,12 @@
           "register": "s24"
         },
         {
+          "name": "gLiveOcclusionSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s31"
+        },
+        {
           "name": "gDiffuseIrradiance",
           "kind": "sampled_texture",
           "access": "read",
@@ -2367,6 +2373,18 @@
           "kind": "sampled_texture",
           "access": "read",
           "register": "t62"
+        },
+        {
+          "name": "gLiveOcclusionTexture",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t78"
+        },
+        {
+          "name": "gInstanceRows",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t79"
         }
       ],
       "vulkan_bindings": [
@@ -2498,6 +2516,12 @@
           "kind": "constant_buffer",
           "access": "read",
           "register": "b9"
+        },
+        {
+          "name": "gInstanceRows",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t79"
         }
       ],
       "vulkan_bindings": [
@@ -6469,6 +6493,12 @@
           "register": "s24"
         },
         {
+          "name": "gLiveOcclusionSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s31"
+        },
+        {
           "name": "gDiffuseIrradiance",
           "kind": "sampled_texture",
           "access": "read",
@@ -6653,6 +6683,18 @@
           "kind": "sampled_texture",
           "access": "read",
           "register": "t73"
+        },
+        {
+          "name": "gLiveOcclusionTexture",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t78"
+        },
+        {
+          "name": "gInstanceRows",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t79"
         }
       ]
     },
@@ -6961,6 +7003,12 @@
           "register": "s2"
         },
         {
+          "name": "gMotionSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s4"
+        },
+        {
           "name": "gFrame",
           "kind": "sampled_texture",
           "access": "read",
@@ -6977,6 +7025,12 @@
           "kind": "sampled_texture",
           "access": "read",
           "register": "t2"
+        },
+        {
+          "name": "gMotion",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t4"
         }
       ]
     },
@@ -7372,6 +7426,61 @@
         },
         {
           "name": "surfaces",
+          "kind": "storage_buffer",
+          "access": "read_write",
+          "register": "u0"
+        }
+      ]
+    },
+    {
+      "name": "player_motion_ps",
+      "source": "player_motion_ps.hlsl",
+      "stage": "pixel",
+      "entry": "main",
+      "profile": "ps_6_0",
+      "bindings": []
+    },
+    {
+      "name": "player_motion_vs",
+      "source": "player_motion_vs.hlsl",
+      "stage": "vertex",
+      "entry": "main",
+      "profile": "vs_6_0",
+      "bindings": [
+        {
+          "name": "gObjects",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t0"
+        },
+        {
+          "name": "gPreviousPositions",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t1"
+        }
+      ]
+    },
+    {
+      "name": "player_scatter_cs",
+      "source": "player_scatter_cs.hlsl",
+      "stage": "compute",
+      "entry": "main",
+      "profile": "cs_6_0",
+      "threads": [
+        32,
+        1,
+        1
+      ],
+      "bindings": [
+        {
+          "name": "spheres",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t0"
+        },
+        {
+          "name": "masks",
           "kind": "storage_buffer",
           "access": "read_write",
           "register": "u0"

@@ -496,7 +496,10 @@ PlayerRenderView PlayerApp::render_view(std::vector<GameRenderObject>& objects, 
     view.polygonFrustumCulling = impl_->settings.polygonFrustumCulling;
     view.polygonLodBias = impl_->settings.polygonLodBias;
     impl_->session.world->ground_mirror(impl_->ground);
-    if (impl_->session.script) view.groundInstances=impl_->session.script->ground_instances();
+    if (impl_->session.script) {
+        view.groundInstances = impl_->session.script->ground_instances();
+        view.groundRevision = impl_->session.script->ground_revision();
+    }
     if (!impl_->ground.cells.empty()) view.ground = &impl_->ground;
     view.surfaceMarks = impl_->session.world->surface_marks();   // the world keeps and saves them
     return view;

@@ -85,6 +85,8 @@ struct VulkanPlayerRendererOptions {
     std::uint32_t shadowCascadeResolution{1024};
     float shadowDistanceMeters{80.0F};
     // Draw nothing that neither the camera nor a shadow map can see. The picture is the same without; for comparisons.
+    float scatterRange{};
+    bool scatterVr{};
     bool skipHidden{true};   // and of the shadow maps, those in which nothing has changed are kept
     // Prepare the next frame while the graphics card still draws this one. The picture is the same without.
     bool overlapFrames{true};

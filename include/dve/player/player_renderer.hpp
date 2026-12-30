@@ -70,6 +70,7 @@ struct PlayerRenderView {
     std::span<const SurfaceMark> surfaceMarks{};
     const GroundGpuMirror* ground{};
     std::span<const StreamPlacement> groundInstances{};
+    std::uint64_t groundRevision{}; // zero means always rebuild
     bool preserveTileContrast{};
     std::span<const MaterialDecal> decals{};
     // Optional active RealTimeParticle volumetric plume (world metres).
@@ -119,6 +120,8 @@ struct PlayerRenderStats {
     double presentMilliseconds{};  // blit / swap
     std::uint64_t voxelInstances{};
     std::uint64_t polygonInstances{};
+    std::uint64_t scatterTotal{}, scatterResident{};
+    bool scatterGpu{};
     std::uint64_t skippedObjects{}; // objects rejected by the active renderer
     std::uint64_t tracedRays{};
     std::uint64_t hitRays{};

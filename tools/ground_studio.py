@@ -224,9 +224,13 @@ def live_scene(folder, cfg, snapshot):
     (folder/"live.lua").write_text(layer(cfg),encoding="utf8")
 
 
-def run_player(binary, folder, render=False):
+def run_player(binary, folder, render=False, stream="Unlimited"):
     args = [str(binary), "--project",str(folder),"--renderer","vulkan","--quality","fast","--ao","off",
             "--tile-contrast","--save-dir",str(folder/"saves")]
+    if stream == "VR 60 m":
+        args.append("--scatter-vr")
+    elif stream in ("Near 25 m", "Wide 100 m"):
+        args += ["--scatter-range",stream.split()[1]]
     if (folder/"walk.lua").exists() and "world.set_look(" not in (folder/"walk.lua").read_text(encoding="utf8"):
         args += ["--sun","190,32"]
     if render:
@@ -327,6 +331,13 @@ class Studio:
             ttk.Checkbutton(row,text="Editor scene",variable=self.source,command=self.schedule).pack(side="left")
             (live/"alive").touch()
             root.protocol("WM_DELETE_WINDOW",self.close)
+        residency=ttk.Frame(right)
+        residency.pack(fill="x",pady=3)
+        ttk.Label(residency,text="Scatter range").pack(side="left")
+        self.stream=tk.StringVar(value="Unlimited")
+        ttk.Combobox(residency,textvariable=self.stream,state="readonly",width=14,
+                     values=("Unlimited","Near 25 m","Wide 100 m","VR 60 m")).pack(side="left",padx=6)
+        self.stream.trace_add("write",self.schedule)
         self.choose()
         if live:
             self.poll()
@@ -515,11 +526,12 @@ class Studio:
             self.pending=True
             return
         folder=self.prepare()
+        stream=self.stream.get()
         self.busy=True
         self.status.set("Rendering in Vulkan...")
         def task():
             try:
-                run_player(self.binary,folder,True)
+                run_player(self.binary,folder,True,stream)
                 self.root.after(0,lambda:self.show(folder))
             except Exception as exc:
                 self.root.after(0,self.status.set,str(exc)[-120:])
@@ -542,7 +554,7 @@ class Studio:
             (self.live/"label.txt").write_text(self.name.get(),encoding="utf8")
 
     def play(self):
-        run_player(self.binary,self.prepare())
+        run_player(self.binary,self.prepare(),stream=self.stream.get())
 
     def save(self):
         data=self.values()

@@ -330,6 +330,149 @@ const std::array<VoxelMaterialDefinition, 256>& default_palette() {
     return palette;
 }
 
+// Cache prototype order and bounds across frames. Compute produces one bit per
+// placement. A dedicated coherent buffer is polled only after its producer finishes.
+struct ScatterStream {
+    using Row = std::array<float, 4>;
+    std::vector<const StreamPlacement*> order;
+    std::vector<Row> rows;
+    std::vector<std::uint32_t> mask;
+    std::uint64_t revision{};
+    const StreamPlacement* source{};
+    rhi::BufferHandle input{}, output{};
+    rhi::BindGroupLayoutHandle layout{};
+    rhi::BindGroupHandle group{};
+    rhi::ComputePipelineHandle pipeline{};
+    rhi::FenceHandle pending{};
+    bool valid{}, dirty{true}, disabled{};
+    std::size_t capacity{};
+    Float3 anchor{}, heading{};
+
+    void release(rhi::VulkanDevice& device) {
+        if (pending) (void)device.wait(pending, nullptr);
+        if (group) (void)device.destroy_bind_group(group, nullptr);
+        if (input) (void)device.destroy_buffer(input, nullptr);
+        if (output) (void)device.destroy_buffer(output, nullptr);
+        if (pipeline) (void)device.destroy_compute_pipeline(pipeline, nullptr);
+        if (layout) (void)device.destroy_bind_group_layout(layout, nullptr);
+        group = {}; input = {}; output = {}; pipeline = {}; layout = {}; pending = {};
+        capacity = 0;
+    }
+
+    bool allocate(rhi::VulkanDevice& device) {
+        if (capacity >= rows.size()) return true;
+        release(device);
+        rhi::BindGroupLayoutDesc ld;
+        ld.bindings = {{0U,rhi::BindingType::StorageBufferReadOnly,rhi::ShaderStage::Compute},
+                       {1U,rhi::BindingType::StorageBufferReadWrite,rhi::ShaderStage::Compute}};
+        layout = device.create_bind_group_layout(ld, nullptr);
+        if (!layout) return false;
+        rhi::ComputePipelineDesc pd;
+        pd.debugName = "scatter residency";
+        pd.bytecode = copy_bytes(shader_blobs::player_scatter_cs());
+        pd.bindGroupLayouts = {layout};
+        pipeline = device.create_compute_pipeline(pd, nullptr);
+        if (!pipeline) return false;
+        capacity = std::bit_ceil(rows.size());
+        const auto bytes = capacity * sizeof(Row);
+        const auto words = (capacity / 32) * sizeof(std::uint32_t);
+        input = device.create_buffer({bytes,rhi::BufferUsage::Storage | rhi::BufferUsage::CopyDestination,
+            rhi::MemoryDomain::Upload,"scatter bounds",ResourceState::ShaderRead}, nullptr);
+        output = device.create_buffer({words,rhi::BufferUsage::Storage | rhi::BufferUsage::CopySource,
+            rhi::MemoryDomain::Readback,"scatter visibility",ResourceState::ShaderRead}, nullptr);
+        if (!input || !output) return false;
+        rhi::BindGroupDesc gd;
+        gd.layout = layout;
+        gd.entries = {{0U,input,{},0U,bytes,{}},{1U,output,{},0U,words,{}}};
+        group = device.create_bind_group(gd, nullptr);
+        return static_cast<bool>(group);
+    }
+
+    bool dispatch(rhi::VulkanDevice& device) {
+        if (!allocate(device)) return false;
+        const auto upload = std::span(rows).first(dirty ? rows.size() : 2U);
+        if (!device.write_buffer(input, 0, std::as_bytes(upload), nullptr)) return false;
+        const auto cmd = device.begin_commands(rhi::QueueKind::Compute,"scatter visibility", nullptr);
+        if (!cmd || !device.bind_compute_bind_group(cmd,0U,group,nullptr) ||
+            !device.dispatch(cmd,pipeline,static_cast<std::uint32_t>(mask.size()),1U,1U,nullptr)) return false;
+        pending = device.submit(cmd, nullptr);
+        return static_cast<bool>(pending);
+    }
+
+    void prepare(rhi::VulkanDevice& device, const PlayerRenderView& view,
+                 const VulkanPlayerRendererOptions& options, const CameraFrame& camera,
+                 PlayerRenderStats& stats) {
+        const auto ground = view.groundInstances;
+        const auto count = ground.size() + options.placements.size();
+        stats.scatterTotal = count;
+        const bool changed = order.size() != count || source != ground.data() ||
+            revision != view.groundRevision || (!ground.empty() && !view.groundRevision);
+        if (changed) {
+            source = ground.data();
+            revision = view.groundRevision;
+            order.clear();
+            for (const auto& e : options.placements) order.push_back(&e);
+            for (const auto& e : ground) order.push_back(&e);
+            std::stable_sort(order.begin() + options.placements.size(),order.end(),[](auto a,auto b) {
+                return a->prototype->contentHash < b->prototype->contentHash;
+            });
+            dirty = true;
+            valid = false;
+            mask.clear();
+            if (options.scatterRange > 0 && options.skipHidden && count) {
+                mask.resize((count + 31) / 32);
+                rows.assign(mask.size()*32 + 2, Row{0,0,0,-1});
+                for (std::size_t i = 0; i < count; ++i) {
+                    const auto& e = *order[i];
+                    const auto& b = e.prototype->bounds;
+                    const auto p = e.transform.position;
+                    auto extent = [](float a, float b, float scale) {
+                        return std::max(std::abs(a),std::abs(b))*scale;
+                    };
+                    const Float3 r{extent(b.minimum.x,b.maximum.x,e.scale.x),
+                        extent(b.minimum.y,b.maximum.y,e.scale.y),extent(b.minimum.z,b.maximum.z,e.scale.z)};
+                    rows[i+2] = {p.x,p.y,p.z,std::sqrt(vdot(r,r))};
+                }
+            }
+        }
+        if (mask.empty()) return;
+        if (pending && device.fence_complete(pending)) {
+            if (!dirty) {
+                valid = device.read_completed_buffer(output,pending,std::as_writable_bytes(std::span(mask)));
+                if (!valid) disabled = true;
+            }
+            pending = {};
+        }
+        const float guard = std::clamp(options.scatterRange * .05F, .25F, 4.F);
+        const Float3 dir = options.scatterVr ? Float3{} : camera.forward;
+        const auto d = vsub(camera.position,anchor);
+        const auto turn = vsub(dir,heading);
+        if (valid && vdot(d,d) <= guard*guard && vdot(turn,turn) <= .0025F) {
+            stats.scatterGpu = true;
+            return;
+        }
+        valid = false;
+        const float reach = options.scatterRange + guard;
+        const float rear = options.scatterRange * .25F + guard;
+        if (!pending && !disabled && mask.size() <= 65535) {
+            anchor = camera.position;
+            heading = dir;
+            rows[0] = {anchor.x,anchor.y,anchor.z,reach};
+            rows[1] = {dir.x,dir.y,dir.z,rear};
+            disabled = !dispatch(device);
+            dirty = false;
+        }
+        // First frame, teleport, changed population or unavailable compute.
+        std::fill(mask.begin(),mask.end(),0U);
+        for (std::size_t i = 0; i < count; ++i) {
+            const auto& b = rows[i+2];
+            auto delta = vsub(Float3{b[0],b[1],b[2]},camera.position);
+            if (vdot(delta,delta) <= (reach+b[3])*(reach+b[3]) && vdot(delta,dir) >= -rear-b[3])
+                mask[i/32] |= 1U << (i%32);
+        }
+    }
+};
+
 class VulkanPlayerRenderer final : public IPlayerRenderer {
 public:
     explicit VulkanPlayerRenderer(VulkanPlayerRendererOptions options) : options_(std::move(options)) {}
@@ -358,6 +501,7 @@ public:
         if (depthSampler_) (void)device_->destroy_sampler(depthSampler_, &ignored);
         for(const auto& entry:splitBufferCache_)if(entry.second.buffer)(void)device_->destroy_buffer(entry.second.buffer,&ignored);
         for(const auto& entry:splitStageCache_){if(entry.second.pipeline)(void)device_->destroy_compute_pipeline(entry.second.pipeline,&ignored);if(entry.second.layout)(void)device_->destroy_bind_group_layout(entry.second.layout,&ignored);}
+        scatter_.release(*device_);
         if (splitProbePipeline_) (void)device_->destroy_compute_pipeline(splitProbePipeline_, &ignored);
         if (splitProbeLayout_) (void)device_->destroy_bind_group_layout(splitProbeLayout_, &ignored);
         if (splitTracePipeline_) (void)device_->destroy_compute_pipeline(splitTracePipeline_, &ignored);
@@ -1030,14 +1174,20 @@ public:
             ++stats_.polygonInstances;
             return true;
         };
-        for (const auto& entry : options_.placements) if (!appendPlacement(entry)) return false;
-        std::vector<const StreamPlacement*> grouped;
-        grouped.reserve(view.groundInstances.size());
-        for (const auto& entry : view.groundInstances) grouped.push_back(&entry);
-        std::stable_sort(grouped.begin(),grouped.end(),[](const auto* a,const auto* b) {
-            return a->prototype->contentHash < b->prototype->contentHash;
-        });
-        for (const auto* entry : grouped) if (!appendPlacement(*entry)) return false;
+        scatter_.prepare(*device_,view,options_,camera,stats_);
+        if (scatter_.mask.empty()) {
+            for (auto* entry : scatter_.order) if (!appendPlacement(*entry)) return false;
+            stats_.scatterResident = scatter_.order.size();
+        } else {
+            for (std::size_t i = 0; i < scatter_.mask.size(); ++i) {
+                for (auto bits = scatter_.mask[i]; bits; bits &= bits-1) {
+                    const auto index = i*32 + std::countr_zero(bits);
+                    if (index >= scatter_.order.size()) continue;
+                    if (!appendPlacement(*scatter_.order[index])) return false;
+                    ++stats_.scatterResident;
+                }
+            }
+        }
         prune_caches();
         plan_traced_light(view);
         if (!update_surface_records(view, environment, camera, error)) return stage_failed("surface records", error);
@@ -3880,6 +4030,7 @@ private:
     Float3 aaEye_{}; // where aaSteady_ looks from
     struct AaConstants { Matrix inverseViewProjection{}, previousViewProjection{}; std::array<float, 4> size{}, mode{}; };
     VulkanPlayerRendererOptions options_;
+    ScatterStream scatter_;
     std::unique_ptr<rhi::VulkanDevice> device_;
     rhi::TimestampQueryPoolHandle gpuTimestamps_{};
     rhi::SwapchainHandle swapchain_{};

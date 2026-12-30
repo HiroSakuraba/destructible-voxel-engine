@@ -53,6 +53,7 @@ namespace dve::player::shader_blobs {
 [[nodiscard]] std::span<const std::byte> player_split_rc_clear_cs() noexcept;
 [[nodiscard]] std::span<const std::byte> player_split_rc_prepare_cs() noexcept;
 [[nodiscard]] std::span<const std::byte> player_split_rc_weighted_merge_cs() noexcept;
+[[nodiscard]] std::span<const std::byte> player_scatter_cs() noexcept;
 [[nodiscard]] std::span<const std::byte> split_rc_probe_assign_cs() noexcept;
 [[nodiscard]] std::span<const std::byte> split_rc_intervals_cs() noexcept;
 [[nodiscard]] std::span<const std::byte> split_rc_compact_offsets_cs() noexcept;

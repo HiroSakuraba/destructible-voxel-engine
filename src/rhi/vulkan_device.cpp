@@ -2404,6 +2404,14 @@ bool VulkanDevice::write_buffer(BufferHandle handle, std::size_t offset,
     return true;
 }
 
+bool VulkanDevice::read_completed_buffer(BufferHandle handle, FenceHandle producer, std::span<std::byte> dst) {
+    if (!fence_complete(producer)) return false;
+    const auto* slot = impl_->buffer(handle, nullptr);
+    constexpr auto host = vk::MemoryPropertyHostVisibleBit | vk::MemoryPropertyHostCoherentBit;
+    return slot && !dst.empty() && dst.size() <= slot->desc.bytes &&
+        (slot->memoryProperties & host) == host && impl_->map_read(slot->memory, 0U, dst, nullptr);
+}
+
 bool VulkanDevice::read_buffer(BufferHandle handle, std::size_t offset,
                                std::span<std::byte> destination, std::string* error) {
     if (!impl_->ready(error)) return false;

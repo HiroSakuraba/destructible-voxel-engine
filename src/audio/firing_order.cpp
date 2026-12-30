@@ -34,7 +34,7 @@ constexpr double PATM = 101325.0;
 constexpr double RGAS = 287.0;
 constexpr double GAM  = 1.33;
 
-static double clampd(double x, double lo, double hi) { return x < lo ? lo : (x > hi ? hi : x); }
+static double clampd(double x, double lo, double hi) { return !(x >= lo) ? lo : (x > hi ? hi : x); } // NaN -> lo
 static double smooth01(double x) { x = clampd(x, 0, 1); return x * x * (3 - 2 * x); }
 static double lpCoef(double fc, double sr = SR) { return 1.0 - std::exp(-2 * PI * fc / sr); }
 
@@ -231,7 +231,8 @@ public:
 
     enum class Shift { Ok, AtEnd, TooFast };
     Shift shift(int dir) {
-        if (spec.propeller) return Shift::AtEnd;
+        if (spec.propeller || dir == 0) return Shift::AtEnd;
+        dir = dir > 0 ? 1 : -1;
         const int from = shifting ? shiftTo : gear;
         int to = std::max(0, std::min(spec.gears, from + dir));
         if (to == from) return Shift::AtEnd;
@@ -1392,11 +1393,11 @@ struct FiringOrderEngine::Impl {
     }
 };
 
-std::span<const FiringOrderPresetInfo> firing_order_presets() noexcept {
+std::span<const FiringOrderPresetInfo> firing_order_presets() {
     return preset_table();
 }
 
-std::size_t find_firing_order_preset(std::string_view name) noexcept {
+std::size_t find_firing_order_preset(std::string_view name) {
     const auto& table = preset_table();
     for (std::size_t i = 0; i < table.size(); ++i) {
         if (table[i].name == name) return i;
@@ -1411,19 +1412,20 @@ FiringOrderEngine::~FiringOrderEngine() = default;
 FiringOrderEngine::FiringOrderEngine(FiringOrderEngine&&) noexcept = default;
 FiringOrderEngine& FiringOrderEngine::operator=(FiringOrderEngine&&) noexcept = default;
 
-std::size_t FiringOrderEngine::preset_index() const noexcept { return impl_->index; }
-std::string_view FiringOrderEngine::name() const noexcept { return impl_->engine.spec.name; }
+std::size_t FiringOrderEngine::preset_index() const noexcept { return impl_ ? impl_->index : 0U; }
+std::string_view FiringOrderEngine::name() const noexcept { return impl_ ? impl_->engine.spec.name : std::string_view{}; }
 
-void FiringOrderEngine::start() { impl_->engine.start(); }
-void FiringOrderEngine::warm_start() { impl_->engine.warmStart(); }
-void FiringOrderEngine::set_throttle(double value) noexcept { impl_->engine.setThrottle(value); }
-void FiringOrderEngine::set_brake(double value) noexcept { impl_->engine.setBrake(value); }
-void FiringOrderEngine::set_clutch(double value) noexcept { impl_->engine.setClutch(value); }
-void FiringOrderEngine::set_automatic(bool on) noexcept { impl_->engine.setAutomatic(on); }
-void FiringOrderEngine::set_traction_control(bool on) noexcept { impl_->engine.setTraction(on); }
-void FiringOrderEngine::set_neutral() noexcept { impl_->engine.neutral(); }
+void FiringOrderEngine::start() { if (impl_) impl_->engine.start(); }
+void FiringOrderEngine::warm_start() { if (impl_) impl_->engine.warmStart(); }
+void FiringOrderEngine::set_throttle(double value) noexcept { if (impl_) impl_->engine.setThrottle(value); }
+void FiringOrderEngine::set_brake(double value) noexcept { if (impl_) impl_->engine.setBrake(value); }
+void FiringOrderEngine::set_clutch(double value) noexcept { if (impl_) impl_->engine.setClutch(value); }
+void FiringOrderEngine::set_automatic(bool on) noexcept { if (impl_) impl_->engine.setAutomatic(on); }
+void FiringOrderEngine::set_traction_control(bool on) noexcept { if (impl_) impl_->engine.setTraction(on); }
+void FiringOrderEngine::set_neutral() noexcept { if (impl_) impl_->engine.neutral(); }
 
 FiringOrderShiftResult FiringOrderEngine::shift(int direction) noexcept {
+    if (!impl_) return FiringOrderShiftResult::AtEnd;
     const auto r = impl_->engine.userShift(direction);
     if (r == fo::Engine::Shift::AtEnd) return FiringOrderShiftResult::AtEnd;
     if (r == fo::Engine::Shift::TooFast) return FiringOrderShiftResult::TooFast;
@@ -1432,6 +1434,10 @@ FiringOrderShiftResult FiringOrderEngine::shift(int direction) noexcept {
 
 void FiringOrderEngine::render(float* left, float* right, std::size_t frames) noexcept {
     if (left == nullptr || right == nullptr) return;
+    if (!impl_) {
+        for (std::size_t i = 0; i < frames; ++i) left[i] = right[i] = 0.0F;
+        return;
+    }
     for (std::size_t i = 0; i < frames; ++i) {
         double outL = 0.0, outR = 0.0;
         for (int os = 0; os < 2; ++os) {
@@ -1449,6 +1455,7 @@ void FiringOrderEngine::render(float* left, float* right, std::size_t frames) no
 }
 
 FiringOrderTelemetry FiringOrderEngine::telemetry() const noexcept {
+    if (!impl_) return {};
     const auto t = impl_->engine.telemetry();
     FiringOrderTelemetry out;
     out.rpm = t.rpm;
@@ -1477,12 +1484,12 @@ DecodedAudioAsset bake_firing_order_clip(std::size_t presetIndex,
                                          float durationSeconds,
                                          double throttle,
                                          bool warmStart) {
-    const float clamped = std::clamp(durationSeconds, 0.05F, 30.0F);
+    const float clamped = std::clamp(std::isfinite(durationSeconds) ? durationSeconds : 1.0F, 0.05F, 30.0F);
     const std::size_t frames = static_cast<std::size_t>(std::lround(clamped * static_cast<float>(kFiringOrderSampleRate)));
     FiringOrderEngine engine(presetIndex, true);
     if (warmStart) engine.warm_start();
     else engine.start();
-    engine.set_throttle(std::clamp(throttle, 0.0, 1.0));
+    engine.set_throttle(std::isfinite(throttle) ? std::clamp(throttle, 0.0, 1.0) : 0.0);
 
     std::vector<float> left(frames), right(frames);
     engine.render(left.data(), right.data(), frames);

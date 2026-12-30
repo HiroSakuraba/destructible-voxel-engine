@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <functional>
 #include <queue>
 #include <utility>
 
@@ -40,12 +41,23 @@ struct Rng64 {
     }
 };
 
+bool valid_field(const TerrainHeightfield& field, std::uint32_t minSize) {
+    const std::uint32_t n = field.size;
+    if (n < minSize || n > 4096U || field.heights.size() != static_cast<std::size_t>(n) * n)
+        return false;
+    if (!std::isfinite(field.cellMeters)) return false;
+    for (float h : field.heights) if (!std::isfinite(h)) return false;
+    return true;
+}
+float finite_or(float v, float fallback) noexcept { return std::isfinite(v) ? v : fallback; }
+
 } // namespace
 
 TerrainFlowResult compute_terrain_flow(const TerrainHeightfield& field, float jitter, std::uint32_t seed) {
     TerrainFlowResult flow;
     const std::uint32_t n = field.size;
-    if (n < 3U || n > 4096U || field.heights.size() != static_cast<std::size_t>(n) * n) return flow;
+    if (!valid_field(field, 3U)) return flow;
+    jitter = std::clamp(finite_or(jitter, 0.0F), 0.0F, 1.9F);
     const std::size_t nn = static_cast<std::size_t>(n) * n;
     const float cell = std::max(field.cellMeters, 1e-4F);
 
@@ -136,25 +148,40 @@ TerrainFlowResult compute_terrain_flow(const TerrainHeightfield& field, float ji
 }
 
 void erode_stream_power(TerrainHeightfield& field, const StreamPowerParams& params) {
-    const std::uint32_t n = field.size;
-    if (n < 3U || n > 4096U || field.heights.size() != static_cast<std::size_t>(n) * n) return;
-    for (std::uint32_t it = 0; it < params.iterations; ++it) {
+    if (!valid_field(field, 3U)) return;
+    if (!std::isfinite(params.dt) || !std::isfinite(params.wearRate) ||
+        !std::isfinite(params.areaExponent) || !std::isfinite(params.upliftPerIter) ||
+        params.dt < 0.0F || params.wearRate < 0.0F) return;
+    const std::uint32_t iterations = std::min(params.iterations, 4096U);
+    for (std::uint32_t it = 0; it < iterations; ++it) {
         const TerrainFlowResult flow = compute_terrain_flow(field, params.jitter, params.seed + it * 7919U);
         // Braun & Willett implicit sweep in drainage order (outlets -> headwaters).
         for (std::uint32_t k : flow.order) {
             const std::uint32_t r = flow.receiver[k];
             if (r == k) continue;
-            const float f = params.dt * params.wearRate * std::pow(flow.area[k], params.areaExponent) /
-                            std::max(flow.distance[k], 1e-4F);
+            const double fD = static_cast<double>(params.dt) * params.wearRate *
+                              std::pow(static_cast<double>(flow.area[k]),
+                                       static_cast<double>(params.areaExponent)) /
+                              std::max(flow.distance[k], 1e-4F);
+            if (!std::isfinite(fD) || fD < 0.0) continue;
+            const float f = static_cast<float>(std::min(fD, 1e30));
             const float hNew = (field.heights[k] + params.dt * params.upliftPerIter + f * field.heights[r]) / (1.0F + f);
-            field.heights[k] = hNew;
+            if (std::isfinite(hNew)) field.heights[k] = hNew;
         }
     }
 }
 
 void erode_droplets(TerrainHeightfield& field, const DropletErosionParams& params) {
     const std::uint32_t n = field.size;
-    if (n < 5U || n > 4096U || field.heights.size() != static_cast<std::size_t>(n) * n) return;
+    if (!valid_field(field, 5U)) return;
+    if (!std::isfinite(params.inertia) || !std::isfinite(params.capacity) ||
+        !std::isfinite(params.erodeRate) || !std::isfinite(params.depositRate)) return;
+    const float inertia = std::clamp(params.inertia, 0.0F, 0.99F);
+    const float capacity = std::max(params.capacity, 0.0F);
+    const float erodeRate = std::max(params.erodeRate, 0.0F);
+    const float depositRate = std::max(params.depositRate, 0.0F);
+    const std::uint32_t droplets = std::min(params.droplets, 10000000U);
+    const std::uint32_t maxLife = std::min(params.maxLife, 10000U);
     const float cell = std::max(field.cellMeters, 1e-4F);
     const int r = std::clamp(params.brushRadius, 1, 6);
 
@@ -193,12 +220,12 @@ void erode_droplets(TerrainHeightfield& field, const DropletErosionParams& param
         return (a * (1.0F - fx) + b * fx) * (1.0F - fz) + (c * (1.0F - fx) + d * fx) * fz;
     };
 
-    for (std::uint32_t drop = 0; drop < params.droplets; ++drop) {
+    for (std::uint32_t drop = 0; drop < droplets; ++drop) {
         float x = edge + rng.unit() * (maxCoord - edge);
         float z = edge + rng.unit() * (maxCoord - edge);
         float dx = 0.0F, dz = 0.0F, speed = 1.0F, water = 1.0F, sed = 0.0F;
-        for (std::uint32_t step = 0; step < params.maxLife; ++step) {
-            if (x < edge || z < edge || x >= maxCoord || z >= maxCoord) break;
+        for (std::uint32_t step = 0; step < maxLife; ++step) {
+            if (!(x >= edge && z >= edge && x < maxCoord && z < maxCoord)) break;
             const auto i = static_cast<std::uint32_t>(x);
             const auto j = static_cast<std::uint32_t>(z);
             const float fx = x - static_cast<float>(i);
@@ -206,23 +233,24 @@ void erode_droplets(TerrainHeightfield& field, const DropletErosionParams& param
             float gx = 0.0F, gz = 0.0F;
             const float h0 = sample_bilinear(x, z, gx, gz);
             const float gl = std::max(std::hypot(gx, gz), 1e-6F);
-            dx = dx * params.inertia - (gx / gl) * (1.0F - params.inertia);
-            dz = dz * params.inertia - (gz / gl) * (1.0F - params.inertia);
+            dx = dx * inertia - (gx / gl) * (1.0F - inertia);
+            dz = dz * inertia - (gz / gl) * (1.0F - inertia);
             const float dl = std::hypot(dx, dz);
-            if (dl < 1e-5F) break;
+            if (!(dl >= 1e-5F) || !std::isfinite(dl)) break;
             dx /= dl;
             dz /= dl;
             x += dx;
             z += dz;
-            if (x < edge || z < edge || x >= maxCoord || z >= maxCoord) break;
+            if (!(x >= edge && z >= edge && x < maxCoord && z < maxCoord)) break;
 
             float dummyX = 0.0F, dummyZ = 0.0F;
             const float h1 = sample_bilinear(x, z, dummyX, dummyZ);
             const float dh = h1 - h0;
-            const float cap = std::max(-dh / cell, 0.004F) * speed * water * params.capacity * cell;
+            if (!std::isfinite(dh)) break;
+            const float cap = std::max(-dh / cell, 0.004F) * speed * water * capacity * cell;
 
             if (sed > cap || dh > 0.0F) {
-                const float dep = dh > 0.0F ? std::min(dh, sed) : (sed - cap) * params.depositRate;
+                const float dep = dh > 0.0F ? std::min(dh, sed) : (sed - cap) * depositRate;
                 sed -= dep;
                 field.at(i, j) += dep * (1.0F - fx) * (1.0F - fz);
                 field.at(i + 1U, j) += dep * fx * (1.0F - fz);
@@ -230,7 +258,7 @@ void erode_droplets(TerrainHeightfield& field, const DropletErosionParams& param
                 field.at(i + 1U, j + 1U) += dep * fx * fz;
                 if (dh > 0.0F && sed <= 0.0F) break;
             } else {
-                const float er = std::min((cap - sed) * params.erodeRate, -dh * 0.6F);
+                const float er = std::min((cap - sed) * erodeRate, -dh * 0.6F);
                 if (er > 0.0F) {
                     for (const Tap& t : brush) {
                         field.at(static_cast<std::uint32_t>(static_cast<int>(i) + t.dx),
@@ -247,7 +275,8 @@ void erode_droplets(TerrainHeightfield& field, const DropletErosionParams& param
 
 void slump_thermal(TerrainHeightfield& field, float maxSlope, std::uint32_t iterations) {
     const std::uint32_t n = field.size;
-    if (n < 3U || n > 4096U || field.heights.size() != static_cast<std::size_t>(n) * n) return;
+    if (!valid_field(field, 3U) || !std::isfinite(maxSlope) || maxSlope < 0.0F) return;
+    iterations = std::min(iterations, 10000U);
     const float cell = std::max(field.cellMeters, 1e-4F);
     std::vector<float> delta(field.heights.size());
     for (std::uint32_t it = 0; it < iterations; ++it) {
@@ -286,6 +315,8 @@ void slump_thermal(TerrainHeightfield& field, float maxSlope, std::uint32_t iter
 }
 
 void apply_bedded_strata(TerrainHeightfield& field, const BeddedStrataParams& params) {
+    if (!valid_field(field, 1U) || !std::isfinite(params.layerThicknessMeters) ||
+        !std::isfinite(params.terraceStrength) || !std::isfinite(params.hardnessVariation)) return;
     const float t = std::max(params.layerThicknessMeters, 0.1F);
     const float s = std::clamp(params.terraceStrength, 0.0F, 1.0F);
     const float hv = std::clamp(params.hardnessVariation, 0.0F, 0.9F);

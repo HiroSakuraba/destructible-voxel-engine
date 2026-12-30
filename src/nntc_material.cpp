@@ -244,8 +244,10 @@ bool read_float(const JsonVal* val, float& out) noexcept {
     if (val == nullptr || !val->is_number()) return false;
     const double v = val->number();
     if (!std::isfinite(v)) return false;
-    out = static_cast<float>(v);
-    return std::isfinite(out);
+    const float f = static_cast<float>(v);
+    if (!std::isfinite(f)) return false; // leave out untouched on overflow
+    out = f;
+    return true;
 }
 
 bool parse_terms(std::string_view terms, std::uint32_t& mask, std::string* error) {
@@ -272,6 +274,8 @@ bool is_bc_format(std::uint32_t dxgiId) noexcept {
 } // namespace
 
 bool parse_nntc_descriptor(std::string_view jsonText, NntcMaterialDescriptor& out, std::string* error) {
+    if (jsonText.size() > (std::size_t{4} << 20U))
+        return fail(error, "NNTC descriptor: JSON larger than 4 MiB");
     JsonVal root;
     JsonParser parser(jsonText);
     if (!parser.parse(root, error)) return false;
@@ -293,6 +297,8 @@ bool parse_nntc_descriptor(std::string_view jsonText, NntcMaterialDescriptor& ou
         (void)read_uint(src->find("width"), desc.sourceWidth);
         (void)read_uint(src->find("height"), desc.sourceHeight);
         if (const JsonVal* inputs = src->find("inputs"); inputs != nullptr && inputs->is_array()) {
+            if (inputs->array().size() > kNntcMaxTextures)
+                return fail(error, "NNTC descriptor: source.inputs exceeds 6 textures");
             for (const JsonVal& item : inputs->array()) {
                 if (!item.is_object()) continue;
                 NntcInputInfo info;
@@ -325,7 +331,7 @@ bool parse_nntc_descriptor(std::string_view jsonText, NntcMaterialDescriptor& ou
 
     std::uint32_t block = 4U;
     if (read_uint(root.find("block"), block)) {
-        if (block == 0U) return fail(error, "NNTC descriptor: block must be >= 1");
+        if (block == 0U || block > 1024U) return fail(error, "NNTC descriptor: block must be in 1..1024");
         desc.block = block;
     }
     float lodBias = desc.block > 1U ? std::log2(static_cast<float>(desc.block)) : 0.0F;
@@ -388,6 +394,8 @@ bool parse_nntc_descriptor(std::string_view jsonText, NntcMaterialDescriptor& ou
         }
 
         if (const JsonVal* bpc = lv.find("bits_per_channel"); bpc != nullptr && bpc->is_array()) {
+            if (bpc->array().size() != dst.channelsUsed)
+                return fail(error, "NNTC descriptor: bits_per_channel count must equal channels_used");
             const std::uint32_t minBits = li == 0U ? 1U : 4U;
             for (const JsonVal& b : bpc->array()) {
                 std::uint32_t bits = 0U;
@@ -399,6 +407,8 @@ bool parse_nntc_descriptor(std::string_view jsonText, NntcMaterialDescriptor& ou
         }
 
         if (const JsonVal* mips = lv.find("mip_sizes"); mips != nullptr && mips->is_array()) {
+            if (mips->array().size() > 16U)
+                return fail(error, "NNTC descriptor: mip_sizes exceeds 16 entries");
             for (const JsonVal& pair : mips->array()) {
                 if (!pair.is_array() || pair.array().size() != 2U) continue;
                 std::uint32_t mw = 0U, mh = 0U;
@@ -419,7 +429,9 @@ bool parse_nntc_descriptor(std::string_view jsonText, NntcMaterialDescriptor& ou
             return fail(error, "NNTC descriptor: dequantise.lo/hi must have at least channels_used entries");
         }
         for (std::size_t c = 0; c < dst.channelsUsed; ++c) {
-            if (!read_float(&lo->array()[c], dst.lo[c]) || !read_float(&hi->array()[c], dst.hi[c])) {
+            if (!read_float(&lo->array()[c], dst.lo[c]) || !read_float(&hi->array()[c], dst.hi[c]) ||
+                !std::isfinite(static_cast<double>(dst.hi[c]) - dst.lo[c]) ||
+                std::abs(dst.lo[c]) > 1e30F || std::abs(dst.hi[c]) > 1e30F) {
                 return fail(error, "NNTC descriptor: non-finite dequantise range");
             }
         }
@@ -563,10 +575,12 @@ NntcGpuConstants pack_nntc_gpu_constants(const NntcMaterialDescriptor& desc,
         lat0Mode,
         0,
     };
-    for (std::size_t r = 0; r < desc.nout && r < kNntcMaxOutputs; ++r) {
+    for (std::size_t r = 0; r < desc.nout && r < kNntcMaxOutputs && r < desc.bias.size(); ++r) {
         c.bias[r / 4U][r % 4U] = desc.bias[r];
         for (std::size_t col = 0; col < desc.nin && col < kNntcMaxInputs; ++col) {
-            c.weights[r * 6U + col / 4U][col % 4U] = desc.weights[r * desc.nin + col];
+            const std::size_t widx = r * static_cast<std::size_t>(desc.nin) + col;
+            if (widx < desc.weights.size())
+                c.weights[r * 6U + col / 4U][col % 4U] = desc.weights[widx];
         }
     }
     return c;
@@ -576,16 +590,18 @@ std::size_t build_nntc_features(const NntcMaterialDescriptor& desc,
                                 const std::array<float, kNntcMaxChannels>& z0,
                                 const std::array<float, kNntcMaxChannels>& z1,
                                 std::span<float> phi) noexcept {
+    const std::size_t c0 = std::min<std::size_t>(desc.c0, kNntcMaxChannels);
+    const std::size_t c1 = std::min<std::size_t>(desc.c1, kNntcMaxChannels);
     std::size_t k = 0;
     if ((desc.termsMask & kNntcTermA) != 0U) {
-        for (std::size_t j = 0; j < desc.c1 && k < phi.size(); ++j) phi[k++] = z1[j];
+        for (std::size_t j = 0; j < c1 && k < phi.size(); ++j) phi[k++] = z1[j];
     }
     if ((desc.termsMask & kNntcTermB) != 0U) {
-        for (std::size_t i = 0; i < desc.c0 && k < phi.size(); ++i) phi[k++] = z0[i];
+        for (std::size_t i = 0; i < c0 && k < phi.size(); ++i) phi[k++] = z0[i];
     }
     if ((desc.termsMask & kNntcTermSC) != 0U) {
-        for (std::size_t i = 0; i < desc.c0; ++i) {
-            for (std::size_t j = 0; j < desc.c1 && k < phi.size(); ++j) {
+        for (std::size_t i = 0; i < c0; ++i) {
+            for (std::size_t j = 0; j < c1 && k < phi.size(); ++j) {
                 phi[k++] = z0[i] * z1[j];
             }
         }
@@ -599,6 +615,12 @@ bool evaluate_nntc_pixel(const NntcMaterialDescriptor& desc,
                          std::span<float> outValues,
                          bool renormalizeNormals,
                          std::string* error) {
+    if (desc.c0 > kNntcMaxChannels || desc.c1 > kNntcMaxChannels ||
+        desc.nin > kNntcMaxInputs || desc.nout > kNntcMaxOutputs ||
+        desc.bias.size() < desc.nout ||
+        desc.weights.size() < static_cast<std::size_t>(desc.nout) * desc.nin) {
+        return fail(error, "NNTC decode: inconsistent descriptor dimensions");
+    }
     if (outValues.size() < desc.nout) {
         return fail(error, "NNTC decode: output buffer smaller than decoder.nout");
     }
@@ -621,16 +643,19 @@ bool evaluate_nntc_pixel(const NntcMaterialDescriptor& desc,
     if (written != desc.nin) {
         return fail(error, "NNTC decode: feature count mismatch");
     }
+    std::array<float, kNntcMaxOutputs> decoded{};
     for (std::size_t r = 0; r < desc.nout; ++r) {
-        float acc = desc.bias[r];
+        double acc = desc.bias[r];
         const std::size_t row = r * desc.nin;
         for (std::size_t c = 0; c < desc.nin; ++c) {
-            acc += desc.weights[row + c] * phi[c];
+            acc += static_cast<double>(desc.weights[row + c]) * phi[c];
         }
-        outValues[r] = std::clamp(acc, 0.0F, 1.0F);
+        if (!std::isfinite(acc)) return fail(error, "NNTC decode: non-finite output");
+        decoded[r] = static_cast<float>(std::clamp(acc, 0.0, 1.0));
     }
+    for (std::size_t r = 0; r < desc.nout; ++r) outValues[r] = decoded[r];
     if (renormalizeNormals) {
-        for (std::size_t t = 0; t < desc.texturesOut; ++t) {
+        for (std::size_t t = 0; t < desc.texturesOut && t * 3U + 2U < desc.nout; ++t) {
             if (t >= desc.inputs.size() || !desc.inputs[t].normalMap) continue;
             float nx = outValues[t * 3U + 0U] * 2.0F - 1.0F;
             float ny = outValues[t * 3U + 1U] * 2.0F - 1.0F;

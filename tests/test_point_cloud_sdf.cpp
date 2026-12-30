@@ -71,6 +71,17 @@ int main() {
     std::cout << "KD-tree 4096 pts x 200 queries: maxErr=" << maxErr << ", " << ms << " ms\n";
     check(maxErr < 0.015F, "KD-tree 4096-point SDF accuracy");
 
+    // Non-finite points are dropped; far queries stay finite.
+    {
+        PointCloudSdf nanCloud(std::vector<OrientedPoint>{
+            {{0.0F, 0.0F, 0.0F}, {0.0F, 1.0F, 0.0F}, 0.0F},
+            {{std::numeric_limits<float>::quiet_NaN(), 0.0F, 0.0F}, {0.0F, 1.0F, 0.0F}, 0.0F},
+            {{1.0F, 0.0F, 0.0F}, {std::numeric_limits<float>::quiet_NaN(), 0.0F, 0.0F},
+             std::numeric_limits<float>::infinity()}});
+        check(nanCloud.size() == 2U, "non-finite points dropped");
+        check(std::isfinite(nanCloud.signed_distance({1e30F, 1e30F, 1e30F}, 2U)),
+              "far query finite");
+    }
     if (failures == 0) std::cout << "point cloud SDF tests passed\n";
     return failures == 0 ? 0 : 1;
 }

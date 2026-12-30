@@ -11,6 +11,7 @@
 
 #include "dve/compressed_texture.hpp"
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <span>

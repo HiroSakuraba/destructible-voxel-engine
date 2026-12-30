@@ -5,11 +5,12 @@
 //
 // Tracks base height, displaced deformation delta, wetness, rut/footprint masks, ridge/shoulder
 // piling, compaction density, and travel direction on a regular grid with:
-//   * mass-conserving footprint and swept-wheel stamps (depression + displaced side/outer rim)
+//   * footprint and swept-wheel stamps (depression + displaced side/outer rim; rim volume is approximate, not mass-conserving)
 //   * exact diagonal-matched height + normal query (matching mesh triangle diagonal)
 //   * tent-filtered mip reduction that preserves narrow wheel ruts (0.58 * peak retention)
 //   * gradual weather recovery (snow fill / mud slump)
 
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 

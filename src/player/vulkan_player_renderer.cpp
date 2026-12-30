@@ -1648,7 +1648,10 @@ public:
 
     rhi::BufferHandle split_cached_buffer(std::size_t bytes, const std::string& name, rhi::MemoryDomain domain, std::string* error) {
         bytes = std::max<std::size_t>(bytes, 16U);
-        auto it = splitBufferCache_.find(name);
+        // Key by name AND domain: the same debug name is pooled as both
+        // Upload (probe readback) and DeviceLocal (pipeline) buffers.
+        const std::string key = name + " [" + std::to_string(static_cast<int>(domain)) + "]";
+        auto it = splitBufferCache_.find(key);
         if (it != splitBufferCache_.end() && it->second.bytes >= bytes) return it->second.buffer;
         if (it != splitBufferCache_.end()) {
             device_->before_reuse();
@@ -1660,7 +1663,7 @@ public:
             {bytes, rhi::BufferUsage::Storage | rhi::BufferUsage::CopySource | rhi::BufferUsage::CopyDestination,
              domain, name.c_str(), ResourceState::ShaderRead},
             error);
-        if (b) splitBufferCache_.emplace(name, SplitCachedBuffer{b, bytes});
+        if (b) splitBufferCache_.emplace(key, SplitCachedBuffer{b, bytes});
         return b;
     }
 

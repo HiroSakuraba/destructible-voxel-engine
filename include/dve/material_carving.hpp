@@ -3,6 +3,7 @@
 // Swept-tool continuous material removal (carving / milling / excavation) adapted from
 // cutrail (Apache-2.0). See third_party/cutrail/NOTICE.md.
 
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -20,7 +21,7 @@ struct CarvingTool {
     CarvingToolKind kind{CarvingToolKind::BallEndMill};
     float radius{0.5F};
     float cornerRadius{0.15F}; // BullNoseEndMill only: 0 < cornerRadius <= radius
-    float fluteLength{2.0F};
+    float fluteLength{2.0F}; // reserved: not enforced (infinite flute)
 
     // Lowest cut height above the tool tip at radial distance `r` from the tool axis.
     // Returns false if `r > radius`.
@@ -37,8 +38,11 @@ public:
     [[nodiscard]] std::uint32_t size_z() const noexcept { return sz_; }
     [[nodiscard]] float dx() const noexcept { return dx_; }
     [[nodiscard]] float dz() const noexcept { return dz_; }
+    // Out-of-range indices clamp to the edge cell.
     [[nodiscard]] float height_at(std::uint32_t x, std::uint32_t z) const noexcept {
-        return heights_[static_cast<std::size_t>(z) * sx_ + x];
+        const std::uint32_t cx = x < sx_ ? x : sx_ - 1U;
+        const std::uint32_t cz = z < sz_ ? z : sz_ - 1U;
+        return heights_[static_cast<std::size_t>(cz) * sx_ + cx];
     }
     [[nodiscard]] double removed_volume() const noexcept { return removedVolume_; }
 

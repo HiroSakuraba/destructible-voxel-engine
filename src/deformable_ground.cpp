@@ -4,6 +4,18 @@
 #include <cmath>
 
 namespace dve {
+namespace {
+
+// Clamp a grid index computed in floating point before casting: huge-but-
+// finite world coordinates (e.g. from Lua) must not overflow the cast.
+int clamp_index(double value, int hi) noexcept {
+    if (!(value > 0.0)) return 0;
+    if (value >= static_cast<double>(hi)) return hi;
+    return static_cast<int>(value);
+}
+float finite_or(float v, float fallback) noexcept { return std::isfinite(v) ? v : fallback; }
+
+} // namespace
 
 GroundMaterialProfile ground_material_profile(GroundMaterial material) noexcept {
     switch (material) {
@@ -20,12 +32,12 @@ DeformableGround::DeformableGround(std::uint32_t columns, std::uint32_t rows,
                                    float sizeX, float sizeZ,
                                    float centerX, float centerZ,
                                    GroundMaterial material)
-    : cols_(std::max(columns, 2U)),
-      rows_(std::max(rows, 2U)),
-      x0_(centerX - sizeX * 0.5F),
-      z0_(centerZ - sizeZ * 0.5F),
-      dx_(std::max(sizeX, 1e-4F) / static_cast<float>(cols_ - 1U)),
-      dz_(std::max(sizeZ, 1e-4F) / static_cast<float>(rows_ - 1U)),
+    : cols_(std::clamp(columns, 2U, 4096U)),
+      rows_(std::clamp(rows, 2U, 4096U)),
+      x0_(finite_or(centerX, 0.0F) - std::max(finite_or(sizeX, 1.0F), 1e-4F) * 0.5F),
+      z0_(finite_or(centerZ, 0.0F) - std::max(finite_or(sizeZ, 1.0F), 1e-4F) * 0.5F),
+      dx_(std::max(finite_or(sizeX, 1.0F), 1e-4F) / static_cast<float>(cols_ - 1U)),
+      dz_(std::max(finite_or(sizeZ, 1.0F), 1e-4F) / static_cast<float>(rows_ - 1U)),
       material_(material),
       profile_(ground_material_profile(material)) {
     const std::size_t n = static_cast<std::size_t>(cols_) * rows_;
@@ -41,11 +53,11 @@ DeformableGround::DeformableGround(std::uint32_t columns, std::uint32_t rows,
 }
 
 void DeformableGround::set_base_height(std::uint32_t i, std::uint32_t j, float h) noexcept {
-    if (i < cols_ && j < rows_) baseHeight_[idx(i, j)] = h;
+    if (i < cols_ && j < rows_ && std::isfinite(h)) baseHeight_[idx(i, j)] = h;
 }
 
 void DeformableGround::set_wetness(std::uint32_t i, std::uint32_t j, float w) noexcept {
-    if (i < cols_ && j < rows_) wetness_[idx(i, j)] = std::clamp(w, 0.0F, 1.0F);
+    if (i < cols_ && j < rows_ && std::isfinite(w)) wetness_[idx(i, j)] = std::clamp(w, 0.0F, 1.0F);
 }
 
 void DeformableGround::set_material(GroundMaterial material) noexcept {
@@ -65,10 +77,10 @@ void DeformableGround::stamp_footprint(float worldX, float worldZ, float yawRadi
     const float rimScale = std::max(profile_.rimWidthScale, 1.05F);
     const float bound = std::max(hw, hl) * rimScale + std::max(dx_, dz_);
 
-    const int i0 = std::max(0, static_cast<int>(std::floor((worldX - bound - x0_) / dx_)));
-    const int i1 = std::min(static_cast<int>(cols_) - 1, static_cast<int>(std::ceil((worldX + bound - x0_) / dx_)));
-    const int j0 = std::max(0, static_cast<int>(std::floor((worldZ - bound - z0_) / dz_)));
-    const int j1 = std::min(static_cast<int>(rows_) - 1, static_cast<int>(std::ceil((worldZ + bound - z0_) / dz_)));
+    const int i0 = clamp_index(std::floor((static_cast<double>(worldX) - bound - x0_) / dx_), static_cast<int>(cols_) - 1);
+    const int i1 = clamp_index(std::ceil((static_cast<double>(worldX) + bound - x0_) / dx_), static_cast<int>(cols_) - 1);
+    const int j0 = clamp_index(std::floor((static_cast<double>(worldZ) - bound - z0_) / dz_), static_cast<int>(rows_) - 1);
+    const int j1 = clamp_index(std::ceil((static_cast<double>(worldZ) + bound - z0_) / dz_), static_cast<int>(rows_) - 1);
 
     const float cy = std::cos(yawRadians);
     const float sy = std::sin(yawRadians);
@@ -117,15 +129,16 @@ void DeformableGround::stamp_wheel_segment(float ax, float az, float bx, float b
 
     const float segX = bx - ax;
     const float segZ = bz - az;
-    const float segLenSq = segX * segX + segZ * segZ;
-    const float segLen = std::sqrt(segLenSq);
+    const double segLenSqD = static_cast<double>(segX) * segX + static_cast<double>(segZ) * segZ;
+    const float segLenSq = static_cast<float>(std::min(segLenSqD, 1e30));
+    const float segLen = static_cast<float>(std::sqrt(segLenSqD));
     const float dirX = segLen > 1e-6F ? segX / segLen : 0.0F;
     const float dirZ = segLen > 1e-6F ? segZ / segLen : 1.0F;
 
-    const int i0 = std::max(0, static_cast<int>(std::floor((std::min(ax, bx) - pad - x0_) / dx_)));
-    const int i1 = std::min(static_cast<int>(cols_) - 1, static_cast<int>(std::ceil((std::max(ax, bx) + pad - x0_) / dx_)));
-    const int j0 = std::max(0, static_cast<int>(std::floor((std::min(az, bz) - pad - z0_) / dz_)));
-    const int j1 = std::min(static_cast<int>(rows_) - 1, static_cast<int>(std::ceil((std::max(az, bz) + pad - z0_) / dz_)));
+    const int i0 = clamp_index(std::floor((static_cast<double>(std::min(ax, bx)) - pad - x0_) / dx_), static_cast<int>(cols_) - 1);
+    const int i1 = clamp_index(std::ceil((static_cast<double>(std::max(ax, bx)) + pad - x0_) / dx_), static_cast<int>(cols_) - 1);
+    const int j0 = clamp_index(std::floor((static_cast<double>(std::min(az, bz)) - pad - z0_) / dz_), static_cast<int>(rows_) - 1);
+    const int j1 = clamp_index(std::ceil((static_cast<double>(std::max(az, bz)) + pad - z0_) / dz_), static_cast<int>(rows_) - 1);
 
     const float maxDepth = profile_.maxDepthMeters * p;
 

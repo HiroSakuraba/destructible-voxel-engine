@@ -3,6 +3,7 @@
 // Automatic UV seam-cost scoring and bitboard hole-filling multi-rotation island packer
 // adapted from foil (MIT). See third_party/foil/NOTICE.md.
 
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 

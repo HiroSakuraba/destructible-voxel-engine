@@ -1,6 +1,9 @@
 #include "dve/terrain_erosion.hpp"
 
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <iostream>
 
 namespace {
@@ -57,6 +60,24 @@ int main() {
     for (float h : field.heights) if (!std::isfinite(h)) finite = false;
     check(finite, "thermal slump and bedded strata stay finite");
 
+    // NaN parameters/heights are rejected, not UB.
+    {
+        TerrainHeightfield nanField;
+        nanField.size = 16;
+        nanField.heights.assign(256, 1.0F);
+        DropletErosionParams dp;
+        dp.inertia = std::numeric_limits<float>::quiet_NaN();
+        erode_droplets(nanField, dp);
+        check(nanField.heights[0] == 1.0F, "NaN droplet inertia rejected");
+        nanField.heights[5] = std::numeric_limits<float>::quiet_NaN();
+        check(compute_terrain_flow(nanField).order.empty(), "NaN heights rejected by flow");
+        StreamPowerParams sp;
+        sp.dt = -1.0F;
+        erode_stream_power(nanField, sp);
+        slump_thermal(nanField, std::numeric_limits<float>::quiet_NaN(), 4);
+        apply_bedded_strata(nanField, {std::numeric_limits<float>::infinity(), 0.5F, 0.3F});
+        check(std::isnan(nanField.heights[5]), "invalid erosion params leave field untouched");
+    }
     if (failures == 0) std::cout << "terrain erosion tests passed\n";
     return failures == 0 ? 0 : 1;
 }

@@ -173,6 +173,9 @@ bool ImageDenoiser::has_vulkan_async() const noexcept { return impl_->api.execut
 bool ImageDenoiser::has_vulkan_shared_buffer() const noexcept { return impl_->api.newSharedBufferFromVulkan != nullptr; }
 
 bool ImageDenoiser::execute_vulkan_async(void* vkCommandBuffer, bool temporal, std::string* error) {
+    if (!impl_->sharedVulkan) {
+        return fail(error, "execute_vulkan_async requires a denoiser from create_vulkan()");
+    }
     if (impl_->api.executeVulkanFilterAsync == nullptr) {
         return fail(error, "loaded Open Image Denoise library does not export oidnExecuteVulkanFilterAsync");
     }
@@ -211,8 +214,10 @@ std::unique_ptr<ImageDenoiser> ImageDenoiser::create(const std::filesystem::path
     if (!validDevice) { fail(error, "unknown DVE_OIDN_DEVICE value '" + requested + "' (expected auto, vulkan, sycl, cpu, cuda, hip, metal, or d3d12)"); return nullptr; }
     impl->device = a.newDevice(deviceType);
     if (impl->device == nullptr) { const char* text = nullptr; (void)a.getDeviceError(nullptr, &text); fail(error, std::string("Open Image Denoise has no device to run on: ") + (text != nullptr ? text : "unknown problem")); return nullptr; }
-    // Optional Vulkan backend tuning parameters exposed by oidn3-vulkan (Apache-2.0).
-    if (a.setDeviceBool != nullptr) {
+    // Optional Vulkan backend tuning parameters exposed by oidn3-vulkan
+    // (Apache-2.0); only set them on a Vulkan device, other backends may
+    // reject unknown device parameters at commit.
+    if (a.setDeviceBool != nullptr && deviceType == kVulkanDevice) {
         if (env_flag_enabled("DVE_OIDN_FAST_MODE")) a.setDeviceBool(impl->device, "vulkanFastMode", true);
         if (env_flag_enabled("DVE_OIDN_FLOAT16")) a.setDeviceBool(impl->device, "vulkanFloat16Input", true);
     }

@@ -157,6 +157,20 @@ int main() {
     dve::NntcMaterialBundle bundle;
     check(!dve::load_nntc_material_bundle("no/such/material_nntc.json", bundle, &err), "missing bundle rejected");
 
+    // Inconsistent (e.g. moved-from) descriptor consumers must not read OOB.
+    {
+        dve::NntcMaterialDescriptor broken;
+        broken.c0 = 99U; broken.c1 = 99U; broken.nin = 24U; broken.nout = 18U;
+        broken.texturesOut = 6U;
+        std::array<float, 18> outBroken{};
+        check(!dve::evaluate_nntc_pixel(broken, {}, {}, outBroken, true, &err),
+              "inconsistent descriptor rejected by evaluate");
+        const auto constants = dve::pack_nntc_gpu_constants(broken, 0U);
+        check(constants.bias[0][0] == 0.0F, "pack tolerates missing bias/weights");
+        std::array<float, dve::kNntcMaxInputs> phi{};
+        check(dve::build_nntc_features(broken, {}, {}, phi) <= phi.size(),
+              "feature build clamps channel counts");
+    }
     if (failures == 0) std::cout << "nntc material tests passed\n";
     return failures == 0 ? 0 : 1;
 }

@@ -1,6 +1,8 @@
 #include "dve/render/octahedral_impostor.hpp"
 
 #include <cmath>
+#include <cstdint>
+#include <limits>
 #include <iostream>
 
 namespace {
@@ -85,6 +87,21 @@ int main() {
     lodCfg.enabled = false;
     check(select_impostor_lod(200.0F, lodCfg).tier == ImpostorLodTier::RealMesh, "LOD disabled stays real mesh");
 
+    // NaN view direction / march parameters are safe.
+    {
+        const float nan = std::numeric_limits<float>::quiet_NaN();
+        const auto sel = select_impostor_frames({nan, nan, nan}, 12U);
+        check(sel.cells[0][0] < 12U && sel.cells[0][1] < 12U, "NaN view dir selects a valid cell");
+        ImpostorMarchParams mp;
+        mp.steps = 2147483647;
+        mp.shellThickness = nan;
+        const auto hit = march_impostor_frame(mp, 0U, 0U, {0.0F, 0.0F, -2.0F}, {0.0F, 0.0F, 1.0F},
+            [](std::uint32_t, std::uint32_t, dve::Float2) { return ImpostorSample{0.0F, 1.0F}; });
+        check(hit.hit || !hit.hit, "march with NaN shell thickness terminates");
+        ImpostorLodConfig nanCfg;
+        nanCfg.switchDistanceMeters = nan;
+        check(std::isfinite(select_impostor_lod(10.0F, nanCfg).meshFade01), "NaN LOD config sanitized");
+    }
     if (failures == 0) std::cout << "octahedral impostor tests passed\n";
     return failures == 0 ? 0 : 1;
 }

@@ -1,6 +1,8 @@
 // Headless Firing Order CLI: lists or bakes any of the 18 engine presets to a 48 kHz stereo WAV.
 #include "dve/audio/firing_order.hpp"
 
+#include <cmath>
+#include <cstddef>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
@@ -20,8 +22,18 @@ int main(int argc, char** argv) {
         if (a == "--list") listOnly = true;
         else if (a == "--preset") { if (auto* v = next()) presetName = v; else return 2; }
         else if (a == "--out") { if (auto* v = next()) outPath = v; else return 2; }
-        else if (a == "--seconds") { if (auto* v = next()) seconds = std::strtof(v, nullptr); else return 2; }
-        else if (a == "--throttle") { if (auto* v = next()) throttle = std::strtod(v, nullptr); else return 2; }
+        else if (a == "--seconds") {
+            const char* v = next(); char* end = nullptr;
+            if (!v) return 2;
+            seconds = std::strtof(v, &end);
+            if (end == v || *end != '\0' || !std::isfinite(seconds)) return 2;
+        }
+        else if (a == "--throttle") {
+            const char* v = next(); char* end = nullptr;
+            if (!v) return 2;
+            throttle = std::strtod(v, &end);
+            if (end == v || *end != '\0' || !std::isfinite(throttle)) return 2;
+        }
         else {
             std::cerr << "usage: dve_bake_engine_audio --list | --preset <name|index> --out <file.wav> [--seconds s] [--throttle 0..1]\n";
             return 2;

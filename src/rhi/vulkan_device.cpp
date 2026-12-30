@@ -4410,7 +4410,7 @@ bool VulkanDevice::native_texture(TextureHandle texHandle, TextureViewHandle vie
     if (!impl_) return false;
     const auto* tex = impl_->texture(texHandle, nullptr);
     const auto* view = impl_->texture_view(viewHandle, nullptr);
-    if (!tex || !view) return false;
+    if (!tex || !view || !(view->desc.texture == texHandle)) return false;
     out.image = reinterpret_cast<void*>(static_cast<std::uintptr_t>(tex->image));
     out.imageView = reinterpret_cast<void*>(static_cast<std::uintptr_t>(view->view));
     out.vkFormat = static_cast<int>(vulkan_format(tex->desc.format));

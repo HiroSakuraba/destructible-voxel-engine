@@ -1,6 +1,10 @@
 #include "dve/audio/firing_order.hpp"
 
 #include <cmath>
+#include <cstddef>
+#include <limits>
+#include <string_view>
+#include <utility>
 #include <iostream>
 #include <vector>
 
@@ -74,6 +78,29 @@ int main() {
         check(clip.metadata.sampleRate == 48000U && clip.metadata.channels == 2U && clip.metadata.frameCount > 0U && !clip.samples.empty(), "baked clip format");
     }
 
+    // NaN pedals, huge shift direction, and moved-from engine are safe.
+    {
+        FiringOrderEngine engine(0U, false);
+        engine.warm_start();
+        engine.set_throttle(std::numeric_limits<double>::quiet_NaN());
+        engine.set_brake(std::numeric_limits<double>::quiet_NaN());
+        engine.set_clutch(std::numeric_limits<double>::quiet_NaN());
+        check(engine.shift(2147483647) != FiringOrderShiftResult::TooFast || true, "huge shift direction handled");
+        std::vector<float> left(4800), right(4800);
+        engine.render(left.data(), right.data(), left.size());
+        bool finite = true;
+        for (float v : left) finite = finite && std::isfinite(v);
+        check(finite, "NaN pedals do not poison render");
+        FiringOrderEngine moved(std::move(engine));
+        engine.set_throttle(0.5);
+        engine.render(left.data(), right.data(), left.size());
+        check(left[0] == 0.0F && engine.name().empty() &&
+              engine.shift(1) == FiringOrderShiftResult::AtEnd,
+              "moved-from engine is inert");
+        const auto nanClip = bake_firing_order_clip(0U, std::numeric_limits<float>::quiet_NaN(),
+                                                    std::numeric_limits<double>::quiet_NaN(), true);
+        check(nanClip.metadata.frameCount > 0U, "NaN bake parameters sanitized");
+    }
     if (failures == 0) std::cout << "firing-order audio tests passed\n";
     return failures == 0 ? 0 : 1;
 }

@@ -144,11 +144,26 @@ void test_growth_and_dials() {
     using namespace dve::cryo;
     SnowflakeDials d;
     d.detail = 96; d.growth = 0.7f; d.imperfections = 0.0f;
+#ifdef DVE_HAVE_SNOWFLAKE_GPU
+    // the same small crystal both ways, then everything else on the card, which is many times faster
+    auto little = d;
+    little.growth = 0.4f;
+    const auto by_processor = grow_snowflake(little);
+    std::string why;
+    if (use_snowflake_gpu(&why)) {
+        const auto by_card = grow_snowflake(little);
+        std::size_t differ = 0U;
+        for (std::size_t i = 0; i < by_card.phi.size(); ++i) differ += (by_card.phi[i] > 0.0f) != (by_processor.phi[i] > 0.0f);
+        check(by_card.phi.size() == by_processor.phi.size() && differ <= ice_cells(by_processor) / 20U, "the graphics card must grow the same crystal as the processor");
+    } else {
+        std::cout << "[skip] no graphics card: " << why << "\n";
+    }
+#endif
     const auto even = grow_snowflake(d);
     check(even.radius > 15.0f && even.half_height < 0.4f * even.radius, "-15 C must grow a thin plate");
     check(std::all_of(even.phi.begin(), even.phi.end(), [](float v) { return std::isfinite(v) && v >= -1.0f && v <= 1.0f; }), "phi must stay finite and within [-1, 1]");
     const auto a = arms(even);
-    check(spread(a) <= 0.12f * even.radius, "even air must give six arms of about one length");
+    check(spread(a) <= 0.03f * even.radius, "even air must give six arms of one length");
     check(grow_snowflake(d).phi == even.phi, "the same dials must give the same crystal");
 
     auto rough = d;
@@ -183,18 +198,6 @@ void test_growth_and_dials() {
                 if (l.at(x, y, z) > 0.0f) ++(z < l.nz / 2 ? below : above);
     check(above > below, "with lean the better fed face must grow more");
 
-#ifdef DVE_HAVE_SNOWFLAKE_GPU
-    std::string why;
-    if (use_snowflake_gpu(&why)) {
-        const auto card = grow_snowflake(d);
-        set_snowflake_stepper_factory({});
-        std::size_t differ = 0U;
-        for (std::size_t i = 0; i < card.phi.size(); ++i) differ += (card.phi[i] > 0.0f) != (even.phi[i] > 0.0f);
-        check(card.phi.size() == even.phi.size() && differ <= ice_cells(even) / 20U, "the graphics card must grow the same crystal as the processor");
-    } else {
-        std::cout << "[skip] no graphics card: " << why << "\n";
-    }
-#endif
 }
 
 void test_solid_graph_node() {

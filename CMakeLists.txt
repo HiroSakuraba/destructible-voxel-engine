@@ -2275,7 +2275,7 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
 
             # Snow crystals grown on the graphics card, for the programs that grow them
             set(_snow_spv)
-            foreach(_job IN ITEMS "snowflake_flux|FluxMain|snowflake_grow" "snowflake_update|UpdateMain|snowflake_grow" "snowflake_picture|PictureMain|snowflake_picture")
+            foreach(_job IN ITEMS "snowflake_flux|FluxMain|snowflake_grow" "snowflake_update|UpdateMain|snowflake_grow" "snowflake_picture|PictureMain|snowflake_picture" "snowflake_photons|PhotonMain|snowflake_picture")
                 string(REPLACE "|" ";" _job "${_job}")
                 list(GET _job 0 _name)
                 list(GET _job 1 _entry)

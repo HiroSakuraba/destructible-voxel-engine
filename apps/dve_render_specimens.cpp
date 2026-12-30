@@ -510,9 +510,10 @@ void photo_table(SpecimenScene& s, float zoom) {
 #ifdef DVE_HAVE_SNOWFLAKE_GPU
 // The film look of a single snow crystal is a macro photograph of clear ice. `view_height`: metres top to bottom.
 void ice_picture(const Solid& solid, int width, int height, float view_height, Vec3 eye, const std::filesystem::path& out) {
-    dve::cryo::IcePicture v{width, height, 3, view_height / (solid.ice_unit * solid.ice->dx), {eye.x, eye.y, eye.z}};
+    dve::cryo::IcePicture v{width, height, 3, (solid.ice_gem ? 1.22f : 1.0f) * view_height / (solid.ice_unit * solid.ice->dx), {eye.x, eye.y, eye.z}};
     if (solid.ice_upright) { v.toward_camera[1] = eye.z; v.toward_camera[2] = eye.y; }
     v.backdrop[0] = solid.ice_backdrop.x; v.backdrop[1] = solid.ice_backdrop.y; v.backdrop[2] = solid.ice_backdrop.z;
+    v.gem = solid.ice_gem; v.fire = solid.ice_fire;
     std::vector<std::uint8_t> rgb;
     dve::cryo::picture_snowflake(*solid.ice, v, rgb);
     std::ofstream f(out, std::ios::binary | std::ios::trunc);

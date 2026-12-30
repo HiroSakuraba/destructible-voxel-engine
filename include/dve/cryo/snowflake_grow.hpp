@@ -42,11 +42,11 @@ struct SnowflakeField {
     [[nodiscard]] float sample(float x, float y, float z) const noexcept;
 };
 
-/// What one step needs. A mirrored grid (quarter) sees itself at x = 0 and y = 0; the thickness is grown whole.
+/// What one step needs. Each layer is a honeycomb lattice: x along the rows, y across them, every other row half a cell
+/// along, so that no one of the six arms is favoured.
 struct SnowflakeStep {
     int nx{0}, ny{0}, nz{0};
     int x0{0}, x1{0}, y0{0}, y1{0}, z0{0}, z1{0}; ///< the box that is worked on: the crystal and the air it feeds from
-    int quarter{0};
     float gamma{1.0f};        ///< squeeze of the c axis
     float kinetic{1.0f};      ///< how readily the flat faces take up vapour, against the edges
     float half_l_sat{0.5f}, dt{0.02f}, diffusivity{1.88f}, far{0.7f}, lean{0.0f};

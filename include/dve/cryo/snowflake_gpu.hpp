@@ -16,6 +16,8 @@ struct IcePicture {
     float view_height{100.0f};       ///< grid cells from the top to the bottom of the picture
     float toward_camera[3]{0.32f, 0.30f, 1.0f};
     float backdrop[3]{0.16f, 0.30f, 0.62f}; ///< linear light; near black gives a dark-field picture
+    bool gem{false};                 ///< the gem shot: velvet of the backdrop's colour below, coloured lamps, caustics
+    float fire{0.5f};                ///< gem shot: how far the colours are split, 0..1
 };
 /// Draws into `rgb` (8 bit sRGB, width * height * 3). Throws when the card cannot.
 void picture_snowflake(const SnowflakeField& field, const IcePicture& view, std::vector<std::uint8_t>& rgb);

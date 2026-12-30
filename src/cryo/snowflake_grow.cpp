@@ -104,7 +104,7 @@ public:
     void start(int nx, int ny, int nz, const std::vector<float>& phi, const std::vector<float>& u) override {
         phi_ = next_phi_ = phi;
         u_ = next_u_ = u;
-        for (auto* f : {&jx_, &jy_, &jz_}) f->assign(static_cast<std::size_t>(nx) * ny * nz, 0.0f);
+        for (auto* f : {&j_[0], &j_[1], &j_[2], &jz_}) f->assign(static_cast<std::size_t>(nx) * ny * nz, 0.0f);
     }
     void set_surface(const AnisotropyLut& lut) override { lut_ = lut; }
     void set_air(const std::vector<float>& air) override { air_ = air; }
@@ -115,92 +115,116 @@ public:
 
 private:
     AnisotropyLut lut_{};
-    std::vector<float> phi_, next_phi_, u_, next_u_, jx_, jy_, jz_, air_;
+    std::vector<float> phi_, next_phi_, u_, next_u_, jz_, air_;
+    std::vector<float> j_[3]; // flux towards east, north east and north west
     JobSystem jobs_{};
 
     void step(const SnowflakeStep& q) {
         const int nx_ = q.nx, ny_ = q.ny, nz_ = q.nz, x0_ = q.x0, x1_ = q.x1, y0_ = q.y0, y1_ = q.y1, z0_ = q.z0, z1_ = q.z1;
-        const bool quarter_ = q.quarter != 0;
         const float far_ = q.far, diffusivity_ = q.diffusivity;
-        const auto index = [&](int x, int y, int z) { return (static_cast<std::size_t>(z) * ny_ + y) * nx_ + x; };
         const float inv = 1.0f / dx_, q4 = 0.25f * inv;
         const float gamma = q.gamma, kinetic = q.kinetic, l_half = q.half_l_sat, dt = q.dt;
-        const int sx = 1, sy = nx_, sz = nx_ * ny_;
-        // Neighbour indices. At x, y, z = 0 a mirrored grid sees itself; past the far sides it sees the last cell.
-        const auto lo = [](int i) { return i > 0 ? -1 : 0; };
-        const auto hi = [](int i, int n) { return i + 1 < n ? 1 : 0; };
+        const int sz = nx_ * ny_;
+        constexpr float root3 = 1.7320508f, up = 0.8660254f;
+        // The layers are honeycomb lattices: rows dx * up apart, every other one half a cell along. So each cell has six
+        // neighbours, 60 degrees apart, and the lattice favours none of the crystal's six arms.
+        struct Around { int e, w, ne, nw, se, sw, zm, zp; };
+        const auto around = [&](int x, int y, int z) {
+            const int p = y & 1, c = (z * ny_ + y) * nx_ + x;
+            const auto at = [&](int i, int j) { return (z * ny_ + std::clamp(j, 0, ny_ - 1)) * nx_ + std::clamp(i, 0, nx_ - 1) - c; };
+            return Around{at(x + 1, y), at(x - 1, y), at(x + p, y + 1), at(x + p - 1, y + 1), at(x + p, y - 1), at(x + p - 1, y - 1),
+                          z > 0 ? -sz : 0, z + 1 < nz_ ? sz : 0};
+        };
+        // gradient in the layer, from the three pairs of opposite neighbours
+        const auto slope = [&](const float* f, const Around& a, float& gx, float& gy) {
+            const float d0 = f[a.e] - f[a.w], d1 = f[a.ne] - f[a.sw], d2 = f[a.nw] - f[a.se];
+            gx = inv / 3.0f * (d0 + 0.5f * (d1 - d2));
+            gy = inv / 3.0f * up * (d1 + d2);
+        };
+        const auto rows = static_cast<std::size_t>(z1_ - z0_) * (y1_ - y0_);
+        const auto row_at = [&](std::size_t row, int& y, int& z) {
+            z = z0_ + static_cast<int>(row) / (y1_ - y0_);
+            y = y0_ + static_cast<int>(row) % (y1_ - y0_);
+        };
 
-        // Surface flux through the upper x, y and z face of every cell
-        jobs_.parallel_for(static_cast<std::size_t>(z1_ - z0_) * (y1_ - y0_), [&](std::size_t row) {
-            const int z = z0_ + static_cast<int>(row) / (y1_ - y0_), y = y0_ + static_cast<int>(row) % (y1_ - y0_);
-            const int ym = lo(y) * sy, yp = hi(y, ny_) * sy, zm = lo(z) * sz, zp = hi(z, nz_) * sz;
-            const float* f = phi_.data();
+        // Surface flux through three of each cell's six sides, and through its top
+        jobs_.parallel_for(rows, [&](std::size_t row) {
+            int y, z;
+            row_at(row, y, z);
             for (int x = x0_; x < x1_; ++x) {
-                const std::size_t c = index(x, y, z);
-                const int xm = lo(x) * sx, xp = hi(x, nx_) * sx;
-                const auto flux = [&](float gx, float gy, float gz, int axis) {
+                const std::size_t c = (static_cast<std::size_t>(z) * ny_ + y) * nx_ + x;
+                const Around a = around(x, y, z);
+                const float* f = phi_.data() + c;
+                const auto flux = [&](float gx, float gy, float gz, float& jx, float& jy, float& jz) {
                     const float gxy2 = gx * gx + gy * gy, g2 = gxy2 + gz * gz;
-                    if (g2 < 1.0e-8f) return 0.0f;
+                    jx = jy = jz = 0.0f;
+                    if (g2 < 1.0e-8f) return;
                     const float gxy = std::sqrt(gxy2);
                     const Surface s = surface(lut_, gx, gy, gz, gxy);
                     const float over = gxy > 1.0e-6f ? 1.0f / gxy : 0.0f;
-                    if (axis == 0) return s.a2 * gx + (-g2 * s.adt * gy * over * over - s.adp * gx * gz * over);
-                    if (axis == 1) return s.a2 * gy + (g2 * s.adt * gx * over * over - s.adp * gy * gz * over);
-                    return s.a2 * gamma * gz + s.adp * gxy;
+                    jx = s.a2 * gx + (-g2 * s.adt * gy * over * over - s.adp * gx * gz * over);
+                    jy = s.a2 * gy + (g2 * s.adt * gx * over * over - s.adp * gy * gz * over);
+                    jz = s.a2 * gamma * gz + s.adp * gxy;
                 };
-                // Gradient half way to the next cell: straight across, and the mean of both cells along the face
-                jx_[c] = flux(inv * (f[c + xp] - f[c]),
-                              q4 * (f[c + yp] - f[c + ym] + f[c + xp + yp] - f[c + xp + ym]),
-                              q4 * (f[c + zp] - f[c + zm] + f[c + xp + zp] - f[c + xp + zm]), 0);
-                jy_[c] = flux(q4 * (f[c + xp] - f[c + xm] + f[c + yp + xp] - f[c + yp + xm]),
-                              inv * (f[c + yp] - f[c]),
-                              q4 * (f[c + zp] - f[c + zm] + f[c + yp + zp] - f[c + yp + zm]), 1);
-                jz_[c] = flux(q4 * (f[c + xp] - f[c + xm] + f[c + zp + xp] - f[c + zp + xm]),
-                              q4 * (f[c + yp] - f[c + ym] + f[c + zp + yp] - f[c + zp + ym]),
-                              inv * (f[c + zp] - f[c]), 2);
+                // the side towards a neighbour: straight across, and from the two cells that touch both
+                const int next[3]{a.e, a.ne, a.nw}, left[3]{a.ne, a.nw, a.w}, right[3]{a.se, a.e, a.ne};
+                constexpr float ex[3]{1.0f, 0.5f, -0.5f}, ey[3]{0.0f, 0.8660254f, 0.8660254f};
+                for (int k = 0; k < 3; ++k) {
+                    const int n = next[k];
+                    const float along = inv * (f[n] - f[0]), across = inv / root3 * (f[left[k]] - f[right[k]]);
+                    const float gz = q4 * (f[a.zp] - f[a.zm] + f[n + a.zp] - f[n + a.zm]);
+                    float jx, jy, jz;
+                    flux(along * ex[k] - across * ey[k], along * ey[k] + across * ex[k], gz, jx, jy, jz);
+                    j_[k][c] = jx * ex[k] + jy * ey[k];
+                }
+                float gx, gy, tx, ty, jx, jy;
+                slope(f, a, gx, gy);
+                slope(f + a.zp, a, tx, ty); // the cell above has its neighbours at the same offsets
+                flux(0.5f * (gx + tx), 0.5f * (gy + ty), inv * (f[a.zp] - f[0]), jx, jy, jz_[c]);
             }
         });
 
-        jobs_.parallel_for(static_cast<std::size_t>(z1_ - z0_) * (y1_ - y0_), [&](std::size_t row) {
-            const int z = z0_ + static_cast<int>(row) / (y1_ - y0_), y = y0_ + static_cast<int>(row) % (y1_ - y0_);
-            const int ym = lo(y) * sy, yp = hi(y, ny_) * sy, zm = lo(z) * sz, zp = hi(z, nz_) * sz;
-            const float* f = phi_.data();
-            const float* v = u_.data();
+        jobs_.parallel_for(rows, [&](std::size_t row) {
+            int y, z;
+            row_at(row, y, z);
             for (int x = x0_; x < x1_; ++x) {
-                const std::size_t c = index(x, y, z);
-                const int xm = lo(x) * sx, xp = hi(x, nx_) * sx;
-                const float phi = f[c], u = v[c];
-                const float gx = 0.5f * inv * (f[c + xp] - f[c + xm]), gy = 0.5f * inv * (f[c + yp] - f[c + ym]), gz = 0.5f * inv * (f[c + zp] - f[c + zm]);
+                const std::size_t c = (static_cast<std::size_t>(z) * ny_ + y) * nx_ + x;
+                const Around a = around(x, y, z);
+                const float* f = phi_.data() + c;
+                const float* v = u_.data() + c;
+                const float phi = f[0], u = v[0];
+                float gx, gy;
+                slope(f, a, gx, gy);
+                const float gz = 0.5f * inv * (f[a.zp] - f[a.zm]);
                 const float gxy2 = gx * gx + gy * gy, g2 = gxy2 + gz * gz;
                 float a2 = 1.0f, b = 1.0f;
                 if (g2 >= 1.0e-8f) {
                     a2 = surface(lut_, gx, gy, gz, std::sqrt(gxy2)).a2;
                     b = std::sqrt((gxy2 + kinetic * kinetic * gz * gz) / g2);
                 }
-                // A mirrored face lets nothing through: its flux is the mirror image of the upper one
-                const bool open_x = quarter_ && x == 0, open_y = quarter_ && y == 0;
-                const float in_x = x > 0 ? jx_[c - sx] : open_x ? 0.0f : jx_[c];
-                const float in_y = y > 0 ? jy_[c - sy] : open_y ? 0.0f : jy_[c];
+                const float sides = (j_[0][c] - j_[0][c + a.w]) + (j_[1][c] - j_[1][c + a.sw]) + (j_[2][c] - j_[2][c + a.se]);
                 const float in_z = z > 0 ? jz_[c - sz] : 0.0f;
-                const float div = inv * ((jx_[c] - in_x) + (jy_[c] - in_y) + gamma * (jz_[c] - in_z));
+                const float div = inv * (2.0f / 3.0f * sides + gamma * (jz_[c] - in_z));
                 const float solid = 1.0f - phi * phi;
                 // one face of a falling crystal meets more vapour than the other
                 const float face_side = std::clamp((static_cast<float>(z) + 0.5f - 0.5f * static_cast<float>(nz_)) / 3.0f, -1.0f, 1.0f);
                 const float supply = air_[static_cast<std::size_t>(y) * nx_ + x] * (1.0f - 0.5f * q.lean * (1.0f - face_side));
                 const float rate = (phi * solid + lambda_ * b * solid * solid * u * supply + div) / a2;
                 next_phi_[c] = std::clamp(phi + dt * rate, -1.0f, 1.0f);
-                const auto face = [&](int off) { return std::max(0.0f, 1.0f - 0.5f * (phi + f[c + off])) * (v[c + off] - u); };
-                const float spread = inv * inv * (face(xp) + face(xm) + face(yp) + face(ym) + gamma * gamma * (face(zp) + face(zm)));
-                float nu = u + dt * (diffusivity_ * spread - l_half * (next_phi_[c] - phi) / dt);
-                const bool edge = (!quarter_ && (x == 0 || y == 0)) || x + 1 == nx_ || y + 1 == ny_ || z == 0 || z + 1 == nz_;
+                const auto face = [&](int off) { return std::max(0.0f, 1.0f - 0.5f * (phi + f[off])) * (v[off] - u); };
+                const float spread = inv * inv * (2.0f / 3.0f * (face(a.e) + face(a.w) + face(a.ne) + face(a.nw) + face(a.se) + face(a.sw)) +
+                                                  gamma * gamma * (face(a.zp) + face(a.zm)));
+                const float nu = u + dt * (diffusivity_ * spread - l_half * (next_phi_[c] - phi) / dt);
+                const bool edge = x == 0 || y == 0 || z == 0 || x + 1 == nx_ || y + 1 == ny_ || z + 1 == nz_;
                 next_u_[c] = edge ? far_ : nu;
             }
         });
 
         // only the box was worked out: copy it back
-        jobs_.parallel_for(static_cast<std::size_t>(z1_ - z0_) * (y1_ - y0_), [&](std::size_t row) {
-            const int z = z0_ + static_cast<int>(row) / (y1_ - y0_), y = y0_ + static_cast<int>(row) % (y1_ - y0_);
-            const std::size_t from = index(x0_, y, z), count = static_cast<std::size_t>(x1_ - x0_);
+        jobs_.parallel_for(rows, [&](std::size_t row) {
+            int y, z;
+            row_at(row, y, z);
+            const std::size_t from = (static_cast<std::size_t>(z) * ny_ + y) * nx_ + x0_, count = static_cast<std::size_t>(x1_ - x0_);
             std::copy_n(next_phi_.data() + from, count, phi_.data() + from);
             std::copy_n(next_u_.data() + from, count, u_.data() + from);
         });
@@ -213,14 +237,14 @@ std::function<std::unique_ptr<SnowflakeStepper>()> g_factory;
 class Grower {
 public:
     explicit Grower(const SnowflakeDials& d) : dials_(d), now_(weather(d.temperature_c, d.humidity, d.facets)) {
-        quarter_ = d.imperfections <= 0.0f;
         const bool later = d.change_at > 0.0f && d.change_at < 1.0f;
         if (later) next_ = weather(d.later_temperature_c, d.later_humidity, d.facets);
         const bool column = now_.gamma >= 1.0f || (later && next_.gamma >= 1.0f);
         const bool plate = now_.gamma < 1.0f || (later && next_.gamma < 1.0f);
         const int across = std::clamp(d.detail, 64, 400) & ~1;
         const int wide = plate ? across : (across * 5 / 8) & ~1;
-        nx_ = ny_ = quarter_ ? wide / 2 : wide;
+        nx_ = wide;
+        ny_ = (static_cast<int>(static_cast<float>(wide) * 1.1547f) + 3) & ~3; // closer rows; a multiple of four keeps the middle on an even one
         nz_ = 2 * (column ? across / 2 : std::max(20, across / 8));
         const std::size_t n = static_cast<std::size_t>(nx_) * ny_ * nz_;
         phi_.assign(n, -1.0f);
@@ -229,7 +253,7 @@ public:
 
     SnowflakeField run(SnowflakeStepper& stepper) {
         SnowflakeField out;
-        const float reach = 0.5f * static_cast<float>(quarter_ ? nx_ * 2 : nx_) * dx_ - 14.0f * dx_;
+        const float reach = 0.5f * static_cast<float>(nx_) * dx_ - 14.0f * dx_;
         const float tall = 0.5f * static_cast<float>(nz_) * dx_ - 8.0f * dx_;
         const float target = std::clamp(dials_.growth, 0.05f, 1.0f);
         constexpr int batch = 128;
@@ -259,7 +283,7 @@ public:
                 weather_noise(epoch);
                 stepper.set_air(air_);
             }
-            stepper.run({nx_, ny_, nz_, x0_, x1_, y0_, y1_, z0_, z1_, quarter_ ? 1 : 0, now_.gamma, now_.kinetic, now_.half_l_sat, now_.dt, now_.diffusivity, now_.far, std::clamp(dials_.lean, 0.0f, 0.9f)}, batch);
+            stepper.run({nx_, ny_, nz_, x0_, x1_, y0_, y1_, z0_, z1_, now_.gamma, now_.kinetic, now_.half_l_sat, now_.dt, now_.diffusivity, now_.far, std::clamp(dials_.lean, 0.0f, 0.9f)}, batch);
             time += now_.dt * batch;
             stepper.read(phi_);
             measure();
@@ -271,21 +295,33 @@ public:
         out.half_height = half_height_;
         out.steps = steps;
         out.time = time;
-        out.nx = quarter_ ? nx_ * 2 : nx_;
-        out.ny = quarter_ ? ny_ * 2 : ny_;
+        // back to square cells, which is what everything that uses the crystal reads
+        out.nx = out.ny = nx_;
         out.nz = nz_;
         out.phi.resize(static_cast<std::size_t>(out.nx) * out.ny * out.nz);
-        for (int z = 0; z < nz_; ++z)
-            for (int y = 0; y < out.ny; ++y)
-                for (int x = 0; x < out.nx; ++x) {
-                    const int sx = quarter_ ? (x >= nx_ ? x - nx_ : nx_ - 1 - x) : x, sy = quarter_ ? (y >= ny_ ? y - ny_ : ny_ - 1 - y) : y;
-                    out.phi[(static_cast<std::size_t>(z) * out.ny + y) * out.nx + x] = phi_[index(sx, sy, z)];
-                }
         out.born.resize(static_cast<std::size_t>(out.nx) * out.ny);
         for (int y = 0; y < out.ny; ++y)
             for (int x = 0; x < out.nx; ++x) {
-                const int sx = quarter_ ? (x >= nx_ ? x - nx_ : nx_ - 1 - x) : x, sy = quarter_ ? (y >= ny_ ? y - ny_ : ny_ - 1 - y) : y;
-                out.born[static_cast<std::size_t>(y) * out.nx + x] = born_[static_cast<std::size_t>(sy) * nx_ + sx];
+                const float wx = (static_cast<float>(x) + 0.5f - 0.5f * static_cast<float>(out.nx)) * dx_;
+                const float wy = (static_cast<float>(y) + 0.5f - 0.5f * static_cast<float>(out.ny)) * dx_;
+                const float row = std::clamp(wy / (dx_ * 0.8660254f) + static_cast<float>(ny_ / 2), 0.0f, static_cast<float>(ny_ - 1) - 0.001f);
+                const int j0 = static_cast<int>(row);
+                const float ty = row - static_cast<float>(j0);
+                int at[2], to[2];
+                float tx[2];
+                for (int r = 0; r < 2; ++r) {
+                    const int jj = j0 + r;
+                    const float col = std::clamp(wx / dx_ + static_cast<float>(nx_ / 2) - 0.5f * static_cast<float>(jj & 1), 0.0f, static_cast<float>(nx_ - 1) - 0.001f);
+                    at[r] = static_cast<int>(col);
+                    tx[r] = col - static_cast<float>(at[r]);
+                    to[r] = jj;
+                }
+                for (int z = 0; z < nz_; ++z) {
+                    const auto along = [&](int r) { return phi_[index(at[r], to[r], z)] * (1.0f - tx[r]) + phi_[index(at[r] + 1, to[r], z)] * tx[r]; };
+                    out.phi[(static_cast<std::size_t>(z) * out.ny + y) * out.nx + x] = along(0) * (1.0f - ty) + along(1) * ty;
+                }
+                const int r = ty < 0.5f ? 0 : 1;
+                out.born[static_cast<std::size_t>(y) * out.nx + x] = born_[static_cast<std::size_t>(to[r]) * nx_ + at[r] + (tx[r] < 0.5f ? 0 : 1)];
             }
         return out;
     }
@@ -293,7 +329,6 @@ public:
 private:
     SnowflakeDials dials_;
     Weather now_, next_{};
-    bool quarter_{false};
     int nx_{0}, ny_{0}, nz_{0};
         std::vector<float> phi_, air_, born_;
 
@@ -305,16 +340,16 @@ private:
     float radius_{0.0f}, half_height_{0.0f};
     int x0_{0}, x1_{0}, y0_{0}, y1_{0}, z0_{0}, z1_{0}; // the box that is worked on: the crystal and the air it feeds from
     std::size_t index(int x, int y, int z) const noexcept { return (static_cast<std::size_t>(z) * ny_ + y) * nx_ + x; }
-    // place of a cell's middle, W0 from the middle of the crystal
-    float px(int x) const noexcept { return (static_cast<float>(x) + 0.5f - (quarter_ ? 0.0f : 0.5f * static_cast<float>(nx_))) * dx_; }
-    float py(int y) const noexcept { return (static_cast<float>(y) + 0.5f - (quarter_ ? 0.0f : 0.5f * static_cast<float>(ny_))) * dx_; }
+    // where a lattice point lies, W0 from the middle of the crystal
+    float px(int x, int y) const noexcept { return (static_cast<float>(x - nx_ / 2) + 0.5f * static_cast<float>(y & 1)) * dx_; }
+    float py(int y) const noexcept { return static_cast<float>(y - ny_ / 2) * dx_ * 0.8660254f; }
 
     void seed_crystal() {
         const float r = 6.0f * dx_, h = 2.0f * dx_, rough = std::clamp(dials_.imperfections, 0.0f, 1.0f);
         for (int z = 0; z < nz_; ++z)
             for (int y = 0; y < ny_; ++y)
                 for (int x = 0; x < nx_; ++x) {
-                    const float a = px(x), b = py(y), c = (static_cast<float>(z) + 0.5f - 0.5f * static_cast<float>(nz_)) * dx_;
+                    const float a = px(x, y), b = py(y), c = (static_cast<float>(z) + 0.5f - 0.5f * static_cast<float>(nz_)) * dx_;
                     // a little hexagonal prism, its corners along +x
                     const float hex = std::max({std::fabs(b), std::fabs(0.8660254f * a + 0.5f * b), std::fabs(0.8660254f * a - 0.5f * b)});
                     float d = std::max(hex - r, std::fabs(c) - h);
@@ -336,7 +371,7 @@ private:
         const float gust = value_noise(static_cast<float>(epoch) * 0.31f, 0.5f, dials_.seed * 911U);
         for (int y = 0; y < ny_; ++y)
             for (int x = 0; x < nx_; ++x) {
-                const float a = px(x), b = py(y), r = std::sqrt(a * a + b * b);
+                const float a = px(x, y), b = py(y), r = std::sqrt(a * a + b * b);
                 const float turn = fast_atan2(b, a) / (kPi / 3.0f) + 6.0f; // 0 at an arm
                 // what every arm meets alike: folded into one half sector
                 const float half = std::fabs(turn - std::nearbyint(turn)) * (kPi / 3.0f);
@@ -358,17 +393,18 @@ private:
             for (int y = 0; y < ny_; ++y)
                 for (int x = 0; x < nx_; ++x)
                     if (phi_[index(x, y, z)] > 0.0f) {
-                        r2 = std::max(r2, px(x) * px(x) + py(y) * py(y));
+                        r2 = std::max(r2, px(x, y) * px(x, y) + py(y) * py(y));
                         h = std::max(h, (std::fabs(static_cast<float>(z) + 0.5f - 0.5f * static_cast<float>(nz_)) + 0.5f) * dx_);
                     }
         radius_ = std::sqrt(r2);
         half_height_ = h;
         constexpr float margin = 30.0f; // cells of air beyond the crystal that are still worked out
         const int reach = static_cast<int>(radius_ / dx_ + margin);
-        x0_ = quarter_ ? 0 : std::max(0, nx_ / 2 - reach);
-        x1_ = quarter_ ? std::min(nx_, reach) : std::min(nx_, nx_ / 2 + reach);
-        y0_ = quarter_ ? 0 : std::max(0, ny_ / 2 - reach);
-        y1_ = quarter_ ? std::min(ny_, reach) : std::min(ny_, ny_ / 2 + reach);
+        const int rows = static_cast<int>((radius_ / dx_ + margin) / 0.8660254f);
+        x0_ = std::max(0, nx_ / 2 - reach);
+        x1_ = std::min(nx_, nx_ / 2 + reach);
+        y0_ = std::max(0, ny_ / 2 - rows);
+        y1_ = std::min(ny_, ny_ / 2 + rows);
         const int tall = static_cast<int>(half_height_ / dx_ + margin);
         z0_ = std::max(0, nz_ / 2 - tall);
         z1_ = std::min(nz_, nz_ / 2 + tall);

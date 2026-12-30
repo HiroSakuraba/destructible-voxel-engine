@@ -85,6 +85,8 @@ struct Solid {
     float ice_unit{1.0f};
     bool  ice_upright{false};        // its c axis points up, not at the viewer
     Vec3  ice_backdrop{0.16f, 0.30f, 0.62f};
+    bool  ice_gem{false};
+    float ice_fire{0.5f};
     bool  whole{true};               // the crystals are complete: nothing was cut from them or added to them
     SolidPtr rest{};                 // with whole crystals: everything else, or null when there is nothing else
 };
@@ -1010,6 +1012,8 @@ struct Sheet {
              number("turn", "30", 0.0f, 60.0f, "degrees the second plate is turned; 30 gives twelve arms"),
              number("rime", "0", 0.0f, 1.0f, "frozen cloud droplets stuck to it"),
              color("backdrop", "0.16,0.30,0.62", 0.0f, 4.0f, "behind the crystal in the film picture; black gives a dark-field picture"),
+             number("gem", "0", 0.0f, 1.0f, "1 = gem shot: on velvet of the backdrop's colour, coloured lamps, caustics"),
+             number("fire", "0.5", 0.0f, 1.0f, "gem shot: how far the light splits into colours; real ice splits very little"),
              number("change_at", "0", 0.0f, 1.0f, "0 never; otherwise the weather changes at this share of the growth"),
              number("later_temperature", "-15", -30.0f, -1.0f, "temperature after the change"), number("later_humidity", "0.75", 0.0f, 1.0f, "humidity after the change"),
              number("detail", "320", 64.0f, 400.0f, "grid cells across: finer arms, longer to grow"),
@@ -1024,6 +1028,8 @@ struct Sheet {
                 auto shaped = std::make_shared<const dve::cryo::SnowflakeField>(dve::cryo::shaped_snowflake(*grown, in.num("thickness"), in.num("ridges"), d.seed, in.num("rime"), in.num("second"), in.num("turn")));
                 auto flake = snowflake_solid(std::move(shaped), in.num("size"), in.color("tint"));
                 flake->ice_backdrop = in.color("backdrop");
+                flake->ice_gem = in.num("gem") >= 0.5f;
+                flake->ice_fire = in.num("fire");
                 return SolidPtr(flake);
             }});
         { // every dial of the mineral specimens

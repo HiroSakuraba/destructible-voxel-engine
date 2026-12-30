@@ -21,13 +21,21 @@ The same dials always give the same crystal. Files to open in the editor: `snowf
 | `second`, `turn` | a second plate on a short stem; `turn=30` gives twelve arms |
 | `rime` | frozen cloud droplets |
 | `backdrop` | the colour behind the film picture; black gives a dark-field picture |
+| `gem`, `fire` | the gem shot and how far it splits light into colours |
 | `detail` | cells across the growth grid |
 
 ## Pictures
 
 * **Film look**: a path-traced macro photograph of clear ice (`shaders/cryo/snowflake_picture.hlsl`). It needs a
   graphics card.
+* **Gem shot** (`gem=1`, see `snowflake_gems.graph`): the crystal above velvet with coloured lamps. The lamp's light is
+  traced through the ice first, so the velvet shows real caustics.
 * **Draft and game looks, voxels, exports**: the crystal as an ordinary solid, like every other node.
+
+## The grid
+
+Each layer is grown on a honeycomb lattice, so every cell has six neighbours 60 degrees apart and no arm is favoured.
+A square grid grew the two arms along its rows 16% longer than the other four. The result is resampled to square cells.
 
 ## Cost
 

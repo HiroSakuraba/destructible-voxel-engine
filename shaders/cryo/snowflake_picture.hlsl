@@ -9,12 +9,20 @@ struct Params {
     float3 up; float pad0;
     float3 back; float pad1;       // towards the camera
     float3 backdrop; float pad2;   // linear light
+    int gem; float fire; float floor_z; float floor_half;   // the gem shot: velvet under the crystal
 };
 [[vk::binding(0)]] StructuredBuffer<Params> g_params;
 [[vk::binding(1)]] StructuredBuffer<float> g_phi;
 [[vk::binding(2)]] RWStructuredBuffer<float4> g_sum;
+[[vk::binding(3)]] RWStructuredBuffer<uint> g_caustic;   // kFloor x kFloor x 3: where the lamp's light lands
 
 static const float kIce = 1.31f;
+static const int kFloor = 512;     // caustic map, each way
+static const int kPhotons = 1536;  // rays from the lamp, each way: nine to a place
+static const float3 kLamp = float3(-0.46f, 0.38f, 0.80f);   // towards the lamp of the gem shot, in the crystal's axes
+
+// Red bends least and blue most. Real ice splits them very little; `fire` widens it, as a jeweller's light would
+float index_of(Params q, int channel) { return kIce + q.fire * 0.03f * float(channel - 1); }
 
 float cell(Params q, int x, int y, int z) { return g_phi[(z * q.n.y + y) * q.n.x + x]; }
 
@@ -94,7 +102,45 @@ float fresnel(float cos_in, float eta) {
     return 0.5f * (a * a + b * b);
 }
 
-float3 shade(Params q, float3 o, float3 d, float limit, float2 uv) {
+// The gem shot's surroundings: a dark room with small coloured lamps, and velvet below lit through the crystal
+float3 floor_light(Params q, float3 at) {
+    float2 f = (at.xy / q.floor_half * 0.5f + 0.5f) * kFloor - 0.5f;
+    float3 got = 1.0f;
+    if (all(f >= 1.0f) && all(f < kFloor - 3)) {
+        got = 0.0f;
+        int2 i = int2(f);
+        float2 t = f - float2(i);
+        for (int dy = -1; dy <= 2; ++dy)
+            for (int dx = -1; dx <= 2; ++dx) {   // a smooth spread of the neighbouring places, against speckle
+                float w = max(0.0f, 2.0f - abs(float(dx) - t.x)) * max(0.0f, 2.0f - abs(float(dy) - t.y)) / 16.0f;
+                int base = (i.y + dy) * kFloor + i.x + dx;
+                got += w * float3(g_caustic[base], g_caustic[kFloor * kFloor + base], g_caustic[2 * kFloor * kFloor + base]);
+            }
+        got /= 256.0f * float(kPhotons) * kPhotons / (float(kFloor) * kFloor);
+    }
+    float pool = exp(-1.3f * dot(at.xy, at.xy) / (q.floor_half * q.floor_half));
+    // the lamp's share is what the ice let through or gathered; gathered light is bright
+    return q.backdrop * (0.12f + 2.2f * pool * got * got);
+}
+
+float3 surroundings(Params q, float3x3 cam, float3 o, float3 d, float2 uv) {
+    if (q.gem == 0) return studio(q, mul(cam, d), uv);
+    // low lamps round the velvet: only light the ice has bent finds them, so each ridge and step picks up a colour
+    float3 c = 0.0f;
+    c += float3(1.00f, 0.55f, 0.18f) * 4.0f * spot(d, float3(0.90f, 0.20f, -0.38f), 18.0f);
+    c += float3(0.15f, 0.45f, 1.00f) * 5.0f * spot(d, float3(-0.85f, -0.35f, -0.40f), 18.0f);
+    c += float3(0.90f, 0.95f, 1.00f) * 3.5f * spot(d, float3(-0.20f, 0.90f, -0.38f), 24.0f);
+    c += float3(0.80f, 0.25f, 1.00f) * 3.0f * spot(d, float3(0.30f, -0.90f, -0.32f), 20.0f);
+    // the high lamps, seen as glints on the faces
+    c += float3(1.00f, 0.96f, 0.90f) * 30.0f * spot(d, kLamp, 90.0f);
+    c += float3(1.00f, 0.65f, 0.30f) * 14.0f * spot(d, float3(0.75f, 0.15f, 0.65f), 40.0f);
+    c += float3(0.30f, 0.60f, 1.00f) * 16.0f * spot(d, float3(-0.05f, -0.70f, 0.70f), 40.0f);
+    c += float3(0.95f, 0.97f, 1.00f) * 5.0f * spot(d, float3(0.20f, -0.15f, 0.97f), 70.0f);
+    if (d.z < -0.02f) return c + floor_light(q, o + d * ((q.floor_z - o.z) / d.z));
+    return c + float3(0.010f, 0.012f, 0.020f);
+}
+
+float3 shade(Params q, float3 o, float3 d, float limit, float2 uv, float ior) {
     float3x3 cam = float3x3(q.right, q.up, q.back); // rows, so that mul(cam, w) is w in the camera's frame
     float3 sum = 0.0f;
     float3 carry = 1.0f;
@@ -103,9 +149,9 @@ float3 shade(Params q, float3 o, float3 d, float limit, float2 uv) {
         if (!march(q, o, d, false, limit, t)) break;
         float3 p = o + d * t, n = outward(q, p);
         if (dot(n, d) > 0.0f) n = -n;
-        float f = fresnel(-dot(d, n), 1.0f / kIce);
-        sum += carry * f * studio(q, mul(cam, reflect(d, n)), uv);
-        float3 in_d = normalize(refract(d, n, 1.0f / kIce));
+        float f = fresnel(-dot(d, n), 1.0f / ior);
+        sum += carry * f * surroundings(q, cam, p, reflect(d, n), uv);
+        float3 in_d = normalize(refract(d, n, 1.0f / ior));
         float3 inner = carry * (1.0f - f);
         float3 at = p + in_d * 0.6f;
         float3 out_o = o, out_d = d;
@@ -118,11 +164,11 @@ float3 shade(Params q, float3 o, float3 d, float limit, float2 uv) {
             // ice takes a little red first
             float3 through = exp(-float3(0.0028f, 0.0012f, 0.0004f) * s);
             inner *= through;
-            float g = fresnel(dot(in_d, m), kIce);
+            float g = fresnel(dot(in_d, m), ior);
             if (g < 1.0f) {
-                float3 leave = normalize(refract(in_d, -m, kIce));
+                float3 leave = normalize(refract(in_d, -m, ior));
                 if (!left) { out_o = x + leave * 0.8f; out_d = leave; carry = inner * (1.0f - g); left = true; }
-                else sum += inner * (1.0f - g) * studio(q, mul(cam, leave), uv);
+                else sum += inner * (1.0f - g) * surroundings(q, cam, x, leave, uv);
             }
             inner *= g;
             in_d = reflect(in_d, -m);
@@ -133,7 +179,65 @@ float3 shade(Params q, float3 o, float3 d, float limit, float2 uv) {
         o = out_o;
         d = out_d;
     }
-    return sum + carry * studio(q, mul(cam, d), uv);
+    return sum + carry * surroundings(q, cam, o, d, uv);
+}
+
+// The lamp's own light, followed through the ice to the velvet: caustics where it gathers, shadow where it is turned away
+void drop(float2 f, int channel, float amount) {
+    if (!(all(f >= 0.0f) && all(f < kFloor - 1))) return;
+    int2 i = int2(f);
+    float2 t = f - float2(i);
+    int base = channel * kFloor * kFloor + i.y * kFloor + i.x;
+    InterlockedAdd(g_caustic[base], uint(256.0f * amount * (1.0f - t.x) * (1.0f - t.y) + 0.5f));
+    InterlockedAdd(g_caustic[base + 1], uint(256.0f * amount * t.x * (1.0f - t.y) + 0.5f));
+    InterlockedAdd(g_caustic[base + kFloor], uint(256.0f * amount * (1.0f - t.x) * t.y + 0.5f));
+    InterlockedAdd(g_caustic[base + kFloor + 1], uint(256.0f * amount * t.x * t.y + 0.5f));
+}
+
+[numthreads(8, 8, 1)]
+void PhotonMain(uint3 id : SV_DispatchThreadID) {
+    Params q = g_params[0];
+    int2 cell_at = int2(id.x, q.row0 + id.y);
+    if (any(cell_at >= kPhotons)) return;
+    int channel = q.sample;
+    float ior = index_of(q, channel);
+    // without the crystal this ray would land at `aim`
+    float2 aim = ((float2(cell_at) + 0.5f) / kPhotons * 2.0f - 1.0f) * q.floor_half;
+    float3 L = normalize(kLamp);
+    float reach = length(float3(q.n)) * 0.5f + 4.0f;
+    float3 o = float3(aim, q.floor_z) + L * ((reach - q.floor_z) / L.z);
+    float3 d = -L;
+    float amount = 1.0f;
+    for (int part = 0; part < 3; ++part) {
+        float t;
+        if (!march(q, o, d, false, 3.0f * reach, t)) break;
+        float3 p = o + d * t, n = outward(q, p);
+        if (dot(n, d) > 0.0f) n = -n;
+        amount *= 1.0f - fresnel(-dot(d, n), 1.0f / ior);
+        float3 in_d = normalize(refract(d, n, 1.0f / ior));
+        float3 at = p + in_d * 0.6f;
+        bool left = false;
+        for (int bounce = 0; bounce < 4 && !left; ++bounce) {
+            float s;
+            if (!march(q, at, in_d, true, 3.0f * reach, s)) return;
+            float3 x = at + in_d * s, m = outward(q, x);
+            if (dot(m, in_d) < 0.0f) m = -m;
+            float g = fresnel(dot(in_d, m), ior);
+            if (g < 0.999f) {
+                d = normalize(refract(in_d, -m, ior));
+                o = x + d * 0.8f;
+                amount *= 1.0f - g;
+                left = true;
+            } else {
+                in_d = reflect(in_d, -m);
+                at = x + in_d * 0.6f;
+            }
+        }
+        if (!left) return;
+    }
+    if (d.z > -0.05f) return;
+    float3 land = o + d * ((q.floor_z - o.z) / d.z);
+    drop((land.xy / q.floor_half * 0.5f + 0.5f) * kFloor - 0.5f, channel, amount);
 }
 
 [numthreads(8, 8, 1)]
@@ -147,6 +251,14 @@ void PictureMain(uint3 id : SV_DispatchThreadID) {
     float reach = length(float3(q.n)) * 0.5f + 4.0f;
     float3 o = q.right * (uv.x * q.view_height * q.width / q.height) - q.up * (uv.y * q.view_height) + q.back * reach;
     int at = px.y * q.width + px.x;
-    float3 c = shade(q, o, -q.back, 2.0f * reach, float2(uv.x, -uv.y));
+    float3 c;
+    if (q.gem != 0 && q.fire > 0.0f) {
+        // one colour to each sample, each with its own bend: the fire
+        int channel = q.sample % 3;
+        float3 keep = float3(channel == 0, channel == 1, channel == 2);
+        c = 3.0f * keep * shade(q, o, -q.back, 2.0f * reach, float2(uv.x, -uv.y), index_of(q, channel));
+    } else
+        c = shade(q, o, -q.back, 2.0f * reach, float2(uv.x, -uv.y), kIce);
+    if (q.gem != 0) c = min(c, 7.0f); // a lone ray that hit a lamp would otherwise sparkle as noise
     g_sum[at] = q.sample == 0 ? float4(c, 1.0f) : g_sum[at] + float4(c, 1.0f);
 }

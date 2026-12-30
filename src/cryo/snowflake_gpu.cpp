@@ -18,7 +18,7 @@ struct Card {
     VulkanDevice device{};
     BindGroupLayoutHandle layout{};
     BindGroupLayoutHandle picture_layout{};
-    ComputePipelineHandle flux{}, update{}, picture{};
+    ComputePipelineHandle flux{}, update{}, picture{}, photons{};
     std::mutex busy{};
     std::string error{};
 
@@ -43,7 +43,7 @@ struct Card {
         update = make("snowflake update", "UpdateMain", shader_blobs::snowflake_update());
         BindGroupLayoutDesc pl;
         pl.debugName = "snowflake picture";
-        for (std::uint32_t i = 0; i < 3U; ++i) pl.bindings.push_back({i, i == 2U ? BindingType::StorageBufferReadWrite : BindingType::StorageBufferReadOnly, ShaderStage::Compute});
+        for (std::uint32_t i = 0; i < 4U; ++i) pl.bindings.push_back({i, i >= 2U ? BindingType::StorageBufferReadWrite : BindingType::StorageBufferReadOnly, ShaderStage::Compute});
         picture_layout = device.create_bind_group_layout(pl, &error);
         if (!picture_layout) return false;
         ComputePipelineDesc p;
@@ -53,11 +53,16 @@ struct Card {
         p.bindGroupLayouts = {picture_layout};
         p.threadsX = p.threadsY = 8U;
         picture = device.create_compute_pipeline(p, &error);
-        return flux && update && picture;
+        ComputePipelineDesc h = p;
+        h.debugName = h.entryPoint = "PhotonMain";
+        const auto beams = shader_blobs::snowflake_photons();
+        h.bytecode.assign(beams.begin(), beams.end());
+        photons = device.create_compute_pipeline(h, &error);
+        return flux && update && picture && photons;
     }
 };
 
-static_assert(sizeof(SnowflakeStep) == 17 * 4, "the shader reads SnowflakeStep as seventeen words");
+static_assert(sizeof(SnowflakeStep) == 16 * 4, "the shader reads SnowflakeStep as sixteen words");
 
 class GpuStepper final : public SnowflakeStepper {
 public:
@@ -78,8 +83,8 @@ public:
             write(phi_[i], phi);
             write(u_[i], u);
         }
-        flux_ = buffer(3U * one, "flux");
-        write(flux_, std::vector<float>(3U * cells_, 0.0f));
+        flux_ = buffer(4U * one, "flux");
+        write(flux_, std::vector<float>(4U * cells_, 0.0f));
         lut_ = buffer(96U * 64U * sizeof(AnisotropyLutTexel), "lut");
         air_ = buffer(static_cast<std::size_t>(nx) * ny * sizeof(float), "air");
         for (int i = 0; i < 2; ++i) {
@@ -87,7 +92,7 @@ public:
             g.layout = card_.layout;
             g.debugName = "snowflake";
             const BufferHandle all[8]{params_, phi_[i], u_[i], phi_[1 - i], u_[1 - i], flux_, lut_, air_};
-            const std::size_t bytes[8]{sizeof(SnowflakeStep), one, one, one, one, 3U * one, 96U * 64U * sizeof(AnisotropyLutTexel), static_cast<std::size_t>(nx) * ny * sizeof(float)};
+            const std::size_t bytes[8]{sizeof(SnowflakeStep), one, one, one, one, 4U * one, 96U * 64U * sizeof(AnisotropyLutTexel), static_cast<std::size_t>(nx) * ny * sizeof(float)};
             for (std::uint32_t b = 0; b < 8U; ++b) g.entries.push_back({b, all[b], {}, 0U, bytes[b]});
             groups_[i] = card_.device.create_bind_group(g, &card_.error);
             need(static_cast<bool>(groups_[i]));
@@ -150,8 +155,10 @@ bool card_ready() {
 struct PictureParams {
     std::int32_t n[3]{}, width{}, height{}, row0{}, sample{}, samples{};
     float right[3]{}, view_height{}, up[3]{}, pad0{}, back[3]{}, pad1{}, backdrop[3]{}, pad2{};
+    std::int32_t gem{};
+    float fire{}, floor_z{}, floor_half{};
 };
-static_assert(sizeof(PictureParams) == 24 * 4);
+static_assert(sizeof(PictureParams) == 28 * 4);
 
 } // namespace
 
@@ -165,7 +172,12 @@ void picture_snowflake(const SnowflakeField& f, const IcePicture& v, std::vector
     q.n[0] = f.nx; q.n[1] = f.ny; q.n[2] = f.nz;
     q.width = std::clamp(v.width, 16, 2048);
     q.height = std::clamp(v.height, 16, 2048);
-    q.samples = std::clamp(v.samples, 1, 6);
+    q.samples = std::clamp(v.gem ? 6 : v.samples, 1, 6);
+    q.gem = v.gem ? 1 : 0;
+    q.fire = std::clamp(v.fire, 0.0f, 1.0f);
+    const float wide = std::max(f.radius / f.dx, 8.0f);
+    q.floor_z = -(f.half_height / f.dx + 0.75f * wide);
+    q.floor_half = 1.9f * wide;
     q.view_height = v.view_height;
     for (int i = 0; i < 3; ++i) q.backdrop[i] = std::clamp(v.backdrop[i], 0.0f, 4.0f);
     const auto unit = [](float* a) { const float l = std::sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]); for (int i = 0; i < 3; ++i) a[i] /= std::max(l, 1.0e-6f); };
@@ -185,28 +197,36 @@ void picture_snowflake(const SnowflakeField& f, const IcePicture& v, std::vector
     };
     const BufferHandle params = make(sizeof q), phi = make(f.phi.size() * sizeof(float)), sum = make(pixels * 4U * sizeof(float));
     need(d.write_buffer(phi, 0U, std::as_bytes(std::span(f.phi)), &card.error));
+    constexpr std::size_t floor_cells = 512U * 512U * 3U;
+    const BufferHandle caustic = make(floor_cells * sizeof(std::uint32_t));
+    const std::vector<std::uint32_t> none(floor_cells, 0U);
+    need(d.write_buffer(caustic, 0U, std::as_bytes(std::span(none)), &card.error));
     BindGroupDesc g;
     g.layout = card.picture_layout;
-    g.entries = {{0U, params, {}, 0U, sizeof q}, {1U, phi, {}, 0U, f.phi.size() * sizeof(float)}, {2U, sum, {}, 0U, pixels * 4U * sizeof(float)}};
+    g.entries = {{0U, params, {}, 0U, sizeof q}, {1U, phi, {}, 0U, f.phi.size() * sizeof(float)}, {2U, sum, {}, 0U, pixels * 4U * sizeof(float)}, {3U, caustic, {}, 0U, floor_cells * sizeof(std::uint32_t)}};
     const auto group = d.create_bind_group(g, &card.error);
     need(static_cast<bool>(group));
     // a strip at a time, so that the card is never held for long
+    const auto strip = [&](ComputePipelineHandle what, std::uint32_t groups_across, BufferHandle written) {
+        need(d.write_buffer(params, 0U, std::as_bytes(std::span(&q, 1U)), &card.error));
+        const auto commands = d.begin_commands(QueueKind::Compute, "snowflake picture", &card.error);
+        need(static_cast<bool>(commands));
+        need(d.bind_compute_bind_group(commands, 0U, group, &card.error));
+        need(d.dispatch(commands, what, groups_across, 8U, 1U, &card.error));
+        need(d.transition_buffer(commands, written, ResourceState::ShaderWrite, ResourceState::ShaderWrite, &card.error));
+        const auto fence = d.submit(commands, &card.error);
+        need(static_cast<bool>(fence) && d.wait(fence, &card.error));
+    };
+    if (v.gem) // first the lamp's light on the velvet, one colour after another
+        for (q.sample = 0; q.sample < 3; ++q.sample)
+            for (q.row0 = 0; q.row0 < 1536; q.row0 += 64) strip(card.photons, 1536U / 8U, caustic);
     for (q.sample = 0; q.sample < q.samples * q.samples; ++q.sample)
-        for (q.row0 = 0; q.row0 < q.height; q.row0 += 64) {
-            need(d.write_buffer(params, 0U, std::as_bytes(std::span(&q, 1U)), &card.error));
-            const auto commands = d.begin_commands(QueueKind::Compute, "snowflake picture", &card.error);
-            need(static_cast<bool>(commands));
-            need(d.bind_compute_bind_group(commands, 0U, group, &card.error));
-            need(d.dispatch(commands, card.picture, static_cast<std::uint32_t>((q.width + 7) / 8), 8U, 1U, &card.error));
-            need(d.transition_buffer(commands, sum, ResourceState::ShaderWrite, ResourceState::ShaderWrite, &card.error));
-            const auto fence = d.submit(commands, &card.error);
-            need(static_cast<bool>(fence) && d.wait(fence, &card.error));
-        }
+        for (q.row0 = 0; q.row0 < q.height; q.row0 += 64) strip(card.picture, static_cast<std::uint32_t>((q.width + 7) / 8), sum);
     std::vector<float> light(pixels * 4U);
     need(d.read_buffer(sum, 0U, std::as_writable_bytes(std::span(light)), &card.error));
     d.wait_idle();
     d.destroy_bind_group(group);
-    for (const auto b : {params, phi, sum}) d.destroy_buffer(b);
+    for (const auto b : {params, phi, sum, caustic}) d.destroy_buffer(b);
     rgb.resize(pixels * 3U);
     for (std::size_t i = 0; i < pixels; ++i)
         for (std::size_t c = 0; c < 3U; ++c) {

@@ -105,6 +105,12 @@ add_library(dve_core
     src/render/regional_light_importance.cpp
     src/material_surface_detail.cpp
     src/compressed_texture.cpp
+    src/nntc_material.cpp
+    src/deformable_ground.cpp
+    src/terrain_erosion.cpp
+    src/point_cloud_sdf.cpp
+    src/material_carving.cpp
+    src/uv_auto_pack.cpp
     src/texture_native_cook.cpp
     src/brick.cpp
     src/voxel_object.cpp
@@ -450,7 +456,8 @@ if(DVE_BUILD_AUDIO_SYNTH)
         src/audio/procedural/environment.cpp
         src/audio/procedural/voices.cpp
         src/audio/procedural/presets.cpp
-        src/audio/procedural/procedural_sound.cpp)
+        src/audio/firing_order.cpp
+    src/audio/procedural/procedural_sound.cpp)
     add_library(dve::audio_synth ALIAS dve_audio_synth)
     target_include_directories(dve_audio_synth PUBLIC ${DVE_PUBLIC_INCLUDE_DIRS})
     target_compile_features(dve_audio_synth PUBLIC cxx_std_23)
@@ -775,6 +782,8 @@ endif()
 if(DVE_BUILD_RHI)
     add_library(dve_render_bridge
         src/render/image_denoiser.cpp
+    src/render/octahedral_impostor.cpp
+    src/render/spatiotemporal_noise.cpp
         src/render/brick_palette_rhi.cpp
         src/render/brick_palette_gpu_resolve.cpp
         src/render/brickmap_rhi_mirror.cpp
@@ -2418,6 +2427,24 @@ if(DVE_BUILD_TESTS)
         add_executable(dve_compressed_texture_tests tests/test_compressed_texture.cpp)
         target_link_libraries(dve_compressed_texture_tests PRIVATE dve::core dve::rhi)
         add_test(NAME dve_compressed_texture_tests COMMAND dve_compressed_texture_tests)
+        add_executable(dve_nntc_material_tests tests/test_nntc_material.cpp)
+        target_link_libraries(dve_nntc_material_tests PRIVATE dve::core)
+        add_test(NAME dve_nntc_material_tests COMMAND dve_nntc_material_tests)
+        add_executable(dve_deformable_ground_tests tests/test_deformable_ground.cpp)
+        target_link_libraries(dve_deformable_ground_tests PRIVATE dve::core)
+        add_test(NAME dve_deformable_ground_tests COMMAND dve_deformable_ground_tests)
+        add_executable(dve_terrain_erosion_tests tests/test_terrain_erosion.cpp)
+        target_link_libraries(dve_terrain_erosion_tests PRIVATE dve::core)
+        add_test(NAME dve_terrain_erosion_tests COMMAND dve_terrain_erosion_tests)
+        add_executable(dve_point_cloud_sdf_tests tests/test_point_cloud_sdf.cpp)
+        target_link_libraries(dve_point_cloud_sdf_tests PRIVATE dve::core)
+        add_test(NAME dve_point_cloud_sdf_tests COMMAND dve_point_cloud_sdf_tests)
+        add_executable(dve_material_carving_tests tests/test_material_carving.cpp)
+        target_link_libraries(dve_material_carving_tests PRIVATE dve::core)
+        add_test(NAME dve_material_carving_tests COMMAND dve_material_carving_tests)
+        add_executable(dve_uv_auto_pack_tests tests/test_uv_auto_pack.cpp)
+        target_link_libraries(dve_uv_auto_pack_tests PRIVATE dve::core)
+        add_test(NAME dve_uv_auto_pack_tests COMMAND dve_uv_auto_pack_tests)
         add_executable(dve_texture_native_cook_tests tests/test_texture_native_cook.cpp)
         target_link_libraries(dve_texture_native_cook_tests PRIVATE dve::core dve::rhi)
         add_test(NAME dve_texture_native_cook_tests COMMAND dve_texture_native_cook_tests)
@@ -3001,6 +3028,9 @@ if(DVE_BUILD_TESTS)
         add_executable(dve_procedural_sound_tests tests/test_procedural_sound.cpp)
         target_link_libraries(dve_procedural_sound_tests PRIVATE dve::audio_synth)
         add_test(NAME dve_procedural_sound_tests COMMAND dve_procedural_sound_tests)
+        add_executable(dve_firing_order_tests tests/test_firing_order.cpp)
+        target_link_libraries(dve_firing_order_tests PRIVATE dve::audio_synth)
+        add_test(NAME dve_firing_order_tests COMMAND dve_firing_order_tests)
         add_executable(dve_thunder_tests tests/test_thunder.cpp)
         target_link_libraries(dve_thunder_tests PRIVATE dve::audio_synth dve_core)
         add_test(NAME dve_thunder_tests COMMAND dve_thunder_tests)
@@ -4237,6 +4267,12 @@ if(DVE_BUILD_TESTS AND DVE_BUILD_RHI)
     add_executable(dve_image_denoiser_tests tests/test_image_denoiser.cpp)
     target_link_libraries(dve_image_denoiser_tests PRIVATE dve::render_bridge)
     add_test(NAME dve_image_denoiser_tests COMMAND dve_image_denoiser_tests)
+    add_executable(dve_octahedral_impostor_tests tests/test_octahedral_impostor.cpp)
+    target_link_libraries(dve_octahedral_impostor_tests PRIVATE dve::render_bridge)
+    add_test(NAME dve_octahedral_impostor_tests COMMAND dve_octahedral_impostor_tests)
+    add_executable(dve_spatiotemporal_noise_tests tests/test_spatiotemporal_noise.cpp)
+    target_link_libraries(dve_spatiotemporal_noise_tests PRIVATE dve::render_bridge)
+    add_test(NAME dve_spatiotemporal_noise_tests COMMAND dve_spatiotemporal_noise_tests)
     add_executable(dve_wf1_wavelet_env_tests tests/test_wf1_wavelet_env.cpp)
     target_link_libraries(dve_wf1_wavelet_env_tests PRIVATE dve::core)
     add_test(NAME dve_wf1_wavelet_env_tests COMMAND dve_wf1_wavelet_env_tests)

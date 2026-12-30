@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -26,9 +27,19 @@ bool fail(std::string* error, std::string why) { if (error != nullptr) *error = 
 // The part of the C interface of Open Image Denoise 3 that is used here (include/OpenImageDenoise/oidn.h)
 using Handle = void*;
 enum Format : int { kFloat = 1, kFloat3 = 3 };
-constexpr int kDefaultDevice = 0;
+enum DeviceType : int {
+    kDefaultDevice = 0,
+    kCpuDevice = 1,
+    kSyclDevice = 2,
+    kCudaDevice = 3,
+    kHipDevice = 4,
+    kMetalDevice = 5,
+    kD3d12Device = 6,
+    kVulkanDevice = 7,
+};
 struct Api {
     Handle (*newDevice)(int){};
+    void (*setDeviceBool)(Handle, const char*, bool){};
     void (*commitDevice)(Handle){};
     int (*getDeviceError)(Handle, const char**){};
     int (*getDeviceInt)(Handle, const char*){};
@@ -53,12 +64,32 @@ constexpr std::array kNames{"OpenImageDenoise.dll"};
 // Only from a full path, so that a file of this name elsewhere is never picked up
 void* open_library(const std::filesystem::path& file) {
     constexpr DWORD where = LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS; HMODULE library = LoadLibraryExW(file.c_str(), nullptr, where);
-    // The library opens its device part itself, but would look for what that needs beside the program: open it first, from its own folder
-    if (library != nullptr) (void)LoadLibraryExW((file.parent_path() / L"OpenImageDenoise_device_sycl.dll").c_str(), nullptr, where);
+    // The library opens its device modules itself, but on Windows would look for what they need
+    // beside the program: preload whichever device DLLs sit next to OpenImageDenoise.dll.
+    if (library != nullptr) {
+        const auto dir = file.parent_path();
+        for (const wchar_t* deviceDll : {L"OpenImageDenoise_device_vulkan.dll", L"OpenImageDenoise_device_sycl.dll",
+                                          L"OpenImageDenoise_device_cuda.dll", L"OpenImageDenoise_device_hip.dll",
+                                          L"OpenImageDenoise_device_cpu.dll"}) {
+            (void)LoadLibraryExW((dir / deviceDll).c_str(), nullptr, where);
+        }
+    }
     return reinterpret_cast<void*>(library);
 }
 void* symbol(void* library, const char* name) { return reinterpret_cast<void*>(GetProcAddress(static_cast<HMODULE>(library), name)); }
-std::filesystem::path program_folder() { std::wstring name(32768U, L'\0'); name.resize(GetModuleFileNameW(nullptr, name.data(), static_cast<DWORD>(name.size()))); return std::filesystem::path(name).parent_path(); }
+std::filesystem::path program_folder() {
+    std::wstring name(MAX_PATH, L'\0');
+    for (;;) {
+        const DWORD len = GetModuleFileNameW(nullptr, name.data(), static_cast<DWORD>(name.size()));
+        if (len == 0U) return {};
+        if (len < name.size()) {
+            name.resize(len);
+            return std::filesystem::path(name).parent_path();
+        }
+        if (name.size() >= 32768U) return {};
+        name.resize(name.size() * 2U);
+    }
+}
 #else
 constexpr std::array kNames{"libOpenImageDenoise.so.3", "libOpenImageDenoise.so", "libOpenImageDenoise.dylib"};
 void* open_library(const std::filesystem::path& file) { return dlopen(file.c_str(), RTLD_NOW | RTLD_LOCAL); }
@@ -66,12 +97,36 @@ void* symbol(void* library, const char* name) { return dlsym(library, name); }
 std::filesystem::path program_folder() { std::error_code ignored; return std::filesystem::read_symlink("/proc/self/exe", ignored).parent_path(); }
 #endif
 
-std::string folder_from_environment() {
+std::string env_value(const char* name) {
 #if defined(_WIN32)
-    char* value = nullptr; std::size_t size = 0; std::string out; if (_dupenv_s(&value, &size, "DVE_OIDN_DIR") == 0 && value != nullptr) out = value; std::free(value); return out;
+    char* value = nullptr; std::size_t size = 0; std::string out; if (_dupenv_s(&value, &size, name) == 0 && value != nullptr) out = value; std::free(value); return out;
 #else
-    const char* value = std::getenv("DVE_OIDN_DIR"); return value != nullptr ? value : "";
+    const char* value = std::getenv(name); return value != nullptr ? value : "";
 #endif
+}
+
+std::string folder_from_environment() { return env_value("DVE_OIDN_DIR"); }
+
+bool env_flag_enabled(const char* name) {
+    const std::string v = env_value(name);
+    return v == "1" || v == "true" || v == "TRUE" || v == "on" || v == "ON" || v == "yes" || v == "YES";
+}
+
+int parse_requested_device_type(const std::string& raw, bool* valid) {
+    *valid = true;
+    std::string lower;
+    lower.reserve(raw.size());
+    for (unsigned char c : raw) lower.push_back(static_cast<char>(std::tolower(c)));
+    if (lower.empty() || lower == "auto" || lower == "default") return kDefaultDevice;
+    if (lower == "vulkan" || lower == "vk") return kVulkanDevice;
+    if (lower == "sycl" || lower == "intel") return kSyclDevice;
+    if (lower == "cpu") return kCpuDevice;
+    if (lower == "cuda") return kCudaDevice;
+    if (lower == "hip") return kHipDevice;
+    if (lower == "metal") return kMetalDevice;
+    if (lower == "d3d12") return kD3d12Device;
+    *valid = false;
+    return kDefaultDevice;
 }
 
 } // namespace
@@ -119,11 +174,21 @@ std::unique_ptr<ImageDenoiser> ImageDenoiser::create(const std::filesystem::path
     auto impl = std::make_unique<Impl>(); Api& a = impl->api; std::string missing;
     const auto get = [&](auto& to, const char* name) { to = reinterpret_cast<std::remove_reference_t<decltype(to)>>(symbol(library, name)); if (to == nullptr && missing.empty()) missing = name; };
     get(a.newDevice, "oidnNewDevice"); get(a.commitDevice, "oidnCommitDevice"); get(a.getDeviceError, "oidnGetDeviceError"); get(a.getDeviceInt, "oidnGetDeviceInt"); get(a.releaseDevice, "oidnReleaseDevice");
+    a.setDeviceBool = reinterpret_cast<decltype(a.setDeviceBool)>(symbol(library, "oidnSetDeviceBool"));
     get(a.newBuffer, "oidnNewBuffer"); get(a.writeBuffer, "oidnWriteBuffer"); get(a.readBuffer, "oidnReadBuffer"); get(a.releaseBuffer, "oidnReleaseBuffer"); get(a.newFilter, "oidnNewFilter"); get(a.setFilterImage, "oidnSetFilterImage"); get(a.unsetFilterParam, "oidnUnsetFilterParam");
     get(a.setFilterBool, "oidnSetFilterBool"); get(a.setFilterFloat, "oidnSetFilterFloat"); get(a.setFilterFloat2, "oidnSetFilterFloat2"); get(a.commitFilter, "oidnCommitFilter"); get(a.executeFilter, "oidnExecuteFilter"); get(a.releaseFilter, "oidnReleaseFilter");
     if (!missing.empty()) { fail(error, "this Open Image Denoise has no " + missing + "; version 3 is needed"); return nullptr; }
-    impl->device = a.newDevice(kDefaultDevice);
+    bool validDevice = true;
+    const std::string requested = env_value("DVE_OIDN_DEVICE");
+    const int deviceType = parse_requested_device_type(requested, &validDevice);
+    if (!validDevice) { fail(error, "unknown DVE_OIDN_DEVICE value '" + requested + "' (expected auto, vulkan, sycl, cpu, cuda, hip, metal, or d3d12)"); return nullptr; }
+    impl->device = a.newDevice(deviceType);
     if (impl->device == nullptr) { const char* text = nullptr; (void)a.getDeviceError(nullptr, &text); fail(error, std::string("Open Image Denoise has no device to run on: ") + (text != nullptr ? text : "unknown problem")); return nullptr; }
+    // Optional Vulkan backend tuning parameters exposed by oidn3-vulkan (Apache-2.0).
+    if (a.setDeviceBool != nullptr) {
+        if (env_flag_enabled("DVE_OIDN_FAST_MODE")) a.setDeviceBool(impl->device, "vulkanFastMode", true);
+        if (env_flag_enabled("DVE_OIDN_FLOAT16")) a.setDeviceBool(impl->device, "vulkanFloat16Input", true);
+    }
     a.commitDevice(impl->device); if (!impl->fine(error)) return nullptr;
     const int major = a.getDeviceInt(impl->device, "versionMajor"); impl->version = std::to_string(major) + '.' + std::to_string(a.getDeviceInt(impl->device, "versionMinor")) + '.' + std::to_string(a.getDeviceInt(impl->device, "versionPatch"));
     if (major != 3) { fail(error, "Open Image Denoise " + impl->version + " was found; version 3 is needed"); return nullptr; }

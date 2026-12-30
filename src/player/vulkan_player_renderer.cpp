@@ -1646,8 +1646,26 @@ public:
     struct SplitTraceInput { std::array<float,4> origin, direction, unused; };
     struct SplitTraceOutput { std::array<float,4> hit, sky; };
 
-    // Correctness-first prototype. The per-frame allocations and readbacks are
-    // deliberately gated behind an environment variable; this is not a tuned mode.
+    rhi::BufferHandle split_cached_buffer(std::size_t bytes, const std::string& name, rhi::MemoryDomain domain, std::string* error) {
+        bytes = std::max<std::size_t>(bytes, 16U);
+        auto it = splitBufferCache_.find(name);
+        if (it != splitBufferCache_.end() && it->second.bytes >= bytes) return it->second.buffer;
+        if (it != splitBufferCache_.end()) {
+            device_->before_reuse();
+            std::string ignored;
+            (void)device_->destroy_buffer(it->second.buffer, &ignored);
+            splitBufferCache_.erase(it);
+        }
+        const auto b = device_->create_buffer(
+            {bytes, rhi::BufferUsage::Storage | rhi::BufferUsage::CopySource | rhi::BufferUsage::CopyDestination,
+             domain, name.c_str(), ResourceState::ShaderRead},
+            error);
+        if (b) splitBufferCache_.emplace(name, SplitCachedBuffer{b, bytes});
+        return b;
+    }
+
+    // Correctness-first prototype. The per-frame readbacks are deliberately gated
+    // behind an environment variable; GPU buffers are pooled via splitBufferCache_.
     bool debug_split_pipeline(std::span<const SplitSurfaceSample> surfaces,
                               const std::vector<std::uint32_t>& keys,
                               const std::vector<std::uint32_t>& assignments,
@@ -1670,11 +1688,7 @@ public:
         const auto clean=[&](){device_->before_reuse();std::string ignored;for(auto s:stages)if(s.group)(void)device_->destroy_bind_group(s.group,&ignored);};
         const auto fail=[&](){clean();return false;};
         const auto cachedBuffer=[&](std::size_t bytes,const std::string& name,rhi::MemoryDomain domain){
-            bytes=std::max<std::size_t>(bytes,16U);auto it=splitBufferCache_.find(name);
-            if(it!=splitBufferCache_.end()&&it->second.bytes>=bytes)return it->second.buffer;
-            if(it!=splitBufferCache_.end()){device_->before_reuse();std::string ignored;(void)device_->destroy_buffer(it->second.buffer,&ignored);splitBufferCache_.erase(it);}
-            const auto b=device_->create_buffer({bytes,rhi::BufferUsage::Storage|rhi::BufferUsage::CopySource|rhi::BufferUsage::CopyDestination,domain,name.c_str(),ResourceState::ShaderRead},error);
-            if(b)splitBufferCache_.emplace(name,SplitCachedBuffer{b,bytes});return b;};
+            return split_cached_buffer(bytes,name,domain,error);};
         const auto make=[&](std::size_t bytes,const std::string& name){return cachedBuffer(bytes,name,rhi::MemoryDomain::Upload);};
         const auto makeLocal=[&](std::size_t bytes,const std::string& name){return cachedBuffer(bytes,name,rhi::MemoryDomain::DeviceLocal);};
         const auto put=[&](rhi::BufferHandle b,auto& data){return device_->write_buffer(b,0U,std::as_bytes(std::span(data)),error);};
@@ -1874,7 +1888,7 @@ public:
         std::size_t capacity=1024U;while(capacity<candidates.size()*2U)capacity*=2U;
         std::vector<std::uint32_t> empty(capacity),keys(capacity),assignments(candidates.size());std::array<std::uint32_t,2> counters{};
         const auto inputBytes=candidates.size()*sizeof(ProbeSample),slotBytes=capacity*sizeof(std::uint32_t),resultBytes=candidates.size()*sizeof(std::uint32_t);
-        const auto make=[&](std::size_t bytes,const char* name){return device_->create_buffer({bytes,rhi::BufferUsage::Storage|rhi::BufferUsage::CopySource,rhi::MemoryDomain::Upload,name,ResourceState::ShaderRead},error);};
+        const auto make=[&](std::size_t bytes,const char* name){return split_cached_buffer(bytes,name,rhi::MemoryDomain::Upload,error);};
         const auto input=make(inputBytes,"split RC candidates"),table=make(slotBytes,"split RC keys"),result=make(resultBytes,"split RC slots"),diag=make(sizeof(counters),"split RC probe diagnostics");
         rhi::BindGroupHandle group{};bool ok=input&&table&&result&&diag;
         if(ok)ok=device_->write_buffer(input,0U,std::as_bytes(std::span(candidates)),error)&&device_->write_buffer(table,0U,std::as_bytes(std::span(empty)),error)&&device_->write_buffer(diag,0U,std::as_bytes(std::span(counters)),error);
@@ -1887,7 +1901,7 @@ public:
             if(std::getenv("DVE_SPLIT_RC_PROFILE")||std::getenv("DVE_SPLIT_RC_SURFACE_DEBUG"))std::fprintf(stderr,"[split RC] player probes: %zu candidates, %zu unique, %u invalid, %u overflow; levels %zu/%zu/%zu/%zu, bins %zu\n",candidates.size(),static_cast<std::size_t>(occupied),counters[0],counters[1],levels[0],levels[1],levels[2],levels[3],directionBins);
             if(counters[0]||counters[1]){set_error(error,"split RC player probe diagnostic rejected samples");ok=false;}
             else {outKeys=std::move(keys);outAssignments=std::move(assignments);}}
-        std::string ignored;if(group)(void)device_->destroy_bind_group(group,&ignored);for(auto b:{input,table,result,diag})if(b)(void)device_->destroy_buffer(b,&ignored);
+        std::string ignored;if(group)(void)device_->destroy_bind_group(group,&ignored);
         return ok;
     }
 
@@ -1915,8 +1929,8 @@ public:
         }
         if(rays.empty())return true;
         const auto inBytes=rays.size()*sizeof(SplitTraceInput),outBytes=rays.size()*sizeof(SplitTraceOutput);
-        const auto input=device_->create_buffer({inBytes,rhi::BufferUsage::Storage,rhi::MemoryDomain::Upload,"split RC trace rays",ResourceState::ShaderRead},error);
-        const auto output=device_->create_buffer({outBytes,rhi::BufferUsage::Storage|rhi::BufferUsage::CopySource,rhi::MemoryDomain::Upload,"split RC traced rays",ResourceState::ShaderRead},error);
+        const auto input=split_cached_buffer(inBytes,"split RC trace rays",rhi::MemoryDomain::Upload,error);
+        const auto output=split_cached_buffer(outBytes,"split RC traced rays",rhi::MemoryDomain::Upload,error);
         rhi::BindGroupHandle group{};bool ok=static_cast<bool>(input)&&static_cast<bool>(output);
         if(ok)ok=device_->write_buffer(input,0U,std::as_bytes(std::span(rays)),error);
         if(ok){rhi::BindGroupDesc gd;gd.layout=splitTraceLayout_;gd.entries={{0U,input,{},0U,inBytes,{}},{1U,output,{},0U,outBytes,{}}};group=device_->create_bind_group(gd,error);ok=static_cast<bool>(group);}
@@ -1931,7 +1945,7 @@ public:
                 for(unsigned channel=0;channel<3;++channel)if(!std::isfinite(result.hit[channel])||!std::isfinite(result.sky[channel]))++invalid;}
             std::fprintf(stderr,"[split RC] player trace: %zu rays, %zu voxel hits, %zu invalid channels\n",rays.size(),hits,invalid);
             if(invalid){set_error(error,"split RC diagnostic produced non-finite radiance");ok=false;}}
-        std::string ignored;if(group)(void)device_->destroy_bind_group(group,&ignored);if(input)(void)device_->destroy_buffer(input,&ignored);if(output)(void)device_->destroy_buffer(output,&ignored);
+        std::string ignored;if(group)(void)device_->destroy_bind_group(group,&ignored);
         return ok;
     }
 

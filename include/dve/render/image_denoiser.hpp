@@ -11,12 +11,13 @@
 
 namespace dve::render {
 
-// Removes the grain of ray-traced pictures with Intel Open Image Denoise 3 (Apache-2.0).
+// Removes the grain of ray-traced pictures with Open Image Denoise 3 (Apache-2.0): either Intel's
+// upstream SYCL alpha or the cross-vendor oidn3-vulkan port (see docs/IMAGE_DENOISER.md).
 // The library is not part of DVE and nothing links to it: it is looked up when a denoiser is
 // created, first in `folder`, then in the folder named by the environment variable DVE_OIDN_DIR,
 // then in "oidn" beside the program. Without it create() fails with a reason and callers go on
-// without. The 3.0 alpha runs on Intel GPUs with XMX (Arc A and B, Core Ultra 200V and later).
-// docs/IMAGE_DENOISER.md tells how to build it.
+// without. Optional environment variables: DVE_OIDN_DEVICE (auto|vulkan|sycl|cpu|cuda|hip|metal|d3d12),
+// DVE_OIDN_FAST_MODE (1 to allow Vulkan fast mode), and DVE_OIDN_FLOAT16 (1 to allow FP16 input).
 
 // One picture, all images width x height, row by row from the top, in linear light.
 struct DenoiseImages {

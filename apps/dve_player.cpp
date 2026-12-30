@@ -203,7 +203,7 @@ window / rendering
   --see HOW                 vulkan: eye|infrared|aerochrome|false-color|night|night-white|heat|heat-black|heat-iron|heat-rainbow
                             (keys with --free-camera or --vegetation: L next light, V next way of seeing)
   --exposure x              with --vegetation: brightness of the picture (default 1)
-  --denoise simple|intel|off  vulkan: what clears grain and jagged edges: DVE's own mixing of frames,
+  --denoise simple|intel|vulkan|off  vulkan: what clears grain and jagged edges: DVE's own mixing of frames,
                             Intel's network (docs/IMAGE_DENOISER.md; slow, for stills), or nothing
   --aa on|off               vulkan: smooth edges over frames (default: on with --vegetation)
   --still                   with --frames N: average the N frames of one moment into the screenshot
@@ -563,7 +563,8 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
             if (!(v = value()) || (*v != "on" && *v != "off")) return bad("--aa must be on or off");
             options.antiAliasing = *v == "on";
         } else if (argument == "--denoise") {
-            if (!(v = value()) || (*v != "simple" && *v != "intel" && *v != "off")) return bad("--denoise must be simple, intel or off");
+            if (!(v = value()) || (*v != "simple" && *v != "intel" && *v != "vulkan" && *v != "off"))
+                return bad("--denoise must be simple, intel, vulkan or off");
             options.denoise = *v;
         } else if (argument == "--still") {
             options.still = true;
@@ -1107,9 +1108,20 @@ int run(int argc, char** argv) {
         vulkanOptions.temporalAntiAliasing = options.antiAliasing.value_or(plants != nullptr);
         if (options.denoise == "off") vulkanOptions.temporalAntiAliasing = false;
         else if (!options.denoise.empty()) vulkanOptions.temporalAntiAliasing = true;
-        if (options.denoise == "intel") {
+        if (options.denoise == "intel" || options.denoise == "vulkan") {
+#if defined(_WIN32)
+            if (options.denoise == "vulkan") {
+                char* cur = nullptr; std::size_t len = 0;
+                if (_dupenv_s(&cur, &len, "DVE_OIDN_DEVICE") != 0 || cur == nullptr || cur[0] == '\0')
+                    (void)_putenv_s("DVE_OIDN_DEVICE", "vulkan");
+                std::free(cur);
+            }
+#else
+            if (options.denoise == "vulkan" && (std::getenv("DVE_OIDN_DEVICE") == nullptr || std::getenv("DVE_OIDN_DEVICE")[0] == '\0'))
+                (void)setenv("DVE_OIDN_DEVICE", "vulkan", 0);
+#endif
             denoiser = render::ImageDenoiser::create({}, &error);
-            if (!denoiser) { std::cerr << "dve_player: --denoise intel: " << error << '\n'; return kExitRuntimeError; }
+            if (!denoiser) { std::cerr << "dve_player: --denoise " << options.denoise << ": " << error << '\n'; return kExitRuntimeError; }
             vulkanOptions.denoiser = denoiser.get();
         }
         if (plants) {

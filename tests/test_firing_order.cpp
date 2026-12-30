@@ -1,0 +1,73 @@
+#include "dve/audio/firing_order.hpp"
+
+#include <cmath>
+#include <iostream>
+#include <vector>
+
+namespace {
+
+int failures = 0;
+
+void check(bool ok, const char* what) {
+    if (!ok) {
+        ++failures;
+        std::cerr << "FAIL: " << what << '\n';
+    }
+}
+
+} // namespace
+
+int main() {
+    using namespace dve::audio;
+
+    const auto presets = firing_order_presets();
+    check(presets.size() == 18U, "all 18 engine presets exposed");
+    check(find_firing_order_preset("Muscle V8") == 0U, "find Muscle V8 preset");
+    check(find_firing_order_preset("Exotic V10") < presets.size(), "find Exotic V10 preset");
+    check(find_firing_order_preset("Nonexistent Engine") == presets.size(), "missing preset sentinel");
+
+    // Verify a Muscle V8 runs warm, produces finite audible audio, and responds to throttle.
+    {
+        FiringOrderEngine engine(0U, true);
+        engine.warm_start();
+        engine.set_throttle(0.0);
+
+        std::vector<float> left(4800), right(4800);
+        engine.render(left.data(), right.data(), left.size());
+        const double idleRpm = engine.telemetry().rpm;
+
+        double sumSq = 0.0;
+        bool allFinite = true;
+        for (std::size_t i = 0; i < left.size(); ++i) {
+            if (!std::isfinite(left[i]) || !std::isfinite(right[i])) allFinite = false;
+            sumSq += static_cast<double>(left[i]) * left[i] + static_cast<double>(right[i]) * right[i];
+        }
+        check(allFinite, "idle audio samples are finite");
+        check(sumSq > 1e-4, "idle audio is non-silent");
+        check(idleRpm > 300.0 && idleRpm < 3000.0, "idle RPM in plausible range");
+
+        engine.set_throttle(1.0);
+        for (int b = 0; b < 8; ++b) engine.render(left.data(), right.data(), left.size());
+        const double revRpm = engine.telemetry().rpm;
+        check(revRpm > idleRpm + 200.0, "throttle increases RPM");
+    }
+
+    // Verify rotary, two-stroke, and radial aircraft presets construct and render cleanly.
+    for (std::string_view name : {"Twin-rotor Rotary", "Two-stroke Dirt Bike", "Radial Aircraft"}) {
+        const std::size_t idx = find_firing_order_preset(name);
+        check(idx < presets.size(), "special preset found");
+        if (idx >= presets.size()) continue;
+        FiringOrderEngine engine(idx, false);
+        engine.warm_start();
+        std::vector<float> left(1024), right(1024);
+        engine.render(left.data(), right.data(), left.size());
+        bool ok = true;
+        for (std::size_t i = 0; i < left.size(); ++i) {
+            if (!std::isfinite(left[i]) || !std::isfinite(right[i])) ok = false;
+        }
+        check(ok, "special preset renders finite audio");
+    }
+
+    if (failures == 0) std::cout << "firing-order audio tests passed\n";
+    return failures == 0 ? 0 : 1;
+}

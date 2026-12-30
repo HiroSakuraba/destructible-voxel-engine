@@ -6,7 +6,7 @@ Ray-traced pictures with few light paths are grainy, and rasterised frames have 
 |---|---|---|
 | `off` | nothing | |
 | `simple` | DVE's own: a small filter for ray-traced crystals, mixing of frames in the Vulkan player | |
-| `intel` | Intel Open Image Denoise 3, a trained network | the library below, an Intel GPU with XMX |
+| `intel` | Open Image Denoise 3, a trained network (Intel SYCL alpha or `oidn3-vulkan`) | the library below; Intel XMX for SYCL, or Vulkan 1.2 for `oidn3-vulkan` |
 
 ```
 dve_render_specimens crystal_specimen.spv out 1080 64 aquamarine --noise intel
@@ -28,6 +28,28 @@ Version 3 is an alpha without downloads; it has to be built from the branch `oid
 2. Get Intel's open DPC++ compiler, <https://github.com/intel/llvm/releases> (tried with 7.2.0, `sycl_windows.tar.gz`), and put its `bin` first on the PATH.
 3. In a Visual Studio x64 prompt: `cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DOIDN_INSTALL_DEPENDENCIES=ON -DCMAKE_INSTALL_PREFIX=install`, then `ninja -C build install`.
 4. `set DVE_OIDN_DIR=...\install\bin`. The compiler is not needed any more.
+
+### Option B: `oidn3-vulkan` (cross-vendor Vulkan 1.2, Apache-2.0)
+
+For NVIDIA, AMD, and Intel GPUs without requiring Intel's DPC++ compiler, DVE also preloads
+`OpenImageDenoise_device_vulkan.dll` when present in `DVE_OIDN_DIR` (or `oidn` beside the program).
+From the Apache-2.0 fork <https://github.com/HiroSakuraba/oidn3-vulkan> (upstream `ZDisket/oidn3-vulkan`),
+headers, precompiled shaders, and weights are already included:
+
+```sh
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+```
+
+Add `-DOIDN_FILTER_RT_GAME=ON` to embed the pruned temporal model (~70% fewer convolution MACs).
+Then point `DVE_OIDN_DIR` at the folder containing `OpenImageDenoise.dll` and
+`OpenImageDenoise_device_vulkan.dll`.
+
+Optional environment variables read by `dve::render::ImageDenoiser::create()`:
+
+- `DVE_OIDN_DEVICE`: `auto` (default), `vulkan`, `sycl`, `cpu`, `cuda`, `hip`, `metal`, or `d3d12`
+- `DVE_OIDN_FAST_MODE=1`: enables `vulkanFastMode` on `oidn3-vulkan`
+- `DVE_OIDN_FLOAT16=1`: enables `vulkanFloat16Input` on `oidn3-vulkan`
 
 ## Which one to use
 

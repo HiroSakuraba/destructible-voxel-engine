@@ -1,7 +1,7 @@
 #pragma once
 
 // Persistent GPU texture upload helpers for DVE's deformable ground (GroundsJS) and swept
-// material carving (cutrail) heightfields. Reuses a single RGBA32Float texture + staging buffer
+// material carving (cutrail) heightfields. Reuses a single RGBA16Float texture + staging buffer
 // across updates so runtime deformation allocates zero heap memory after initialization.
 
 #include <cstdint>

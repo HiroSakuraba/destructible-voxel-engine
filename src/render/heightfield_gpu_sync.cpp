@@ -1,6 +1,7 @@
 #include "dve/render/heightfield_gpu_sync.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <bit>
 #include <cmath>
 #include <span>
@@ -13,7 +14,10 @@ std::uint16_t float_to_half(float value) noexcept {
     const std::uint32_t sign = (bits >> 16U) & 0x8000U;
     const std::int32_t exp = static_cast<std::int32_t>((bits >> 23U) & 0xFFU) - 127 + 15;
     std::uint32_t mant = bits & 0x007FFFFFU;
-    if (exp >= 31) return static_cast<std::uint16_t>(sign | 0x7C00U);
+    if (exp >= 31) {
+        // NaN (nonzero mantissa) stays NaN; only true infinity maps to half inf.
+        return static_cast<std::uint16_t>(sign | (mant != 0U ? 0x7E00U : 0x7C00U));
+    }
     if (exp <= 0) {
         if (exp < -10) return static_cast<std::uint16_t>(sign);
         mant |= 0x00800000U;
@@ -116,6 +120,10 @@ bool CarvingGpuTexture::upload(const CarvingStock& stock, float referenceHeight,
     const std::uint32_t h = stock.size_z();
     if (w < 2U || h < 2U) {
         if (error) *error = "CarvingGpuTexture requires at least 2x2 stock grid";
+        return false;
+    }
+    if (!std::isfinite(referenceHeight)) {
+        if (error) *error = "CarvingGpuTexture referenceHeight must be finite";
         return false;
     }
     if (!ensure_rgba16f_texture(device_, texture_, view_, width_, height_, w, h,

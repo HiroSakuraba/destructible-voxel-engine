@@ -2219,6 +2219,30 @@
           "register": "s24"
         },
         {
+          "name": "gHeightSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s26"
+        },
+        {
+          "name": "gDetailBaseColorSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s27"
+        },
+        {
+          "name": "gDetailNormalSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s28"
+        },
+        {
+          "name": "gDetailRoughnessSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s29"
+        },
+        {
           "name": "gDiffuseIrradiance",
           "kind": "sampled_texture",
           "access": "read",
@@ -2367,6 +2391,30 @@
           "kind": "sampled_texture",
           "access": "read",
           "register": "t62"
+        },
+        {
+          "name": "gLiveHeightTexture",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t64"
+        },
+        {
+          "name": "gLiveDetailBaseColorTexture",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t65"
+        },
+        {
+          "name": "gLiveDetailNormalTexture",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t66"
+        },
+        {
+          "name": "gLiveDetailRoughnessTexture",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t67"
         }
       ],
       "vulkan_bindings": [
@@ -6511,6 +6559,30 @@
           "register": "s24"
         },
         {
+          "name": "gHeightSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s26"
+        },
+        {
+          "name": "gDetailBaseColorSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s27"
+        },
+        {
+          "name": "gDetailNormalSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s28"
+        },
+        {
+          "name": "gDetailRoughnessSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s29"
+        },
+        {
           "name": "gDiffuseIrradiance",
           "kind": "sampled_texture",
           "access": "read",
@@ -6671,6 +6743,30 @@
           "kind": "sampled_texture",
           "access": "read",
           "register": "t62"
+        },
+        {
+          "name": "gLiveHeightTexture",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t64"
+        },
+        {
+          "name": "gLiveDetailBaseColorTexture",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t65"
+        },
+        {
+          "name": "gLiveDetailNormalTexture",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t66"
+        },
+        {
+          "name": "gLiveDetailRoughnessTexture",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t67"
         },
         {
           "name": "gLeafColor",
@@ -7625,6 +7721,208 @@
           "kind": "storage_buffer",
           "access": "read_write",
           "register": "u0"
+        }
+      ]
+    },
+    {
+      "name": "atmosphere_sky_irradiance",
+      "source": "atmosphere_sky_irradiance.hlsl",
+      "stage": "compute",
+      "entry": "main",
+      "profile": "cs_6_0",
+      "threads": [
+        64,
+        1,
+        1
+      ],
+      "bindings": [
+        {
+          "name": "AtmosphereConstants",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b0"
+        },
+        {
+          "name": "gSkyView",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t0"
+        },
+        {
+          "name": "gSkyIrradiance",
+          "kind": "storage_buffer",
+          "access": "read_write",
+          "register": "u0"
+        }
+      ]
+    },
+    {
+      "name": "nntc_decode_eval_cs",
+      "source": "nntc_decode_eval_cs.hlsl",
+      "stage": "compute",
+      "entry": "main",
+      "profile": "cs_6_0",
+      "threads": [
+        64,
+        1,
+        1
+      ],
+      "bindings": [
+        {
+          "name": "DveNntcConstants",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b1"
+        },
+        {
+          "name": "gInputs",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t0"
+        },
+        {
+          "name": "gOutputs",
+          "kind": "storage_buffer",
+          "access": "read_write",
+          "register": "u0"
+        }
+      ]
+    },
+    {
+      "name": "octahedral_impostor_eval_cs",
+      "source": "octahedral_impostor_eval_cs.hlsl",
+      "stage": "compute",
+      "entry": "main",
+      "profile": "cs_6_0",
+      "threads": [
+        64,
+        1,
+        1
+      ],
+      "bindings": [
+        {
+          "name": "gDirections",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t0"
+        },
+        {
+          "name": "gResults",
+          "kind": "storage_buffer",
+          "access": "read_write",
+          "register": "u0"
+        }
+      ]
+    },
+    {
+      "name": "player_oidn_io_cs",
+      "source": "player_oidn_io_cs.hlsl",
+      "stage": "compute",
+      "entry": "main",
+      "profile": "cs_6_0",
+      "threads": [
+        8,
+        8,
+        1
+      ],
+      "bindings": [
+        {
+          "name": "OidnIoConstants",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b0"
+        },
+        {
+          "name": "gColorIn",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t0"
+        },
+        {
+          "name": "gAlbedoIn",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t1"
+        },
+        {
+          "name": "gNormalIn",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t2"
+        },
+        {
+          "name": "gPackedColor",
+          "kind": "storage_buffer",
+          "access": "read_write",
+          "register": "u0"
+        },
+        {
+          "name": "gPackedAlbedo",
+          "kind": "storage_buffer",
+          "access": "read_write",
+          "register": "u1"
+        },
+        {
+          "name": "gPackedNormal",
+          "kind": "storage_buffer",
+          "access": "read_write",
+          "register": "u2"
+        },
+        {
+          "name": "gDisplayOut",
+          "kind": "storage_texture",
+          "access": "read_write",
+          "register": "u3"
+        }
+      ]
+    },
+    {
+      "name": "vfx_particle_step_cs",
+      "source": "vfx_particle_step_cs.hlsl",
+      "stage": "compute",
+      "entry": "main",
+      "profile": "cs_6_0",
+      "threads": [
+        64,
+        1,
+        1
+      ],
+      "bindings": [
+        {
+          "name": "VfxConstants",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b0"
+        },
+        {
+          "name": "gParticles",
+          "kind": "storage_buffer",
+          "access": "read_write",
+          "register": "u0"
+        },
+        {
+          "name": "gCounters",
+          "kind": "storage_buffer",
+          "access": "read_write",
+          "register": "u1"
+        },
+        {
+          "name": "gAliveIndices",
+          "kind": "storage_buffer",
+          "access": "read_write",
+          "register": "u2"
+        },
+        {
+          "name": "gEvents",
+          "kind": "storage_buffer",
+          "access": "read_write",
+          "register": "u3"
+        },
+        {
+          "name": "gIndirectArgs",
+          "kind": "storage_buffer",
+          "access": "read_write",
+          "register": "u4"
         }
       ]
     }

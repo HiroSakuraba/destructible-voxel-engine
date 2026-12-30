@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cmath>
 #include <cstring>
+#include <utility>
 #include <span>
 #include <vector>
 
@@ -72,6 +74,9 @@ bool VfxGpuExecutor::initialize(const VfxGpuFramePlan& plan,
     }
     if (plan.maximumParticles == 0U || plan.maximumParticles > 1048576U) {
         return fail(error, "VfxGpuExecutor particle capacity out of range (1..1048576)");
+    }
+    if (eventCapacity > 1048576U) {
+        return fail(error, "VfxGpuExecutor event capacity out of range (0..1048576)");
     }
     plan_ = plan;
     eventCapacity_ = std::max(eventCapacity, 1U);
@@ -160,6 +165,19 @@ bool VfxGpuExecutor::step(const VfxGpuStepParams& params,
                           VfxGpuTelemetry* outTelemetry,
                           std::string* error) {
     if (!ready()) return fail(error, "VfxGpuExecutor is not initialized");
+    const auto finite3 = [](const Float3& v) {
+        return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+    };
+    if (!std::isfinite(params.deltaSeconds) || params.deltaSeconds < 0.0F ||
+        !finite3(params.origin) || !finite3(params.initialVelocity) ||
+        !finite3(params.gravity) || !finite3(params.cameraPosition) ||
+        !std::isfinite(params.spawnRadius) || params.spawnRadius < 0.0F ||
+        !std::isfinite(params.speedSpread) || params.speedSpread < 0.0F ||
+        !std::isfinite(params.drag) || !std::isfinite(params.lifetimeSeconds) ||
+        params.lifetimeSeconds <= 0.0F || !std::isfinite(params.particleSize) ||
+        params.particleSize <= 0.0F) {
+        return fail(error, "VfxGpuStepParams contains non-finite or out-of-range values");
+    }
     GpuVfxConstants c{};
     c.capacity = plan_.maximumParticles;
     c.spawnCount = params.spawnCount;
@@ -175,7 +193,9 @@ bool VfxGpuExecutor::step(const VfxGpuStepParams& params,
     c.frameSeed = params.frameSeed;
     c.eventCapacity = eventCapacity_;
     c.particleSize = params.particleSize;
-    c.sortCount = std::min(params.sortCount, plan_.maximumParticles);
+    // The sort pass is a single-thread O(n^2) selection sort; cap it so a large
+    // sortCount cannot hang the GPU (particles past the cap stay unsorted).
+    c.sortCount = std::min({params.sortCount, plan_.maximumParticles, 2048U});
 
     for (const auto& d : plan_.dispatches) {
         c.passKind = static_cast<std::uint32_t>(d.pass);
@@ -198,7 +218,9 @@ bool VfxGpuExecutor::step(const VfxGpuStepParams& params,
             return false;
         }
         outTelemetry->aliveCount = counters[0];
-        outTelemetry->spawnedCount = counters[1];
+        // counters[1] is the spawn slot allocator (dead slots examined); the
+        // number actually spawned is capped by the requested spawn count.
+        outTelemetry->spawnedCount = std::min(counters[1], params.spawnCount);
         outTelemetry->eventCount = counters[2];
         outTelemetry->compactedCount = counters[3];
         outTelemetry->indirectVertexCount = indirect[0];

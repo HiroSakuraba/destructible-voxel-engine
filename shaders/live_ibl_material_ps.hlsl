@@ -411,7 +411,7 @@ float4 main(float4 position : SV_Position, float3 worldPosition : TEXCOORD0,
             }
             if (hasDetailRoughness) {
                 const float detailRough = SampleLiveDetailMapParallax(
-                    gLiveDetailRoughnessTexture, gDetailRoughnessSampler, mapping, uv, uv1, parallax).g;
+                    gLiveDetailRoughnessTexture, gDetailRoughnessSampler, mapping, uv, uv1, parallax).r;
                 roughness = BlendDetailRoughness(roughness, detailRough, mapping.detailRoughnessStrength * detailFade);
             }
             if (hasDetailNormal) {

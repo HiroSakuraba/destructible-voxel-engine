@@ -199,6 +199,7 @@ window / rendering
   --vegetation-view NAME    look from a view of the file
   --season 0..1             override the file's season: 0 summer, 0.45 full colour, 1 dry
   --wetness 0..1 --rain 0..1   override the file's water on leaves
+  --voxel-lod PIXELS        Vulkan inverse voxel proxies below this cell size (try 0.75)
   --r3v                     Vulkan fog beam preview (camera-relative if no --laser)
   --laser X,Y,Z,DX,DY,DZ,R,G,B,WIDTH,RANGE
                             world metres, direction, RGB watts, sigma and range in metres
@@ -297,6 +298,7 @@ struct Options {
     CpuRenderQuality quality{CpuRenderQuality::Fast};
     bool vulkan{};
     bool r3v{};
+    float inverseVoxelPixels{};
     std::vector<LaserEmitter> lasers;
     bool vsync{true};
     std::filesystem::path vegetation{}, plantStore{};
@@ -557,6 +559,11 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
             if (!(v = value()) || !(options.light = render::find_light_kind(*v))) return bad("--light is one of " + render::light_kind_names());
         } else if (argument == "--see") {
             if (!(v = value()) || !(options.sight = render::find_sight(*v))) return bad("--see is one of " + render::sight_names());
+        } else if (argument == "--voxel-lod") {
+            char extra{};
+            if (!(v=value()) || std::sscanf(v->c_str(),"%f%c",&options.inverseVoxelPixels,&extra)!=1 ||
+                !(options.inverseVoxelPixels>0 && options.inverseVoxelPixels<=64))
+                return bad("--voxel-lod expects a cell size in pixels above 0 and at most 64");
         } else if (argument == "--r3v") {
             options.r3v = true;
         } else if (argument == "--laser") {
@@ -700,6 +707,7 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
         if (!options.qualityGiven) options.quality = CpuRenderQuality::Balanced;
         if (!options.antiAliasing && options.vulkan) options.antiAliasing = true;
     }
+    if (options.inverseVoxelPixels>0 && !options.vulkan) return bad("--voxel-lod needs --renderer vulkan");
     if (options.r3v && !options.vulkan) return bad("--r3v needs --renderer vulkan");
     if (options.halfResolutionClouds && !options.vulkan) return bad("--cloud-resolution half needs --renderer vulkan");
     if (options.cloudSteps && !options.vulkan) return bad("--cloud-steps needs --renderer vulkan");
@@ -1143,6 +1151,7 @@ int run(int argc, char** argv) {
 #if defined(DVE_PLAYER_HAVE_VULKAN)
     if (options.vulkan) {
         VulkanPlayerRendererOptions vulkanOptions;
+        vulkanOptions.inverseVoxelPixels = options.inverseVoxelPixels;
         vulkanOptions.halfResolutionClouds = options.halfResolutionClouds && !options.still;
         vulkanOptions.reuseClouds = options.reuseClouds;
         vulkanOptions.quality = options.quality;
@@ -1553,6 +1562,9 @@ int run(int argc, char** argv) {
         }
         const double pictureMs = std::chrono::duration<double, std::milli>(Clock::now() - pictureStart).count();
         const PlayerRenderStats stats = renderer->last_stats();
+        if (options.inverseVoxelPixels>0 && (framesRendered==0 || stats.voxelLodBricks))
+            log("inverse voxel LOD instances "+std::to_string(stats.voxelLodInstances)+
+                ", bricks rebuilt "+std::to_string(stats.voxelLodBricks));
         renderTimes.add(stats.renderMilliseconds);
         lastStats = stats;
         if (stats.gpu.valid) gpuFrames.push_back(stats.gpu);

@@ -118,6 +118,7 @@ add_library(dve_core
     src/lightweight_rigid_solver.cpp
     src/texture_native_cook.cpp
     src/brick.cpp
+    src/inverse_voxel_lod.cpp
     src/inverse_lod.cpp
     src/voxel_object.cpp
     src/damage.cpp
@@ -921,7 +922,6 @@ if(DVE_BUILD_ASSET_COOKER OR DVE_BUILD_BENCHMARK OR DVE_BUILD_EDITOR OR
 
     add_library(dve_asset_pipeline
         src/asset_cooker.cpp
-        src/inverse_voxel_lod.cpp
         src/inverse_mask.cpp
         src/inverse_optics.cpp
         src/inverse_lantern.cpp
@@ -3477,6 +3477,10 @@ if(DVE_BUILD_TESTS)
             add_executable(dve_vulkan_player_renderer_tests tests/test_vulkan_player_renderer.cpp)
             target_link_libraries(dve_vulkan_player_renderer_tests PRIVATE dve::player_runtime)
             add_test(NAME dve_vulkan_player_renderer_tests COMMAND dve_vulkan_player_renderer_tests)
+            add_executable(dve_player_inverse_lod_tests tests/test_player_inverse_lod.cpp)
+            target_link_libraries(dve_player_inverse_lod_tests PRIVATE dve::player_runtime)
+            add_test(NAME dve_player_inverse_lod_tests COMMAND dve_player_inverse_lod_tests)
+            set_tests_properties(dve_player_inverse_lod_tests PROPERTIES FAIL_REGULAR_EXPRESSION "\\[dve vulkan error\\]")
             add_executable(dve_player_fog_tests tests/test_player_fog.cpp)
             target_link_libraries(dve_player_fog_tests PRIVATE dve::player_runtime)
             add_test(NAME dve_player_fog_tests COMMAND dve_player_fog_tests)

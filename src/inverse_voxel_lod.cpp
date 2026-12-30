@@ -2,6 +2,8 @@
 #include <algorithm>
 #include <array>
 #include <map>
+#include <set>
+#include <limits>
 
 namespace dve {
 namespace {
@@ -14,23 +16,18 @@ using Column = std::array<int,2>;
 auto columns(Int3 p) {
     return std::array<Column,3>{{{p.x,p.y},{p.y,p.z},{p.z,p.x}}};
 }
+
+void collect(std::map<Int3,Cell>& cells, BrickKey key, const Brick& brick) {
+    brick.occupancy().for_each_set([&](std::uint16_t index) {
+        const auto p=global_from_local(key,local_from_index_unchecked(index));
+        auto& c=cells[{floor_div(p.x,2),floor_div(p.y,2),floor_div(p.z,2)}];
+        const unsigned bit=(unsigned(p.x)&1U) | ((unsigned(p.y)&1U)<<1) | ((unsigned(p.z)&1U)<<2);
+        c.mask |= 1U<<bit;
+        c.ids[c.count++]=brick.material(index);
+    });
 }
 
-VoxelLodFit fit_voxel_lod(const CookedVoxelAsset& source) {
-    VoxelLodFit out(source.object.id());
-    out.proxy.materials=source.materials;
-    out.proxy.voxelSizeMeters=source.voxelSizeMeters*2;
-    out.proxy.voxelScale=source.voxelScale;
-    std::map<Int3,Cell> cells;
-    for (const auto& [key,brick] : source.object.bricks()) {
-        brick.occupancy().for_each_set([&](std::uint16_t index) {
-            const auto p=global_from_local(key,local_from_index_unchecked(index));
-            auto& c=cells[{floor_div(p.x,2),floor_div(p.y,2),floor_div(p.z,2)}];
-            const unsigned bit=(unsigned(p.x)&1U) | ((unsigned(p.y)&1U)<<1) | ((unsigned(p.z)&1U)<<2);
-            c.mask |= 1U<<bit;
-            c.ids[c.count++]=brick.material(index);
-        });
-    }
+void solve(std::map<Int3,Cell>& cells,VoxelLodFit& out) {
     out.candidates=cells.size();
     std::array<std::map<Column,unsigned>,3> projections;
     auto update=[&](Int3 p,bool add) {
@@ -47,7 +44,7 @@ VoxelLodFit fit_voxel_lod(const CookedVoxelAsset& source) {
         return n;
     };
     for (auto& [p,c]:cells) {
-        c.keep=c.count>=4;
+        c.keep=c.keep || c.count>=4;
         out.majority+=c.keep;
         update(p,c.keep);
     }
@@ -108,6 +105,78 @@ VoxelLodFit fit_voxel_lod(const CookedVoxelAsset& source) {
         ++out.selected;
     }
     out.missingAfter=misses();
+}
+}
+
+VoxelLodFit fit_voxel_lod(const CookedVoxelAsset& source) {
+    VoxelLodFit out(source.object.id());
+    out.proxy.materials=source.materials;
+    out.proxy.voxelSizeMeters=source.voxelSizeMeters*2;
+    out.proxy.voxelScale=source.voxelScale;
+    std::map<Int3,Cell> cells;
+    for (const auto& [key,brick] : source.object.bricks()) {
+        collect(cells,key,brick);
+    }
+    solve(cells,out);
     return out;
+}
+
+std::size_t VisualVoxelCache::update(const VoxelObject& source) {
+    if (source.revision()==revision_) return 0;
+    constexpr BrickKey directions[]={{-1,0,0},{1,0,0},{0,-1,0},{0,1,0},{0,0,-1},{0,0,1}};
+    std::set<BrickKey> dirty;
+    auto mark=[&](BrickKey k) {
+        dirty.insert(k);
+        for (auto d:directions) {
+            BrickKey next{k.x+d.x,k.y+d.y,k.z+d.z};
+            if (source.find_brick(next)) dirty.insert(next);
+        }
+    };
+    for (auto it=snapshot_.begin();it!=snapshot_.end();) {
+        if (source.find_brick(it->first)) { ++it; continue; }
+        mark(it->first);
+        it=snapshot_.erase(it);
+    }
+    for (const auto& [key,brick]:source.bricks()) {
+        const auto ids=brick.materials();
+        auto [it,added]=snapshot_.try_emplace(key,ids);
+        if (added || it->second!=ids) {
+            it->second=ids;
+            mark(key);
+        }
+    }
+    for (auto key:dirty) {
+        std::map<Int3,Cell> cells;
+        if (const auto* brick=source.find_brick(key)) {
+            collect(cells,key,*brick);
+            // Pin parents with a child touching a solid in a neighbouring brick.
+            for (auto& [p,c]:cells) {
+                if (c.count>=4) continue;
+                for (unsigned bit=0;bit<8 && !c.keep;++bit) {
+                    if (!(c.mask & (1U<<bit))) continue;
+                    const Int3 q{p.x*2+int(bit&1),p.y*2+int((bit>>1)&1),p.z*2+int(bit>>2)};
+                    for (auto d:directions) {
+                        const auto fits=[](int x,int step) {
+                            return !(step<0 && x==std::numeric_limits<int>::min()) &&
+                                   !(step>0 && x==std::numeric_limits<int>::max());
+                        };
+                        if (!fits(q.x,d.x) || !fits(q.y,d.y) || !fits(q.z,d.z)) continue;
+                        const Int3 n{q.x+d.x,q.y+d.y,q.z+d.z};
+                        if (brick_key_from_voxel(n)!=key && source.occupied_at(n)) { c.keep=true; break; }
+                    }
+                }
+            }
+        }
+        VoxelLodFit local(source.id());
+        solve(cells,local);
+        // Eight fine bricks share a proxy brick. Touch only this 4x4x4 region.
+        for (int z=0;z<4;++z) for (int y=0;y<4;++y) for (int x=0;x<4;++x) {
+            const Int3 p{key.x*4+x,key.y*4+y,key.z*4+z};
+            const auto id=local.proxy.object.material_at(p);
+            if (proxy_.material_at(p)!=id) (void)proxy_.set_voxel(p,id);
+        }
+    }
+    revision_=source.revision();
+    return dirty.size();
 }
 } // namespace dve

@@ -1,4 +1,5 @@
 #include "dve/profiling.hpp"
+#include "dve/inverse_voxel_lod.hpp"
 #include "dve/weather_light.hpp"
 #include "dve/render/light_kinds.hpp"
 #include "dve/render/image_denoiser.hpp"
@@ -338,7 +339,7 @@ public:
         device_->before_reuse();
         std::string ignored;
         crystals_.reset(); crystalLight_.reset();
-        voxelMeshes_.clear(); sharedVoxelMeshes_.clear();
+        voxelMeshes_.clear(); sharedVoxelMeshes_.clear(); visualLods_.clear();
         polygonMeshes_.clear();
         foliage_.reset();
         fog_.reset(); wetMap_.reset(); lightning_.reset(); hudPass_.reset(); screenShadows_.reset(); virtualShadows_.reset(); bakedShadows_.reset(); stencilShadows_.reset(); rayShadows_.reset(); effects_.reset(); finish_.reset();
@@ -1011,6 +1012,9 @@ public:
         // An explicitly named voxel object can supply the experimental tracer's
         // coarse geometry while a separate polygon object supplies visible detail.
         // Keep it in view.objects so update_scene_grid still sees it.
+        std::optional<CameraFrame> secondEye;
+        if (options_.inverseVoxelPixels>0 && view.voxelLodOtherEye)
+            secondEye=camera_frame(*view.voxelLodOtherEye,aspect);
         const char* splitFlag=std::getenv("DVE_SPLIT_RC_EXPERIMENT");
         const char* proxyName=std::getenv("DVE_SPLIT_RC_PROXY_NAME");
         for (const GameRenderObject& object : view.objects) {
@@ -1022,7 +1026,10 @@ public:
                 const Float3 cell{object.voxelScale.x * voxelSize, object.voxelScale.y * voxelSize,
                                   object.voxelScale.z * voxelSize};
                 if (add_crystal_object(object, cell, object.materials)) { ++stats_.voxelInstances; continue; }
-                auto* mesh = voxel_mesh(object, cell, error);
+                const auto& visual = select_voxel(object, cell, camera, view.camera.verticalFieldOfViewRadians,
+                    secondEye, secondEye ? view.voxelLodOtherEye->verticalFieldOfViewRadians : 0.F);
+                const Float3 pitch = &visual==&object ? cell : Float3{cell.x*2,cell.y*2,cell.z*2};
+                auto* mesh = voxel_mesh(visual, pitch, error);
                 if (mesh == nullptr) return false;
                 ++stats_.voxelInstances;
                 if (mesh->asset.vertices.empty()) continue;
@@ -1030,7 +1037,7 @@ public:
                 draw.objectToWorld = rigid_matrix(object.transform); draw.heatCelsius = object.heatCelsius;
                 draw.castsShadow = true;
                 draws_.push_back(draw);
-                sceneInstances_.push_back({&mesh->asset, draw.objectToWorld, &object, cell, object.id, true});
+                sceneInstances_.push_back({&mesh->asset, draw.objectToWorld, &visual, pitch, object.id, true});
             } else if (object.kind == GameGeometryKind::Polygon && object.polygon != nullptr) {
                 if (add_crystal_object(object, {}, {})) { ++stats_.polygonInstances; continue; }
                 const auto* selected = select_polygon(object, camera, view.camera.verticalFieldOfViewRadians);
@@ -2891,6 +2898,47 @@ private:
                fill(kSkyIrradianceWidth, kSkyIrradianceHeight, true, skyIrradianceTexture_);
     }
 
+    struct VisualLod {
+        VisualVoxelCache cache;
+        GameRenderObject visual;
+        std::uint64_t lastFrame{};
+    };
+    std::unordered_map<GameObjectId,VisualLod> visualLods_;
+
+    const GameRenderObject& select_voxel(const GameRenderObject& obj, Float3 cell,
+                                         const CameraFrame& camera, float fov,
+                                         const std::optional<CameraFrame>& other, float otherFov) {
+        if (!(options_.inverseVoxelPixels>0) || obj.crystals || obj.voxels->bricks().empty()) return obj;
+        const auto box=obj.voxels->occupied_bounds();
+        if (!box.valid) return obj;
+        const Float3 lo{float(box.minimum.x)*cell.x,float(box.minimum.y)*cell.y,float(box.minimum.z)*cell.z};
+        const Float3 hi{(float(box.maximum.x)+1)*cell.x,(float(box.maximum.y)+1)*cell.y,(float(box.maximum.z)+1)*cell.z};
+        const auto center=transform_point(obj.transform,{(lo.x+hi.x)*.5F,(lo.y+hi.y)*.5F,(lo.z+hi.z)*.5F});
+        const auto extent=vsub(hi,lo);
+        const float pitch=std::max({cell.x,cell.y,cell.z});
+        // Use the closest possible surface and allow one source cell of proxy growth on each axis.
+        const float radius=.5F*std::sqrt(vdot(extent,extent))+1.733F*pitch;
+        const bool wasFar=visualLods_.contains(obj.id);
+        const float threshold=options_.inverseVoxelPixels*(wasFar ? 1.2F : 1.F);
+        const auto farEnough=[&](const CameraFrame& eye,float verticalFov) {
+            const float depth=vdot(vsub(center,eye.position),eye.forward)-radius;
+            if (!(depth>eye.nearPlane && pitch>0 && verticalFov>0 && verticalFov<3.142F)) return false;
+            return pitch*float(height_)/(2*depth*std::tan(.5F*verticalFov))<=threshold;
+        };
+        if (!farEnough(camera,fov) || (other && !farEnough(*other,otherFov))) return obj;
+        for (const auto& material:obj.materials)
+            if (material_is_refractive(material)) return obj;
+        auto& lod=visualLods_[obj.id];
+        lod.lastFrame=frameIndex_;
+        stats_.voxelLodBricks+=lod.cache.update(*obj.voxels);
+        ++stats_.voxelLodInstances;
+        lod.visual=obj;
+        lod.visual.voxels=&lod.cache.proxy();
+        lod.visual.voxelSizeMeters=2*(obj.voxelSizeMeters>0 ? obj.voxelSizeMeters : kDefaultMetersPerVoxel);
+        lod.visual.sharedShape=0;
+        return lod.visual;
+    }
+
     VoxelMesh* voxel_mesh(const GameRenderObject& object, Float3 cell, std::string* error) {
         // Copies of one shape that nothing has changed yet share one mesh
         const bool shared = object.sharedShape != 0U;
@@ -3086,6 +3134,7 @@ private:
     }
 
     void prune_caches() {
+        std::erase_if(visualLods_, [this](const auto& item) { return item.second.lastFrame != frameIndex_; });
         std::erase_if(polygonLods_, [this](const auto& item) { return item.second.lastFrame != frameIndex_; });
         bool idle = false;
         if (crystals_) for (const std::uint64_t hash : crystals_->prune()) forget_asset(hash);

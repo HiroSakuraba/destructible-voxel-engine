@@ -30,6 +30,9 @@ int main() try {
     cable.voxelScale={2,1,1};
     for (int x=-35;x<=35;++x) (void)cable.object.set_voxel({x,-1,2},3);
     const auto revision=cable.object.revision();
+    VisualVoxelCache cache;
+    check(cache.update(cable.object)==10 && cache.update(cable.object)==0,"brick cache reuse");
+    for (int x=-18;x<=17;++x) check(cache.proxy().material_at({x,-1,1})==3,"runtime cable");
     const auto lod=fit_voxel_lod(cable);
     check(cable.object.revision()==revision && lod.proxy.voxelSizeMeters==.25F &&
           lod.proxy.voxelScale.x==2,"source or pitch");
@@ -38,6 +41,15 @@ int main() try {
     (void)cable.object.set_voxel({0,-1,2},0);
     (void)cable.object.set_voxel({1,-1,2},0);
     check(!fit_voxel_lod(cable).proxy.object.occupied_at({0,-1,1}),"rebake sealed gap");
+    check(cache.update(cable.object)==3 && !cache.proxy().occupied_at({0,-1,1}),"incremental hole");
+    for (int x=2;x<8;++x) (void)cable.object.set_voxel({x,-1,2},0);
+    check(cache.update(cable.object)==3 && !cache.proxy().occupied_at({3,-1,1}),"deleted brick");
+    for (int x=0;x<8;++x) (void)cable.object.set_voxel({x,-1,2},4);
+    check(cache.update(cable.object)==3 && cache.proxy().material_at({3,-1,1})==4,"recreated brick");
+    VisualVoxelCache fresh;
+    fresh.update(cable.object);
+    for (int x=-18;x<=17;++x)
+        check(cache.proxy().material_at({x,-1,1})==fresh.proxy().material_at({x,-1,1}),"stale boundary");
     CookedVoxelAsset isolated;
     for (Int3 p: {Int3{0,0,0},{0,0,6},{6,0,0},{0,6,0}})
         (void)isolated.object.set_voxel(p,2);

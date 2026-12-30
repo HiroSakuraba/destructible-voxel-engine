@@ -92,6 +92,9 @@ struct PlayerRenderView {
     // Vulkan sky and precipitation. Leave empty for the original clear background.
     std::optional<::rtp::atmo::WeatherPreset> weather{};
     double weatherSeconds{};
+    // Supply the opposite camera on each stereo draw (same viewport dimensions).
+    // Both eyes select the finer inverse voxel level requested by either camera.
+    std::optional<render::PolygonCamera> voxelLodOtherEye;
 };
 
 struct GpuPassTimings {
@@ -122,6 +125,7 @@ struct PlayerRenderStats {
     double resolveMilliseconds{};  // HDR -> RGBA8
     double presentMilliseconds{};  // blit / swap
     std::uint64_t voxelInstances{};
+    std::uint64_t voxelLodInstances{}, voxelLodBricks{};
     std::uint64_t polygonInstances{};
     std::uint64_t skippedObjects{}; // objects rejected by the active renderer
     std::uint64_t tracedRays{};

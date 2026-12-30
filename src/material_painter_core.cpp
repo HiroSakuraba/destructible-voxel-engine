@@ -410,7 +410,7 @@ BakedMeshMaps bake_mesh_maps(const PainterMeshView& mesh, const MeshBakeConfig& 
 std::vector<float> evaluate_smart_mask(const BakedMeshMaps& maps, const SmartMaskConfig& config) {
     const std::size_t count = static_cast<std::size_t>(maps.width) * maps.height;
     std::vector<float> mask(count, 1.0F);
-    if (config.preset == SmartMaskPreset::None || count == 0) return mask;
+    if (config.preset == SmartMaskPreset::Disabled || count == 0) return mask;
 
     const float balance = saturate(config.balance);
     const float contrast = saturate(config.contrast);
@@ -448,7 +448,7 @@ std::vector<float> evaluate_smart_mask(const BakedMeshMaps& maps, const SmartMas
                 raw = saturate((1.0F - maps.thickness[i]) + (n3d - 0.5F) * grunge * 0.4F);
                 break;
             }
-            case SmartMaskPreset::None:
+            case SmartMaskPreset::Disabled:
             default:
                 raw = 1.0F;
                 break;
@@ -585,7 +585,7 @@ PainterFlattenedOutput MaterialPainterDocument::flatten(float normalHeightStreng
     for (const auto& l : layers_) {
         if (!l.visible || l.opacity <= 1e-5F) continue;
         std::vector<float> smart;
-        const bool hasSmart = (l.smartMask.preset != SmartMaskPreset::None);
+        const bool hasSmart = (l.smartMask.preset != SmartMaskPreset::Disabled);
         if (hasSmart) smart = evaluate_smart_mask(maps_, l.smartMask);
         const bool hasPaintMask = (l.paintMask.size() == count);
 

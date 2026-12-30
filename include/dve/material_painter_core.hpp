@@ -54,7 +54,7 @@ struct BakedMeshMaps {
 [[nodiscard]] BakedMeshMaps bake_mesh_maps(const PainterMeshView& mesh, const MeshBakeConfig& config = {});
 
 enum class SmartMaskPreset : std::uint8_t {
-    None = 0,
+    Disabled = 0,
     MetalEdgeWear,
     CavityDirt,
     TopDownDustOrMoss,
@@ -63,7 +63,7 @@ enum class SmartMaskPreset : std::uint8_t {
 };
 
 struct SmartMaskConfig {
-    SmartMaskPreset preset{SmartMaskPreset::None};
+    SmartMaskPreset preset{SmartMaskPreset::Disabled};
     float balance{0.5F};         // [0, 1] coverage threshold
     float contrast{0.6F};        // [0, 1] edge sharpness
     float grungeAmount{0.35F};   // [0, 1] 3D procedural breakup

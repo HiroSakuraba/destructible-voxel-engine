@@ -127,6 +127,8 @@ add_library(dve_core
     src/stylized_fx_recipes.cpp
     src/gait_motion_synth.cpp
     src/symplectic_integrator.cpp
+    src/editor_material_studio.cpp
+    src/xpbd_fracture_cloth.cpp
     src/texture_native_cook.cpp
     src/brick.cpp
     src/voxel_object.cpp
@@ -898,6 +900,9 @@ if(DVE_BUILD_RHI)
     if(DVE_ENABLE_VFX_PARTICLES)
         target_sources(dve_render_bridge PRIVATE src/render/vfx_gpu_executor.cpp)
     endif()
+    target_sources(dve_render_bridge PRIVATE
+        src/render/openpbr_restir_gpu_executor.cpp
+        src/render/water_whitewater_gpu_executor.cpp)
     if(MSVC)
         target_compile_options(dve_render_bridge PRIVATE /W4 /permissive-)
     else()
@@ -2556,6 +2561,12 @@ if(DVE_BUILD_TESTS)
     add_executable(dve_symplectic_integrator_tests tests/test_symplectic_integrator.cpp)
     target_link_libraries(dve_symplectic_integrator_tests PRIVATE dve::core)
     add_test(NAME dve_symplectic_integrator_tests COMMAND dve_symplectic_integrator_tests)
+    add_executable(dve_editor_material_studio_tests tests/test_editor_material_studio.cpp)
+    target_link_libraries(dve_editor_material_studio_tests PRIVATE dve::core)
+    add_test(NAME dve_editor_material_studio_tests COMMAND dve_editor_material_studio_tests)
+    add_executable(dve_xpbd_fracture_cloth_tests tests/test_xpbd_fracture_cloth.cpp)
+    target_link_libraries(dve_xpbd_fracture_cloth_tests PRIVATE dve::core)
+    add_test(NAME dve_xpbd_fracture_cloth_tests COMMAND dve_xpbd_fracture_cloth_tests)
 
     if(TARGET dve_rhi_vulkan)
         add_executable(dve_pso_cache_file_tests tests/test_pipeline_cache_file.cpp)
@@ -4398,6 +4409,60 @@ if(DVE_BUILD_TESTS AND DVE_BUILD_RHI)
                 add_dependencies(dve_vfx_gpu_executor_tests dve_vfx_gpu_shader)
             endif()
             add_test(NAME dve_vfx_gpu_executor_tests COMMAND dve_vfx_gpu_executor_tests)
+        endif()
+        add_executable(dve_openpbr_restir_gpu_executor_tests tests/test_openpbr_restir_gpu_executor.cpp)
+        target_link_libraries(dve_openpbr_restir_gpu_executor_tests PRIVATE dve::render_bridge dve::rhi_vulkan)
+        target_compile_definitions(dve_openpbr_restir_gpu_executor_tests PRIVATE
+            DVE_OPENPBR_RESTIR_SPV_PATH="${CMAKE_CURRENT_BINARY_DIR}/openpbr_restir_shade_cs.spv")
+        add_executable(dve_water_whitewater_gpu_executor_tests tests/test_water_whitewater_gpu_executor.cpp)
+        target_link_libraries(dve_water_whitewater_gpu_executor_tests PRIVATE dve::render_bridge dve::rhi_vulkan)
+        target_compile_definitions(dve_water_whitewater_gpu_executor_tests PRIVATE
+            DVE_WHITEWATER_FX_SPV_PATH="${CMAKE_CURRENT_BINARY_DIR}/water_whitewater_fx_cs.spv")
+        if(_dve_dxc_spirv)
+            add_custom_command(
+                OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/openpbr_restir_shade_cs.spv"
+                COMMAND "${DVE_DXC_EXECUTABLE}" -spirv -fspv-target-env=vulkan1.2 -fvk-use-dx-layout -T cs_6_0 -E main
+                    -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
+                    -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/shaders/openpbr_restir_shade_cs.hlsl"
+                    -Fo "${CMAKE_CURRENT_BINARY_DIR}/openpbr_restir_shade_cs.spv"
+                DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/openpbr_restir_shade_cs.hlsl"
+                        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common/live_bindings.hlsli"
+                        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common/openpbr_surface.hlsli"
+                        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common/restir_path_tracer.hlsli"
+                        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common/surface_fractal_dither.hlsli"
+                VERBATIM)
+            add_custom_command(
+                OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/water_whitewater_fx_cs.spv"
+                COMMAND "${DVE_DXC_EXECUTABLE}" -spirv -fspv-target-env=vulkan1.2 -fvk-use-dx-layout -T cs_6_0 -E main
+                    -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
+                    -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/shaders/water_whitewater_fx_cs.hlsl"
+                    -Fo "${CMAKE_CURRENT_BINARY_DIR}/water_whitewater_fx_cs.spv"
+                DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/water_whitewater_fx_cs.hlsl"
+                        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common/live_bindings.hlsli"
+                        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common/water_whitewater.hlsli"
+                        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common/stylized_fx_recipes.hlsli"
+                VERBATIM)
+            add_custom_target(dve_wave5_gpu_shaders DEPENDS
+                "${CMAKE_CURRENT_BINARY_DIR}/openpbr_restir_shade_cs.spv"
+                "${CMAKE_CURRENT_BINARY_DIR}/water_whitewater_fx_cs.spv")
+            add_dependencies(dve_openpbr_restir_gpu_executor_tests dve_wave5_gpu_shaders)
+            add_dependencies(dve_water_whitewater_gpu_executor_tests dve_wave5_gpu_shaders)
+        endif()
+        add_test(NAME dve_openpbr_restir_gpu_executor_tests COMMAND dve_openpbr_restir_gpu_executor_tests)
+        add_test(NAME dve_water_whitewater_gpu_executor_tests COMMAND dve_water_whitewater_gpu_executor_tests)
+        if(DVE_ENABLE_VFX_PARTICLES)
+            add_executable(dve_wave5_soak_validation_tests tests/test_wave5_soak_validation.cpp)
+            target_link_libraries(dve_wave5_soak_validation_tests PRIVATE dve::render_bridge dve::rhi_vulkan)
+            target_compile_definitions(dve_wave5_soak_validation_tests PRIVATE
+                DVE_OPENPBR_RESTIR_SPV_PATH="${CMAKE_CURRENT_BINARY_DIR}/openpbr_restir_shade_cs.spv"
+                DVE_WHITEWATER_FX_SPV_PATH="${CMAKE_CURRENT_BINARY_DIR}/water_whitewater_fx_cs.spv"
+                DVE_VFX_GPU_SPV_PATH="${CMAKE_CURRENT_BINARY_DIR}/vfx_particle_step_cs.spv")
+            if(_dve_dxc_spirv)
+                add_dependencies(dve_wave5_soak_validation_tests dve_wave5_gpu_shaders dve_vfx_gpu_shader)
+            endif()
+            add_test(NAME dve_wave5_soak_validation_tests COMMAND dve_wave5_soak_validation_tests)
         endif()
         add_executable(dve_gpu_parity_suite_tests tests/test_gpu_parity_suite.cpp)
         target_link_libraries(dve_gpu_parity_suite_tests PRIVATE dve::core dve::render_bridge dve::rhi_vulkan)

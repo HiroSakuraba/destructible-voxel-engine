@@ -525,7 +525,12 @@ render::PolygonCamera PlayerApp::camera(float aspect) const {
     if(impl_->session.prototype&&impl_->session.prototype->active()){const auto p=impl_->session.prototype->camera();camera.position=p.position;camera.target=p.target;camera.up=p.up;}
     // ui::GameSettings::fieldOfViewDegrees is horizontal (60..130); the camera wants vertical.
     const float safeAspect = aspect > 0.0F && std::isfinite(aspect) ? aspect : 16.0F / 9.0F;
-    float degrees = impl_->settings.fieldOfViewDegrees, far = 500.0F;
+    // Terrain overview targets can be kilometres away. Lua can override this default below.
+    const auto distance = std::hypot(camera.position.x - camera.target.x,
+                                     camera.position.y - camera.target.y,
+                                     camera.position.z - camera.target.z);
+    float degrees = impl_->settings.fieldOfViewDegrees;
+    float far = std::max(500.0F, 2.0F * distance);
 #if defined(DVE_HAVE_LUA)
     if (impl_->session.script) {
         if (const auto up = impl_->session.script->global_vector(std::string(kCameraUpGlobal)); up && up->x * up->x + up->y * up->y + up->z * up->z > 1.0e-6F) camera.up = {up->x, up->y, up->z};
@@ -535,7 +540,7 @@ render::PolygonCamera PlayerApp::camera(float aspect) const {
 #endif
     const float horizontal = degrees * 0.017453292519943295F;
     camera.verticalFieldOfViewRadians = 2.0F * std::atan(std::tan(horizontal * 0.5F) / safeAspect);
-    camera.nearPlane = 0.05F;
+    camera.nearPlane = std::max(0.05F, far / 100000.0F);
     camera.farPlane = far;
     return camera;
 }

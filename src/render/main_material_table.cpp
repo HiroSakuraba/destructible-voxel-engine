@@ -289,6 +289,12 @@ bool MainMaterialDescriptorTable::retain_asset_once(std::uint64_t assetContentHa
 void MainMaterialDescriptorTable::rollback_asset_retain(std::uint64_t assetContentHash,
                                                         bool retainedNow) noexcept {
     if (!retainedNow) return;
+    if (const auto it = assets_.find(assetContentHash); it != assets_.end()) {
+        if (it->second.materialRecords) (void)device_.destroy_buffer(it->second.materialRecords);
+        if (it->second.mappingRecords) (void)device_.destroy_buffer(it->second.mappingRecords);
+        if (it->second.surfaceRecords) (void)device_.destroy_buffer(it->second.surfaceRecords);
+        assets_.erase(it);
+    }
     retainedAssets_.erase(assetContentHash);
     (void)residency_->release_asset(assetContentHash, nullptr);
 }

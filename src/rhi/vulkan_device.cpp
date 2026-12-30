@@ -18,6 +18,7 @@
 #include <deque>
 #include <functional>
 #include <limits>
+#include <map>
 #include <string>
 #include <type_traits>
 #include <unordered_map>
@@ -481,6 +482,7 @@ struct VulkanDevice::Impl {
         vk::PFN_CreateDescriptorPool createDescriptorPool{};
         vk::PFN_DestroyDescriptorPool destroyDescriptorPool{};
         vk::PFN_AllocateDescriptorSets allocateDescriptorSets{};
+        vk::PFN_FreeDescriptorSets freeDescriptorSets{};
         vk::PFN_UpdateDescriptorSets updateDescriptorSets{};
         vk::PFN_CreatePipelineLayout createPipelineLayout{};
         vk::PFN_DestroyPipelineLayout destroyPipelineLayout{};
@@ -559,6 +561,8 @@ struct VulkanDevice::Impl {
         vk::DeviceSize allocationBytes{};
         // Image belongs to a VkSwapchainKHR: never destroyed or freed through the texture API.
         bool swapchainOwned{};
+        // Cached 2D attachment view reused across render passes (destroyed on texture/swapchain teardown).
+        vk::ImageView attachmentView{};
     };
     struct TextureViewSlot {
         std::uint32_t generation{1};
@@ -584,6 +588,24 @@ struct VulkanDevice::Impl {
         BindGroupDesc desc;
         vk::DescriptorPool pool{};
         vk::DescriptorSet set{};
+        bool pooled{};
+    };
+    struct RenderPassKey {
+        std::uint32_t colorCount{};
+        std::array<TextureFormat, 4> colorFormats{};
+        std::array<bool, 4> clearColors{};
+        bool hasDepth{};
+        TextureFormat depthFormat{};
+        bool clearDepth{};
+        friend auto operator<=>(const RenderPassKey&, const RenderPassKey&) = default;
+    };
+    struct FramebufferKey {
+        vk::RenderPass renderPass{};
+        std::uint32_t viewCount{};
+        std::array<vk::ImageView, 5> views{};
+        std::uint32_t width{};
+        std::uint32_t height{};
+        friend auto operator<=>(const FramebufferKey&, const FramebufferKey&) = default;
     };
     struct ComputePipelineSlot {
         std::uint32_t generation{1};
@@ -643,11 +665,12 @@ struct VulkanDevice::Impl {
     struct DrawIndexedCommand { std::uint32_t indexCount; std::uint32_t instanceCount; std::uint32_t firstIndex; std::int32_t vertexOffset; std::uint32_t firstInstance; };
     struct TimestampCommand { TimestampQueryPoolHandle pool; std::uint32_t index{}; };
     struct DebugLabelCommand { std::string label; bool end{}; };
+    struct NativeCallbackCommand { std::function<void(void*)> callback; };
     using RecordedCommand = std::variant<CopyCommand, BarrierCommand, TextureBarrierCommand,
         BeginRenderPassCommand, EndRenderPassCommand, BindPipelineCommand, BindComputeGroupCommand,
         BindGraphicsGroupCommand, DispatchCommand, ViewportCommand, ScissorCommand,
         ClearDepthRegionCommand, VertexBufferCommand, IndexBufferCommand,
-        DrawIndexedCommand, TimestampCommand, DebugLabelCommand>;
+        DrawIndexedCommand, TimestampCommand, DebugLabelCommand, NativeCallbackCommand>;
     struct CommandSlot {
         std::uint32_t generation{1};
         bool alive{};
@@ -717,12 +740,17 @@ struct VulkanDevice::Impl {
     std::size_t pipelineCacheSavedBytes{}; // what was last written, to not write it again
     std::uint64_t pipelineCacheSavedChecksum{};
     vk::Queue queue{};
+    vk::Queue computeQueue{};
     vk::CommandPool commandPool{};
     std::uint32_t queueFamily{};
+    std::uint32_t computeQueueFamily{};
+    std::uint32_t computeQueueIndex{};
+    bool hasDedicatedComputeQueue{};
     std::uint32_t timestampValidBits{};
     vk::PhysicalDeviceMemoryProperties memoryProperties{};
     DeviceCapabilities capabilities{};
     bool samplerAnisotropyEnabled{};
+    bool bufferDeviceAddressEnabled{};
     bool bcCompressionEnabled{}, etcCompressionEnabled{}, astcCompressionEnabled{};
     bool debugUtilsLabels{};
     DeviceStatistics statistics{};
@@ -1003,6 +1031,26 @@ struct VulkanDevice::Impl {
                     physicalDevice = candidate;
                     queueFamily = family;
                     timestampValidBits = families[family].timestampValidBits;
+                    hasDedicatedComputeQueue = false;
+                    computeQueueFamily = family;
+                    computeQueueIndex = 0U;
+                    // Prefer a distinct compute-only family (best for oidn3-vulkan async queues).
+                    for (std::uint32_t cf = 0; cf < familyCount; ++cf) {
+                        if (cf != family && families[cf].queueCount > 0U &&
+                            (families[cf].queueFlags & vk::QueueComputeBit) != 0U &&
+                            (families[cf].queueFlags & vk::QueueGraphicsBit) == 0U) {
+                            computeQueueFamily = cf;
+                            computeQueueIndex = 0U;
+                            hasDedicatedComputeQueue = true;
+                            break;
+                        }
+                    }
+                    // Otherwise use a second queue in the primary family when exposed.
+                    if (!hasDedicatedComputeQueue && families[family].queueCount >= 2U) {
+                        computeQueueFamily = family;
+                        computeQueueIndex = 1U;
+                        hasDedicatedComputeQueue = true;
+                    }
                     found = true;
                     bestRank = rank;
                     break;
@@ -1084,9 +1132,16 @@ struct VulkanDevice::Impl {
         enabledFeatures.textureCompressionETC2 = etcCompressionEnabled ? 1U : 0U;
         enabledFeatures.textureCompressionASTC_LDR = astcCompressionEnabled ? 1U : 0U;
 
-        const float priority = 1.0F;
-        const vk::DeviceQueueCreateInfo queueInfo{
-            vk::StructureTypeDeviceQueueCreateInfo, nullptr, 0U, queueFamily, 1U, &priority};
+        const float priorities[2]{1.0F, 1.0F};
+        std::vector<vk::DeviceQueueCreateInfo> queueInfos;
+        if (hasDedicatedComputeQueue && computeQueueFamily == queueFamily) {
+            queueInfos.push_back({vk::StructureTypeDeviceQueueCreateInfo, nullptr, 0U, queueFamily, 2U, priorities});
+        } else {
+            queueInfos.push_back({vk::StructureTypeDeviceQueueCreateInfo, nullptr, 0U, queueFamily, 1U, priorities});
+            if (hasDedicatedComputeQueue) {
+                queueInfos.push_back({vk::StructureTypeDeviceQueueCreateInfo, nullptr, 0U, computeQueueFamily, 1U, priorities});
+            }
+        }
         // VK_KHR_swapchain only when an instance surface extension is on and the adapter has it.
         std::vector<const char*> deviceExtensions;
         if (surfaceExtension) {
@@ -1106,32 +1161,47 @@ struct VulkanDevice::Impl {
             }
             if (swapchainExtension) deviceExtensions.push_back("VK_KHR_swapchain");
         }
-        // Ray hardware, when the card has all of it. DVE_RAY_QUERIES=0 leaves it alone.
+        // Enable bufferDeviceAddress whenever Vulkan 1.2+ supports it (for ray queries and
+        // interop such as oidn3-vulkan). Ray queries additionally require the KHR RT extensions.
         vk::RayQueryFeatures rayFeature{vk::StructureTypeRayQueryFeatures, nullptr, 0U};
         vk::AccelerationFeatures structureFeature{vk::StructureTypeAccelerationFeatures, &rayFeature, 0U, 0U, 0U, 0U, 0U};
-        vk::BufferDeviceAddressFeatures addressFeature{vk::StructureTypeBufferDeviceAddressFeatures, &structureFeature, 0U, 0U, 0U};
+        vk::BufferDeviceAddressFeatures addressFeature{vk::StructureTypeBufferDeviceAddressFeatures, nullptr, 0U, 0U, 0U};
         const char* rayWish = std::getenv("DVE_RAY_QUERIES");
-        if (requestedApiVersion >= vk::ApiVersion12 && capabilities.apiVersion >= vk::ApiVersion12 && !(rayWish != nullptr && std::strcmp(rayWish, "0") == 0)) {
+        if (requestedApiVersion >= vk::ApiVersion12 && capabilities.apiVersion >= vk::ApiVersion12) {
             const auto list = function_pointer<vk::PFN_EnumerateDeviceExtensionProperties>(fn.getInstanceProcAddr(instance, "vkEnumerateDeviceExtensionProperties"));
             const auto features2 = function_pointer<vk::PFN_GetPhysicalDeviceFeatures2>(fn.getInstanceProcAddr(instance, "vkGetPhysicalDeviceFeatures2"));
             const auto properties2 = function_pointer<vk::PFN_GetPhysicalDeviceProperties2>(fn.getInstanceProcAddr(instance, "vkGetPhysicalDeviceProperties2"));
             constexpr std::array<const char*, 3> wants{"VK_KHR_acceleration_structure", "VK_KHR_ray_query", "VK_KHR_deferred_host_operations"}; std::uint32_t count = 0U, matched = 0U;
-            if (list && features2 && properties2 && list(physicalDevice, nullptr, &count, nullptr) == vk::Success && count > 0U) {
+            if (!(rayWish != nullptr && std::strcmp(rayWish, "0") == 0) &&
+                list && features2 && properties2 && list(physicalDevice, nullptr, &count, nullptr) == vk::Success && count > 0U) {
                 std::vector<vk::ExtensionProperties> has(count);
                 if (list(physicalDevice, nullptr, &count, has.data()) == vk::Success) for (const char* want : wants) if (std::any_of(has.begin(), has.end(), [&](const vk::ExtensionProperties& e) { return std::strcmp(e.extensionName, want) == 0; })) ++matched;
             }
-            if (matched == wants.size()) {
-                vk::PhysicalDeviceFeatures2 asked{vk::StructureTypePhysicalDeviceFeatures2, &addressFeature, {}}; features2(physicalDevice, &asked);
-                capabilities.rayQueries = rayFeature.rayQuery != 0U && structureFeature.accelerationStructure != 0U && addressFeature.bufferDeviceAddress != 0U;
-                rayFeature.rayQuery = structureFeature.accelerationStructure = addressFeature.bufferDeviceAddress = 1U; addressFeature.captureReplay = addressFeature.multiDevice = structureFeature.captureReplay = structureFeature.indirectBuild = structureFeature.hostCommands = structureFeature.updateAfterBind = 0U;
-            }
-            if (capabilities.rayQueries) {
-                deviceExtensions.insert(deviceExtensions.end(), wants.begin(), wants.end()); vk::AccelerationProperties limits{}; limits.sType = vk::StructureTypeAccelerationProperties;
-                vk::PhysicalDeviceProperties2 all{}; all.sType = vk::StructureTypePhysicalDeviceProperties2; all.pNext = &limits; properties2(physicalDevice, &all); rayScratchAlignment = std::max<vk::DeviceSize>(limits.scratchAlignment, 1U);
+            if (features2) {
+                const bool queryRays = matched == wants.size();
+                addressFeature.pNext = queryRays ? &structureFeature : nullptr;
+                vk::PhysicalDeviceFeatures2 asked{vk::StructureTypePhysicalDeviceFeatures2, &addressFeature, {}};
+                features2(physicalDevice, &asked);
+                bufferDeviceAddressEnabled = addressFeature.bufferDeviceAddress != 0U;
+                capabilities.rayQueries = queryRays && rayFeature.rayQuery != 0U && structureFeature.accelerationStructure != 0U && bufferDeviceAddressEnabled;
+                if (bufferDeviceAddressEnabled) {
+                    addressFeature.bufferDeviceAddress = 1U;
+                    addressFeature.captureReplay = addressFeature.multiDevice = 0U;
+                }
+                if (capabilities.rayQueries) {
+                    rayFeature.rayQuery = structureFeature.accelerationStructure = 1U;
+                    structureFeature.captureReplay = structureFeature.indirectBuild = structureFeature.hostCommands = structureFeature.updateAfterBind = 0U;
+                    deviceExtensions.insert(deviceExtensions.end(), wants.begin(), wants.end());
+                    vk::AccelerationProperties limits{}; limits.sType = vk::StructureTypeAccelerationProperties;
+                    vk::PhysicalDeviceProperties2 all{}; all.sType = vk::StructureTypePhysicalDeviceProperties2; all.pNext = &limits; properties2(physicalDevice, &all); rayScratchAlignment = std::max<vk::DeviceSize>(limits.scratchAlignment, 1U);
+                } else {
+                    addressFeature.pNext = nullptr;
+                }
             }
         }
         const vk::DeviceCreateInfo deviceInfo{
-            vk::StructureTypeDeviceCreateInfo, capabilities.rayQueries ? &addressFeature : nullptr, 0U, 1U, &queueInfo,
+            vk::StructureTypeDeviceCreateInfo, bufferDeviceAddressEnabled ? &addressFeature : nullptr, 0U,
+            static_cast<std::uint32_t>(queueInfos.size()), queueInfos.data(),
             0U, nullptr, static_cast<std::uint32_t>(deviceExtensions.size()),
             deviceExtensions.empty() ? nullptr : deviceExtensions.data(), &enabledFeatures};
         if (!check(fn.createDevice(physicalDevice, &deviceInfo, nullptr, &device),
@@ -1178,6 +1248,7 @@ struct VulkanDevice::Impl {
             !load_device(fn.createDescriptorPool, "vkCreateDescriptorPool") ||
             !load_device(fn.destroyDescriptorPool, "vkDestroyDescriptorPool") ||
             !load_device(fn.allocateDescriptorSets, "vkAllocateDescriptorSets") ||
+            !load_device(fn.freeDescriptorSets, "vkFreeDescriptorSets") ||
             !load_device(fn.updateDescriptorSets, "vkUpdateDescriptorSets") ||
             !load_device(fn.createPipelineLayout, "vkCreatePipelineLayout") ||
             !load_device(fn.destroyPipelineLayout, "vkDestroyPipelineLayout") ||
@@ -1253,6 +1324,14 @@ struct VulkanDevice::Impl {
         capabilities.timestampQueries = timestampValidBits != 0U;
         capabilities.timestampValidBits = timestampValidBits;
         fn.getDeviceQueue(device, queueFamily, 0U, &queue);
+        if (hasDedicatedComputeQueue) {
+            fn.getDeviceQueue(device, computeQueueFamily, computeQueueIndex, &computeQueue);
+            if (!computeQueue) {
+                hasDedicatedComputeQueue = false;
+                computeQueueFamily = queueFamily;
+                computeQueueIndex = 0U;
+            }
+        }
         // Debug-utils label commands are optional device functions; load
         // them non-fatally and only claim the capability when both the
         // instance extension and the commands are present.
@@ -1352,9 +1431,27 @@ struct VulkanDevice::Impl {
             }
             if (fn.destroyDescriptorPool) {
                 for (auto& slot : bindGroups) {
-                    if (slot.alive && slot.pool) fn.destroyDescriptorPool(device, slot.pool, nullptr);
+                    if (slot.alive && !slot.pooled && slot.pool) fn.destroyDescriptorPool(device, slot.pool, nullptr);
                     slot.alive = false;
                 }
+                for (vk::DescriptorPool chunk : descriptorChunks)
+                    if (chunk) fn.destroyDescriptorPool(device, chunk, nullptr);
+                descriptorChunks.clear();
+            }
+            if (fn.destroyFramebuffer) {
+                for (const auto& [key, fb] : framebufferCache)
+                    if (fb) fn.destroyFramebuffer(device, fb, nullptr);
+                framebufferCache.clear();
+            }
+            if (fn.destroyRenderPass) {
+                for (const auto& [key, rp] : renderPassCache)
+                    if (rp) fn.destroyRenderPass(device, rp, nullptr);
+                renderPassCache.clear();
+            }
+            if (fn.destroyFence) {
+                for (vk::Fence fence : freeFences)
+                    if (fence) fn.destroyFence(device, fence, nullptr);
+                freeFences.clear();
             }
             if (fn.destroyDescriptorSetLayout) {
                 for (auto& slot : bindGroupLayouts) {
@@ -1390,6 +1487,10 @@ struct VulkanDevice::Impl {
             if (fn.destroyImage && fn.freeMemory) {
                 for (auto& slot : textures) {
                     if (!slot.alive) continue;
+                    if (slot.attachmentView && fn.destroyImageView) {
+                        fn.destroyImageView(device, slot.attachmentView, nullptr);
+                        slot.attachmentView = {};
+                    }
                     if (slot.swapchainOwned) { slot.alive = false; continue; }
                     if (slot.image) fn.destroyImage(device, slot.image, nullptr);
                     if (slot.memory) fn.freeMemory(device, slot.memory, nullptr);
@@ -1628,9 +1729,12 @@ struct VulkanDevice::Impl {
                            vk::MemoryPropertyFlags required,
                            vk::MemoryPropertyFlags preferred,
                            RawBuffer& output, std::string* error, bool addressed = false) {
+        const bool concurrent = addressed && hasDedicatedComputeQueue && computeQueueFamily != queueFamily;
+        const std::uint32_t familyIndices[2]{queueFamily, computeQueueFamily};
         const vk::BufferCreateInfo bufferInfo{
             vk::StructureTypeBufferCreateInfo, nullptr, 0U, bytes, usage,
-            vk::SharingModeExclusive, 0U, nullptr};
+            concurrent ? vk::SharingModeConcurrent : vk::SharingModeExclusive,
+            concurrent ? 2U : 0U, concurrent ? familyIndices : nullptr};
         if (!check(fn.createBuffer(device, &bufferInfo, nullptr, &output.buffer),
                    "vkCreateBuffer", error)) return false;
         vk::MemoryRequirements requirements{};
@@ -1763,12 +1867,28 @@ struct VulkanDevice::Impl {
         return submitted;
     }
 
+    bool acquire_fence(vk::Fence& fence, std::string* error) {
+        if (!freeFences.empty()) {
+            fence = freeFences.back();
+            freeFences.pop_back();
+            if (check(fn.resetFences(device, 1U, &fence), "vkResetFences", error)) return true;
+            fn.destroyFence(device, fence, nullptr);
+            fence = {};
+            return false;
+        }
+        const vk::FenceCreateInfo fenceInfo{vk::StructureTypeFenceCreateInfo, nullptr, 0U};
+        return check(fn.createFence(device, &fenceInfo, nullptr, &fence), "vkCreateFence", error);
+    }
+    void recycle_fence(vk::Fence fence) noexcept {
+        if (!fence) return;
+        if (status != DeviceStatus::Lost && freeFences.size() < 64U) freeFences.push_back(fence);
+        else fn.destroyFence(device, fence, nullptr);
+    }
+
     bool submit_native(vk::CommandBuffer commandBuffer, std::string* error) {
         if (!flush_uploads(error)) return false;
         vk::Fence fence{};
-        const vk::FenceCreateInfo fenceInfo{vk::StructureTypeFenceCreateInfo, nullptr, 0U};
-        if (!check(fn.createFence(device, &fenceInfo, nullptr, &fence), "vkCreateFence", error))
-            return false;
+        if (!acquire_fence(fence, error)) return false;
         const vk::SubmitInfo submitInfo{
             vk::StructureTypeSubmitInfo, nullptr, 0U, nullptr, nullptr,
             1U, &commandBuffer, 0U, nullptr};
@@ -1782,9 +1902,131 @@ struct VulkanDevice::Impl {
             if (traceWaits) statistics.nativeFenceWaitNs += static_cast<std::uint64_t>(
                 std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-start).count());
         }
-        fn.destroyFence(device, fence, nullptr);
-        if (ok) finish_flights(std::numeric_limits<std::uint64_t>::max()); // the queue works in order: all before it is done too
+        if (ok) {
+            recycle_fence(fence);
+            finish_flights(std::numeric_limits<std::uint64_t>::max()); // the queue works in order: all before it is done too
+        } else {
+            fn.destroyFence(device, fence, nullptr);
+        }
         return ok;
+    }
+
+    std::vector<vk::DescriptorPool> descriptorChunks;
+    std::vector<vk::Fence> freeFences;
+    std::map<RenderPassKey, vk::RenderPass> renderPassCache;
+    std::map<FramebufferKey, vk::Framebuffer> framebufferCache;
+
+    std::vector<vk::Framebuffer> detach_framebuffers_for_view(vk::ImageView view) {
+        std::vector<vk::Framebuffer> detached;
+        if (!view) return detached;
+        for (auto it = framebufferCache.begin(); it != framebufferCache.end(); ) {
+            bool uses = false;
+            for (std::uint32_t i = 0U; i < it->first.viewCount; ++i)
+                if (it->first.views[i] == view) { uses = true; break; }
+            if (uses) {
+                detached.push_back(it->second);
+                it = framebufferCache.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        return detached;
+    }
+
+    bool get_cached_render_pass(std::span<const TextureFormat> colorFormats,
+                                std::optional<TextureFormat> depthFormat,
+                                std::span<const bool> clearColors,
+                                bool clearDepth,
+                                vk::RenderPass& output, std::string* error) {
+        if ((colorFormats.empty() && !depthFormat) || colorFormats.size() > 4U ||
+            clearColors.size() != colorFormats.size()) {
+            set_error(error, "Vulkan render pass requires at most four color attachments and at least one attachment");
+            return false;
+        }
+        RenderPassKey key{};
+        key.colorCount = static_cast<std::uint32_t>(colorFormats.size());
+        for (std::size_t i = 0U; i < colorFormats.size(); ++i) {
+            key.colorFormats[i] = colorFormats[i];
+            key.clearColors[i] = clearColors[i];
+        }
+        key.hasDepth = depthFormat.has_value();
+        if (depthFormat) key.depthFormat = *depthFormat;
+        key.clearDepth = clearDepth;
+        if (const auto it = renderPassCache.find(key); it != renderPassCache.end()) {
+            output = it->second;
+            return true;
+        }
+        if (!create_compatible_render_pass(colorFormats, depthFormat, clearColors, clearDepth, output, error))
+            return false;
+        renderPassCache.emplace(key, output);
+        return true;
+    }
+
+    bool get_cached_framebuffer(vk::RenderPass renderPass, std::span<const vk::ImageView> views,
+                                std::uint32_t width, std::uint32_t height,
+                                vk::Framebuffer& output, std::string* error) {
+        FramebufferKey key{};
+        key.renderPass = renderPass;
+        key.viewCount = static_cast<std::uint32_t>(views.size());
+        for (std::size_t i = 0U; i < views.size(); ++i) key.views[i] = views[i];
+        key.width = width;
+        key.height = height;
+        if (const auto it = framebufferCache.find(key); it != framebufferCache.end()) {
+            output = it->second;
+            return true;
+        }
+        const vk::FramebufferCreateInfo framebufferInfo{
+            vk::StructureTypeFramebufferCreateInfo, nullptr, 0U, renderPass,
+            static_cast<std::uint32_t>(views.size()), views.data(),
+            width, height, 1U};
+        if (!check(fn.createFramebuffer(device, &framebufferInfo, nullptr, &output),
+                   "vkCreateFramebuffer", error)) return false;
+        framebufferCache.emplace(key, output);
+        return true;
+    }
+
+    bool ensure_attachment_view(TextureSlot& slot, bool depth, vk::ImageView& outView, std::string* error) {
+        if (slot.attachmentView) { outView = slot.attachmentView; return true; }
+        if (!create_native_view(slot, 0U, 1U, 0U, 1U, TextureViewDimension::Texture2D,
+                                slot.attachmentView, error, depth)) return false;
+        outView = slot.attachmentView;
+        return true;
+    }
+
+    bool allocate_pooled_descriptor_set(vk::DescriptorSetLayout layout,
+                                        vk::DescriptorPool& outPool,
+                                        vk::DescriptorSet& outSet) {
+        if (!fn.freeDescriptorSets) return false;
+        for (std::size_t idx = descriptorChunks.size(); idx > 0U; --idx) {
+            const vk::DescriptorPool chunk = descriptorChunks[idx - 1U];
+            const vk::DescriptorSetAllocateInfo allocateInfo{
+                vk::StructureTypeDescriptorSetAllocateInfo, nullptr, chunk, 1U, &layout};
+            const vk::Result res = fn.allocateDescriptorSets(device, &allocateInfo, &outSet);
+            if (res == vk::Success) { outPool = chunk; return true; }
+            if (res != vk::ErrorOutOfPoolMemory && res != vk::ErrorFragmentedPool) return false;
+        }
+        static constexpr std::array<vk::DescriptorPoolSize, 6> kChunkSizes{{
+            {vk::DescriptorTypeUniformBuffer, 512U},
+            {vk::DescriptorTypeStorageBuffer, 512U},
+            {vk::DescriptorTypeCombinedImageSampler, 512U},
+            {vk::DescriptorTypeSampledImage, 1024U},
+            {vk::DescriptorTypeSampler, 512U},
+            {vk::DescriptorTypeStorageImage, 256U},
+        }};
+        const vk::DescriptorPoolCreateInfo poolInfo{
+            vk::StructureTypeDescriptorPoolCreateInfo, nullptr,
+            vk::DescriptorPoolCreateFreeDescriptorSetBit, 256U,
+            static_cast<std::uint32_t>(kChunkSizes.size()), kChunkSizes.data()};
+        vk::DescriptorPool chunk{};
+        if (fn.createDescriptorPool(device, &poolInfo, nullptr, &chunk) != vk::Success) return false;
+        descriptorChunks.push_back(chunk);
+        const vk::DescriptorSetAllocateInfo allocateInfo{
+            vk::StructureTypeDescriptorSetAllocateInfo, nullptr, chunk, 1U, &layout};
+        if (fn.allocateDescriptorSets(device, &allocateInfo, &outSet) == vk::Success) {
+            outPool = chunk;
+            return true;
+        }
+        return false;
     }
 
     // ---- Overlap (see IDevice::set_overlap). A flight is a submission the card may still be working on.
@@ -1807,10 +2049,31 @@ struct VulkanDevice::Impl {
     void finish_flights(std::uint64_t value) noexcept {
         while (!flights.empty() && flights.front().value <= value) {
             Flight done = std::move(flights.front()); flights.pop_front();
-            fn.destroyFence(device, done.fence, nullptr); done.release();
+            recycle_fence(done.fence); done.release();
         }
         completedFence = std::max(completedFence, flights.empty() ? lastSubmitted : flights.front().value - 1U);
         while (!leftovers.empty() && leftovers.front().after <= completedFence) { auto last = std::move(leftovers.front()); leftovers.pop_front(); last.release(); }
+        // Evict idle staging shelves above a steady-state cap so burst uploads do not stay pinned forever.
+        static constexpr std::size_t kMaxRetainedShelfBytes = std::size_t{16U} << 20U;
+        std::size_t totalShelfBytes = 0U;
+        for (Shelf& s : shelves) {
+            if (s.busyUntil != 0U && s.busyUntil <= completedFence) { s.busyUntil = 0U; s.used = 0U; }
+            totalShelfBytes += s.capacity;
+        }
+        if (writes.empty() && totalShelfBytes > kMaxRetainedShelfBytes) {
+            std::size_t writeIdx = 0U;
+            for (std::size_t i = 0U; i < shelves.size(); ++i) {
+                if (shelves[i].busyUntil == 0U && shelves[i].used == 0U &&
+                    totalShelfBytes > kMaxRetainedShelfBytes) {
+                    totalShelfBytes -= shelves[i].capacity;
+                    destroy_raw_buffer(shelves[i].memory);
+                } else {
+                    if (writeIdx != i) shelves[writeIdx] = shelves[i];
+                    ++writeIdx;
+                }
+            }
+            shelves.resize(writeIdx);
+        }
     }
     void look_at_flights() noexcept { // without waiting
         std::uint64_t done = 0U;
@@ -1891,8 +2154,8 @@ struct VulkanDevice::Impl {
     // `release` runs when the card is done with the commands
     bool launch(vk::CommandBuffer commands, std::uint64_t value, std::function<void()> release, std::string* error) {
         if (!flush_uploads(error)) return false;
-        vk::Fence fence{}; const vk::FenceCreateInfo fenceInfo{vk::StructureTypeFenceCreateInfo, nullptr, 0U};
-        if (!check(fn.createFence(device, &fenceInfo, nullptr, &fence), "vkCreateFence", error)) return false;
+        vk::Fence fence{};
+        if (!acquire_fence(fence, error)) return false;
         const vk::SubmitInfo info{vk::StructureTypeSubmitInfo, nullptr, 0U, nullptr, nullptr, 1U, &commands, 0U, nullptr};
         if (!check(fn.queueSubmit(queue, 1U, &info, fence), "vkQueueSubmit", error)) { fn.destroyFence(device, fence, nullptr); return false; }
         writes_sent(value); lastSubmitted = value; flights.push_back({value, fence, std::move(release)}); return true;
@@ -2156,6 +2419,15 @@ struct VulkanDevice::Impl {
             if (image.index >= textures.size()) continue;
             auto& texture = textures[image.index];
             if (!texture.alive || texture.generation != image.generation) continue;
+            if (texture.attachmentView) {
+                auto fbs = detach_framebuffers_for_view(texture.attachmentView);
+                const vk::ImageView view = texture.attachmentView;
+                texture.attachmentView = {};
+                when_done([i = this, fbs = std::move(fbs), view] {
+                    for (vk::Framebuffer fb : fbs) if (fb) i->fn.destroyFramebuffer(i->device, fb, nullptr);
+                    if (view) i->fn.destroyImageView(i->device, view, nullptr);
+                });
+            }
             texture.desc = {}; texture.image = {}; texture.swapchainOwned = false;
             retire_slot(texture);
         }
@@ -2659,7 +2931,13 @@ bool VulkanDevice::destroy_texture(TextureHandle handle, std::string* error) {
             set_error(error, "Vulkan texture still has a live view"); return false;
         }
     }
-    impl_->when_done([i = impl_.get(), image = slot->image, memory = slot->memory] {
+    auto detachedFbs = impl_->detach_framebuffers_for_view(slot->attachmentView);
+    const vk::ImageView attachmentView = slot->attachmentView;
+    slot->attachmentView = {};
+    impl_->when_done([i = impl_.get(), fbs = std::move(detachedFbs), attachmentView,
+                      image = slot->image, memory = slot->memory] {
+        for (vk::Framebuffer fb : fbs) if (fb) i->fn.destroyFramebuffer(i->device, fb, nullptr);
+        if (attachmentView) i->fn.destroyImageView(i->device, attachmentView, nullptr);
         i->fn.destroyImage(i->device, image, nullptr);
         i->fn.freeMemory(i->device, memory, nullptr);
     });
@@ -3139,32 +3417,45 @@ BindGroupHandle VulkanDevice::create_bind_group(const BindGroupDesc& desc, std::
         }
     }
     vk::DescriptorPool pool{};
-    const vk::DescriptorPoolCreateInfo poolInfo{
-        vk::StructureTypeDescriptorPoolCreateInfo, nullptr, 0U, 1U,
-        static_cast<std::uint32_t>(poolSizes.size()), poolSizes.data()};
-    if (!impl_->check(impl_->fn.createDescriptorPool(impl_->device, &poolInfo, nullptr, &pool),
-                      "vkCreateDescriptorPool", error)) return {};
     vk::DescriptorSet set{};
-    const vk::DescriptorSetAllocateInfo allocateInfo{
-        vk::StructureTypeDescriptorSetAllocateInfo, nullptr, pool, 1U, &layout->layout};
-    if (!impl_->check(impl_->fn.allocateDescriptorSets(impl_->device, &allocateInfo, &set),
-                      "vkAllocateDescriptorSets", error)) {
-        impl_->fn.destroyDescriptorPool(impl_->device, pool, nullptr); return {};
+    bool pooled = false;
+    const bool poolEligible = rayInfos.empty() && desc.entries.size() <= 64U;
+    if (poolEligible && impl_->allocate_pooled_descriptor_set(layout->layout, pool, set)) {
+        pooled = true;
+    } else {
+        const vk::DescriptorPoolCreateInfo poolInfo{
+            vk::StructureTypeDescriptorPoolCreateInfo, nullptr, 0U, 1U,
+            static_cast<std::uint32_t>(poolSizes.size()), poolSizes.data()};
+        if (!impl_->check(impl_->fn.createDescriptorPool(impl_->device, &poolInfo, nullptr, &pool),
+                          "vkCreateDescriptorPool", error)) return {};
+        const vk::DescriptorSetAllocateInfo allocateInfo{
+            vk::StructureTypeDescriptorSetAllocateInfo, nullptr, pool, 1U, &layout->layout};
+        if (!impl_->check(impl_->fn.allocateDescriptorSets(impl_->device, &allocateInfo, &set),
+                          "vkAllocateDescriptorSets", error)) {
+            impl_->fn.destroyDescriptorPool(impl_->device, pool, nullptr); return {};
+        }
     }
     for (auto& write : writes) write.dstSet = set;
     impl_->fn.updateDescriptorSets(impl_->device, static_cast<std::uint32_t>(writes.size()),
                                    writes.data(), 0U, nullptr);
     const auto index = allocate_slot(impl_->bindGroups);
     auto& slot = impl_->bindGroups[index];
-    slot.alive = true; slot.desc = desc; slot.pool = pool; slot.set = set;
+    slot.alive = true; slot.desc = desc; slot.pool = pool; slot.set = set; slot.pooled = pooled;
     ++impl_->statistics.bindGroupsCreated;
     return {index, slot.generation};
 }
 
 bool VulkanDevice::destroy_bind_group(BindGroupHandle handle, std::string* error) {
     auto* slot = impl_->bind_group(handle, error); if (!slot) return false;
-    impl_->when_done([i = impl_.get(), pool = slot->pool] { i->fn.destroyDescriptorPool(i->device, pool, nullptr); });
-    slot->desc = {}; slot->pool = {}; slot->set = {}; retire_slot(*slot);
+    if (slot->pooled) {
+        impl_->when_done([i = impl_.get(), pool = slot->pool, set = slot->set] {
+            if (pool && set && i->fn.freeDescriptorSets)
+                (void)i->fn.freeDescriptorSets(i->device, pool, 1U, &set);
+        });
+    } else {
+        impl_->when_done([i = impl_.get(), pool = slot->pool] { i->fn.destroyDescriptorPool(i->device, pool, nullptr); });
+    }
+    slot->desc = {}; slot->pool = {}; slot->set = {}; slot->pooled = false; retire_slot(*slot);
     ++impl_->statistics.bindGroupsDestroyed;
     return true;
 }
@@ -3233,7 +3524,9 @@ ComputePipelineHandle VulkanDevice::create_compute_pipeline(const ComputePipelin
     }
     const auto index = allocate_slot(impl_->computePipelines);
     auto& slot = impl_->computePipelines[index];
-    slot.alive = true; slot.desc = desc; slot.pipeline = pipeline; slot.layout = pipelineLayout;
+    slot.alive = true; slot.desc = desc;
+    std::vector<std::byte>().swap(slot.desc.bytecode);
+    slot.pipeline = pipeline; slot.layout = pipelineLayout;
     return {index, slot.generation};
 }
 
@@ -3444,7 +3737,10 @@ GraphicsPipelineHandle VulkanDevice::create_graphics_pipeline_impl(const Graphic
     if (ok && async) {
         const auto index = allocate_slot(impl_->graphicsPipelines);
         auto& slot = impl_->graphicsPipelines[index];
-        slot.alive = true; slot.desc = desc; slot.pipeline = {};
+        slot.alive = true; slot.desc = desc;
+        std::vector<std::byte>().swap(slot.desc.vertexBytecode);
+        std::vector<std::byte>().swap(slot.desc.fragmentBytecode);
+        slot.pipeline = {};
         slot.layout = layout; slot.compatibleRenderPass = compatible;
         slot.buildingVertex = vertex; slot.buildingFragment = fragment; slot.waitAtSubmit = false;
         ++impl_->pipelineBuildsInFlight;
@@ -3455,6 +3751,13 @@ GraphicsPipelineHandle VulkanDevice::create_graphics_pipeline_impl(const Graphic
             });
         } catch (...) {
             --impl_->pipelineBuildsInFlight;
+            if (fragment) impl_->fn.destroyShaderModule(impl_->device, fragment, nullptr);
+            impl_->fn.destroyShaderModule(impl_->device, vertex, nullptr);
+            impl_->fn.destroyPipelineLayout(impl_->device, layout, nullptr);
+            impl_->fn.destroyRenderPass(impl_->device, compatible, nullptr);
+            slot.layout = {}; slot.compatibleRenderPass = {};
+            slot.buildingVertex = {}; slot.buildingFragment = {};
+            retire_slot(slot);
             throw;
         }
         return {index, slot.generation};
@@ -3480,7 +3783,10 @@ GraphicsPipelineHandle VulkanDevice::create_graphics_pipeline_impl(const Graphic
     }
     const auto index = allocate_slot(impl_->graphicsPipelines);
     auto& slot = impl_->graphicsPipelines[index];
-    slot.alive = true; slot.desc = desc; slot.pipeline = pipeline;
+    slot.alive = true; slot.desc = desc;
+    std::vector<std::byte>().swap(slot.desc.vertexBytecode);
+    std::vector<std::byte>().swap(slot.desc.fragmentBytecode);
+    slot.pipeline = pipeline;
     slot.layout = layout; slot.compatibleRenderPass = compatible;
     return {index, slot.generation};
 }
@@ -3550,7 +3856,9 @@ bool VulkanDevice::transition_buffer(CommandListHandle commands, BufferHandle ha
                                      std::string* error) {
     auto* list = impl_->command(commands, error);
     if (!list || !impl_->buffer(handle, error)) return false;
-    if (before == after) { set_error(error, "Vulkan buffer barrier must change state"); return false; }
+    if (before == after && before != ResourceState::ShaderWrite) {
+        set_error(error, "Vulkan buffer barrier must change state"); return false;
+    }
     list->commands.emplace_back(Impl::BarrierCommand{handle, before, after});
     return true;
 }
@@ -3963,12 +4271,6 @@ FenceHandle VulkanDevice::submit(CommandListHandle commands, std::string* error)
         impl_->fn.freeCommandBuffers(impl_->device, impl_->commandPool, 1U, &native); return {};
     }
 
-    struct NativePass {
-        vk::RenderPass renderPass{};
-        vk::Framebuffer framebuffer{};
-        std::vector<vk::ImageView> views;
-    };
-    std::vector<NativePass> nativePasses;
     bool nativePassOpen{};
     if (impl_->overlap) impl_->record_writes(native);
     std::vector<BindGroupHandle> activeComputeGroups;
@@ -4015,9 +4317,13 @@ FenceHandle VulkanDevice::submit(CommandListHandle commands, std::string* error)
                 }
                 const StageAccess before = stage_access(item.before);
                 const StageAccess after = stage_access(item.after);
+                const vk::AccessFlags dstAccess =
+                    (item.before == ResourceState::ShaderWrite && item.after == ResourceState::ShaderWrite)
+                        ? (after.access | vk::AccessShaderReadBit)
+                        : after.access;
                 const vk::BufferMemoryBarrier barrier{
                     vk::StructureTypeBufferMemoryBarrier, nullptr,
-                    before.access, after.access, vk::QueueFamilyIgnored, vk::QueueFamilyIgnored,
+                    before.access, dstAccess, vk::QueueFamilyIgnored, vk::QueueFamilyIgnored,
                     resource->buffer, 0U, vk::WholeSize};
                 impl_->fn.cmdPipelineBarrier(native, before.stage, after.stage, 0U,
                                              0U, nullptr, 1U, &barrier, 0U, nullptr);
@@ -4031,17 +4337,17 @@ FenceHandle VulkanDevice::submit(CommandListHandle commands, std::string* error)
                     (item.desc.colors.empty() && !item.desc.depth)) {
                     set_error(error, "invalid nested Vulkan render pass"); return false;
                 }
-                std::vector<const Impl::TextureSlot*> colors;
+                std::vector<Impl::TextureSlot*> colors;
                 colors.reserve(item.desc.colors.size());
                 for (const auto& attachment : item.desc.colors) {
-                    const auto* color = impl_->texture(attachment.texture, error);
+                    auto* color = impl_->texture(attachment.texture, error);
                     if (!color || color->state != ResourceState::RenderTarget) {
                         set_error(error, "Vulkan color attachment state changed before submission");
                         return false;
                     }
                     colors.push_back(color);
                 }
-                const Impl::TextureSlot* depth = nullptr;
+                Impl::TextureSlot* depth = nullptr;
                 if (item.desc.depth) {
                     depth = impl_->texture(item.desc.depth->texture, error);
                     if (!depth || depth->state != ResourceState::DepthWrite) {
@@ -4051,26 +4357,15 @@ FenceHandle VulkanDevice::submit(CommandListHandle commands, std::string* error)
                 }
                 const std::uint32_t width = !colors.empty() ? colors.front()->desc.width : depth->desc.width;
                 const std::uint32_t height = !colors.empty() ? colors.front()->desc.height : depth->desc.height;
-                NativePass pass;
-                pass.views.resize(colors.size() + (depth ? 1U : 0U));
-                std::size_t viewIndex = 0U;
-                for (const auto* color : colors) {
-                    if (!impl_->create_native_view(*color, 0U, 1U, 0U, 1U,
-                                                   TextureViewDimension::Texture2D,
-                                                   pass.views[viewIndex++], error)) {
-                        for (auto view : pass.views) if (view)
-                            impl_->fn.destroyImageView(impl_->device, view, nullptr);
+                std::array<vk::ImageView, 5> attachmentViews{};
+                std::size_t viewCount = 0U;
+                for (auto* color : colors) {
+                    if (!impl_->ensure_attachment_view(*color, false, attachmentViews[viewCount++], error))
                         return false;
-                    }
                 }
                 if (depth) {
-                    if (!impl_->create_native_view(*depth, 0U, 1U, 0U, 1U,
-                                                   TextureViewDimension::Texture2D,
-                                                   pass.views[viewIndex], error, true)) {
-                        for (auto view : pass.views) if (view)
-                            impl_->fn.destroyImageView(impl_->device, view, nullptr);
+                    if (!impl_->ensure_attachment_view(*depth, true, attachmentViews[viewCount++], error))
                         return false;
-                    }
                 }
                 std::array<TextureFormat, 4> colorFormatStorage{};
                 std::array<bool, 4> clearColorStorage{};
@@ -4080,26 +4375,20 @@ FenceHandle VulkanDevice::submit(CommandListHandle commands, std::string* error)
                 }
                 const std::optional<TextureFormat> depthFormat = depth
                     ? std::optional<TextureFormat>{depth->desc.format} : std::nullopt;
-                if (!impl_->create_compatible_render_pass(
+                vk::RenderPass renderPass{};
+                if (!impl_->get_cached_render_pass(
                         std::span<const TextureFormat>(colorFormatStorage.data(), colors.size()),
                         depthFormat,
                         std::span<const bool>(clearColorStorage.data(), colors.size()),
                         depth ? item.desc.depth->clear : false,
-                        pass.renderPass, error)) {
-                    for (auto view : pass.views)
-                        if (view) impl_->fn.destroyImageView(impl_->device, view, nullptr);
+                        renderPass, error)) {
                     return false;
                 }
-                const vk::FramebufferCreateInfo framebufferInfo{
-                    vk::StructureTypeFramebufferCreateInfo, nullptr, 0U, pass.renderPass,
-                    static_cast<std::uint32_t>(pass.views.size()), pass.views.data(),
-                    width, height, 1U};
-                if (!impl_->check(impl_->fn.createFramebuffer(impl_->device, &framebufferInfo,
-                                                              nullptr, &pass.framebuffer),
-                                  "vkCreateFramebuffer", error)) {
-                    impl_->fn.destroyRenderPass(impl_->device, pass.renderPass, nullptr);
-                    for (auto view : pass.views)
-                        if (view) impl_->fn.destroyImageView(impl_->device, view, nullptr);
+                vk::Framebuffer framebuffer{};
+                if (!impl_->get_cached_framebuffer(
+                        renderPass,
+                        std::span<const vk::ImageView>(attachmentViews.data(), viewCount),
+                        width, height, framebuffer, error)) {
                     return false;
                 }
                 std::array<vk::ClearValue, 5> clearValues{};
@@ -4119,10 +4408,9 @@ FenceHandle VulkanDevice::submit(CommandListHandle commands, std::string* error)
                 const vk::Rect2D renderArea{
                     vk::Offset2D{0, 0}, vk::Extent2D{width, height}};
                 const vk::RenderPassBeginInfo passBegin{
-                    vk::StructureTypeRenderPassBeginInfo, nullptr, pass.renderPass,
-                    pass.framebuffer, renderArea, clearCount, clearValues.data()};
+                    vk::StructureTypeRenderPassBeginInfo, nullptr, renderPass,
+                    framebuffer, renderArea, clearCount, clearValues.data()};
                 impl_->fn.cmdBeginRenderPass(native, &passBegin, vk::SubpassContentsInline);
-                nativePasses.push_back(std::move(pass));
                 nativePassOpen = true;
                 activeGraphicsPipeline = {};
                 activeGraphicsGroups.clear();
@@ -4234,6 +4522,13 @@ FenceHandle VulkanDevice::submit(CommandListHandle commands, std::string* error)
                     }
                 }
                 return true;
+            } else if constexpr (std::is_same_v<T, Impl::NativeCallbackCommand>) {
+                if (nativePassOpen) {
+                    set_error(error, "native Vulkan callback cannot run inside an open render pass");
+                    return false;
+                }
+                if (item.callback) item.callback(native);
+                return true;
             }
             return false;
         }, command);
@@ -4246,7 +4541,7 @@ FenceHandle VulkanDevice::submit(CommandListHandle commands, std::string* error)
                     "end_render_pass", "bind_graphics_pipeline", "bind_compute_bind_group",
                     "bind_graphics_bind_group", "dispatch", "set_viewport", "set_scissor",
                     "clear_depth_region", "bind_vertex_buffer", "bind_index_buffer", "draw_indexed",
-                    "write_timestamp", "debug_label"};
+                    "write_timestamp", "debug_label", "native_callback"};
                 *error = std::string("Vulkan command list '") + list->debugName + "' rejected " +
                          kNames[command.index()] + " (command " +
                          std::to_string(&command - list->commands.data()) +
@@ -4260,14 +4555,8 @@ FenceHandle VulkanDevice::submit(CommandListHandle commands, std::string* error)
     }
     if (recorded)
         recorded = impl_->check(impl_->fn.endCommandBuffer(native), "vkEndCommandBuffer", error);
-    const std::function<void()> release = [i = impl_.get(), native, nativePasses] {
+    const std::function<void()> release = [i = impl_.get(), native] {
         i->fn.freeCommandBuffers(i->device, i->commandPool, 1U, &native);
-        for (const auto& pass : nativePasses) {
-            if (pass.framebuffer) i->fn.destroyFramebuffer(i->device, pass.framebuffer, nullptr);
-            if (pass.renderPass) i->fn.destroyRenderPass(i->device, pass.renderPass, nullptr);
-            for (auto view : pass.views)
-                if (view) i->fn.destroyImageView(i->device, view, nullptr);
-        }
     };
     const bool launched = recorded && impl_->overlap;
     if (recorded) recorded = launched ? impl_->launch(native, impl_->nextFence, release, error) : impl_->submit_native(native, error);
@@ -4341,6 +4630,106 @@ void VulkanDevice::wait_idle() noexcept {
         impl_->finish_flights(std::numeric_limits<std::uint64_t>::max());
     }
     impl_->completedFence = impl_->nextFence > 0U ? impl_->nextFence - 1U : 0U;
+}
+
+VulkanNativeHandles VulkanDevice::native_handles() const noexcept {
+    VulkanNativeHandles handles{};
+    if (!impl_) return handles;
+    handles.instance = impl_->instance;
+    handles.physicalDevice = impl_->physicalDevice;
+    handles.device = impl_->device;
+    handles.queue = impl_->queue;
+    handles.queueFamily = impl_->queueFamily;
+    handles.computeQueue = impl_->computeQueue;
+    handles.computeQueueFamily = impl_->computeQueueFamily;
+    handles.dedicatedComputeQueue = impl_->hasDedicatedComputeQueue;
+    handles.apiVersion = std::min(impl_->requestedApiVersion, impl_->capabilities.apiVersion);
+    handles.bufferDeviceAddress = impl_->bufferDeviceAddressEnabled;
+    return handles;
+}
+
+BufferHandle VulkanDevice::create_device_address_buffer(const BufferDesc& desc, std::string* error) {
+    if (!impl_->ready(error)) return {};
+    if (!impl_->bufferDeviceAddressEnabled) {
+        set_error(error, "Vulkan bufferDeviceAddress feature is not enabled on this device");
+        return {};
+    }
+    if (desc.bytes == 0U) { set_error(error, "Vulkan buffer size must be nonzero"); return {}; }
+    vk::MemoryPropertyFlags required{};
+    vk::MemoryPropertyFlags preferred{};
+    switch (desc.memory) {
+    case MemoryDomain::DeviceLocal:
+        required = vk::MemoryPropertyDeviceLocalBit;
+        preferred = vk::MemoryPropertyDeviceLocalBit;
+        break;
+    case MemoryDomain::Upload:
+        required = vk::MemoryPropertyHostVisibleBit | vk::MemoryPropertyHostCoherentBit;
+        preferred = required;
+        break;
+    case MemoryDomain::Readback:
+        required = vk::MemoryPropertyHostVisibleBit | vk::MemoryPropertyHostCoherentBit;
+        preferred = required | vk::MemoryPropertyHostCachedBit;
+        break;
+    }
+    const vk::BufferUsageFlags usage = vulkan_buffer_usage(desc.usage) | vk::BufferUsageDeviceAddressBit;
+    Impl::RawBuffer raw;
+    if (!impl_->create_raw_buffer(desc.bytes, usage, required, preferred, raw, error, true)) {
+        if (desc.memory == MemoryDomain::DeviceLocal) {
+            if (!impl_->create_raw_buffer(desc.bytes, usage, 0U, vk::MemoryPropertyDeviceLocalBit,
+                                          raw, error, true)) return {};
+        } else return {};
+    }
+    const auto index = allocate_slot(impl_->buffers);
+    auto& slot = impl_->buffers[index];
+    slot.alive = true;
+    slot.desc = desc;
+    slot.state = desc.initialState;
+    slot.buffer = raw.buffer;
+    slot.memory = raw.memory;
+    slot.allocationBytes = raw.bytes;
+    slot.memoryProperties = raw.properties;
+    slot.madeAfter = impl_->lastSubmitted;
+    impl_->name_object(vk::ObjectTypeBuffer, raw.buffer, desc.debugName);
+    ++impl_->statistics.buffersCreated;
+    return {index, slot.generation};
+}
+
+void* VulkanDevice::native_buffer(BufferHandle handle) const noexcept {
+    if (!impl_) return nullptr;
+    const auto* slot = impl_->buffer(handle, nullptr);
+    return slot ? reinterpret_cast<void*>(static_cast<std::uintptr_t>(slot->buffer)) : nullptr;
+}
+
+bool VulkanDevice::native_texture(TextureHandle texHandle, TextureViewHandle viewHandle,
+                                  VulkanNativeTexture& out) const noexcept {
+    out = {};
+    if (!impl_) return false;
+    const auto* tex = impl_->texture(texHandle, nullptr);
+    const auto* view = impl_->texture_view(viewHandle, nullptr);
+    if (!tex || !view || !(view->desc.texture == texHandle)) return false;
+    out.image = reinterpret_cast<void*>(static_cast<std::uintptr_t>(tex->image));
+    out.imageView = reinterpret_cast<void*>(static_cast<std::uintptr_t>(view->view));
+    out.vkFormat = static_cast<int>(vulkan_format(tex->desc.format));
+    out.width = tex->desc.width;
+    out.height = tex->desc.height;
+    return true;
+}
+
+bool VulkanDevice::record_native_callback(CommandListHandle handle,
+                                          std::function<void(void* vkCommandBuffer)> callback,
+                                          std::string* error) {
+    auto* list = impl_->command(handle, error);
+    if (!list) return false;
+    if (list->renderPassOpen) {
+        set_error(error, "native Vulkan callback cannot be recorded inside a render pass");
+        return false;
+    }
+    if (!callback) {
+        set_error(error, "native Vulkan callback must be non-empty");
+        return false;
+    }
+    list->commands.emplace_back(Impl::NativeCallbackCommand{std::move(callback)});
+    return true;
 }
 
 } // namespace dve::rhi

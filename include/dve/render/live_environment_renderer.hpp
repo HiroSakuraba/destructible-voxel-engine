@@ -167,6 +167,28 @@ struct LiveEnvironmentRendererResources {
     std::unique_ptr<MaterialResourceResidency> materialResidency;
     std::unique_ptr<ShadowMaterialDescriptorTable> shadowMaterials;
     std::unique_ptr<MainMaterialDescriptorTable> mainMaterials;
+    std::vector<rhi::BindGroupHandle> objectSlotGroups;
+    std::vector<rhi::BindGroupHandle> cascadeSlotGroups;
+    struct MainFrameGroupKey {
+        rhi::TextureViewHandle ao{};
+        rhi::TextureViewHandle gi{};
+        rhi::TextureViewHandle refl0{};
+        rhi::TextureViewHandle refl1{};
+        rhi::BufferHandle surfaceData{};
+        std::size_t surfaceDataBytes{};
+        rhi::BufferHandle surfaceBulk{};
+        std::size_t surfaceBulkBytes{};
+        rhi::BufferHandle crystalSquares{};
+        std::size_t crystalSquareBytes{};
+        rhi::BufferHandle crystalLight{};
+        std::size_t crystalLightBytes{};
+        rhi::TextureViewHandle wetMap{};
+        rhi::TextureViewHandle envSpecular{};
+        rhi::SamplerHandle envSampler{};
+        friend bool operator==(const MainFrameGroupKey&, const MainFrameGroupKey&) = default;
+    };
+    MainFrameGroupKey cachedMainFrameKey{};
+    rhi::BindGroupHandle cachedMainFrameGroup{};
     std::vector<RetiredGroups> retiredGroups;
     // What each shadow map was last drawn from, for keepStillShadows; 0 = draw it anew
     rhi::TextureHandle keptShadowAtlas{};

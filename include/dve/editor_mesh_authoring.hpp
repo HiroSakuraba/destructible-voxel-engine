@@ -58,7 +58,7 @@ struct PolygonUvAuthoring {
 [[nodiscard]] std::vector<std::set<std::uint32_t>> polygon_uv_islands(
     const CookedPolygonAsset&,std::uint32_t channel=0,const std::set<std::uint64_t>& seams={});
 enum class UvEdit : std::uint8_t {
-    Translate, Rotate, Scale, Split, Stitch, Unwrap, Pack, FlipU, FlipV,
+    Translate, Rotate, Scale, Split, Stitch, Unwrap, Pack, AutoPack, FlipU, FlipV,
     MatchDensity, AlignIslandU, AlignIslandV, StraightenU, StraightenV
 };
 // Density uses physically scaled surface area and physical texel area, not

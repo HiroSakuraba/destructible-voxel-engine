@@ -96,7 +96,11 @@ int main() {
     const auto transmittance = read_bytes(root / "shaders/compiled/atmosphere/atmosphere_transmittance.spv");
     const auto multiple = read_bytes(root / "shaders/compiled/atmosphere/atmosphere_multiple_scattering.spv");
     const auto skyView = read_bytes(root / "shaders/compiled/atmosphere/atmosphere_sky_view.spv");
-    const GpuAtmosphereShaders shaders{transmittance, multiple, skyView};
+    std::vector<std::byte> skyIrradiance;
+#ifdef DVE_ATMOSPHERE_IRRADIANCE_SPV_PATH
+    skyIrradiance = read_bytes(DVE_ATMOSPHERE_IRRADIANCE_SPV_PATH);
+#endif
+    const GpuAtmosphereShaders shaders{transmittance, multiple, skyView, skyIrradiance};
 
     {
         rhi::NullDevice device;
@@ -104,7 +108,8 @@ int main() {
         std::string error;
         check(execute_gpu_atmosphere(device, sky(30.0F, 1.0F), shaders, tables, &error), "Null RHI: " + error);
         const auto stats = device.statistics();
-        check(stats.dispatchesExecuted == 3U, "three dispatches: transmittance, multiple scattering, sky view");
+        const std::uint64_t expectedDispatches = skyIrradiance.empty() ? 3U : 4U;
+        check(stats.dispatchesExecuted == expectedDispatches, "dispatches: transmittance, multiple scattering, sky view (+ optional irradiance)");
         check(stats.buffersCreated == stats.buffersDestroyed, "no buffers leaked");
     }
 
@@ -129,6 +134,18 @@ int main() {
             check(t < 4e-3, std::string(name) + ": GPU transmittance = CPU (float kilometres vs double metres)");
             check(m < 1e-2, std::string(name) + ": GPU multiple scattering = CPU");
             check(s < 2e-2, std::string(name) + ": GPU sky view = CPU");
+            if (!skyIrradiance.empty()) {
+                check(gpu.skyIrradiance.size() == 10U, std::string(name) + ": GPU sky irradiance has 10 entries");
+                const Float3 cpuUp = model->sky_irradiance({0.0F, 1.0F, 0.0F});
+                const Float4 gpuUp = gpu.skyIrradiance[9];
+                const double rel = std::max({
+                    std::abs(double(gpuUp.x) - double(cpuUp.x)) / std::max(double(cpuUp.x), 1e-4),
+                    std::abs(double(gpuUp.y) - double(cpuUp.y)) / std::max(double(cpuUp.y), 1e-4),
+                    std::abs(double(gpuUp.z) - double(cpuUp.z)) / std::max(double(cpuUp.z), 1e-4)});
+                std::printf("%s: GPU E(+Y)=(%.4f,%.4f,%.4f) vs CPU=(%.4f,%.4f,%.4f), rel %.2e\n",
+                            name, gpuUp.x, gpuUp.y, gpuUp.z, cpuUp.x, cpuUp.y, cpuUp.z, rel);
+                check(rel < 5e-2, std::string(name) + ": GPU sky irradiance E(+Y) matches CPU");
+            }
         }
     } else if (std::getenv("DVE_REQUIRE_ATMOSPHERE_GPU") != nullptr) {
         check(false, std::string("Vulkan unavailable: ") + std::string(device.device_loss_reason()));

@@ -1,3 +1,4 @@
+#include "dve/profiling.hpp"
 #include "dve/render/live_environment_renderer.hpp"
 #include "dve/rhi/pipeline_preparation.hpp"
 
@@ -285,6 +286,17 @@ bool destroy_live_environment_renderer(rhi::IDevice& device,
         for (auto group : batch.groups)
             if (group) destroy(device.destroy_bind_group(group, &local));
     r.retiredGroups.clear();
+    if (r.cachedMainFrameGroup) {
+        destroy(device.destroy_bind_group(r.cachedMainFrameGroup, &local));
+        r.cachedMainFrameGroup = {};
+        r.cachedMainFrameKey = {};
+    }
+    for (auto group : r.objectSlotGroups)
+        if (group) destroy(device.destroy_bind_group(group, &local));
+    r.objectSlotGroups.clear();
+    for (auto group : r.cascadeSlotGroups)
+        if (group) destroy(device.destroy_bind_group(group, &local));
+    r.cascadeSlotGroups.clear();
     if (r.depthPrepassPipeline) destroy(device.destroy_graphics_pipeline(r.depthPrepassPipeline, &local));
     if (r.skyboxPipeline) destroy(device.destroy_graphics_pipeline(r.skyboxPipeline, &local));
     if (r.materialPipeline) destroy(device.destroy_graphics_pipeline(r.materialPipeline, &local));
@@ -508,12 +520,20 @@ bool create_live_environment_renderer(rhi::IDevice& device,
                              bool depthTest, bool depthWrite, rhi::CullMode cull) {
         rhi::GraphicsPipelineDesc desc;
         const bool meshPipeline=name!="Live environment skybox";
+        const bool shadowCasterPipeline=name.find("shadow caster")!=std::string::npos;
         desc.debugName = std::move(name);
         if(meshPipeline){
             desc.vertexBuffer=rhi::VertexBufferLayoutDesc{sizeof(GpuPolygonVertex),false};
-            desc.vertexAttributes={{0U,rhi::VertexFormat::Float3,0U},{1U,rhi::VertexFormat::Float3,12U},
-                {2U,rhi::VertexFormat::Float4,24U},{3U,rhi::VertexFormat::Float2,40U},
-                {4U,rhi::VertexFormat::Float4,48U},{5U,rhi::VertexFormat::Float2,64U}};
+            if(shadowCasterPipeline){
+                // Shadow caster VS (live_csm_caster_vs.hlsl) omits location 2 (TANGENT).
+                desc.vertexAttributes={{0U,rhi::VertexFormat::Float3,0U},{1U,rhi::VertexFormat::Float3,12U},
+                    {3U,rhi::VertexFormat::Float2,40U},{4U,rhi::VertexFormat::Float4,48U},
+                    {5U,rhi::VertexFormat::Float2,64U}};
+            } else {
+                desc.vertexAttributes={{0U,rhi::VertexFormat::Float3,0U},{1U,rhi::VertexFormat::Float3,12U},
+                    {2U,rhi::VertexFormat::Float4,24U},{3U,rhi::VertexFormat::Float2,40U},
+                    {4U,rhi::VertexFormat::Float4,48U},{5U,rhi::VertexFormat::Float2,64U}};
+            }
         }
         desc.vertexBytecode = vs;
         desc.fragmentBytecode = ps;
@@ -603,6 +623,7 @@ bool record_live_environment_frame(rhi::IDevice& device,
                                    LiveEnvironmentFrameStats& stats,
                                    rhi::FenceHandle* fence,
                                    std::string* error) {
+    DVE_PROFILE_ZONE_N("record_live_environment_frame");
     stats = {};
     if (!lighting.valid() || !shadowPlan.validate(error) || !shadowAtlas.valid() ||
         !renderer.valid() || (!frame.colorTarget && !frame.depthPrepassOnly && !frame.shadowMapsOnly) || !frame.depthTarget ||
@@ -830,16 +851,21 @@ bool record_live_environment_frame(rhi::IDevice& device,
                 {draw.tint.x, draw.tint.y, draw.tint.z, 1.0F}};
             if (!device.write_buffer(renderer.objectConstants, objectOffset,
                                      std::as_bytes(std::span(&upload, 1U)), error)) return fail();
-            rhi::BindGroupDesc objectGroup;
-            objectGroup.layout = renderer.objectLayout;
-            objectGroup.debugName = "Live object constant range";
-            objectGroup.entries = {
-                {0U, renderer.objectConstants, {}, objectOffset, sizeof(upload), {}},
-                {1U, renderer.objectConstants, {}, objectOffset, renderer.objectConstantCapacity - objectOffset, {}}
-            };
-            const auto group = device.create_bind_group(objectGroup, error);
-            if (!group) return fail();
-            transientGroups.push_back(group);
+            const std::size_t objectSlot = objectOffset / renderer.objectConstantStride;
+            if (objectSlot >= renderer.objectSlotGroups.size())
+                renderer.objectSlotGroups.resize(objectSlot + 1U);
+            rhi::BindGroupHandle& group = renderer.objectSlotGroups[objectSlot];
+            if (!group) {
+                rhi::BindGroupDesc objectGroup;
+                objectGroup.layout = renderer.objectLayout;
+                objectGroup.debugName = "Live object constant range";
+                objectGroup.entries = {
+                    {0U, renderer.objectConstants, {}, objectOffset, sizeof(upload), {}},
+                    {1U, renderer.objectConstants, {}, objectOffset, renderer.objectConstantCapacity - objectOffset, {}}
+                };
+                group = device.create_bind_group(objectGroup, error);
+                if (!group) return fail();
+            }
             prepared.push_back({&draw, &submesh, group, shadowMaterialGroup,
                                 mainDescriptor->bindGroup, masked, alphaTexture,
                                 baseColorTexture, opacityTexture, dashr, submeshIndex,
@@ -868,10 +894,15 @@ bool record_live_environment_frame(rhi::IDevice& device,
         const auto constants = make_cascade_constants(shadowPlan, cascade);
         if (!device.write_buffer(renderer.cascadeConstants, cascadeOffset,
                                  std::as_bytes(std::span(&constants, 1U)), error)) return fail();
-        rhi::BindGroupHandle group;
-        if (!create_range_group(device, renderer.cascadeLayout, renderer.cascadeConstants,
-                                cascadeOffset, sizeof(constants),
-                                "Live cascade constant range", group, error)) return fail();
+        const std::size_t cascadeSlot = cascadeOffset / renderer.cascadeConstantStride;
+        if (cascadeSlot >= renderer.cascadeSlotGroups.size())
+            renderer.cascadeSlotGroups.resize(cascadeSlot + 1U);
+        rhi::BindGroupHandle& group = renderer.cascadeSlotGroups[cascadeSlot];
+        if (!group) {
+            if (!create_range_group(device, renderer.cascadeLayout, renderer.cascadeConstants,
+                                    cascadeOffset, sizeof(constants),
+                                    "Live cascade constant range", group, error)) return fail();
+        }
         cascadeGroups[cascade.index] = group;
         if (keepMaps && cascade.index < stillKeys.size()) {
             std::uint64_t place = 1U; std::array<std::uint32_t, sizeof(constants) / 4U> words; std::memcpy(words.data(), &constants, sizeof(words)); for (const std::uint32_t w : words) place = mixed(place, w);
@@ -886,7 +917,6 @@ bool record_live_environment_frame(rhi::IDevice& device,
             }
             stillKeys[cascade.index] = stillKnown ? std::max<std::uint64_t>(still, 1U) : 0U; movingKeys[cascade.index] = movingKnown ? std::max<std::uint64_t>(moving, 1U) : 0U;
         }
-        transientGroups.push_back(group);
         cascadeOffset += renderer.cascadeConstantStride;
         ++stats.cascadeConstantRanges;
     }
@@ -1128,33 +1158,46 @@ bool record_live_environment_frame(rhi::IDevice& device,
     rhi::BindGroupHandle mainFrameGroup = renderer.frameGroup;
     if (frame.ambientOcclusion || frame.indirectLight ||
         frame.localReflectionCubes[0] || frame.localReflectionCubes[1] || frame.surfaceData || frame.crystalSquares || frame.wetMap) {
-        rhi::BindGroupDesc aoGroup;
-        aoGroup.layout = renderer.frameLayout;
-        aoGroup.debugName = "Live environment frame group (ambient occlusion)";
-        aoGroup.entries = {{0U, renderer.frameConstants, {}, 0U, renderer.frameConstantCapacity, {}},
-                           {1U, {}, frame.ambientOcclusion ? frame.ambientOcclusion : renderer.aoFallbackView,
-                            0U, 0U, renderer.aoSampler},
-                           {2U, {}, frame.indirectLight ? frame.indirectLight : renderer.giFallbackView,
-                            0U, 0U, renderer.aoSampler},
-                           {3U, renderer.localProbeData, {}, 0U, kLocalProbeGpuCapacity, {}},
-                           {4U, {}, frame.localReflectionCubes[0] ?
-                                    frame.localReflectionCubes[0] : lighting.specularPrefilterView,
-                            0U, 0U, lighting.sampler},
-                           {5U, {}, frame.localReflectionCubes[1] ?
-                                    frame.localReflectionCubes[1] : lighting.specularPrefilterView,
-                            0U, 0U, lighting.sampler},
-                           {6U, frame.surfaceData ? frame.surfaceData : renderer.surfaceFallback, {}, 0U,
-                            frame.surfaceData ? frame.surfaceDataBytes : kSurfaceFallbackBytes, {}},
-                           {7U, frame.surfaceData ? frame.surfaceBulk : renderer.surfaceFallback, {}, 0U,
-                            frame.surfaceData ? frame.surfaceBulkBytes : kSurfaceFallbackBytes, {}},
-                           {8U, frame.crystalSquares ? frame.crystalSquares : renderer.surfaceFallback, {}, 0U,
-                            frame.crystalSquares ? frame.crystalSquareBytes : kSurfaceFallbackBytes, {}},
-                           {9U, frame.crystalSquares ? frame.crystalLight : renderer.surfaceFallback, {}, 0U,
-                            frame.crystalSquares ? frame.crystalLightBytes : kSurfaceFallbackBytes, {}},
-                           {10U, {}, frame.wetMap ? frame.wetMap : renderer.giFallbackView, 0U, 0U, renderer.aoSampler}};
-        mainFrameGroup = device.create_bind_group(aoGroup, error);
-        if (!mainFrameGroup) return fail();
-        transientGroups.push_back(mainFrameGroup);
+        const LiveEnvironmentRendererResources::MainFrameGroupKey key{
+            frame.ambientOcclusion ? frame.ambientOcclusion : renderer.aoFallbackView,
+            frame.indirectLight ? frame.indirectLight : renderer.giFallbackView,
+            frame.localReflectionCubes[0] ? frame.localReflectionCubes[0] : lighting.specularPrefilterView,
+            frame.localReflectionCubes[1] ? frame.localReflectionCubes[1] : lighting.specularPrefilterView,
+            frame.surfaceData ? frame.surfaceData : renderer.surfaceFallback,
+            frame.surfaceData ? frame.surfaceDataBytes : kSurfaceFallbackBytes,
+            frame.surfaceData ? frame.surfaceBulk : renderer.surfaceFallback,
+            frame.surfaceData ? frame.surfaceBulkBytes : kSurfaceFallbackBytes,
+            frame.crystalSquares ? frame.crystalSquares : renderer.surfaceFallback,
+            frame.crystalSquares ? frame.crystalSquareBytes : kSurfaceFallbackBytes,
+            frame.crystalSquares ? frame.crystalLight : renderer.surfaceFallback,
+            frame.crystalSquares ? frame.crystalLightBytes : kSurfaceFallbackBytes,
+            frame.wetMap ? frame.wetMap : renderer.giFallbackView,
+            lighting.specularPrefilterView,
+            lighting.sampler};
+        if (renderer.cachedMainFrameGroup && renderer.cachedMainFrameKey == key) {
+            mainFrameGroup = renderer.cachedMainFrameGroup;
+        } else {
+            rhi::BindGroupDesc aoGroup;
+            aoGroup.layout = renderer.frameLayout;
+            aoGroup.debugName = "Live environment frame group (ambient occlusion)";
+            aoGroup.entries = {{0U, renderer.frameConstants, {}, 0U, renderer.frameConstantCapacity, {}},
+                               {1U, {}, key.ao, 0U, 0U, renderer.aoSampler},
+                               {2U, {}, key.gi, 0U, 0U, renderer.aoSampler},
+                               {3U, renderer.localProbeData, {}, 0U, kLocalProbeGpuCapacity, {}},
+                               {4U, {}, key.refl0, 0U, 0U, key.envSampler},
+                               {5U, {}, key.refl1, 0U, 0U, key.envSampler},
+                               {6U, key.surfaceData, {}, 0U, key.surfaceDataBytes, {}},
+                               {7U, key.surfaceBulk, {}, 0U, key.surfaceBulkBytes, {}},
+                               {8U, key.crystalSquares, {}, 0U, key.crystalSquareBytes, {}},
+                               {9U, key.crystalLight, {}, 0U, key.crystalLightBytes, {}},
+                               {10U, {}, key.wetMap, 0U, 0U, renderer.aoSampler}};
+            rhi::BindGroupHandle created = device.create_bind_group(aoGroup, error);
+            if (!created) return fail();
+            if (renderer.cachedMainFrameGroup) transientGroups.push_back(renderer.cachedMainFrameGroup);
+            renderer.cachedMainFrameGroup = created;
+            renderer.cachedMainFrameKey = key;
+            mainFrameGroup = created;
+        }
     }
     if (frame.extraGeometry != nullptr && !frame.depthReady) {
         rhi::RenderPassDesc depthPass;

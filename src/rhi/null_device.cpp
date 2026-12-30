@@ -707,7 +707,7 @@ bool NullDevice::copy_buffer(CommandListHandle commands, BufferHandle source, st
 bool NullDevice::transition_buffer(CommandListHandle commands, BufferHandle handle, ResourceState before,
                                    ResourceState after, std::string* error) {
     auto* list = command_list(commands, error); if (!list || !buffer(handle, error)) return false;
-    if (before == after) { set_error(error, "buffer barrier must change state"); return false; }
+    if (before == after && before != ResourceState::ShaderWrite) { set_error(error, "buffer barrier must change state"); return false; }
     list->commands.emplace_back(BufferBarrierCommand{handle, before, after}); return true;
 }
 bool NullDevice::transition_texture(CommandListHandle commands, TextureHandle handle, ResourceState before,

@@ -713,6 +713,11 @@ EditorSettingsRegistry EditorSettingsRegistry::make_default() {
         enum_setting("render.gabor.mode","Rendering","Gabor Volumes","Rendering Mode","emission_absorption",{{"absorption","Absorption Preview"},{"emission_absorption","Emission-Absorption"},{"scattering","Scattering [Experimental]"}},"Gabor volume integration method."),
         enum_setting("render.gabor.quality","Rendering","Gabor Volumes","Quality","medium",{{"low","Low"},{"medium","Medium"},{"high","High"},{"cinematic","Cinematic"}},"Ray-step and primitive-budget preset."),
         boolean_setting("render.gabor.continuous_lod","Rendering","Gabor Volumes","Continuous LOD",true,"Fade frequency bands according to projected footprint."),
+        enum_setting("render.denoiser","Rendering","Denoising","Image Denoiser","simple",
+                     std::vector<SettingChoice>{{"off","Off"},{"simple","Simple (DVE)"},{"intel","Open Image Denoise 3 (SYCL)"},{"vulkan","Open Image Denoise 3 (Vulkan)"}},
+                     "Denoiser backend for ray-traced stills and player frames (DVE_OIDN_DIR required for intel/vulkan)."),
+        boolean_setting("render.denoiser.vulkan_fast_mode","Rendering","Denoising","OIDN Vulkan Fast Mode",false,"Allow approximate arithmetic in oidn3-vulkan (DVE_OIDN_FAST_MODE=1)."),
+        boolean_setting("render.denoiser.vulkan_float16","Rendering","Denoising","OIDN Vulkan FP16 Input",false,"Allow FP16 input layers in oidn3-vulkan (DVE_OIDN_FLOAT16=1)."),
         boolean_setting("render.gabor.temporal_accumulation","Rendering","Gabor Volumes","Temporal Accumulation",true,"Accumulate bounded volumetric history when the GPU path is active."),
         boolean_setting("render.gabor.cast_shadows","Rendering","Gabor Volumes","Cast Volume Shadows",true,"Allow Gabor volumes to attenuate scene lighting."),
         boolean_setting("render.gabor.receive_shadows","Rendering","Gabor Volumes","Receive Scene Shadows",true,"Apply scene shadowing inside the volume."),
@@ -847,7 +852,7 @@ EditorSettingsRegistry EditorSettingsRegistry::make_default() {
         boolean_setting("diagnostics.audio_stats","Diagnostics","Overlays","Audio Statistics",false,"Show callback, voice, grain, and stream telemetry."),
         boolean_setting("diagnostics.camera_debug","Diagnostics","Overlays","Camera Debug",false,"Show live rig, blend, collision, and shake telemetry."),
         boolean_setting("diagnostics.validation_on_save","Diagnostics","Validation","Validate on Save",true,"Run scene and asset validation before committing files."),
-        boolean_setting("diagnostics.gpu_markers","Diagnostics","GPU","GPU Debug Markers",true,"Emit named render-pass and resource markers.",SettingCapabilityVulkan),
+        boolean_setting("diagnostics.gpu_markers","Diagnostics","GPU","GPU Debug Markers",true,"Emit named render-pass and resource markers for Vulkan player and RHI capture."),
         boolean_setting("diagnostics.capture_repro","Diagnostics","Capture","Reproduction Capture",false,"Record deterministic inputs and state snapshots."),
 
         boolean_setting("plugins.clap_host","Plugins","Audio","CLAP Host",true,"Enable CLAP discovery and hosting.",SettingCapabilityAudio),
@@ -911,6 +916,9 @@ EditorSettingsRegistry EditorSettingsRegistry::make_default() {
     }
     const std::vector<std::string> physicalDependents{"camera.focal_length_mm","camera.sensor_preset","camera.gate_fit","camera.aperture","camera.focus_distance","camera.depth_of_field","camera.show_focus_planes"};
     for(const std::string& id:physicalDependents) (void)result.set_dependencies(id,{{"camera.physical_lens",true,"Enable Use Physical Lens to edit this option."}});
+    for (const std::string& id : {std::string{"render.denoiser.vulkan_fast_mode"}, std::string{"render.denoiser.vulkan_float16"}}) {
+        (void)result.set_dependencies(id, {{"render.denoiser", std::string{"vulkan"}, "Set Denoiser Backend to Vulkan (oidn3-vulkan) to use this option."}});
+    }
     // World creation and script-host lifecycle controls apply to the next Play/Simulate.
     for (auto& definition : result.definitions_) {
         if (definition.id == "physics.backend" || definition.id == "physics.worker_threads" ||

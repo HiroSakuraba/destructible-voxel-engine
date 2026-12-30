@@ -1,3 +1,5 @@
+#include "dve/deformable_ground.hpp"
+#include "dve/material_carving.hpp"
 #include "dve/game_script.hpp"
 
 #include "dve/game_ui.hpp"
@@ -89,6 +91,8 @@ struct GameScriptHost::Impl {
     std::vector<ScriptSoundCommand> sounds; std::uint64_t nextSound{1};
     std::vector<std::string> pictures; std::string land; bool quit{};
     struct Shape { std::shared_ptr<const CookedVoxelAsset> asset; Float3 size{}; }; std::map<std::string, Shape, std::less<>> shapes; // world.make_voxels
+    std::unique_ptr<DeformableGround> deformableGround; // world.ground_* (GroundsJS)
+    std::unique_ptr<CarvingStock> carvingStock;         // world.carve_* (cutrail)
 };
 
 namespace {
@@ -915,6 +919,137 @@ bool read_color_field(lua_State* L, int table, const char* key, Float4& color) {
 }
 
 // world.rig_clip_ground(id, clip) -> metres to raise the object so the clip does not dip below the rest pose.
+int l_ground_init(lua_State* L) {
+    const auto cols = static_cast<std::uint32_t>(std::clamp<lua_Integer>(luaL_checkinteger(L, 1), 2, 512));
+    const auto rows = static_cast<std::uint32_t>(std::clamp<lua_Integer>(luaL_checkinteger(L, 2), 2, 512));
+    const float sx = static_cast<float>(luaL_checknumber(L, 3));
+    const float sz = static_cast<float>(luaL_checknumber(L, 4));
+    if (!(sx > 0.0F) || !(sz > 0.0F) || !std::isfinite(sx) || !std::isfinite(sz)) {
+        return luaL_error(L, "ground_init: sizeX and sizeZ must be finite positive numbers");
+    }
+    const std::string_view mat = luaL_optstring(L, 5, "snow");
+    GroundMaterial m = GroundMaterial::Snow;
+    if (mat == "snow") m = GroundMaterial::Snow;
+    else if (mat == "mud") m = GroundMaterial::Mud;
+    else if (mat == "sand") m = GroundMaterial::Sand;
+    else if (mat == "moss") m = GroundMaterial::Moss;
+    else if (mat == "earth") m = GroundMaterial::Earth;
+    else return luaL_error(L, "ground_init: material must be 'snow', 'mud', 'sand', 'moss', or 'earth'");
+    impl_from_state(L)->deformableGround = std::make_unique<DeformableGround>(cols, rows, sx, sz, 0.0F, 0.0F, m);
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+int l_ground_stamp_foot(lua_State* L) {
+    auto* g = impl_from_state(L)->deformableGround.get();
+    if (!g) return luaL_error(L, "ground_stamp_foot: call world.ground_init first");
+    g->stamp_footprint(static_cast<float>(luaL_checknumber(L, 1)),
+                       static_cast<float>(luaL_checknumber(L, 2)),
+                       static_cast<float>(luaL_optnumber(L, 3, 0.0)),
+                       static_cast<float>(luaL_optnumber(L, 4, 0.14)),
+                       static_cast<float>(luaL_optnumber(L, 5, 0.24)),
+                       static_cast<float>(luaL_optnumber(L, 6, 1.0)));
+    return 0;
+}
+
+int l_ground_stamp_wheel(lua_State* L) {
+    auto* g = impl_from_state(L)->deformableGround.get();
+    if (!g) return luaL_error(L, "ground_stamp_wheel: call world.ground_init first");
+    g->stamp_wheel_segment(static_cast<float>(luaL_checknumber(L, 1)),
+                           static_cast<float>(luaL_checknumber(L, 2)),
+                           static_cast<float>(luaL_checknumber(L, 3)),
+                           static_cast<float>(luaL_checknumber(L, 4)),
+                           static_cast<float>(luaL_optnumber(L, 5, 0.28)),
+                           static_cast<float>(luaL_optnumber(L, 6, 1.0)));
+    return 0;
+}
+
+int l_ground_recover(lua_State* L) {
+    auto* g = impl_from_state(L)->deformableGround.get();
+    if (!g) return 0;
+    g->step_recovery(static_cast<float>(luaL_checknumber(L, 1)),
+                     static_cast<float>(luaL_optnumber(L, 2, 0.0)));
+    return 0;
+}
+
+int l_ground_query(lua_State* L) {
+    auto* g = impl_from_state(L)->deformableGround.get();
+    if (!g) { lua_pushnil(L); return 1; }
+    GroundQueryResult q{};
+    if (!g->query(static_cast<float>(luaL_checknumber(L, 1)),
+                  static_cast<float>(luaL_checknumber(L, 2)), q)) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_newtable(L);
+    lua_pushnumber(L, q.height); lua_setfield(L, -2, "height");
+    lua_pushnumber(L, q.normal.x); lua_setfield(L, -2, "nx");
+    lua_pushnumber(L, q.normal.y); lua_setfield(L, -2, "ny");
+    lua_pushnumber(L, q.normal.z); lua_setfield(L, -2, "nz");
+    lua_pushnumber(L, q.rut); lua_setfield(L, -2, "rut");
+    lua_pushnumber(L, q.ridge); lua_setfield(L, -2, "ridge");
+    lua_pushnumber(L, q.footprint); lua_setfield(L, -2, "footprint");
+    lua_pushnumber(L, q.wetness); lua_setfield(L, -2, "wetness");
+    lua_pushnumber(L, q.density); lua_setfield(L, -2, "density");
+    return 1;
+}
+
+int l_carve_init(lua_State* L) {
+    const auto sx = static_cast<std::uint32_t>(std::clamp<lua_Integer>(luaL_checkinteger(L, 1), 2, 1024));
+    const auto sz = static_cast<std::uint32_t>(std::clamp<lua_Integer>(luaL_checkinteger(L, 2), 2, 1024));
+    const float wx = static_cast<float>(luaL_checknumber(L, 3));
+    const float wz = static_cast<float>(luaL_checknumber(L, 4));
+    const float initialHeight = static_cast<float>(luaL_optnumber(L, 5, 1.0));
+    if (!(wx > 0.0F) || !(wz > 0.0F) || !std::isfinite(wx) || !std::isfinite(wz) || !std::isfinite(initialHeight)) {
+        return luaL_error(L, "carve_init: worldSizeX, worldSizeZ, and initialHeight must be finite (sizes > 0)");
+    }
+    impl_from_state(L)->carvingStock = std::make_unique<CarvingStock>(sx, sz, wx, wz, initialHeight);
+    return 0;
+}
+
+int l_carve_segment(lua_State* L) {
+    auto* stock = impl_from_state(L)->carvingStock.get();
+    if (!stock) return luaL_error(L, "carve_segment: call world.carve_init first");
+    const std::string_view kindStr = luaL_checkstring(L, 1);
+    CarvingTool tool{};
+    if (kindStr == "flat") tool.kind = CarvingToolKind::FlatEndMill;
+    else if (kindStr == "ball") tool.kind = CarvingToolKind::BallEndMill;
+    else if (kindStr == "bullnose") tool.kind = CarvingToolKind::BullNoseEndMill;
+    else return luaL_error(L, "carve_segment: kind must be 'flat', 'ball', or 'bullnose'");
+    tool.radius = static_cast<float>(luaL_checknumber(L, 2));
+    const Float3 start{static_cast<float>(luaL_checknumber(L, 3)),
+                       static_cast<float>(luaL_checknumber(L, 4)),
+                       static_cast<float>(luaL_checknumber(L, 5))};
+    const Float3 end{static_cast<float>(luaL_checknumber(L, 6)),
+                     static_cast<float>(luaL_checknumber(L, 7)),
+                     static_cast<float>(luaL_checknumber(L, 8))};
+    tool.cornerRadius = static_cast<float>(luaL_optnumber(L, 9, tool.radius * 0.25F));
+    const auto substeps = static_cast<std::uint32_t>(std::clamp<lua_Integer>(luaL_optinteger(L, 10, 16), 1, 4096));
+    const double removed = stock->carve_segment(tool, start, end, substeps);
+    lua_pushnumber(L, removed);
+    return 1;
+}
+
+int l_carve_height(lua_State* L) {
+    const auto* stock = impl_from_state(L)->carvingStock.get();
+    if (!stock) { lua_pushnil(L); return 1; }
+    const lua_Integer ix = luaL_checkinteger(L, 1);
+    const lua_Integer iz = luaL_checkinteger(L, 2);
+    if (ix < 0 || iz < 0 || ix >= static_cast<lua_Integer>(stock->size_x()) ||
+        iz >= static_cast<lua_Integer>(stock->size_z())) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_pushnumber(L, stock->height_at(static_cast<std::uint32_t>(ix), static_cast<std::uint32_t>(iz)));
+    return 1;
+}
+
+int l_carve_volume(lua_State* L) {
+    const auto* stock = impl_from_state(L)->carvingStock.get();
+    lua_pushnumber(L, stock ? stock->removed_volume() : 0.0);
+    return 1;
+}
+
 int l_rig_clip_ground(lua_State* L) {
     RigInstance* rig = rig_argument(L);
     const char* clip = luaL_checkstring(L, 2);
@@ -2367,14 +2502,24 @@ int l_set_environment_scalar(lua_State* L) {
         environment.localLightSamples = static_cast<std::uint32_t>(value);
     } else if (name == "GlobalIlluminationIntensity") environment.globalIlluminationIntensity = value;
     else if (name == "GlobalIlluminationMaxDistanceMeters") environment.globalIlluminationMaxDistanceMeters = value;
-    else if (name == "GlobalIlluminationSamples") environment.globalIlluminationSamples = static_cast<std::uint32_t>(std::max(0.0F, std::round(value)));
+    else if (name == "GlobalIlluminationSamples" || name == "ShadowSamples" ||
+             name == "AmbientOcclusionSamples" || name == "VolumetricFogSamples") {
+        if (!std::isfinite(value) || value < 0.0F || value > 65536.0F) {
+            lua_pushboolean(L, 0);
+            lua_pushstring(L, "sample count must be a finite number in [0, 65536]");
+            return 2;
+        }
+        const auto count = static_cast<std::uint32_t>(std::round(value));
+        if (name == "GlobalIlluminationSamples") environment.globalIlluminationSamples = count;
+        else if (name == "ShadowSamples") environment.shadowSamples = count;
+        else if (name == "AmbientOcclusionSamples") environment.ambientOcclusionSamples = count;
+        else environment.volumetricFogSamples = count;
+    }
     else if (name == "ShadowStrength") environment.shadowStrength = value;
     else if (name == "ShadowSoftnessRadians") environment.shadowSoftnessRadians = value;
-    else if (name == "ShadowSamples") environment.shadowSamples = static_cast<std::uint32_t>(std::max(0.0F, std::round(value)));
     else if (name == "ShadowMaxDistanceMeters") environment.shadowMaxDistanceMeters = value;
     else if (name == "ContactShadowDistanceMeters") environment.contactShadowDistanceMeters = value;
     else if (name == "ShadowBiasMeters") environment.shadowBiasMeters = value;
-    else if (name == "AmbientOcclusionSamples") environment.ambientOcclusionSamples = static_cast<std::uint32_t>(std::max(0.0F, std::round(value)));
     else if (name == "AmbientOcclusionMaxDistanceMeters") environment.ambientOcclusionMaxDistanceMeters = value;
     else if (name == "FogDensityPerMeter") environment.fogDensityPerMeter = value;
     else if (name == "FogStartMeters") environment.fogStartMeters = value;
@@ -2394,7 +2539,6 @@ int l_set_environment_scalar(lua_State* L) {
     else if (name == "VolumetricFogBaseHeightMeters") environment.volumetricFogBaseHeightMeters = value;
     else if (name == "VolumetricFogAnisotropy") environment.volumetricFogAnisotropy = value;
     else if (name == "VolumetricFogMaxDistanceMeters") environment.volumetricFogMaxDistanceMeters = value;
-    else if (name == "VolumetricFogSamples") environment.volumetricFogSamples = static_cast<std::uint32_t>(std::max(0.0F, std::round(value)));
     else known = false;
     if (!known) {
         lua_pushboolean(L, 0);
@@ -3916,6 +4060,15 @@ constexpr luaL_Reg kWorldFunctions[] = {
     {"rig_stop", l_rig_stop},
     {"rig_clip", l_rig_clip},
     {"rig_clip_ground", l_rig_clip_ground},
+    {"ground_init", l_ground_init},
+    {"ground_stamp_foot", l_ground_stamp_foot},
+    {"ground_stamp_wheel", l_ground_stamp_wheel},
+    {"ground_recover", l_ground_recover},
+    {"ground_query", l_ground_query},
+    {"carve_init", l_carve_init},
+    {"carve_segment", l_carve_segment},
+    {"carve_height", l_carve_height},
+    {"carve_volume", l_carve_volume},
     {"rig_material", l_rig_material},
     {"rig_show", l_rig_show},
     {"sphere_overlap", l_sphere_overlap},

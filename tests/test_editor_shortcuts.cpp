@@ -89,6 +89,15 @@ int main() {
 
     const MenuAction* move = std::as_const(workspace.menus()).find("transform.translate");
     require(move && move->shortcut == "W", "menu shortcut label did not synchronize with active profile");
+    const MenuAction* voxelAdd = std::as_const(workspace.menus()).find("voxel.add");
+    require(voxelAdd && voxelAdd->shortcut == "B", "voxel.add menu item did not inherit voxel.brush shortcut");
+    const MenuAction* diag3d = std::as_const(workspace.menus()).find("render.diagnostics3d");
+    require(diag3d && diag3d->shortcut == "Shift+F11", "render.diagnostics3d shortcut did not move to Shift+F11");
+    const std::vector<ShortcutContext> viewportAndGlobal{ShortcutContext::Viewport, ShortcutContext::Global};
+    auto immersive = shortcuts.resolve(keyboard_shortcut("f11"), viewportAndGlobal);
+    require(immersive && immersive->actionId == "view.immersive", "F11 did not resolve to view.immersive");
+    auto diagResolved = shortcuts.resolve(keyboard_shortcut("f11", false, true), viewportAndGlobal);
+    require(diagResolved && diagResolved->actionId == "render.diagnostics3d", "Shift+F11 did not resolve to render.diagnostics3d");
 
     std::cout << "editor shortcut tests passed\n";
     return 0;

@@ -186,7 +186,7 @@ int main(int argc, char** argv) {
         SdlApplicationHost host;
         std::string error;
         WindowDesc window;
-        window.title = "DVE Desktop Editor v1.18";
+        window.title = "Destructible Voxel Engine Editor";
         window.width = initialWidth;
         window.height = initialHeight;
         window.highDpi = std::get<bool>(controller.workspace().settings().value("render.high_dpi"));

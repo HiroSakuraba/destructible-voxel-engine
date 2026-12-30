@@ -61,12 +61,18 @@ bool execute_gpu_atmosphere(rhi::IDevice& device, const RenderEnvironment& envir
     };
     const auto storage = rhi::BufferUsage::Storage | rhi::BufferUsage::CopySource | rhi::BufferUsage::CopyDestination;
     const auto constant = rhi::BufferUsage::Constant | rhi::BufferUsage::CopyDestination;
+    const bool wantIrradiance = !shaders.skyIrradiance.empty();
+    constexpr std::uint32_t irradianceCount = 10U;
     const std::size_t tBytes = transmittanceCount * sizeof(Float4), mBytes = msCount * sizeof(Float4), sBytes = skyCount * sizeof(Float4);
+    const std::size_t iBytes = irradianceCount * sizeof(Float4);
     const auto constantBuffer = buffer(sizeof(GpuAtmosphereConstants), constant, rhi::MemoryDomain::Upload, "Atmosphere constants",
                                        rhi::ResourceState::ShaderRead);
     const auto transmittance = buffer(tBytes, storage, rhi::MemoryDomain::Readback, "Atmosphere transmittance", rhi::ResourceState::ShaderWrite);
     const auto multiple = buffer(mBytes, storage, rhi::MemoryDomain::Readback, "Atmosphere multiple scattering", rhi::ResourceState::ShaderWrite);
     const auto sky = buffer(sBytes, storage, rhi::MemoryDomain::Readback, "Atmosphere sky view", rhi::ResourceState::ShaderWrite);
+    const rhi::BufferHandle irradiance = wantIrradiance
+        ? buffer(iBytes, storage, rhi::MemoryDomain::Readback, "Atmosphere sky irradiance", rhi::ResourceState::ShaderWrite)
+        : rhi::BufferHandle{};
     if (std::any_of(buffers.begin(), buffers.end(), [](rhi::BufferHandle h) { return !h; }) ||
         !device.write_buffer(constantBuffer, 0U, std::as_bytes(std::span(&constants, 1)), error)) {
         fail(error, "GPU atmosphere: buffer setup failed");
@@ -125,27 +131,50 @@ bool execute_gpu_atmosphere(rhi::IDevice& device, const RenderEnvironment& envir
     const auto skyPipeline = pipeline_of(shaders.skyView, skyLayout, "AtmosphereSkyView");
     if (!transmittancePipeline || !multiplePipeline || !skyPipeline) { fail(error, "GPU atmosphere: compute pipelines"); cleanup(); return false; }
 
+    rhi::BindGroupHandle irradianceGroup{};
+    rhi::ComputePipelineHandle irradiancePipeline{};
+    if (wantIrradiance) {
+        const auto irrLayout = layout_of({{0U, BindingType::UniformBuffer, {}, 0U},
+                                          {t(0U), BindingType::StorageBufferReadOnly, {}, 0U},
+                                          {u(0U), BindingType::StorageBufferReadWrite, {}, 0U}});
+        if (!irrLayout) { fail(error, "GPU atmosphere: irradiance layout"); cleanup(); return false; }
+        irradianceGroup = group_of(irrLayout, {{0U, {}, constantBuffer, sizeof(GpuAtmosphereConstants)},
+                                               {t(0U), {}, sky, sBytes},
+                                               {u(0U), {}, irradiance, iBytes}});
+        irradiancePipeline = pipeline_of(shaders.skyIrradiance, irrLayout, "AtmosphereSkyIrradiance");
+        if (!irradianceGroup || !irradiancePipeline) { fail(error, "GPU atmosphere: irradiance pipeline"); cleanup(); return false; }
+    }
+
     const auto groupsFor = [](std::uint32_t count) { return (count + 63U) / 64U; };
     const auto commands = device.begin_commands(rhi::QueueKind::Compute, "Atmosphere", error);
     const auto written = [&](rhi::BufferHandle b) {
         return device.transition_buffer(commands, b, rhi::ResourceState::ShaderWrite, rhi::ResourceState::ShaderRead, error);
     };
-    const bool recorded = commands &&
+    bool recorded = commands &&
         device.bind_compute_bind_group(commands, 0U, transmittanceGroup, error) &&
         device.dispatch(commands, transmittancePipeline, groupsFor(transmittanceCount), 1U, 1U, error) && written(transmittance) &&
         device.bind_compute_bind_group(commands, 0U, multipleGroup, error) &&
         device.dispatch(commands, multiplePipeline, groupsFor(msCount), 1U, 1U, error) && written(multiple) &&
         device.bind_compute_bind_group(commands, 0U, skyGroup, error) &&
         device.dispatch(commands, skyPipeline, groupsFor(skyCount), 1U, 1U, error);
+    if (recorded && wantIrradiance) {
+        recorded = written(sky) &&
+                   device.bind_compute_bind_group(commands, 0U, irradianceGroup, error) &&
+                   device.dispatch(commands, irradiancePipeline, 1U, 1U, 1U, error);
+    }
     if (!recorded) { fail(error, "GPU atmosphere: recording failed"); cleanup(); return false; }
     const auto fence = device.submit(commands, error);
     if (!fence || !device.wait(fence, error)) { fail(error, "GPU atmosphere: submission failed"); cleanup(); return false; }
     tables.transmittance.resize(transmittanceCount);
     tables.multipleScattering.resize(msCount);
     tables.skyView.resize(skyCount);
-    const bool read = device.read_buffer(transmittance, 0U, std::as_writable_bytes(std::span(tables.transmittance)), error) &&
-                      device.read_buffer(multiple, 0U, std::as_writable_bytes(std::span(tables.multipleScattering)), error) &&
-                      device.read_buffer(sky, 0U, std::as_writable_bytes(std::span(tables.skyView)), error);
+    bool read = device.read_buffer(transmittance, 0U, std::as_writable_bytes(std::span(tables.transmittance)), error) &&
+                device.read_buffer(multiple, 0U, std::as_writable_bytes(std::span(tables.multipleScattering)), error) &&
+                device.read_buffer(sky, 0U, std::as_writable_bytes(std::span(tables.skyView)), error);
+    if (read && wantIrradiance) {
+        tables.skyIrradiance.resize(irradianceCount);
+        read = device.read_buffer(irradiance, 0U, std::as_writable_bytes(std::span(tables.skyIrradiance)), error);
+    }
     cleanup();
     if (!read) { tables = {}; fail(error, "GPU atmosphere: readback failed"); return false; }
     return true;

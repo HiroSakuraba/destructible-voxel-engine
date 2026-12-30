@@ -610,6 +610,10 @@ EditorMenuRegistry EditorMenuRegistry::make_default() {
         {"create.gabor_import","Create","Volume: Import Gabor Field",""},
         {"create.prefab_from_selection","Create","Prefab from Selection","Ctrl+Shift+P"},
         {"create.scatter","Create","Scatter Objects",""},
+        {"create.deformable_ground","Create","Deformable Ground",""},
+        {"create.carving_stock","Create","Carving Stock",""},
+        {"create.vfx_emitter","Create","GPU Particle Emitter",""},
+        {"create.engine_audio","Create","Engine Audio Emitter",""},
         {"scatter.brush","Create","Scatter Brush",""},
         {"scatter.set_sources","Create","Set Scatter Sources",""},
         {"scatter.clear_sources","Create","Clear Scatter Sources",""},
@@ -966,7 +970,7 @@ EditorMenuRegistry EditorMenuRegistry::make_default() {
         {"material.create_instance","Materials","Create Material Instance",""},
         {"material.create_master","Materials","Create Master Material",""},
         {"material.preview","Materials","Preview Material",""}, {"material.pin_preview","Materials","Pin Material Preview",""},
-        {"render.diagnostics3d","Rendering","3D Rendering Diagnostics","F11"},
+        {"render.diagnostics3d","Rendering","3D Rendering Diagnostics","Shift+F11"},
         {"render.voxel_material_policy","Rendering","Voxel Material Policy",""},
         {"render.gabor.enabled","Rendering","Enable Gabor Fields",""},
         {"render.gabor.mode_absorption","Rendering","Gabor: Absorption Preview",""},
@@ -1042,9 +1046,10 @@ EditorMenuRegistry EditorMenuRegistry::make_default() {
     for(auto id:{"mesh.uv_editor","mesh.uv_mark_seam","mesh.uv_clear_seam","mesh.uv_toggle_pin","mesh.uv_reset_flags"})configure(id,"UV Editing",82);
     for (auto id:{"polygon.assign_material","polygon.weld","polygon.select_shell","polygon.select_loop","polygon.select_ring","polygon.select_invert","polygon.select_none","polygon.extract",
                  "polygon.join","polygon.separate","polygon.slice","polygon.preview_apply","polygon.preview_cancel"}) configure(id,"Mesh Editing",80);
-    for (std::string_view id : {"material.assign", "material.apply", "material.link", "material.create_instance",
-                                "material.create_master", "material.preview", "material.pin_preview"})
-        configure(id, "Material Editing (not in this editor)", 80);
+    for (std::string_view id : {"material.assign", "material.apply", "material.create_instance", "material.preview"})
+        configure(id, "Material Editing", 80);
+    for (std::string_view id : {"material.link", "material.create_master", "material.pin_preview"})
+        configure(id, "Material Editing (not in this editor)", 81);
     configure("edit.preferences", "Settings", 90);
     configure("edit.project_settings", "Settings", 91);
     configure("window.toggle_ai_assistant", "AI", 70, true);
@@ -1314,9 +1319,8 @@ EditorMenuRegistry EditorMenuRegistry::make_default() {
     const auto paletteOnly = [&](std::string_view id) {
         if (MenuAction* action = result.find_for_update(id)) action->visibility = MenuVisibility::PaletteOnly;
     };
-    // Material instance commands remain unavailable and appear only in Advanced Menus.
-    for (std::string_view id : {"material.assign", "material.apply", "material.link", "material.create_instance",
-                                "material.create_master", "material.preview", "material.pin_preview"})
+    // Unimplemented material commands appear only in Advanced Menus.
+    for (std::string_view id : {"material.link", "material.create_master", "material.pin_preview"})
         advanced(id);
     for (std::string_view id : {
             "asset.thumbnail", "asset.filter_stale", "transform.scale_double", "transform.scale_half",
@@ -1662,8 +1666,16 @@ EditorWorkspace::EditorWorkspace(EditorDocument document)
         (void)shortcuts_.add_command(std::move(command), &ignored);
     }
     shortcuts_.install_builtin_profiles();
-    for (const MenuAction& action : menus_.actions())
-        (void)menus_.set_shortcut(action.id, shortcuts_.display_binding(action.id));
+    for (const MenuAction& action : menus_.actions()) {
+        const std::string_view lookupId =
+            action.id == "voxel.add"    ? std::string_view{"voxel.brush"} :
+            action.id == "voxel.remove" ? std::string_view{"voxel.erase"} :
+            action.id == "voxel.paint"  ? std::string_view{"voxel.paint_material"} :
+            action.id == "voxel.box"    ? std::string_view{"voxel.volume"} :
+            action.id == "voxel.beam"   ? std::string_view{"voxel.line"} :
+                                          std::string_view{action.id};
+        (void)menus_.set_shortcut(action.id, shortcuts_.display_binding(lookupId));
+    }
     for (int value = static_cast<int>(PanelId::Project); value <= static_cast<int>(PanelId::Assistant); ++value)
         panels_[static_cast<PanelId>(value)] = true;
     synchronize_preferences_from_settings();

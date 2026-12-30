@@ -23,6 +23,7 @@
 #include <string_view>
 
 #include "dve/game_world.hpp"
+#include "dve/lightning.hpp"
 #include "dve/rtp/weather_presets.hpp"
 #include "dve/irradiance_probe_grid.hpp"
 #include "dve/player/frame_image.hpp"

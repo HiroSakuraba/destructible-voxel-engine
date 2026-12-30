@@ -229,6 +229,20 @@ void test_sprite_asset_classification() {
             "heightmap PNG classification mismatch");
     require(classify_editor_asset("terrain/island.r16") == EditorAssetKind::Terrain,
             "RAW16 terrain classification mismatch");
+    require(classify_editor_asset("terrain/eroded.r32") == EditorAssetKind::Terrain,
+            "RAW32 terrain classification mismatch");
+    require(classify_editor_asset("cad/bracket.step") == EditorAssetKind::PolygonMesh &&
+            classify_editor_asset("cad/bracket.stp") == EditorAssetKind::PolygonMesh &&
+            classify_editor_asset("cad/bracket.brep") == EditorAssetKind::PolygonMesh &&
+            classify_editor_asset("scans/statue.xyz") == EditorAssetKind::PolygonMesh &&
+            classify_editor_asset("scans/statue.ply") == EditorAssetKind::PolygonMesh,
+            "CAD / point-cloud mesh classification mismatch");
+    require(classify_editor_asset("fields/statue.sdf") == EditorAssetKind::Voxel &&
+            classify_editor_asset("fields/statue.dsdf") == EditorAssetKind::Voxel,
+            "SDF voxel classification mismatch");
+    require(classify_editor_asset("materials/brick.nntc") == EditorAssetKind::Material &&
+            classify_editor_asset("materials/brick.nntc.json") == EditorAssetKind::Material,
+            "NNTC material classification mismatch");
     require(classify_editor_asset("navigation/island.dnav") == EditorAssetKind::Navigation,
             "navigation asset classification mismatch");
     require(classify_editor_asset("characters/original_hero.dvesprite") == EditorAssetKind::Sprite,

@@ -11,6 +11,7 @@
 // leave the screen) counts as open.
 #include "common/player_screen_geometry.hlsli"
 #include "common/random_sampling.hlsli"
+#include "common/spatiotemporal_noise.hlsli"
 #include "common/contact_shadow.hlsli"
 
 static const int kMarchSteps = 16; // eight drew stripes in the shade beside a box
@@ -27,7 +28,9 @@ float Occlusion(int2 pixel, float3 centre, float3 normal) {
     // Project the ray origin once per pixel and each ray endpoint once per ray, then
     // interpolate in homogeneous clip space to avoid per-step matrix multiplies.
     const float4 clipOrigin = mul(gViewProjection, float4(origin, 1.0F));
-    const float2 rotation = Hash2(PcgHash(pixelIndex ^ seed));
+    // Combine per-pixel decorrelation with EA FastNoise-inspired R2 low-discrepancy offset.
+    const uint2 r2Off = dve_r2_offset(seed, uint2(max((uint)gTarget.x, 1u), max((uint)gTarget.y, 1u)));
+    const float2 rotation = Hash2(PcgHash((pixelIndex ^ seed) + r2Off.x * 1664525u + r2Off.y * 1013904223u));
     const float jitter = Hash2(pixelIndex ^ (seed * 2654435761u)).x;
     float3 tangent, bitangent;
     BuildOrthonormalBasis(normal, tangent, bitangent);

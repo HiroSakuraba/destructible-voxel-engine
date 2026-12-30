@@ -223,6 +223,72 @@
       "texts": [{"repo": "third_party/slug_reference/NOTICE"}, {"repo": "third_party/slug_reference/LICENSE"}, {"repo": "third_party/slug_reference/LICENSE-MIT"}]
     },
     {
+      "id": "nntc", "name": "NNTC (Not Neural Texture Compression, runtime decoder)",
+      "upstream": "https://github.com/richgel999/nntc", "kind": "adaptation",
+      "license": "Apache-2.0", "copyleft": "none",
+      "match": {"sources": ["src/nntc_material.cpp"]},
+      "texts": [{"repo": "third_party/nntc/NOTICE.md"}, {"repo": "third_party/nntc/LICENSE"}],
+      "notes": "Implements the nntc-dds-1 / legacy ntc-dds-1 descriptor loader, CPU reference decoder, and HLSL shader helper. The CUDA-only encoder is not included."
+    },
+    {
+      "id": "smart_imposter", "name": "SmartImposter (hemi-octahedral parallax impostor math)",
+      "upstream": "https://github.com/SamG-Coder/SmartImposter", "kind": "adaptation",
+      "license": "MIT", "copyleft": "none",
+      "match": {"sources": ["src/render/octahedral_impostor.cpp"]},
+      "texts": [{"repo": "third_party/smart_imposter/NOTICE.md"}, {"repo": "third_party/smart_imposter/LICENSE"}]
+    },
+    {
+      "id": "fastnoise", "name": "EA SEED FastNoise (spatiotemporal blue-noise concepts)",
+      "upstream": "https://github.com/electronicarts/fastnoise", "kind": "adaptation",
+      "license": "BSD-3-Clause", "copyleft": "none",
+      "match": {"sources": ["src/render/spatiotemporal_noise.cpp"]},
+      "texts": [{"repo": "third_party/fastnoise/NOTICE.md"}, {"repo": "third_party/fastnoise/LICENSE.txt"}],
+      "notes": "CPU toroidal annealing generator and HLSL sampling helper only; no DX12 generator binaries are bundled."
+    },
+    {
+      "id": "firing_order", "name": "Firing Order (engine combustion & exhaust audio simulator)",
+      "upstream": "https://github.com/Meenic/firing-order", "kind": "vendored-subset",
+      "license": "MIT", "copyleft": "none",
+      "match": {"sources": ["src/audio/firing_order.cpp"]},
+      "texts": [{"repo": "third_party/firing_order/NOTICE.md"}, {"repo": "third_party/firing_order/LICENSE"}],
+      "notes": "Headless 96 kHz physics core and 18 presets (joke preset omitted); UI, WAV recorder, and OS audio drivers are omitted."
+    },
+    {
+      "id": "groundsjs", "name": "GroundsJS (deformable ground heightfield & imprint model)",
+      "upstream": "https://github.com/maxliebscher/GroundsJS", "kind": "adaptation",
+      "license": "Apache-2.0", "copyleft": "none",
+      "match": {"sources": ["src/deformable_ground.cpp"]},
+      "texts": [{"repo": "third_party/groundsjs/NOTICE.md"}, {"repo": "third_party/groundsjs/LICENSE"}]
+    },
+    {
+      "id": "cliffgen", "name": "cliffgen (terrain erosion, routing, slumping, bedded strata)",
+      "upstream": "https://github.com/eridervishi/cliffgen", "kind": "adaptation",
+      "license": "MIT", "copyleft": "none",
+      "match": {"sources": ["src/terrain_erosion.cpp"]},
+      "texts": [{"repo": "third_party/cliffgen/NOTICE.md"}, {"repo": "third_party/cliffgen/LICENSE"}]
+    },
+    {
+      "id": "points_as_tori", "name": "Points as Tori (oriented point-cloud signed distance)",
+      "upstream": "https://github.com/nzfeng/points-as-tori", "kind": "adaptation",
+      "license": "MIT", "copyleft": "none",
+      "match": {"sources": ["src/point_cloud_sdf.cpp"]},
+      "texts": [{"repo": "third_party/points_as_tori/NOTICE.md"}, {"repo": "third_party/points_as_tori/LICENSE"}]
+    },
+    {
+      "id": "cutrail", "name": "cutrail (swept-tool material removal profiles)",
+      "upstream": "https://github.com/botrail/cutrail", "kind": "adaptation",
+      "license": "Apache-2.0", "copyleft": "none",
+      "match": {"sources": ["src/material_carving.cpp"]},
+      "texts": [{"repo": "third_party/cutrail/NOTICE.md"}, {"repo": "third_party/cutrail/LICENSE"}]
+    },
+    {
+      "id": "foil", "name": "foil (UV seam scoring & bitboard island atlas packer)",
+      "upstream": "https://github.com/codepawl/foil", "kind": "adaptation",
+      "license": "MIT", "copyleft": "none",
+      "match": {"sources": ["src/uv_auto_pack.cpp"]},
+      "texts": [{"repo": "third_party/foil/NOTICE.md"}, {"repo": "third_party/foil/LICENSE"}]
+    },
+    {
       "id": "msvc_runtime", "name": "Microsoft Visual C++ runtime", "upstream": "https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files",
       "license": "Microsoft Software License Terms for Visual Studio (Distributable Code)", "copyleft": "none",
       "origin": "Microsoft Visual C++ Redistributable, copied from the Visual Studio installation",

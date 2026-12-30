@@ -78,7 +78,19 @@ bool MaterialResourceResidency::destroy_asset_resources(std::uint64_t assetConte
             ++it;
             continue;
         }
-        if (it->second && !device_.destroy_sampler(it->second, &local)) {
+        bool shouldDestroy = true;
+        if (const auto descIt = samplerDescs_.find(it->first); descIt != samplerDescs_.end()) {
+            const auto sharedIt = sharedSamplers_.find(descIt->second);
+            samplerDescs_.erase(descIt);
+            if (sharedIt != sharedSamplers_.end()) {
+                if (--sharedIt->second.users != 0U) {
+                    shouldDestroy = false;
+                } else {
+                    sharedSamplers_.erase(sharedIt);
+                }
+            }
+        }
+        if (shouldDestroy && it->second && !device_.destroy_sampler(it->second, &local)) {
             ok = false;
             if (error && error->empty()) *error = local;
             local.clear();
@@ -239,16 +251,37 @@ bool MaterialResourceResidency::ensure_sampler(
             desc.maximumAnisotropy = grantedAnisotropy;
         }
     }
+    const SamplerDescKey descKey = sampler_desc_key(desc);
+    if (const auto sharedIt = sharedSamplers_.find(descKey); sharedIt != sharedSamplers_.end()) {
+        ++sharedIt->second.users;
+        sampler = sharedIt->second.sampler;
+        samplers_.emplace(key, sampler);
+        samplerDescs_.emplace(key, descKey);
+        ++stats_.samplerCacheHits;
+        return true;
+    }
     std::string local;
     sampler = device_.create_sampler(desc, &local);
     if (!sampler) {
         set_error(error, local);
         return false;
     }
+    sharedSamplers_.emplace(descKey, SharedSampler{sampler, 1U});
     samplers_.emplace(key, sampler);
+    samplerDescs_.emplace(key, descKey);
     ++stats_.samplersCreated;
     if (desc.anisotropy) ++stats_.anisotropicSamplersCreated;
     return true;
+}
+
+MaterialResourceResidency::SamplerDescKey MaterialResourceResidency::sampler_desc_key(
+    const rhi::SamplerDesc& desc) noexcept {
+    std::uint32_t anisoBits = 0U;
+    const float maxAniso = desc.anisotropy ? desc.maximumAnisotropy : 1.0F;
+    std::memcpy(&anisoBits, &maxAniso, sizeof(anisoBits));
+    return {desc.minFilter, desc.magFilter, desc.mipmapFilter,
+            desc.addressU, desc.addressV, desc.addressW,
+            desc.anisotropy, anisoBits};
 }
 
 float MaterialResourceResidency::effective_max_anisotropy() const noexcept {
@@ -298,10 +331,12 @@ void MaterialResourceResidency::clear() noexcept {
         if (resource.texture) (void)device_.destroy_texture(resource.texture, nullptr);
     }
     images_.clear(); contents_.clear(); shared_.clear();
-    for (auto& [key, sampler] : samplers_) {
+    for (auto& [key, shared] : sharedSamplers_) {
         (void)key;
-        if (sampler) (void)device_.destroy_sampler(sampler, nullptr);
+        if (shared.sampler) (void)device_.destroy_sampler(shared.sampler, nullptr);
     }
+    sharedSamplers_.clear();
+    samplerDescs_.clear();
     samplers_.clear();
     assetReferences_.clear();
 }

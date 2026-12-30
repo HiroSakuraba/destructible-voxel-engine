@@ -1005,10 +1005,17 @@ std::vector<CommandPaletteResult> NativeEditorController::build_command_palette_
     }
 
     struct PanelEntry { std::string_view label; std::string_view action; std::string_view detail; };
-    static constexpr std::array<PanelEntry, 17> panels{{
+    static constexpr std::array<PanelEntry, 24> panels{{
         {"Scene Hierarchy", "window.toggle_hierarchy", "Browse and organize scene objects."},
         {"Inspector", "window.toggle_inspector", "Edit the selected object's components and properties."},
         {"Assets", "window.toggle_assets", "Search indexed project content and dependencies."},
+        {"Material Library", "material.library", "Edit materials, PBR texture maps, and weathering."},
+        {"Cinematic Camera Inspector", "window.cinematic_camera", "Edit physical lens, filmback, and post-processing."},
+        {"Camera Sequencer", "window.camera_sequencer", "Author camera cuts, keyframes, and dolly paths."},
+        {"Gameplay Prototype Kit", "prototype.kit", "Configure starter gameplay roles and templates."},
+        {"Live MCP Host", "window.toggle_live_mcp", "Inspect or toggle the live MCP authoring server."},
+        {"Settings", "window.settings", "Edit editor preferences and project settings."},
+        {"Keyboard Shortcuts", "help.shortcuts", "Browse and customize editor keybindings."},
         {"Synthesizer", "window.toggle_synth", "Open the native synthesizer."},
         {"Audio Mixer", "window.toggle_audio", "Open buses, meters, and event audition."},
         {"Audio Event Graph", "window.toggle_audio_event", "Author interactive audio events."},
@@ -1550,8 +1557,8 @@ std::vector<ShortcutContext> NativeEditorController::active_shortcut_contexts() 
     if (textEdit_.kind != TextEditKind::Inactive) return {ShortcutContext::TextField, ShortcutContext::Global};
     if (workspace_.mode() != EditorMode::Edit) return {ShortcutContext::PlayMode, ShortcutContext::Global};
     std::vector<ShortcutContext> result;
-    if (audioPanel_.open() || audioEventPanel_.open() || synthPanel_.open() || chiptunePanel_.open())
-        result.push_back(ShortcutContext::AudioEditor);
+    // Note: ShortcutContext::AudioEditor is intentionally not pushed until audio.* workstation
+    // transport actions are wired into NativeEditorController::dispatch_action().
     if (focusRegion_ == EditorFocusRegion::Viewport) {
         if (selectionDomain_==SelectionDomain::Polygons) result.push_back(ShortcutContext::PolygonEditor);
         if (activePointerCommand_ == "viewport.look")
@@ -1734,7 +1741,14 @@ void NativeEditorController::synchronize_menu_shortcuts() noexcept {
         // selection domain), so those rows show no key.
         const bool hide = std::any_of(contextOnly.begin(), contextOnly.end(),
                                       [&](const auto& entry) { return entry.first == action.id; });
-        (void)workspace_.menus().set_shortcut(action.id, visible && !hide ? workspace_.shortcuts().display_binding(action.id) : std::string{});
+        const std::string_view lookupId =
+            action.id == "voxel.add"    ? std::string_view{"voxel.brush"} :
+            action.id == "voxel.remove" ? std::string_view{"voxel.erase"} :
+            action.id == "voxel.paint"  ? std::string_view{"voxel.paint_material"} :
+            action.id == "voxel.box"    ? std::string_view{"voxel.volume"} :
+            action.id == "voxel.beam"   ? std::string_view{"voxel.line"} :
+                                          std::string_view{action.id};
+        (void)workspace_.menus().set_shortcut(action.id, visible && !hide ? workspace_.shortcuts().display_binding(lookupId) : std::string{});
     }
 }
 
@@ -2103,7 +2117,9 @@ void NativeEditorController::refresh_menu_state() noexcept {
         // Command Center say so before the command is tried.
         enabled("voxel.rebuild_brickmaps", false, kRebuildBrickmapsUnavailable);
         enabled("audio.import", false, kAudioImportUnavailable);
-        for (std::string_view id : {"create.polygon", "polygon.create_plane"})
+        for (std::string_view id : {"create.polygon", "polygon.create_plane",
+                                    "create.deformable_ground", "create.carving_stock",
+                                    "create.vfx_emitter", "create.engine_audio"})
             enabled(id, !playActive && workspace_.mode() == EditorMode::Edit, kCreatePolygonBlocked);
         const std::string joinReason = voxel_join_disabled_reason();
         enabled("voxel.join", joinReason.empty(), joinReason);
@@ -8580,6 +8596,39 @@ camera_menu_dispatch_complete:
         set_status(actionId == "create.empty" ? "Created empty object" : "Created voxel object");
         return true;
     }
+    if (actionId == "create.deformable_ground" || actionId == "create.carving_stock" ||
+        actionId == "create.vfx_emitter" || actionId == "create.engine_audio") {
+        if (workspace_.mode() != EditorMode::Edit || playSession_.active()) {
+            set_status(std::string(kCreatePolygonBlocked), true);
+            return false;
+        }
+        const char* name = actionId == "create.deformable_ground" ? "Deformable Ground"
+                         : actionId == "create.carving_stock"     ? "Carving Stock"
+                         : actionId == "create.vfx_emitter"       ? "GPU Particle Emitter"
+                                                                  : "Engine Audio Emitter";
+        const char* compType = actionId == "create.deformable_ground" ? "dve.deformable_ground"
+                             : actionId == "create.carving_stock"     ? "dve.carving_stock"
+                             : actionId == "create.vfx_emitter"       ? "dve.vfx_emitter"
+                                                                      : "dve.engine_audio";
+        static const ComponentTypeRegistry registry = ComponentTypeRegistry::make_default();
+        std::string compError;
+        auto component = make_component_from_schema(compType, 1U, registry, &compError);
+        if (!component) {
+            set_status(compError.empty() ? "component type is not registered" : compError, true);
+            return false;
+        }
+        const EditorObjectId id = workspace_.document().allocate_object_id();
+        EditorObject object(id, name);
+        object.transform = make_rigid_transform(camera_.target, {});
+        object.components.push_back(std::move(*component));
+        const CommandResult addRes = workspace_.commands().execute(
+            workspace_.document(), std::make_unique<AddObjectCommand>(std::move(object)));
+        if (!addRes.success) { set_status(addRes.message, true); return false; }
+        workspace_.select_object(id);
+        recompute_layout();
+        set_status(std::string("Created ") + name);
+        return true;
+    }
     if (actionId == "window.toggle_hierarchy") {
         const bool visible = !workspace_.panel_visible(PanelId::SceneHierarchy);
         workspace_.set_panel_visible(PanelId::SceneHierarchy, visible);
@@ -8965,7 +9014,13 @@ camera_menu_dispatch_complete:
         return true;
     }
     if (actionId == "help.about") {
-        set_status("Destructible Voxel Engine native editor (Linux/X11 authoring host)", false, 6.0F);
+#if defined(_WIN32)
+        set_status("Destructible Voxel Engine native editor (Windows/SDL3 authoring host)", false, 6.0F);
+#elif defined(__APPLE__)
+        set_status("Destructible Voxel Engine native editor (macOS/SDL3 authoring host)", false, 6.0F);
+#else
+        set_status("Destructible Voxel Engine native editor (Linux authoring host)", false, 6.0F);
+#endif
         return true;
     }
     if (actionId.starts_with("polygon.")) {

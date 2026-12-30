@@ -48,7 +48,19 @@ int main() {
         check(wall.landed && legs.size()==1 && legs[0].distance < 1.1F, "opaque voxel terminates beam", legs.size(), 1);
         materials[1].transmission = 1;
         materials[1].indexOfRefraction = 1.5F;
+        settings.reflection=[](void* ctx,const LightPathSegment& leg) {
+            static_cast<std::vector<LightPathSegment>*>(ctx)->push_back(leg);
+        };
+        (void)trace();
+        check(legs.size()==4 && legs[1].direction.x<0 && legs[1].throughput.x>.03F &&
+              legs[1].throughput.x<.06F, "air-side Fresnel branch", legs.size(),4);
+        settings.reflection=nullptr;
+        settings.iorOffset=.012F;
+        (void)trace();
+        const auto blue=legs.at(1).direction.y;
+        settings.iorOffset=0;
         const auto glass = trace();
+        check(blue<legs.at(1).direction.y,"short wavelength bends more",blue,legs.at(1).direction.y);
         check(glass.refractions == 2 && legs.size()==3 && legs[0].air && !legs[1].air && legs[2].air &&
               legs[1].direction.y < legs[0].direction.y && legs[2].throughput.x < 1 && legs[2].throughput.x > 0,
               "air / refracted glass / attenuated exit", legs.size(), 3);

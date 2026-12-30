@@ -10,14 +10,34 @@ Use `--r3v` alone for one camera-relative cyan beam. Each `--laser` enables R3V 
 
 Game code can set `PlayerRenderView::lasers` to a span of up to eight LaserEmitter objects valid through the draw. Set positive volumetric fog density, albedo and max distance. An empty span selects the original fog pipeline. The CPU player does not display these beams.
 
-## Implementation and scope
+## Live preview
 
-Based on Mykhailo Moroz's Fast real-time volumetric fog caustics (R3V) and the supplied DVE prototype. Each draw rebuilds an OpticalScene in metres from enabled voxel and polygon objects. The deterministic transmission path follows Fresnel attenuation, refraction and total internal reflection. Only air segments scatter. Opaque hits stop the beam and scene depth limits the view integral. Changes to objects and emitters are visible on the next draw. The tracer uses the supplied polygon asset, not a GPU-skinned surface.
+Add `--beam-edit` to enable keyboard editing inside the player. The cyan preview becomes a world-space source at the first camera pose. The window title shows the selected source and edit direction. Keys are active only for this mode.
 
-The variant appends a count and three float4 records per air segment to the fog upload. It evaluates Gaussian crossings and the near-axis correction analytically. Simpson 3/8 quadrature samples the smooth K halo on demand, with up to eight panels on each side of closest approach. This retains the nonzero 1/h tail beyond the correction radius. Height falloff is sampled at closest approach. Extinction is constant. The halo can leak across thin walls.
+| Key | Operation |
+| --- | --- |
+| Tab, N, M | Select next, duplicate, delete |
+| X, Y, Z | Move by 10 cm along the corresponding axis |
+| J, K, L | Adjust the corresponding direction component |
+| B, P | Adjust width by 1 mm or scale power |
+| R | Reverse the edit direction |
+| F | Toggle automatic sun caustics |
+| O | Print reusable launch arguments in the terminal |
 
-Work scales with pixels times air segments. This path targets a few authored lasers. No GPU field caching, automatic crystal ribbons, reflected branch splitting, water prisms, or surface lighting from laser impacts yet. The CPU binning and ribbon functions are references for future work. No VR frame-time claim.
+Changes last for the player session. The desktop scene editor does not serialize emitters.
 
-## Verification
+## Sun and water
 
-Run dve_r3v_tests for the reference integrals, parallel case, glass path, wall and removal. Run dve_caustics_review_tests for existing surface caustics and dve_player_fog_tests with DVE_REQUIRE_VULKAN=1 for fog regression, emitter movement, zero power and pipeline switching. The tests do not establish a quantitative GPU-to-reference radiance tolerance.
+Use `--caustic-fog` or set `PlayerRenderView::causticFog` to enable sun sheets. A nine-ray strip crosses the combined refractive bounds for each of three index offsets (-0.012, 0 and +0.012). Neighboring exits form ribbons, subject to a gap and interface-count check. This is an approximation of dispersion. The strip can miss separate objects and does not sample an entire lens. Clear voxel crystal slots can transmit through their voxel proxy. Polygon glass uses the supplied mesh and transmissive materials. The crystal pass's internal specimen BVH and animated GPU skin are not traced here.
+
+For a live OceanField and WaterVolumeSettings, the Vulkan underwater pass estimates focusing from the area of a patch refracted by the current waves. It samples along the wet ray and at submerged receivers. It assumes Z up and uses daylight attenuation. The gain is capped and additive. There is no separate visibility ray from each wave sample to the sun.
+
+## Rendering and limits
+
+Based on Mykhailo Moroz's Fast real-time volumetric fog caustics (R3V) and the supplied DVE prototype. Each draw rebuilds the CPU OpticalScene in metres. Laser paths account for transmission, absorption, total internal reflection and up to two first-order air-side Fresnel branches per emitter. Opaque surfaces clip segments. View depth clips scattering. Laser impacts do not light surfaces.
+
+With one to three segments the shader integrates the smooth halo using Simpson 3/8. For four or more segments Vulkan builds a 48 cubed field of RGB fluence and a 32-bit conservative beam mask per sample, roughly 1.69 MiB. The world-space grid snaps to metre boundaries and expands outward from the camera. It is reused while the packed segment list, fog coefficients and snapped center match. A change rebuilds the grid. The cached smooth halo is integrated for up to 24 m. Analytic crossings and corrections still use the fog reach. Beams beyond the first 32 bypass mask rejection. Thin walls can leak halo. The grid avoids repeat integration work but has no guaranteed frame-time budget.
+
+## Tests
+
+Run dve_r3v_tests for the reference integrals, reflection, dispersion and removal. Run dve_caustics_review_tests for surface caustics and dve_player_fog_tests with DVE_REQUIRE_VULKAN=1 for pipeline switching, field reuse, glass and underwater comparisons. DVE_PLAYER_FOG_DIR can point to an existing directory to save PPM frames. These checks do not establish a quantitative GPU-to-reference radiance tolerance.

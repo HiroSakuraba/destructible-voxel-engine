@@ -200,6 +200,10 @@ window / rendering
   --season 0..1             override the file's season: 0 summer, 0.45 full colour, 1 dry
   --wetness 0..1 --rain 0..1   override the file's water on leaves
   --voxel-lod PIXELS        Vulkan inverse voxel proxies below this cell size (try 0.75)
+  --beam-edit               live emitter controls in the player. Tab selects, X/Y/Z move,
+                            J/K/L aim, P power, B width, R reverse increments, F sun sheets,
+                            N adds a copy, M removes, O prints reusable launch arguments
+  --caustic-fog             trace sunlight through glass and ocean waves in Vulkan fog
   --r3v                     Vulkan fog beam preview (camera-relative if no --laser)
   --laser X,Y,Z,DX,DY,DZ,R,G,B,WIDTH,RANGE
                             world metres, direction, RGB watts, sigma and range in metres
@@ -297,7 +301,7 @@ struct Options {
     std::uint32_t threads{0};
     CpuRenderQuality quality{CpuRenderQuality::Fast};
     bool vulkan{};
-    bool r3v{};
+    bool r3v{}, causticFog{}, beamEdit{};
     float inverseVoxelPixels{};
     std::vector<LaserEmitter> lasers;
     bool vsync{true};
@@ -564,6 +568,11 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
             if (!(v=value()) || std::sscanf(v->c_str(),"%f%c",&options.inverseVoxelPixels,&extra)!=1 ||
                 !(options.inverseVoxelPixels>0 && options.inverseVoxelPixels<=64))
                 return bad("--voxel-lod expects a cell size in pixels above 0 and at most 64");
+        } else if (argument == "--beam-edit") {
+            options.beamEdit=true;
+            options.r3v=true;
+        } else if (argument == "--caustic-fog") {
+            options.causticFog = true;
         } else if (argument == "--r3v") {
             options.r3v = true;
         } else if (argument == "--laser") {
@@ -708,7 +717,7 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
         if (!options.antiAliasing && options.vulkan) options.antiAliasing = true;
     }
     if (options.inverseVoxelPixels>0 && !options.vulkan) return bad("--voxel-lod needs --renderer vulkan");
-    if (options.r3v && !options.vulkan) return bad("--r3v needs --renderer vulkan");
+    if ((options.r3v || options.causticFog) && !options.vulkan) return bad("--r3v needs --renderer vulkan");
     if (options.halfResolutionClouds && !options.vulkan) return bad("--cloud-resolution half needs --renderer vulkan");
     if (options.cloudSteps && !options.vulkan) return bad("--cloud-steps needs --renderer vulkan");
     if ((options.weather.value_or(0U) != 0U || !options.weatherDials.empty()) && !options.vulkan) return bad("--weather needs --renderer vulkan");
@@ -1280,6 +1289,11 @@ int run(int argc, char** argv) {
                           "gpu_scene_ms,gpu_cloud_ms,gpu_tonemap_ms,thread_mcycles\n";
     }
     // Opt-in fly camera, independent of gameplay and the saved scene camera.
+    auto emitters=options.lasers;
+    bool sunSheets=options.causticFog;
+    bool placed=!emitters.empty();
+    std::size_t beamIndex=0;
+    float beamStep=1;
     auto chosenLight = options.light; auto chosenSight = options.sight; // by option, then by key
     float autoWeatherShown = -1.0F;
     RenderEnvironment::LightKind shownLight{}; RenderEnvironment::Sight shownSight{};
@@ -1465,14 +1479,15 @@ int run(int argc, char** argv) {
         if (view.weather == ::rtp::atmo::WeatherPreset::Dusk && !options.sun)
             view.environment.sunDirection = {0.12F, 0.015F, -0.993F};
         LaserEmitter preview;
-        if (options.r3v) {
+        view.causticFog=sunSheets;
+        if (options.r3v || options.causticFog) {
             if (!(view.environment.volumetricFogDensityPerMeter > 0)) {
                 view.environment.volumetricFogDensityPerMeter = 0.045F;
                 view.environment.volumetricFogMaxDistanceMeters = 24.0F;
                 view.environment.volumetricFogHeightFalloffPerMeter = 0;
             }
-            view.lasers = options.lasers;
-            if (view.lasers.empty()) {
+            view.lasers = emitters;
+            if (options.r3v && view.lasers.empty() && !placed) {
                 const auto a = view.camera.position, b = view.camera.target;
                 const float x = b.x-a.x, y = b.y-a.y, z = b.z-a.z;
                 const float scale = 2.0F / std::max(std::hypot(x,y,z), 1.e-5F);
@@ -1480,7 +1495,11 @@ int run(int argc, char** argv) {
                 const Float3 right = h > 1.e-5F ? Float3{-z/h, 0, x/h} : Float3{1,0,0};
                 preview = {{a.x+x*scale-right.x, a.y+y*scale-0.3F, a.z+z*scale-right.z},
                            {right.x, 0.3F, right.z}, {0.1F, 3.0F, 8.0F}, 0.009F, 2.09F};
-                view.lasers = std::span(&preview, 1);
+                if (options.beamEdit) {
+                    emitters.push_back(preview);
+                    view.lasers=emitters;
+                    placed=true;
+                } else view.lasers = std::span(&preview, 1);
             }
         }
         if (options.cloudSteps) view.environment.cloudSteps = *options.cloudSteps;
@@ -1648,6 +1667,43 @@ int run(int argc, char** argv) {
                     if (event.key == "w") forwardKey = held; else if (event.key == "s") backKey = held;
                     else if (event.key == "a") leftKey = held; else if (event.key == "d") rightKey = held;
                     else if (event.key == "space") upKey = held; else if (event.key == "c") downKey = held;
+                }
+            }
+            if (options.beamEdit && event.type==platform::EventType::KeyDown) {
+                const auto& key=event.key;
+                bool handled=true;
+                if (key=="r") beamStep=-beamStep;
+                else if (key=="f") sunSheets=!sunSheets;
+                else if (key=="n" && emitters.size()<8) {
+                    const LaserEmitter copy=emitters.empty()?LaserEmitter{}:emitters[beamIndex];
+                    emitters.push_back(copy); beamIndex=emitters.size()-1;
+                } else if (key=="o") {
+                    std::cout<<"Beam arguments "<<(sunSheets?"--caustic-fog ":"");
+                    for (const auto& l:emitters)
+                        std::cout<<" --laser "<<l.origin.x<<','<<l.origin.y<<','<<l.origin.z<<','
+                            <<l.direction.x<<','<<l.direction.y<<','<<l.direction.z<<','
+                            <<l.power.x<<','<<l.power.y<<','<<l.power.z<<','<<l.width<<','<<l.range;
+                    std::cout<<std::endl;
+                } else if (!emitters.empty()) {
+                    auto& l=emitters[beamIndex];
+                    if (key=="tab") beamIndex=(beamIndex+1)%emitters.size();
+                    else if (key=="m") { emitters.erase(emitters.begin()+beamIndex); beamIndex=0; }
+                    else if (key=="x") l.origin.x+=beamStep*.1F;
+                    else if (key=="y") l.origin.y+=beamStep*.1F;
+                    else if (key=="z") l.origin.z+=beamStep*.1F;
+                    else if (key=="b") l.width=std::clamp(l.width+beamStep*.001F,.001F,1.F);
+                    else if (key=="p") l.power=multiply(l.power,std::pow(1.2F,beamStep));
+                    else if (key=="j" || key=="k" || key=="l") {
+                        Float3 d=normalize(l.direction);
+                        (key=="j"?d.x:key=="k"?d.y:d.z)+=.05F*beamStep;
+                        l.direction=normalize(d);
+                    } else handled=false;
+                } else handled=false;
+                if (handled) {
+                    host.set_window_title("DVE beams  "+std::to_string(emitters.empty()?0:beamIndex+1)+"/"+
+                        std::to_string(emitters.size())+(beamStep>0?"  +":"  -")+
+                        (sunSheets?"  sun on":"  sun off")+"  |  O prints settings");
+                    continue;
                 }
             }
             if (event.type == platform::EventType::KeyDown && (options.freeCamera || plants) && (event.key == "l" || event.key == "v")) {

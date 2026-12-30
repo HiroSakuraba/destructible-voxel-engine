@@ -19,6 +19,7 @@ namespace dve::player::shader_blobs {
 [[nodiscard]] std::span<const std::byte> player_rtp_volume_ps() noexcept;
 [[nodiscard]] std::span<const std::byte> player_fog_ps() noexcept;
 [[nodiscard]] std::span<const std::byte> player_r3v_ps() noexcept;
+[[nodiscard]] std::span<const std::byte> player_r3v_field_cs() noexcept;
 [[nodiscard]] std::span<const std::byte> player_screen_shadow_ps() noexcept;
 [[nodiscard]] std::span<const std::byte> player_wet_map_ps() noexcept;
 [[nodiscard]] std::span<const std::byte> player_lightning_vs() noexcept;

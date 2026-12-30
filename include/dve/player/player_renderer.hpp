@@ -65,6 +65,7 @@ struct PlayerRenderView {
     std::span<const render::CpuFogVolume> fogVolumes{};
     render::CpuFogSettings fogSettings{};
     std::span<const LaserEmitter> lasers{};
+    bool causticFog{}; // refracted sun ribbons through clear materials and ocean surfaces
     render::CpuSurfaceDetailSettings surfaceDetail{};
     const PrototypeHud* prototypeHud{};
     // A game's display, drawn over the finished picture; both or neither.

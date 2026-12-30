@@ -3832,6 +3832,32 @@
       ]
     },
     {
+      "name": "player_r3v_field_cs",
+      "source": "player_r3v_field_cs.hlsl",
+      "stage": "compute",
+      "entry": "main",
+      "profile": "cs_6_0",
+      "bindings": [
+        {
+          "name": "beams",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t0"
+        },
+        {
+          "name": "field",
+          "kind": "storage_buffer",
+          "access": "read_write",
+          "register": "u1"
+        }
+      ],
+      "threads": [
+        4,
+        4,
+        4
+      ]
+    },
+    {
       "name": "player_r3v_ps",
       "source": "player_r3v_ps.hlsl",
       "stage": "pixel",
@@ -3897,6 +3923,12 @@
           "kind": "sampled_texture",
           "access": "read",
           "register": "t6"
+        },
+        {
+          "name": "gBeamField",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t7"
         }
       ]
     },

@@ -21,6 +21,7 @@
 #include "dve/player/player_renderer.hpp"
 #include "dve/player/vulkan_player_renderer.hpp"
 #include "dve/voxel_object.hpp"
+#include "dve/water_volume.hpp"
 
 namespace {
 using namespace dve;
@@ -180,6 +181,61 @@ int run() {
     require(red() == baseline, "R3V zero power leaked");
     laserView.lasers = {};
     require(red() == baseline, "stale R3V after disabling");
+    std::array<LaserEmitter,4> batch{};
+    for (unsigned i=0;i<batch.size();++i) {
+        batch[i]=beam;
+        batch[i].origin.y=.6F+.25F*float(i);
+        batch[i].power={3,0,0};
+    }
+    laserView.lasers=batch;
+    const int cached=red();
+    require(cached>baseline+30 && red()==cached,"cached field mismatch");
+    for (auto& l:batch) l.power={};
+    require(red()==baseline,"stale cached field after power change");
+    laserView.lasers={};
+    // A clear block casts a sheet of sunlight into the fog below it.
+    VoxelObject prism{4};
+    for (int x=-6;x<6;++x) for (int z=-6;z<6;++z) for (int y=12;y<16;++y)
+        (void)prism.set_voxel({x,y,z},1);
+    auto clear=black;
+    clear[1].transmission=1;
+    clear[1].indexOfRefraction=1.52F;
+    GameRenderObject pane=objects[0];
+    pane.id=4; pane.voxels=&prism; pane.materials=clear;
+    laserView.objects=std::span(&pane,1);
+    laserView.environment.sunIntensity=6;
+    laserView.environment.sunDirection={.25F,1,.15F};
+    laserView.camera.position={0,1,4};
+    laserView.camera.target={0,.7F,0};
+    auto capture=[&](bool enabled,const char* name) {
+        laserView.causticFog=enabled;
+        require(gpu->render(laserView,&error) && gpu->present(&error),"caustic fog "+error);
+        const auto frame=*gpu->readback();
+        save(name,frame);
+        return frame;
+    };
+    const auto off=capture(false,"glass_off");
+    const auto on=capture(true,"glass_on");
+    const auto glassGap=gap(off,on);
+    std::cout<<"Glass beam mean difference "<<glassGap.mean<<'\n';
+    require(glassGap.mean>.001 && glassGap.gpu>glassGap.cpu,"missing glass ribbons");
+    require(gap(off,capture(false,"glass_reset")).mean==0,"stale glass ribbons");
+    laserView.objects={};
+    OceanField sea;
+    require(sea.set_preset(OceanPreset::Breeze),"ocean preset");
+    WaterVolumeSettings water;
+    laserView.waterVolume=&water; laserView.ocean=&sea;
+    laserView.environment.sunDirection={0,.5F,1};
+    laserView.camera.position={0,-1,-2};
+    laserView.camera.target={0,-3,-3};
+    laserView.camera.up={0,0,1};
+    const auto dry=capture(false,"water_off");
+    const auto wet=capture(true,"water_on");
+    std::cout<<"Water beam mean difference "<<gap(dry,wet).mean<<'\n';
+    require(gap(dry,wet).mean>.001,"missing underwater ribbons");
+    laserView.oceanTime=1.25;
+    const auto moved=capture(true,"water_moved");
+    require(gap(moved,wet).mean>.001,"frozen ocean lighting");
     // Refused like on the CPU
     std::vector<render::CpuFogVolume> many(33, clouds[1]);
     PlayerRenderView crowded = base;

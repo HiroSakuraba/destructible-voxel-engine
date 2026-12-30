@@ -349,7 +349,10 @@ LightPathResult follow_light_impl(const OpticalScene& scene, Float3 origin, Floa
     Float3 position = origin;
     Float3 dir = unit3(direction);
     float sinceInterface = 0.0F;
-    const auto current_ior = [&] { return media.empty() ? 1.0F : media.back().material->indexOfRefraction; };
+    const auto ior=[&](const VoxelMaterialDefinition* m) {
+        return std::max(1.F,m->indexOfRefraction+settings.iorOffset);
+    };
+    const auto current_ior = [&] { return media.empty() ? 1.0F : ior(media.back().material); };
     for (std::uint32_t interaction = 0; interaction <= settings.maximumInteractions; ++interaction) {
         const bool inVoxelMedium = !media.empty() && media.back().entry.voxelInstance >= 0;
         const auto hit = inVoxelMedium ? scene.trace_inside_voxels(media.back().entry, position, dir, settings.maximumDistance)
@@ -395,8 +398,8 @@ LightPathResult follow_light_impl(const OpticalScene& scene, Float3 origin, Floa
 
         const float n1 = current_ior();
         float n2 = 1.0F;
-        if (kind == Kind::Enter) n2 = next->indexOfRefraction;
-        else if (media.size() >= 2U) n2 = media[media.size() - 2U].material->indexOfRefraction;
+        if (kind == Kind::Enter) n2 = ior(next);
+        else if (media.size() >= 2U) n2 = ior(media[media.size() - 2U].material);
         Float3 normal = hit->shadingNormal;
         if (dot3(normal, dir) > 0.0F) normal = scale3(normal, -1.0F);
         const float cosI = std::clamp(-dot3(dir, normal), 0.0F, 1.0F);
@@ -405,6 +408,11 @@ LightPathResult follow_light_impl(const OpticalScene& scene, Float3 origin, Floa
         const float fresnel=.2126F*film.x+.7152F*film.y+.0722F*film.z;
         const auto refracted = refract_direction(dir, normal, n1 / n2);
         bool reflect = !refracted.has_value();
+        if (!sampled && !reflect && media.empty() && settings.reflection) {
+            const auto bounce=reflect_direction(dir,normal);
+            settings.reflection(settings.context,{add3(hit->position,scale3(bounce,settings.surfaceOffset)),
+                bounce,mul3(result.throughput,film),hit->distance,true});
+        }
         if (!reflect && sampled) reflect = uniform(state) < fresnel;
         if (reflect) {
             if(sampled && fresnel>0)result.throughput=mul3(result.throughput,scale3(film,1/fresnel));

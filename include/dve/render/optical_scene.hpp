@@ -107,6 +107,9 @@ struct LightPathSettings {
     // Optional observer for deterministic beam rendering. Includes the final escape.
     void (*segment)(void*, const LightPathSegment&){};
     void* context{};
+    // Optional air-side Fresnel branch at a transmissive interface.
+    void (*reflection)(void*, const LightPathSegment&){};
+    float iorOffset{}; // spectral sample, zero for the ordinary broadband path
 };
 struct LightPathResult {
     bool landed{};                 // reached a receiver

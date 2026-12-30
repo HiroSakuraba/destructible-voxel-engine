@@ -790,6 +790,7 @@ if(DVE_BUILD_RHI)
         src/render/image_denoiser.cpp
     src/render/octahedral_impostor.cpp
     src/render/spatiotemporal_noise.cpp
+    src/render/heightfield_gpu_sync.cpp
     src/render/vfx_gpu_executor.cpp
         src/render/brick_palette_rhi.cpp
         src/render/brick_palette_gpu_resolve.cpp
@@ -4299,6 +4300,40 @@ if(DVE_BUILD_TESTS AND DVE_BUILD_RHI)
             add_dependencies(dve_vfx_gpu_executor_tests dve_vfx_gpu_shader)
         endif()
         add_test(NAME dve_vfx_gpu_executor_tests COMMAND dve_vfx_gpu_executor_tests)
+        add_executable(dve_gpu_parity_suite_tests tests/test_gpu_parity_suite.cpp)
+        target_link_libraries(dve_gpu_parity_suite_tests PRIVATE dve::core dve::render_bridge dve::rhi_vulkan)
+        target_compile_definitions(dve_gpu_parity_suite_tests PRIVATE
+            DVE_NNTC_EVAL_SPV_PATH="${CMAKE_CURRENT_BINARY_DIR}/nntc_decode_eval_cs.spv"
+            DVE_IMPOSTOR_EVAL_SPV_PATH="${CMAKE_CURRENT_BINARY_DIR}/octahedral_impostor_eval_cs.spv")
+        if(DVE_DXC_EXECUTABLE)
+            add_custom_command(
+                OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/nntc_decode_eval_cs.spv"
+                COMMAND "${DVE_DXC_EXECUTABLE}" -spirv -T cs_6_0 -E main
+                    -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
+                    -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/shaders/nntc_decode_eval_cs.hlsl"
+                    -Fo "${CMAKE_CURRENT_BINARY_DIR}/nntc_decode_eval_cs.spv"
+                DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/nntc_decode_eval_cs.hlsl"
+                        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common/nntc_decode.hlsli"
+                        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common/live_bindings.hlsli"
+                VERBATIM)
+            add_custom_command(
+                OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/octahedral_impostor_eval_cs.spv"
+                COMMAND "${DVE_DXC_EXECUTABLE}" -spirv -T cs_6_0 -E main
+                    -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
+                    -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/shaders/octahedral_impostor_eval_cs.hlsl"
+                    -Fo "${CMAKE_CURRENT_BINARY_DIR}/octahedral_impostor_eval_cs.spv"
+                DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/octahedral_impostor_eval_cs.hlsl"
+                        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common/octahedral_impostor.hlsli"
+                        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common/live_bindings.hlsli"
+                VERBATIM)
+            add_custom_target(dve_fork_eval_shaders DEPENDS
+                "${CMAKE_CURRENT_BINARY_DIR}/nntc_decode_eval_cs.spv"
+                "${CMAKE_CURRENT_BINARY_DIR}/octahedral_impostor_eval_cs.spv")
+            add_dependencies(dve_gpu_parity_suite_tests dve_fork_eval_shaders)
+        endif()
+        add_test(NAME dve_gpu_parity_suite_tests COMMAND dve_gpu_parity_suite_tests)
     endif()
     add_executable(dve_octahedral_impostor_tests tests/test_octahedral_impostor.cpp)
     target_link_libraries(dve_octahedral_impostor_tests PRIVATE dve::render_bridge)
@@ -4374,6 +4409,23 @@ if(DVE_BUILD_TESTS AND DVE_BUILD_RHI)
     if(TARGET dve_rhi_vulkan)
         target_link_libraries(dve_atmosphere_gpu_tests PRIVATE dve::rhi_vulkan)
         target_compile_definitions(dve_atmosphere_gpu_tests PRIVATE DVE_ATMOSPHERE_HAS_VULKAN=1)
+    endif()
+    if(DVE_DXC_EXECUTABLE)
+        add_custom_command(
+            OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/atmosphere_sky_irradiance.spv"
+            COMMAND "${DVE_DXC_EXECUTABLE}" -spirv -fspv-target-env=vulkan1.1
+                -fvk-b-shift 0 0 -fvk-t-shift 16 0 -fvk-u-shift 32 0
+                -T cs_6_0 -E main
+                -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
+                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/atmosphere_sky_irradiance.hlsl"
+                -Fo "${CMAKE_CURRENT_BINARY_DIR}/atmosphere_sky_irradiance.spv"
+            DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/atmosphere_sky_irradiance.hlsl"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common/atmosphere.hlsli"
+            VERBATIM)
+        add_custom_target(dve_atmosphere_irradiance_shader DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/atmosphere_sky_irradiance.spv")
+        add_dependencies(dve_atmosphere_gpu_tests dve_atmosphere_irradiance_shader)
+        target_compile_definitions(dve_atmosphere_gpu_tests PRIVATE
+            DVE_ATMOSPHERE_IRRADIANCE_SPV_PATH="${CMAKE_CURRENT_BINARY_DIR}/atmosphere_sky_irradiance.spv")
     endif()
     add_test(NAME dve_atmosphere_gpu_tests COMMAND dve_atmosphere_gpu_tests)
     add_executable(dve_subsurface_translucency_tests tests/test_subsurface_translucency.cpp)

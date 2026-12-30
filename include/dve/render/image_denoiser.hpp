@@ -53,6 +53,18 @@ struct VulkanSharedDevice {
     bool float16{};
 };
 
+// Native VkBuffer handles (created with shaderDeviceAddress + transferSrc + transferDst) for
+// zero-copy GPU denoising via oidnNewSharedBufferFromVulkan + oidnExecuteVulkanFilterAsync.
+struct VulkanSharedSpatialIo {
+    std::uint32_t width{};
+    std::uint32_t height{};
+    void* colorBuffer{};
+    void* albedoBuffer{};
+    void* normalBuffer{};
+    void* outputBuffer{};
+    std::size_t bufferBytes{}; // width * height * 3 * sizeof(float)
+};
+
 class ImageDenoiser {
 public:
     // Null with a reason when the library is missing, is not version 3, or has no device to run on.
@@ -76,6 +88,11 @@ public:
     [[nodiscard]] bool has_vulkan_async() const noexcept;
     [[nodiscard]] bool has_vulkan_shared_buffer() const noexcept;
     [[nodiscard]] bool execute_vulkan_async(void* vkCommandBuffer, bool temporal = false, std::string* error = nullptr);
+    // Imports caller-owned Vulkan device-address buffers and commits an RTViewportSpatialDenoise
+    // filter for zero-copy GPU execution via execute_vulkan_shared_async().
+    [[nodiscard]] bool prepare_vulkan_shared_spatial(const VulkanSharedSpatialIo& io, float exposure = 1.0F,
+                                                     std::string* error = nullptr);
+    [[nodiscard]] bool execute_vulkan_shared_async(void* vkCommandBuffer, std::string* error = nullptr);
     [[nodiscard]] double last_milliseconds() const noexcept; // of the filter itself, without the copying
 
 private:

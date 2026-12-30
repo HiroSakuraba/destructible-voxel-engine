@@ -142,9 +142,20 @@ struct ImageDenoiser::Impl {
     // A filter and the memory its images live in; both stay while the size does
     struct Filter { Handle filter{}, memory{}; std::size_t width{}, height{}, outWidth{}, outHeight{}, bytes{}; bool exposed{}; };
     Filter still, moving;
+    struct SharedSpatial {
+        Handle filter{}, color{}, albedo{}, normal{}, output{};
+        VulkanSharedSpatialIo io{};
+    } sharedStill;
 
     void drop(Filter& f) { if (f.filter != nullptr) api.releaseFilter(f.filter); if (f.memory != nullptr) api.releaseBuffer(f.memory); f = {}; }
-    ~Impl() { if (device != nullptr) { drop(still); drop(moving); api.releaseDevice(device); } } // the library itself stays loaded: its threads may still be ending
+    void drop_shared() {
+        if (sharedStill.filter != nullptr) api.releaseFilter(sharedStill.filter);
+        for (Handle b : {sharedStill.color, sharedStill.albedo, sharedStill.normal, sharedStill.output}) {
+            if (b != nullptr) api.releaseBuffer(b);
+        }
+        sharedStill = {};
+    }
+    ~Impl() { if (device != nullptr) { drop_shared(); drop(still); drop(moving); api.releaseDevice(device); } } // the library itself stays loaded: its threads may still be ending
 
     bool fine(std::string* error) { const char* text = nullptr; if (api.getDeviceError(device, &text) == 0) return true; return fail(error, std::string("Open Image Denoise: ") + (text != nullptr ? text : "unknown problem")); }
 
@@ -184,6 +195,63 @@ bool ImageDenoiser::execute_vulkan_async(void* vkCommandBuffer, bool temporal, s
         return fail(error, "no prepared OIDN filter to execute asynchronously");
     }
     impl_->api.executeVulkanFilterAsync(f.filter, vkCommandBuffer);
+    return impl_->fine(error);
+}
+
+bool ImageDenoiser::prepare_vulkan_shared_spatial(const VulkanSharedSpatialIo& io, float exposure, std::string* error) {
+    if (!impl_->sharedVulkan || impl_->api.newSharedBufferFromVulkan == nullptr ||
+        impl_->api.executeVulkanFilterAsync == nullptr) {
+        return fail(error, "prepare_vulkan_shared_spatial requires an oidn3-vulkan shared device");
+    }
+    const std::size_t expectedBytes = static_cast<std::size_t>(io.width) * io.height * sizeof(Float3);
+    if (io.width == 0U || io.height == 0U || io.bufferBytes < expectedBytes ||
+        !io.colorBuffer || !io.albedoBuffer || !io.normalBuffer || !io.outputBuffer) {
+        return fail(error, "invalid VulkanSharedSpatialIo buffers or dimensions");
+    }
+    if (!(exposure >= 0.0F) || !std::isfinite(exposure)) {
+        return fail(error, "exposure must be finite and >= 0");
+    }
+    auto& s = impl_->sharedStill;
+    if (s.filter != nullptr &&
+        s.io.width == io.width && s.io.height == io.height &&
+        s.io.colorBuffer == io.colorBuffer && s.io.albedoBuffer == io.albedoBuffer &&
+        s.io.normalBuffer == io.normalBuffer && s.io.outputBuffer == io.outputBuffer) {
+        return true;
+    }
+    impl_->drop_shared();
+    s.io = io;
+    s.color = impl_->api.newSharedBufferFromVulkan(impl_->device, io.colorBuffer, expectedBytes);
+    s.albedo = impl_->api.newSharedBufferFromVulkan(impl_->device, io.albedoBuffer, expectedBytes);
+    s.normal = impl_->api.newSharedBufferFromVulkan(impl_->device, io.normalBuffer, expectedBytes);
+    s.output = impl_->api.newSharedBufferFromVulkan(impl_->device, io.outputBuffer, expectedBytes);
+    s.filter = impl_->api.newFilter(impl_->device, "RTViewportSpatialDenoise");
+    if (!s.color || !s.albedo || !s.normal || !s.output || !s.filter) {
+        (void)impl_->fine(error);
+        impl_->drop_shared();
+        return false;
+    }
+    const std::size_t w = io.width, h = io.height;
+    impl_->api.setFilterImage(s.filter, "color", s.color, kFloat3, w, h, 0U, 0U, 0U);
+    impl_->api.setFilterImage(s.filter, "albedo", s.albedo, kFloat3, w, h, 0U, 0U, 0U);
+    impl_->api.setFilterImage(s.filter, "normal", s.normal, kFloat3, w, h, 0U, 0U, 0U);
+    impl_->api.setFilterImage(s.filter, "output", s.output, kFloat3, w, h, 0U, 0U, 0U);
+    if (exposure > 0.0F) impl_->api.setFilterFloat(s.filter, "exposure", exposure);
+    impl_->api.commitFilter(s.filter);
+    if (!impl_->fine(error)) {
+        impl_->drop_shared();
+        return false;
+    }
+    return true;
+}
+
+bool ImageDenoiser::execute_vulkan_shared_async(void* vkCommandBuffer, std::string* error) {
+    if (impl_->api.executeVulkanFilterAsync == nullptr) {
+        return fail(error, "loaded Open Image Denoise library does not export oidnExecuteVulkanFilterAsync");
+    }
+    if (vkCommandBuffer == nullptr || impl_->sharedStill.filter == nullptr) {
+        return fail(error, "execute_vulkan_shared_async requires a non-null VkCommandBuffer and prepared shared filter");
+    }
+    impl_->api.executeVulkanFilterAsync(impl_->sharedStill.filter, vkCommandBuffer);
     return impl_->fine(error);
 }
 

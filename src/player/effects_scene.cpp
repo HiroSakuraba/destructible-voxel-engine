@@ -400,6 +400,13 @@ bool EffectsScene::build(const PlayerRenderView& view, const RenderEnvironment& 
             objects.push_back(row(in.cellMeters, 0.0F));
             objects.push_back({static_cast<std::uint32_t>(in.objectId & 0xFFFFFFFFU), static_cast<std::uint32_t>(in.objectId >> 32U), 0U, 0U});
         }
+        else if (view.ground && in.objectId != 0 && asset.deformation == 0U) {
+            objectRow = static_cast<std::uint32_t>(objects.size());
+            objects.push_back({0U,0U,0U,kNone});
+            objects.push_back({});
+            objects.push_back(row(0.1F,0.1F,0.1F,1.F));
+            objects.push_back({static_cast<std::uint32_t>(in.objectId), static_cast<std::uint32_t>(in.objectId >> 32U), 0U, 0U});
+        }
         std::vector<std::uint32_t> materialsHere;
         const auto add_surface = [&](std::uint32_t materialIndex) {
             materialsHere.push_back(materialIndex);
@@ -689,6 +696,7 @@ bool EffectsScene::build(const PlayerRenderView& view, const RenderEnvironment& 
         const auto tiles = put(ground.tiles);
         f[5][3] = static_cast<std::uint32_t>(f.size());
         f.push_back({table, pages, cells, tiles});
+        f.push_back(row(ground.blend,ground.seam.x,ground.seam.y,ground.seam.z));
     }
 
     const auto old = [&](const auto& e) { return e.second.used + 120U < call_; };

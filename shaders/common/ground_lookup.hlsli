@@ -70,16 +70,31 @@ float GroundHeight(uint tile, float2 uv) {
     return print.y - print.x;
 }
 
-void ApplyGround(inout ExtraSurface s, uint owner, float3 position, float3 normal,
+// Shared world coordinates keep the fine and broad soil patterns continuous across assets.
+float GroundGrain(float2 p) {
+    const uint2 i = uint2(int2(floor(p)));
+    uint4 h = (i.x + uint4(0,1,0,1))*1597334677u + (i.y + uint4(0,0,1,1))*3812015801u;
+    h = (h ^ (h >> 16u)) * 2246822519u;
+    const float4 v = float4(h >> 8u) / 16777216.0F;
+    const float2 f = smoothstep(0.0F.xx,1.0F.xx,frac(p));
+    return lerp(lerp(v.x,v.y,f.x),lerp(v.z,v.w,f.x),f.y);
+}
+
+void ApplyGround(inout ExtraSurface s, uint owner, float3 position, float3 worldPosition, float3 normal,
                  float3x3 rotation, float footprint, out float2 trafficHeading) {
     trafficHeading = 0.0F.xx;
     const uint object = FrameRow(0u).y + owner;
     const float3 scale = FrameFloat(object + 2u).xyz;
     if (any(scale <= 0.0F)) return;
     const float3 a = abs(normal);
-    const uint axis = a.x > a.y && a.x > a.z ? 0u : (a.y > a.z ? 1u : 2u);
-    const uint face = axis * 2u + (normal[axis] > 0.0F ? 0u : 1u);
-    const float3 v = position / scale - normal * 0.5F;
+    const bool mesh = FrameFloat(object + 2u).w > 0.F;
+    if (mesh && a.y < 0.5F) return;
+    const uint axis = mesh ? 1u : (a.x > a.y && a.x > a.z ? 0u : (a.y > a.z ? 1u : 2u));
+    const uint face = mesh ? 2u : axis * 2u + (normal[axis] > 0.0F ? 0u : 1u);
+    float3 v = position / scale;
+    if (mesh) {
+        v.y += dot(frac(v.xz)-0.5F,normal.xz)/normal.y - 0.5F;
+    } else v -= normal * 0.5F;
     const GroundCellGpu c = GroundCellAt(FrameRow(object + 3u).xy, int3(floor(v)), face);
     if (!c.found) return;
     const float2 uv = frac(axis == 0u ? v.zy : (axis == 1u ? v.xz : v.xy));
@@ -96,6 +111,20 @@ void ApplyGround(inout ExtraSurface s, uint owner, float3 position, float3 norma
                            (axis == 1u ? float3(slope.x, 0, slope.y) : float3(slope, 0));
         const float visible = 1.0F - smoothstep(0.1F, 0.5F, footprint / min(meters.x, meters.y));
         s.normal = normalize(s.normal - visible * mul(rotation, tilt));
+    }
+    const float4 setup = FrameFloat(FrameRow(5u).w+1u);
+    const float blend = setup.x;
+    if (blend > 0.F && face == 2u) {
+        const float2 p = worldPosition.xz;
+        const float broad = GroundGrain(p*1.7F);
+        const float grit = lerp(GroundGrain(p*39.F),0.5F,saturate(footprint*39.F));
+        const float distanceToJoin = abs(dot(setup.yzw,float3(p,1.F)));
+        const float join = any(setup.yz != 0.F) ? 1.F-smoothstep(0.08F,0.65F+0.7F*broad,distanceToJoin) : 0.F;
+        const float mask = lerp(blend * smoothstep(0.14F,0.8F,broad*0.73F + grit*0.27F + c.traffic*0.25F),1.F,join);
+        s.normal = normalize(lerp(s.normal,float3(0,1,0),join*0.6F));
+        s.baseColor = lerp(s.baseColor,lerp(float3(0.075,0.044,0.022),float3(0.36,0.245,0.13),grit),mask);
+        s.roughness = lerp(s.roughness,0.93F-0.2F*grit,mask);
+        s.metallic *= 1.F-mask;
     }
     const GroundSnowLook snow = GroundSnowShade(c.snow, c.snowDepth);
     const float cover = saturate(c.snowDepth / 0.03F);

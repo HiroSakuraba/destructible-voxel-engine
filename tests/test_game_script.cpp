@@ -7,6 +7,9 @@
 #include <memory>
 
 #include "dve/scene_looks.hpp"
+#include "dve/geometry_build.hpp"
+#include "dve/ground_fields.hpp"
+#include "dve/polygon_asset.hpp"
 #include "dve/dvox.hpp"
 #include "dve/camera_sequence.hpp"
 #include "dve/game_script.hpp"
@@ -33,6 +36,47 @@ using namespace dve;
         return false;
     }
     return true;
+}
+
+void test_mesh_ground_tools() {
+    if (!geometry_kind_supported(GeometryKind::Polygon)) return;
+    GameWorld world(std::make_unique<ReferenceRigidBodyWorld>());
+    CookedPolygonAsset mesh;
+    mesh.materials.resize(1);
+    mesh.materialBindings.resize(1);
+    mesh.materials[0].name = "Garden soil";
+    mesh.vertices = {{{-1,0,-1}},{{-1,0,1}},{{1,0,1}},{{1,0,-1}}};
+    mesh.indices = {0,1,2,0,2,3};
+    mesh.submeshes.push_back({"floor",0,6,0});
+    mesh.bounds = {{-1,0,-1},{1,0,1}};
+    std::string error;
+    const auto id = world.spawn_cooked_polygon_asset(std::move(mesh),"floor",make_rigid_transform({2,1,3},{}),false,false,&error);
+    if (!id) std::cerr << error << "\n";
+    CHECK(id != kInvalidGameObjectId);
+    GameScriptHost host(world);
+    CHECK(run_ok(host,R"(
+        world.ground_patch(2,1,3,8)
+        world.ground_preset("snow")
+        world.ground_blend(0.7,2,3,0,0.5)
+        local s = world.ground_step(1.95,1,3.05)
+        assert(s and s.snowDepth>0.02 and s.traffic>0)
+        local opt = {x=2,y=1,z=3,seed=17,radius=0.75,count=12,spacing=0.2}
+        local a,b = world.ground_scatter(opt),world.ground_scatter(opt)
+        assert(#a==12 and #a==#b)
+        for i,p in ipairs(a) do
+            assert(p.position.x==b[i].position.x and p.yaw==b[i].yaw)
+            assert(p.position.y==1 and p.scale>=0.79 and p.scale<=1.21)
+        end
+        opt.kind=250
+        assert(#world.ground_scatter(opt)==0)
+        world.ground_preset("dry")
+        assert(world.ground_at(1.95,1,3.05).snowDepth==0)
+    )","mesh_ground"));
+    GroundGpuMirror mirror;
+    world.ground_mirror(mirror);
+    CHECK(mirror.blend == 0.7F && mirror.seam.x == 2.F && mirror.seam.z == -4.F && !mirror.cells.empty());
+    CHECK(world.destroy_object(id));
+    CHECK(!world.ground_at({2,1,3}).hit);
 }
 
 void test_syntax_and_runtime_errors() {
@@ -1157,6 +1201,7 @@ void test_looks_from_lua() {
 int main() {
     test_looks_from_lua();
     test_kinds_of_light_and_sight();
+    test_mesh_ground_tools();
     test_syntax_and_runtime_errors();
     test_spawn_and_position_roundtrip();
     test_find_by_name_and_tag_from_lua();

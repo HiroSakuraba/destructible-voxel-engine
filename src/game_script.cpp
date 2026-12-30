@@ -469,6 +469,89 @@ int l_ground_step(lua_State* L) {
     return push_ground(L, world_from_state(L).ground_step(step));
 }
 
+int l_ground_preset(lua_State* L) {
+    const std::string_view name = luaL_checkstring(L,1);
+    GroundWeatherSegment weather{};
+    unsigned duration = 60;
+    const char* sky = "calm";
+    if (name == "rain") { weather = {0,180,0,10,0}; sky = "rain"; }
+    else if (name == "storm") { weather = {0,255,0,8,0}; sky = "storm"; }
+    else if (name == "snow") { weather = {0,0,255,-6,0}; duration = 1800; }
+    else if (name == "thaw") { weather = {0,0,0,12,180}; duration = 3600; }
+    else if (name == "dry") { weather = {0,0,0,24,255}; duration = 86400; }
+    else return luaL_argerror(L,1,"expected dry, rain, storm, snow or thaw");
+    const auto seconds = static_cast<unsigned>(ground_number(L,2,static_cast<float>(duration),0,86400));
+    auto& settings = impl_from_state(L)->environment.weather;
+    settings.sky = find_weather_sky(sky).value_or(0U);
+    settings.rain = weather.rain / 255.F;
+    world_from_state(L).ground_preview(weather,seconds);
+    return 0;
+}
+
+int l_ground_blend(lua_State* L) {
+    const float amount = ground_number(L,1,0.75F,0,1);
+    Float3 seam{};
+    if (!lua_isnoneornil(L,2)) {
+        const float x = ground_number(L,2,0,-1e5F,1e5F);
+        const float z = ground_number(L,3,0,-1e5F,1e5F);
+        const float yaw = ground_number(L,4,0,-360,360)*0.01745329252F;
+        const float width = ground_number(L,5,0.5F,0.01F,1000);
+        seam.x = std::cos(yaw)/width;
+        seam.y = -std::sin(yaw)/width;
+        seam.z = -x*seam.x-z*seam.y;
+    }
+    world_from_state(L).ground_blend(amount,seam);
+    return 0;
+}
+
+// Generate before instancing so the first prop cannot intercept the next placement ray.
+int l_ground_scatter(lua_State* L) {
+    luaL_checktype(L,1,LUA_TTABLE);
+    const auto option = [L](const char* key, float fallback, float low, float high) {
+        lua_getfield(L,1,key);
+        const float value = ground_number(L,-1,fallback,low,high);
+        lua_pop(L,1);
+        return value;
+    };
+    const Float3 center{option("x",0,-1e5F,1e5F),option("y",0,-1e5F,1e5F),option("z",0,-1e5F,1e5F)};
+    const float radius = option("radius",2,0.01F,1000);
+    const float spacing = option("spacing",0.25F,0,1000);
+    const float probe = option("probe",4,0.01F,100);
+    const float slope = std::cos(option("slope",35,0,90)*0.01745329252F);
+    const float maxWater = option("water",0.005F,0,100);
+    const float traffic = option("traffic",1,0,1);
+    const float minScale = option("min_scale",0.8F,0.001F,100);
+    const float maxScale = option("max_scale",std::max(minScale,1.2F),minScale,100);
+    const int kind = static_cast<int>(option("kind",-1,-1,255));
+    const int count = static_cast<int>(option("count",32,0,512));
+    auto state = static_cast<std::uint32_t>(option("seed",1,0,16777215));
+    auto random = [&]() {
+        state = state*1664525U + 1013904223U;
+        return static_cast<float>(state >> 8U) / 16777216.F;
+    };
+    std::array<Float3,512> points{};
+    int accepted = 0;
+    lua_createtable(L,count,0);
+    for (int i=0; i<count*16 && accepted<count; ++i) {
+        const float dx = 2*random()-1, dz = 2*random()-1;
+        if (dx*dx+dz*dz>1) continue;
+        const Float3 p{center.x+radius*dx,center.y,center.z+radius*dz};
+        if (std::any_of(points.begin(),points.begin()+accepted,[&](Float3 q) {
+            const float x = p.x-q.x, z = p.z-q.z;
+            return x*x+z*z < spacing*spacing;
+        })) continue;
+        const auto hit = world_from_state(L).ground_at(p,probe);
+        if (!hit.hit || hit.normal.y<slope || hit.puddleMeters>maxWater || hit.traffic>traffic ||
+            (kind>=0 && static_cast<int>(hit.step.kind)!=kind)) continue;
+        points[accepted++] = hit.position;
+        push_ground(L,hit);
+        lua_pushnumber(L,360*random()); lua_setfield(L,-2,"yaw");
+        lua_pushnumber(L,minScale+(maxScale-minScale)*random()); lua_setfield(L,-2,"scale");
+        lua_rawseti(L,-2,accepted);
+    }
+    return 1;
+}
+
 int l_ground_weather(lua_State* L) {
     GroundWeatherSegment w;
     w.rain = static_cast<std::uint8_t>(255 * ground_number(L, 1, 0, 0, 1));
@@ -3327,6 +3410,9 @@ constexpr luaL_Reg kWorldFunctions[] = {
     {"ground_at", l_ground_at},
     {"ground_step", l_ground_step},
     {"ground_weather", l_ground_weather},
+    {"ground_preset", l_ground_preset},
+    {"ground_blend", l_ground_blend},
+    {"ground_scatter", l_ground_scatter},
     {"ground_traffic", l_ground_traffic},
     {"ground_patch", l_ground_patch},
     {"rig_info", l_rig_info},

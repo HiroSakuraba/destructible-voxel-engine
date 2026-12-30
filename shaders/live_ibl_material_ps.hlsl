@@ -397,7 +397,7 @@ float4 main(float4 position : SV_Position, float3 worldPosition : TEXCOORD0,
         const uint owner = FrameRow(SurfaceRow(surface) + 12u).w;
         const float3 eye = gCameraWorldPosition.xyz - worldPosition;
         if (FrameRow(5u).w != 0u && owner != kNoRow)
-            ApplyGround(s, owner, objectPosition, normalize(mul(transpose((float3x3)gObjectToWorld), faceNormal)),
+            ApplyGround(s, owner, objectPosition, worldPosition, normalize(mul(transpose((float3x3)gObjectToWorld), faceNormal)),
                         (float3x3)gObjectToWorld, wearBlur, trafficHeading);
         if (FrameRow(1u).y != 0u && owner != kNoRow) ApplySurfaceMarks(s, FrameRow(FrameRow(0u).y + owner + 3u).xy, objectPosition, length(eye) * FrameFloat(5u).x);
         if (FrameRow(0u).w != 0u) {

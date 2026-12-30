@@ -362,6 +362,8 @@ public:
     [[nodiscard]] GroundSample ground_at(Float3 position, float probeMeters = 1.5F) const;
     [[nodiscard]] GroundSample ground_step(const GroundStep& step, float probeMeters = 1.5F);
     void ground_weather(GroundWeatherSegment weather, bool fromEnvironment = false);
+    void ground_preview(GroundWeatherSegment weather, unsigned seconds);
+    void ground_blend(float amount, Float3 seam = {});
     struct GroundSound { Float3 position; StepAudio audio; };
     [[nodiscard]] std::span<const GroundSound> ground_sounds() const { return groundSounds_; }
     void clear_ground_sounds() { groundSounds_.clear(); }
@@ -763,6 +765,9 @@ private:
     std::unique_ptr<GroundFields> groundFields_;
     std::vector<GroundSound> groundSounds_;
     bool explicitGroundWeather_{};
+    std::uint64_t groundOffset_{};
+    float groundBlend_{};
+    Float3 groundSeam_{};
     GroundFields& ensure_ground_fields();
     [[nodiscard]] GameObjectId spawn_polygon_object(
         std::shared_ptr<const SharedPolygon> geometry, std::shared_ptr<const RiggedModelAsset> rig, std::string name,

@@ -487,7 +487,7 @@ ReSTIRFrameOutput ReSTIRPathTracer::render_frame(const PtScene& scene, const PtC
 
     // 2. Direct Illumination: ReSTIR DI (Candidate RIS + Temporal Reuse) or Naive 1-spp NEE
     std::vector<ReSTIRReservoir> diTemp(nPixels);
-    std::vector<Float3> directLight(nPixels, {});
+    std::vector<Float3> directLight(nPixels, Float3{});
 
     for (std::size_t idx = 0; idx < nPixels; ++idx) {
         const auto& gp = gbuf[idx];
@@ -588,7 +588,7 @@ ReSTIRFrameOutput ReSTIRPathTracer::render_frame(const PtScene& scene, const PtC
 
     // 4. Multi-Bounce Indirect GI + World-Space Radiance Hash Cache + Adaptive SPP
     std::vector<ReSTIRReservoir> giTemp(nPixels);
-    std::vector<Float3> indirectLight(nPixels, {});
+    std::vector<Float3> indirectLight(nPixels, Float3{});
     double sppSum = 0.0;
 
     for (std::size_t idx = 0; idx < nPixels; ++idx) {

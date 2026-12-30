@@ -220,6 +220,61 @@ bool restore(Scene& scene, const GameSaveData& data, GameWorldRestoreReport* rep
 
 // v5: optics (glass, water) of inline materials travel in the optional dve.material_optics
 // section; saves without optics do not get the section.
+void test_ground_history() {
+    const Assets assets=make_assets();
+    GameSaveCodec codec(file_reader());
+    int fires=0;
+    Scene a=boot(assets,Physics3DBackend::Reference,&fires);
+    Scene b=boot(assets,Physics3DBackend::Reference,&fires);
+    CookedVoxelAsset slab;
+    slab.voxelSizeMeters=0.1F;
+    slab.materials.resize(2);
+    slab.materials[1]=material("Soil",1600.F,{.2F,.1F,.05F,1});
+    for (int x=-10;x<10;++x) for (int z=-10;z<10;++z) slab.object.set_voxel({x,0,z},1);
+    const auto id=a.world->spawn_cooked_asset(std::move(slab),"Farm",make_rigid_transform({20,0,20},{}),false);
+    CHECK(id!=kInvalidGameObjectId);
+    a.world->ground_area({20,.1F,20},.9F,.4F,.1F);
+    a.world->ground_preview({0,0,255,-6,0},1800);
+    GroundStep foot;
+    foot.worldPosition={20.15F,.1F,20.05F};
+    CHECK(a.world->ground_step(foot).traffic>0);
+    a.world->ground_tire({19.5F,.1F,19.4F},{19.5F,.1F,20.6F},.22F,440);
+    a.world->ground_transition({0,255,0,8,0},4);
+    for(int i=0;i<120;++i) a.world->tick(kDt);
+    const auto rain=a.world->ground_climate().current.rain;
+    CHECK(rain>120 && rain<135);
+    std::string error;
+    auto data=capture(a);
+    auto document=codec.to_document(data,nullptr,&error);
+    CHECK(document && document->sections.contains("dve.ground"));
+    if (document && document->sections.contains("dve.ground")) {
+        auto& payload=document->sections.at("dve.ground");
+        payload.resize(payload.size()/2);
+        CHECK(!codec.from_document(*document,&error));
+        document->sections.erase("dve.ground");
+        const auto legacy=codec.from_document(*document,&error);
+        CHECK(legacy && !legacy->world.ground);
+    }
+    auto bytes=codec.encode(data,nullptr,&error);
+    CHECK(bytes);
+    if(!bytes) {std::cerr<<error;return;}
+    auto saved=codec.decode(*bytes,nullptr,&error);
+    CHECK(saved);
+    if(!saved){std::cerr<<error;return;}
+    CHECK(restore(b,*saved));
+    CHECK(b.world->ground_climate().current.rain==rain);
+    CHECK(b.world->ground_sounds().empty());
+    for(int i=0;i<130;++i){a.world->tick(kDt);b.world->tick(kDt);}
+    CHECK(b.world->ground_climate().current.rain==255);
+    const auto original=a.world->ground_at(foot.worldPosition);
+    const auto loaded=b.world->ground_at(foot.worldPosition);
+    CHECK(loaded.traffic>0 && loaded.traffic==original.traffic);
+    CHECK(loaded.snowDepthMeters>0 && loaded.snowDepthMeters==original.snowDepthMeters);
+    GroundGpuMirror ma,mb;
+    a.world->ground_mirror(ma); b.world->ground_mirror(mb);
+    CHECK(!ma.tiles.empty() && ma.tiles==mb.tiles && ma.cells==mb.cells);
+}
+
 void test_material_optics() {
     const Assets assets = make_assets();
     GameSaveCodec codec(file_reader());
@@ -1553,6 +1608,7 @@ void test_script_state_v3_fog_height() {
 } // namespace
 
 int main() {
+    test_ground_history();
     test_material_optics();
     test_material_sheen();
     test_material_iridescence();

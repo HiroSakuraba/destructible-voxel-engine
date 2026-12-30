@@ -452,14 +452,30 @@ GroundSample GameWorld::ground_step(const GroundStep& step, float probeMeters) {
 
 void GameWorld::ground_weather(GroundWeatherSegment weather, bool fromEnvironment) {
     if (fromEnvironment && (explicitGroundWeather_ || (!groundFields_ && !weather.rain && !weather.snowfall))) return;
-    if (!fromEnvironment) explicitGroundWeather_ = true;
+    if (!fromEnvironment) {
+        transition_ = {};
+        explicitGroundWeather_ = true;
+    }
     auto& fields = ensure_ground_fields();
     weather.startSecond = fields.now();
     fields.set_weather(weather);
 }
 
+void GameWorld::ground_transition(GroundWeatherSegment target, float seconds) {
+    auto& fields=ensure_ground_fields();
+    const auto from=fields.weather();
+    explicitGroundWeather_=true;
+    transition_={from,target,from,0.F,std::clamp(seconds,0.F,86400.F),true};
+    if (transition_.duration==0) {
+        target.startSecond=fields.now();
+        fields.set_weather(target);
+        transition_.current=target;
+    }
+}
+
 void GameWorld::ground_preview(GroundWeatherSegment weather, unsigned seconds) {
-    ground_weather(weather);
+    // Keep the instant preview's sky and rainfall in the same save state as fades.
+    ground_transition(weather, 0.F);
     groundOffset_ += std::min(seconds, 86400U);
     ensure_ground_fields();
 }
@@ -3034,6 +3050,19 @@ void GameWorld::advance_world_clock(float fixedDeltaSeconds) {
     tickCount_ = saturating_time_add(tickCount_, 1U);
     if (groundFields_) {
         groundFields_->set_now(groundOffset_ + static_cast<std::uint64_t>(elapsed_seconds()));
+        auto& tr=transition_;
+        if (tr.active && tr.elapsed<tr.duration) {
+            tr.elapsed=std::min(tr.duration,tr.elapsed+fixedDeltaSeconds);
+            const float t=tr.elapsed/tr.duration;
+            const float weight=t*t*(3.F-2.F*t);
+            auto mix=[weight](auto a,auto b) {
+                return static_cast<decltype(a)>(std::lround(a+(b-a)*weight));
+            };
+            tr.current={groundFields_->now(),mix(tr.from.rain,tr.target.rain),
+                        mix(tr.from.snowfall,tr.target.snowfall),mix(tr.from.airCelsius,tr.target.airCelsius),
+                        mix(tr.from.sun,tr.target.sun)};
+            groundFields_->set_weather(tr.current);
+        }
         groundFields_->tick(GroundAdapter(*this), {});
     }
 
@@ -3327,6 +3356,15 @@ GameWorldSaveState GameWorld::capture_save_state() const {
     }
     for (const auto& [id, pool] : pools_)
         state.pools.push_back({id, pool.name, static_cast<std::uint64_t>(pool.capacity), pool.freeIds});
+    if (groundFields_) {
+        state.ground=std::make_shared<GroundFields>(*groundFields_);
+        state.transition=transition_;
+        state.groundOverride=explicitGroundWeather_;
+        state.groundOffset=groundOffset_;
+        state.groundFinish=groundFinish_;
+        state.groundBlend=groundBlend_;
+        state.groundSeam=groundSeam_;
+    }
     state.surfaceMarks.assign(surfaceMarks_.marks().begin(), surfaceMarks_.marks().end());
     state.surfaceMarkSettings = surfaceMarks_.settings();
     state.nextSurfaceMarkSeed = surfaceMarks_.next_seed();
@@ -3761,13 +3799,14 @@ bool GameWorld::restore_save_state(const GameWorldSaveState& state, GameWorldRes
     }
     presentationPrevious_.clear();
     tickCount_ = state.integerClock ? state.tickCount : timer_ticks(state.elapsedSeconds, state.fixedDeltaSeconds);
-    groundFields_.reset();
+    groundFields_=state.ground ? std::make_unique<GroundFields>(*state.ground) : nullptr;
     groundSounds_.clear();
-    explicitGroundWeather_ = false;
-    groundOffset_ = 0;
-    groundFinish_ = {0,0,0,-1};
-    groundBlend_ = 0;
-    groundSeam_ = {};
+    transition_=state.transition;
+    explicitGroundWeather_=state.groundOverride;
+    groundOffset_=state.groundOffset;
+    groundFinish_=state.groundFinish;
+    groundBlend_=state.groundBlend;
+    groundSeam_=state.groundSeam;
     fixedDeltaSeconds_ = state.fixedDeltaSeconds;
 
     GameObjectId highestObject = 0U;

@@ -446,6 +446,16 @@ RenderEnvironment PlayerApp::environment(float interpolationAlpha) const {
     result = impl_->session.script->environment();
 #endif
   if (impl_->session.world) {
+    const auto& climate=impl_->session.world->ground_climate();
+    if (climate.active) {
+        const auto& w=climate.current;
+        const float intensity=std::max(w.rain,w.snowfall)/255.F;
+        result.weather.rain=w.rain/255.F;
+        result.weather.temperature=static_cast<float>(w.airCelsius);
+        result.weather.cover=0.5F+intensity;
+        result.weather.darkness=0.7F+0.65F*intensity;
+        result.weather.sky=find_weather_sky(w.rain>220?"storm":w.rain>64?"rain":"calm").value_or(0U);
+    }
     for (auto id :
          impl_->session.world->find_by_component(kSceneLightComponent)) {
       const auto *components = impl_->session.world->components(id);

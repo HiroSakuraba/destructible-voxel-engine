@@ -10,3 +10,4 @@ bind.ground_storm=key:3
 bind.ground_snow=key:4
 bind.ground_thaw=key:5
 bind.ground_mix=key:6
+bind.ground_timing=key:7

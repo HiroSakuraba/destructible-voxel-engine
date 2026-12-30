@@ -41,7 +41,7 @@ for line in Path(__file__).with_name("ground_environments.txt").read_text(encodi
                    group=="Industrial" or name in ("Mountain pass","Deep powder","Muddy riverbank","Wet pavement"))
 
 LIBRARY = ROOT.parent / "GroundLibrary"
-DEFAULTS = dict(primary="", secondary="", mask="9"*1024, habitat="Any", cluster=0, traffic=100)
+DEFAULTS = dict(fade=0, primary="", secondary="", mask="9"*1024, habitat="Any", cluster=0, traffic=100)
 HABITATS = ("Any","Damp","Dry","Flat","Rocky")
 
 def asset(name):
@@ -79,6 +79,9 @@ def validate(values):
     cfg = {**DEFAULTS,**values}
     if cfg["habitat"] not in HABITATS or not re.fullmatch("[0-9]{1024}",cfg["mask"]):
         raise ValueError("Invalid habitat or density map.")
+    cfg["fade"]=int(cfg["fade"])
+    if not 0<=cfg["fade"]<=300:
+        raise ValueError("Weather fade must be 0 to 300 seconds.")
     for k in ("cluster","traffic"):
         cfg[k]=int(cfg[k])
         if not 0<=cfg[k]<=100:
@@ -123,11 +126,13 @@ def layer(values):
     seconds={"Fresh snowfall":1260,"Deep powder":7200,"Frozen tundra":540}
     duration=seconds.get(c["profile"]) if c["weather"]=="snow" else None
     delay=f",{duration}" if duration else ""
+    weather_call = ('    world.ground_transition("{weather}",{fade})'.format(**c) if c["fade"] else
+                    '    world.ground_preset("{weather}"{delay})'.format(delay=delay,**c))
     lines = [BEGIN, "local groundStudioStrength={blend}".format(**c), "do",
              "    local x,y,z,r = {x},{y},{z},{radius}".format(**c),
              "    world.ground_area(x,y,z,r+0.05,{feather})".format(**c),
              *style,
-             '    world.ground_preset("{weather}"{delay})'.format(delay=delay,**c),
+             weather_call,
              "    local lane=x-math.min(1.35,r*0.65)\n    world.ground_blend(groundStudioStrength)".format(**c),
              "    world.ground_clear()",
              "    local sites = world.ground_scatter{{x=x,y=y,z=z,radius=r,probe=8,count=COUNT,seed={seed},spacing={spacing},slope={slope},water=0.005}}".format(**c).replace("COUNT",str(min(512,c['rocks']+c['grass']))),
@@ -296,6 +301,8 @@ class Studio:
         ttk.Entry(left,textvariable=self.vars["seed"],width=17).grid(row=10,column=1)
         ttk.Checkbutton(left,text="Add a tire track",variable=self.vars["tracks"]).grid(row=11,column=0,columnspan=2,sticky="w")
         ttk.Checkbutton(left,text="Leave a walking path",variable=self.vars["path"]).grid(row=12,column=0,columnspan=2,sticky="w")
+        ttk.Label(left,text="Fade (seconds)").grid(row=13,column=0,sticky="w")
+        ttk.Spinbox(left,from_=0,to=300,textvariable=self.vars["fade"],width=12).grid(row=13,column=1)
         self.preview=tk.Label(right,text="DVE  /  VULKAN",fg=a,bg="#0c1b20",width=640,height=360,compound="center")
         self.image=tk.PhotoImage(width=640,height=360)
         self.preview.configure(image=self.image,bd=0)

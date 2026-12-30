@@ -470,7 +470,7 @@ int l_ground_step(lua_State* L) {
     return push_ground(L, world_from_state(L).ground_step(step));
 }
 
-int l_ground_preset(lua_State* L) {
+int apply_ground_weather(lua_State* L, bool transition) {
     const std::string_view name = luaL_checkstring(L,1);
     GroundWeatherSegment weather{};
     unsigned duration = 60;
@@ -481,6 +481,10 @@ int l_ground_preset(lua_State* L) {
     else if (name == "thaw") { weather = {0,0,0,12,180}; duration = 3600; }
     else if (name == "dry") { weather = {0,0,0,24,255}; duration = 86400; }
     else return luaL_argerror(L,1,"expected dry, rain, storm, snow or thaw");
+    if (transition) {
+        world_from_state(L).ground_transition(weather,ground_number(L,2,10,0,86400));
+        return 0;
+    }
     const auto seconds = static_cast<unsigned>(ground_number(L,2,static_cast<float>(duration),0,86400));
     auto& settings = impl_from_state(L)->environment.weather;
     settings.sky = find_weather_sky(sky).value_or(0U);
@@ -488,6 +492,9 @@ int l_ground_preset(lua_State* L) {
     world_from_state(L).ground_preview(weather,seconds);
     return 0;
 }
+
+int l_ground_preset(lua_State* L) { return apply_ground_weather(L,false); }
+int l_ground_transition(lua_State* L) { return apply_ground_weather(L,true); }
 
 int l_ground_finish(lua_State* L) {
     world_from_state(L).ground_finish({ground_number(L,1,0.2F,0,1),ground_number(L,2,0.15F,0,1),
@@ -3468,6 +3475,7 @@ constexpr luaL_Reg kWorldFunctions[] = {
     {"ground_at", l_ground_at},
     {"ground_step", l_ground_step},
     {"ground_weather", l_ground_weather},
+    {"ground_transition", l_ground_transition},
     {"ground_preset", l_ground_preset},
     {"ground_finish", l_ground_finish},
     {"ground_blend", l_ground_blend},

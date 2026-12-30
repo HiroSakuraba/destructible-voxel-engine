@@ -54,6 +54,7 @@ constexpr std::string_view kMaterialDisplacementSection = "dve.material_displace
 constexpr std::string_view kMaterialRulesSection = "dve.material_rules";
 // Rigged models (.dverig): bone offsets, running clips, material changes and hidden parts. Only in saves with rigs.
 constexpr std::string_view kRigSection = "dve.rigs";
+constexpr std::string_view kGroundSection = "dve.ground";
 constexpr std::string_view kSurfaceMarksSection = "dve.surface_marks";
 constexpr std::string_view kReservedPrefix = "dve.";
 
@@ -1430,6 +1431,46 @@ std::optional<SaveGameDocument> GameSaveCodec::to_document(
             document.sections.emplace(std::string(kMaterialRulesSection), std::move(w.bytes()));
         }
     }
+    if (world.ground) {
+        Writer w(limits_);
+        const auto& g=*world.ground;
+        w.u8(1);
+        w.u64(g.now_); w.u64(world.groundOffset); w.boolean(world.groundOverride);
+        for (float x : world.groundFinish) w.f32(x);
+        w.f32(world.groundBlend);
+        const auto point=[&](Float3 p){ w.f32(p.x); w.f32(p.y); w.f32(p.z); };
+        point(world.groundSeam);
+        const auto weather=[&](const GroundWeatherSegment& s) {
+            w.u64(s.startSecond); w.u8(s.rain); w.u8(s.snowfall);
+            w.u8(std::bit_cast<std::uint8_t>(s.airCelsius)); w.u8(s.sun);
+        };
+        const auto& t=world.transition;
+        w.boolean(t.active); w.f32(t.elapsed); w.f32(t.duration);
+        weather(t.from); weather(t.target); weather(t.current);
+        w.count(g.weather_.size(),g.settings_.maximumWeatherSegments,"ground weather");
+        for (const auto& s : g.weather_) weather(s);
+        w.count(g.index_.size(),g.settings_.maximumPages,"ground pages");
+        for (const auto& page : g.pages_) {
+            const auto& key=page.key;
+            if (!key.objectId || !g.index_.contains(key)) continue;
+            w.u64(key.objectId); w.i32(key.brick.x); w.i32(key.brick.y); w.i32(key.brick.z);
+            w.u8(key.face); w.u32(page.lastTouch); point(page.worldCenter);
+            w.count(page.cells.size(),512,"ground cells");
+            for (const auto& c : page.cells) {
+                w.u16(c.local); w.u8(c.material); w.u8(c.flags); w.u16(c.traffic);
+                w.u8(std::bit_cast<std::uint8_t>(c.headX)); w.u8(std::bit_cast<std::uint8_t>(c.headY));
+                w.u16(c.film); w.u16(c.soak); w.u16(c.compaction); w.u8(c.snow); w.u8(c.snowClock);
+                w.u16(c.snowDepthMm); w.u32(c.lastSecond);
+                w.boolean(c.tile!=0xffffU);
+                if (c.tile!=0xffffU) {
+                    for (auto x:g.tiles_[c.tile].sink) w.u8(x);
+                    for (auto x:g.tiles_[c.tile].rim) w.u8(x);
+                }
+            }
+        }
+        if (w.failed()) return fail(error,w.failure()),std::nullopt;
+        document.sections.emplace(std::string(kGroundSection),std::move(w.bytes()));
+    }
     if (!world.surfaceMarks.empty() || world.nextSurfaceMarkSeed != 1U || !(world.surfaceMarkSettings == SurfaceMarkSettings{})) {
         // Damage marks: settings, seed counter, then every mark (oldest first).
         const SurfaceMarkSettings& settings = world.surfaceMarkSettings;
@@ -1932,6 +1973,72 @@ std::optional<GameSaveData> GameSaveCodec::from_document(const SaveGameDocument&
         }
         if (!r.finish()) return corrupt(r);
     }
+    if (const auto* bytes = section(kGroundSection)) {
+        Reader r(*bytes,kGroundSection,limits_);
+        auto g=std::make_shared<GroundFields>();
+        auto& t=world.transition;
+        auto finite=[&](float& x){ return r.f32(x) && std::isfinite(x); };
+        auto point=[&](Float3& p){ return finite(p.x)&&finite(p.y)&&finite(p.z); };
+        auto weather=[&](GroundWeatherSegment& s){
+            std::uint8_t air{};
+            if (!r.u64(s.startSecond)||!r.u8(s.rain)||!r.u8(s.snowfall)||!r.u8(air)||!r.u8(s.sun)) return false;
+            s.airCelsius=std::bit_cast<std::int8_t>(air);
+            return s.startSecond<=g->now_;
+        };
+        const auto readGround=[&]() -> bool {
+            std::uint8_t version{};
+            if (!r.u8(version)||version!=1||!r.u64(g->now_)||g->now_>UINT32_MAX||
+                !r.u64(world.groundOffset)||world.groundOffset>g->now_||!r.boolean(world.groundOverride)) return false;
+            for (float& x:world.groundFinish) if (!finite(x)||x< -1||x>1) return false;
+            if (!finite(world.groundBlend)||world.groundBlend<0||world.groundBlend>1||!point(world.groundSeam)||
+                !r.boolean(t.active)||!finite(t.elapsed)||!finite(t.duration)||t.elapsed<0||t.elapsed>t.duration||
+                t.duration>86400||!weather(t.from)||!weather(t.target)||!weather(t.current)) return false;
+            std::uint32_t n{};
+            if (!r.count(n,g->settings_.maximumWeatherSegments,"ground weather")) return false;
+            for (unsigned i=0;i<n;++i) {
+                GroundWeatherSegment s;
+                if (!weather(s)||(i && s.startSecond<=g->weather_.back().startSecond)) return false;
+                g->weather_.push_back(s);
+            }
+            if (!r.count(n,g->settings_.maximumPages,"ground pages")) return false;
+            for (unsigned i=0;i<n;++i) {
+                auto& page=g->pages_.emplace_back();
+                auto& key=page.key;
+                auto coord=[&](auto& x){return r.i32(x)&&x>=-260000000&&x<=260000000;};
+                if (!r.u64(key.objectId)||!indexById.contains(key.objectId)||!coord(key.brick.x)||
+                    !coord(key.brick.y)||!coord(key.brick.z)||!r.u8(key.face)||key.face>5||
+                    !g->index_.emplace(key,i).second||!r.u32(page.lastTouch)||!point(page.worldCenter)) return false;
+                page.suspect=true;
+                std::uint32_t count{};
+                if (!r.count(count,512,"ground cells")||g->cellCount_+count>g->settings_.maximumCells) return false;
+                g->cellCount_+=count;
+                page.cells.resize(count);
+                int prev=-1;
+                for (auto& c:page.cells) {
+                    std::uint8_t hx{},hy{};
+                    bool printed{};
+                    if (!r.u16(c.local)||c.local>=512||c.local<=prev||!r.u8(c.material)||!c.material||
+                        !r.u8(c.flags)||!r.u16(c.traffic)||!r.u8(hx)||!r.u8(hy)||!r.u16(c.film)||
+                        !r.u16(c.soak)||!r.u16(c.compaction)||!r.u8(c.snow)||c.snow>=static_cast<unsigned>(SnowState::Count)||
+                        !r.u8(c.snowClock)||!r.u16(c.snowDepthMm)||!r.u32(c.lastSecond)||c.lastSecond>g->now_||
+                        !r.boolean(printed)) return false;
+                    prev=c.local;
+                    page.present[c.local/64]|=1ULL<<(c.local%64);
+                    c.headX=std::bit_cast<std::int8_t>(hx); c.headY=std::bit_cast<std::int8_t>(hy);
+                    if (printed) {
+                        if (g->tilesUsed_>=g->settings_.maximumTiles) return false;
+                        c.tile=static_cast<std::uint16_t>(g->tilesUsed_++);
+                        auto& tile=g->tiles_.emplace_back();
+                        for (auto& x:tile.sink) if (!r.u8(x)) return false;
+                        for (auto& x:tile.rim) if (!r.u8(x)) return false;
+                    }
+                }
+            }
+            return r.finish();
+        };
+        if (!readGround()) return fail(error,"invalid ground history"),std::nullopt;
+        world.ground=std::move(g);
+    }
     if (const auto* bytes = section(kSurfaceMarksSection)) {
         Reader r(*bytes, kSurfaceMarksSection, limits_);
         SurfaceMarkSettings settings;
@@ -2177,7 +2284,7 @@ std::optional<GameSaveData> GameSaveCodec::from_document(const SaveGameDocument&
             if (name != kMetaSection && name != kWorldSection && name != kVoxelSection && name != kPhysicsSection &&
                 name != kScriptSection && name != kGameplaySection && name != kCameraSection &&
                 name != kAnimationSection && name != kRagdollSection && name != kHairSection && name != kClockSection && name != kRootMotionSection && name != kAxisSection &&
-                name != kMaterialOpticsSection && name != kMaterialNormalMapSection && name != kMaterialTextureSection && name != kMaterialDisplacementSection && name != kMaterialRulesSection && name != kSurfaceMarksSection && name != kMaterialSurfaceDetailSection &&
+                name != kMaterialOpticsSection && name != kMaterialNormalMapSection && name != kMaterialTextureSection && name != kMaterialDisplacementSection && name != kMaterialRulesSection && name != kGroundSection && name != kSurfaceMarksSection && name != kMaterialSurfaceDetailSection &&
                 name != kMaterialSheenSection && name != kMaterialIridescenceSection && name != kMaterialWearSection && name != kRigSection)
                 return fail(error, "save has an unknown engine section '" + name + "'"), std::nullopt;
             continue;

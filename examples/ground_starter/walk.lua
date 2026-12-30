@@ -24,16 +24,28 @@ do
 end
 -- DVE Ground Studio end
 local elapsed,i=0,-4
-local modes={"dry","rain","storm","snow","thaw","mix"}
+local modes={"dry","rain","storm","snow","thaw","mix","timing"}
 local held={}
 local mixed=true
+local gradual=true
+world.on_save("ground_demo",function()
+    return {elapsed=elapsed,step=i,mixed=mixed,gradual=gradual}
+end)
+world.on_load("ground_demo",function(saved)
+    elapsed,i,mixed,gradual=saved.elapsed,saved.step,saved.mixed,saved.gradual
+end)
 world.on_tick(function(dt)
     for _,mode in ipairs(modes) do
         local down=world.is_action_pressed("ground_"..mode)
         if down and not held[mode] then
-            if mode=="mix" then
+            if mode=="timing" then
+                gradual=not gradual
+                world.log(gradual and "Weather fades over six seconds" or "Instant weather preview")
+            elseif mode=="mix" then
                 mixed=not mixed
                 world.ground_blend(mixed and groundStudioStrength or 0)
+            elseif gradual then
+                world.ground_transition(mode,6)
             else
                 world.ground_preset(mode)
             end

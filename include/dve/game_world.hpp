@@ -292,6 +292,13 @@ struct GameWorldSaveState {
     std::vector<GameWorldPoolState> pools;       // sorted by id
     // Damage marks (GameWorld::surface_marks): the live marks, oldest first, the settings and
     // the seed counter.
+    std::shared_ptr<const GroundFields> ground;
+    GroundTransition transition{};
+    bool groundOverride{};
+    std::uint64_t groundOffset{};
+    std::array<float,4> groundFinish{0,0,0,-1};
+    float groundBlend{};
+    Float3 groundSeam{};
     std::vector<SurfaceMark> surfaceMarks;
     SurfaceMarkSettings surfaceMarkSettings{};
     std::uint32_t nextSurfaceMarkSeed{1};
@@ -361,6 +368,8 @@ public:
     // Ground history is session-local and allocated on the first write.
     [[nodiscard]] GroundSample ground_at(Float3 position, float probeMeters = 1.5F) const;
     [[nodiscard]] GroundSample ground_step(const GroundStep& step, float probeMeters = 1.5F);
+    void ground_transition(GroundWeatherSegment target, float seconds);
+    const GroundTransition& ground_climate() const { return transition_; }
     void ground_weather(GroundWeatherSegment weather, bool fromEnvironment = false);
     void ground_preview(GroundWeatherSegment weather, unsigned seconds);
     void ground_finish(std::array<float,4> finish) { groundFinish_=finish; }
@@ -767,6 +776,7 @@ private:
     struct GroundAdapter;
     std::unique_ptr<GroundFields> groundFields_;
     std::vector<GroundSound> groundSounds_;
+    GroundTransition transition_{};
     bool explicitGroundWeather_{};
     std::uint64_t groundOffset_{};
     std::array<float,4> groundFinish_{0,0,0,-1};

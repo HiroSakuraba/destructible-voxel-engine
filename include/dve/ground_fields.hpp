@@ -104,12 +104,20 @@ struct GroundGpuMirror {
 };
 inline constexpr std::uint32_t kGroundProbe = 8U;
 
+struct GroundTransition {
+    GroundWeatherSegment from{}, target{}, current{};
+    float elapsed{}, duration{};
+    bool active{}; // also owns the final weather until replaced
+};
+
 class GroundFields {
+    friend class GameSaveCodec;
 public:
     explicit GroundFields(GroundFieldSettings settings = {});
 
     // Time and weather. Weather is a log, so cells untouched for hours age correctly when read.
     void set_weather(const GroundWeatherSegment& segment);
+    GroundWeatherSegment weather() const { return weather_.empty() ? GroundWeatherSegment{} : weather_.back(); }
     void set_now(std::uint64_t worldSecond) noexcept { now_ = worldSecond; }
     [[nodiscard]] std::uint64_t now() const noexcept { return now_; }
 

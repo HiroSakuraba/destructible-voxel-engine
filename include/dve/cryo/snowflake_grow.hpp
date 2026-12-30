@@ -3,6 +3,7 @@
 // phi is +1 in ice and -1 in air, u is the spare water vapour. Lengths are in interface widths W0.
 #include "dve/cryo/snowflake_physics.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>

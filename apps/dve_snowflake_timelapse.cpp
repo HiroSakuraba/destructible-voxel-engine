@@ -7,6 +7,7 @@
 #include "dve/cryo/snowflake_grow.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -23,7 +24,7 @@ int main(int argc, char** argv) try {
     }
     dve::cryo::SnowflakeDials dials;
     dials.detail = 320;
-    float thickness = 0.35f, ridges = 0.45f, rime = 0.0f;
+    float thickness = 0.35f, ridges = 0.45f, rime = 0.0f, second = 0.0f, turn = 30.0f;
     dve::cryo::IcePicture view;
     int frames = 144, size = 1080;
     for (int i = 2; i < argc; ++i) {
@@ -34,6 +35,7 @@ int main(int argc, char** argv) try {
         if (eq == std::string::npos) throw std::runtime_error("not name=value: " + a);
         const std::string name = a.substr(0, eq);
         const float x = std::strtof(a.c_str() + eq + 1, nullptr);
+        if (!std::isfinite(x)) throw std::runtime_error("not a finite number: " + a);
         if (name == "humidity") dials.humidity = x;
         else if (name == "temperature") dials.temperature_c = x;
         else if (name == "growth") dials.growth = x;
@@ -49,6 +51,8 @@ int main(int argc, char** argv) try {
         else if (name == "thickness") thickness = x;
         else if (name == "ridges") ridges = x;
         else if (name == "rime") rime = x;
+        else if (name == "second") second = x;
+        else if (name == "turn") turn = x;
         else if (name == "gem") view.gem = x >= 0.5f;
         else if (name == "fire") view.fire = x;
         else if (name == "backdrop") {
@@ -63,7 +67,7 @@ int main(int argc, char** argv) try {
 
     // grown once to learn how big it gets, so that the frame and the velvet hold still in the film
     const auto whole = dve::cryo::grow_snowflake(dials);
-    const auto finished = dve::cryo::shaped_snowflake(whole, thickness, ridges, dials.seed, rime);
+    const auto finished = dve::cryo::shaped_snowflake(whole, thickness, ridges, dials.seed, rime, second, turn);
     view.width = view.height = size;
     view.frame_radius = finished.radius / finished.dx;
     view.frame_half = finished.half_height / finished.dx;
@@ -76,7 +80,7 @@ int main(int argc, char** argv) try {
 
     std::vector<std::uint8_t> rgb;
     (void)dve::cryo::grow_snowflake_in_stages(dials, frames, [&](const dve::cryo::SnowflakeField& now, int frame) {
-        dve::cryo::picture_snowflake(dve::cryo::shaped_snowflake(now, thickness, ridges, dials.seed, rime), view, rgb);
+        dve::cryo::picture_snowflake(dve::cryo::shaped_snowflake(now, thickness, ridges, dials.seed, rime, second, turn), view, rgb);
         char name[32];
         std::snprintf(name, sizeof name, "frame%04d.ppm", frame);
         std::ofstream f(out / name, std::ios::binary | std::ios::trunc);

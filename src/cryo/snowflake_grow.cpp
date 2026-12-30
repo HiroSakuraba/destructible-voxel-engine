@@ -10,9 +10,11 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <deque>
 #include <mutex>
 #include <numbers>
+#include <utility>
 
 namespace dve::cryo {
 namespace {
@@ -496,7 +498,29 @@ SnowflakeField two_plates(const SnowflakeField& one, float size, float turn_degr
 }
 } // namespace
 
+namespace {
+// std::clamp lets NaN through, and a NaN dial would poison phi and reach float-to-int casts: a non-finite
+// dial falls back to its default instead.
+float finite_or(float v, float fallback) { return std::isfinite(v) ? v : fallback; }
+SnowflakeDials sanitized(SnowflakeDials d) {
+    const SnowflakeDials def{};
+    d.temperature_c = finite_or(d.temperature_c, def.temperature_c);
+    d.humidity = finite_or(d.humidity, def.humidity);
+    d.growth = finite_or(d.growth, def.growth);
+    d.imperfections = finite_or(d.imperfections, def.imperfections);
+    d.flutter = finite_or(d.flutter, def.flutter);
+    d.lean = finite_or(d.lean, def.lean);
+    d.facets = finite_or(d.facets, def.facets);
+    d.later_temperature_c = finite_or(d.later_temperature_c, def.later_temperature_c);
+    d.later_humidity = finite_or(d.later_humidity, def.later_humidity);
+    d.change_at = finite_or(d.change_at, def.change_at);
+    return d;
+}
+} // namespace
+
 SnowflakeField shaped_snowflake(const SnowflakeField& g, float thickness, float ridges, std::uint32_t seed, float rime, float second, float turn_degrees) {
+    thickness = finite_or(thickness, 1.0f); ridges = finite_or(ridges, 0.0f);
+    rime = finite_or(rime, 0.0f); second = finite_or(second, 0.0f); turn_degrees = finite_or(turn_degrees, 30.0f);
     const float squeeze = std::clamp(thickness, 0.1f, 1.0f), relief = std::clamp(ridges, 0.0f, 1.0f);
     SnowflakeField out = g;
     if (g.half_height <= g.radius && (squeeze < 1.0f || relief > 0.0f)) {
@@ -572,7 +596,8 @@ void set_snowflake_stepper_factory(std::function<std::unique_ptr<SnowflakeSteppe
     g_factory = std::move(factory);
 }
 
-SnowflakeField grow_snowflake_in_stages(const SnowflakeDials& dials, int stages, const std::function<void(const SnowflakeField&, int)>& stage) {
+SnowflakeField grow_snowflake_in_stages(const SnowflakeDials& asked, int stages, const std::function<void(const SnowflakeField&, int)>& stage) {
+    const SnowflakeDials dials = sanitized(asked);
     if (is_planar_snowflake(dials)) return grow_planar_snowflake(dials, stages, stage);
     std::unique_ptr<SnowflakeStepper> stepper;
     {
@@ -585,7 +610,8 @@ SnowflakeField grow_snowflake_in_stages(const SnowflakeDials& dials, int stages,
 
 SnowflakeField grow_snowflake(const SnowflakeDials& dials) { return grow_snowflake_in_stages(dials, 0, {}); }
 
-std::shared_ptr<const SnowflakeField> grown_snowflake(const SnowflakeDials& d) {
+std::shared_ptr<const SnowflakeField> grown_snowflake(const SnowflakeDials& asked) {
+    const SnowflakeDials d = sanitized(asked);
     static std::mutex mutex;
     static std::deque<std::pair<SnowflakeDials, std::shared_ptr<const SnowflakeField>>> kept;
     const std::lock_guard lock(mutex);

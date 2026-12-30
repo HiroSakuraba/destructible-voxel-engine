@@ -174,16 +174,24 @@ void picture_snowflake(const SnowflakeField& f, const IcePicture& v, std::vector
     q.height = std::clamp(v.height, 16, 2048);
     q.samples = std::clamp(v.gem ? 6 : v.samples, 1, 6);
     q.gem = v.gem ? 1 : 0;
-    q.fire = std::clamp(v.fire, 0.0f, 1.0f);
-    const float wide = std::max(v.frame_radius > 0.0f ? v.frame_radius : f.radius / f.dx, 8.0f);
-    q.floor_z = -((v.frame_half > 0.0f ? v.frame_half : f.half_height / f.dx) + 0.75f * wide);
+    const auto finite_or = [](float x, float fallback) { return std::isfinite(x) ? x : fallback; };
+    q.fire = std::clamp(finite_or(v.fire, 0.5f), 0.0f, 1.0f);
+    const float frame_radius = finite_or(v.frame_radius, 0.0f), frame_half = finite_or(v.frame_half, 0.0f);
+    const float wide = std::max(frame_radius > 0.0f ? frame_radius : f.radius / f.dx, 8.0f);
+    q.floor_z = -((frame_half > 0.0f ? frame_half : f.half_height / f.dx) + 0.75f * wide);
     q.floor_half = 1.9f * wide;
-    q.view_height = v.view_height;
-    q.pad0 = v.pan_right;
-    q.pad1 = v.pan_down;
-    for (int i = 0; i < 3; ++i) q.backdrop[i] = std::clamp(v.backdrop[i], 0.0f, 4.0f);
-    const auto unit = [](float* a) { const float l = std::sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]); for (int i = 0; i < 3; ++i) a[i] /= std::max(l, 1.0e-6f); };
-    for (int i = 0; i < 3; ++i) q.back[i] = v.toward_camera[i];
+    q.view_height = std::clamp(finite_or(v.view_height, 100.0f), 1.0f, 100000.0f);
+    q.pad0 = finite_or(v.pan_right, 0.0f);
+    q.pad1 = finite_or(v.pan_down, 0.0f);
+    for (int i = 0; i < 3; ++i) q.backdrop[i] = std::clamp(finite_or(v.backdrop[i], 0.0f), 0.0f, 4.0f);
+    const auto unit = [](float* a) {
+        const float m = std::max({std::fabs(a[0]), std::fabs(a[1]), std::fabs(a[2]), 1.0e-6f});
+        for (int i = 0; i < 3; ++i) a[i] /= m;
+        const float l = std::sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
+        for (int i = 0; i < 3; ++i) a[i] /= std::max(l, 1.0e-6f);
+    };
+    const float toward[3] = {finite_or(v.toward_camera[0], 0.0f), finite_or(v.toward_camera[1], 0.0f), finite_or(v.toward_camera[2], 1.0f)};
+    for (int i = 0; i < 3; ++i) q.back[i] = toward[i];
     unit(q.back);
     // right = world up (y) x back
     q.right[0] = q.back[2]; q.right[1] = 0.0f; q.right[2] = -q.back[0];
@@ -233,6 +241,7 @@ void picture_snowflake(const SnowflakeField& f, const IcePicture& v, std::vector
     for (std::size_t i = 0; i < pixels; ++i)
         for (std::size_t c = 0; c < 3U; ++c) {
             float x = light[4U * i + c] / std::max(light[4U * i + 3U], 1.0f);
+            if (!std::isfinite(x)) x = 0.0f; // a NaN cast to a byte would be undefined
             if (x > 0.7f) x = 0.7f + 0.3f * std::tanh((x - 0.7f) / 0.3f); // bright glints roll off and do not clip
             x = x <= 0.0031308f ? 12.92f * x : 1.055f * std::pow(x, 1.0f / 2.4f) - 0.055f;
             rgb[3U * i + c] = static_cast<std::uint8_t>(std::clamp(x, 0.0f, 1.0f) * 255.0f + 0.5f);

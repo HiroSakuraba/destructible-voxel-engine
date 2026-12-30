@@ -40,7 +40,7 @@ size during one growth run, with the frame held still. Turn the frames into a vi
 ## Presets
 
 `snow:plate`, `snow:star`, `snow:dendrite`, `snow:fern`, `snow:needle` and `snow:column` are makers like `stone:` or `gem:`, with
-the dials of the node beside the name. Ten named presets (`snow-dendrite`, `snow-twelve-arms`, ...) stand in
+the dials of the node beside the name. Twelve named presets (`snow-dendrite`, `snow-twelve-arms`, ...) stand in
 `assets/vegetation/presets/snowflakes.presets`. In a scene they are solid polygons or voxels with smooth ice colours; the clear,
 path-traced look is that of the specimen renderer and the time-lapse recorder.
 

@@ -30,6 +30,8 @@
 //   ruin  = Cracked stone=@block size=0.2
 // ============================================================================
 
+#include <cmath>
+
 #include "dve/cryo/snowflake_grow.hpp"
 #include "graph_formula.hpp"
 #include "mineral_controls.hpp"

@@ -1,6 +1,8 @@
 #include "snow.hpp"
 
 #include <cmath>
+#include <memory>
+#include <utility>
 
 #include "dve/geology/solid_graph.hpp"
 

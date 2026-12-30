@@ -7,9 +7,12 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 #include <numbers>
+#include <string>
 
 namespace {
 
@@ -180,6 +183,18 @@ void test_growth_and_dials() {
     column.temperature_c = -6.0f;
     const auto c = grow_snowflake(column);
     check(c.half_height > 1.3f * c.radius, "-6 C must grow a column, longer than it is wide");
+
+    // non-finite dials fall back to their defaults instead of poisoning phi
+    auto nan_dials = d;
+    nan_dials.temperature_c = nan_dials.humidity = nan_dials.growth = std::numeric_limits<float>::quiet_NaN();
+    nan_dials.imperfections = nan_dials.flutter = nan_dials.lean = nan_dials.facets = std::numeric_limits<float>::infinity();
+    const auto from_nan = grow_snowflake(nan_dials);
+    check(from_nan.radius > 0.0f && std::all_of(from_nan.phi.begin(), from_nan.phi.end(), [](float v) { return std::isfinite(v); }),
+          "non-finite dials must still grow a finite crystal");
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const auto shaped_nan = shaped_snowflake(even, nan, nan, 1U, nan, nan, nan);
+    check(std::all_of(shaped_nan.phi.begin(), shaped_nan.phi.end(), [](float v) { return std::isfinite(v); }),
+          "non-finite shaping dials must keep phi finite");
 
     const auto flat = shaped_snowflake(even, 0.5f, 0.0f, 1U);
     check(flat.half_height < even.half_height && ice_cells(flat) < ice_cells(even), "thickness must squeeze a plate");

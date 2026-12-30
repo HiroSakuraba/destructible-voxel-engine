@@ -37,6 +37,13 @@ The same dials always give the same crystal. Files to open in the editor: `snowf
 `dve_snowflake_timelapse <folder> --frames 120 --size 1080 gem=1 humidity=1 flutter=1` draws the crystal at even steps of
 size during one growth run, with the frame held still. Turn the frames into a video with ffmpeg.
 
+## Presets
+
+`snow:plate`, `snow:star`, `snow:dendrite`, `snow:fern`, `snow:needle` and `snow:column` are makers like `stone:` or `gem:`, with
+the dials of the node beside the name. Ten named presets (`snow-dendrite`, `snow-twelve-arms`, ...) stand in
+`assets/vegetation/presets/snowflakes.presets`. In a scene they are solid polygons or voxels with smooth ice colours; the clear,
+path-traced look is that of the specimen renderer and the time-lapse recorder.
+
 ## The grid
 
 Each layer is grown on a honeycomb lattice, so every cell has six neighbours 60 degrees apart and no arm is favoured.

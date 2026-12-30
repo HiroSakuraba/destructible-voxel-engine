@@ -1,4 +1,7 @@
 // Grows one plant and writes it as voxels (.dvox) or polygons (.dmesh), or lists the species.
+#ifdef DVE_HAVE_SNOWFLAKE_GPU
+#include "dve/cryo/snowflake_gpu.hpp"
+#endif
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
@@ -19,6 +22,9 @@ std::string about(const dve::vegetation::PlantPreset& p) {
 } // namespace
 
 int main(int argc, char** argv) {
+#ifdef DVE_HAVE_SNOWFLAKE_GPU
+    (void)dve::cryo::use_snowflake_gpu(); // without a card the processor grows them
+#endif
     using namespace dve::vegetation;
     PlantSpec spec; std::string out, find, maps, drips; float voxel = 0.0F; std::size_t level = 0; bool list = false, presets = false, asJson = false, asTable = false;
     for (int i = 1; i < argc; ++i) {

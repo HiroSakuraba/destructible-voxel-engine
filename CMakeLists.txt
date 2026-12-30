@@ -2072,6 +2072,7 @@ add_library(dve_vegetation
     src/vegetation/granite.cpp
     src/vegetation/marble.cpp
     src/vegetation/slab.cpp
+    src/vegetation/snow.cpp
     src/vegetation/lapidary.cpp
     src/vegetation/lapidary_facets.cpp
     src/vegetation/wall.cpp
@@ -2310,7 +2311,7 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
             target_include_directories(dve_cryo_gpu PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/cryo")
             target_link_libraries(dve_cryo_gpu PUBLIC dve::core dve::rhi_vulkan)
             target_compile_definitions(dve_cryo_gpu INTERFACE DVE_HAVE_SNOWFLAKE_GPU=1)
-            foreach(_snow_user dve_solid_graph_editor dve_cook_solid_graph)
+            foreach(_snow_user dve_solid_graph_editor dve_cook_solid_graph dve_grow_plant)
                 if(TARGET ${_snow_user})
                     target_link_libraries(${_snow_user} PRIVATE dve::cryo_gpu)
                 endif()
@@ -2353,6 +2354,9 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
         target_link_libraries(dve_render_finishes PRIVATE dve::player_runtime)
         add_executable(dve_player apps/dve_player.cpp)
         target_link_libraries(dve_player PRIVATE dve::player_runtime dve::platform_sdl3)
+        if(TARGET dve_cryo_gpu) # snow presets grow on the card
+            target_link_libraries(dve_player PRIVATE dve::cryo_gpu)
+        endif()
         if(RAYSYNAPSE_ROOT)
             if(NOT WIN32 OR NOT EXISTS "${RAYSYNAPSE_ROOT}/engine/CMakeLists.txt")
                 message(FATAL_ERROR "RaySynapse needs Windows and a valid RAYSYNAPSE_ROOT checkout")

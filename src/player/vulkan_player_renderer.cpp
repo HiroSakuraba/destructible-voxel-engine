@@ -662,18 +662,20 @@ public:
     }
 
     bool ensure_rtp_target(std::string* error) {
-        if (rtpTexture_ && rtpView_) return true;
+        if (rtpTexture_ && rtpView_ && rtpPresentGroupsReady_) return true;
         rhi::TextureDesc volume;
         volume.format = rhi::TextureFormat::RGBA16Float;
         volume.width = width_; volume.height = height_;
         volume.usage = rhi::TextureUsage::RenderTarget | rhi::TextureUsage::Sampled;
         volume.initialState = ResourceState::ShaderRead;
         volume.debugName = "player RTP volume";
-        rtpTexture_ = device_->create_texture(volume, error);
+        if (!rtpTexture_) rtpTexture_ = device_->create_texture(volume, error);
         if (!rtpTexture_) return false;
-        rtpView_ = device_->create_texture_view({rtpTexture_, 0U, 1U, 0U, 1U, "player RTP volume view"}, error);
+        if (!rtpView_) rtpView_ = device_->create_texture_view({rtpTexture_, 0U, 1U, 0U, 1U, "player RTP volume view"}, error);
         if (!rtpView_) return false;
-        return make_present_groups(error);
+        if (!make_present_groups(error)) return false;
+        rtpPresentGroupsReady_ = true;
+        return true;
     }
 
     bool ensure_capture_target(std::string* error) {
@@ -696,7 +698,7 @@ public:
         ao.usage = rhi::TextureUsage::RenderTarget | rhi::TextureUsage::Sampled;
         ao.initialState = ResourceState::ShaderRead;
         ao.debugName = "player ambient occlusion";
-        aoTexture_ = device_->create_texture(ao, error);
+        if (!aoTexture_) aoTexture_ = device_->create_texture(ao, error);
         if (!aoTexture_) return false;
         aoView_ = device_->create_texture_view({aoTexture_, 0U, 1U, 0U, 1U, "player AO view"}, error);
         return static_cast<bool>(aoView_);
@@ -711,29 +713,30 @@ public:
                    rhi::TextureUsage::CopyDestination | rhi::TextureUsage::Storage;
         gi.initialState = ResourceState::ShaderRead;
         gi.debugName = "player indirect light";
-        giTexture_ = device_->create_texture(gi, error);
+        if (!giTexture_) giTexture_ = device_->create_texture(gi, error);
         if (!giTexture_) return false;
         giView_ = device_->create_texture_view({giTexture_, 0U, 1U, 0U, 1U, "player indirect light view"}, error);
         return static_cast<bool>(giView_);
     }
 
     bool ensure_gi_traced_targets(std::string* error) {
-        if (giRaw_ && giRawView_ && giHistory_[0] && giHistory_[1]) return true;
+        if (giRaw_ && giRawView_ && giHistory_[0] && giHistory_[1] &&
+            giHistoryViews_[0] && giHistoryViews_[1]) return true;
         rhi::TextureDesc half;
         half.format = rhi::TextureFormat::RGBA16Float;
         half.width = halfWidth(); half.height = halfHeight();
         half.usage = rhi::TextureUsage::RenderTarget | rhi::TextureUsage::Sampled;
         half.initialState = ResourceState::ShaderRead;
         half.debugName = "player GI raw";
-        giRaw_ = device_->create_texture(half, error);
+        if (!giRaw_) giRaw_ = device_->create_texture(half, error);
         if (!giRaw_) return false;
-        giRawView_ = device_->create_texture_view({giRaw_, 0U, 1U, 0U, 1U, "player GI raw view"}, error);
+        if (!giRawView_) giRawView_ = device_->create_texture_view({giRaw_, 0U, 1U, 0U, 1U, "player GI raw view"}, error);
         if (!giRawView_) return false;
         for (std::size_t i = 0; i < 2U; ++i) {
             half.debugName = "player GI history";
-            giHistory_[i] = device_->create_texture(half, error);
+            if (!giHistory_[i]) giHistory_[i] = device_->create_texture(half, error);
             if (!giHistory_[i]) return false;
-            giHistoryViews_[i] = device_->create_texture_view({giHistory_[i], 0U, 1U, 0U, 1U, "player GI history view"}, error);
+            if (!giHistoryViews_[i]) giHistoryViews_[i] = device_->create_texture_view({giHistory_[i], 0U, 1U, 0U, 1U, "player GI history view"}, error);
             if (!giHistoryViews_[i]) return false;
         }
         historyValid_ = false;
@@ -741,7 +744,10 @@ public:
     }
 
     bool ensure_rc_targets(std::string* error) {
-        if (rcTextures_[0] && rcViews_[0]) return true;
+        bool complete = true;
+        for (std::size_t level = 0; level < kRcLevels; ++level)
+            complete = complete && rcTextures_[level] && rcViews_[level];
+        if (complete) return true;
         for (std::size_t level = 0; level < kRcLevels; ++level) {
             const std::uint32_t spacing = kRcBaseSpacing << level;
             const std::uint32_t dirRes = kRcBaseDirections << level;
@@ -752,9 +758,9 @@ public:
             rc.usage = rhi::TextureUsage::RenderTarget | rhi::TextureUsage::Sampled;
             rc.initialState = ResourceState::ShaderRead;
             rc.debugName = "player radiance cascade";
-            rcTextures_[level] = device_->create_texture(rc, error);
+            if (!rcTextures_[level]) rcTextures_[level] = device_->create_texture(rc, error);
             if (!rcTextures_[level]) return false;
-            rcViews_[level] = device_->create_texture_view({rcTextures_[level], 0U, 1U, 0U, 1U, "player rc view"}, error);
+            if (!rcViews_[level]) rcViews_[level] = device_->create_texture_view({rcTextures_[level], 0U, 1U, 0U, 1U, "player rc view"}, error);
             if (!rcViews_[level]) return false;
         }
         return rebuild_ao_group(error);
@@ -1217,7 +1223,7 @@ public:
         const bool requestSplit=experiment && std::strcmp(experiment,"0")!=0;
         const auto owner=choose_indirect_diffuse_owner(
             giTraced,options_.globalIllumination==PlayerGlobalIlluminationMode::RadianceCascades,
-            rcCascadePipeline_ && rcGatherPipeline_ && rcViews_[0],requestSplit);
+            rcCascadePipeline_ && rcGatherPipeline_,requestSplit);
         const bool giCascades=uses_screen_cascades(owner) || uses_split_cascades(owner);
         // Switching GI owners must never reuse the previous split RC texture.
         if(!giCascades)splitStaticFrameValid_=false;
@@ -3757,7 +3763,7 @@ private:
         cloudKey_.clear();
         if (rtpView_) (void)device_->destroy_texture_view(rtpView_, &ignored);
         if (rtpTexture_) (void)device_->destroy_texture(rtpTexture_, &ignored);
-        rtpView_ = {}; rtpTexture_ = {};
+        rtpView_ = {}; rtpTexture_ = {}; rtpPresentGroupsReady_ = false;
         if (fog_) fog_->release_targets();
         if (screenShadows_) screenShadows_->release_targets();
         if (effects_) effects_->release_targets();
@@ -4012,6 +4018,7 @@ private:
     rhi::GraphicsPipelineHandle rtpPipeline_{};
     rhi::TextureHandle rtpTexture_{};
     rhi::TextureViewHandle rtpView_{};
+    bool rtpPresentGroupsReady_{};
     std::vector<std::uint32_t> rtpWords_;
     bool rtpActive_{};
     PlayerRenderStats stats_{};

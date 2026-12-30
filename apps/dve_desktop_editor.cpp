@@ -15,6 +15,9 @@
 #include "dve/audio/sdl_synth_audio_device.hpp"
 #include "dve/editor_accessibility.hpp"
 #include "dve/editor_native.hpp"
+#include "dve/editor_scene_export.hpp"
+#include <fstream>
+#include <sstream>
 #include "dve/editor_runtime_settings.hpp"
 #include "dve/editor_native_renderer.hpp"
 #include "dve/editor_platform_bridge.hpp"
@@ -78,19 +81,68 @@ int main(int argc, char** argv) {
             projectRoot / ".dve" / "project" / "editor_settings.txt"};
         controller.configure_ai_assistant(projectRoot);
 #if defined(SDL_MAJOR_VERSION) && SDL_MAJOR_VERSION >= 3
+        // Snapshot the unsaved document into a private session. Publish a
+        // revision only once all object files and the camera are ready.
+        namespace fs=std::filesystem;
+        fs::path session;
+        std::string previousScene;
+        std::string pendingScene;
+        double changedAt=0, nextCheck=0;
+        unsigned snapshot=0, command=0;
+        bool groundOpen=false;
+        auto publish=[&](bool force) {
+            const auto& doc=controller.workspace().document();
+            const auto& camera=controller.camera();
+            std::ostringstream pose;
+            const auto point=[&](auto p){pose<<p.x<<","<<p.y<<","<<p.z;};
+            point(camera.position); pose<<" -> "; point(camera.target);
+            const auto key=doc.path().string()+"|"+std::to_string(doc.revision())+"|"+pose.str();
+            const auto now=SDL_GetTicksNS()*1e-9;
+            if (!force) {
+                if (key!=pendingScene) {pendingScene=key; changedAt=now; return;}
+                if (key==previousScene || now-changedAt<0.45) return;
+            }
+            const auto folder=session/std::to_string(++snapshot);
+            if (snapshot>4 && session.parent_path().is_absolute()) {
+                // Only remove numbered snapshots created inside our private session.
+                std::error_code ec;
+                const auto expired=session/std::to_string(snapshot-4);
+                if (fs::weakly_canonical(expired,ec)==expired && !ec && expired.parent_path()==session)
+                    fs::remove_all(expired,ec);
+            }
+            fs::create_directories(folder);
+            EditorSceneExportOptions options;
+            options.projectRoot=projectRoot;
+            const auto result=export_editor_scene(doc,controller.materials(),folder/"live.dvoxscene.json",options);
+            if (result.success && !result.objects.empty()) {
+                std::ofstream(folder/"camera.txt")<<pose.str();
+            } else {
+                std::ofstream(folder/"error.txt")<<(result.error.empty()?"No exportable objects in the editor":result.error);
+            }
+            std::ofstream(session/"revision.txt")<<snapshot;
+            previousScene=pendingScene=key;
+        };
         controller.set_ground_launcher([&, bin=std::filesystem::absolute(argv[0]).parent_path()] {
-            const auto tool = std::filesystem::path(__FILE__).parent_path().parent_path() / "tools" / "ground_studio.py";
-            if (!std::filesystem::is_regular_file(tool)) return false;
-            const auto file=tool.string(), folder=bin.string(), project=projectRoot.string();
+            const auto tool = fs::path(__FILE__).parent_path().parent_path() / "tools" / "ground_studio.py";
+            if (!fs::is_regular_file(tool)) return false;
+            if (!session.empty() && fs::exists(session/"alive") && !fs::exists(session/"closed")) {
+                groundOpen=true; publish(true); return true;
+            }
+            session=bin/("ground-live-"+std::to_string(std::chrono::system_clock::now().time_since_epoch().count()));
+            if (!fs::create_directory(session)) return false;
+            snapshot=0;
+            publish(true);
+            const auto file=tool.string(), folder=bin.string(), project=projectRoot.string(), link=session.string();
 #ifdef _WIN32
             const char* interpreter="pythonw";
 #else
             const char* interpreter="python3";
 #endif
-            const char* args[]{interpreter,file.c_str(),"--bin",folder.c_str(),"--project",project.c_str(),nullptr};
+            const char* args[]{interpreter,file.c_str(),"--bin",folder.c_str(),"--project",project.c_str(),"--live",link.c_str(),nullptr};
             auto* child=SDL_CreateProcess(args,false);
             if (!child) return false;
             SDL_DestroyProcess(child);
+            groundOpen=true;
             return true;
         });
 #endif
@@ -214,10 +266,26 @@ int main(int argc, char** argv) {
         // this only saves the CPU and GPU work of redrawing a frame nobody is changing.
         constexpr double kFullRateAfterInputSeconds = 1.0;
         double lastInput = previous;
+#if defined(SDL_MAJOR_VERSION) && SDL_MAJOR_VERSION >= 3
+        auto* groundRenderer=SDL_GetRenderer(static_cast<SDL_Window*>(host.native_window_handle().window));
+        std::unique_ptr<SDL_Texture,decltype(&SDL_DestroyTexture)> groundImage(nullptr,SDL_DestroyTexture);
+#endif
         while (!controller.quit_requested()) {
             const double frameStart = host.monotonic_seconds();
             PlatformEvent event;
             while (host.poll_event(event)) {
+#if defined(SDL_MAJOR_VERSION) && SDL_MAJOR_VERSION >= 3
+                if (groundOpen && event.type==EventType::PointerButtonDown) {
+                    const auto zoom=controller.effective_ui_zoom();
+                    const int x=int(event.x/zoom)-24,y=int(event.y/zoom)-276;
+                    if (x>=0 && x<320 && y>=0 && y<30) {
+                        if (x>=240) groundOpen=false;
+                        else if (x>=160) publish(true);
+                        else std::ofstream(session/"command.txt")<<++command<<" "<<(x<80?-1:1);
+                        continue;
+                    }
+                }
+#endif
                 bridge.handle_event(event);
                 lastInput = frameStart;
             }
@@ -242,6 +310,40 @@ int main(int argc, char** argv) {
 
             if (!canvas.begin_frame(0x07101DU, &error)) throw std::runtime_error(error);
             render_native_editor(canvas, controller, logicalWidth, logicalHeight);
+#if defined(SDL_MAJOR_VERSION) && SDL_MAJOR_VERSION >= 3
+            if (groundOpen) {
+                if (now>=nextCheck) {
+                    nextCheck=now+0.25;
+                    if (fs::exists(session/"closed")) groundOpen=false;
+                    else if (fs::exists(session/"alive")) publish(false);
+                    std::ifstream input(session/"view.ppm",std::ios::binary);
+                    std::string magic;
+                    int w=0,h=0,max=0;
+                    if (input>>magic>>w>>h>>max && magic=="P6" && w==320 && h==180 && max==255) {
+                        input.get();
+                        std::vector<char> pixels(w*h*3);
+                        if (input.read(pixels.data(),pixels.size())) {
+                            if (!groundImage) groundImage.reset(SDL_CreateTexture(groundRenderer,SDL_PIXELFORMAT_RGB24,SDL_TEXTUREACCESS_STATIC,w,h));
+                            if (groundImage) SDL_UpdateTexture(groundImage.get(),nullptr,pixels.data(),3*w);
+                        }
+                    }
+                }
+                canvas.fill({18,60,332,252},0x102229U);
+                std::string title;
+                std::getline(std::ifstream(session/"label.txt"),title);
+                canvas.text(25,66,title.empty()?"Ground Studio - preparing":title.substr(0,36),0x9BF0CCU);
+                if (groundImage) {
+                    const float factor=controller.effective_ui_zoom()*host.window_metrics().drawableWidth/std::max(1,host.window_metrics().logicalWidth);
+                    const SDL_FRect box{24*factor,90*factor,320*factor,180*factor};
+                    SDL_RenderTexture(groundRenderer,groundImage.get(),nullptr,&box);
+                }
+                const char* labels[]{"< Prev","Next >","Refresh","Hide"};
+                for (int i=0;i<4;++i) {
+                    canvas.fill({24+i*80,276,78,28},0x254B50U);
+                    canvas.text(31+i*80,282,labels[i],0xEBFFF5U);
+                }
+            }
+#endif
             if (!screenshot.empty() && frames == 2) {
                 if (!canvas.save_screenshot_bmp(screenshot, &error)) throw std::runtime_error("screenshot: " + error);
             }

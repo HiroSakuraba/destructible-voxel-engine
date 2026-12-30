@@ -945,6 +945,23 @@ void test_two_fragments_sharing_a_brick() {
     CHECK(secondProng && secondProng->objectId != id);
 }
 
+static void test_ground_relief() {
+    GameWorld world(std::make_unique<ReferenceRigidBodyWorld>());
+    CookedVoxelAsset slab;
+    slab.voxelSizeMeters=0.1F;
+    slab.materials.resize(2);
+    slab.materials[1].name="Soil";
+    for (int z=-5;z<=5;++z) for (int x=-5;x<=5;++x)
+        slab.object.set_voxel({x,x==0 && z==0 ? -1 : 0,z},1);
+    CHECK(world.spawn_cooked_asset(std::move(slab),"Hollow",make_rigid_transform({},{}),false)!=kInvalidGameObjectId);
+    GroundGpuMirror mirror;
+    world.ground_area({0,0.1F,0},0.5F,0.4F,0.1F);
+    world.ground_mirror(mirror);
+    int deposits=0;
+    for (const auto& cell : mirror.cells) if ((cell[2]>>19U)&31U) ++deposits;
+    CHECK(deposits==1); // one hollow, no material or owner boundary
+}
+
 static void test_ground_edges_and_tread() {
     GameWorld world(std::make_unique<ReferenceRigidBodyWorld>());
     CookedVoxelAsset slab;
@@ -1008,6 +1025,7 @@ static void test_ground_contacts() {
 }
 
 int main() {
+    test_ground_relief();
     test_ground_edges_and_tread();
     test_ground_contacts();
     test_marker_objects();

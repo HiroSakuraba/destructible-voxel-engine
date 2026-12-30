@@ -1,5 +1,7 @@
 """Ground Studio. Author a Lua ground layer and preview it with the real DVE player."""
 import argparse
+import re
+import math
 import json
 import os
 from pathlib import Path
@@ -38,8 +40,23 @@ for line in Path(__file__).with_name("ground_environments.txt").read_text(encodi
                    0.45 if group=="Urban" else 0.7,
                    group=="Industrial" or name in ("Mountain pass","Deep powder","Muddy riverbank","Wet pavement"))
 
+LIBRARY = ROOT.parent / "GroundLibrary"
+DEFAULTS = dict(primary="", secondary="", mask="9"*1024, habitat="Any", cluster=0, traffic=100)
+HABITATS = ("Any","Damp","Dry","Flat","Rocky")
+
+def asset(name):
+    if not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}",name):
+        raise ValueError("Mesh names require letters, numbers, dash or underscore.")
+    path=SAMPLE/(name+".dmesh")
+    if not path.exists():
+        path=LIBRARY/path.name
+    if not path.is_file() or path.is_symlink():
+        raise ValueError(f"Import {name}.dmesh into the library first.")
+    return path
+
 def props(cfg):
-    return PROFILES[cfg["profile"]][3:5] if cfg["profile"] else ("Stone","Grass")
+    a,b=PROFILES[cfg["profile"]][3:5] if cfg["profile"] else ("Stone","Grass")
+    return cfg.get("primary") or a,cfg.get("secondary") or b
 
 
 KEYS = ("weather", "rocks", "grass", "spacing", "blend", "feather", "tracks")
@@ -53,13 +70,19 @@ RANGES = {
 
 def preset(name):
     idx=list(PRESETS).index(name)
-    return dict(zip(KEYS, PRESETS[name]), profile=name if name in PROFILES else "",
+    return dict(zip(KEYS, PRESETS[name]), **DEFAULTS, profile=name if name in PROFILES else "",
                 path=True, seed=82 if idx<5 else 103*idx, slope=55 if name in COLLECTIONS["Mountain"] else 35,
                 radius=2.3, x=0., y=0., z=0.)
 
 
 def validate(values):
-    cfg = dict(values)
+    cfg = {**DEFAULTS,**values}
+    if cfg["habitat"] not in HABITATS or not re.fullmatch("[0-9]{1024}",cfg["mask"]):
+        raise ValueError("Invalid habitat or density map.")
+    for k in ("cluster","traffic"):
+        cfg[k]=int(cfg[k])
+        if not 0<=cfg[k]<=100:
+            raise ValueError("Use a percentage between 0 and 100.")
     cfg.setdefault("profile","")
     if cfg["profile"] and cfg["profile"] not in PROFILES:
         raise ValueError("Unknown environment profile")
@@ -73,6 +96,7 @@ def validate(values):
         cfg[key] = int(n) if key in ("rocks", "grass", "seed", "slope") else round(n,4)
     if cfg["rocks"]+cfg["grass"]>512:
         raise ValueError("Use at most 512 rock and grass candidates combined.")
+    for name in props(cfg): asset(name)
     return cfg
 
 
@@ -85,6 +109,9 @@ def layer(values):
     if c["tracks"]:
         conditions.append("math.abs(p.x-lane)>0.22")
     first, second=props(c)
+    rules={"Any":"true","Damp":"hit.wet>0.18","Dry":"hit.wet<0.35",
+           "Flat":"hit.normal.y>0.985","Rocky":"hit.normal.y<0.98 or hit.kind==0"}
+    conditions.extend([rules[c["habitat"]],"hit.traffic<="+str(c["traffic"]/100),"chance<coverage"])
     style=[]
     scale=1
     if c["profile"]:
@@ -104,10 +131,17 @@ def layer(values):
              "    local lane=x-math.min(1.35,r*0.65)\n    world.ground_blend(groundStudioStrength)".format(**c),
              "    world.ground_clear()",
              "    local sites = world.ground_scatter{{x=x,y=y,z=z,radius=r,probe=8,count=COUNT,seed={seed},spacing={spacing},slope={slope},water=0.005}}".format(**c).replace("COUNT",str(min(512,c['rocks']+c['grass']))),
+             '    local density="'+c["mask"]+'"',
              "    local placed=0",
              "    for _,hit in ipairs(sites) do",
              "        local p=hit.position",
              "        local side=p.x-x-0.47*(p.z-z)",
+             "        local function cell(d) return math.min(31,math.max(0,math.floor((d/r+1)*16))) end",
+             "        local idx=1+cell(p.x-x)+32*cell(p.z-z)",
+             "        local coverage=tonumber(string.sub(density,idx,idx))/9",
+             f"        local patch=math.sin(4*p.x+{c['seed']})*math.cos(4*p.z-0.7*p.x)",
+             f"        coverage=coverage*(1-{c['cluster']/100}*(0.5-0.5*patch))",
+             f"        local chance=(hit.yaw/360*13.17+0.37)%1",
              "        if " + (" and ".join(conditions) or "true") + " then",
              "            placed=placed+1",
              f"            local rock = (placed*{c['rocks']}) % {max(1,c['rocks']+c['grass'])} < {c['rocks']}",
@@ -140,7 +174,7 @@ def install(folder, cfg):
     if BEGIN not in old and any(s.startswith("return") for s in old.splitlines()):
         raise ValueError("This script returns at top level. Use Export Lua and insert the layer before return.")
     updated = replace_layer(old,cfg)
-    assets = [SAMPLE/(n+".dmesh") for n in props(validate(cfg))]
+    assets = [asset(n) for n in props(validate(cfg))]
     for src in assets:
         target = folder/src.name
         if target.is_symlink() or (target.exists() and target.read_bytes()!=src.read_bytes()):
@@ -159,7 +193,7 @@ def install(folder, cfg):
 def demo(folder, cfg):
     folder.mkdir(parents=True,exist_ok=True)
     for name in ("game.dvegame","terrain.dvox","terrain.dvoxscene.json","Soil.dmesh",*(n+".dmesh" for n in props(validate(cfg)))):
-        shutil.copyfile(SAMPLE/name, folder/name)
+        shutil.copyfile(asset(Path(name).stem) if name.endswith(".dmesh") else SAMPLE/name, folder/name)
     if set(props(cfg)) & {"Pine","Oak","Maple"}:
         manifest=folder/"game.dvegame"
         lines=manifest.read_text(encoding="utf8").splitlines()
@@ -168,10 +202,27 @@ def demo(folder, cfg):
     (folder/"walk.lua").write_text(replace_layer(script,dict(cfg,x=0,y=0,z=0)),encoding="utf8")
 
 
+def live_scene(folder, cfg, snapshot):
+    if (snapshot/"error.txt").exists():
+        raise ValueError((snapshot/"error.txt").read_text())
+    shutil.copytree(snapshot,folder)
+    # The authoring preview freezes dynamic bodies at their edit-time poses.
+    manifest=folder/"live.dvoxscene.json"
+    scene=json.loads(manifest.read_text(encoding="utf8"))
+    for obj in scene["objects"]:
+        obj["anchored"]=True
+    manifest.write_text(json.dumps(scene),encoding="utf8")
+    for name in props(cfg):
+        shutil.copyfile(asset(name),folder/(name+".dmesh"))
+    pose=(snapshot/"camera.txt").read_text()
+    (folder/"game.dvegame").write_text("DVE_GAME 1\nname=LiveGround\nversion=1\nentryScene=live.dvoxscene.json\ncamera="+pose+"\nstartupScript=live.lua\n")
+    (folder/"live.lua").write_text(layer(cfg),encoding="utf8")
+
+
 def run_player(binary, folder, render=False):
     args = [str(binary), "--project",str(folder),"--renderer","vulkan","--quality","fast","--ao","off",
             "--tile-contrast","--save-dir",str(folder/"saves")]
-    if "world.set_look(" not in (folder/"walk.lua").read_text(encoding="utf8"):
+    if (folder/"walk.lua").exists() and "world.set_look(" not in (folder/"walk.lua").read_text(encoding="utf8"):
         args += ["--sun","190,32"]
     if render:
         args += ["--headless","--render-size","640x360","--frames","45","--fixed-dt","0.1","--screenshot",str(folder/"preview.png")]
@@ -184,7 +235,15 @@ def run_player(binary, folder, render=False):
 
 
 class Studio:
-    def __init__(self, root, binary, project, auto=True):
+    def __init__(self, root, binary, project, auto=True, live=None):
+        self.live=live
+        self.snapshot=None
+        self.command=""
+        self.timer=None
+        self.busy=False
+        self.pending=False
+        self.source=tk.BooleanVar(value=bool(live))
+        self.auto=tk.BooleanVar(value=auto)
         self.root,self.binary,self.project = root,binary,project
         self.temp = tempfile.TemporaryDirectory(prefix="dve-ground-",dir=binary.parent if os.access(binary.parent,os.W_OK) else None)
         self.work = Path(self.temp.name)
@@ -243,7 +302,7 @@ class Studio:
         self.preview.pack()
         bar=ttk.Frame(right)
         bar.pack(fill="x",pady=9)
-        for label,call in [("Preview",self.render),("Play sample",self.play),("Save preset",self.save),("Load preset",self.load),("Export Lua",self.export)]:
+        for label,call in [("Preview",self.render),("Play",self.play),("Save preset",self.save),("Load preset",self.load),("Export Lua",self.export)]:
             ttk.Button(bar,text=label,command=lambda f=call:self.safe(f),style="Accent.TButton" if label=="Preview" else "TButton").pack(side="left",padx=(0,6))
         pos=ttk.Frame(right)
         pos.pack(fill="x",pady=5)
@@ -252,10 +311,155 @@ class Studio:
             ttk.Label(pos,text=k.upper()).pack(side="left",padx=6)
             ttk.Entry(pos,textvariable=self.vars[k],width=7).pack(side="left")
         ttk.Button(pos,text="Apply to project...",command=lambda:self.safe(self.apply)).pack(side="right")
-        ttk.Label(right,text="Preview uses the sample at the origin. Apply uses the project centre above.").pack(anchor="w",pady=4)
+        ttk.Label(right,text="Paint in X/Z around the centre. Sample mode uses the origin.").pack(anchor="w",pady=4)
+        row=ttk.Frame(right)
+        row.pack(fill="x")
+        ttk.Button(row,text="Paint & assets",command=self.paint).pack(side="left")
+        ttk.Checkbutton(row,text="Auto preview",variable=self.auto).pack(side="left")
+        if live:
+            ttk.Checkbutton(row,text="Editor scene",variable=self.source,command=self.schedule).pack(side="left")
+            (live/"alive").touch()
+            root.protocol("WM_DELETE_WINDOW",self.close)
         self.choose()
-        if auto:
+        if live:
+            self.poll()
+        for var in self.vars.values():
+            var.trace_add("write",self.schedule)
+        if auto and not live:
             root.after(150,lambda:self.safe(self.render))
+
+    def close(self):
+        if self.live:
+            (self.live/"closed").touch()
+        self.root.destroy()
+
+    def poll(self):
+        revision=self.live/"revision.txt"
+        self.root.after(350,self.poll)
+        value=revision.read_text().strip() if revision.exists() else ""
+        if value.isdigit() and self.snapshot!=self.live/value:
+            first=self.snapshot is None
+            self.snapshot=self.live/value
+            camera=self.snapshot/"camera.txt"
+            if first and camera.exists():
+                target=camera.read_text().split("->")[-1].split(",")
+                for key,v in zip("xyz",target):
+                    self.vars[key].set(v.strip())
+            if (self.snapshot/"error.txt").exists():
+                self.source.set(False)
+                self.status.set("Export unavailable. Showing sample.")
+            self.schedule()
+        command=self.live/"command.txt"
+        if command.exists():
+            action=command.read_text().split()
+            if len(action)==2 and action!=self.command:
+                self.command=action
+                names=list(PRESETS)
+                i=names.index(self.name.get()) if self.name.get() in names else 0
+                name=names[(i+int(action[1]))%len(names)]
+                self.group.set(next(k for k,n in COLLECTIONS.items() if name in n))
+                self.picker.configure(values=COLLECTIONS[self.group.get()])
+                self.name.set(name)
+                self.safe(self.choose)
+
+    def schedule(self,*_):
+        if self.auto.get():
+            if self.timer:
+                self.root.after_cancel(self.timer)
+            self.timer=self.root.after(550,self.refresh)
+
+    def refresh(self):
+        self.timer=None
+        try:
+            self.render()
+        except Exception as exc:
+            self.status.set(str(exc)[:110])
+
+    def ready(self):
+        self.busy=False
+        if self.pending:
+            self.pending=False
+            self.schedule()
+
+    def paint(self):
+        panel=tk.Toplevel(self.root)
+        panel.title("Scatter / density and mesh library")
+        panel.configure(bg="#122329")
+        ui=ttk.Frame(panel,padding=14)
+        ui.pack()
+        ttk.Label(ui,text="Density     +X right     +Z down     centre at cross").pack()
+        canvas=tk.Canvas(ui,width=384,height=384,bg="#102329",highlightthickness=0)
+        canvas.pack(pady=6)
+        history=[]
+        def draw():
+            canvas.delete("all")
+            for i,d in enumerate(self.vars["mask"].get()):
+                x,y=i%32*12,i//32*12
+                v=int(d)
+                color=f"#{20+9*v:02x}{44+18*v:02x}{53+11*v:02x}"
+                canvas.create_rectangle(x,y,x+12,y+12,fill=color,outline="#203939")
+            canvas.create_oval(1,1,383,383,outline="white")
+            canvas.create_line(184,192,200,192,fill="white")
+            canvas.create_line(192,184,192,200,fill="white")
+        def remember():
+            history.append(self.vars["mask"].get())
+            del history[:-32]
+        def stamp(e):
+            mask=list(self.vars["mask"].get())
+            for i in range(1024):
+                if math.hypot(i%32-e.x/12+.5,i//32-e.y/12+.5)<=size.get():
+                    mask[i]=str(weight.get())
+            self.vars["mask"].set("".join(mask))
+        canvas.bind("<Button-1>",lambda e:(remember(),stamp(e)))
+        canvas.bind("<B1-Motion>",stamp)
+        weight=tk.IntVar(value=0)
+        size=tk.IntVar(value=2)
+        def slider(label,var,lo,hi):
+            row=ttk.Frame(ui)
+            row.pack(fill="x")
+            ttk.Label(row,text=label).pack(side="left")
+            tk.Scale(row,variable=var,from_=lo,to=hi,orient="horizontal",length=218,
+                     bg="#122329",fg="#9aeac6",highlightthickness=0).pack(side="right")
+        slider("Density  0 = erase",weight,0,9)
+        slider("Brush radius",size,1,10)
+        row=ttk.Frame(ui)
+        row.pack(fill="x")
+        ttk.Button(row,text="Fill",command=lambda:(remember(),self.vars["mask"].set(str(weight.get())*1024),draw())).pack(side="left")
+        ttk.Button(row,text="Undo paint",command=lambda:history and (self.vars["mask"].set(history.pop()),draw())).pack(side="left")
+        ttk.Button(row,text="Preview",command=lambda:self.safe(self.render)).pack(side="right")
+        slider("Clustering %",self.vars["cluster"],0,100)
+        slider("Max traffic %",self.vars["traffic"],0,100)
+        def choices(label,var,items):
+            row=ttk.Frame(ui)
+            row.pack(fill="x",pady=2)
+            ttk.Label(row,text=label).pack(side="left")
+            box=ttk.Combobox(row,textvariable=var,values=items,state="readonly",width=25)
+            box.pack(side="right")
+            return box
+        choices("Habitat",self.vars["habitat"],HABITATS)
+        def meshes():
+            return [""]+sorted({p.stem for folder in (SAMPLE,LIBRARY) for p in folder.glob("*.dmesh")})
+        boxes=[choices(label,self.vars[key],meshes()) for label,key in (("Mesh A","primary"),("Mesh B","secondary"))]
+        def add():
+            raw=filedialog.askopenfilename(parent=panel,filetypes=[("DVE mesh","*.dmesh")])
+            if not raw:
+                return
+            src=Path(raw)
+            if not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}",src.stem):
+                raise ValueError("Use letters, numbers, dash and underscore for mesh names.")
+            LIBRARY.mkdir(exist_ok=True)
+            if src.stem in meshes():
+                raise ValueError("That name is already in the library.")
+            with (LIBRARY/src.name).open("xb") as out,src.open("rb") as data:
+                shutil.copyfileobj(data,out)
+            for box in boxes:
+                box.configure(values=meshes())
+            self.vars["primary"].set(src.stem)
+        ttk.Button(ui,text="Import .dmesh into slot A",command=lambda:self.safe(add)).pack(pady=3)
+        ttk.Label(ui,text="Empty slots use preset meshes. White circle = scatter area.").pack()
+        trace=self.vars["mask"].trace_add("write",lambda *_:draw())
+        panel.bind("<Destroy>",lambda event:self.vars["mask"].trace_remove("write",trace) if event.widget==panel else None)
+        draw()
 
     def safe(self,func):
         try:
@@ -290,26 +494,45 @@ class Studio:
         cfg=self.values()
         self.seq+=1
         folder=self.work/str(self.seq)
-        demo(folder,cfg)
+        if self.source.get() and self.snapshot:
+            live_scene(folder,cfg,self.snapshot)
+        else:
+            demo(folder,cfg)
         return folder
 
     def render(self):
+        if self.timer:
+            self.root.after_cancel(self.timer)
+            self.timer=None
+        if self.busy:
+            self.pending=True
+            return
         folder=self.prepare()
-        self.status.set("Rendering the sample in Vulkan...")
+        self.busy=True
+        self.status.set("Rendering in Vulkan...")
         def task():
             try:
                 run_player(self.binary,folder,True)
                 self.root.after(0,lambda:self.show(folder))
             except Exception as exc:
                 self.root.after(0,self.status.set,str(exc)[-120:])
+            finally:
+                self.root.after(0,self.ready)
         threading.Thread(target=task,daemon=True).start()
 
     def show(self,folder):
         if folder.name!=str(self.seq):
             return
         self.image=tk.PhotoImage(file=str(folder/"preview.png"))
+        if getattr(self,"previous_render",None):
+            shutil.rmtree(self.previous_render,ignore_errors=True)
+        self.previous_render=folder
         self.preview.configure(image=self.image,text="")
-        self.status.set("Sample ready   /   Play to change weather with keys 1-5.")
+        self.status.set("Editor snapshot ready" if self.source.get() else "Sample ready")
+        if self.live:
+            self.image.subsample(2).write(str(self.live/"next.ppm"),format="ppm")
+            os.replace(self.live/"next.ppm",self.live/"view.ppm")
+            (self.live/"label.txt").write_text(self.name.get(),encoding="utf8")
 
     def play(self):
         run_player(self.binary,self.prepare())
@@ -348,9 +571,10 @@ class Studio:
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
+    parser.add_argument("--live",type=Path)
     parser.add_argument("--bin",type=Path,required=True)
     parser.add_argument("--project",type=Path,default=ROOT)
     args=parser.parse_args()
     root=tk.Tk()
-    studio=Studio(root,args.bin/("dve_player.exe" if os.name=="nt" else "dve_player"),args.project)
+    studio=Studio(root,args.bin/("dve_player.exe" if os.name=="nt" else "dve_player"),args.project,live=args.live)
     root.mainloop()

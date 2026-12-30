@@ -13,6 +13,18 @@ def main(player):
     root.withdraw()
     ui=g.Studio(root,player,g.ROOT,auto=False)
     assert len(g.PROFILES)==40 and len(g.PRESETS)==45
+    # A hand-painted exclusion survives saving and changes the exported layer.
+    painted=g.preset("Rain garden")
+    painted.update(mask="0"*512+"9"*512,cluster=65,traffic=15,habitat="Damp",primary="Slate")
+    ui.set_values(json.loads(json.dumps(painted)))
+    assert ui.values()==painted and g.props(painted)==("Slate","Grass")
+    assert painted["mask"] in g.layer(painted)
+    for key,value in [("primary","../Stone"),("mask","x"*1024),("habitat","missing")]:
+        try:
+            g.layer(dict(painted,**{key:value}))
+        except ValueError:
+            continue
+        raise AssertionError(key)
     for group,names in g.COLLECTIONS.items():
         ui.group.set(group)
         ui.switch()
@@ -37,8 +49,9 @@ def main(player):
             gallery.mkdir(exist_ok=True,parents=True)
             shutil.copyfile(folder/"preview.png",gallery/(name+".png"))
         print(name,"PASS",flush=True)
-    folder=ui.work/"1"
     cfg=g.preset("Rain garden")
+    folder=ui.work/"collision"
+    g.demo(folder,cfg)
     (folder/"Stone.dmesh").write_bytes(b"existing asset")
     try:
         g.install(folder,cfg)

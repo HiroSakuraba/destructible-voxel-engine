@@ -511,19 +511,37 @@ void GameWorld::ground_area(Float3 center, float radius, float feather, float pi
         if (x) edge(i-1);
         if (z) edge(i-n);
     }
-    for (int d : {1,-1}) for (int k=0;k<n*n;++k) {
-        const int i=d>0?k:n*n-1-k;
-        const int x=i%n, z=i/n;
-        if (x-d>=0 && x-d<n) dist[i]=std::min(dist[i],dist[i-d]+pitch);
-        if (z-d>=0 && z-d<n) {
-            dist[i]=std::min(dist[i],dist[i-d*n]+pitch);
-            for (int j : {-1,1}) if (x+j>=0 && x+j<n)
-                dist[i]=std::min(dist[i],dist[i-d*n+j]+1.414214F*pitch);
+    // Separable squared Euclidean transform. With at most 129 columns,
+    // exact row minima cost at most 2*129^3 comparisons per area bake.
+    std::vector<float> tmp(n*n);
+    for (int pass=0;pass<2;++pass) {
+        for (int z=0;z<n;++z) for (int x=0;x<n;++x) {
+            float best=1e6F;
+            for (int j=0;j<n;++j) {
+                const float delta=static_cast<float>(x-j);
+                best=std::min(best,dist[z*n+j]+delta*delta);
+            }
+            tmp[x*n+z]=best;
         }
+        dist.swap(tmp);
     }
     auto& fields=ensure_ground_fields();
     for (int i=0;i<n*n;++i) if (hits[i].hit) {
-        const float mask=feather>0 ? std::max(0.F,1.F-dist[i]/feather) : 0.F;
+        // Relative relief from the neighbourhood mean. Favour sediment in
+        // hollows and expose the original surface on ridges. Preserve joins.
+        float sum=0.F;
+        int samples=0;
+        for (int dz=-2;dz<=2;++dz) for (int dx=-2;dx<=2;++dx) {
+            const int x=i%n+dx,z=i/n+dz;
+            if (x<0 || x>=n || z<0 || z>=n) continue;
+            const auto& h=hits[z*n+x];
+            if (!h.hit) continue;
+            sum+=std::clamp((h.position.y-hits[i].position.y)/pitch,-2.F,2.F);
+            ++samples;
+        }
+        const float relief=std::clamp(sum/std::max(1,samples),-1.F,1.F);
+        const float edge=feather>0 ? std::max(0.F,1.F-std::sqrt(dist[i])*pitch/feather) : 0.F;
+        const float mask=feather>0 ? std::clamp(edge+(1.F-edge)*0.72F*relief,0.F,1.F) : 0.F;
         fields.track_surface(adapter,hits[i],static_cast<int>(mask*31.F+0.5F));
     }
 }

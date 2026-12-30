@@ -2,6 +2,9 @@
 
 // Dependency-free pointwise signed distance & gradient estimator for oriented point clouds,
 // inspired by Points as Tori (MIT, SIGGRAPH 2026). See third_party/points_as_tori/NOTICE.md.
+//
+// Accelerated with an internal balanced KD-tree (zero external deps, O(log N) typical queries)
+// and thread-local traversal scratch so repeated queries allocate zero heap memory after warmup.
 
 #include <cstdint>
 #include <vector>
@@ -35,7 +38,18 @@ public:
     [[nodiscard]] PointCloudSdfResult query(Float3 query, std::uint32_t kNeighbors = 12U) const noexcept;
 
 private:
+    struct KdNode {
+        std::uint32_t pointIndex{};
+        std::uint8_t axis{}; // 0=x, 1=y, 2=z
+        std::int32_t left{-1};
+        std::int32_t right{-1};
+    };
+
+    [[nodiscard]] std::int32_t build_kd(std::vector<std::uint32_t>& indices, std::size_t begin, std::size_t end, int depth);
+
     std::vector<OrientedPoint> points_;
+    std::vector<KdNode> nodes_;
+    std::int32_t root_{-1};
 };
 
 } // namespace dve

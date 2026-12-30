@@ -4316,4 +4316,17 @@ void VulkanDevice::wait_idle() noexcept {
     impl_->completedFence = impl_->nextFence > 0U ? impl_->nextFence - 1U : 0U;
 }
 
+VulkanNativeHandles VulkanDevice::native_handles() const noexcept {
+    VulkanNativeHandles handles{};
+    if (!impl_) return handles;
+    handles.instance = impl_->instance;
+    handles.physicalDevice = impl_->physicalDevice;
+    handles.device = impl_->device;
+    handles.queue = impl_->queue;
+    handles.queueFamily = impl_->queueFamily;
+    handles.apiVersion = std::min(impl_->requestedApiVersion, impl_->capabilities.apiVersion);
+    handles.bufferDeviceAddress = impl_->capabilities.rayQueries;
+    return handles;
+}
+
 } // namespace dve::rhi

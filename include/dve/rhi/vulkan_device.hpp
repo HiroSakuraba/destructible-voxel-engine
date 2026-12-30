@@ -29,12 +29,25 @@ struct VulkanPipelineCacheStats {
     std::uint64_t graphicsMaxNanoseconds{}, computeMaxNanoseconds{};
 };
 
+// Opaque native Vulkan handles for interop (e.g. oidn3-vulkan async denoising) without
+// pulling <vulkan/vulkan.h> into public DVE headers.
+struct VulkanNativeHandles {
+    void* instance{};
+    void* physicalDevice{};
+    void* device{};
+    void* queue{};
+    std::uint32_t queueFamily{};
+    std::uint32_t apiVersion{};
+    bool bufferDeviceAddress{};
+};
+
 class VulkanDevice final : public IDevice {
 public:
     VulkanDevice();
     // Empty path = in-memory cache only. Nonempty path opts into validated
     // persistent cache; DVE_PSO_CACHE_FILE provides the default constructor's path.
     explicit VulkanDevice(std::filesystem::path pipelineCacheFile);
+    [[nodiscard]] VulkanNativeHandles native_handles() const noexcept;
     [[nodiscard]] VulkanPipelineCacheStats pipeline_cache_stats() const noexcept;
     void begin_uploads() noexcept override;
     bool end_uploads(std::string* error) override;

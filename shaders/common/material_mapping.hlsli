@@ -233,4 +233,25 @@ float MaterialParallaxHeightShadow(
     return 1.0f;
 }
 
+// GPU twins of dve::blend_detail_{color,normal,roughness} (src/material_mapping.cpp).
+float3 BlendDetailColor(float3 baseColor, float3 detailColor, float strength) {
+    const float amount = saturate(strength);
+    return baseColor * (1.0f + (detailColor * 2.0f - 1.0f) * amount);
+}
+
+float BlendDetailRoughness(float baseRoughness, float detailRoughness, float strength) {
+    const float signedDetail = detailRoughness * 2.0f - 1.0f;
+    return saturate(baseRoughness + signedDetail * saturate(strength));
+}
+
+float3 BlendDetailNormal(float3 baseNormal, float3 detailNormal, float strength) {
+    const float3 b = normalize(baseNormal);
+    const float3 d = normalize(detailNormal);
+    const float amount = saturate(strength);
+    return normalize(float3(
+        b.x + d.x * amount,
+        b.y + d.y * amount,
+        b.z * (1.0f + (max(0.0f, d.z) - 1.0f) * amount)));
+}
+
 #endif

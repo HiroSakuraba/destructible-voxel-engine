@@ -38,6 +38,11 @@ struct VulkanNativeHandles {
     void* device{};
     void* queue{};
     std::uint32_t queueFamily{};
+    // Optional exclusive compute queue (distinct compute family, or queue index 1 of queueFamily
+    // when available). Safe to hand to oidnNewVulkanDevice as its internal queue.
+    void* computeQueue{};
+    std::uint32_t computeQueueFamily{};
+    bool dedicatedComputeQueue{};
     std::uint32_t apiVersion{};
     bool bufferDeviceAddress{};
 };

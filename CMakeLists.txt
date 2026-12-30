@@ -790,6 +790,7 @@ if(DVE_BUILD_RHI)
         src/render/image_denoiser.cpp
     src/render/octahedral_impostor.cpp
     src/render/spatiotemporal_noise.cpp
+    src/render/vfx_gpu_executor.cpp
         src/render/brick_palette_rhi.cpp
         src/render/brick_palette_gpu_resolve.cpp
         src/render/brickmap_rhi_mirror.cpp
@@ -4279,6 +4280,25 @@ if(DVE_BUILD_TESTS AND DVE_BUILD_RHI)
         add_executable(dve_vulkan_oidn_interop_tests tests/test_vulkan_oidn_interop.cpp)
         target_link_libraries(dve_vulkan_oidn_interop_tests PRIVATE dve::render_bridge dve::rhi_vulkan)
         add_test(NAME dve_vulkan_oidn_interop_tests COMMAND dve_vulkan_oidn_interop_tests)
+        add_executable(dve_vfx_gpu_executor_tests tests/test_vfx_gpu_executor.cpp)
+        target_link_libraries(dve_vfx_gpu_executor_tests PRIVATE dve::render_bridge dve::rhi_vulkan)
+        target_compile_definitions(dve_vfx_gpu_executor_tests PRIVATE
+            DVE_VFX_GPU_SPV_PATH="${CMAKE_CURRENT_BINARY_DIR}/vfx_particle_step_cs.spv")
+        if(DVE_DXC_EXECUTABLE)
+            add_custom_command(
+                OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/vfx_particle_step_cs.spv"
+                COMMAND "${DVE_DXC_EXECUTABLE}" -spirv -T cs_6_0 -E main
+                    -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
+                    -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vfx_particle_step_cs.hlsl"
+                    -Fo "${CMAKE_CURRENT_BINARY_DIR}/vfx_particle_step_cs.spv"
+                DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vfx_particle_step_cs.hlsl"
+                        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common/live_bindings.hlsli"
+                VERBATIM)
+            add_custom_target(dve_vfx_gpu_shader DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/vfx_particle_step_cs.spv")
+            add_dependencies(dve_vfx_gpu_executor_tests dve_vfx_gpu_shader)
+        endif()
+        add_test(NAME dve_vfx_gpu_executor_tests COMMAND dve_vfx_gpu_executor_tests)
     endif()
     add_executable(dve_octahedral_impostor_tests tests/test_octahedral_impostor.cpp)
     target_link_libraries(dve_octahedral_impostor_tests PRIVATE dve::render_bridge)

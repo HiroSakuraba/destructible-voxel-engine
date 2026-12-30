@@ -40,6 +40,9 @@ DVE_LIVE_IMAGE(4,3) Texture2D<float4> gLiveNormalTexture : register(t30);
 DVE_LIVE_IMAGE(5,3) Texture2D<float4> gLiveEmissiveTexture : register(t31);
 DVE_LIVE_IMAGE(6,3) Texture2D<float4> gLiveOpacityTexture : register(t32);
 DVE_LIVE_IMAGE(7,3) Texture2D<float4> gLiveHeightTexture : register(t64);
+DVE_LIVE_IMAGE(8,3) Texture2D<float4> gLiveDetailBaseColorTexture : register(t65);
+DVE_LIVE_IMAGE(9,3) Texture2D<float4> gLiveDetailNormalTexture : register(t66);
+DVE_LIVE_IMAGE(10,3) Texture2D<float4> gLiveDetailRoughnessTexture : register(t67);
 DVE_LIVE_IMAGE(0,2) SamplerState gEnvironmentSampler : register(s1);
 DVE_LIVE_IMAGE(1,2) SamplerState gSpecularSampler : register(s5);
 DVE_LIVE_IMAGE(2,2) SamplerState gBrdfSampler : register(s6);
@@ -51,6 +54,9 @@ DVE_LIVE_IMAGE(4,3) SamplerState gNormalSampler : register(s10);
 DVE_LIVE_IMAGE(5,3) SamplerState gEmissiveSampler : register(s11);
 DVE_LIVE_IMAGE(6,3) SamplerState gOpacitySampler : register(s12);
 DVE_LIVE_IMAGE(7,3) SamplerState gHeightSampler : register(s26);
+DVE_LIVE_IMAGE(8,3) SamplerState gDetailBaseColorSampler : register(s27);
+DVE_LIVE_IMAGE(9,3) SamplerState gDetailNormalSampler : register(s28);
+DVE_LIVE_IMAGE(10,3) SamplerState gDetailRoughnessSampler : register(s29);
 // Screen-space ambient occlusion (.r, 1 = open). Frame set binding 1; the live renderer binds a
 // 1x1 white fallback when the frame has none, so the factor is then exactly 1.
 DVE_LIVE_IMAGE(1,0) Texture2D<float4> gAmbientOcclusion : register(t41);
@@ -388,6 +394,33 @@ float4 main(float4 position : SV_Position, float3 worldPosition : TEXCOORD0,
 
     float3 shadingNormal = surfaceExtras.y > 0.0F ? normalize(gReliefNormal) : normalize(normal);
     if(hasNormal)shadingNormal=SampleLiveMaterialNormalParallax(gLiveNormalTexture,gNormalSampler,mapping,uv,uv1,worldPosition,objectPosition,shadingNormal,(float3x3)gObjectToWorld,parallax);
+
+    // Distance-faded detail maps (set 3 bindings 8, 9, 10 — matches src/material_mapping.cpp).
+    const bool hasDetailBaseColor = mapping.detailBaseColorTexture != kNoMaterialTexture && mapping.detailColorStrength > 0.0F;
+    const bool hasDetailNormal = mapping.detailNormalTexture != kNoMaterialTexture && mapping.detailNormalStrength > 0.0F;
+    const bool hasDetailRoughness = mapping.detailRoughnessTexture != kNoMaterialTexture && mapping.detailRoughnessStrength > 0.0F;
+    [branch] if (hasDetailBaseColor || hasDetailNormal || hasDetailRoughness) {
+        const float detailFade = MaterialDetailFade(
+            distance(gCameraWorldPosition.xyz, worldPosition),
+            mapping.detailFadeStartMeters, mapping.detailFadeEndMeters);
+        if (detailFade > 1.0e-4F) {
+            if (hasDetailBaseColor) {
+                const float3 detailCol = SampleLiveDetailMapParallax(
+                    gLiveDetailBaseColorTexture, gDetailBaseColorSampler, mapping, uv, uv1, parallax).rgb;
+                baseColor = max(BlendDetailColor(baseColor, detailCol, mapping.detailColorStrength * detailFade), 0.0F.xxx);
+            }
+            if (hasDetailRoughness) {
+                const float detailRough = SampleLiveDetailMapParallax(
+                    gLiveDetailRoughnessTexture, gDetailRoughnessSampler, mapping, uv, uv1, parallax).g;
+                roughness = BlendDetailRoughness(roughness, detailRough, mapping.detailRoughnessStrength * detailFade);
+            }
+            if (hasDetailNormal) {
+                shadingNormal = SampleLiveDetailNormalParallax(
+                    gLiveDetailNormalTexture, gDetailNormalSampler, mapping, uv, uv1,
+                    worldPosition, shadingNormal, mapping.detailNormalStrength * detailFade, parallax);
+            }
+        }
+    }
 
 
     float alpha = saturate(color.a * material.baseColorA * baseColorSample.a * opacitySample) *

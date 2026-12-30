@@ -25,6 +25,8 @@ int main() {
     }
     std::cout << "VulkanDevice handles OK (api=" << (h.apiVersion >> 22U) << '.'
               << ((h.apiVersion >> 12U) & 0x3FFU) << ", queueFamily=" << h.queueFamily
+              << ", dedicatedCompute=" << (h.dedicatedComputeQueue ? "yes" : "no")
+              << " (family=" << h.computeQueueFamily << ")"
               << ", BDA=" << (h.bufferDeviceAddress ? "yes" : "no") << ")\n";
 
     std::string error;
@@ -67,8 +69,8 @@ int main() {
     shared.instance = h.instance;
     shared.physicalDevice = h.physicalDevice;
     shared.device = h.device;
-    shared.internalQueue = h.queue;
-    shared.queueFamilyIndex = h.queueFamily;
+    shared.internalQueue = h.dedicatedComputeQueue && h.computeQueue ? h.computeQueue : h.queue;
+    shared.queueFamilyIndex = h.dedicatedComputeQueue && h.computeQueue ? h.computeQueueFamily : h.queueFamily;
     auto denoiser = ImageDenoiser::create_vulkan(shared, {}, &error);
     if (!denoiser) {
         std::cout << "vulkan oidn interop: skipped shared denoiser (" << error << ")\n";

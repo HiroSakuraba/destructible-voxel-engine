@@ -718,8 +718,12 @@ struct VulkanDevice::Impl {
     std::size_t pipelineCacheSavedBytes{}; // what was last written, to not write it again
     std::uint64_t pipelineCacheSavedChecksum{};
     vk::Queue queue{};
+    vk::Queue computeQueue{};
     vk::CommandPool commandPool{};
     std::uint32_t queueFamily{};
+    std::uint32_t computeQueueFamily{};
+    std::uint32_t computeQueueIndex{};
+    bool hasDedicatedComputeQueue{};
     std::uint32_t timestampValidBits{};
     vk::PhysicalDeviceMemoryProperties memoryProperties{};
     DeviceCapabilities capabilities{};
@@ -1005,6 +1009,26 @@ struct VulkanDevice::Impl {
                     physicalDevice = candidate;
                     queueFamily = family;
                     timestampValidBits = families[family].timestampValidBits;
+                    hasDedicatedComputeQueue = false;
+                    computeQueueFamily = family;
+                    computeQueueIndex = 0U;
+                    // Prefer a distinct compute-only family (best for oidn3-vulkan async queues).
+                    for (std::uint32_t cf = 0; cf < familyCount; ++cf) {
+                        if (cf != family && families[cf].queueCount > 0U &&
+                            (families[cf].queueFlags & vk::QueueComputeBit) != 0U &&
+                            (families[cf].queueFlags & vk::QueueGraphicsBit) == 0U) {
+                            computeQueueFamily = cf;
+                            computeQueueIndex = 0U;
+                            hasDedicatedComputeQueue = true;
+                            break;
+                        }
+                    }
+                    // Otherwise use a second queue in the primary family when exposed.
+                    if (!hasDedicatedComputeQueue && families[family].queueCount >= 2U) {
+                        computeQueueFamily = family;
+                        computeQueueIndex = 1U;
+                        hasDedicatedComputeQueue = true;
+                    }
                     found = true;
                     bestRank = rank;
                     break;
@@ -1086,9 +1110,16 @@ struct VulkanDevice::Impl {
         enabledFeatures.textureCompressionETC2 = etcCompressionEnabled ? 1U : 0U;
         enabledFeatures.textureCompressionASTC_LDR = astcCompressionEnabled ? 1U : 0U;
 
-        const float priority = 1.0F;
-        const vk::DeviceQueueCreateInfo queueInfo{
-            vk::StructureTypeDeviceQueueCreateInfo, nullptr, 0U, queueFamily, 1U, &priority};
+        const float priorities[2]{1.0F, 1.0F};
+        std::vector<vk::DeviceQueueCreateInfo> queueInfos;
+        if (hasDedicatedComputeQueue && computeQueueFamily == queueFamily) {
+            queueInfos.push_back({vk::StructureTypeDeviceQueueCreateInfo, nullptr, 0U, queueFamily, 2U, priorities});
+        } else {
+            queueInfos.push_back({vk::StructureTypeDeviceQueueCreateInfo, nullptr, 0U, queueFamily, 1U, priorities});
+            if (hasDedicatedComputeQueue) {
+                queueInfos.push_back({vk::StructureTypeDeviceQueueCreateInfo, nullptr, 0U, computeQueueFamily, 1U, priorities});
+            }
+        }
         // VK_KHR_swapchain only when an instance surface extension is on and the adapter has it.
         std::vector<const char*> deviceExtensions;
         if (surfaceExtension) {
@@ -1147,7 +1178,8 @@ struct VulkanDevice::Impl {
             }
         }
         const vk::DeviceCreateInfo deviceInfo{
-            vk::StructureTypeDeviceCreateInfo, bufferDeviceAddressEnabled ? &addressFeature : nullptr, 0U, 1U, &queueInfo,
+            vk::StructureTypeDeviceCreateInfo, bufferDeviceAddressEnabled ? &addressFeature : nullptr, 0U,
+            static_cast<std::uint32_t>(queueInfos.size()), queueInfos.data(),
             0U, nullptr, static_cast<std::uint32_t>(deviceExtensions.size()),
             deviceExtensions.empty() ? nullptr : deviceExtensions.data(), &enabledFeatures};
         if (!check(fn.createDevice(physicalDevice, &deviceInfo, nullptr, &device),
@@ -1269,6 +1301,14 @@ struct VulkanDevice::Impl {
         capabilities.timestampQueries = timestampValidBits != 0U;
         capabilities.timestampValidBits = timestampValidBits;
         fn.getDeviceQueue(device, queueFamily, 0U, &queue);
+        if (hasDedicatedComputeQueue) {
+            fn.getDeviceQueue(device, computeQueueFamily, computeQueueIndex, &computeQueue);
+            if (!computeQueue) {
+                hasDedicatedComputeQueue = false;
+                computeQueueFamily = queueFamily;
+                computeQueueIndex = 0U;
+            }
+        }
         // Debug-utils label commands are optional device functions; load
         // them non-fatally and only claim the capability when both the
         // instance extension and the commands are present.
@@ -4347,6 +4387,9 @@ VulkanNativeHandles VulkanDevice::native_handles() const noexcept {
     handles.device = impl_->device;
     handles.queue = impl_->queue;
     handles.queueFamily = impl_->queueFamily;
+    handles.computeQueue = impl_->computeQueue;
+    handles.computeQueueFamily = impl_->computeQueueFamily;
+    handles.dedicatedComputeQueue = impl_->hasDedicatedComputeQueue;
     handles.apiVersion = std::min(impl_->requestedApiVersion, impl_->capabilities.apiVersion);
     handles.bufferDeviceAddress = impl_->bufferDeviceAddressEnabled;
     return handles;

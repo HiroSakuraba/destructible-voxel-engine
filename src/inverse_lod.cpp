@@ -1,5 +1,6 @@
 #include "dve/inverse_lod.hpp"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <vector>
 
@@ -35,10 +36,12 @@ AlphaFit fit_lod_alpha(std::span<const std::uint8_t> fine, unsigned width, unsig
         for (std::size_t i=0;i<count;++i) a[i]=float(alpha(i))/255;
         bool improved=false;
         double best=0, bestCoverage=0;
+        std::int64_t maxSwing=0;
         for (unsigned pass=0;pass<=5;++pass) {
             std::fill(grad.begin(),grad.end(),0.F);
             double loss=0;
             std::int64_t drift=0;
+            std::array<std::int64_t,4> phases{};
             for (unsigned y=0;y<height;++y) {
                 const auto [top,bottom,v]=ty[y];
                 for (unsigned x=0;x<n;++x) {
@@ -50,16 +53,21 @@ AlphaFit fit_lod_alpha(std::span<const std::uint8_t> fine, unsigned width, unsig
                     const float d=prediction-target;
                     loss+=d*d;
                     drift+=int(prediction>=.5F)-int(target>=.5F);
+                    phases[(x&1)+2*(y&1)]+=int(prediction>=.5F);
                     // Transpose of bilinear filtering applied to the residual.
                     grad[i+left]+=d*(1-u)*(1-v); grad[i+right]+=d*u*(1-v);
                     grad[j+left]+=d*(1-u)*v; grad[j+right]+=d*u*v;
                 }
             }
             const double coverage=std::abs(double(drift));
+            // For exact 2:1 levels, the four subpixel sampling phases have equal size.
+            const auto range=std::minmax_element(phases.begin(),phases.end());
+            const auto swing=n==2*m && height==2*h ? *range.second-*range.first : 0;
             if (!pass) {
+                maxSwing=swing;
                 stats.before+=loss;
                 best=loss; bestCoverage=coverage;
-            } else if (loss<best && coverage<=bestCoverage) {
+            } else if (loss<best && coverage<=bestCoverage && swing<=maxSwing) {
                 improved=true;
                 best=loss; bestCoverage=coverage;
                 for (std::size_t i=0;i<count;++i) alpha(i)=std::uint8_t(a[i]*255+.5F);

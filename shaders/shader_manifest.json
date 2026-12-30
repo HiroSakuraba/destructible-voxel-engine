@@ -3737,6 +3737,32 @@
       ]
     },
     {
+      "name": "inverse_alpha_cs",
+      "source": "inverse_alpha_cs.hlsl",
+      "stage": "compute",
+      "entry": "main",
+      "profile": "cs_6_0",
+      "bindings": [
+        {
+          "name": "source",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t0"
+        },
+        {
+          "name": "outputAlpha",
+          "kind": "storage_buffer",
+          "access": "read_write",
+          "register": "u1"
+        }
+      ],
+      "threads": [
+        16,
+        16,
+        1
+      ]
+    },
+    {
       "name": "player_fog_ps",
       "source": "player_fog_ps.hlsl",
       "stage": "pixel",

@@ -82,7 +82,8 @@ bool MeshRhiMirror::upload_vertices(const CookedPolygonAsset& asset, std::string
     return true;
 }
 
-bool MeshRhiMirror::upload(const CookedPolygonAsset& asset, std::string* error) {
+bool MeshRhiMirror::upload(const CookedPolygonAsset& asset, std::string* error,
+                           const CookedPolygonAsset* previous) {
     const auto valid = validate_polygon_asset(asset);
     if (!valid) { set_error(error,valid.message); return false; }
     const auto vertices = pack_vertices(asset.vertices);
@@ -93,15 +94,37 @@ bool MeshRhiMirror::upload(const CookedPolygonAsset& asset, std::string* error) 
     const auto indexBytes=std::as_bytes(std::span(asset.indices));
     const auto drawBytes=std::as_bytes(std::span(draws));
     const auto materialBytes=std::as_bytes(std::span(materials->data(),materials->size()));
+    const bool patch=previous && contentHash_ && previous->contentHash==contentHash_ &&
+        previous->vertices.size()*sizeof(GpuPolygonVertex)==vertexBytes_ &&
+        previous->indices.size()*sizeof(std::uint32_t)==indexBytes_;
+    const auto oldCapacity=stats_;
+    // A failed publication must force a complete retry.
+    contentHash_=0;
     if(!ensure_buffer(vertexBuffer_,stats_.vertexCapacityBytes,vertexBytes.size(),rhi::BufferUsage::Vertex|rhi::BufferUsage::Storage,"DVE polygon vertices",error)||
        !ensure_buffer(indexBuffer_,stats_.indexCapacityBytes,indexBytes.size(),rhi::BufferUsage::Index|rhi::BufferUsage::Storage,"DVE polygon indices",error)||
        !ensure_buffer(drawBuffer_,stats_.drawCapacityBytes,drawBytes.size(),rhi::BufferUsage::Storage|rhi::BufferUsage::Indirect,"DVE polygon draws",error)||
        !ensure_buffer(materialBuffer_,stats_.materialCapacityBytes,materialBytes.size(),rhi::BufferUsage::Storage,"DVE polygon materials",error))return false;
-    if((!vertexBytes.empty()&&!device_.write_buffer(vertexBuffer_,0,vertexBytes,error))||
-       (!indexBytes.empty()&&!device_.write_buffer(indexBuffer_,0,indexBytes,error))||
-       (!drawBytes.empty()&&!device_.write_buffer(drawBuffer_,0,drawBytes,error))||
-       (!materialBytes.empty()&&!device_.write_buffer(materialBuffer_,0,materialBytes,error)))return false;
-    contentHash_=asset.contentHash;bounds_=corner_bounds(asset);vertexBytes_=vertexBytes.size();indexBytes_=indexBytes.size();drawBytes_=drawBytes.size();materialBytes_=materialBytes.size();stats_.uploadedBytes+=vertexBytes_+indexBytes_+drawBytes_+materialBytes_;++stats_.publications;return true;
+    std::size_t sent=0;
+    auto write=[&](rhi::BufferHandle handle,std::span<const std::byte> data,
+                   std::span<const std::byte> old={}) {
+        // One contiguous transfer per stream, aligned for Vulkan buffer copies.
+        std::size_t begin=0,end=data.size();
+        while (begin+4<=std::min(end,old.size()) &&
+               std::memcmp(data.data()+begin,old.data()+begin,4)==0) begin+=4;
+        if (end==old.size()) {
+            while (end>=begin+4 && std::memcmp(data.data()+end-4,old.data()+end-4,4)==0) end-=4;
+        }
+        sent+=end-begin;
+        return begin==end || device_.write_buffer(handle,begin,data.subspan(begin,end-begin),error);
+    };
+    const auto oldVertices=patch && vertexBytes.size()<=oldCapacity.vertexCapacityBytes
+        ? pack_vertices(previous->vertices) : decltype(pack_vertices(asset.vertices)){};
+    const auto oldIndices=patch && indexBytes.size()<=oldCapacity.indexCapacityBytes
+        ? std::as_bytes(std::span(previous->indices)) : std::span<const std::byte>{};
+    if (!write(vertexBuffer_,vertexBytes,std::as_bytes(std::span(oldVertices))) ||
+        !write(indexBuffer_,indexBytes,oldIndices) || !write(drawBuffer_,drawBytes) ||
+        !write(materialBuffer_,materialBytes)) return false;
+    contentHash_=asset.contentHash;bounds_=corner_bounds(asset);vertexBytes_=vertexBytes.size();indexBytes_=indexBytes.size();drawBytes_=drawBytes.size();materialBytes_=materialBytes.size();stats_.uploadedBytes+=sent;++stats_.publications;return true;
 }
 
 bool MeshRhiMirror::update_vertices(std::span<const PolygonVertex> vertices, std::string* error) {

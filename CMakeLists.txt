@@ -2372,6 +2372,16 @@ if(DVE_BUILD_ASSET_COOKER)
     if(TARGET dve_render_bridge)
         target_link_libraries(dve_cook_inverse PRIVATE dve::render_bridge)
         target_compile_definitions(dve_cook_inverse PRIVATE DVE_INVERSE_MIPS=1)
+        if(TARGET dve_rhi_vulkan AND _dve_player_dxc)
+            set(_inverse_spv "${CMAKE_CURRENT_BINARY_DIR}/inverse_alpha.spv")
+            add_custom_command(OUTPUT "${_inverse_spv}"
+                COMMAND "${DVE_DXC_EXECUTABLE}" -spirv -fspv-target-env=vulkan1.2 -fvk-use-dx-layout
+                    -T cs_6_0 -E main -Fo "${_inverse_spv}" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/inverse_alpha_cs.hlsl"
+                DEPENDS shaders/inverse_alpha_cs.hlsl VERBATIM)
+            target_sources(dve_cook_inverse PRIVATE apps/inverse_alpha_gpu.cpp "${_inverse_spv}")
+            target_compile_definitions(dve_cook_inverse PRIVATE DVE_ALPHA_SPV="${_inverse_spv}")
+            target_link_libraries(dve_cook_inverse PRIVATE dve::rhi_vulkan)
+        endif()
     endif()
     add_executable(dve_cook_caustic apps/dve_cook_caustic.cpp)
     target_link_libraries(dve_cook_caustic PRIVATE dve::asset_pipeline)

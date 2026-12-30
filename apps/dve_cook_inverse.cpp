@@ -6,12 +6,15 @@
 #include "dve/render/texture_residency.hpp"
 #include "dve/rgba8_png.hpp"
 #include <png.h>
+#ifdef DVE_ALPHA_SPV
+void gpu_fit_levels(dve::render::PolygonTextureMipChain&);
+#endif
 #include <fstream>
 #endif
 
 namespace {
 namespace fs=std::filesystem;
-int cook_lod(const fs::path& path, const fs::path& folder, bool voxel) try {
+int cook_lod(const fs::path& path, const fs::path& folder, bool voxel, bool gpu) try {
     std::string error;
     if (fs::exists(folder)) throw std::runtime_error("Choose a new LOD folder");
     if (voxel) {
@@ -42,7 +45,15 @@ int cook_lod(const fs::path& path, const fs::path& folder, bool voxel) try {
     dve::PolygonImage image;
     image.width=png.width; image.height=png.height; image.rgba8.resize(PNG_IMAGE_SIZE(png));
     if (!png_image_finish_read(&png,nullptr,image.rgba8.data(),0,nullptr)) throw std::runtime_error(png.message);
-    const auto chain=dve::render::generate_semantic_texture_mips(image,dve::render::TextureSemantic::Opacity);
+    auto chain=gpu ? dve::render::generate_texture_mips(image) :
+        dve::render::generate_semantic_texture_mips(image,dve::render::TextureSemantic::Opacity);
+    if (gpu) {
+#ifdef DVE_ALPHA_SPV
+        gpu_fit_levels(chain);
+#else
+        throw std::runtime_error("GPU baking needs Vulkan and DXC");
+#endif
+    }
     if (chain.levels.empty() || !fs::create_directories(folder)) throw std::runtime_error("Cannot create mip chain");
     unsigned level=0;
     for (const auto& mip:chain.levels) {
@@ -61,10 +72,10 @@ int cook_lod(const fs::path& path, const fs::path& folder, bool voxel) try {
 }
 
 int main(int argc, char** argv) {
-    if (argc==4 && (std::string_view(argv[3])=="voxel-lod" || std::string_view(argv[3])=="mips"))
-        return cook_lod(argv[1],argv[2],std::string_view(argv[3])=="voxel-lod");
+    if (argc==4 && (std::string_view(argv[3])=="voxel-lod" || std::string_view(argv[3])=="mips" || std::string_view(argv[3])=="gpu-mips"))
+        return cook_lod(argv[1],argv[2],std::string_view(argv[3])=="voxel-lod",std::string_view(argv[3])=="gpu-mips");
     if (argc<3) {
-        std::cerr<<"Usage: dve_cook_inverse alpha.png new_folder mips | input.dvox new_folder voxel-lod\nOr dve_cook_inverse picture output_folder [size steps cutoff width_cm [negative]]\nOr append shadow size width_cm [side.png] or litho size width_cm thin_mm thick_mm absorption\nOr lantern size diameter_cm wall_cm separation_mm or engrave size width_cm depth_mm azimuth elevation\n";
+        std::cerr<<"Usage: dve_cook_inverse alpha.png new_folder mips|gpu-mips | input.dvox new_folder voxel-lod\nOr dve_cook_inverse picture output_folder [size steps cutoff width_cm [negative]]\nOr append shadow size width_cm [side.png] or litho size width_cm thin_mm thick_mm absorption\nOr lantern size diameter_cm wall_cm separation_mm or engrave size width_cm depth_mm azimuth elevation\n";
         return 2;
     }
     dve::InverseMaskSettings settings;

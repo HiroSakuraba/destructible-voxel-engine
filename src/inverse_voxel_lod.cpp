@@ -12,9 +12,13 @@ struct Cell {
     unsigned count{}, mask{};
     bool keep{}, optional{};
 };
-using Column = std::array<int,2>;
+using Column = std::array<std::int64_t,2>;
+constexpr unsigned views=9;
 auto columns(Int3 p) {
-    return std::array<Column,3>{{{p.x,p.y},{p.y,p.z},{p.z,p.x}}};
+    // Six diagonal views disambiguate cells hidden in all three cardinal projections.
+    const std::int64_t x=p.x,y=p.y,z=p.z;
+    return std::array<Column,views>{{{x,y},{y,z},{z,x},{x+y,z},{x-y,z},
+                                      {y+z,x},{y-z,x},{z+x,y},{z-x,y}}};
 }
 
 void collect(std::map<Int3,Cell>& cells, BrickKey key, const Brick& brick) {
@@ -29,10 +33,10 @@ void collect(std::map<Int3,Cell>& cells, BrickKey key, const Brick& brick) {
 
 void solve(std::map<Int3,Cell>& cells,VoxelLodFit& out) {
     out.candidates=cells.size();
-    std::array<std::map<Column,unsigned>,3> projections;
+    std::array<std::map<Column,unsigned>,views> projections;
     auto update=[&](Int3 p,bool add) {
         const auto keys=columns(p);
-        for (unsigned axis=0;axis<3;++axis) {
+        for (unsigned axis=0;axis<views;++axis) {
             auto& n=projections[axis][keys[axis]];
             if (add) ++n;
         }
@@ -70,13 +74,13 @@ void solve(std::map<Int3,Cell>& cells,VoxelLodFit& out) {
         }
     }
     // Greedy coordinate descent on missed silhouette pixels plus a cell cost.
-    // A coarse cell can supply at most three missing rays. Resolve ties in XYZ order.
-    for (unsigned gain=3;gain>0;--gain) {
+    // A coarse cell can supply at most nine missing rays. Resolve ties in XYZ order.
+    for (unsigned gain=views;gain>0;--gain) {
         for (auto& [p,c]:cells) {
             if (c.keep) continue;
             const auto keys=columns(p);
             unsigned saved=0;
-            for (unsigned axis=0;axis<3;++axis) saved+=projections[axis].at(keys[axis])==0;
+            for (unsigned axis=0;axis<views;++axis) saved+=projections[axis].at(keys[axis])==0;
             if (saved<gain) continue;
             c.optional=c.keep=true;
             update(p,true);
@@ -86,10 +90,12 @@ void solve(std::map<Int3,Cell>& cells,VoxelLodFit& out) {
     for (auto& [p,c]:cells) {
         if (!c.optional) continue;
         const auto keys=columns(p);
-        if (projections[0].at(keys[0])>1 && projections[1].at(keys[1])>1 &&
-            projections[2].at(keys[2])>1) {
+        bool redundant=true;
+        for (unsigned axis=0;axis<views;++axis)
+            if (projections[axis].at(keys[axis])<=1) { redundant=false; break; }
+        if (redundant) {
             c.keep=false;
-            for (unsigned axis=0;axis<3;++axis) --projections[axis].at(keys[axis]);
+            for (unsigned axis=0;axis<views;++axis) --projections[axis].at(keys[axis]);
         }
     }
     for (auto& [p,c]:cells) {

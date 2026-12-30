@@ -2557,6 +2557,7 @@ public:
 
 private:
     struct VoxelMesh {
+        render::SurfaceBrickCache surfaceCache;
         const VoxelObject* object{};
         std::uint64_t revision{};
         Float3 cell{};
@@ -2962,11 +2963,14 @@ private:
         render::VoxelSurfaceMeshOptions options;
         options.cellSizeMeters = cell;
         options.objectId = object.id;
+        if (options_.inverseVoxelPixels>0 && !shared) options.cache=&mesh.surfaceCache;
+        auto previous=std::move(mesh.asset);
+        mesh.object=nullptr;
         if (!render::build_voxel_surface_mesh(*object.voxels, materials, options, mesh.asset, nullptr, error))
             return nullptr;
         if (previousHash != 0U && previousHash != mesh.asset.contentHash) forget_asset(previousHash);
         if (!mesh.mirror) mesh.mirror = std::make_unique<render::MeshRhiMirror>(*device_);
-        if (!mesh.asset.vertices.empty() && !mesh.mirror->upload(mesh.asset, error)) return nullptr;
+        if (!mesh.asset.vertices.empty() && !mesh.mirror->upload(mesh.asset, error, options.cache ? &previous : nullptr)) return nullptr;
         mesh.object = object.voxels;
         mesh.revision = object.voxels->revision();
         mesh.cell = cell;

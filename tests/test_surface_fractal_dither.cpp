@@ -1,5 +1,6 @@
 #include "dve/surface_fractal_dither.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <limits>
@@ -128,6 +129,18 @@ bool test_patterns_3d_and_nan_guards() {
         params);
     if (!std::isfinite(zeroDeriv.value) || !std::isfinite(nanInput.value)) {
         return fail("degenerate or NaN inputs produced non-finite output");
+    }
+
+    // Regression: huge finite coordinates in stipple mode must not overflow
+    // the float->int cell cast (px = u * coarseFreq can exceed INT_MAX).
+    dve::SurfaceFractalDitherParams stipple{};
+    stipple.pattern = dve::FractalDitherPattern::Stipple;
+    stipple.baseScale = 1.0e-5f;
+    const auto huge = dve::evaluate_surface_fractal_dither_2d(
+        1.0e18f, -1.0e18f, 1.0e-7f, 0.0f, 0.0f, 1.0e-7f, 0.5f, stipple);
+    if (!std::isfinite(huge.value) || huge.value < 0.0f || huge.value > 1.0f ||
+        !std::isfinite(huge.threshold) || !std::isfinite(huge.aaWidth)) {
+        return fail("huge stipple coordinates produced non-finite output");
     }
     return true;
 }

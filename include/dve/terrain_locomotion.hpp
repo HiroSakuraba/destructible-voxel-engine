@@ -5,6 +5,7 @@
 // slopes/stairs/cratered voxel terrain, analytic 2-bone leg IK, smooth pelvis height & banking
 // adjustment, and direct footprint stamping into dve::DeformableGround.
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -98,7 +99,8 @@ struct LocomotionPoseOutput {
                                                   float lowerLength) noexcept;
 
 // Wraps a DeformableGround heightfield as a TerrainGroundSampler.
-[[nodiscard]] TerrainGroundSampler make_deformable_ground_sampler(const DeformableGround& ground) noexcept;
+// The sampler captures `ground` by reference: it must outlive the sampler.
+[[nodiscard]] TerrainGroundSampler make_deformable_ground_sampler(const DeformableGround& ground);
 
 class TerrainLocomotionSolver {
 public:

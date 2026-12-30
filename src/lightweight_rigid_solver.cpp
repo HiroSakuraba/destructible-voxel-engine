@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <limits>
+#include <utility>
 
 namespace dve {
 namespace {
@@ -60,6 +62,13 @@ struct Mat3 {
     }
     const float inv = 1.0F / std::sqrt(n2);
     return {q.x * inv, q.y * inv, q.z * inv, q.w * inv};
+}
+
+[[nodiscard]] float finite_or(float v, float fallback) noexcept {
+    return std::isfinite(v) ? v : fallback;
+}
+[[nodiscard]] Float3 finite3_or(const Float3& v, const Float3& fallback) noexcept {
+    return {finite_or(v.x, fallback.x), finite_or(v.y, fallback.y), finite_or(v.z, fallback.z)};
 }
 
 [[nodiscard]] Float3 quat_rotate(const Quaternion& q, const Float3& v) noexcept {
@@ -665,24 +674,34 @@ std::uint32_t LightweightRigidWorld::add_body(const RigidBodyDesc& desc) {
     RigidBodyState b{};
     b.id = static_cast<std::uint32_t>(bodies_.size());
     b.shape = desc.shape;
+    // Sanitize shapes built directly (bypassing make_sphere/make_box clamps):
+    // negative half-extents would invert std::clamp bounds in narrowphase.
+    b.shape.radius = std::max(finite_or(b.shape.radius, 0.5F), 1e-4F);
+    b.shape.halfExtents = {
+        std::max(finite_or(b.shape.halfExtents.x, 0.5F), 1e-4F),
+        std::max(finite_or(b.shape.halfExtents.y, 0.5F), 1e-4F),
+        std::max(finite_or(b.shape.halfExtents.z, 0.5F), 1e-4F),
+    };
+    b.shape.planeDistance = finite_or(b.shape.planeDistance, 0.0F);
     if (b.shape.type == RigidShapeType::Plane) {
         b.shape.planeNormal = normalize_or(b.shape.planeNormal, Float3{0.0F, 1.0F, 0.0F});
     }
-    b.position = desc.position;
+    b.position = finite3_or(desc.position, {});
     b.orientation = normalize_quat(desc.orientation);
-    b.linearVelocity = desc.linearVelocity;
-    b.angularVelocity = desc.angularVelocity;
-    b.restitution = std::clamp(desc.restitution, 0.0F, 1.0F);
-    b.friction = std::max(desc.friction, 0.0F);
-    b.linearDamping = std::clamp(desc.linearDamping, 0.0F, 1.0F);
-    b.angularDamping = std::clamp(desc.angularDamping, 0.0F, 1.0F);
+    b.linearVelocity = finite3_or(desc.linearVelocity, {});
+    b.angularVelocity = finite3_or(desc.angularVelocity, {});
+    b.restitution = std::clamp(finite_or(desc.restitution, 0.15F), 0.0F, 1.0F);
+    b.friction = std::max(finite_or(desc.friction, 0.5F), 0.0F);
+    b.linearDamping = std::clamp(finite_or(desc.linearDamping, 0.01F), 0.0F, 1.0F);
+    b.angularDamping = std::clamp(finite_or(desc.angularDamping, 0.02F), 0.0F, 1.0F);
     b.allowSleep = desc.allowSleep;
 
-    const bool isStatic = (desc.mass <= 0.0F) || (b.shape.type == RigidShapeType::Plane);
+    const float mass = finite_or(desc.mass, 0.0F);
+    const bool isStatic = (mass <= 0.0F) || (b.shape.type == RigidShapeType::Plane);
     if (!isStatic) {
-        b.invMass = 1.0F / desc.mass;
+        b.invMass = std::min(1.0F / mass, 1.0e6F);
         if (b.shape.type == RigidShapeType::Sphere) {
-            const float i = 0.4F * desc.mass * b.shape.radius * b.shape.radius;
+            const float i = 0.4F * mass * b.shape.radius * b.shape.radius;
             const float invI = i > 1e-8F ? (1.0F / i) : 0.0F;
             b.invInertiaLocal = {invI, invI, invI};
         } else if (b.shape.type == RigidShapeType::Box) {
@@ -690,9 +709,9 @@ std::uint32_t LightweightRigidWorld::add_body(const RigidBodyDesc& desc) {
             const float hy = b.shape.halfExtents.y;
             const float hz = b.shape.halfExtents.z;
             // Solid box inertia: I_x = (1/3) * m * (hy^2 + hz^2)
-            const float ix = (desc.mass / 3.0F) * (hy * hy + hz * hz);
-            const float iy = (desc.mass / 3.0F) * (hx * hx + hz * hz);
-            const float iz = (desc.mass / 3.0F) * (hx * hx + hy * hy);
+            const float ix = (mass / 3.0F) * (hy * hy + hz * hz);
+            const float iy = (mass / 3.0F) * (hx * hx + hz * hz);
+            const float iz = (mass / 3.0F) * (hx * hx + hy * hy);
             b.invInertiaLocal = {
                 ix > 1e-8F ? (1.0F / ix) : 0.0F,
                 iy > 1e-8F ? (1.0F / iy) : 0.0F,
@@ -757,7 +776,8 @@ RigidStepStats LightweightRigidWorld::step(float dt) {
             b.torqueAccum = {};
             continue;
         }
-        b.linearVelocity = b.linearVelocity + (config_.gravity + b.forceAccum * b.invMass) * safeDt;
+        b.linearVelocity = b.linearVelocity +
+                           (finite3_or(config_.gravity, {}) + b.forceAccum * b.invMass) * safeDt;
         const Mat3 invI = compute_world_inv_inertia(b);
         b.angularVelocity = b.angularVelocity + mat3_mul(invI, b.torqueAccum) * safeDt;
         b.linearVelocity = b.linearVelocity * std::clamp(1.0F - b.linearDamping * safeDt, 0.0F, 1.0F);
@@ -902,7 +922,8 @@ RigidStepStats LightweightRigidWorld::step(float dt) {
     }
 
     // 5. Projected Gauss-Seidel velocity iterations (normal + isotropic Coulomb friction).
-    for (std::uint32_t iter = 0; iter < config_.velocityIterations; ++iter) {
+    const std::uint32_t velocityIters = std::min(config_.velocityIterations, 256U);
+    for (std::uint32_t iter = 0; iter < velocityIters; ++iter) {
         for (auto& c : constraints) {
             const auto& a = bodies_[c.a];
             const auto& b = bodies_[c.b];
@@ -948,14 +969,17 @@ RigidStepStats LightweightRigidWorld::step(float dt) {
     std::vector<Float3> pseudoAng(nBodies, Float3{});
     const float invDt = 1.0F / safeDt;
 
-    for (std::uint32_t iter = 0; iter < config_.positionIterations; ++iter) {
+    const std::uint32_t positionIters = std::min(config_.positionIterations, 256U);
+    for (std::uint32_t iter = 0; iter < positionIters; ++iter) {
         for (auto& c : constraints) {
-            const float excess = std::max(c.penetration - config_.penetrationSlop, 0.0F);
+            const float excess =
+                std::max(c.penetration - std::max(0.0F, finite_or(config_.penetrationSlop, 0.004F)), 0.0F);
             if (excess <= 0.0F) continue;
             const Float3 vpRel = (pseudoLin[c.b] + cross(pseudoAng[c.b], c.rB)) -
                                  (pseudoLin[c.a] + cross(pseudoAng[c.a], c.rA));
             const float vpn = dot(vpRel, c.n);
-            const float targetSpeed = config_.baumgarteBeta * invDt * excess;
+            const float targetSpeed =
+                std::clamp(finite_or(config_.baumgarteBeta, 0.35F), 0.0F, 1.0F) * invDt * excess;
             const float delta = (targetSpeed - vpn) * c.normalMass;
             const float oldP = c.pseudoImpulse;
             c.pseudoImpulse = std::max(oldP + delta, 0.0F);
@@ -1031,7 +1055,8 @@ RigidStepStats LightweightRigidWorld::step(float dt) {
         const auto& b = bodies_[i];
         if (b.is_static() || b.sleeping) continue;
         const std::uint32_t r = find_root(static_cast<std::uint32_t>(i));
-        if (!b.allowSleep || b.sleepTimer < config_.sleepDelaySeconds) {
+        if (!b.allowSleep ||
+            b.sleepTimer < std::max(0.0F, finite_or(config_.sleepDelaySeconds, 0.5F))) {
             islandCanSleep[r] = false;
         }
     }

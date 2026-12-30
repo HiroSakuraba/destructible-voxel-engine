@@ -1,7 +1,10 @@
 #include "dve/lightweight_rigid_solver.hpp"
 
 #include <cmath>
+#include <cstdint>
 #include <iostream>
+#include <limits>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -187,11 +190,51 @@ bool test_determinism() {
 
 }  // namespace
 
+bool test_robustness() {
+    const float qnan = std::numeric_limits<float>::quiet_NaN();
+    dve::RigidSolverConfig cfg{};
+    cfg.velocityIterations = 0xFFFFFFFFU;  // must be capped, not hang
+    cfg.positionIterations = 0xFFFFFFFFU;
+    cfg.gravity = {qnan, -9.81f, 0.0f};
+    cfg.sleepDelaySeconds = qnan;
+    dve::LightweightRigidWorld world(cfg);
+    dve::RigidBodyDesc floor{};
+    floor.shape = dve::RigidShape::make_plane({0.0f, 1.0f, 0.0f}, 0.0f);
+    floor.mass = 0.0f;
+    (void)world.add_body(floor);
+    dve::RigidBodyDesc bad{};
+    bad.shape.type = dve::RigidShapeType::Box;
+    bad.shape.halfExtents = {-1.0f, qnan, 0.5f};  // direct shape bypasses make_box
+    bad.position = {0.0f, 0.6f, 0.0f};
+    bad.mass = qnan;  // must become static, not poisoned dynamic
+    bad.restitution = qnan;
+    bad.friction = qnan;
+    const std::uint32_t badId = world.add_body(bad);
+    const auto* badState = world.body(badId);
+    if (badState == nullptr || !badState->is_static() ||
+        !std::isfinite(badState->invMass) || badState->shape.halfExtents.x <= 0.0f ||
+        !std::isfinite(badState->friction)) {
+        return fail("NaN mass/shape not sanitized in add_body");
+    }
+    dve::RigidBodyDesc ball{};
+    ball.shape = dve::RigidShape::make_sphere(0.25f);
+    ball.position = {0.0f, 1.0f, 0.0f};
+    ball.mass = 1.0f;
+    const std::uint32_t ballId = world.add_body(ball);
+    for (int i = 0; i < 30; ++i) (void)world.step(1.0f / 60.0f);
+    const auto* ballState = world.body(ballId);
+    if (ballState == nullptr || !std::isfinite(ballState->position.y)) {
+        return fail("ball position non-finite after capped-iteration steps");
+    }
+    return true;
+}
+
 int main() {
     if (!test_sphere_bounce()) return 1;
     if (!test_box_stack_stability_and_sleep()) return 1;
     if (!test_inclined_plane_friction()) return 1;
     if (!test_determinism()) return 1;
+    if (!test_robustness()) return 1;
     std::cout << "[lightweight_rigid_solver_test] All 4 tests passed.\n";
     return 0;
 }

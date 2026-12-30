@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <limits>
 #include <vector>
 
@@ -220,7 +221,7 @@ float run_accd(std::array<Vec3d, N> x0,
     const double invUMax = 1.0 / uMax;
 
     double toi = 0.0;
-    const std::uint32_t maxIter = std::max(1U, params.maxIterations);
+    const std::uint32_t maxIter = std::clamp(params.maxIterations, 1U, 512U);
     for (std::uint32_t k = 0U; k < maxIter; ++k) {
         std::array<Vec3d, N> xt{};
         for (std::size_t i = 0U; i < N; ++i) xt[i] = x0[i] + toi * dx[i];
@@ -410,9 +411,9 @@ PpfFrictionResponse ppf_friction_response(const Float3& contactForce,
     const Float3 n = safe_unit(to_d(normal));
     const float contact = -(n.x * contactForce.x + n.y * contactForce.y + n.z * contactForce.z);
     out.normalForce = contact;
-    if (!(mu > 0.0F) || !(contact > 0.0F)) return out;
+    if (!std::isfinite(mu) || !(mu > 0.0F) || !(contact > 0.0F)) return out;
 
-    const float eps = std::max(minDx, 1.0e-7F);
+    const float eps = std::max(std::isfinite(minDx) ? minDx : 1.0e-4F, 1.0e-7F);
     // P = I - n * n^T
     const std::array<float, 9> P{
         1.0F - n.x * n.x, -n.x * n.y,       -n.x * n.z,
@@ -437,11 +438,11 @@ PpfContactStepStats ppf_resolve_mesh_contacts(
     std::span<const float> inverseMasses,
     std::span<const std::array<std::uint32_t, 3>> triangles,
     float deltaSeconds,
-    const PpfContactSolverSettings& settings) noexcept {
+    const PpfContactSolverSettings& settings) {
     PpfContactStepStats stats{};
     const std::size_t nVerts = previousPositions.size();
     if (nVerts == 0U || candidatePositions.size() != nVerts || inverseMasses.size() != nVerts ||
-        triangles.empty() || !(deltaSeconds > 0.0F)) {
+        triangles.empty() || !std::isfinite(deltaSeconds) || !(deltaSeconds > 0.0F)) {
         return stats;
     }
 
@@ -489,7 +490,10 @@ PpfContactStepStats ppf_resolve_mesh_contacts(
         }
     }
     stats.minTimeOfImpact = minToi;
-    if (minToi < 1.0F) {
+    // Clamp only on an actual hit inside the searched range: when no pair
+    // hits, minToi stays at lineSearchMaxT, which may be < 1 and must not
+    // scale every dynamic displacement.
+    if (minToi < std::min(1.0F, std::max(0.0F, settings.ccd.lineSearchMaxT))) {
         const float alpha = std::clamp(minToi * std::clamp(settings.ccdSafetyScale, 0.1F, 1.0F), 0.0F, 1.0F);
         for (std::size_t vi = 0U; vi < nVerts; ++vi) {
             if (inverseMasses[vi] <= 0.0F) continue;

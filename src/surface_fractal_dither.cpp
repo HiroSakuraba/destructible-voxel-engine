@@ -60,6 +60,10 @@ constexpr float kInvSqrt2 = 0.70710678118654752440f;
 }
 
 [[nodiscard]] float stipple_octave_threshold(float px, float py, std::uint32_t seed) noexcept {
+    // Clamp before the float->int cast: px = u * coarseFreq can exceed INT_MAX
+    // for large finite u / tiny baseScale, which would be UB.
+    px = std::isfinite(px) ? std::clamp(px, -1.0e6f, 1.0e6f) : 0.0f;
+    py = std::isfinite(py) ? std::clamp(py, -1.0e6f, 1.0e6f) : 0.0f;
     const int bx = static_cast<int>(std::floor(px));
     const int by = static_cast<int>(std::floor(py));
     float minDistSq = 4.0f;
@@ -186,7 +190,8 @@ SurfaceFractalDitherSample evaluate_surface_fractal_dither_2d(
 
     const float safeAa = std::max(std::isfinite(params.aaSoftness) ? params.aaSoftness : 0.0f, 0.0f);
     const float cyclesPerPixel = footprint * out.octave.coarseFreq * (1.0f + out.octave.fracOctave);
-    out.aaWidth = std::clamp(cyclesPerPixel * 2.5f * safeAa, 0.0f, 0.45f);
+    const float rawAa = cyclesPerPixel * 2.5f * safeAa;
+    out.aaWidth = std::isfinite(rawAa) ? std::clamp(rawAa, 0.0f, 0.45f) : 0.45f;
     out.value = apply_tone(brightness, out.threshold, out.aaWidth, params);
     return out;
 }

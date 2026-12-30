@@ -129,6 +129,9 @@ public:
     explicit LightweightRigidWorld(RigidSolverConfig config = {}) noexcept;
 
     [[nodiscard]] std::uint32_t add_body(const RigidBodyDesc& desc);
+    // Mutable state access for velocities/forces. Do not mutate id, shape, or
+    // invMass (step relies on id == index and add_body's sanitization), and
+    // note the pointer is invalidated by the next add_body/clear.
     [[nodiscard]] RigidBodyState* body(std::uint32_t id) noexcept;
     [[nodiscard]] const RigidBodyState* body(std::uint32_t id) const noexcept;
     [[nodiscard]] std::size_t body_count() const noexcept { return bodies_.size(); }

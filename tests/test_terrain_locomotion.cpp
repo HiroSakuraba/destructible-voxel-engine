@@ -1,7 +1,9 @@
 #include "dve/terrain_locomotion.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <limits>
 
 namespace {
 
@@ -27,6 +29,13 @@ void test_two_bone_ik() {
     check(std::abs(dist3(ik.kneeWorld, ik.ankleWorld) - 0.5F) < 1.0e-4F, "lower bone length preserved");
     check(dist3(ik.ankleWorld, target) < 1.0e-3F, "ankle meets target");
     check(ik.kneeWorld.z > 0.05F, "knee bends toward +Z pole vector");
+
+    // Regression: NaN/inf leg lengths must not poison the pose.
+    const float qnan = std::numeric_limits<float>::quiet_NaN();
+    const auto ikNan = solve_two_bone_leg_ik(hip, target, {0.0F, 0.0F, 1.0F}, qnan,
+                                             std::numeric_limits<float>::infinity());
+    check(std::isfinite(ikNan.kneeWorld.x) && std::isfinite(ikNan.ankleWorld.y),
+          "NaN/inf leg lengths stay finite");
 }
 
 void test_biped_walk_on_slope_and_deformable_ground() {
@@ -99,12 +108,43 @@ void test_quadruped_uneven_step() {
           "quadruped front legs plant on elevated step while rear legs stay on lower ground");
 }
 
+void test_robustness() {
+    using namespace dve;
+    const float qnan = std::numeric_limits<float>::quiet_NaN();
+    TerrainLocomotionConfig cfg{};
+    cfg.maxStrideLength = 0.1F;      // inverted vs 0.2 floor
+    cfg.maxBankRadians = -1.0F;      // inverted clamp bounds
+    cfg.maxPelvisDropMeters = -1.0F;
+    cfg.pelvisSmoothRate = -5.0F;    // would diverge unclamped
+    auto solver = TerrainLocomotionSolver::make_biped(0.92F, 0.14F, cfg);
+    LocomotionBodyInput body{};
+    body.rootPosition = {0.0F, 0.92F, 0.0F};
+    body.velocity = {qnan, 0.0F, std::numeric_limits<float>::infinity()};
+    body.yawRateRadiansPerSec = qnan;
+    const TerrainGroundSampler flat =
+        [](const Float3&, float) -> std::optional<TerrainGroundSample> {
+        return TerrainGroundSample{0.0F, {0.0F, 1.0F, 0.0F}, true};
+    };
+    solver.reset(body, flat);
+    const auto& pose = solver.update(1.0F / 60.0F, body, flat);
+    check(std::isfinite(pose.pelvisOffsetY) && std::isfinite(pose.bankRollRadians) &&
+              std::isfinite(pose.gaitPhase),
+          "NaN velocity/yaw-rate with inverted config stays finite");
+    check(std::isfinite(pose.legs[0].footWorld.y), "foot stays finite");
+    // Non-finite root holds last pose instead of poisoning it.
+    body.rootPosition = {qnan, 0.0F, 0.0F};
+    const auto& held = solver.update(1.0F / 60.0F, body, flat);
+    check(std::isfinite(held.pelvisOffsetY) && std::isfinite(held.legs[0].footWorld.y),
+          "NaN root holds finite pose");
+}
+
 } // namespace
 
 int main() {
     test_two_bone_ik();
     test_biped_walk_on_slope_and_deformable_ground();
     test_quadruped_uneven_step();
+    test_robustness();
     if (gFailures != 0) {
         std::cerr << "dve_terrain_locomotion_tests: " << gFailures << " failure(s)\n";
         return 1;

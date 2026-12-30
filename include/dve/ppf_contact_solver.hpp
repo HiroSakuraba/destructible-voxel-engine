@@ -129,6 +129,6 @@ struct PpfContactStepStats {
     std::span<const float> inverseMasses,
     std::span<const std::array<std::uint32_t, 3>> triangles,
     float deltaSeconds,
-    const PpfContactSolverSettings& settings = {}) noexcept;
+    const PpfContactSolverSettings& settings = {});
 
 } // namespace dve

@@ -3,6 +3,7 @@
 #include <array>
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <vector>
 
 namespace {
@@ -111,6 +112,28 @@ void test_mesh_contact_resolution() {
           "mesh contact ACCD detected impending tunnel");
     check(cand[3].y > cfg.contactOffset,
           "dynamic vertex remained strictly above floor triangle (no penetration)");
+
+    // Regression: lineSearchMaxT < 1 with no pair in range must not scale
+    // dynamic displacement (minToi stays at lineSearchMaxT, not a hit).
+    std::vector<Float3> prevFar{{-1.0F, 0.0F, -1.0F}, {1.0F, 0.0F, -1.0F},
+                                {0.0F, 0.0F, 1.0F}, {0.0F, 5.0F, 0.0F}};
+    std::vector<Float3> candFar = prevFar;
+    candFar[3] = {0.0F, 4.0F, 0.0F};
+    PpfContactSolverSettings farCfg{};
+    farCfg.ccd.lineSearchMaxT = 0.5F;
+    (void)ppf_resolve_mesh_contacts(prevFar, candFar, invMass, tris, 1.0F / 60.0F, farCfg);
+    check(candFar[3].y == 4.0F, "no-contact step with lineSearchMaxT<1 leaves displacement unscaled");
+
+    // Regression: NaN friction inputs / infinite dt must not produce NaN.
+    const float qnan = std::numeric_limits<float>::quiet_NaN();
+    const auto frNan = ppf_friction_response({0.0F, -10.0F, 0.0F}, {0.01F, 0.0F, 0.0F},
+                                             {0.0F, 1.0F, 0.0F}, 0.5F, qnan);
+    check(std::isfinite(frNan.gradient.x) && std::isfinite(frNan.lambda),
+          "NaN minDx friction stays finite");
+    std::vector<Float3> candInf = prevFar;
+    (void)ppf_resolve_mesh_contacts(prevFar, candInf, invMass, tris,
+                                    std::numeric_limits<float>::infinity(), farCfg);
+    check(candInf[3].y == prevFar[3].y, "infinite dt is a no-op");
 }
 
 } // namespace

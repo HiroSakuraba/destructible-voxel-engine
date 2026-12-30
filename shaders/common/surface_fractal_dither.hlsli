@@ -80,6 +80,10 @@ float FractalHalftoneThreshold(float2 pCoarse, float fracOctave) {
 
 // Single-octave jittered radial stipple field in [0, 1].
 float StippleOctaveThreshold(float2 p, uint seed) {
+    // Clamp before the float->int cast (mirrors the CPU reference): p can
+    // exceed INT_MAX for large finite uv / tiny baseScale.
+    p = float2(isfinite(p.x) ? clamp(p.x, -1.0e6F, 1.0e6F) : 0.0F,
+               isfinite(p.y) ? clamp(p.y, -1.0e6F, 1.0e6F) : 0.0F);
     int2 baseCell = int2(floor(p));
     float minDistSq = 4.0F;
     [unroll]
@@ -142,9 +146,9 @@ void ComputeFractalDitherOctave(
     out float fracOctave,
     out float coarseFreq
 ) {
-    float safeDotPx = max(params.targetDotPixels, 1.0F);
-    float safeBase = max(params.baseScale, 1e-5F);
-    float safeFoot = clamp(footprint, 1e-7F, 1e6F);
+    float safeDotPx = max(isfinite(params.targetDotPixels) ? params.targetDotPixels : 5.0F, 1.0F);
+    float safeBase = max(isfinite(params.baseScale) ? params.baseScale : 1.0F, 1e-5F);
+    float safeFoot = clamp(isfinite(footprint) ? footprint : 1e-4F, 1e-7F, 1e6F);
     float desiredSpacing = max(safeFoot * safeDotPx, 1e-6F);
     float level = -log2(desiredSpacing / safeBase);
     level = clamp(level, -20.0F, 20.0F);
@@ -180,13 +184,15 @@ float EvaluateFractalPatternThreshold2D(
 
     // Approximate threshold change across one screen pixel for clean anti-aliasing.
     float cyclesPerPixel = footprint * coarseFreq * (1.0F + fracOctave);
-    aaWidth = clamp(cyclesPerPixel * 2.5F * max(params.aaSoftness, 0.0F), 0.0F, 0.45F);
+    float rawAa = cyclesPerPixel * 2.5F *
+                  max(isfinite(params.aaSoftness) ? params.aaSoftness : 0.0F, 0.0F);
+    aaWidth = isfinite(rawAa) ? clamp(rawAa, 0.0F, 0.45F) : 0.45F;
     return threshold;
 }
 
 float ApplyFractalDitherTone(float brightness, float threshold, float aaWidth, SurfaceFractalDitherParams params) {
     float b = saturate(brightness);
-    float c = max(params.contrast, 0.05F);
+    float c = max(isfinite(params.contrast) ? params.contrast : 1.0F, 0.05F);
     b = saturate(0.5F + (b - 0.5F) * c);
     if (params.invert != 0U) {
         threshold = 1.0F - threshold;
@@ -221,7 +227,7 @@ float EvaluateSurfaceFractalDither3D(
 ) {
     float nLen = length(normalObj);
     float3 n = (nLen > 1e-6F) ? (abs(normalObj) / nLen) : float3(0.0F, 1.0F, 0.0F);
-    float sharp = clamp(params.triplanarSharp, 1.0F, 16.0F);
+    float sharp = clamp(isfinite(params.triplanarSharp) ? params.triplanarSharp : 4.0F, 1.0F, 16.0F);
     float3 w = pow(max(n, float3(1e-5F, 1e-5F, 1e-5F)), sharp);
     float wSum = max(w.x + w.y + w.z, 1e-6F);
     w /= wSum;

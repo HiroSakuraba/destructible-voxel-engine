@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <utility>
 
@@ -28,6 +30,10 @@ float smoothstep01(float t) noexcept {
     const float u = std::clamp(t, 0.0F, 1.0F);
     return u * u * (3.0F - 2.0F * u);
 }
+float finite_or(float v, float fallback) noexcept { return std::isfinite(v) ? v : fallback; }
+Float3 finite3_or(const Float3& v, const Float3& fallback) noexcept {
+    return {finite_or(v.x, fallback.x), finite_or(v.y, fallback.y), finite_or(v.z, fallback.z)};
+}
 
 } // namespace
 
@@ -38,8 +44,8 @@ TwoBoneIkPose solve_two_bone_leg_ik(const Float3& hipWorld,
                                     float lowerLength) noexcept {
     TwoBoneIkPose out{};
     out.hipWorld = hipWorld;
-    const float l1 = std::max(upperLength, 1.0e-4F);
-    const float l2 = std::max(lowerLength, 1.0e-4F);
+    const float l1 = std::max(std::isfinite(upperLength) ? upperLength : 0.45F, 1.0e-4F);
+    const float l2 = std::max(std::isfinite(lowerLength) ? lowerLength : 0.45F, 1.0e-4F);
     const Float3 delta = sub3(targetWorld, hipWorld);
     const float rawDist = len3(delta);
     const float minReach = std::abs(l1 - l2) + 1.0e-4F;
@@ -67,7 +73,7 @@ TwoBoneIkPose solve_two_bone_leg_ik(const Float3& hipWorld,
     return out;
 }
 
-TerrainGroundSampler make_deformable_ground_sampler(const DeformableGround& ground) noexcept {
+TerrainGroundSampler make_deformable_ground_sampler(const DeformableGround& ground) {
     return [&ground](const Float3& probeOrigin, float /*maxProbeDepth*/) -> std::optional<TerrainGroundSample> {
         GroundQueryResult q{};
         if (!ground.query(probeOrigin.x, probeOrigin.z, q)) return std::nullopt;
@@ -146,7 +152,12 @@ bool TerrainLocomotionSolver::opposite_leg_swinging(std::size_t legIndex) const 
     return false;
 }
 
-void TerrainLocomotionSolver::reset(const LocomotionBodyInput& body, const TerrainGroundSampler& sampler) {
+void TerrainLocomotionSolver::reset(const LocomotionBodyInput& bodyIn, const TerrainGroundSampler& sampler) {
+    LocomotionBodyInput body = bodyIn;
+    body.rootPosition = finite3_or(body.rootPosition, {});
+    body.velocity = finite3_or(body.velocity, {});
+    body.yawRadians = finite_or(body.yawRadians, 0.0F);
+    body.yawRateRadiansPerSec = finite_or(body.yawRateRadiansPerSec, 0.0F);
     pose_.legs.resize(specs_.size());
     pose_.pelvisOffsetY = 0.0F;
     pose_.bankRollRadians = 0.0F;
@@ -162,7 +173,8 @@ void TerrainLocomotionSolver::reset(const LocomotionBodyInput& body, const Terra
             const Float3 probe{worldFoot.x,
                                body.rootPosition.y + spec.hipOffsetLocal.y + config_.probeStartAboveHip,
                                worldFoot.z};
-            if (const auto hit = sampler(probe, config_.probeDepthMeters); hit && hit->walkable) {
+            if (const auto hit = sampler(probe, config_.probeDepthMeters);
+                hit && hit->walkable && std::isfinite(hit->height)) {
                 worldFoot.y = hit->height;
                 normal = norm3(hit->normal);
             }
@@ -187,17 +199,25 @@ void TerrainLocomotionSolver::reset(const LocomotionBodyInput& body, const Terra
 }
 
 const LocomotionPoseOutput& TerrainLocomotionSolver::update(float deltaSeconds,
-                                                            const LocomotionBodyInput& body,
+                                                            const LocomotionBodyInput& bodyIn,
                                                             const TerrainGroundSampler& sampler,
                                                             DeformableGround* stampTarget) {
     if (!initialized_ || pose_.legs.size() != specs_.size()) {
-        reset(body, sampler);
+        reset(bodyIn, sampler);
     }
+    // Non-finite root/yaw would poison the pose permanently; hold last pose.
+    if (!std::isfinite(bodyIn.rootPosition.x) || !std::isfinite(bodyIn.rootPosition.y) ||
+        !std::isfinite(bodyIn.rootPosition.z) || !std::isfinite(bodyIn.yawRadians)) {
+        return pose_;
+    }
+    LocomotionBodyInput body = bodyIn;
+    body.velocity = finite3_or(body.velocity, {});
+    body.yawRateRadiansPerSec = finite_or(body.yawRateRadiansPerSec, 0.0F);
     const float dt = std::isfinite(deltaSeconds) && deltaSeconds > 0.0F ? std::min(deltaSeconds, 0.1F) : 0.0F;
     const float horizSpeed = std::hypot(body.velocity.x, body.velocity.z);
     const float strideLen = std::clamp(
-        config_.baseStrideLength * (0.55F + 0.35F * horizSpeed),
-        0.2F, config_.maxStrideLength);
+        finite_or(config_.baseStrideLength, 0.85F) * (0.55F + 0.35F * horizSpeed),
+        0.2F, std::max(0.2F, finite_or(config_.maxStrideLength, 1.6F)));
     if (horizSpeed > config_.idleSpeedThreshold && strideLen > 1.0e-3F) {
         pose_.gaitPhase = std::fmod(pose_.gaitPhase + (horizSpeed / strideLen) * dt, 1.0F);
     }
@@ -205,7 +225,7 @@ const LocomotionPoseOutput& TerrainLocomotionSolver::update(float deltaSeconds,
     const float swingDuration = std::max(0.06F, config_.swingDurationSeconds / std::clamp(0.75F + 0.25F * horizSpeed, 0.75F, 2.2F));
     const float leadTime = 0.5F * swingDuration;
 
-    float minFootDeltaY = 0.0F;
+    float minFootDeltaY = std::numeric_limits<float>::max();
     Float3 avgNormal{0.0F, 0.0F, 0.0F};
     std::uint32_t normalCount = 0U;
 
@@ -228,11 +248,12 @@ const LocomotionPoseOutput& TerrainLocomotionSolver::update(float deltaSeconds,
                                body.rootPosition.y + spec.hipOffsetLocal.y + config_.probeStartAboveHip,
                                predicted.z};
             if (const auto hit = sampler(probe, config_.probeDepthMeters);
-                hit && hit->walkable && hit->normal.y >= config_.maxWalkableSlopeCos) {
+                hit && hit->walkable && std::isfinite(hit->height) &&
+                norm3(hit->normal).y >= config_.maxWalkableSlopeCos) {
                 const float clampedY = std::clamp(
                     hit->height,
-                    body.rootPosition.y - config_.maxStepDownMeters,
-                    body.rootPosition.y + config_.maxStepUpMeters);
+                    body.rootPosition.y - std::max(0.0F, finite_or(config_.maxStepDownMeters, 0.75F)),
+                    body.rootPosition.y + std::max(0.0F, finite_or(config_.maxStepUpMeters, 0.55F)));
                 predicted.y = clampedY;
                 predictedNormal = norm3(hit->normal);
                 foundGround = true;
@@ -304,13 +325,21 @@ const LocomotionPoseOutput& TerrainLocomotionSolver::update(float deltaSeconds,
     }
 
     // Smoothly lower/raise pelvis so the lowest foot stays within leg reach.
-    const float desiredPelvisY = std::clamp(minFootDeltaY, -config_.maxPelvisDropMeters, config_.maxStepUpMeters);
-    const float alpha = dt > 0.0F ? (1.0F - std::exp(-config_.pelvisSmoothRate * dt)) : 1.0F;
+    const float desiredPelvisY =
+        normalCount > 0U
+            ? std::clamp(minFootDeltaY,
+                         -std::max(0.0F, finite_or(config_.maxPelvisDropMeters, 0.35F)),
+                         std::max(0.0F, finite_or(config_.maxStepUpMeters, 0.55F)))
+            : 0.0F;
+    const float smoothRate = std::max(0.0F, finite_or(config_.pelvisSmoothRate, 12.0F));
+    const float alpha =
+        dt > 0.0F ? std::clamp(1.0F - std::exp(-smoothRate * dt), 0.0F, 1.0F) : 0.0F;
     pose_.pelvisOffsetY += (desiredPelvisY - pose_.pelvisOffsetY) * alpha;
 
     // Banking lean into turns and gentle pitch along ground slope.
+    const float maxBank = std::max(0.0F, finite_or(config_.maxBankRadians, 0.22F));
     const float desiredBank = std::clamp(-body.yawRateRadiansPerSec * horizSpeed * 0.06F,
-                                         -config_.maxBankRadians, config_.maxBankRadians);
+                                         -maxBank, maxBank);
     pose_.bankRollRadians += (desiredBank - pose_.bankRollRadians) * alpha;
     if (normalCount > 0U) {
         const Float3 n = norm3(avgNormal);

@@ -11,6 +11,8 @@
 
 #include "dve/caustic_lens.hpp"
 #include "dve/editor_native.hpp"
+#include "dve/inverse_mask.hpp"
+#include "dve/dvox.hpp"
 #include "dve/rgba8_png.hpp"
 
 using namespace dve; using namespace dve::editor;
@@ -25,6 +27,35 @@ int main() {
     std::vector<std::uint8_t> pixels; for (int y = 0; y < 64; ++y) for (int x = 0; x < 64; ++x) { const auto v = static_cast<std::uint8_t>((x - 20) * (x - 20) + (y - 24) * (y - 24) < 150 ? 255 : 10); pixels.insert(pixels.end(), {v, v, v, 255U}); }
     check(write_rgba8_png(root / "pictures" / "spot.png", 64U, 64U, pixels, &error), "the picture: " + error);
     {
+        InverseMaskSettings s;
+        InverseMaskResult result;
+        check(!parse_inverse_mask("256 999 .04 20",s,error),"reject too many steps");
+        check(!parse_inverse_mask("256 20 nan 20",s,error),"reject invalid frequency");
+        check(parse_inverse_mask("64 8 .04 20 negative",s,error) && s.negative,"inverted mask");
+        const auto image=root/"pictures"/"spot.png";
+        const auto dest=root/"test-bakes";
+        check(!bake_inverse_mask(image,dest,s,result,error,[](float k){return k<.3F;}) &&
+              !std::filesystem::exists(dest),"cancel before publication");
+        check(bake_inverse_mask(image,dest,s,result,error) && result.best<=result.before,"best score retained");
+        const auto first=result.folder;
+        const auto vox=read_dvox(first/"stencil.dvox");
+        check(vox.success && vox.asset.object.occupied_voxel_count()>0 &&
+              vox.asset.object.occupied_voxel_count()<4096,"voxel stencil has openings and solid cells");
+        check(bake_inverse_mask(image,dest,s,result,error) && first!=result.folder &&
+              std::filesystem::exists(first/"mask.png"),"variants keep original files");
+        check(write_rgba8_png(root/"blank.png",64,64,std::vector<std::uint8_t>(64*64*4,255),&error),"blank input");
+        check(!bake_inverse_mask(root/"blank.png",dest,s,result,error),"reject blank");
+        // Same unresolved contact array as the NumPy reconstruction. Never return a worse mask.
+        std::vector<std::uint8_t> dots(256*256*4,0);
+        for (int y=65; y<=191; y+=14) for (int x=65; x<=191; x+=14)
+            for (int j=y-2; j<y+2; ++j) for (int i=x-2; i<x+2; ++i)
+                for (int ch=0; ch<4; ++ch) dots[static_cast<std::size_t>((j*256+i)*4+ch)]=255;
+        check(write_rgba8_png(root/"dots.png",256,256,dots,&error),"test grid");
+        check(bake_inverse_mask(root/"dots.png",dest,{256,288,.04,20,false},result,error) &&
+              result.before==1600 && result.best==1600 && result.iteration==0 && result.last>result.best,
+              "a worse final iterate must not replace the original");
+    }
+    {
         const auto owner = std::make_unique<NativeEditorController>(); NativeEditorController& c = *owner; c.configure_ai_assistant(root); check(c.asset_database().scan(nullptr, &error), "the assets are read: " + error); c.resize(1600, 900);
         c.refresh_menu_state();
         const MenuAction* entry = std::as_const(c.workspace().menus()).find("glass.from_picture");
@@ -33,6 +64,24 @@ int main() {
         const EditorAssetRecord* picture = std::as_const(c.asset_database()).find_path("pictures/spot.png"); check(picture != nullptr, "the picture is an asset"); if (picture == nullptr) return 1;
         c.asset_browser_state().selectedId = picture->id; c.refresh_menu_state(); check(entry->enabled, "with a picture the entry is on");
         const std::size_t before = c.workspace().document().objects().size();
+
+        check(c.dispatch_action("inverse.mask") && c.text_edit().kind==TextEditKind::InverseMask, "inverse field opens");
+        c.text_input("65 2 .04 20");
+        (void)c.key_down("enter", false, false, false);
+        check(c.status().error && !c.long_job_active(), "invalid stencil size rejected");
+        (void)c.key_down("escape", false, false, false);
+        check(c.dispatch_action("inverse.mask"), "inverse field reopens");
+        c.text_input("64 8 .04 20");
+        (void)c.key_down("enter", false, false, false);
+        while (c.wait_for_long_job(110.0)) {}
+        check(!c.status().error && c.workspace().document().objects().size()==before+1, "stencil placed " + c.status().text);
+        for (auto file : {"preview.png","target.png","mask.png","error.png","settings.txt","stencil.dmesh","stencil.dvox","review.html"})
+            check(std::filesystem::exists(root / "Inverse Designer" / "spot" / file),file);
+        check(c.workspace().commands().undo(c.workspace().document()).success,"undo stencil");
+        picture=std::as_const(c.asset_database()).find_path("pictures/spot.png");
+        if (!picture) return 1;
+        c.asset_browser_state().selectedId = picture->id;
+        c.refresh_menu_state();
 
         // What is typed wrongly stays in the field, with the reason
         for (const char* wrong : {"", "bowl 12", "disc", "disc wide", "disc 12 distance", "disc 12 distance 20 colour 3", "disc 12 sun 4", "disc nan"}) {

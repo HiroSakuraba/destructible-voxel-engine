@@ -2084,7 +2084,7 @@ void NativeEditorController::refresh_menu_state() noexcept {
             enabled("polygon.import", (model || extension == ".dmesh") && !playActive,
                     playActive ? "Stop Play or Simulate before importing."
                                : "Select an OBJ, glTF, GLB or DMESH model in the Assets panel first.");
-            { const auto reason = picture_glass_disabled_reason(); enabled("glass.from_picture", reason.empty(), reason); }
+            { const auto reason = picture_glass_disabled_reason(); enabled("glass.from_picture", reason.empty(), reason); enabled("inverse.mask", reason.empty(), reason); }
             enabled("polygon.import_exact", asset && is_exact_cad_source(asset->relativePath) && !playActive,
                     playActive ? "Stop Play or Simulate before importing."
                                : "Select a STEP, BREP or OpenUSD B-rep (.usda) file in the Assets panel first.");
@@ -3567,6 +3567,7 @@ void NativeEditorController::commit_text_edit() {
         (void)commit_exact_tube_text();
         return;
     }
+    if (kind == TextEditKind::InverseMask) { (void)commit_inverse_mask(); return; }
     if (kind == TextEditKind::PictureGlass) {
         (void)commit_picture_glass_text();
         return;
@@ -7353,6 +7354,7 @@ bool NativeEditorController::dispatch_action(std::string_view actionId) {
             if(object && object->is_nurbs()) {set_status("Use NURBS controls or Bake to New Polygon before polygon editing",true);return false;}
         }
     }
+    if (actionId == "inverse.mask") return open_picture_glass(true);
     if (actionId == "glass.from_picture") return open_picture_glass();
     if (actionId == "polygon.create_exact_tube") return dispatch_exact_tube_action(actionId);
     if (actionId.starts_with("nurbs.")) return dispatch_nurbs_action(actionId);

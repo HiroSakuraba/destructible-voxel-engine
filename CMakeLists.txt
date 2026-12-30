@@ -920,6 +920,7 @@ if(DVE_BUILD_ASSET_COOKER OR DVE_BUILD_BENCHMARK OR DVE_BUILD_EDITOR OR
 
     add_library(dve_asset_pipeline
         src/asset_cooker.cpp
+        src/inverse_mask.cpp
         src/mapsynth.cpp
         src/mapsynth_relief.cpp
         src/peel.cpp
@@ -2358,6 +2359,8 @@ if(DVE_BUILD_ASSET_COOKER)
     target_link_libraries(dve_cook_mesh PRIVATE dve::asset_pipeline)
     add_executable(dve_cook_mapsynth apps/dve_cook_mapsynth.cpp)
     target_link_libraries(dve_cook_mapsynth PRIVATE dve::asset_pipeline)
+    add_executable(dve_cook_inverse apps/dve_cook_inverse.cpp)
+    target_link_libraries(dve_cook_inverse PRIVATE dve::asset_pipeline)
     add_executable(dve_cook_caustic apps/dve_cook_caustic.cpp)
     target_link_libraries(dve_cook_caustic PRIVATE dve::asset_pipeline)
     add_executable(dve_cook_scratches apps/dve_cook_scratches.cpp)

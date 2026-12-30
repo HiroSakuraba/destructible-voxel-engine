@@ -803,6 +803,7 @@ EditorMenuRegistry EditorMenuRegistry::make_default() {
         {"polygon.lod","Polygon","LOD Settings",""},
         {"polygon.collision","Polygon","Collision Settings",""}, {"polygon.streaming","Polygon","Streaming Settings",""},
         {"glass.from_picture","Picture Glass","Make Glass from Picture...",""},
+        {"inverse.mask","Picture Glass","Inverse Designer / Make Stencil...",""},
         {"material.library","Materials","Material Library",""}, {"material.globals","Materials","Global Parameters",""},
         {"material.mapsynth","Materials","MapSynth Generator",""},
         {"material.scratches","Materials","Polished Scratches",""},

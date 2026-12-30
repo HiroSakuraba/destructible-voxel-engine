@@ -1012,7 +1012,7 @@ std::vector<CommandPaletteResult> NativeEditorController::build_command_palette_
         {"Material Library", "material.library", "Edit materials, PBR texture maps, and weathering."},
         {"Cinematic Camera Inspector", "window.cinematic_camera", "Edit physical lens, filmback, and post-processing."},
         {"Camera Sequencer", "window.camera_sequencer", "Author camera cuts, keyframes, and dolly paths."},
-        {"Gameplay Prototype Kit", "window.prototype_kit", "Configure starter gameplay roles and templates."},
+        {"Gameplay Prototype Kit", "prototype.kit", "Configure starter gameplay roles and templates."},
         {"Live MCP Host", "window.toggle_live_mcp", "Inspect or toggle the live MCP authoring server."},
         {"Settings", "window.settings", "Edit editor preferences and project settings."},
         {"Keyboard Shortcuts", "help.shortcuts", "Browse and customize editor keybindings."},

@@ -805,6 +805,7 @@ EditorMenuRegistry EditorMenuRegistry::make_default() {
         {"glass.from_picture","Picture Glass","Make Glass from Picture...",""},
         {"material.library","Materials","Material Library",""}, {"material.globals","Materials","Global Parameters",""},
         {"material.mapsynth","Materials","MapSynth Generator",""},
+        {"material.ground","Materials","Ground Studio...",""},
         {"material.scratches","Materials","Polished Scratches",""},
         {"material.paint_scratches","Materials","Clearcoat Scratches",""},
         {"material.layers","Materials","Material Layers",""}, {"material.rendering","Materials","Shading Models",""},

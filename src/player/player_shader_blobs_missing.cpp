@@ -43,6 +43,8 @@ std::span<const std::byte> player_foliage_shadow_vs() noexcept { return {}; }
 std::span<const std::byte> player_foliage_depth_ps() noexcept { return {}; }
 std::span<const std::byte> player_foliage_ps() noexcept { return {}; }
 std::span<const std::byte> player_temporal_aa_ps() noexcept { return {}; }
+std::span<const std::byte> player_motion_vs() noexcept { return {}; }
+std::span<const std::byte> player_motion_ps() noexcept { return {}; }
 std::span<const std::byte> player_ssao_ps() noexcept { return {}; }
 std::span<const std::byte> player_traced_ao_ps() noexcept { return {}; }
 std::span<const std::byte> player_traced_gi_ps() noexcept { return {}; }
@@ -56,6 +58,7 @@ std::span<const std::byte> player_split_rc_upsample_cs() noexcept { return {}; }
 std::span<const std::byte> player_split_rc_clear_cs() noexcept { return {}; }
 std::span<const std::byte> player_split_rc_prepare_cs() noexcept { return {}; }
 std::span<const std::byte> player_split_rc_weighted_merge_cs() noexcept { return {}; }
+std::span<const std::byte> player_scatter_cs() noexcept { return {}; }
 std::span<const std::byte> split_rc_probe_assign_cs() noexcept { return {}; }
 std::span<const std::byte> split_rc_intervals_cs() noexcept { return {}; }
 std::span<const std::byte> split_rc_compact_offsets_cs() noexcept { return {}; }

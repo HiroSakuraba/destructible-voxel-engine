@@ -2745,6 +2745,14 @@ bool VulkanDevice::write_buffer(BufferHandle handle, std::size_t offset,
     return true;
 }
 
+bool VulkanDevice::read_completed_buffer(BufferHandle handle, FenceHandle producer, std::span<std::byte> dst) {
+    if (!fence_complete(producer)) return false;
+    const auto* slot = impl_->buffer(handle, nullptr);
+    constexpr auto host = vk::MemoryPropertyHostVisibleBit | vk::MemoryPropertyHostCoherentBit;
+    return slot && !dst.empty() && dst.size() <= slot->desc.bytes &&
+        (slot->memoryProperties & host) == host && impl_->map_read(slot->memory, 0U, dst, nullptr);
+}
+
 bool VulkanDevice::read_buffer(BufferHandle handle, std::size_t offset,
                                std::span<std::byte> destination, std::string* error) {
     if (!impl_->ready(error)) return false;
@@ -4220,6 +4228,25 @@ bool VulkanDevice::resolve_timestamps(TimestampQueryPoolHandle pool, std::uint32
                             destination.data(), sizeof(std::uint64_t),
                             vk::QueryResult64Bit | vk::QueryResultWaitBit),
                         "vkGetQueryPoolResults", error);
+}
+
+bool VulkanDevice::poll_timestamps(FenceHandle producer, TimestampQueryPoolHandle pool, std::uint32_t first,
+                                   std::span<std::uint64_t> destination, bool& ready, std::string* error) {
+    ready = false;
+    const auto* query = impl_->timestamp_pool(pool, error);
+    if (!query) return false;
+    if (!producer || first > query->count || destination.size() > query->count - first) {
+        set_error(error, "invalid timestamp producer or range");
+        return false;
+    }
+    if (!fence_complete(producer)) return true;
+    if (destination.empty()) { ready = true; return true; }
+    const auto result = impl_->fn.getQueryPoolResults(impl_->device, query->pool, first,
+        static_cast<std::uint32_t>(destination.size()), destination.size_bytes(), destination.data(),
+        sizeof(std::uint64_t), vk::QueryResult64Bit);
+    if (result == vk::NotReady) return true;
+    ready = impl_->check(result, "vkGetQueryPoolResults", error);
+    return ready;
 }
 
 FenceHandle VulkanDevice::submit(CommandListHandle commands, std::string* error) {

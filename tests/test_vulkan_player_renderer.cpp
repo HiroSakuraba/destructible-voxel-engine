@@ -216,7 +216,11 @@ void check_bending(std::uint32_t width, std::uint32_t height) {
                       << ", hidden " << s.hiddenSurfaces << ", bytes " << s.uploadedBytes << " against " << t.uploadedBytes << '\n';
             require(differ == 0U, std::string(kind.name) + ": a bent mesh is drawn differently from the same shape as a mesh of its own");
             // a lamp's maps look all around, so everything stays for them
-            require(s.objectDraws < t.objectDraws && (s.hiddenSurfaces > 0U || std::string_view(kind.name) == "lamps") && t.hiddenSurfaces == 0U, "what nobody sees is left out, and only on request");
+            // A batch may hold both visible and offscreen copies. Count the
+            // triangles submitted to the camera, independently of batching.
+            require(s.polygons.submittedTriangles < t.polygons.submittedTriangles &&
+                    (s.hiddenSurfaces > 0U || std::string_view(kind.name) == "lamps") && t.hiddenSurfaces == 0U,
+                    "what nobody sees is left out, and only on request");
             for (const Rgba8Image& old : before) require(old.pixels != fast.pixels, std::string(kind.name) + ": another pose must be another picture");
             before.push_back(fast);
         }
@@ -295,6 +299,138 @@ void check_shared_pictures(std::uint32_t width, std::uint32_t height) {
     require(both > alone && both - alone < pixels.size(), "a second character of one model brings no pictures of its own");
 }
 
+void check_instances() {
+    std::string error;
+    const auto gpu = make_vulkan_player_renderer({}, &error);
+    require(gpu && gpu->resize(160, 120, &error), error);
+    std::vector<CookedPolygonAsset> copies(24, bent_post(0.0F));
+    std::array<GameRenderObject, 24> objects{};
+    for (std::size_t i = 0; i < objects.size(); ++i) {
+        auto& object = objects[i];
+        object.id = i + 1;
+        object.kind = GameGeometryKind::Polygon;
+        object.polygon = &copies[i];
+        object.transform.position = {-1.4F + float(i % 8) * 0.4F, 0, -float(i / 8) * 0.7F};
+    }
+    Scene scene;
+    auto view = scene.view(1.33F);
+    view.objects = objects;
+    view.camera.position = {0, 1, 4};
+    view.camera.target = {0, 0.9F, 0};
+    view.environment.shadowMaps = false;
+    const auto draw = [&] {
+        require(gpu->render(view, &error) && gpu->present(&error), error);
+        return gpu->last_stats();
+    };
+    const auto first = draw();
+    const auto perCopy = copies[0].indices.size() / 3;
+    require(first.objectDraws == 1 && first.polygons.submittedTriangles == 24 * perCopy,
+            "24 copies share one draw");
+    objects[1].enabled = false;
+    const auto hidden = draw();
+    require(hidden.objectDraws == 1 && hidden.polygons.submittedTriangles == 23 * perCopy,
+            "hiding one copy leaves its siblings");
+    copies[2].materials[0].baseColor = {1, 0.1F, 0.1F, 1};
+    copies[2].contentHash = polygon_asset_content_hash(copies[2]);
+    const auto edited = draw();
+    require(edited.objectDraws == 3 && edited.polygons.submittedTriangles == 23 * perCopy,
+            "the edited copy separates from its neighbours");
+}
+
+void check_live_timing() {
+    std::string error;
+    VulkanPlayerRendererOptions options;
+    options.liveGpuTimings = true;
+    options.gridUploadBytes = 1024;
+    options.globalIllumination = PlayerGlobalIlluminationMode::VoxelOneBounce;
+    auto gpu = make_vulkan_player_renderer(options, &error);
+    require(gpu && gpu->resize(96, 64, &error), error);
+    Scene scene;
+    auto view = scene.view(1.5F);
+    std::uint64_t lastSample = 0;
+    for (std::uint64_t frame = 1; frame <= 12; ++frame) {
+        require(gpu->render(view, &error) && gpu->present(&error), error);
+        const auto& timing = gpu->last_stats().gpu;
+        if (timing.valid) {
+            require(timing.sampleFrame >= lastSample && timing.sampleFrame < frame &&
+                    timing.ageFrames == frame - timing.sampleFrame && timing.totalGpuMs >= 0,
+                    "GPU sample belongs to a completed earlier frame");
+            lastSample = timing.sampleFrame;
+        }
+        require(gpu->readback() != nullptr, "grid streaming readback");
+    }
+    require(lastSample != 0, "live timings delivered a sample");
+}
+
+void check_mesh_gi() {
+    std::string error;
+    VulkanPlayerRendererOptions settings;
+    settings.meshGi = true;
+    settings.globalIllumination = PlayerGlobalIlluminationMode::VoxelOneBounce;
+    settings.tracedAoCellMeters = 0.05F;
+    settings.globalIlluminationRays = 64;
+    auto gpu = make_vulkan_player_renderer(settings, &error);
+    require(gpu && gpu->resize(160, 120, &error), error);
+    auto panel = [](Float4 color, bool floor) {
+        CookedPolygonAsset a;
+        a.materials.emplace_back().baseColor = color;
+        a.materials[0].metallic = 0;
+        a.materials[0].roughness = 0.8F;
+        a.materialBindings.emplace_back().doubleSided = true;
+        a.vertices.resize(4);
+        for (int i = 0; i < 4; ++i) {
+            auto& v = a.vertices[i];
+            const float x = i == 0 || i == 3 ? -1.0F : 1.0F;
+            const float y = i < 2 ? 0.0F : 1.0F;
+            v.position = floor ? Float3{x, 0, 2 * y - 1} : Float3{x, y, -1};
+            v.normal = floor ? Float3{0, 1, 0} : Float3{0, 0, 1};
+            v.tangent = {1, 0, 0, 1};
+            v.color = {1, 1, 1, 1};
+            v.texcoord = {x, y};
+        }
+        a.indices = floor ? std::vector<std::uint32_t>{0,2,1,0,3,2} : std::vector<std::uint32_t>{0,1,2,0,2,3};
+        a.bounds = {a.vertices[0].position, a.vertices[2].position};
+        a.submeshes.push_back({"plane", 0, 6, 0});
+        a.contentHash = polygon_asset_content_hash(a);
+        return a;
+    };
+    auto white = panel({1,1,1,1}, true);
+    auto red = panel({1,0,0,1}, false);
+    auto blue = panel({0,0,1,1}, false);
+    std::array<GameRenderObject, 2> objects{};
+    for (std::size_t i = 0; i < 2; ++i) {
+        objects[i].id = i + 1;
+        objects[i].kind = GameGeometryKind::Polygon;
+    }
+    objects[0].polygon = &white;
+    PlayerRenderView view;
+    view.objects = objects;
+    view.camera.position = {0, 1.9F, 2.1F};
+    view.camera.target = {0, 0, -0.3F};
+    view.camera.nearPlane = 0.05F;
+    view.camera.farPlane = 60;
+    view.camera.verticalFieldOfViewRadians = 0.9F;
+    view.environment.sunDirection = {0, 0.45F, 0.9F};
+    view.environment.globalIlluminationMode = GlobalIlluminationMode::AmbientHemisphere;
+    view.environment.ambientOcclusionSamples = 0;
+    const auto film = [&](const CookedPolygonAsset& wall, const char* name) {
+        objects[1].polygon = &wall;
+        for (int i = 0; i < 6; ++i) require(gpu->render(view, &error) && gpu->present(&error), error);
+        const auto& image = *gpu->readback();
+        if (const char* dir = std::getenv("DVE_PLAYER_GPU_DIFF_DIR")) save_ppm(std::filesystem::path(dir) / name, image);
+        double bias = 0;
+        for (int y = 60; y < 75; ++y) for (int x = 55; x < 105; ++x) {
+            const auto offset = (y * 160 + x) * 4;
+            bias += int(image.pixels[offset]) - int(image.pixels[offset+2]);
+        }
+        return bias / 750;
+    };
+    const double r = film(red, "gi-red.ppm");
+    const double b = film(blue, "gi-blue.ppm");
+    std::cout << "Red minus blue on white floor: " << r << " vs " << b << '\n';
+    require(r > b + 1.0, "white floor must pick up the wall colour");
+}
+
 int run() {
     if (!vulkan_player_renderer_available())
         return dve::testing::skip("Vulkan player renderer: built without SPIR-V shaders");
@@ -325,6 +461,9 @@ int run() {
     check_overlap(kWidth, kHeight);
     check_still_maps(kWidth, kHeight);
     check_shared_pictures(kWidth, kHeight);
+    check_instances();
+    check_live_timing();
+    check_mesh_gi();
 
     // Look above the horizon and freeze time independently of the frame count.
     {

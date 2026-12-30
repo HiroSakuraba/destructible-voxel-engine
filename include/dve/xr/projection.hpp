@@ -18,6 +18,10 @@ struct EyeBounds {
     float radiusMeters;
 };
 
+// Bits 0 and 1 mark possible left/right visibility. Only a zero mask permits
+// dropping shared residency. Invalid bounds conservatively retain the eye.
+unsigned stereo_visibility(const std::array<EyeBounds,2>& eyes, float nearMeters, float farMeters);
+
 // errorMeters includes the largest instance scale. Invalid inputs and near
 // plane crossings return infinity, forcing the detailed representation.
 double stereo_error_pixels(const std::array<EyeBounds,2>& eyes, float nearMeters,

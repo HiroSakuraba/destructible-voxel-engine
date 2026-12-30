@@ -1,4 +1,5 @@
 #pragma once
+#include "dve/player/stream_placements.hpp"
 // Rendering seam of dve_player. The frame loop, content and GameWorld code only see
 // IPlayerRenderer; a backend turns a PlayerRenderView (backend-neutral: GameWorld's
 // read-only render objects + a metre-space camera + the environment) into pixels and owns
@@ -71,6 +72,10 @@ struct PlayerRenderView {
     // Damage marks on voxel objects (object-local metres; GameWorld::surface_marks()) and decals
     // (world metres).
     std::span<const SurfaceMark> surfaceMarks{};
+    const GroundGpuMirror* ground{};
+    std::span<const StreamPlacement> groundInstances{};
+    std::uint64_t groundRevision{}; // zero means always rebuild
+    bool preserveTileContrast{};
     std::span<const MaterialDecal> decals{};
     // Optional active RealTimeParticle volumetric plume (world metres).
     const dve::rtp::RtpVolumeView* rtpVolume{};
@@ -89,6 +94,9 @@ struct PlayerRenderView {
 
 struct GpuPassTimings {
     bool valid{};
+    // Live mode reports the newest completed GPU interval, which can be older
+    // than the frame whose CPU timings are being printed.
+    std::uint64_t sampleFrame{}, ageFrames{}, skippedQueries{};
     double depthPrepassMs{};
     double aoMs{};
     double giRaysMs{};
@@ -116,6 +124,8 @@ struct PlayerRenderStats {
     double presentMilliseconds{};  // blit / swap
     std::uint64_t voxelInstances{};
     std::uint64_t polygonInstances{};
+    std::uint64_t scatterTotal{}, scatterResident{};
+    bool scatterGpu{};
     std::uint64_t skippedObjects{}; // objects rejected by the active renderer
     std::uint64_t tracedRays{};
     std::uint64_t hitRays{};

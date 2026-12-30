@@ -990,6 +990,7 @@ public:
     // backlog. Hosts redraw at full rate while it is true or input is arriving, and may
     // lower the redraw rate otherwise (anything not listed still updates, just less often).
     [[nodiscard]] bool animating() const noexcept;
+    void set_ground_launcher(std::function<bool()> launch) { groundLauncher_=std::move(launch); }
     void set_wake_callback(std::function<void()> callback) { wakeCallback_=std::move(callback); }
     [[nodiscard]] double idle_update_seconds() const noexcept;
     void pointer_move(int x, int y, std::uint32_t modifiers = 0);
@@ -1914,6 +1915,7 @@ private:
     bool open_project_now(const std::filesystem::path& root);
     void remember_recent_scene(const std::filesystem::path& path);
     bool handle_file_picker_key(std::string_view normalized);
+    std::function<bool()> groundLauncher_;
     std::function<void()> wakeCallback_;
     EditorStatusMessage status_{"Ready", false, 0.0F};
 

@@ -1,0 +1,48 @@
+#Woodland
+Pine forest|dry misty-morning 504629 90 Pine Moss 14 90 25 85
+Ancient forest|dry golden-hour 463521 92 Oak Moss 10 118 23 96
+Autumn woodland|dry golden-hour 914723 85 Maple Sandstone 15 92 26 78
+Mossy forest|rain soft-overcast 43512b 92 Oak Moss 9 265 16 78
+Rainforest|rain misty-morning 293d23 76 Oak Grass 20 320 14 86
+#Mountain
+Alpine meadow|dry fair-day 839049 86 Slate Grass 40 278 17 76
+Scree slope|dry soft-overcast 77716c 91 Slate Stone 240 123 14 96
+Granite cliffs|dry blue-hour 939096 74 Slate Basalt 88 40 27 184
+Volcanic ridge|dry golden-hour 372a28 90 Basalt Ember 123 36 23 137
+Mountain pass|thaw misty-morning 837369 86 Stone Pine 78 12 29 82
+#Winter
+Fresh snowfall|snow soft-overcast b6c6d6 87 Ice Pine 54 12 26 81
+Deep powder|snow fair-day dce7ef 97 Pine Ice 14 36 34 101
+Melting snow|thaw soft-overcast 615a50 60 Ice Grass 65 98 24 82
+Frozen tundra|snow blue-hour 9aa4ae 74 Slate Reed 44 74 29 63
+Black ice|dry moonlit-night 263546 6 Ice Slate 21 12 43 57
+#Desert
+Sand dunes|dry golden-hour e2b576 95 Sandstone Grass 25 9 39 49
+Cracked earth|dry fair-day a56c47 94 Brick Sandstone 70 42 27 50
+Rocky desert|dry golden-hour b87545 85 Sandstone Cactus 77 32 28 100
+Salt flats|dry fair-day e7dfcd 56 Salt Stone 128 5 24 78
+Canyon floor|dry golden-hour a44d2b 86 Sandstone Slate 138 37 21 124
+#Wetlands
+Swamp|rain misty-morning 39452b 55 Reed Moss 106 81 20 107
+Muddy riverbank|rain soft-overcast 63442c 66 Stone Reed 64 53 25 82
+Marsh|rain fair-day 667343 74 Reed Grass 138 174 16 94
+Flooded meadow|storm storm-light 506633 54 Moss Grass 44 242 17 110
+Tropical shoreline|rain golden-hour cdb888 67 Sandstone Grass 43 70 27 63
+#Urban
+Weathered asphalt|dry soft-overcast 414145 87 Slate Stone 61 37 26 32
+Wet pavement|rain blue-hour 666b70 32 Cobble Slate 44 14 32 47
+Cracked concrete|dry fair-day 99958d 83 Cobble Grass 76 31 28 44
+Cobblestone|dry golden-hour 726b65 77 Cobble Stone 385 12 15 105
+Abandoned street|rain misty-morning 555757 83 Brick Grass 82 107 22 75
+#Industrial
+Gravel yard|dry fair-day 7d7a78 91 Slate Stone 285 150 13 57
+Construction site|dry golden-hour 906741 90 Brick Steel 85 43 26 98
+Oil-stained concrete|rain soft-overcast 383535 24 Steel Slate 21 17 41 69
+Scrapyard|dry blue-hour 55493d 74 Steel Brick 120 90 20 119
+Blasted battlefield|storm storm-light 342922 94 Basalt Ember 105 44 23 97
+#Fantasy
+Floating islands|dry pink-cloud-sea 849765 77 Cloud Grass 47 138 22 110
+Crystal forest|dry blue-hour 394968 37 Crystal Pine 111 11 26 119
+Enchanted meadow|dry golden-hour 557746 82 Bloom Grass 110 227 16 97
+Volcanic wasteland|dry moonlit-night 251b21 76 Basalt Ember 148 170 16 115
+Storm-cloud kingdom|storm storm-light 525b85 53 Cloud Crystal 94 53 22 128

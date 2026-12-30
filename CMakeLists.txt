@@ -45,6 +45,7 @@ option(DVE_ENABLE_XFT "Use Xft for scalable editor text in the X11 host when ava
 option(DVE_FETCH_SDL3 "Fetch the pinned SDL 3.4.12 source when no installed package is available" OFF)
 option(DVE_SDL3_PREFER_FETCH "With DVE_FETCH_SDL3, build the pinned SDL statically even when an installed SDL3 exists" OFF)
 option(DVE_BUILD_PLAYER "Build the dve_player runtime library and the SDL3 dve_player executable" ON)
+set(RAYSYNAPSE_ROOT "" CACHE PATH "Optional RaySynapse checkout for the Windows D3D12 player")
 option(DVE_BUILD_SDL3_CONTRACT_TESTS "Compile and execute SDL host/editor logic against the deterministic SDL API shim" ON)
 option(DVE_ENABLE_VULKAN_BUFFER_BACKEND "Build the dynamically loaded Vulkan offscreen graphics backend" ON)
 option(DVE_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
@@ -169,6 +170,10 @@ add_library(dve_core
     src/physics2d.cpp
     src/character_controller2d.cpp
     src/game_world.cpp
+    src/ground_query.cpp
+    src/ground_fields.cpp
+    src/ground_puddles.cpp
+    src/voxel_textures_vp.cpp
     src/gameplay_runtime.cpp
     src/prototype_components.cpp
     src/racing_game.cpp
@@ -2170,6 +2175,7 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
     target_link_libraries(dve_polygon_render_bench PRIVATE dve::render_bridge)
     add_library(dve_player_runtime
         src/player/frame_image.cpp
+        src/player/stream_placements.cpp
         src/player/player_input.cpp
         src/player/lapidary_bench.cpp
         src/player/cpu_player_renderer.cpp
@@ -2191,6 +2197,7 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
     if(TARGET dve_rhi_vulkan)
         target_sources(dve_player_runtime PRIVATE src/player/vulkan_player_renderer.cpp src/player/crystal_pass.cpp src/player/crystal_light_pass.cpp src/player/foliage_pass.cpp src/player/cloud_shapes.cpp src/player/wet_map_pass.cpp src/player/lightning_pass.cpp src/player/hud_pass.cpp
         src/player/fog_pass.cpp src/player/screen_shadow_pass.cpp src/player/shadow_scene.cpp src/player/stencil_shadow_pass.cpp src/player/ray_shadow_pass.cpp src/player/baked_shadow_pass.cpp src/player/virtual_shadow_pass.cpp src/player/effects_scene.cpp src/player/effects_pass.cpp src/player/finish_pass.cpp)
+        target_sources(dve_player_runtime PRIVATE src/player/motion_pass.cpp)
         target_link_libraries(dve_player_runtime PUBLIC dve::rhi_vulkan)
         target_compile_definitions(dve_player_runtime PUBLIC DVE_PLAYER_HAVE_VULKAN=1)
         find_program(DVE_DXC_EXECUTABLE NAMES dxc HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin")
@@ -2214,7 +2221,7 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
             set(_dve_player_spv)
             foreach(_shader IN ITEMS live_ibl_material_vs live_ibl_material_ps live_environment_skybox_vs
                                      live_environment_skybox_ps live_csm_caster_vs live_csm_caster_ps
-                                     player_present_vs player_present_ps player_cloud_ps player_wet_map_ps player_lightning_vs player_lightning_ps player_hud_vs player_hud_ps player_rtp_volume_ps player_fog_ps player_screen_shadow_ps player_ray_shadow_ps player_stencil_volume_vs player_stencil_depth_ps player_stencil_mark_ps player_virtual_shadow_pages_cs player_crystal_light_cs player_finish_ps player_effects_ps player_effects_worn_ps player_crystal_vs player_crystal_ps player_stone_ps player_clear_ps player_gem_ps player_opal_ps player_crystal_guide_ps player_crystal_depth_ps player_crystal_copy_ps player_ssao_ps player_traced_ao_ps player_traced_gi_ps player_rc_cascade_ps player_rc_gather_ps player_gi_temporal_ps player_gi_upsample_ps player_split_rc_surface_cs player_split_rc_trace_cs player_split_rc_upsample_cs player_split_rc_clear_cs player_split_rc_prepare_cs player_split_rc_weighted_merge_cs split_rc_probe_assign_cs split_rc_intervals_cs split_rc_compact_offsets_cs split_rc_build_queries_cs split_rc_accumulate_cs split_rc_resolve_cs split_rc_spatial_merge_cs split_rc_scatter_cs split_rc_diffuse_gather_cs player_foliage_vs player_foliage_shadow_vs player_foliage_depth_ps player_foliage_ps player_temporal_aa_ps)
+                                     player_present_vs player_present_ps player_cloud_ps player_wet_map_ps player_lightning_vs player_lightning_ps player_hud_vs player_hud_ps player_rtp_volume_ps player_fog_ps player_screen_shadow_ps player_ray_shadow_ps player_stencil_volume_vs player_stencil_depth_ps player_stencil_mark_ps player_virtual_shadow_pages_cs player_crystal_light_cs player_finish_ps player_effects_ps player_effects_worn_ps player_crystal_vs player_crystal_ps player_stone_ps player_clear_ps player_gem_ps player_opal_ps player_crystal_guide_ps player_crystal_depth_ps player_crystal_copy_ps player_ssao_ps player_traced_ao_ps player_traced_gi_ps player_rc_cascade_ps player_rc_gather_ps player_gi_temporal_ps player_gi_upsample_ps player_split_rc_surface_cs player_split_rc_trace_cs player_split_rc_upsample_cs player_split_rc_clear_cs player_split_rc_prepare_cs player_split_rc_weighted_merge_cs player_scatter_cs split_rc_probe_assign_cs split_rc_intervals_cs split_rc_compact_offsets_cs split_rc_build_queries_cs split_rc_accumulate_cs split_rc_resolve_cs split_rc_spatial_merge_cs split_rc_scatter_cs split_rc_diffuse_gather_cs player_foliage_vs player_foliage_shadow_vs player_foliage_depth_ps player_foliage_ps player_temporal_aa_ps player_motion_vs player_motion_ps)
                 if(_shader MATCHES "_vs$")
                     set(_profile vs_6_0)
                 elseif(_shader MATCHES "_cs$")
@@ -2306,6 +2313,27 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
         target_link_libraries(dve_render_finishes PRIVATE dve::player_runtime)
         add_executable(dve_player apps/dve_player.cpp)
         target_link_libraries(dve_player PRIVATE dve::player_runtime dve::platform_sdl3)
+        if(RAYSYNAPSE_ROOT)
+            if(NOT WIN32 OR NOT EXISTS "${RAYSYNAPSE_ROOT}/engine/CMakeLists.txt")
+                message(FATAL_ERROR "RaySynapse needs Windows and a valid RAYSYNAPSE_ROOT checkout")
+            endif()
+            block()
+                set(BUILD_TESTING OFF)
+                set(ENGINE_BUILD_DEVICE ON)
+                set(ENGINE_EXPERIMENTAL_VULKAN OFF)
+                add_subdirectory("${RAYSYNAPSE_ROOT}/engine" raysynapse EXCLUDE_FROM_ALL)
+            endblock()
+            find_package(PNG REQUIRED)
+            target_sources(dve_player PRIVATE src/player/raysynapse_renderer.cpp)
+            target_link_libraries(dve_player PRIVATE engine::device PNG::PNG)
+            target_compile_definitions(dve_player PRIVATE DVE_PLAYER_HAVE_RAYSYNAPSE=1)
+            engine_stage_pipeline(dve_player)
+            engine_stage_photometric(dve_player)
+            engine_stage_sky(dve_player)
+            add_custom_command(TARGET dve_player POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different "${RAYSYNAPSE_ROOT}/LICENSE"
+                        "$<TARGET_FILE_DIR:dve_player>/RaySynapse-LICENSE.txt")
+        endif()
         if(TARGET dve_audio_sdl3)
             target_link_libraries(dve_player PRIVATE dve::audio_sdl3)
             target_compile_definitions(dve_player PRIVATE DVE_PLAYER_HAVE_AUDIO=1)
@@ -3258,6 +3286,9 @@ if(DVE_BUILD_TESTS)
         add_test(NAME dve_clockwork_tests COMMAND dve_clockwork_tests)
     endif()
     add_executable(dve_game_world_tests tests/test_game_world.cpp)
+    add_executable(dve_ground_fields_tests tests/test_ground_fields.cpp)
+    target_link_libraries(dve_ground_fields_tests PRIVATE dve::core)
+    add_test(NAME dve_ground_fields_tests COMMAND dve_ground_fields_tests)
     target_link_libraries(dve_game_world_tests PRIVATE dve::core)
     add_test(NAME dve_game_world_tests COMMAND dve_game_world_tests)
 

@@ -888,7 +888,17 @@ void raster_triangle(const DeferredTriangle& tri,PolygonRenderTarget& target,con
             const float units=options.metersPerUnit>0&&std::isfinite(options.metersPerUnit)?options.metersPerUnit:kDefaultMetersPerVoxel;
             normal=normalize(transform_vector(tri.transform,voxel_normal_map_normal(effective,multiply(textureObject,units),inverse_transform_vector(tri.transform,normal))));
         }
-        float textureOcclusion=1.0F + (mr.x-1.0F)*tri.binding->ormOcclusionStrength;
+        float occlusionRed = mr.x;
+        const auto& ao = tri.binding->occlusion;
+        if (options.enableTextures && ao.texture && tri.binding->ormOcclusionStrength > 0.0F) {
+            const bool aoUv1 = secondUv || ao.texcoord == 1;
+            const auto& mapping = tri.binding->mapping;
+            const auto aoUv = aoUv1 && !secondUv ? transform_texture_coordinates(uv1, mapping.baseTransform) : mappedUv;
+            occlusionRed = sample_mapped_binding(*tri.asset, ao, chains, mapping, aoUv, textureWorld,
+                textureObject, mappingNormal, mapping.baseTransform, 1.0F, textureLod.selected(aoUv1),
+                stats, {1,1,1,1}).x;
+        }
+        float textureOcclusion=1.0F + (occlusionRed-1.0F)*tri.binding->ormOcclusionStrength;
         if(material_has_textures(effective)){
             // Voxel texture sets on meshes made from voxels: the same object-space triplanar maps.
             const float units=resolve_meters_per_voxel(options.metersPerUnit);

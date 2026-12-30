@@ -143,6 +143,44 @@ std::optional<VoxelMaterialDefinition> import_peel(const fs::path& path, float t
     }
 }
 
+std::vector<VoxelMaterialDefinition> split_peel_atlas(
+    const VoxelMaterialDefinition& atlas, unsigned columns, unsigned rows) {
+    if (!columns || !rows || columns > 255 || rows > 255 || columns * rows > 255 ||
+        !atlas.baseColorMap || !atlas.normalMap || !atlas.ormMap || !atlas.heightMap ||
+        atlas.baseColorMap->width % columns || atlas.baseColorMap->height % rows)
+        throw std::invalid_argument("Peel atlas needs a regular grid of up to 255 tiles");
+    const auto w = atlas.baseColorMap->width / columns;
+    const auto h = atlas.baseColorMap->height / rows;
+    std::vector<VoxelMaterialDefinition> tiles;
+    tiles.reserve(columns * rows);
+    for (unsigned y = 0; y < rows; ++y) {
+        for (unsigned x = 0; x < columns; ++x) {
+            auto& tile = tiles.emplace_back(atlas);
+            const auto suffix = "_" + std::to_string(x) + "_" + std::to_string(y);
+            tile.name += suffix;
+            const auto crop = [&](const VoxelNormalMap& image, VoxelImageRole role) {
+                if (image.width != w * columns || image.height != h * rows ||
+                    image.rgba8.size() != std::size_t(image.width) * image.height * 4U)
+                    throw std::invalid_argument("Peel atlas channel dimensions differ");
+                std::vector<std::uint8_t> pixels(std::size_t(w) * h * 4U);
+                for (unsigned row = 0; row < h; ++row) {
+                    const auto index = (std::size_t(y * h + row) * image.width + x * w) * 4U;
+                    std::copy_n(image.rgba8.begin() + index, w * 4U, pixels.begin() + std::size_t(row) * w * 4U);
+                }
+                std::string error;
+                auto map = make_voxel_image(image.name + suffix, w, h, std::move(pixels), role, &error);
+                if (!map) throw std::runtime_error(error);
+                return map;
+            };
+            tile.baseColorMap = crop(*atlas.baseColorMap, VoxelImageRole::Color);
+            tile.normalMap = crop(*atlas.normalMap, VoxelImageRole::Normal);
+            tile.ormMap = crop(*atlas.ormMap, VoxelImageRole::Data);
+            tile.heightMap = crop(*atlas.heightMap, VoxelImageRole::Data);
+        }
+    }
+    return tiles;
+}
+
 void convert_peel_normals(CookedPolygonAsset& asset) {
     std::map<std::uint32_t,std::uint32_t> converted;
     for (auto& binding : asset.materialBindings) {

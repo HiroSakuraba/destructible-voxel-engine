@@ -33,6 +33,7 @@ void run(int argc, char** argv) {
     MapSynthReliefOptions relief;
     bool peel=false, keepGreen=false, uv0=false;
     std::string peelSet;
+    unsigned columns = 1, rows = 1;
     std::optional<float> tile;
     std::optional<unsigned> slot;
     for (int i=1; i<argc; ++i) {
@@ -51,6 +52,13 @@ void run(int argc, char** argv) {
         else if (arg == "--tolerance-m") relief.toleranceMeters = number<float>(value());
         else if (arg == "--edge-field") relief.masonryEdges = value();
         else if (arg == "--peel") peel=true;
+        else if (arg == "--peel-atlas") {
+            const std::string_view grid = value();
+            const auto split = grid.find('x');
+            require(split != std::string_view::npos, "expected --peel-atlas COLUMNSxROWS");
+            columns = number<unsigned>(grid.substr(0, split));
+            rows = number<unsigned>(grid.substr(split + 1));
+        }
         else if (arg == "--keep-green") keepGreen=true;
         else if (arg == "--uv0") uv0=true;
         else if (arg == "--set") peelSet=value();
@@ -58,6 +66,8 @@ void run(int argc, char** argv) {
         else files.emplace_back(arg);
     }
     require(!files.empty(), "expected a diffuse PNG");
+    const bool atlas = columns != 1 || rows != 1;
+    require(!atlas || (peel && input.empty() && files.size()==1), "--peel-atlas requires one Peel set and a library output");
     require(!peel || (tile && floraNormal.empty() && lodDirectory.empty()), "Peel requires --tile-m");
     require(peel || (!keepGreen && peelSet.empty() && !uv0), "--set, --uv0 and --keep-green require --peel");
     require(!uv0 || input.extension()==".dmesh", "--uv0 requires a polygon mesh");
@@ -98,10 +108,15 @@ void run(int argc, char** argv) {
                                   : import_mapsynth_flora(diffuse, floraNormal, *meters, &error);
         require(material.has_value(), error);
         if (input.empty()) {
-            const auto id = library.next_available_id();
-            require(id != kAirMaterial, "no available material slots");
-            require(library.upsert({id,std::move(*material),false}, &error), error);
-            std::cout << "slot " << unsigned(id) << " " << library.find(id)->definition.name << '\n';
+            std::vector<VoxelMaterialDefinition> surfaces;
+            if (atlas) surfaces = split_peel_atlas(*material, columns, rows);
+            else surfaces.push_back(std::move(*material));
+            for (auto& surface : surfaces) {
+                const auto id = library.next_available_id();
+                require(id != kAirMaterial, "no available material slots");
+                require(library.upsert({id,std::move(surface),false}, &error), error);
+                std::cout << "slot " << unsigned(id) << " " << library.find(id)->definition.name << '\n';
+            }
         } else if (input.extension()==".dmesh") {
             auto mesh = read_dmesh(input);
             require(bool(mesh), mesh.error);
@@ -139,7 +154,7 @@ void run(int argc, char** argv) {
 int main(int argc, char** argv) {
     if (argc == 2 && std::string_view(argv[1]) == "--help") {
         std::cout << "dve_cook_mapsynth <diffuse.png> [...] --output <library.dvematerials> [--tile-m M]\n"
-                     "dve_cook_mapsynth --peel <color.png|textures.zip> --tile-m M [--set NAME] [--keep-green] --output <library.dvematerials>\n"
+                     "dve_cook_mapsynth --peel <color.png|textures.zip> --tile-m M [--set NAME] [--keep-green] [--peel-atlas CxR] --output <library.dvematerials>\n"
                      "dve_cook_mapsynth <packed.png> --flora-normal <normal.png> --tile-m M --output <library.dvematerials>\n"
                      "dve_cook_mapsynth <diffuse.png> --lod-dir <new folder> [--tile-m M] [--depth-m M] [--tolerance-m M] [--edge-field <sdf.png>]\n"
                      "dve_cook_mapsynth <diffuse.png> --input <asset.dmesh|asset.dvox> --slot N --output <new asset> [--tile-m M]\n";

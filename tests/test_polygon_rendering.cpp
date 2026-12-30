@@ -211,6 +211,11 @@ void test_packed_ao() {
     CHECK(full[0]>0 && full[1]>0);
     CHECK(full[0]==half[0]);
     CHECK(std::abs(half[1]-full[1]*0.5F)<1e-5F);
+    binding.occlusion = {0U, 1U, PolygonTextureColorSpace::Linear};
+    binding.metallicRoughness.texture.reset();
+    const auto separate = renderWith(0.5F);
+    CHECK(separate[0] == full[0]);
+    CHECK(std::abs(separate[1] - full[1] * 0.5F) < 1e-5F);
 }
 
 void test_material_debug_views() {

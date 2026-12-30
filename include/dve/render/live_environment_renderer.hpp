@@ -223,6 +223,7 @@ struct LivePolygonDraw {
     Float3 dashrCameraObjectPosition{};
     // Deformed vertices can share descriptors with their immutable rest asset.
     const CookedPolygonAsset* materialAsset{};
+    Float3 tint{1, 1, 1};
 };
 
 // Geometry that another pass draws inside this frame (plants). Every function is called between

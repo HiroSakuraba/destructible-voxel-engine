@@ -63,7 +63,7 @@ void compact_tables(CookedPolygonAsset& mesh) {
     const auto each_texture = [&](const auto& visit) {
         for (PolygonMaterialBinding& b : mesh.materialBindings)
             for (PolygonTextureBinding* t : {&b.baseColor, &b.metallicRoughness, &b.normal, &b.emissive, &b.opacity, &b.height,
-                                             &b.detailBaseColor, &b.detailNormal, &b.detailRoughness})
+                                             &b.detailBaseColor, &b.detailNormal, &b.detailRoughness, &b.occlusion})
                 if (t->texture) visit(*t->texture);
     };
     used.assign(mesh.textures.size(), false);

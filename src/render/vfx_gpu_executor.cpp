@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstring>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace dve::render {
@@ -73,6 +74,9 @@ bool VfxGpuExecutor::initialize(const VfxGpuFramePlan& plan,
     }
     if (plan.maximumParticles == 0U || plan.maximumParticles > 1048576U) {
         return fail(error, "VfxGpuExecutor particle capacity out of range (1..1048576)");
+    }
+    if (eventCapacity > 1048576U) {
+        return fail(error, "VfxGpuExecutor event capacity out of range (0..1048576)");
     }
     plan_ = plan;
     eventCapacity_ = std::max(eventCapacity, 1U);
@@ -166,29 +170,37 @@ bool VfxGpuExecutor::step(const VfxGpuStepParams& params,
                           VfxGpuTelemetry* outTelemetry,
                           std::string* error) {
     if (!ready()) return fail(error, "VfxGpuExecutor is not initialized");
-    auto finite_or = [](float v, float fallback) noexcept { return std::isfinite(v) ? v : fallback; };
-    const float dt = std::max(0.0F, finite_or(params.deltaSeconds, 0.0F));
-    const float drag = std::max(0.0F, finite_or(params.drag, 0.0F));
-    const float lifetime = std::max(0.05F, finite_or(params.lifetimeSeconds, 1.0F));
-    const float radius = std::max(0.0F, finite_or(params.spawnRadius, 0.0F));
-    const float spread = std::max(0.0F, finite_or(params.speedSpread, 0.0F));
-    const float size = std::max(0.01F, finite_or(params.particleSize, 0.15F));
+    const auto finite3 = [](const Float3& v) noexcept {
+        return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+    };
+    if (!std::isfinite(params.deltaSeconds) || params.deltaSeconds < 0.0F ||
+        !finite3(params.origin) || !finite3(params.initialVelocity) ||
+        !finite3(params.gravity) || !finite3(params.cameraPosition) ||
+        !std::isfinite(params.spawnRadius) || params.spawnRadius < 0.0F ||
+        !std::isfinite(params.speedSpread) || params.speedSpread < 0.0F ||
+        !std::isfinite(params.drag) || params.drag < 0.0F ||
+        !std::isfinite(params.lifetimeSeconds) || params.lifetimeSeconds <= 0.0F ||
+        !std::isfinite(params.particleSize) || params.particleSize <= 0.0F) {
+        return fail(error, "VfxGpuStepParams contains non-finite or out-of-range values");
+    }
     GpuVfxConstants c{};
     c.capacity = plan_.maximumParticles;
     c.spawnCount = std::min(params.spawnCount, plan_.maximumParticles);
-    c.deltaSeconds = dt;
-    c.originRadius[0] = finite_or(params.origin.x, 0.0F); c.originRadius[1] = finite_or(params.origin.y, 0.0F);
-    c.originRadius[2] = finite_or(params.origin.z, 0.0F); c.originRadius[3] = radius;
-    c.velocitySpread[0] = finite_or(params.initialVelocity.x, 0.0F); c.velocitySpread[1] = finite_or(params.initialVelocity.y, 0.0F);
-    c.velocitySpread[2] = finite_or(params.initialVelocity.z, 0.0F); c.velocitySpread[3] = spread;
-    c.gravityDrag[0] = finite_or(params.gravity.x, 0.0F); c.gravityDrag[1] = finite_or(params.gravity.y, 0.0F);
-    c.gravityDrag[2] = finite_or(params.gravity.z, 0.0F); c.gravityDrag[3] = drag;
-    c.cameraLifetime[0] = finite_or(params.cameraPosition.x, 0.0F); c.cameraLifetime[1] = finite_or(params.cameraPosition.y, 0.0F);
-    c.cameraLifetime[2] = finite_or(params.cameraPosition.z, 0.0F); c.cameraLifetime[3] = lifetime;
+    c.deltaSeconds = params.deltaSeconds;
+    c.originRadius[0] = params.origin.x; c.originRadius[1] = params.origin.y;
+    c.originRadius[2] = params.origin.z; c.originRadius[3] = params.spawnRadius;
+    c.velocitySpread[0] = params.initialVelocity.x; c.velocitySpread[1] = params.initialVelocity.y;
+    c.velocitySpread[2] = params.initialVelocity.z; c.velocitySpread[3] = params.speedSpread;
+    c.gravityDrag[0] = params.gravity.x; c.gravityDrag[1] = params.gravity.y;
+    c.gravityDrag[2] = params.gravity.z; c.gravityDrag[3] = params.drag;
+    c.cameraLifetime[0] = params.cameraPosition.x; c.cameraLifetime[1] = params.cameraPosition.y;
+    c.cameraLifetime[2] = params.cameraPosition.z; c.cameraLifetime[3] = params.lifetimeSeconds;
     c.frameSeed = params.frameSeed;
     c.eventCapacity = eventCapacity_;
-    c.particleSize = size;
-    c.sortCount = std::min(params.sortCount, plan_.maximumParticles);
+    c.particleSize = params.particleSize;
+    // The sort pass is a single-thread O(n^2) selection sort; cap it so a large
+    // sortCount cannot hang the GPU (particles past the cap stay unsorted).
+    c.sortCount = std::min({params.sortCount, plan_.maximumParticles, 2048U});
 
     for (const auto& d : plan_.dispatches) {
         c.passKind = static_cast<std::uint32_t>(d.pass);

@@ -4,6 +4,7 @@
 // Runs ResetCounters, Spawn, Update, BuildEvents, Compact, Sort, and BuildIndirectDraw
 // through shaders/vfx_particle_step_cs.hlsl with zero extra runtime dependencies.
 
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <string>

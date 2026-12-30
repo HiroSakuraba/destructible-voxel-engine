@@ -3,6 +3,7 @@
 #include "dve/rhi/vulkan_device.hpp"
 
 #include <cstddef>
+#include <cstdint>
 #include <fstream>
 #include <iostream>
 #include <string>

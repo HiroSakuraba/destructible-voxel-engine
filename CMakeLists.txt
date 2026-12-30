@@ -48,6 +48,7 @@ option(DVE_BUILD_PLAYER "Build the dve_player runtime library and the SDL3 dve_p
 option(DVE_BUILD_SDL3_CONTRACT_TESTS "Compile and execute SDL host/editor logic against the deterministic SDL API shim" ON)
 option(DVE_ENABLE_VULKAN_BUFFER_BACKEND "Build the dynamically loaded Vulkan offscreen graphics backend" ON)
 option(DVE_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+option(DVE_ENABLE_TRACY "Enable optional Tracy Profiler instrumentation when Tracy is installed" OFF)
 option(DVE_ENABLE_FLUODDITY "Build the native Fluoddity rule, preset, and simulation-contract module" ON)
 option(DVE_ENABLE_SOFT_BODIES "Build native cloth, rope, vegetation, and deformable soft-body foundations" ON)
 option(DVE_ENABLE_CPU_HAIR "Build the batched multithreaded CPU guide-hair runtime and Sisir PLY importer" ON)
@@ -105,6 +106,16 @@ add_library(dve_core
     src/render/regional_light_importance.cpp
     src/material_surface_detail.cpp
     src/compressed_texture.cpp
+    src/nntc_material.cpp
+    src/deformable_ground.cpp
+    src/terrain_erosion.cpp
+    src/point_cloud_sdf.cpp
+    src/material_carving.cpp
+    src/uv_auto_pack.cpp
+    src/ppf_contact_solver.cpp
+    src/terrain_locomotion.cpp
+    src/surface_fractal_dither.cpp
+    src/lightweight_rigid_solver.cpp
     src/texture_native_cook.cpp
     src/brick.cpp
     src/voxel_object.cpp
@@ -360,6 +371,10 @@ add_executable(dve_cook_text3d apps/dve_cook_text3d.cpp)
 target_link_libraries(dve_cook_text3d PRIVATE dve::core)
 add_executable(dve_cook_gabor apps/dve_cook_gabor.cpp)
 target_link_libraries(dve_cook_gabor PRIVATE dve::core)
+add_executable(dve_erode_terrain apps/dve_erode_terrain.cpp)
+target_link_libraries(dve_erode_terrain PRIVATE dve::core)
+add_executable(dve_pointcloud_to_sdf apps/dve_pointcloud_to_sdf.cpp)
+target_link_libraries(dve_pointcloud_to_sdf PRIVATE dve::core)
 if(DVE_ENABLE_FLUODDITY)
     add_executable(dve_cook_fluoddity apps/dve_cook_fluoddity.cpp)
     target_link_libraries(dve_cook_fluoddity PRIVATE dve::core)
@@ -388,6 +403,12 @@ find_package(Threads REQUIRED)
 target_link_libraries(dve_core PUBLIC Threads::Threads)
 if(WIN32)
     target_link_libraries(dve_core PUBLIC ws2_32)
+endif()
+if(DVE_ENABLE_TRACY)
+    find_package(Tracy CONFIG REQUIRED)
+    target_link_libraries(dve_core PUBLIC Tracy::TracyClient)
+    target_compile_definitions(dve_core PUBLIC DVE_HAVE_TRACY=1 TRACY_ENABLE=1)
+    message(STATUS "Tracy Profiler enabled (Tracy::TracyClient)")
 endif()
 
 if(DVE_BUILD_AUDIO_SYNTH)
@@ -450,7 +471,8 @@ if(DVE_BUILD_AUDIO_SYNTH)
         src/audio/procedural/environment.cpp
         src/audio/procedural/voices.cpp
         src/audio/procedural/presets.cpp
-        src/audio/procedural/procedural_sound.cpp)
+        src/audio/firing_order.cpp
+    src/audio/procedural/procedural_sound.cpp)
     add_library(dve::audio_synth ALIAS dve_audio_synth)
     target_include_directories(dve_audio_synth PUBLIC ${DVE_PUBLIC_INCLUDE_DIRS})
     target_compile_features(dve_audio_synth PUBLIC cxx_std_23)
@@ -493,6 +515,8 @@ if(DVE_BUILD_AUDIO_SYNTH)
     target_link_libraries(dve_cook_audio PRIVATE dve::audio_synth)
     add_executable(dve_sound apps/dve_sound.cpp)
     target_link_libraries(dve_sound PRIVATE dve::audio_synth)
+    add_executable(dve_bake_engine_audio apps/dve_bake_engine_audio.cpp)
+    target_link_libraries(dve_bake_engine_audio PRIVATE dve::audio_synth)
     add_executable(dve_cook_chiptune apps/dve_cook_chiptune.cpp)
     target_link_libraries(dve_cook_chiptune PRIVATE dve::audio_synth)
     add_executable(dve_chiptune_tests tests/test_chiptune.cpp)
@@ -775,6 +799,9 @@ endif()
 if(DVE_BUILD_RHI)
     add_library(dve_render_bridge
         src/render/image_denoiser.cpp
+    src/render/octahedral_impostor.cpp
+    src/render/spatiotemporal_noise.cpp
+    src/render/heightfield_gpu_sync.cpp
         src/render/brick_palette_rhi.cpp
         src/render/brick_palette_gpu_resolve.cpp
         src/render/brickmap_rhi_mirror.cpp
@@ -853,6 +880,9 @@ if(DVE_BUILD_RHI)
     target_include_directories(dve_render_bridge PUBLIC ${DVE_PUBLIC_INCLUDE_DIRS})
     target_compile_features(dve_render_bridge PUBLIC cxx_std_23)
     target_link_libraries(dve_render_bridge PUBLIC dve::core dve::rhi PRIVATE ${CMAKE_DL_LIBS})
+    if(DVE_ENABLE_VFX_PARTICLES)
+        target_sources(dve_render_bridge PRIVATE src/render/vfx_gpu_executor.cpp)
+    endif()
     if(MSVC)
         target_compile_options(dve_render_bridge PRIVATE /W4 /permissive-)
     else()
@@ -2428,6 +2458,37 @@ if(DVE_BUILD_TESTS)
         add_test(NAME dve_texture_t1_format_tests COMMAND dve_texture_t1_format_tests)
     endif()
 
+    add_executable(dve_nntc_material_tests tests/test_nntc_material.cpp)
+    target_link_libraries(dve_nntc_material_tests PRIVATE dve::core)
+    add_test(NAME dve_nntc_material_tests COMMAND dve_nntc_material_tests)
+    add_executable(dve_deformable_ground_tests tests/test_deformable_ground.cpp)
+    target_link_libraries(dve_deformable_ground_tests PRIVATE dve::core)
+    add_test(NAME dve_deformable_ground_tests COMMAND dve_deformable_ground_tests)
+    add_executable(dve_terrain_erosion_tests tests/test_terrain_erosion.cpp)
+    target_link_libraries(dve_terrain_erosion_tests PRIVATE dve::core)
+    add_test(NAME dve_terrain_erosion_tests COMMAND dve_terrain_erosion_tests)
+    add_executable(dve_point_cloud_sdf_tests tests/test_point_cloud_sdf.cpp)
+    target_link_libraries(dve_point_cloud_sdf_tests PRIVATE dve::core)
+    add_test(NAME dve_point_cloud_sdf_tests COMMAND dve_point_cloud_sdf_tests)
+    add_executable(dve_material_carving_tests tests/test_material_carving.cpp)
+    target_link_libraries(dve_material_carving_tests PRIVATE dve::core)
+    add_test(NAME dve_material_carving_tests COMMAND dve_material_carving_tests)
+    add_executable(dve_uv_auto_pack_tests tests/test_uv_auto_pack.cpp)
+    target_link_libraries(dve_uv_auto_pack_tests PRIVATE dve::core)
+    add_test(NAME dve_uv_auto_pack_tests COMMAND dve_uv_auto_pack_tests)
+    add_executable(dve_ppf_contact_solver_tests tests/test_ppf_contact_solver.cpp)
+    target_link_libraries(dve_ppf_contact_solver_tests PRIVATE dve::core)
+    add_test(NAME dve_ppf_contact_solver_tests COMMAND dve_ppf_contact_solver_tests)
+    add_executable(dve_terrain_locomotion_tests tests/test_terrain_locomotion.cpp)
+    target_link_libraries(dve_terrain_locomotion_tests PRIVATE dve::core)
+    add_test(NAME dve_terrain_locomotion_tests COMMAND dve_terrain_locomotion_tests)
+    add_executable(dve_surface_fractal_dither_tests tests/test_surface_fractal_dither.cpp)
+    target_link_libraries(dve_surface_fractal_dither_tests PRIVATE dve::core)
+    add_test(NAME dve_surface_fractal_dither_tests COMMAND dve_surface_fractal_dither_tests)
+    add_executable(dve_lightweight_rigid_solver_tests tests/test_lightweight_rigid_solver.cpp)
+    target_link_libraries(dve_lightweight_rigid_solver_tests PRIVATE dve::core)
+    add_test(NAME dve_lightweight_rigid_solver_tests COMMAND dve_lightweight_rigid_solver_tests)
+
     if(TARGET dve_rhi_vulkan)
         add_executable(dve_pso_cache_file_tests tests/test_pipeline_cache_file.cpp)
         target_link_libraries(dve_pso_cache_file_tests PRIVATE dve::rhi_vulkan)
@@ -2460,6 +2521,22 @@ if(DVE_BUILD_TESTS)
         target_link_libraries(dve_vulkan_camera_outputs_tests PRIVATE dve::render_bridge dve::rhi_vulkan)
         add_test(NAME dve_vulkan_camera_outputs_tests COMMAND dve_vulkan_camera_outputs_tests)
 
+        find_program(DVE_DXC_EXECUTABLE NAMES dxc)
+        set(_dve_dxc_spirv OFF)
+        if(DVE_DXC_EXECUTABLE)
+            # Some DXC builds (e.g. the Windows SDK copy) lack SPIR-V codegen; probe before using it.
+            set(_probe_dir "${CMAKE_CURRENT_BINARY_DIR}/dxc-spirv-probe")
+            file(MAKE_DIRECTORY "${_probe_dir}")
+            file(WRITE "${_probe_dir}/probe.hlsl" "float4 main() : SV_Target { return 0; }\n")
+            execute_process(COMMAND "${DVE_DXC_EXECUTABLE}" -spirv -T ps_6_0 -E main
+                    -Fo "${_probe_dir}/probe.spv" "${_probe_dir}/probe.hlsl"
+                RESULT_VARIABLE _probe_result OUTPUT_QUIET ERROR_QUIET)
+            if(_probe_result EQUAL 0 AND EXISTS "${_probe_dir}/probe.spv")
+                set(_dve_dxc_spirv ON)
+            else()
+                message(STATUS "DXC at ${DVE_DXC_EXECUTABLE} has no SPIR-V codegen; GPU surface shader test will skip")
+            endif()
+        endif()
         if(TARGET dve_editor)
             add_executable(dve_gpu_material_surfaces_tests tests/test_gpu_material_surfaces.cpp)
             target_link_libraries(dve_gpu_material_surfaces_tests PRIVATE dve::rhi_vulkan dve::editor)
@@ -2468,22 +2545,6 @@ if(DVE_BUILD_TESTS)
             add_test(NAME dve_gpu_clear_glass_tests COMMAND dve_gpu_clear_glass_tests)
             set_tests_properties(dve_gpu_clear_glass_tests PROPERTIES
                 FAIL_REGULAR_EXPRESSION "\\[dve vulkan error\\];doesn.t match the VkImageView")
-            find_program(DVE_DXC_EXECUTABLE NAMES dxc)
-            set(_dve_dxc_spirv OFF)
-            if(DVE_DXC_EXECUTABLE)
-                # Some DXC builds (e.g. the Windows SDK copy) lack SPIR-V codegen; probe before using it.
-                set(_probe_dir "${CMAKE_CURRENT_BINARY_DIR}/dxc-spirv-probe")
-                file(MAKE_DIRECTORY "${_probe_dir}")
-                file(WRITE "${_probe_dir}/probe.hlsl" "float4 main() : SV_Target { return 0; }\n")
-                execute_process(COMMAND "${DVE_DXC_EXECUTABLE}" -spirv -T ps_6_0 -E main
-                        -Fo "${_probe_dir}/probe.spv" "${_probe_dir}/probe.hlsl"
-                    RESULT_VARIABLE _probe_result OUTPUT_QUIET ERROR_QUIET)
-                if(_probe_result EQUAL 0 AND EXISTS "${_probe_dir}/probe.spv")
-                    set(_dve_dxc_spirv ON)
-                else()
-                    message(STATUS "DXC at ${DVE_DXC_EXECUTABLE} has no SPIR-V codegen; GPU surface shader test will skip")
-                endif()
-            endif()
             if(_dve_dxc_spirv)
                 set(_split_rc_shader "${CMAKE_CURRENT_BINARY_DIR}/split-rc/split_rc_intervals_cs.spv")
                 add_custom_command(OUTPUT "${_split_rc_shader}"
@@ -3003,6 +3064,9 @@ if(DVE_BUILD_TESTS)
         add_executable(dve_procedural_sound_tests tests/test_procedural_sound.cpp)
         target_link_libraries(dve_procedural_sound_tests PRIVATE dve::audio_synth)
         add_test(NAME dve_procedural_sound_tests COMMAND dve_procedural_sound_tests)
+        add_executable(dve_firing_order_tests tests/test_firing_order.cpp)
+        target_link_libraries(dve_firing_order_tests PRIVATE dve::audio_synth)
+        add_test(NAME dve_firing_order_tests COMMAND dve_firing_order_tests)
         add_executable(dve_thunder_tests tests/test_thunder.cpp)
         target_link_libraries(dve_thunder_tests PRIVATE dve::audio_synth dve_core)
         add_test(NAME dve_thunder_tests COMMAND dve_thunder_tests)
@@ -4239,6 +4303,72 @@ if(DVE_BUILD_TESTS AND DVE_BUILD_RHI)
     add_executable(dve_image_denoiser_tests tests/test_image_denoiser.cpp)
     target_link_libraries(dve_image_denoiser_tests PRIVATE dve::render_bridge)
     add_test(NAME dve_image_denoiser_tests COMMAND dve_image_denoiser_tests)
+    if(TARGET dve_rhi_vulkan)
+        add_executable(dve_vulkan_oidn_interop_tests tests/test_vulkan_oidn_interop.cpp)
+        target_link_libraries(dve_vulkan_oidn_interop_tests PRIVATE dve::render_bridge dve::rhi_vulkan)
+        add_test(NAME dve_vulkan_oidn_interop_tests COMMAND dve_vulkan_oidn_interop_tests)
+        if(DVE_ENABLE_VFX_PARTICLES)
+            add_executable(dve_vfx_gpu_executor_tests tests/test_vfx_gpu_executor.cpp)
+            target_link_libraries(dve_vfx_gpu_executor_tests PRIVATE dve::render_bridge dve::rhi_vulkan)
+            target_compile_definitions(dve_vfx_gpu_executor_tests PRIVATE
+                DVE_VFX_GPU_SPV_PATH="${CMAKE_CURRENT_BINARY_DIR}/vfx_particle_step_cs.spv")
+            if(_dve_dxc_spirv)
+                add_custom_command(
+                    OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/vfx_particle_step_cs.spv"
+                    COMMAND "${DVE_DXC_EXECUTABLE}" -spirv -T cs_6_0 -E main
+                        -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
+                        -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common"
+                        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vfx_particle_step_cs.hlsl"
+                        -Fo "${CMAKE_CURRENT_BINARY_DIR}/vfx_particle_step_cs.spv"
+                    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/vfx_particle_step_cs.hlsl"
+                            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common/live_bindings.hlsli"
+                    VERBATIM)
+                add_custom_target(dve_vfx_gpu_shader DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/vfx_particle_step_cs.spv")
+                add_dependencies(dve_vfx_gpu_executor_tests dve_vfx_gpu_shader)
+            endif()
+            add_test(NAME dve_vfx_gpu_executor_tests COMMAND dve_vfx_gpu_executor_tests)
+        endif()
+        add_executable(dve_gpu_parity_suite_tests tests/test_gpu_parity_suite.cpp)
+        target_link_libraries(dve_gpu_parity_suite_tests PRIVATE dve::core dve::render_bridge dve::rhi_vulkan)
+        target_compile_definitions(dve_gpu_parity_suite_tests PRIVATE
+            DVE_NNTC_EVAL_SPV_PATH="${CMAKE_CURRENT_BINARY_DIR}/nntc_decode_eval_cs.spv"
+            DVE_IMPOSTOR_EVAL_SPV_PATH="${CMAKE_CURRENT_BINARY_DIR}/octahedral_impostor_eval_cs.spv")
+        if(_dve_dxc_spirv)
+            add_custom_command(
+                OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/nntc_decode_eval_cs.spv"
+                COMMAND "${DVE_DXC_EXECUTABLE}" -spirv -T cs_6_0 -E main
+                    -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
+                    -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/shaders/nntc_decode_eval_cs.hlsl"
+                    -Fo "${CMAKE_CURRENT_BINARY_DIR}/nntc_decode_eval_cs.spv"
+                DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/nntc_decode_eval_cs.hlsl"
+                        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common/nntc_decode.hlsli"
+                        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common/live_bindings.hlsli"
+                VERBATIM)
+            add_custom_command(
+                OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/octahedral_impostor_eval_cs.spv"
+                COMMAND "${DVE_DXC_EXECUTABLE}" -spirv -T cs_6_0 -E main
+                    -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
+                    -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/shaders/octahedral_impostor_eval_cs.hlsl"
+                    -Fo "${CMAKE_CURRENT_BINARY_DIR}/octahedral_impostor_eval_cs.spv"
+                DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/octahedral_impostor_eval_cs.hlsl"
+                        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common/octahedral_impostor.hlsli"
+                        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common/live_bindings.hlsli"
+                VERBATIM)
+            add_custom_target(dve_fork_eval_shaders DEPENDS
+                "${CMAKE_CURRENT_BINARY_DIR}/nntc_decode_eval_cs.spv"
+                "${CMAKE_CURRENT_BINARY_DIR}/octahedral_impostor_eval_cs.spv")
+            add_dependencies(dve_gpu_parity_suite_tests dve_fork_eval_shaders)
+        endif()
+        add_test(NAME dve_gpu_parity_suite_tests COMMAND dve_gpu_parity_suite_tests)
+    endif()
+    add_executable(dve_octahedral_impostor_tests tests/test_octahedral_impostor.cpp)
+    target_link_libraries(dve_octahedral_impostor_tests PRIVATE dve::render_bridge)
+    add_test(NAME dve_octahedral_impostor_tests COMMAND dve_octahedral_impostor_tests)
+    add_executable(dve_spatiotemporal_noise_tests tests/test_spatiotemporal_noise.cpp)
+    target_link_libraries(dve_spatiotemporal_noise_tests PRIVATE dve::render_bridge)
+    add_test(NAME dve_spatiotemporal_noise_tests COMMAND dve_spatiotemporal_noise_tests)
     add_executable(dve_wf1_wavelet_env_tests tests/test_wf1_wavelet_env.cpp)
     target_link_libraries(dve_wf1_wavelet_env_tests PRIVATE dve::core)
     add_test(NAME dve_wf1_wavelet_env_tests COMMAND dve_wf1_wavelet_env_tests)
@@ -4307,6 +4437,23 @@ if(DVE_BUILD_TESTS AND DVE_BUILD_RHI)
     if(TARGET dve_rhi_vulkan)
         target_link_libraries(dve_atmosphere_gpu_tests PRIVATE dve::rhi_vulkan)
         target_compile_definitions(dve_atmosphere_gpu_tests PRIVATE DVE_ATMOSPHERE_HAS_VULKAN=1)
+    endif()
+    if(_dve_dxc_spirv)
+        add_custom_command(
+            OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/atmosphere_sky_irradiance.spv"
+            COMMAND "${DVE_DXC_EXECUTABLE}" -spirv -fspv-target-env=vulkan1.1
+                -fvk-b-shift 0 0 -fvk-t-shift 16 0 -fvk-u-shift 32 0
+                -T cs_6_0 -E main
+                -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
+                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/atmosphere_sky_irradiance.hlsl"
+                -Fo "${CMAKE_CURRENT_BINARY_DIR}/atmosphere_sky_irradiance.spv"
+            DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/atmosphere_sky_irradiance.hlsl"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common/atmosphere.hlsli"
+            VERBATIM)
+        add_custom_target(dve_atmosphere_irradiance_shader DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/atmosphere_sky_irradiance.spv")
+        add_dependencies(dve_atmosphere_gpu_tests dve_atmosphere_irradiance_shader)
+        target_compile_definitions(dve_atmosphere_gpu_tests PRIVATE
+            DVE_ATMOSPHERE_IRRADIANCE_SPV_PATH="${CMAKE_CURRENT_BINARY_DIR}/atmosphere_sky_irradiance.spv")
     endif()
     add_test(NAME dve_atmosphere_gpu_tests COMMAND dve_atmosphere_gpu_tests)
     add_executable(dve_subsurface_translucency_tests tests/test_subsurface_translucency.cpp)

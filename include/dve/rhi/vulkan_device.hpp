@@ -2,6 +2,7 @@
 
 #include <memory>
 #include <filesystem>
+#include <functional>
 #include <cstdint>
 
 #include "dve/rhi/device.hpp"
@@ -29,12 +30,45 @@ struct VulkanPipelineCacheStats {
     std::uint64_t graphicsMaxNanoseconds{}, computeMaxNanoseconds{};
 };
 
+// Opaque native Vulkan handles for interop (e.g. oidn3-vulkan async denoising) without
+// pulling <vulkan/vulkan.h> into public DVE headers.
+struct VulkanNativeHandles {
+    void* instance{};
+    void* physicalDevice{};
+    void* device{};
+    void* queue{};
+    std::uint32_t queueFamily{};
+    // Optional exclusive compute queue (distinct compute family, or queue index 1 of queueFamily
+    // when available). Safe to hand to oidnNewVulkanDevice as its internal queue.
+    void* computeQueue{};
+    std::uint32_t computeQueueFamily{};
+    bool dedicatedComputeQueue{};
+    std::uint32_t apiVersion{};
+    bool bufferDeviceAddress{};
+};
+
+struct VulkanNativeTexture {
+    void* image{};
+    void* imageView{};
+    int vkFormat{};
+    std::uint32_t width{};
+    std::uint32_t height{};
+};
+
 class VulkanDevice final : public IDevice {
 public:
     VulkanDevice();
     // Empty path = in-memory cache only. Nonempty path opts into validated
     // persistent cache; DVE_PSO_CACHE_FILE provides the default constructor's path.
     explicit VulkanDevice(std::filesystem::path pipelineCacheFile);
+    [[nodiscard]] VulkanNativeHandles native_handles() const noexcept;
+    // Creates a buffer with VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT and memory allocated
+    // with VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT for interop (e.g. oidnNewSharedBufferFromVulkan).
+    [[nodiscard]] BufferHandle create_device_address_buffer(const BufferDesc&, std::string* = nullptr);
+    [[nodiscard]] void* native_buffer(BufferHandle) const noexcept;
+    [[nodiscard]] bool native_texture(TextureHandle, TextureViewHandle, VulkanNativeTexture& out) const noexcept;
+    bool record_native_callback(CommandListHandle, std::function<void(void* vkCommandBuffer)> callback,
+                                std::string* = nullptr);
     [[nodiscard]] VulkanPipelineCacheStats pipeline_cache_stats() const noexcept;
     void begin_uploads() noexcept override;
     bool end_uploads(std::string* error) override;

@@ -127,7 +127,20 @@ private:
         friend auto operator<=>(const ContentKey&, const ContentKey&) = default;
     };
     struct SharedImage { ImageResource image; std::uint32_t users{}; };
+    struct SamplerDescKey {
+        rhi::FilterMode minFilter{};
+        rhi::FilterMode magFilter{};
+        rhi::MipmapFilterMode mipmapFilter{};
+        rhi::AddressMode addressU{};
+        rhi::AddressMode addressV{};
+        rhi::AddressMode addressW{};
+        bool anisotropy{};
+        std::uint32_t maxAnisotropyBits{};
+        friend auto operator<=>(const SamplerDescKey&, const SamplerDescKey&) = default;
+    };
+    struct SharedSampler { rhi::SamplerHandle sampler{}; std::uint32_t users{}; };
     [[nodiscard]] static ContentKey content_key(const PolygonImage& image, MaterialImageInterpretation interpretation) noexcept;
+    [[nodiscard]] static SamplerDescKey sampler_desc_key(const rhi::SamplerDesc& desc) noexcept;
 
     bool destroy_asset_resources(std::uint64_t assetContentHash,
                                  std::string* error) noexcept;
@@ -139,6 +152,8 @@ private:
     std::unordered_map<ImageKey, ContentKey, KeyHash> contents_;
     std::map<ContentKey, SharedImage> shared_;
     std::unordered_map<SamplerKey, rhi::SamplerHandle, KeyHash> samplers_;
+    std::unordered_map<SamplerKey, SamplerDescKey, KeyHash> samplerDescs_;
+    std::map<SamplerDescKey, SharedSampler> sharedSamplers_;
     MaterialResourceResidencyStats stats_{};
 };
 

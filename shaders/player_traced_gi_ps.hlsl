@@ -16,6 +16,7 @@
 // player_gi_upsample_ps filters the result up to full resolution.
 #include "common/player_screen_geometry.hlsli"
 #include "common/random_sampling.hlsli"
+#include "common/spatiotemporal_noise.hlsli"
 #include "common/player_gi_common.hlsli"
 
 float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0 {
@@ -32,9 +33,11 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0 {
     const float3 origin = centre + normal * lift;
     const uint pixelIndex = (uint)position.y * (uint)gGiTemporal.z + (uint)position.x;
     const uint frameIndex = asuint(gPreviousCamera.w);
-    // Low-discrepancy R2 temporal offset combined with per-pixel spatial decorrelation.
+    // Low-discrepancy R2 temporal offset (via spatiotemporal_noise.hlsli) + spatial decorrelation.
+    const uint2 giDims = uint2(max((uint)gGiTemporal.z, 1u), max((uint)gGiTemporal.w, 1u));
     const float2 spatialRot = Hash2(PcgHash(pixelIndex ^ 0x9e3779b9u));
-    const float2 frameRot = frac(float2(0.7548776662F, 0.5698402910F) * float(frameIndex & 1023u));
+    const uint2 frameOff = dve_r2_offset(frameIndex & 1023u, giDims);
+    const float2 frameRot = float2(frameOff) / float2(giDims);
     const float2 rotation = frac(spatialRot + frameRot);
     float3 tangent, bitangent;
     BuildOrthonormalBasis(normal, tangent, bitangent);

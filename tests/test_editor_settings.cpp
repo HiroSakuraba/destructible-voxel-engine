@@ -170,6 +170,14 @@ void test_dependencies_reset_changed_and_profiles() {
     EditorSettingsRegistry registry=EditorSettingsRegistry::make_default();std::string error;
     const auto unavailable=registry.availability("camera.focal_length_mm");require(!unavailable.available,"physical-lens dependency was ignored");
     require(registry.set(SettingScope::Project,"camera.physical_lens",true,&error),error.c_str());require(registry.availability("camera.focal_length_mm").available,"physical-lens dependency did not unlock");
+    require(!registry.availability("render.denoiser.vulkan_fast_mode").available,"vulkan denoiser fast-mode dependency was ignored");
+    require(!registry.availability("render.denoiser.vulkan_float16").available,"vulkan denoiser float16 dependency was ignored");
+    require(registry.set(SettingScope::Project,"render.denoiser",std::string{"vulkan"},&error),error.c_str());
+    require(registry.availability("render.denoiser.vulkan_fast_mode").available,"vulkan denoiser fast-mode dependency did not unlock");
+    require(registry.availability("render.denoiser.vulkan_float16").available,"vulkan denoiser float16 dependency did not unlock");
+    const auto* gpuMarkers = registry.find("diagnostics.gpu_markers");
+    require(gpuMarkers != nullptr && (gpuMarkers->requiredCapabilities & SettingCapabilityVulkan) == 0U,
+            "diagnostics.gpu_markers should remain visible without Vulkan-only capability flag");
     require(registry.set(SettingScope::Project,"camera.fly_speed",22.0,&error),error.c_str());require(!registry.changed().empty(),"changed-only view is empty");
     const std::string profile=registry.serialize_profile("Cinematic",SettingScope::Project);EditorSettingsRegistry loaded=EditorSettingsRegistry::make_default();require(loaded.parse_profile(SettingScope::Project,profile,&error),error.c_str());require(std::get<double>(loaded.value("camera.fly_speed"))==22.0,"settings profile lost value");
     const std::string orphanProfile="DVE_SETTINGS_PROFILE 1 \"Old\" Project\ncount 1\n\"retired.camera.option\" bool 1\n";require(loaded.parse_profile(SettingScope::Project,orphanProfile,&error),error.c_str());require(loaded.orphaned_settings().size()==1,"orphaned setting was not diagnosed");

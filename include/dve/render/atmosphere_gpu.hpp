@@ -34,6 +34,7 @@ struct GpuAtmosphereShaders {
     std::span<const std::byte> transmittance;
     std::span<const std::byte> multipleScattering;
     std::span<const std::byte> skyView;
+    std::span<const std::byte> skyIrradiance; // optional: atmosphere_sky_irradiance.spv
 };
 
 // Row-major tables of rgb (w unused), the CPU tables' sizes and layouts.
@@ -41,6 +42,9 @@ struct GpuAtmosphereTables {
     std::vector<Float4> transmittance;
     std::vector<Float4> multipleScattering;
     std::vector<Float4> skyView;
+    // Populated when GpuAtmosphereShaders::skyIrradiance is supplied:
+    // [0..8] = L2 spherical harmonics irradiance coefficients, [9] = direct E(N = +Y).
+    std::vector<Float4> skyIrradiance;
 };
 
 bool execute_gpu_atmosphere(rhi::IDevice& device, const RenderEnvironment& environment, const GpuAtmosphereShaders& shaders,

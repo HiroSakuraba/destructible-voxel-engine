@@ -323,15 +323,17 @@ EditorAssetKind classify_editor_asset(const std::filesystem::path& path) noexcep
     const std::string extension = lowercase(path.extension().string());
     const std::string filename = lowercase(path.filename().string());
     if (extension == ".dnav") return EditorAssetKind::Navigation;
-    if (extension == ".pgm" || extension == ".r16" || extension == ".raw" ||
+    if (extension == ".pgm" || extension == ".r16" || extension == ".r32" || extension == ".raw" ||
         filename.ends_with(".height.png") || filename.ends_with(".heightmap.png")) return EditorAssetKind::Terrain;
     if (extension == ".dvescene") return EditorAssetKind::Scene;
     if (extension == ".dveprefab") return EditorAssetKind::Prefab;
     if (extension == ".dmesh" || extension == ".obj" || extension == ".gltf" || extension == ".glb" ||
-        extension == ".fbx" || extension == ".usd" || extension == ".usdz") return EditorAssetKind::PolygonMesh;
-    if (extension == ".dvox") return EditorAssetKind::Voxel;
+        extension == ".fbx" || extension == ".usd" || extension == ".usdz" ||
+        extension == ".step" || extension == ".stp" || extension == ".brep" ||
+        extension == ".xyz" || extension == ".ply") return EditorAssetKind::PolygonMesh;
+    if (extension == ".dvox" || extension == ".sdf" || extension == ".dsdf") return EditorAssetKind::Voxel;
     if (extension == ".dmat" || extension == ".material" || extension == ".dvematerial" ||
-        extension == ".dvempc") return EditorAssetKind::Material;
+        extension == ".dvempc" || extension == ".nntc" || filename.ends_with(".nntc.json")) return EditorAssetKind::Material;
     if (extension == ".png" || extension == ".jpg" || extension == ".jpeg" || extension == ".bmp" ||
         extension == ".tga" || extension == ".hdr" || extension == ".exr" || extension == ".dds" ||
         extension == ".ktx" || extension == ".ktx2" || extension == ".ppm") return EditorAssetKind::Texture;

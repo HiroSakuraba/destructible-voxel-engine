@@ -52,6 +52,7 @@
 #include "dve/render/environment_lighting_gpu.hpp"
 #include "dve/render/local_light_probes_gpu.hpp"
 #include "dve/render/live_environment_renderer.hpp"
+#include "dve/render/openpbr_restir_gpu_executor.hpp"
 #include "dve/render/mesh_rhi_mirror.hpp"
 #include "dve/render/scene_voxel_grid.hpp"
 #include "dve/render/voxel_surface_mesher.hpp"
@@ -489,6 +490,7 @@ public:
         voxelMeshes_.clear(); sharedVoxelMeshes_.clear(); visualLods_.clear();
         polygonMeshes_.clear();
         foliage_.reset();
+        restirExecutor_.reset();
         fog_.reset(); wetMap_.reset(); lightning_.reset(); hudPass_.reset(); screenShadows_.reset(); virtualShadows_.reset(); bakedShadows_.reset(); stencilShadows_.reset(); rayShadows_.reset(); effects_.reset(); finish_.reset();
         destroy_targets();
         for (auto p : {aaPipeline_, aaCopyOffscreen_, aaCopySwapchain_}) if (p) (void)device_->destroy_graphics_pipeline(p, &ignored);
@@ -1438,6 +1440,9 @@ public:
         if ((aoOn || giTraced || contactOn || screenShadowsOn) &&
             !record_screen_passes(environment, camera, constants, plan, aoOn, aoTraced, giTraced, giCascades, error))
             return stage_failed("ambient occlusion / indirect light", error);
+        if (options_.globalIllumination == PlayerGlobalIlluminationMode::ReSTIRPathTrace &&
+            !record_restir_pass(environment, camera, error))
+            return stage_failed("ReSTIR path trace GI", error);
         const bool fieldFresh = screenShadowsOn && environment.fieldShadowMeters > 0.0F;
         if (screenShadowsOn) {
             if (!screenShadows_) { screenShadows_ = std::make_unique<ScreenShadowPass>(*device_); }
@@ -2463,6 +2468,107 @@ public:
         device_->before_reuse();
         render::LiveEnvironmentFrameStats unused; const bool drawn = render::record_live_environment_frame(*device_, lighting_, plan, atlas_, live_, pass, unused, nullptr, error);
         device_->before_reuse(); return drawn;
+    }
+
+    bool record_restir_pass(const RenderEnvironment& environment, const CameraFrame& camera, std::string* error) {
+        const auto spirv = shader_blobs::openpbr_restir_shade_cs();
+        if (spirv.empty() || draws_.empty()) return true;
+        constexpr std::uint32_t kMaxRestirProbes = 256U;
+        if (!restirExecutor_) {
+            restirExecutor_ = std::make_unique<render::OpenPbrRestirGpuExecutor>(*device_);
+            if (!restirExecutor_->initialize(kMaxRestirProbes, spirv, error)) {
+                restirExecutor_.reset();
+                return false;
+            }
+            restirSeeded_ = false;
+        }
+        const auto t0 = Clock::now();
+        restirInputs_.clear();
+        const std::size_t maxDraws = std::min<std::size_t>(draws_.size(), static_cast<std::size_t>(kMaxRestirProbes));
+        restirInputs_.reserve(maxDraws);
+        const Float3 sunDir = unit(environment.sunDirection, {0.4F, 0.85F, 0.34F});
+        for (std::size_t i = 0U; i < maxDraws; ++i) {
+            const render::LivePolygonDraw& d = draws_[i];
+            const auto& m = d.objectToWorld;
+            Float3 localCenter{0.0F, 0.0F, 0.0F};
+            if (d.asset != nullptr) {
+                localCenter = {
+                    0.5F * (d.asset->bounds.minimum.x + d.asset->bounds.maximum.x),
+                    0.5F * (d.asset->bounds.minimum.y + d.asset->bounds.maximum.y),
+                    0.5F * (d.asset->bounds.minimum.z + d.asset->bounds.maximum.z),
+                };
+            }
+            const Float3 wp{
+                m[0] * localCenter.x + m[4] * localCenter.y + m[8] * localCenter.z + m[12],
+                m[1] * localCenter.x + m[5] * localCenter.y + m[9] * localCenter.z + m[13],
+                m[2] * localCenter.x + m[6] * localCenter.y + m[10] * localCenter.z + m[14],
+            };
+            const Float3 viewVec = unit({camera.position.x - wp.x, camera.position.y - wp.y, camera.position.z - wp.z},
+                                        {0.0F, 0.0F, 1.0F});
+            const Float3 nrm = viewVec.y >= 0.0F ? Float3{0.0F, 1.0F, 0.0F} : unit({viewVec.x, 0.5F, viewVec.z}, {0.0F, 1.0F, 0.0F});
+            const Float3 tan = unit({1.0F - nrm.x * nrm.x, -nrm.x * nrm.y, -nrm.x * nrm.z}, {1.0F, 0.0F, 0.0F});
+            render::OpenPbrShadeInputGpu in{};
+            in.worldPosRoughness[0] = wp.x;
+            in.worldPosRoughness[1] = wp.y;
+            in.worldPosRoughness[2] = wp.z;
+            in.worldPosRoughness[3] = 0.35F;
+            in.normalMetalness[0] = nrm.x;
+            in.normalMetalness[1] = nrm.y;
+            in.normalMetalness[2] = nrm.z;
+            in.normalMetalness[3] = 0.10F;
+            in.tangentCoat[0] = tan.x;
+            in.tangentCoat[1] = tan.y;
+            in.tangentCoat[2] = tan.z;
+            in.tangentCoat[3] = 0.15F;
+            in.viewFuzz[0] = viewVec.x;
+            in.viewFuzz[1] = viewVec.y;
+            in.viewFuzz[2] = viewVec.z;
+            in.viewFuzz[3] = 0.05F;
+            in.baseColorThinFilm[0] = std::clamp(environment.groundColor.x * 1.4F + 0.25F, 0.08F, 0.95F);
+            in.baseColorThinFilm[1] = std::clamp(environment.groundColor.y * 1.4F + 0.25F, 0.08F, 0.95F);
+            in.baseColorThinFilm[2] = std::clamp(environment.groundColor.z * 1.4F + 0.25F, 0.08F, 0.95F);
+            in.baseColorThinFilm[3] = 0.0F;
+            in.uvFootprint[0] = static_cast<float>(i % 16U) / 16.0F;
+            in.uvFootprint[1] = static_cast<float>(i / 16U) / 16.0F;
+            in.uvFootprint[2] = 0.02F;
+            restirInputs_.push_back(in);
+        }
+        if (!restirSeeded_) {
+            std::vector<render::ReSTIRReservoirGpu> seeds(restirInputs_.size());
+            const float sunLum = std::max(0.25F, environment.sunIntensity);
+            for (std::size_t i = 0U; i < seeds.size(); ++i) {
+                auto& s = seeds[i];
+                s.samplePosition[0] = restirInputs_[i].worldPosRoughness[0] + sunDir.x * 10.0F;
+                s.samplePosition[1] = restirInputs_[i].worldPosRoughness[1] + sunDir.y * 10.0F;
+                s.samplePosition[2] = restirInputs_[i].worldPosRoughness[2] + sunDir.z * 10.0F;
+                s.sampleSourcePdf = 1.0F;
+                s.sampleNormal[0] = -sunDir.x;
+                s.sampleNormal[1] = -sunDir.y;
+                s.sampleNormal[2] = -sunDir.z;
+                s.samplePrimitiveId = static_cast<std::uint32_t>(i + 1U);
+                s.sampleRadiance[0] = environment.sunColor.x * sunLum + environment.skyColor.x * 0.35F;
+                s.sampleRadiance[1] = environment.sunColor.y * sunLum + environment.skyColor.y * 0.35F;
+                s.sampleRadiance[2] = environment.sunColor.z * sunLum + environment.skyColor.z * 0.35F;
+                s.targetPdf = std::max(0.1F, 0.2126F * s.sampleRadiance[0] + 0.7152F * s.sampleRadiance[1] + 0.0722F * s.sampleRadiance[2]);
+                s.weightSum = s.targetPdf;
+                s.W = 1.0F;
+                s.M = 1U;
+            }
+            if (!restirExecutor_->seed_reservoirs(seeds, error)) return false;
+            restirSeeded_ = true;
+        }
+        render::OpenPbrRestirGpuParams params{};
+        params.cameraPosition = camera.position;
+        params.radianceCacheCellSize = 0.25F;
+        params.sunDirection = sunDir;
+        params.sunIntensity = std::max(0.0F, environment.sunIntensity);
+        params.enableFractalDither = false;
+        params.minSpp = 1U;
+        params.maxSpp = std::clamp(options_.globalIlluminationRays / 8U, 1U, 8U);
+        if (!restirExecutor_->execute(restirInputs_, params, nullptr, error)) return false;
+        stats_.restirSamplesDispatched = restirInputs_.size();
+        stats_.restirMilliseconds = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+        return true;
     }
 
     // Depth pre-pass, then the screen-sized passes that read it: ambient occlusion (aoTexture_)
@@ -4365,6 +4471,9 @@ private:
     rhi::BufferHandle gridBuffer_{};
     std::unique_ptr<CrystalLightPass> crystalLight_;
     std::unique_ptr<CrystalPass> crystals_; // made when the first see-through crystal appears
+    std::unique_ptr<render::OpenPbrRestirGpuExecutor> restirExecutor_;
+    std::vector<render::OpenPbrShadeInputGpu> restirInputs_;
+    bool restirSeeded_{};
     bool crystalsFailed_{};
     std::size_t gridCapacity_{};
     bool gridUploaded_{};

@@ -659,6 +659,15 @@ public:
     [[nodiscard]] const MaterialPanelState& material_panel() const noexcept { return materialPanel_; }
     [[nodiscard]] EditorMaterialStudio& material_studio() noexcept { return materialStudio_; }
     [[nodiscard]] const EditorMaterialStudio& material_studio() const noexcept { return materialStudio_; }
+    [[nodiscard]] bool material_painter_mode() const noexcept { return materialPainterMode_; }
+    [[nodiscard]] PainterBrushStroke& material_painter_brush() noexcept { return materialPainterBrush_; }
+    [[nodiscard]] const PainterBrushStroke& material_painter_brush() const noexcept { return materialPainterBrush_; }
+    [[nodiscard]] std::optional<EditorObjectId> material_painter_target() const noexcept { return materialPainterTarget_; }
+    [[nodiscard]] const std::optional<MaterialStudioExportPack>& material_painter_last_pack() const noexcept {
+        return materialPainterLastPack_;
+    }
+    bool bake_material_studio_for_selection(std::uint32_t resolution = 64U);
+    bool paint_material_studio_at(int viewportX, int viewportY);
     [[nodiscard]] MaterialPanelLayout material_panel_layout() const;
     [[nodiscard]] std::vector<const MaterialPresetAsset*> material_panel_entries() const;
     [[nodiscard]] std::vector<MaterialPresetControl> material_panel_controls() const;
@@ -1543,6 +1552,12 @@ private:
     EditorMaterialLibrary materials_;
     MaterialPanelState materialPanel_;
     EditorMaterialStudio materialStudio_;
+    bool materialPainterMode_{false};
+    bool materialPainterStroking_{false};
+    std::optional<EditorObjectId> materialPainterTarget_{};
+    std::uint32_t materialPainterActiveLayer_{0U};
+    PainterBrushStroke materialPainterBrush_{};
+    std::optional<MaterialStudioExportPack> materialPainterLastPack_{};
     EditorAssetDatabase assetDatabase_{};
     bool thumbnailBacklog_{};
     EditorAssetBrowserState assetBrowserState_{};

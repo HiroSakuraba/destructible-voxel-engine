@@ -2133,6 +2133,12 @@ void NativeEditorController::refresh_menu_state() noexcept {
             enabled(id, !playActive && workspace_.mode() == EditorMode::Edit, kCreatePolygonBlocked);
         enabled("material.studio_painter_undo", materialStudio_.can_undo(), "No Material Studio brush stroke to undo.");
         enabled("material.studio_painter_redo", materialStudio_.can_redo(), "No Material Studio brush stroke to redo.");
+        enabled("material.studio_painter_mode", !playActive && workspace_.mode() == EditorMode::Edit, kCreatePolygonBlocked);
+        enabled("material.studio_painter_bake_selected", !playActive && workspace_.mode() == EditorMode::Edit && hasSelection,
+                "Select an object to bake Material Studio mesh maps.");
+        enabled("material.studio_painter_mirror_x", true, "");
+        enabled("material.studio_painter_pack_maps", materialStudio_.has_painter_document(),
+                "Bake or paint an object in Material Studio first.");
         const std::string joinReason = voxel_join_disabled_reason();
         enabled("voxel.join", joinReason.empty(), joinReason);
         const std::string joinBlocked = voxelJoin_.blocked_reason(workspace_.document());
@@ -4422,6 +4428,8 @@ void NativeEditorController::pointer_move(int x, int y, std::uint32_t modifiers)
         update_brush_cursor(x, y);
         if (brushCursor_ && (!brushLastDab_ || length(subtract(*brushCursor_, *brushLastDab_)) >= scatterSettings_.brushRadiusMeters * 0.35F))
             brush_dab();
+    } else if (materialPainterStroking_ && layout_.viewport.contains(x, y)) {
+        (void)paint_material_studio_at(x, y);
     } else {
         update_hover(x, y);
         if (activeTool_ == EditorToolId::ScatterBrush) update_brush_cursor(x, y);
@@ -5302,6 +5310,11 @@ void NativeEditorController::pointer_down(PointerButton button, int x, int y, st
             return;
         }
         if (measureActive_) { (void)measure_at(x, y); return; }
+        if (materialPainterMode_) {
+            materialPainterStroking_ = true;
+            (void)paint_material_studio_at(x, y);
+            return;
+        }
         update_hover(x, y);
         // Collision shading selects solver proxy boxes rather than visible art
         // surfaces. Clicking the same pixel again cycles overlapping and hidden
@@ -5684,6 +5697,7 @@ void NativeEditorController::pointer_up(PointerButton button, int x, int y, std:
         finish_voxel_stroke();
         brushResizing_ = false;
         if (brushStroking_) finish_brush_stroke(false);
+        if (materialPainterStroking_) materialPainterStroking_ = false;
     }
     if (dragButton_ == button && orbitPress_ && activePointerCommand_ == "viewport.orbit") {
         // Alt+click without dragging (an orbit that never moved) opens the depth-sorted pick list
@@ -5908,6 +5922,12 @@ std::vector<std::string> NativeEditorController::viewport_tool_gestures() const 
         const std::string key = binding(actionId);
         return key.empty() ? std::string{} : key + " " + std::string(what);
     };
+    if (materialPainterMode_) {
+        add("3D Brush: click/drag on visible objects");
+        add(materialPainterBrush_.mirrorX ? "Mirror X: ON" : "Mirror X: OFF");
+        add("Materials > Toggle 3D Brush Paint Mode to exit");
+        return gestures;
+    }
     if (camera_mode() == camera::CameraRigMode::FreeFly) {
         add("RMB free look");
         add("WASDQE fly");
@@ -8674,12 +8694,46 @@ camera_menu_dispatch_complete:
     }
     if (actionId == "material.studio_painter_undo") {
         if (!materialStudio_.undo()) { set_status("Nothing to undo in Material Studio", true); return false; }
+        materialPainterLastPack_ = materialStudio_.pack_painter_rgba8();
+        refresh_menu_state();
         set_status("Undid Material Studio brush/layer step");
         return true;
     }
     if (actionId == "material.studio_painter_redo") {
         if (!materialStudio_.redo()) { set_status("Nothing to redo in Material Studio", true); return false; }
+        materialPainterLastPack_ = materialStudio_.pack_painter_rgba8();
+        refresh_menu_state();
         set_status("Redid Material Studio brush/layer step");
+        return true;
+    }
+    if (actionId == "material.studio_painter_mode") {
+        materialPainterMode_ = !materialPainterMode_;
+        materialPainterStroking_ = false;
+        if (materialPainterMode_ && !materialStudio_.has_painter_document() && workspace_.selected_object()) {
+            (void)bake_material_studio_for_selection(64U);
+        }
+        refresh_menu_state();
+        set_status(materialPainterMode_ ? "Material Studio 3D Brush Paint Mode ON (click/drag on object)"
+                                        : "Material Studio 3D Brush Paint Mode OFF");
+        return true;
+    }
+    if (actionId == "material.studio_painter_bake_selected") {
+        return bake_material_studio_for_selection(64U);
+    }
+    if (actionId == "material.studio_painter_mirror_x") {
+        materialPainterBrush_.mirrorX = !materialPainterBrush_.mirrorX;
+        set_status(materialPainterBrush_.mirrorX ? "Material Studio 3D Brush Mirror X ON"
+                                                 : "Material Studio 3D Brush Mirror X OFF");
+        return true;
+    }
+    if (actionId == "material.studio_painter_pack_maps") {
+        materialPainterLastPack_ = materialStudio_.pack_painter_rgba8();
+        if (!materialPainterLastPack_) {
+            set_status("Bake or paint a Material Studio object first", true);
+            return false;
+        }
+        set_status("Packed " + std::to_string(materialPainterLastPack_->width) + "x" +
+                   std::to_string(materialPainterLastPack_->height) + " Albedo/Normal/ORM RGBA8 maps");
         return true;
     }
     if (actionId == "create.deformable_ground" || actionId == "create.carving_stock" ||
@@ -15383,6 +15437,102 @@ void NativeEditorController::draw_voxel_authoring(const IEditorCanvas& canvas,Ui
     painter.text(ui.panel.x+12,ui.panel.y+240,elide_text_to_width(painter,s.error.empty() ? s.note : s.error,ui.panel.width-24),
         s.error.empty() ? ink : 0xffae83);
     painter.text(ui.panel.x+12,ui.panel.y+260,"Display capped at 20k cells / triangles",ink);
+}
+
+bool NativeEditorController::bake_material_studio_for_selection(std::uint32_t resolution) {
+    const std::optional<EditorObjectId> selected = workspace_.selected_object();
+    if (!selected) {
+        set_status("Select an object to bake Material Studio mesh maps", true);
+        return false;
+    }
+    const EditorObject* object = workspace_.document().find_object(*selected);
+    if (!object) {
+        set_status("Selected object no longer exists", true);
+        return false;
+    }
+    const EditorObjectBounds bounds = object_world_bounds(*object);
+    const Float3 lo = bounds.minimum;
+    const Float3 hi{
+        std::max(bounds.maximum.x, bounds.minimum.x + 0.1F),
+        std::max(bounds.maximum.y, bounds.minimum.y + 0.1F),
+        std::max(bounds.maximum.z, bounds.minimum.z + 0.1F),
+    };
+    std::vector<Float3> positions;
+    std::vector<Float3> normals;
+    std::vector<Float2> uvs;
+    std::vector<std::uint32_t> indices;
+    positions.reserve(24U);
+    normals.reserve(24U);
+    uvs.reserve(24U);
+    indices.reserve(36U);
+    const auto addFace = [&](Float3 p0, Float3 p1, Float3 p2, Float3 p3, Float3 n, std::uint32_t tile) {
+        const std::uint32_t base = static_cast<std::uint32_t>(positions.size());
+        const float u0 = static_cast<float>(tile % 3U) / 3.0F + 0.02F;
+        const float u1 = static_cast<float>((tile % 3U) + 1U) / 3.0F - 0.02F;
+        const float v0 = static_cast<float>(tile / 3U) / 2.0F + 0.02F;
+        const float v1 = static_cast<float>((tile / 3U) + 1U) / 2.0F - 0.02F;
+        positions.push_back(p0); positions.push_back(p1); positions.push_back(p2); positions.push_back(p3);
+        normals.push_back(n); normals.push_back(n); normals.push_back(n); normals.push_back(n);
+        uvs.push_back({u0, v0}); uvs.push_back({u1, v0}); uvs.push_back({u1, v1}); uvs.push_back({u0, v1});
+        indices.push_back(base + 0U); indices.push_back(base + 1U); indices.push_back(base + 2U);
+        indices.push_back(base + 0U); indices.push_back(base + 2U); indices.push_back(base + 3U);
+    };
+    addFace({lo.x, lo.y, hi.z}, {hi.x, lo.y, hi.z}, {hi.x, hi.y, hi.z}, {lo.x, hi.y, hi.z}, {0.0F, 0.0F, 1.0F}, 0U);
+    addFace({hi.x, lo.y, lo.z}, {lo.x, lo.y, lo.z}, {lo.x, hi.y, lo.z}, {hi.x, hi.y, lo.z}, {0.0F, 0.0F, -1.0F}, 1U);
+    addFace({hi.x, lo.y, hi.z}, {hi.x, lo.y, lo.z}, {hi.x, hi.y, lo.z}, {hi.x, hi.y, hi.z}, {1.0F, 0.0F, 0.0F}, 2U);
+    addFace({lo.x, lo.y, lo.z}, {lo.x, lo.y, hi.z}, {lo.x, hi.y, hi.z}, {lo.x, hi.y, lo.z}, {-1.0F, 0.0F, 0.0F}, 3U);
+    addFace({lo.x, hi.y, hi.z}, {hi.x, hi.y, hi.z}, {hi.x, hi.y, lo.z}, {lo.x, hi.y, lo.z}, {0.0F, 1.0F, 0.0F}, 4U);
+    addFace({lo.x, lo.y, lo.z}, {hi.x, lo.y, lo.z}, {hi.x, lo.y, hi.z}, {lo.x, lo.y, hi.z}, {0.0F, -1.0F, 0.0F}, 5U);
+
+    PainterMeshView mesh{};
+    mesh.positions = positions;
+    mesh.normals = normals;
+    mesh.uvs = uvs;
+    mesh.indices = indices;
+    MeshBakeConfig cfg{};
+    cfg.width = std::clamp(resolution, 16U, 512U);
+    cfg.height = cfg.width;
+    cfg.aoRays = 8U;
+    cfg.thicknessRays = 6U;
+    cfg.gutterDilationPixels = 2U;
+    if (!materialStudio_.bake_painter_mesh(mesh, cfg)) {
+        set_status("Material Studio failed to bake mesh maps", true);
+        return false;
+    }
+    (void)materialStudio_.add_fill_layer_undoable("Base OpenPBR", {0.72F, 0.72F, 0.74F}, 0.45F, 0.08F, 0.5F);
+    materialPainterActiveLayer_ = materialStudio_.add_paint_layer_undoable("3D Brush Paint", PainterLayerBlend::Normal);
+    materialPainterTarget_ = *selected;
+    materialPainterLastPack_ = materialStudio_.pack_painter_rgba8();
+    refresh_menu_state();
+    set_status("Material Studio baked " + std::to_string(cfg.width) + "x" + std::to_string(cfg.height) +
+               " maps for " + object->name);
+    return true;
+}
+
+bool NativeEditorController::paint_material_studio_at(int viewportX, int viewportY) {
+    if (!layout_.viewport.contains(viewportX, viewportY)) return false;
+    const ViewportRay ray = make_viewport_ray(
+        camera_, layout_.viewport, static_cast<float>(viewportX), static_cast<float>(viewportY));
+    const auto hit = pick_editor_document(
+        workspace_.document(), ray, 10000.0F, &viewportSettings_.isolatedObjects);
+    if (!hit) {
+        set_status("3D Brush: click on a visible object surface", false, 2.0F);
+        return false;
+    }
+    if (!materialStudio_.has_painter_document() || materialPainterTarget_ != hit->objectId) {
+        workspace_.select_object(hit->objectId);
+        if (!bake_material_studio_for_selection(64U)) return false;
+    }
+    PainterBrushStroke stroke = materialPainterBrush_;
+    stroke.worldCenter = hit->worldPosition;
+    stroke.worldNormal = hit->worldNormal;
+    if (stroke.radius <= 1.0e-4F) stroke.radius = 0.35F;
+    const std::uint32_t painted = materialStudio_.stamp_brush_3d_undoable(materialPainterActiveLayer_, stroke);
+    materialPainterLastPack_ = materialStudio_.pack_painter_rgba8();
+    refresh_menu_state();
+    set_status("3D Brush painted " + std::to_string(painted) + " texel(s) on object " +
+               std::to_string(hit->objectId) + (stroke.mirrorX ? " [Mirror X]" : ""));
+    return painted > 0U;
 }
 
 } // namespace dve::editor

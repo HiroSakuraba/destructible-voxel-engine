@@ -6,6 +6,9 @@
 //                        [--cell metres] [--refine 0..3] [--view x y z] [--zoom height] [--voxels metres] [--game]
 // Without --game: film preset, <samples> light paths per pixel. With --game: real-time preset,
 // <samples> blended frames; the other shaders are read from the same folder.
+#ifdef DVE_HAVE_SNOWFLAKE_GPU
+#include "dve/cryo/snowflake_gpu.hpp"
+#endif
 #include "dve/geology/mineral_controls.hpp"
 #include "dve/geology/mineral_specimens.hpp"
 #include "dve/geology/solid_graph.hpp"
@@ -504,6 +507,21 @@ void photo_table(SpecimenScene& s, float zoom) {
     s.ambient = {0.17f, 0.18f, 0.20f};
 }
 
+#ifdef DVE_HAVE_SNOWFLAKE_GPU
+// The film look of a single snow crystal is a macro photograph of clear ice. `view_height`: metres top to bottom.
+void ice_picture(const Solid& solid, int width, int height, float view_height, Vec3 eye, const std::filesystem::path& out) {
+    dve::cryo::IcePicture v{width, height, 3, view_height / (solid.ice_unit * solid.ice->dx), {eye.x, eye.y, eye.z}};
+    if (solid.ice_upright) { v.toward_camera[1] = eye.z; v.toward_camera[2] = eye.y; }
+    v.backdrop[0] = solid.ice_backdrop.x; v.backdrop[1] = solid.ice_backdrop.y; v.backdrop[2] = solid.ice_backdrop.z;
+    std::vector<std::uint8_t> rgb;
+    dve::cryo::picture_snowflake(*solid.ice, v, rgb);
+    std::ofstream f(out, std::ios::binary | std::ios::trunc);
+    f << "P6\n" << width << ' ' << height << "\n255\n";
+    f.write(reinterpret_cast<const char*>(rgb.data()), static_cast<std::streamsize>(rgb.size()));
+    if (!f) throw std::runtime_error("could not write " + out.string());
+}
+#endif
+
 // --serve: stays open and draws one picture for each line it reads, so the graph editor need not start it anew.
 //   graph file <tab> node <tab> group or - <tab> game|film <tab> width <tab> height <tab> samples <tab> cells across <tab> voxels 0|1 <tab> view height <tab> x <tab> y <tab> z <tab> out.ppm
 // Answers "ok <seconds>" or "error <text>" on one line. A new view of the same thing skips the building.
@@ -525,6 +543,17 @@ void serve(Pipeline& g, const std::filesystem::path& shaders) {
             const std::string text((std::istreambuf_iterator<char>(in)), {});
             const std::string now = text + '\n' + a[1] + '\n' + a[2] + '\n' + a[7] + '\n' + a[8];
             const bool is_game = a[3] == "game";
+#ifdef DVE_HAVE_SNOWFLAKE_GPU
+            if (!is_game && a[8] != "1")
+                if (const SolidPtr flake = run.solid(SolidGraph::parse(text), a[1], a[2] == "-" ? "" : a[2]); flake->ice) {
+                    const Vec3 e = flake->max - flake->min;
+                    // the editor's view heights are for a thing 2.4 units across
+                    const float high = std::clamp(std::stof(a[9]), 0.05f, 50.0f) / 2.4f * std::max({e.x, e.y, e.z});
+                    ice_picture(*flake, std::clamp(std::stoi(a[4]), 16, 2048), std::clamp(std::stoi(a[5]), 16, 2048), high, normalize3({std::stof(a[10]), std::stof(a[11]), std::stof(a[12])}), a[13]);
+                    std::cout << "ok " << std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() << std::endl;
+                    continue;
+                }
+#endif
             if (now != key) {
                 key.clear();
                 const SolidPtr solid = bounded_solid(run.solid(SolidGraph::parse(text), a[1], a[2] == "-" ? "" : a[2]));
@@ -557,6 +586,9 @@ void serve(Pipeline& g, const std::filesystem::path& shaders) {
 } // namespace
 
 int main(int argc, char** argv) try {
+#ifdef DVE_HAVE_SNOWFLAKE_GPU
+    (void)dve::cryo::use_snowflake_gpu(); // without a card the processor grows them
+#endif
     const bool serving = argc == 3 && std::string(argv[2]) == "--serve";
     if (argc < 5 && !serving) {
         std::cerr << "dve_render_specimens <shader.spv> <out folder> <height> <samples> [name ...] [--set dial=value ...] [--tag text] [--game] [--seed n] [--uv] [--voxels size] [--aspect w/h] [--exr] [--noise simple|intel|off] [--oidn folder]\n";
@@ -637,6 +669,16 @@ int main(int argc, char** argv) try {
         for (const auto& node : names) {
             const auto t0 = std::chrono::steady_clock::now();
             const SolidPtr solid = run.solid(graph, node);
+#ifdef DVE_HAVE_SNOWFLAKE_GPU
+            if (solid->ice && !use_game && voxel <= 0.0f) {
+                const Vec3 e = solid->max - solid->min;
+                const auto out = std::filesystem::path(argv[2]) / (node + tag + ".ppm");
+                ice_picture(*solid, static_cast<int>(shot.width), static_cast<int>(shot.height), zoom > 0.0f ? zoom : 1.12f * std::max({e.x, e.y}), normalize3(view), out);
+                std::printf("%-18s clear ice  %.1f s\n", node.c_str(), std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+                std::fflush(stdout);
+                continue;
+            }
+#endif
             SpecimenScene s = solid_scene(solid, cell > 0.0f ? cell : solid->detail, refine, threads, view);
             if (!solid->scene) photo_table(s, zoom);
             Shot now = shot;

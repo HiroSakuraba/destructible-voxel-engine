@@ -1,0 +1,10 @@
+# The kinds of snow crystal, side by side. Growing all of them takes about half a minute the first time.
+plate    = Snowflake humidity=0.05 temperature=-12 flutter=0.1 imperfections=0 seed=1
+star     = Snowflake humidity=0.45 temperature=-15 flutter=0.4 imperfections=0 seed=2
+dendrite = Snowflake humidity=0.75 temperature=-15 flutter=0.6 imperfections=0 seed=3
+feathery = Snowflake humidity=0.9 temperature=-15 flutter=1 imperfections=0 seed=4
+uneven   = Snowflake humidity=0.7 temperature=-15 imperfections=0.55 flutter=0.5 seed=7
+needle   = Snowflake humidity=0.3 temperature=-6 detail=192 imperfections=0 flutter=0
+column   = Snowflake humidity=0.6 temperature=-28 detail=192 imperfections=0 flutter=0
+capped   = Snowflake humidity=0.6 temperature=-6 change_at=0.55 later_temperature=-15 later_humidity=0.6 detail=192 imperfections=0
+all      = Collection in=@plate,@star,@dendrite,@feathery,@uneven,@needle,@column,@capped columns=4 spacing=0.18

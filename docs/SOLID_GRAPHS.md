@@ -77,6 +77,10 @@ dve_cook_solid_graph wall.graph --list                            nodes and dial
 - **Saves** store the graph's path and settings and only the voxels that changed. Loading makes the
   solid again. A changed graph file is reported like any other changed asset.
 
+## Snowflakes
+
+The `Snowflake` node grows snow crystals; see [SNOWFLAKES.md](SNOWFLAKES.md).
+
 ## Clear crystals
 
 `dve_player --renderer vulkan` draws clear minerals such as topaz, fluorite, calcite and aquamarine

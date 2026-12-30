@@ -446,6 +446,14 @@ ComponentTypeRegistry ComponentTypeRegistry::make_default() {
         {{"burst_style", std::string{"peony_sphere"}, false, false, "Burst Style (peony/willow/ring/crackle)"},
          {"fuse_seconds", 1.1, false, false, "Shell Fuse (s)"},
          {"light_intensity", 18.0, false, false, "Flash Point-Light Intensity"}}}, &ignored);
+    (void)registry.register_type({
+        "dve.xpbd_cloth", "XPBD Tearable Cloth (Physika)", false,
+        {{"fabric", std::string{"cotton"}, false, false, "Fabric Preset (silk/cotton/denim/canvas/leather/wool/nylon)"},
+         {"columns", std::int64_t{16}, false, false, "Grid Columns"},
+         {"rows", std::int64_t{12}, false, false, "Grid Rows"},
+         {"width_meters", 1.5, false, false, "Width (m)"},
+         {"height_meters", 1.2, false, false, "Height (m)"},
+         {"tear_strain_threshold", 0.35, false, false, "Tear Strain Threshold (0=untearable)"}}}, &ignored);
     register_prototype_components(registry);
     return registry;
 }

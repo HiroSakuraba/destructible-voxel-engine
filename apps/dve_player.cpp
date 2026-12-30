@@ -211,7 +211,7 @@ window / rendering
                             (--fixed-dt), so the video plays at game speed. No sound
   --ao screen|voxel|off     vulkan: ambient occlusion method (default screen: depth-buffer
                             marching; voxel: rays through the scene voxel grid; off: none)
-  --gi ambient|bounce|cascades
+  --gi ambient|bounce|cascades|restir
                             vulkan: indirect light (default ambient: sky/ground hemisphere;
                             bounce: rays through the scene voxel grid, one bounce of sun and sky;
                             cascades: radiance cascades)
@@ -367,7 +367,7 @@ struct Options {
     float rtpHalfWidth{};                   // 0: the effect's own size
     bool rtpLoop{true};
     bool rtpImpacts{};
-    std::string giMode{"ambient"};  // vulkan: ambient | bounce | cascades
+    std::string giMode{"ambient"};  // vulkan: ambient | bounce | cascades | restir
     bool meshGi{};
     std::size_t gridUploadBytes{};
     bool liveGpuTimings{};
@@ -592,8 +592,8 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
             if (!(v = value()) || (*v != "colors" && *v != "physical")) return bad("--sky must be colors or physical");
             options.skyOverride = *v;
         } else if (argument == "--gi") {
-            if (!(v = value()) || (*v != "ambient" && *v != "bounce" && *v != "cascades"))
-                return bad("--gi must be ambient, bounce or cascades");
+            if (!(v = value()) || (*v != "ambient" && *v != "bounce" && *v != "cascades" && *v != "restir"))
+                return bad("--gi must be ambient, bounce, cascades or restir");
             options.giMode = *v;
         } else if (argument == "--free-camera") {
             options.freeCamera = true;
@@ -1230,8 +1230,9 @@ int run(int argc, char** argv) {
         vulkanOptions.liveGpuTimings = options.liveGpuTimings;
         vulkanOptions.placements = placements.instances;
         vulkanOptions.sheGlossyReflections = options.sheGlossyReflections;
-        vulkanOptions.globalIllumination = options.giMode == "bounce" ? PlayerGlobalIlluminationMode::VoxelOneBounce
+        vulkanOptions.globalIllumination = options.giMode == "bounce"   ? PlayerGlobalIlluminationMode::VoxelOneBounce
                                          : options.giMode == "cascades" ? PlayerGlobalIlluminationMode::RadianceCascades
+                                         : options.giMode == "restir"   ? PlayerGlobalIlluminationMode::ReSTIRPathTrace
                                                                         : PlayerGlobalIlluminationMode::Ambient;
         vulkanOptions.scatterVr = options.scatterVr;
         vulkanOptions.scatterRange = options.scatterVr && !options.scatterRange ? 60.F : options.scatterRange;

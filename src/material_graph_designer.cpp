@@ -4,6 +4,9 @@
 #include <cmath>
 #include <limits>
 #include <unordered_map>
+#include <cstddef>
+#include <cstdint>
+#include <utility>
 
 namespace dve {
 namespace {

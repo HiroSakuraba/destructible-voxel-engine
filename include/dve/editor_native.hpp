@@ -29,6 +29,7 @@
 #include "dve/editor_diagnostics.hpp"
 #include "dve/editor_component_inspector.hpp"
 #include "dve/editor_control_rig.hpp"
+#include "dve/editor_material_studio.hpp"
 #include "dve/editor_chiptune.hpp"
 #include "dve/editor_cinematic_camera.hpp"
 #include "dve/editor_synth.hpp"
@@ -654,6 +655,8 @@ public:
     [[nodiscard]] std::vector<std::string> viewport_tool_gestures() const;
     [[nodiscard]] MaterialPanelState& material_panel() noexcept { return materialPanel_; }
     [[nodiscard]] const MaterialPanelState& material_panel() const noexcept { return materialPanel_; }
+    [[nodiscard]] EditorMaterialStudio& material_studio() noexcept { return materialStudio_; }
+    [[nodiscard]] const EditorMaterialStudio& material_studio() const noexcept { return materialStudio_; }
     [[nodiscard]] MaterialPanelLayout material_panel_layout() const;
     [[nodiscard]] std::vector<const MaterialPresetAsset*> material_panel_entries() const;
     [[nodiscard]] std::vector<MaterialPresetControl> material_panel_controls() const;
@@ -1535,6 +1538,7 @@ private:
     PrototypePanelState prototypePanel_;
     EditorMaterialLibrary materials_;
     MaterialPanelState materialPanel_;
+    EditorMaterialStudio materialStudio_;
     EditorAssetDatabase assetDatabase_{};
     bool thumbnailBacklog_{};
     EditorAssetBrowserState assetBrowserState_{};

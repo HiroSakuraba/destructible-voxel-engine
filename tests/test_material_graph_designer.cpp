@@ -2,6 +2,9 @@
 
 #include <cmath>
 #include <iostream>
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
 
 namespace {
 

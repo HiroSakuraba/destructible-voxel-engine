@@ -3,6 +3,8 @@
 #include <cmath>
 #include <iostream>
 #include <vector>
+#include <cstddef>
+#include <cstdint>
 
 namespace {
 

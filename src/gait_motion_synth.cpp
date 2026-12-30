@@ -4,6 +4,8 @@
 #include <cmath>
 #include <iomanip>
 #include <sstream>
+#include <cstddef>
+#include <cstdint>
 
 namespace dve {
 namespace {

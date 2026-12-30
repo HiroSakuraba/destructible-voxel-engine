@@ -1,6 +1,8 @@
 // Live Vulkan GPU test for dve::render::OpenPbrRestirGpuExecutor
 // (executes shaders/openpbr_restir_shade_cs.hlsl across 2 ping-pong frames on Vulkan).
+#include "dve/render/image_denoiser.hpp"
 #include "dve/render/openpbr_restir_gpu_executor.hpp"
+#include "dve/restir_path_tracer.hpp"
 #include "dve/rhi/vulkan_device.hpp"
 
 #include <cmath>
@@ -132,5 +134,64 @@ int main(int argc, char** argv) {
 
     std::cout << "OpenPbrRestirGpuExecutor live Vulkan PASS (goldR=" << rb2.radianceAndDither[0][0]
               << ", resM=" << rb2.reservoirs[0].M << ", resW=" << rb2.reservoirs[0].W << ")\n";
+
+    // End-to-end ReSTIRPathTracer -> ImageDenoiser (OIDN3 Vulkan / auto) verification
+    {
+        PtScene ptScene{};
+        PtSphere sp{};
+        sp.center = {0.0F, 0.5F, -1.5F};
+        sp.radius = 0.5F;
+        sp.material.baseColor = {0.8F, 0.5F, 0.3F};
+        sp.material.specularRoughness = 0.4F;
+        ptScene.spheres.push_back(sp);
+        ptScene.lights.push_back({{0.0F, 2.5F, -1.0F}, {0.4F, 0.0F, 0.0F}, {0.0F, 0.0F, 0.4F},
+                                  {0.0F, -1.0F, 0.0F}, {14.0F, 13.0F, 12.0F}, 0.64F});
+        ReSTIRPathTracerConfig ptCfg{};
+        ptCfg.width = 16U;
+        ptCfg.height = 16U;
+        ptCfg.maxBounces = 2U;
+        ptCfg.minSpp = 1U;
+        ptCfg.maxSpp = 2U;
+        ReSTIRPathTracer pt(ptCfg);
+        PtCamera cam{};
+        cam.position = {0.0F, 0.8F, 1.5F};
+        cam.lookAt = {0.0F, 0.5F, -1.5F};
+        const auto ptFrame = pt.render_frame(ptScene, cam);
+
+        const auto h = device.native_handles();
+        device.wait_idle();
+        VulkanSharedDevice sharedVk{};
+        sharedVk.instance = h.instance;
+        sharedVk.physicalDevice = h.physicalDevice;
+        sharedVk.device = h.device;
+        sharedVk.internalQueue = h.dedicatedComputeQueue && h.computeQueue ? h.computeQueue : h.queue;
+        sharedVk.queueFamilyIndex = h.dedicatedComputeQueue && h.computeQueue ? h.computeQueueFamily : h.queueFamily;
+        std::string oidnErr;
+        auto denoiser = ImageDenoiser::create_vulkan(sharedVk, {}, &oidnErr);
+        if (!denoiser) denoiser = ImageDenoiser::create({}, &oidnErr);
+        if (denoiser) {
+            DenoiseImages imgs{};
+            imgs.width = ptFrame.width;
+            imgs.height = ptFrame.height;
+            imgs.color = ptFrame.beautyHdr;
+            imgs.albedo = ptFrame.guideAlbedo;
+            imgs.normal = ptFrame.guideNormal;
+            std::vector<Float3> denoised(ptFrame.beautyHdr.size());
+            if (!denoiser->denoise(imgs, denoised, 0.0F, &oidnErr)) {
+                std::cerr << "FAIL: OIDN3 denoise on ReSTIR frame failed: " << oidnErr << '\n';
+                return 1;
+            }
+            for (const auto& c : denoised) {
+                if (!std::isfinite(c.x) || !std::isfinite(c.y) || !std::isfinite(c.z)) {
+                    std::cerr << "FAIL: OIDN3 produced non-finite output\n";
+                    return 1;
+                }
+            }
+            std::cout << "ReSTIR -> OIDN3 denoise PASS (" << denoiser->version()
+                      << ", sharedVulkan=" << (denoiser->is_shared_vulkan() ? "yes" : "no") << ")\n";
+        } else {
+            std::cout << "ReSTIR -> OIDN3 denoise skipped (" << oidnErr << ")\n";
+        }
+    }
     return 0;
 }

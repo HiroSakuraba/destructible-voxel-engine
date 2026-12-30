@@ -5,6 +5,8 @@
 #include <cmath>
 #include <cstring>
 #include <utility>
+#include <cstddef>
+#include <cstdint>
 
 namespace dve::render {
 namespace {

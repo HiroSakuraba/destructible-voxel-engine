@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <vector>
+#include <cstddef>
 
 namespace dve {
 namespace {

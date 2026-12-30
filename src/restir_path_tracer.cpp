@@ -3,6 +3,9 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <cstddef>
+#include <cstdint>
+#include <utility>
 
 namespace dve {
 namespace {

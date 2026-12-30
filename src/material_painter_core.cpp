@@ -5,6 +5,8 @@
 #include <cmath>
 #include <limits>
 #include <utility>
+#include <cstddef>
+#include <cstdint>
 
 namespace dve {
 namespace {

@@ -39,6 +39,7 @@ DVE_LIVE_IMAGE(3,3) Texture2D<float4> gLiveMetallicRoughnessTexture : register(t
 DVE_LIVE_IMAGE(4,3) Texture2D<float4> gLiveNormalTexture : register(t30);
 DVE_LIVE_IMAGE(5,3) Texture2D<float4> gLiveEmissiveTexture : register(t31);
 DVE_LIVE_IMAGE(6,3) Texture2D<float4> gLiveOpacityTexture : register(t32);
+DVE_LIVE_IMAGE(7,3) Texture2D<float4> gLiveHeightTexture : register(t64);
 DVE_LIVE_IMAGE(0,2) SamplerState gEnvironmentSampler : register(s1);
 DVE_LIVE_IMAGE(1,2) SamplerState gSpecularSampler : register(s5);
 DVE_LIVE_IMAGE(2,2) SamplerState gBrdfSampler : register(s6);
@@ -49,6 +50,7 @@ DVE_LIVE_IMAGE(3,3) SamplerState gMetallicRoughnessSampler : register(s9);
 DVE_LIVE_IMAGE(4,3) SamplerState gNormalSampler : register(s10);
 DVE_LIVE_IMAGE(5,3) SamplerState gEmissiveSampler : register(s11);
 DVE_LIVE_IMAGE(6,3) SamplerState gOpacitySampler : register(s12);
+DVE_LIVE_IMAGE(7,3) SamplerState gHeightSampler : register(s26);
 // Screen-space ambient occlusion (.r, 1 = open). Frame set binding 1; the live renderer binds a
 // 1x1 white fallback when the frame has none, so the factor is then exactly 1.
 DVE_LIVE_IMAGE(1,0) Texture2D<float4> gAmbientOcclusion : register(t41);
@@ -351,14 +353,31 @@ float4 main(float4 position : SV_Position, float3 worldPosition : TEXCOORD0,
     const bool hasEmissive = mapping.emissiveTexture != kNoMaterialTexture;
     const bool hasOpacity = mapping.opacityTexture != kNoMaterialTexture;
 
+    // Polygon UV / triplanar parallax occlusion mapping (binding 7, set 3 height map).
+    // Skipped when voxel relief (surfaceExtras.y > 0) already marched this pixel.
+    const bool wantParallaxShadow = gSunDirectionIntensity.w > 0.0F && gSunColorShadowStrength.w > 0.0F;
+    LiveParallaxState parallax = EmptyLiveParallax();
+    [branch] if (surfaceExtras.y <= 0.0F && mapping.heightMode != kHeightMappingOff &&
+                 mapping.heightTexture != kNoMaterialTexture && mapping.heightScale > 0.0F) {
+        parallax = ComputeLiveMaterialParallax(
+            gLiveHeightTexture, gHeightSampler, mapping, uv, uv1,
+            worldPosition, objectPosition, normal,
+            gCameraWorldPosition.xyz,
+            wantParallaxShadow ? normalize(gSunDirectionIntensity.xyz) : float3(0.0F, 1.0F, 0.0F),
+            wantParallaxShadow, (float3x3)gObjectToWorld);
+    }
+    if (parallax.active && wantParallaxShadow) {
+        reliefSun = min(reliefSun, lerp(1.0F, parallax.sunVisibility, saturate(gSunColorShadowStrength.w)));
+    }
+
     const float4 baseColorSample = hasBaseColor
-        ? SampleLiveMaterialMap(gLiveBaseColorTexture,gBaseColorSampler,mapping,uv,uv1,mapping.baseTexcoord,worldPosition,objectPosition,normal,(float3x3)gObjectToWorld) : 1.0F.xxxx;
+        ? SampleLiveMaterialMapParallax(gLiveBaseColorTexture,gBaseColorSampler,mapping,uv,uv1,mapping.baseTexcoord,worldPosition,objectPosition,normal,(float3x3)gObjectToWorld,parallax) : 1.0F.xxxx;
     const float4 metallicRoughnessSample = hasMetallicRoughness
-        ? SampleLiveMaterialMap(gLiveMetallicRoughnessTexture,gMetallicRoughnessSampler,mapping,uv,uv1,mapping.additionalTexcoords & 1U,worldPosition,objectPosition,normal,(float3x3)gObjectToWorld) : 1.0F.xxxx;
+        ? SampleLiveMaterialMapParallax(gLiveMetallicRoughnessTexture,gMetallicRoughnessSampler,mapping,uv,uv1,mapping.additionalTexcoords & 1U,worldPosition,objectPosition,normal,(float3x3)gObjectToWorld,parallax) : 1.0F.xxxx;
     const float4 emissiveSample = hasEmissive
-        ? SampleLiveMaterialMap(gLiveEmissiveTexture,gEmissiveSampler,mapping,uv,uv1,(mapping.additionalTexcoords >> 1U) & 1U,worldPosition,objectPosition,normal,(float3x3)gObjectToWorld) : 1.0F.xxxx;
+        ? SampleLiveMaterialMapParallax(gLiveEmissiveTexture,gEmissiveSampler,mapping,uv,uv1,(mapping.additionalTexcoords >> 1U) & 1U,worldPosition,objectPosition,normal,(float3x3)gObjectToWorld,parallax) : 1.0F.xxxx;
     const float opacitySample = hasOpacity
-        ? SampleLiveMaterialMap(gLiveOpacityTexture,gOpacitySampler,mapping,uv,uv1,(mapping.additionalTexcoords >> 2U) & 1U,worldPosition,objectPosition,normal,(float3x3)gObjectToWorld).r : 1.0F;
+        ? SampleLiveMaterialMapParallax(gLiveOpacityTexture,gOpacitySampler,mapping,uv,uv1,(mapping.additionalTexcoords >> 2U) & 1U,worldPosition,objectPosition,normal,(float3x3)gObjectToWorld,parallax).r : 1.0F;
 
     // Color residency uses sRGB image formats: decode happens before GPU filtering.
     const float3 textureBaseColor = baseColorSample.rgb;
@@ -368,7 +387,7 @@ float4 main(float4 position : SV_Position, float3 worldPosition : TEXCOORD0,
     float roughness = saturate(material.roughness * metallicRoughnessSample.g);
 
     float3 shadingNormal = surfaceExtras.y > 0.0F ? normalize(gReliefNormal) : normalize(normal);
-    if(hasNormal)shadingNormal=SampleLiveMaterialNormal(gLiveNormalTexture,gNormalSampler,mapping,uv,uv1,worldPosition,objectPosition,shadingNormal,(float3x3)gObjectToWorld);
+    if(hasNormal)shadingNormal=SampleLiveMaterialNormalParallax(gLiveNormalTexture,gNormalSampler,mapping,uv,uv1,worldPosition,objectPosition,shadingNormal,(float3x3)gObjectToWorld,parallax);
 
 
     float alpha = saturate(color.a * material.baseColorA * baseColorSample.a * opacitySample) *

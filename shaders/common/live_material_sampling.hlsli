@@ -106,4 +106,192 @@ float3 SampleLiveMaterialNormal(Texture2D<float4> image,SamplerState samplerStat
     const float3 normal=normalize(wx*weights.x+wy*weights.y+wz*weights.z);
     return local?normalize(mul(objectRotation,normal)):normal;
 }
+
+// Per-pixel tangent/triplanar parallax state shared across baseColor, MR, normal, emissive, and opacity.
+struct LiveParallaxState {
+    bool active;
+    bool triplanar;
+    float2 uvOffset;      // UV0/UV1 mode: shift added after TransformMaterialUV
+    float2 projOffsetX;   // Triplanar mode: per-projection UV shift
+    float2 projOffsetY;
+    float2 projOffsetZ;
+    float sunVisibility;
+};
+
+LiveParallaxState EmptyLiveParallax() {
+    LiveParallaxState p;
+    p.active = false;
+    p.triplanar = false;
+    p.uvOffset = 0.0F.xx;
+    p.projOffsetX = 0.0F.xx;
+    p.projOffsetY = 0.0F.xx;
+    p.projOffsetZ = 0.0F.xx;
+    p.sunVisibility = 1.0F;
+    return p;
+}
+
+bool ComputeLiveDerivativeFrame(float3 N, float3 worldPosition, float2 uv,
+                                float2 ux, float2 uy, float3 dxPos, float3 dyPos,
+                                out float3 outT, out float3 outB) {
+    outT = float3(1.0F, 0.0F, 0.0F);
+    outB = float3(0.0F, 1.0F, 0.0F);
+    const float basisScale = max(max(max(abs(ux.x), abs(ux.y)), max(abs(uy.x), abs(uy.y))), 1.0e-30F);
+    const float2 sux = ux / basisScale;
+    const float2 suy = uy / basisScale;
+    const float3 sdx = dxPos / basisScale;
+    const float3 sdy = dyPos / basisScale;
+    const float det = sux.x * suy.y - sux.y * suy.x;
+    if (abs(det) <= 1.0e-8F) return false;
+    float3 T = (sdx * suy.y - sdy * sux.y) / det;
+    const float3 rawB = (sdy * sux.x - sdx * suy.x) / det;
+    T -= N * dot(N, T);
+    if (dot(T, T) <= 1.0e-12F) return false;
+    outT = normalize(T);
+    const float3 crossNT = cross(N, outT);
+    outB = normalize(crossNT) * (dot(crossNT, rawB) < 0.0F ? -1.0F : 1.0F);
+    return true;
+}
+
+LiveParallaxState ComputeLiveMaterialParallax(
+    Texture2D<float4> heightTex, SamplerState heightSampler,
+    PolygonMaterialMappingRecord m, float2 uv0, float2 uv1,
+    float3 worldPosition, float3 objectPosition, float3 worldNormal,
+    float3 cameraWorldPosition, float3 sunDirection, bool wantShadow,
+    float3x3 objectRotation) {
+    LiveParallaxState state = EmptyLiveParallax();
+    // Always compute screen-space derivatives before branching on heightMode so quad derivatives stay valid.
+    const float2 baseUv = LiveMaterialUv(m, uv0, uv1, m.heightTexcoord);
+    const float2 baseDx = ddx(baseUv);
+    const float2 baseDy = ddy(baseUv);
+    const float3 posDx = ddx(worldPosition);
+    const float3 posDy = ddy(worldPosition);
+
+    const bool local = m.mappingMode == kMaterialMappingObjectTriplanar;
+    const float3 p = local ? objectPosition : worldPosition;
+    float2 px, py, pz;
+    LiveMaterialProjections(m, p, px, py, pz);
+    const float2 pxDx = ddx(px), pxDy = ddy(px);
+    const float2 pyDx = ddx(py), pyDy = ddy(py);
+    const float2 pzDx = ddx(pz), pzDy = ddy(pz);
+
+    if (m.heightMode == kHeightMappingOff || m.heightTexture == kNoMaterialTexture || m.heightScale <= 0.0F) {
+        return state;
+    }
+    const float camDist = distance(cameraWorldPosition, worldPosition);
+    if (m.maximumParallaxDistanceMeters <= 0.0F || camDist >= m.maximumParallaxDistanceMeters) {
+        return state;
+    }
+    const float3 N = normalize(worldNormal);
+    const float3 V = normalize(cameraWorldPosition - worldPosition);
+    const uint shadowSteps = clamp(m.minimumHeightSteps, 4u, 16u);
+
+    if (m.mappingMode < kMaterialMappingWorldTriplanar) {
+        float3 T, B;
+        if (!ComputeLiveDerivativeFrame(N, worldPosition, baseUv, baseDx, baseDy, posDx, posDy, T, B)) {
+            return state;
+        }
+        const float3 tsV = float3(dot(V, T), dot(V, B), dot(V, N));
+        float layerDepth = m.heightReferencePlane;
+        bool hit = false;
+        const float2 shifted = ApplyMaterialParallaxMapping(
+            baseUv, tsV, camDist, m, heightTex, heightSampler, baseDx, baseDy, layerDepth, hit);
+        if (!hit) return state;
+        state.active = true;
+        state.triplanar = false;
+        state.uvOffset = shifted - baseUv;
+        if (wantShadow) {
+            const float3 tsL = float3(dot(sunDirection, T), dot(sunDirection, B), dot(sunDirection, N));
+            state.sunVisibility = MaterialParallaxHeightShadow(
+                shifted, layerDepth, tsL, m, heightTex, heightSampler, baseDx, baseDy, shadowSteps);
+        }
+        return state;
+    }
+
+    // World/Object triplanar parallax: march each weighted projection using its planar tangent basis.
+    const float3 srcN = local ? mul(transpose(objectRotation), N) : N;
+    const float3 srcV = local ? mul(transpose(objectRotation), V) : V;
+    const float3 srcL = local ? mul(transpose(objectRotation), sunDirection) : sunDirection;
+    const float3 weights = MaterialTriplanarWeights(srcN, m.triplanarBlendSharpness);
+    const float3 sx = float3(srcN.x < 0.0F ? -1.0F : 1.0F, srcN.y < 0.0F ? -1.0F : 1.0F, srcN.z < 0.0F ? -1.0F : 1.0F);
+    const float3 vX = float3(srcV.z, srcV.y, srcV.x * sx.x);
+    const float3 vY = float3(srcV.x, srcV.z, srcV.y * sx.y);
+    const float3 vZ = float3(srcV.x, srcV.y, srcV.z * sx.z);
+    float dX = m.heightReferencePlane, dY = m.heightReferencePlane, dZ = m.heightReferencePlane;
+    bool hX = false, hY = false, hZ = false;
+    float2 qx = px, qy = py, qz = pz;
+    if (weights.x > 1.0e-3F) {
+        qx = ApplyMaterialParallaxMapping(px, vX, camDist, m, heightTex, heightSampler, pxDx, pxDy, dX, hX);
+    }
+    if (weights.y > 1.0e-3F) {
+        qy = ApplyMaterialParallaxMapping(py, vY, camDist, m, heightTex, heightSampler, pyDx, pyDy, dY, hY);
+    }
+    if (weights.z > 1.0e-3F) {
+        qz = ApplyMaterialParallaxMapping(pz, vZ, camDist, m, heightTex, heightSampler, pzDx, pzDy, dZ, hZ);
+    }
+    if (!(hX || hY || hZ)) return state;
+    state.active = true;
+    state.triplanar = true;
+    state.projOffsetX = qx - px;
+    state.projOffsetY = qy - py;
+    state.projOffsetZ = qz - pz;
+    if (wantShadow) {
+        const float3 lX = float3(srcL.z, srcL.y, srcL.x * sx.x);
+        const float3 lY = float3(srcL.x, srcL.z, srcL.y * sx.y);
+        const float3 lZ = float3(srcL.x, srcL.y, srcL.z * sx.z);
+        float vis = 0.0F, wSum = 0.0F;
+        if (hX) { vis += weights.x * MaterialParallaxHeightShadow(qx, dX, lX, m, heightTex, heightSampler, pxDx, pxDy, shadowSteps); wSum += weights.x; }
+        if (hY) { vis += weights.y * MaterialParallaxHeightShadow(qy, dY, lY, m, heightTex, heightSampler, pyDx, pyDy, shadowSteps); wSum += weights.y; }
+        if (hZ) { vis += weights.z * MaterialParallaxHeightShadow(qz, dZ, lZ, m, heightTex, heightSampler, pzDx, pzDy, shadowSteps); wSum += weights.z; }
+        state.sunVisibility = wSum > 1.0e-5F ? vis / wSum : 1.0F;
+    }
+    return state;
+}
+
+float4 SampleLiveMaterialMapParallax(Texture2D<float4> image, SamplerState samplerState,
+    PolygonMaterialMappingRecord m, float2 uv0, float2 uv1, uint channel,
+    float3 worldPosition, float3 objectPosition, float3 worldNormal, float3x3 objectRotation,
+    LiveParallaxState parallax) {
+    if (m.mappingMode < kMaterialMappingWorldTriplanar) {
+        const float2 uv = LiveMaterialUv(m, uv0, uv1, channel);
+        return image.SampleGrad(samplerState, uv + parallax.uvOffset, ddx(uv), ddy(uv));
+    }
+    const bool local = m.mappingMode == kMaterialMappingObjectTriplanar;
+    const float3 p = local ? objectPosition : worldPosition;
+    const float3 N = local ? mul(transpose(objectRotation), worldNormal) : worldNormal;
+    const float3 weights = MaterialTriplanarWeights(N, m.triplanarBlendSharpness);
+    float2 x, y, z; LiveMaterialProjections(m, p, x, y, z);
+    return SampleLiveProjection(image, samplerState, m, x + parallax.projOffsetX, ddx(x), ddy(x), 0) * weights.x +
+           SampleLiveProjection(image, samplerState, m, y + parallax.projOffsetY, ddx(y), ddy(y), 1) * weights.y +
+           SampleLiveProjection(image, samplerState, m, z + parallax.projOffsetZ, ddx(z), ddy(z), 2) * weights.z;
+}
+
+float3 SampleLiveMaterialNormalParallax(Texture2D<float4> image, SamplerState samplerState,
+    PolygonMaterialMappingRecord m, float2 uv0, float2 uv1, float3 worldPosition,
+    float3 objectPosition, float3 N, float3x3 objectRotation, LiveParallaxState parallax) {
+    if (m.normalScale <= 0) return normalize(N);
+    if (m.mappingMode < kMaterialMappingWorldTriplanar) {
+        const float2 uv = LiveMaterialUv(m, uv0, uv1, m.normalTexcoord);
+        return ApplyLiveDerivativeNormal(N, worldPosition, uv,
+            DecodeMaterialNormalSample(
+                image.SampleGrad(samplerState, uv + parallax.uvOffset, ddx(uv), ddy(uv)).xyz,
+                m.mappingFlags), m.normalScale);
+    }
+    const bool local = m.mappingMode == kMaterialMappingObjectTriplanar;
+    const float3 sourceN = local ? mul(transpose(objectRotation), N) : N;
+    const float3 weights = MaterialTriplanarWeights(sourceN, m.triplanarBlendSharpness);
+    float2 x, y, z; LiveMaterialProjections(m, local ? objectPosition : worldPosition, x, y, z);
+    float3 tx = DecodeMaterialNormalSample(
+        image.SampleGrad(samplerState, x + parallax.projOffsetX, ddx(x), ddy(x)).xyz, m.mappingFlags) * 2 - 1;
+    float3 ty = DecodeMaterialNormalSample(
+        image.SampleGrad(samplerState, y + parallax.projOffsetY, ddx(y), ddy(y)).xyz, m.mappingFlags) * 2 - 1;
+    float3 tz = DecodeMaterialNormalSample(
+        image.SampleGrad(samplerState, z + parallax.projOffsetZ, ddx(z), ddy(z)).xyz, m.mappingFlags) * 2 - 1;
+    tx.xy *= m.normalScale; ty.xy *= m.normalScale; tz.xy *= m.normalScale;
+    const float3 sn = normalize(sourceN);
+    const float3 wx = float3(abs(tx.z) * sn.x, tx.y + sn.y, tx.x + sn.z);
+    const float3 wy = float3(ty.x + sn.x, abs(ty.z) * sn.y, ty.y + sn.z);
+    const float3 wz = float3(tz.x + sn.x, tz.y + sn.y, abs(tz.z) * sn.z);
+    const float3 normal = normalize(wx * weights.x + wy * weights.y + wz * weights.z);
+    return local ? normalize(mul(objectRotation, normal)) : normal;
+}
 #endif

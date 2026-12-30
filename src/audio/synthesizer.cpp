@@ -2467,9 +2467,12 @@ struct Synthesizer::Impl {
     GranularRuntimeQuality granularRuntimeQuality{GranularRuntimeQuality::Inherit};
     // Phase 1: high-quality wavetable bank. Cooked on the UI thread (FFT) and
     // published as a CookedWavetableSet; hqWavetable_ points into the active
-    // set (or at the zero table until the first cookable preset arrives).
-    CookedWavetable hqEmptyWavetable_{};
-    const CookedWavetable* hqWavetable_{&hqEmptyWavetable_};
+    // set (or at the process-wide zero table until the first cookable preset arrives).
+    static const CookedWavetable& empty_hq_wavetable() noexcept {
+        static const CookedWavetable kEmpty{};
+        return kEmpty;
+    }
+    const CookedWavetable* hqWavetable_{&empty_hq_wavetable()};
     CookedWavetableSet* activeWavetables_{nullptr};                      // render thread
     std::atomic<CookedWavetableSet*> pendingWavetables_{nullptr};        // UI -> render
     std::atomic<CookedWavetableSet*> retiredWavetables_{nullptr};        // render -> UI
@@ -3487,7 +3490,7 @@ struct Synthesizer::Impl {
         delete retiredWavetables_.exchange(nullptr, std::memory_order_acq_rel);
         delete activeWavetables_;
         activeWavetables_ = nullptr;
-        hqWavetable_ = &hqEmptyWavetable_;
+        hqWavetable_ = &empty_hq_wavetable();
     }
 
     void adopt_preset(const PresetUpdate& update, float morphAmount, bool morphEnabled) noexcept {

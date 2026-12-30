@@ -646,82 +646,118 @@ public:
         if (!depth_) return false;
         depthView_ = device_->create_texture_view({depth_, 0U, 1U, 0U, 1U, "player depth view"}, error);
         if (!depthView_) return false;
-        rhi::TextureDesc volume = color;
-        volume.initialState = ResourceState::ShaderRead;   // resting state: sampled by the present pass
+        if (!fog_) fog_ = std::make_unique<FogPass>(*device_);
+        if (!fog_->resize(width, height, error)) return false;
+        if (screenShadows_ && !screenShadows_->resize(width, height, error)) return false;
+        if (!make_present_groups(error)) return false;
+        if (!finish_) finish_ = std::make_unique<FinishPass>(*device_);
+        finish_->resize(width, height);
+        historyValid_ = false;
+        if (!rebuild_ao_group(error)) return false;
+        if (options_.temporalAntiAliasing && !create_aa_targets(error)) return false;
+        frame_.width = width; frame_.height = height;
+        frame_.pixels.clear();
+        rendered_ = captured_ = unread_ = false;
+        return true;
+    }
+
+    bool ensure_rtp_target(std::string* error) {
+        if (rtpTexture_ && rtpView_) return true;
+        rhi::TextureDesc volume;
+        volume.format = rhi::TextureFormat::RGBA16Float;
+        volume.width = width_; volume.height = height_;
+        volume.usage = rhi::TextureUsage::RenderTarget | rhi::TextureUsage::Sampled;
+        volume.initialState = ResourceState::ShaderRead;
         volume.debugName = "player RTP volume";
         rtpTexture_ = device_->create_texture(volume, error);
         if (!rtpTexture_) return false;
         rtpView_ = device_->create_texture_view({rtpTexture_, 0U, 1U, 0U, 1U, "player RTP volume view"}, error);
         if (!rtpView_) return false;
-        if (!fog_) fog_ = std::make_unique<FogPass>(*device_);
-        if (!fog_->resize(width, height, error)) return false;
-        if (screenShadows_ && !screenShadows_->resize(width, height, error)) return false;
+        return make_present_groups(error);
+    }
+
+    bool ensure_capture_target(std::string* error) {
+        if (capture_) return true;
         rhi::TextureDesc ldr;
         ldr.format = rhi::TextureFormat::RGBA8Unorm;
-        ldr.width = width; ldr.height = height;
+        ldr.width = width_; ldr.height = height_;
         ldr.usage = rhi::TextureUsage::RenderTarget | rhi::TextureUsage::CopySource;
         ldr.initialState = ResourceState::RenderTarget;
         ldr.debugName = "player capture";
         capture_ = device_->create_texture(ldr, error);
-        if (!capture_) return false;
-        if (!make_present_groups(error)) return false;
-        if (!finish_) finish_ = std::make_unique<FinishPass>(*device_);
-        finish_->resize(width, height);
+        return static_cast<bool>(capture_);
+    }
+
+    bool ensure_ao_target(std::string* error) {
+        if (aoTexture_ && aoView_) return true;
         rhi::TextureDesc ao;
         ao.format = rhi::TextureFormat::RGBA8Unorm;
-        ao.width = width; ao.height = height;
+        ao.width = width_; ao.height = height_;
         ao.usage = rhi::TextureUsage::RenderTarget | rhi::TextureUsage::Sampled;
-        ao.initialState = ResourceState::ShaderRead;   // resting state: sampled by the main pass
+        ao.initialState = ResourceState::ShaderRead;
         ao.debugName = "player ambient occlusion";
         aoTexture_ = device_->create_texture(ao, error);
         if (!aoTexture_) return false;
         aoView_ = device_->create_texture_view({aoTexture_, 0U, 1U, 0U, 1U, "player AO view"}, error);
-        if (!aoView_) return false;
-        rhi::TextureDesc gi = ao;
+        return static_cast<bool>(aoView_);
+    }
+
+    bool ensure_gi_target(std::string* error) {
+        if (giTexture_ && giView_) return true;
+        rhi::TextureDesc gi;
         gi.format = rhi::TextureFormat::RGBA16Float;
-        gi.usage = gi.usage | rhi::TextureUsage::CopyDestination | rhi::TextureUsage::Storage;
+        gi.width = width_; gi.height = height_;
+        gi.usage = rhi::TextureUsage::RenderTarget | rhi::TextureUsage::Sampled |
+                   rhi::TextureUsage::CopyDestination | rhi::TextureUsage::Storage;
+        gi.initialState = ResourceState::ShaderRead;
         gi.debugName = "player indirect light";
         giTexture_ = device_->create_texture(gi, error);
         if (!giTexture_) return false;
         giView_ = device_->create_texture_view({giTexture_, 0U, 1U, 0U, 1U, "player indirect light view"}, error);
-        if (!giView_) return false;
-        {
-            rhi::TextureDesc half = ao;
-            half.format = rhi::TextureFormat::RGBA16Float;
-            half.width = halfWidth(); half.height = halfHeight();
-            half.debugName = "player GI raw";
-            giRaw_ = device_->create_texture(half, error);
-            if (!giRaw_) return false;
-            giRawView_ = device_->create_texture_view({giRaw_, 0U, 1U, 0U, 1U, "player GI raw view"}, error);
-            if (!giRawView_) return false;
-            for (std::size_t i = 0; i < 2U; ++i) {
-                half.debugName = "player GI history";
-                giHistory_[i] = device_->create_texture(half, error);
-                if (!giHistory_[i]) return false;
-                giHistoryViews_[i] = device_->create_texture_view({giHistory_[i], 0U, 1U, 0U, 1U, "player GI history view"}, error);
-                if (!giHistoryViews_[i]) return false;
-            }
-            historyValid_ = false;
+        return static_cast<bool>(giView_);
+    }
+
+    bool ensure_gi_traced_targets(std::string* error) {
+        if (giRaw_ && giRawView_ && giHistory_[0] && giHistory_[1]) return true;
+        rhi::TextureDesc half;
+        half.format = rhi::TextureFormat::RGBA16Float;
+        half.width = halfWidth(); half.height = halfHeight();
+        half.usage = rhi::TextureUsage::RenderTarget | rhi::TextureUsage::Sampled;
+        half.initialState = ResourceState::ShaderRead;
+        half.debugName = "player GI raw";
+        giRaw_ = device_->create_texture(half, error);
+        if (!giRaw_) return false;
+        giRawView_ = device_->create_texture_view({giRaw_, 0U, 1U, 0U, 1U, "player GI raw view"}, error);
+        if (!giRawView_) return false;
+        for (std::size_t i = 0; i < 2U; ++i) {
+            half.debugName = "player GI history";
+            giHistory_[i] = device_->create_texture(half, error);
+            if (!giHistory_[i]) return false;
+            giHistoryViews_[i] = device_->create_texture_view({giHistory_[i], 0U, 1U, 0U, 1U, "player GI history view"}, error);
+            if (!giHistoryViews_[i]) return false;
         }
+        historyValid_ = false;
+        return rebuild_ao_group(error);
+    }
+
+    bool ensure_rc_targets(std::string* error) {
+        if (rcTextures_[0] && rcViews_[0]) return true;
         for (std::size_t level = 0; level < kRcLevels; ++level) {
             const std::uint32_t spacing = kRcBaseSpacing << level;
             const std::uint32_t dirRes = kRcBaseDirections << level;
-            rhi::TextureDesc rc = ao;
+            rhi::TextureDesc rc;
             rc.format = rhi::TextureFormat::RGBA16Float;
-            rc.width = ((width + spacing - 1U) / spacing) * dirRes;
-            rc.height = ((height + spacing - 1U) / spacing) * dirRes;
+            rc.width = ((width_ + spacing - 1U) / spacing) * dirRes;
+            rc.height = ((height_ + spacing - 1U) / spacing) * dirRes;
+            rc.usage = rhi::TextureUsage::RenderTarget | rhi::TextureUsage::Sampled;
+            rc.initialState = ResourceState::ShaderRead;
             rc.debugName = "player radiance cascade";
             rcTextures_[level] = device_->create_texture(rc, error);
             if (!rcTextures_[level]) return false;
             rcViews_[level] = device_->create_texture_view({rcTextures_[level], 0U, 1U, 0U, 1U, "player rc view"}, error);
             if (!rcViews_[level]) return false;
         }
-        if (!rebuild_ao_group(error)) return false;
-        if (options_.temporalAntiAliasing && !create_aa_targets(error)) return false;
-        frame_.width = width; frame_.height = height;
-        frame_.pixels.assign(static_cast<std::size_t>(width) * height * 4U, 0U);
-        rendered_ = captured_ = unread_ = false;
-        return true;
+        return rebuild_ao_group(error);
     }
 
     void window_resized(std::uint32_t drawableWidth, std::uint32_t drawableHeight) override {
@@ -1557,6 +1593,7 @@ public:
     bool record_rtp_volume(const rtp::RtpVolumeView& volume, const RenderEnvironment& environment,
                            const CameraFrame& camera, std::string* error) {
         if (shader_blobs::player_rtp_volume_ps().empty()) return true;
+        if (!ensure_rtp_target(error)) return false;
         if (!rtpPipeline_) {
             rhi::BindGroupLayoutDesc layout;
             layout.debugName = "player RTP volume layout";
@@ -1809,6 +1846,7 @@ public:
         for(unsigned iteration=0;iteration<4;++iteration){const unsigned level=3U-iteration;const auto count=levelQueries[level].size();if(count&&(!run(merges[level],static_cast<std::uint32_t>((count+63U)/64U),&gpuMergeMs)||!run(scatters[level],static_cast<std::uint32_t>((count+63U)/64U),&gpuMergeMs)))return fail();}
         mark("merge", wantGpuTs ? gpuMergeMs : -1.0);
         if(!run(g,static_cast<std::uint32_t>((gather.size()+63U)/64U),&gpuGatherMs))return fail();
+        if(!ensure_gi_target(error))return fail();
         // Full-resolution receiver reconstruction needs the current depth and the
         // existing screen-space camera constants, not the coarse tile's normal.
         auto upsample=stage(shader_blobs::player_split_rc_upsample_cs(),
@@ -2150,24 +2188,28 @@ public:
         const bool forceDebug=debugSurface && std::strcmp(debugSurface,"0")!=0;
         // Strict temporal reuse is limited to fully known, unchanged voxel geometry.
         // Polygon meshes and diagnostic capture still retrace every frame.
-        std::vector<float> splitFrameKey(camera.viewProjection.begin(),camera.viewProjection.end());
-        splitFrameKey.insert(splitFrameKey.end(),{
-            camera.position.x,camera.position.y,camera.position.z,
-            environment.sunDirection.x,environment.sunDirection.y,environment.sunDirection.z,
-            environment.sunIntensity,environment.sunColor.x,environment.sunColor.y,environment.sunColor.z,
-            environment.skyColor.x,environment.skyColor.y,environment.skyColor.z,
-            environment.groundColor.x,environment.groundColor.y,environment.groundColor.z,
-            environment.globalIlluminationIntensity,environment.globalIlluminationMaxDistanceMeters,
-            environment.shadowBiasMeters,environment.shadowMaxDistanceMeters,
-            environment.shadowStrength,
-            static_cast<float>(environment.skyMode==SkyMode::Physical?1:0),
-            static_cast<float>(environment.globalIlluminationMode)
-        });
-        splitFrameKey.insert(splitFrameKey.end(),skyKey_.begin(),skyKey_.end());
-        splitFrameKey.insert(splitFrameKey.end(),weather_.shade.begin(),weather_.shade.end());
-        splitFrameKey.insert(splitFrameKey.end(),weather_.field.begin(),weather_.field.end());
+        std::vector<float> splitFrameKey;
         const char* proxyVisibilityName=std::getenv("DVE_SPLIT_RC_PROXY_NAME");
         const bool hiddenProxy=proxyVisibilityName && *proxyVisibilityName;
+        if (splitExperiment) {
+            splitFrameKey.reserve(camera.viewProjection.size() + 23U + skyKey_.size() + weather_.shade.size() + weather_.field.size());
+            splitFrameKey.insert(splitFrameKey.end(), camera.viewProjection.begin(), camera.viewProjection.end());
+            splitFrameKey.insert(splitFrameKey.end(),{
+                camera.position.x,camera.position.y,camera.position.z,
+                environment.sunDirection.x,environment.sunDirection.y,environment.sunDirection.z,
+                environment.sunIntensity,environment.sunColor.x,environment.sunColor.y,environment.sunColor.z,
+                environment.skyColor.x,environment.skyColor.y,environment.skyColor.z,
+                environment.groundColor.x,environment.groundColor.y,environment.groundColor.z,
+                environment.globalIlluminationIntensity,environment.globalIlluminationMaxDistanceMeters,
+                environment.shadowBiasMeters,environment.shadowMaxDistanceMeters,
+                environment.shadowStrength,
+                static_cast<float>(environment.skyMode==SkyMode::Physical?1:0),
+                static_cast<float>(environment.globalIlluminationMode)
+            });
+            splitFrameKey.insert(splitFrameKey.end(),skyKey_.begin(),skyKey_.end());
+            splitFrameKey.insert(splitFrameKey.end(),weather_.shade.begin(),weather_.shade.end());
+            splitFrameKey.insert(splitFrameKey.end(),weather_.field.begin(),weather_.field.end());
+        }
         const bool reuseSplitFrame=splitExperiment && !forceDebug && !hiddenProxy && splitStaticFrameValid_ &&
             stats_.polygonInstances==0U && stats_.skippedObjects==0U && !grid_.empty() &&
             splitFrameGridRevision_==splitGridRevision_ && splitFrameKey==splitStaticFrameKey_;
@@ -2232,12 +2274,16 @@ public:
         // sun just weights new rays more.
         float historyBlend = 0.12F;
         {
-            const std::vector<float> lightKey{environment.sunIntensity, environment.sunColor.x, environment.sunColor.y,
-                                              environment.sunColor.z, environment.skyColor.x, environment.skyColor.y,
-                                              environment.skyColor.z, environment.groundColor.x, environment.groundColor.y,
-                                              environment.groundColor.z, environment.globalIlluminationIntensity,
-                                              environment.skyMode == SkyMode::Physical ? 1.0F : 0.0F};
-            if (lightKey != giLightKey_) { historyValid_ = false; giLightKey_ = lightKey; }
+            const std::array<float, 12> lightKey{environment.sunIntensity, environment.sunColor.x, environment.sunColor.y,
+                                                 environment.sunColor.z, environment.skyColor.x, environment.skyColor.y,
+                                                 environment.skyColor.z, environment.groundColor.x, environment.groundColor.y,
+                                                 environment.groundColor.z, environment.globalIlluminationIntensity,
+                                                 environment.skyMode == SkyMode::Physical ? 1.0F : 0.0F};
+            if (!giLightKeyValid_ || lightKey != giLightKey_) {
+                historyValid_ = false;
+                giLightKey_ = lightKey;
+                giLightKeyValid_ = true;
+            }
             const Float3 sun = unit(environment.sunDirection, {0.0F, 1.0F, 0.0F});
             const float moved = sun.x * giSunDirection_.x + sun.y * giSunDirection_.y + sun.z * giSunDirection_.z;
             if (moved < 0.9999F) historyBlend = 0.35F;
@@ -2291,6 +2337,12 @@ public:
             constants.gridOrigin = {origin.x, origin.y, origin.z, grid_.cell_meters()};
             constants.gridSize = {static_cast<float>(dims[0]), static_cast<float>(dims[1]), static_cast<float>(dims[2]),
                                   static_cast<float>(coarseOffsetWords_)};
+        }
+        if ((aoOn || contact_[0] > 0.0F) && !ensure_ao_target(error)) return false;
+        if (giCascades && !splitExperiment) {
+            if (!ensure_gi_target(error) || !ensure_rc_targets(error)) return false;
+        } else if (giTraced && !splitExperiment && giTemporalPipeline_ && giUpsamplePipeline_) {
+            if (!ensure_gi_target(error) || !ensure_gi_traced_targets(error)) return false;
         }
         if (!device_->write_buffer(aoConstants_, 0U, std::as_bytes(std::span(&constants, 1U)), error)) return false;
         const rhi::CommandListHandle commands = device_->begin_commands(rhi::QueueKind::Graphics, "player ambient occlusion", error);
@@ -2445,8 +2497,11 @@ public:
         const bool readBack = options_.captureFrames || !options_.skipHeadlessReadback;
         captured_ = false;
         if (options_.temporalAntiAliasing && aaResolved_ != frameIndex_ && !resolve_over_time(error)) return false;
-        if (capture && !tonemap_into(capture_, ResourceState::RenderTarget, options_.temporalAntiAliasing ? aaCopyOffscreen_ : presentPipelineOffscreen_,
-                                     width_, height_, readBack, error, options_.temporalAntiAliasing)) return false;
+        if (capture) {
+            if (!ensure_capture_target(error)) return false;
+            if (!tonemap_into(capture_, ResourceState::RenderTarget, options_.temporalAntiAliasing ? aaCopyOffscreen_ : presentPipelineOffscreen_,
+                              width_, height_, readBack, error, options_.temporalAntiAliasing)) return false;
+        }
         stats_.resolveMilliseconds = milliseconds_since(start);
         if (swapchain_) {
             const auto presentStart = Clock::now();
@@ -2469,8 +2524,10 @@ public:
 
     // Read from the card when someone asks, not after every frame
     [[nodiscard]] const Rgba8Image* readback() const noexcept override {
-        if (!rendered_ || !captured_) return nullptr;
+        if (!rendered_ || !captured_ || !capture_) return nullptr;
         if (unread_) {
+            const std::size_t expectedBytes = static_cast<std::size_t>(frame_.width) * frame_.height * 4U;
+            if (frame_.pixels.size() != expectedBytes) frame_.pixels.resize(expectedBytes);
             std::string why;
             if (!device_->read_texture(capture_, 0U, 0U, std::as_writable_bytes(std::span(frame_.pixels)), static_cast<std::size_t>(frame_.width) * 4U, &why)) {
                 std::fprintf(stderr, "dve_player: cannot read the frame back: %s\n", why.c_str()); return nullptr;
@@ -3139,8 +3196,8 @@ private:
             std::size_t slot = slots_[0].formation == formation ? 0U : slots_[1].formation == formation ? 1U : 2U;
             if (slot == 2U) slot = !slots_[0].formation || (slots_[1].formation && sky == &sky_now_ && !(turning() && slots_[0].formation == formation_of(sky_past_, eye))) || (sky != &sky_now_ && slots_[1].formation == wanted) ? 0U : 1U;
             Slot& s = slots_[slot]; auto baked = std::find_if(bakedFields_.begin(), bakedFields_.end(), [&](const auto& b) { return b.first == *formation; });
-            if (baked == bakedFields_.end()) { // the oldest goes when there are many
-                if (bakedFields_.size() >= 5U) bakedFields_.pop_front();
+            if (baked == bakedFields_.end()) { // keep only the 2 active sky formation slots resident
+                if (bakedFields_.size() >= 2U) bakedFields_.pop_front();
                 bakedFields_.emplace_back(*formation, make_cloud_field(formation->formation, 0U, formation->seed)); baked = std::prev(bakedFields_.end());
             }
             const std::vector<float>& field = baked->second;
@@ -3165,6 +3222,9 @@ private:
             shape = {};
         }
         slots_ = {};
+        bakedFields_.clear();
+        std::vector<std::uint16_t>().swap(fieldTexels_);
+        std::vector<std::uint16_t>().swap(sunTexels_);
     }
 
     void drop_present_groups() {
@@ -3176,11 +3236,12 @@ private:
         if (presentGroup_) device_->before_reuse();
         drop_present_groups();
         if (!ensure_no_shapes(error)) return false;
-        presentGroup_ = present_group(hdrView_, presentConstants_, rtpView_, error);
-        composeGroup_ = present_group(hdrView_, composeConstants_, rtpView_, error);
+        const rhi::TextureViewHandle overView = rtpView_ ? rtpView_ : rcDummyView_;
+        presentGroup_ = present_group(hdrView_, presentConstants_, overView, error);
+        composeGroup_ = present_group(hdrView_, composeConstants_, overView, error);
         if (!presentGroup_ || !composeGroup_) return false;
         if (cloudView_) for (std::size_t i = 0; i < cloudGroups_.size(); ++i)
-            if (!(cloudGroups_[i] = present_group(hdrView_, cloudConstants_[i % 3U], rtpView_, error, i == 0U ? cloudView_ : i == 2U ? cloudWorkView_ : rtpView_))) return false;
+            if (!(cloudGroups_[i] = present_group(hdrView_, cloudConstants_[i % 3U], overView, error, i == 0U ? cloudView_ : i == 2U ? cloudWorkView_ : overView))) return false;
         return true;
     }
 
@@ -3215,11 +3276,11 @@ private:
                          {5U, {}, aerialInscatterView_, 0U, 0U, aerialSampler_},
                          {6U, {}, over, 0U, 0U, presentSampler_},
                          {7U, {}, fog_->view(), 0U, 0U, presentSampler_},
-                         {8U, {}, sky ? sky : cloudView_ ? cloudView_ : rtpView_, 0U, 0U, presentSampler_},
+                         {8U, {}, sky ? sky : cloudView_ ? cloudView_ : over, 0U, 0U, presentSampler_},
                          {9U, {}, atlas_.valid() ? atlas_.depthAtlasView : depthView_, 0U, 0U, depthSampler_},
                          {10U, {}, atlas_.valid() ? atlas_.dynamicDepthAtlasView : depthView_, 0U, 0U, depthSampler_},
                          {11U, {}, shapes_[0].view, 0U, 0U, shapesSampler_}, {12U, {}, shapes_[1].view, 0U, 0U, shapesSampler_}, {13U, {}, shapes_[2].view, 0U, 0U, shapesSampler_},
-                         {14U, {}, lightning_ && lightning_->view() ? lightning_->view() : rtpView_, 0U, 0U, presentSampler_}};
+                         {14U, {}, lightning_ && lightning_->view() ? lightning_->view() : over, 0U, 0U, presentSampler_}};
         return device_->create_bind_group(group, error);
     }
 
@@ -3371,7 +3432,7 @@ private:
         frame.inverseViewProjection = invert(camera.viewProjection);
         frame.eye = camera.position; frame.forward = camera.forward;
         frame.light = light; frame.volume = rtpActive_;
-        frame.hdr = hdr_; frame.depth = depth_; frame.depthView = depthView_; frame.volumeView = rtpView_;
+        frame.hdr = hdr_; frame.depth = depth_; frame.depthView = depthView_; frame.volumeView = rtpView_ ? rtpView_ : rcDummyView_;
         if (atlas_.valid()) frame.shadowMaps = {atlas_.depthAtlas, atlas_.dynamicDepthAtlas};
         frame.colorSampler = presentSampler_; frame.depthSampler = depthSampler_; frame.triangleIndices = triangleIndices_;
         frame.compose = composePipeline_; frame.composeGroup = composeGroup_;
@@ -3648,8 +3709,15 @@ private:
         for (auto& pic : guidePictures_) std::vector<std::uint16_t>().swap(pic);
         std::vector<float>().swap(guideDepth_);
         denoiserScratch_ = {};
+        std::vector<std::uint8_t>().swap(frame_.pixels);
+        bakedFields_.clear();
+        std::vector<std::uint16_t>().swap(fieldTexels_);
+        std::vector<std::uint16_t>().swap(sunTexels_);
         if (crystals_) crystals_->destroy_targets();
         std::string ignored;
+        for (const auto& entry : splitBufferCache_)
+            if (entry.second.buffer) (void)device_->destroy_buffer(entry.second.buffer, &ignored);
+        splitBufferCache_.clear();
         destroy_aa_targets();
         if (aoGroup_) (void)device_->destroy_bind_group(aoGroup_, &ignored);
         if (aoView_) (void)device_->destroy_texture_view(aoView_, &ignored);
@@ -3830,7 +3898,8 @@ private:
     std::uint32_t coarseOffsetWords_{};   // where the block occupancy bytes start in the grid buffer
     bool historyValid_{};
     bool giDenoiserWasEnabled_{};
-    std::vector<float> giLightKey_;
+    std::array<float, 12> giLightKey_{};
+    bool giLightKeyValid_{};
     Float3 giSunDirection_{0.0F, 1.0F, 0.0F};
     Matrix previousViewProjection_{};
     Float3 previousCamera_{};

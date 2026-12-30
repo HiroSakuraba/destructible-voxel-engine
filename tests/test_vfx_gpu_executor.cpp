@@ -103,6 +103,12 @@ int main(int argc, char** argv) {
         std::cerr << "FAIL: expected 24 death events and 0 alive particles on frame 2\n";
         return 1;
     }
+    const auto stats = device.statistics();
+    if (stats.commandListsSubmitted != 2U) {
+        std::cerr << "FAIL: expected 1 batched command-list submit per VFX step (got "
+                  << stats.commandListsSubmitted << ")\n";
+        return 1;
+    }
 
     std::cout << "vfx gpu executor tests passed\n";
     return 0;

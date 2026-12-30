@@ -49,7 +49,11 @@ VfxGpuExecutor::VfxGpuExecutor(rhi::IDevice& device) : device_(device) {}
 VfxGpuExecutor::~VfxGpuExecutor() { shutdown(); }
 
 void VfxGpuExecutor::shutdown() noexcept {
-    if (group_) { (void)device_.destroy_bind_group(group_); group_ = {}; }
+    for (auto& g : passGroups_) {
+        if (g) { (void)device_.destroy_bind_group(g); g = {}; }
+    }
+    passGroups_.clear();
+    std::vector<std::byte>().swap(constantStaging_);
     if (pipeline_) { (void)device_.destroy_compute_pipeline(pipeline_); pipeline_ = {}; }
     if (layout_) { (void)device_.destroy_bind_group_layout(layout_); layout_ = {}; }
     if (constants_) { (void)device_.destroy_buffer(constants_); constants_ = {}; }
@@ -94,7 +98,10 @@ bool VfxGpuExecutor::initialize(const VfxGpuFramePlan& plan,
 
     using BU = rhi::BufferUsage;
     const auto storageRW = BU::Storage | BU::CopySource | BU::CopyDestination;
-    constants_ = make_buf(sizeof(GpuVfxConstants), BU::Constant | BU::CopyDestination,
+    const std::size_t uboAlign = std::max<std::size_t>(256U, device_.capabilities().minUniformBufferOffsetAlignment);
+    constantStride_ = ((sizeof(GpuVfxConstants) + uboAlign - 1U) / uboAlign) * uboAlign;
+    const std::size_t dispatchCount = std::max<std::size_t>(plan_.dispatches.size(), 1U);
+    constants_ = make_buf(dispatchCount * constantStride_, BU::Constant | BU::CopyDestination,
                           rhi::MemoryDomain::Upload, rhi::ResourceState::ShaderRead, "vfx_constants");
     particles_ = make_buf(static_cast<std::size_t>(plan_.maximumParticles) * sizeof(GpuVfxParticle),
                           storageRW, rhi::MemoryDomain::DeviceLocal, rhi::ResourceState::ShaderWrite,
@@ -150,19 +157,24 @@ bool VfxGpuExecutor::initialize(const VfxGpuFramePlan& plan,
     pipeline_ = device_.create_compute_pipeline(pd, error);
     if (!pipeline_) { shutdown(); return false; }
 
-    rhi::BindGroupDesc gd{};
-    gd.layout = layout_;
-    gd.debugName = "vfx_gpu_group";
-    gd.entries = {
-        {0U, constants_, {}, 0U, sizeof(GpuVfxConstants), {}},
-        {1U, particles_, {}, 0U, static_cast<std::size_t>(plan_.maximumParticles) * sizeof(GpuVfxParticle), {}},
-        {2U, counters_, {}, 0U, 4U * sizeof(std::uint32_t), {}},
-        {3U, aliveIndices_, {}, 0U, static_cast<std::size_t>(plan_.maximumParticles) * sizeof(std::uint32_t), {}},
-        {4U, events_, {}, 0U, static_cast<std::size_t>(eventCapacity_) * 16U, {}},
-        {5U, indirectArgs_, {}, 0U, 4U * sizeof(std::uint32_t), {}},
-    };
-    group_ = device_.create_bind_group(gd, error);
-    if (!group_) { shutdown(); return false; }
+    passGroups_.reserve(plan_.dispatches.size());
+    for (std::size_t i = 0U; i < plan_.dispatches.size(); ++i) {
+        rhi::BindGroupDesc gd{};
+        gd.layout = layout_;
+        gd.debugName = "vfx_gpu_group";
+        gd.entries = {
+            {0U, constants_, {}, i * constantStride_, sizeof(GpuVfxConstants), {}},
+            {1U, particles_, {}, 0U, static_cast<std::size_t>(plan_.maximumParticles) * sizeof(GpuVfxParticle), {}},
+            {2U, counters_, {}, 0U, 4U * sizeof(std::uint32_t), {}},
+            {3U, aliveIndices_, {}, 0U, static_cast<std::size_t>(plan_.maximumParticles) * sizeof(std::uint32_t), {}},
+            {4U, events_, {}, 0U, static_cast<std::size_t>(eventCapacity_) * 16U, {}},
+            {5U, indirectArgs_, {}, 0U, 4U * sizeof(std::uint32_t), {}},
+        };
+        auto group = device_.create_bind_group(gd, error);
+        if (!group) { shutdown(); return false; }
+        passGroups_.push_back(group);
+    }
+    constantStaging_.assign(plan_.dispatches.size() * constantStride_, std::byte{0});
     return true;
 }
 
@@ -202,18 +214,36 @@ bool VfxGpuExecutor::step(const VfxGpuStepParams& params,
     // sortCount cannot hang the GPU (particles past the cap stay unsorted).
     c.sortCount = std::min({params.sortCount, plan_.maximumParticles, 2048U});
 
-    for (const auto& d : plan_.dispatches) {
-        c.passKind = static_cast<std::uint32_t>(d.pass);
-        if (!device_.write_buffer(constants_, 0U, std::as_bytes(std::span(&c, 1U)), error)) return false;
-        auto cmd = device_.begin_commands(rhi::QueueKind::Compute, "vfx_gpu_pass", error);
-        if (!cmd ||
-            !device_.bind_compute_bind_group(cmd, 0U, group_, error) ||
+    // Pack all pass constants into one upload and record every dispatch in a single command list
+    // separated by compute-to-compute storage buffer barriers (1 GPU submit instead of 7).
+    constantStaging_.assign(plan_.dispatches.size() * constantStride_, std::byte{0});
+    for (std::size_t i = 0U; i < plan_.dispatches.size(); ++i) {
+        c.passKind = static_cast<std::uint32_t>(plan_.dispatches[i].pass);
+        std::memcpy(constantStaging_.data() + i * constantStride_, &c, sizeof(GpuVfxConstants));
+    }
+    if (!device_.write_buffer(constants_, 0U, constantStaging_, error)) return false;
+
+    auto cmd = device_.begin_commands(rhi::QueueKind::Compute, "vfx_gpu_step", error);
+    if (!cmd) return false;
+    const std::array<rhi::BufferHandle, 5> storageBuffers{
+        particles_, counters_, aliveIndices_, events_, indirectArgs_};
+    for (std::size_t i = 0U; i < plan_.dispatches.size(); ++i) {
+        if (i > 0U) {
+            for (const rhi::BufferHandle buf : storageBuffers) {
+                if (!device_.transition_buffer(cmd, buf, rhi::ResourceState::ShaderWrite,
+                                               rhi::ResourceState::ShaderWrite, error)) {
+                    return false;
+                }
+            }
+        }
+        const auto& d = plan_.dispatches[i];
+        if (!device_.bind_compute_bind_group(cmd, 0U, passGroups_[i], error) ||
             !device_.dispatch(cmd, pipeline_, d.groupsX, d.groupsY, d.groupsZ, error)) {
             return false;
         }
-        const auto fence = device_.submit(cmd, error);
-        if (!fence || !device_.wait(fence, error)) return false;
     }
+    const auto fence = device_.submit(cmd, error);
+    if (!fence || !device_.wait(fence, error)) return false;
 
     if (outTelemetry) {
         std::array<std::uint32_t, 4> counters{};

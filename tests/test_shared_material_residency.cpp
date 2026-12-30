@@ -202,6 +202,23 @@ int main() {
         CHECK(shared.samplerResourceCount == 0U);
         CHECK(shared.assetEvictions == 1U);
 
+        // Cross-asset sampler deduplication: two distinct assets with identical sampler parameters
+        // must share a single RHI sampler object until both assets are released.
+        auto assetA = make_asset();
+        auto assetB = make_asset();
+        assetB.contentHash = assetA.contentHash ^ 0x55AA55AA55AA55AAULL;
+        const auto samplersBeforeDedup = device.statistics().samplersCreated;
+        CHECK(residency.retain_asset(assetA.contentHash, &error));
+        CHECK(residency.retain_asset(assetB.contentHash, &error));
+        dve::rhi::SamplerHandle sampA{}, sampB{};
+        CHECK(residency.ensure_sampler(assetA, 0U, sampA, &error));
+        CHECK(residency.ensure_sampler(assetB, 0U, sampB, &error));
+        CHECK(sampA && sampA == sampB);
+        CHECK(device.statistics().samplersCreated == samplersBeforeDedup + 1U);
+        CHECK(residency.release_asset(assetA.contentHash, &error));
+        CHECK(device.statistics().samplersDestroyed < device.statistics().samplersCreated);
+        CHECK(residency.release_asset(assetB.contentHash, &error));
+
         shadowTable.clear();
         mainTable.clear();
         CHECK(device.destroy_sampler(comparisonSampler, &error));

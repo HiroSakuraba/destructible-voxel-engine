@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <span>
 #include <string>
+#include <vector>
 
 #include "dve/rhi/device.hpp"
 #include "dve/types.hpp"
@@ -68,7 +69,9 @@ private:
     std::uint32_t eventCapacity_{1024U};
     rhi::BindGroupLayoutHandle layout_;
     rhi::ComputePipelineHandle pipeline_;
-    rhi::BindGroupHandle group_;
+    std::vector<rhi::BindGroupHandle> passGroups_;
+    std::size_t constantStride_{256U};
+    std::vector<std::byte> constantStaging_;
     rhi::BufferHandle constants_;
     rhi::BufferHandle particles_;
     rhi::BufferHandle counters_;

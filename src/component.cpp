@@ -390,6 +390,62 @@ ComponentTypeRegistry ComponentTypeRegistry::make_default() {
          {"particle_size", 0.15, false, false, "Particle Size (m)"},
          {"sort_transparent", true, false, false, "Back-to-Front Sort"},
          {"gpu_execute", true, false, false, "Execute on GPU"}}}, &ignored);
+    (void)registry.register_type({
+        "dve.openpbr_material", "OpenPBR Surface Material", false,
+        {{"base_metalness", 0.0, false, false, "Metalness (0..1)"},
+         {"specular_roughness", 0.3, false, false, "Roughness (0..1)"},
+         {"specular_anisotropy", 0.0, false, false, "Anisotropy (0..1)"},
+         {"specular_ior", 1.5, false, false, "Dielectric IOR"},
+         {"thin_film_weight", 0.0, false, false, "Thin-Film Weight"},
+         {"thin_film_nm", 400.0, false, false, "Thin-Film Thickness (nm)"},
+         {"coat_weight", 0.0, false, false, "Clearcoat Weight"},
+         {"coat_roughness", 0.05, false, false, "Clearcoat Roughness"},
+         {"fuzz_weight", 0.0, false, false, "Fuzz / Sheen Weight"}}}, &ignored);
+    (void)registry.register_type({
+        "dve.material_painter", "Material Painter Stack", false,
+        {{"bake_resolution", std::int64_t{512}, false, false, "Bake Resolution (px)"},
+         {"smart_mask", std::string{"metal_edge_wear"}, false, false, "Smart Mask Preset"},
+         {"brush_radius", 0.25, false, false, "3D Brush Radius (m)"},
+         {"brush_hardness", 0.6, false, false, "3D Brush Hardness"},
+         {"mirror_x", false, false, false, "Mirror X Symmetry"}}}, &ignored);
+    (void)registry.register_type({
+        "dve.restir_path_tracer", "ReSTIR Path Tracer Volume", false,
+        {{"initial_candidates", std::int64_t{8}, false, false, "Initial Light Candidates"},
+         {"spatial_neighbors", std::int64_t{4}, false, false, "Spatial Reuse Neighbors"},
+         {"max_bounces", std::int64_t{3}, false, false, "Max GI Bounces"},
+         {"min_spp", std::int64_t{1}, false, false, "Min Adaptive SPP"},
+         {"max_spp", std::int64_t{4}, false, false, "Max Adaptive SPP"},
+         {"radiance_cache_cell_m", 0.25, false, false, "Radiance Cache Base Cell (m)"},
+         {"enable_oidn_guides", true, false, false, "Export OIDN3 Albedo/Normal Guides"}}}, &ignored);
+    (void)registry.register_type({
+        "dve.camera_rig_weights", "Weighted Cinema Camera Rig", false,
+        {{"mount", std::string{"shoulder_rig"}, false, false, "Mount Profile (18 rigs)"},
+         {"lens", std::string{"standard_50mm"}, false, false, "Cinema Lens Preset"},
+         {"framing", std::string{"medium_shot"}, false, false, "Shot Framing Size"},
+         {"handoff_seconds", 0.5, false, false, "Rig Handoff Blend (s)"}}}, &ignored);
+    (void)registry.register_type({
+        "dve.whitewater_emitter", "Whitewater & Wake Emitter", false,
+        {{"max_particles", std::int64_t{8192}, false, false, "Max Whitewater Particles"},
+         {"crest_threshold", 0.35, false, false, "Breaking Crest Threshold"},
+         {"bubble_buoyancy", 3.8, false, false, "Bubble Buoyancy (m/s^2)"},
+         {"foam_decay", 0.35, false, false, "Foam Decay Rate (1/s)"},
+         {"wet_rock_dry_rate", 0.08, false, false, "Wet Rock Dry Rate (1/s)"}}}, &ignored);
+    (void)registry.register_type({
+        "dve.terrain_locomotion", "Terrain Locomotion Rig", false,
+        {{"preset", std::string{"biped"}, false, false, "Rig Preset (biped/quadruped)"},
+         {"stride_length", 0.85, false, false, "Base Stride Length (m)"},
+         {"step_height", 0.18, false, false, "Base Step Clearance (m)"},
+         {"stamp_footprints", true, false, false, "Stamp DeformableGround Footprints"}}}, &ignored);
+    (void)registry.register_type({
+        "dve.gaussian_splat_lod", "Gaussian Splat LOD", false,
+        {{"target_count", std::int64_t{10000}, false, false, "Target Splat Budget"},
+         {"min_opacity", 0.02, false, false, "Min Visibility Opacity"},
+         {"spatial_error_threshold", 0.15, false, false, "Moment-Merge Error Threshold"}}}, &ignored);
+    (void)registry.register_type({
+        "dve.fireworks_emitter", "Fireworks Burst Emitter", false,
+        {{"burst_style", std::string{"peony_sphere"}, false, false, "Burst Style (peony/willow/ring/crackle)"},
+         {"fuse_seconds", 1.1, false, false, "Shell Fuse (s)"},
+         {"light_intensity", 18.0, false, false, "Flash Point-Light Intensity"}}}, &ignored);
     register_prototype_components(registry);
     return registry;
 }

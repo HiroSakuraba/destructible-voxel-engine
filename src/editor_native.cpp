@@ -2119,7 +2119,11 @@ void NativeEditorController::refresh_menu_state() noexcept {
         enabled("audio.import", false, kAudioImportUnavailable);
         for (std::string_view id : {"create.polygon", "polygon.create_plane",
                                     "create.deformable_ground", "create.carving_stock",
-                                    "create.vfx_emitter", "create.engine_audio"})
+                                    "create.vfx_emitter", "create.engine_audio",
+                                    "create.openpbr_material", "create.material_painter",
+                                    "create.restir_path_tracer", "create.weighted_camera",
+                                    "create.whitewater_emitter", "create.terrain_locomotion",
+                                    "create.gaussian_splat_lod", "create.fireworks_emitter"})
             enabled(id, !playActive && workspace_.mode() == EditorMode::Edit, kCreatePolygonBlocked);
         const std::string joinReason = voxel_join_disabled_reason();
         enabled("voxel.join", joinReason.empty(), joinReason);
@@ -8597,19 +8601,39 @@ camera_menu_dispatch_complete:
         return true;
     }
     if (actionId == "create.deformable_ground" || actionId == "create.carving_stock" ||
-        actionId == "create.vfx_emitter" || actionId == "create.engine_audio") {
+        actionId == "create.vfx_emitter" || actionId == "create.engine_audio" ||
+        actionId == "create.openpbr_material" || actionId == "create.material_painter" ||
+        actionId == "create.restir_path_tracer" || actionId == "create.weighted_camera" ||
+        actionId == "create.whitewater_emitter" || actionId == "create.terrain_locomotion" ||
+        actionId == "create.gaussian_splat_lod" || actionId == "create.fireworks_emitter") {
         if (workspace_.mode() != EditorMode::Edit || playSession_.active()) {
             set_status(std::string(kCreatePolygonBlocked), true);
             return false;
         }
-        const char* name = actionId == "create.deformable_ground" ? "Deformable Ground"
-                         : actionId == "create.carving_stock"     ? "Carving Stock"
-                         : actionId == "create.vfx_emitter"       ? "GPU Particle Emitter"
-                                                                  : "Engine Audio Emitter";
-        const char* compType = actionId == "create.deformable_ground" ? "dve.deformable_ground"
-                             : actionId == "create.carving_stock"     ? "dve.carving_stock"
-                             : actionId == "create.vfx_emitter"       ? "dve.vfx_emitter"
-                                                                      : "dve.engine_audio";
+        const char* name = actionId == "create.deformable_ground"  ? "Deformable Ground"
+                         : actionId == "create.carving_stock"      ? "Carving Stock"
+                         : actionId == "create.vfx_emitter"        ? "GPU Particle Emitter"
+                         : actionId == "create.engine_audio"       ? "Engine Audio Emitter"
+                         : actionId == "create.openpbr_material"   ? "OpenPBR Surface Object"
+                         : actionId == "create.material_painter"   ? "Material Painter Asset"
+                         : actionId == "create.restir_path_tracer" ? "ReSTIR Path Tracer Volume"
+                         : actionId == "create.weighted_camera"    ? "Weighted Cinema Camera"
+                         : actionId == "create.whitewater_emitter" ? "Whitewater & Wake Emitter"
+                         : actionId == "create.terrain_locomotion" ? "Terrain Locomotion Rig"
+                         : actionId == "create.gaussian_splat_lod" ? "Gaussian Splat LOD"
+                                                                   : "Fireworks Burst Emitter";
+        const char* compType = actionId == "create.deformable_ground"  ? "dve.deformable_ground"
+                             : actionId == "create.carving_stock"      ? "dve.carving_stock"
+                             : actionId == "create.vfx_emitter"        ? "dve.vfx_emitter"
+                             : actionId == "create.engine_audio"       ? "dve.engine_audio"
+                             : actionId == "create.openpbr_material"   ? "dve.openpbr_material"
+                             : actionId == "create.material_painter"   ? "dve.material_painter"
+                             : actionId == "create.restir_path_tracer" ? "dve.restir_path_tracer"
+                             : actionId == "create.weighted_camera"    ? "dve.camera_rig_weights"
+                             : actionId == "create.whitewater_emitter" ? "dve.whitewater_emitter"
+                             : actionId == "create.terrain_locomotion" ? "dve.terrain_locomotion"
+                             : actionId == "create.gaussian_splat_lod" ? "dve.gaussian_splat_lod"
+                                                                       : "dve.fireworks_emitter";
         static const ComponentTypeRegistry registry = ComponentTypeRegistry::make_default();
         std::string compError;
         auto component = make_component_from_schema(compType, 1U, registry, &compError);

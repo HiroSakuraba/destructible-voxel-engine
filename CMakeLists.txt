@@ -117,6 +117,16 @@ add_library(dve_core
     src/terrain_locomotion.cpp
     src/surface_fractal_dither.cpp
     src/lightweight_rigid_solver.cpp
+    src/openpbr_surface.cpp
+    src/material_graph_designer.cpp
+    src/material_painter_core.cpp
+    src/restir_path_tracer.cpp
+    src/camera_rig_weights.cpp
+    src/water_whitewater.cpp
+    src/gaussian_splat_lod.cpp
+    src/stylized_fx_recipes.cpp
+    src/gait_motion_synth.cpp
+    src/symplectic_integrator.cpp
     src/texture_native_cook.cpp
     src/brick.cpp
     src/voxel_object.cpp
@@ -2516,6 +2526,36 @@ if(DVE_BUILD_TESTS)
     add_executable(dve_lightweight_rigid_solver_tests tests/test_lightweight_rigid_solver.cpp)
     target_link_libraries(dve_lightweight_rigid_solver_tests PRIVATE dve::core)
     add_test(NAME dve_lightweight_rigid_solver_tests COMMAND dve_lightweight_rigid_solver_tests)
+    add_executable(dve_openpbr_surface_tests tests/test_openpbr_surface.cpp)
+    target_link_libraries(dve_openpbr_surface_tests PRIVATE dve::core)
+    add_test(NAME dve_openpbr_surface_tests COMMAND dve_openpbr_surface_tests)
+    add_executable(dve_material_graph_designer_tests tests/test_material_graph_designer.cpp)
+    target_link_libraries(dve_material_graph_designer_tests PRIVATE dve::core)
+    add_test(NAME dve_material_graph_designer_tests COMMAND dve_material_graph_designer_tests)
+    add_executable(dve_material_painter_core_tests tests/test_material_painter_core.cpp)
+    target_link_libraries(dve_material_painter_core_tests PRIVATE dve::core)
+    add_test(NAME dve_material_painter_core_tests COMMAND dve_material_painter_core_tests)
+    add_executable(dve_restir_path_tracer_tests tests/test_restir_path_tracer.cpp)
+    target_link_libraries(dve_restir_path_tracer_tests PRIVATE dve::core)
+    add_test(NAME dve_restir_path_tracer_tests COMMAND dve_restir_path_tracer_tests)
+    add_executable(dve_camera_rig_weights_tests tests/test_camera_rig_weights.cpp)
+    target_link_libraries(dve_camera_rig_weights_tests PRIVATE dve::core)
+    add_test(NAME dve_camera_rig_weights_tests COMMAND dve_camera_rig_weights_tests)
+    add_executable(dve_water_whitewater_tests tests/test_water_whitewater.cpp)
+    target_link_libraries(dve_water_whitewater_tests PRIVATE dve::core)
+    add_test(NAME dve_water_whitewater_tests COMMAND dve_water_whitewater_tests)
+    add_executable(dve_gaussian_splat_lod_tests tests/test_gaussian_splat_lod.cpp)
+    target_link_libraries(dve_gaussian_splat_lod_tests PRIVATE dve::core)
+    add_test(NAME dve_gaussian_splat_lod_tests COMMAND dve_gaussian_splat_lod_tests)
+    add_executable(dve_stylized_fx_recipes_tests tests/test_stylized_fx_recipes.cpp)
+    target_link_libraries(dve_stylized_fx_recipes_tests PRIVATE dve::core)
+    add_test(NAME dve_stylized_fx_recipes_tests COMMAND dve_stylized_fx_recipes_tests)
+    add_executable(dve_gait_motion_synth_tests tests/test_gait_motion_synth.cpp)
+    target_link_libraries(dve_gait_motion_synth_tests PRIVATE dve::core)
+    add_test(NAME dve_gait_motion_synth_tests COMMAND dve_gait_motion_synth_tests)
+    add_executable(dve_symplectic_integrator_tests tests/test_symplectic_integrator.cpp)
+    target_link_libraries(dve_symplectic_integrator_tests PRIVATE dve::core)
+    add_test(NAME dve_symplectic_integrator_tests COMMAND dve_symplectic_integrator_tests)
 
     if(TARGET dve_rhi_vulkan)
         add_executable(dve_pso_cache_file_tests tests/test_pipeline_cache_file.cpp)

@@ -251,12 +251,13 @@ public:
         seed_crystal();
     }
 
-    SnowflakeField run(SnowflakeStepper& stepper) {
-        SnowflakeField out;
+    SnowflakeField run(SnowflakeStepper& stepper, int stages = 0, const std::function<void(const SnowflakeField&, int)>& stage = {}) {
         const float reach = 0.5f * static_cast<float>(nx_) * dx_ - 14.0f * dx_;
         const float tall = 0.5f * static_cast<float>(nz_) * dx_ - 8.0f * dx_;
         const float target = std::clamp(dials_.growth, 0.05f, 1.0f);
-        constexpr int batch = 128;
+        const int batch = stages > 0 ? 32 : 128; // finer steps when the growth is being filmed
+        int shown = 0;
+        float first = 0.0f;
         float time = 0.0f, stalled_at = 0.0f;
         bool changed = dials_.change_at <= 0.0f || dials_.change_at >= 1.0f;
         int steps = 0, epoch = 0;
@@ -266,15 +267,20 @@ public:
         measure();
         born_.assign(static_cast<std::size_t>(nx_) * ny_, -1.0f);
         record(0.0f);
+        first = std::max(radius_ / reach, half_height_ / tall);
+        const auto show = [&](float done, int step_count, float when) {
+            while (shown < stages - 1 && done >= first + (target - first) * static_cast<float>(shown) / static_cast<float>(stages - 1)) stage(snapshot(step_count, when), shown++);
+        };
         for (; steps < 96000; steps += batch) {
             const float done = std::max(radius_ / reach, half_height_ / tall);
+            show(done, steps, time);
             if (done >= target) break;
             if (!changed && done >= dials_.change_at * target) {
                 now_ = std::move(next_);
                 stepper.set_surface(now_.lut);
                 changed = true;
             }
-            if (steps % (batch * 40) == 0) {
+            if (steps % (128 * 40) == 0) {
                 if (steps > 0 && radius_ + half_height_ <= stalled_at) break; // too dry to grow any further
                 stalled_at = radius_ + half_height_;
             }
@@ -290,6 +296,13 @@ public:
             record(time);
         }
         measure();
+        const SnowflakeField out = snapshot(steps, time);
+        while (shown < stages) stage(out, shown++); // a crystal that stopped early holds still
+        return out;
+    }
+
+    SnowflakeField snapshot(int steps, float time) const {
+        SnowflakeField out;
         out.dx = dx_;
         out.radius = radius_;
         out.half_height = half_height_;
@@ -557,15 +570,17 @@ void set_snowflake_stepper_factory(std::function<std::unique_ptr<SnowflakeSteppe
     g_factory = std::move(factory);
 }
 
-SnowflakeField grow_snowflake(const SnowflakeDials& dials) {
+SnowflakeField grow_snowflake_in_stages(const SnowflakeDials& dials, int stages, const std::function<void(const SnowflakeField&, int)>& stage) {
     std::unique_ptr<SnowflakeStepper> stepper;
     {
         const std::lock_guard lock(g_factory_mutex);
         if (g_factory) stepper = g_factory();
     }
     if (!stepper) stepper = make_cpu_stepper();
-    return Grower(dials).run(*stepper);
+    return Grower(dials).run(*stepper, stage ? stages : 0, stage);
 }
+
+SnowflakeField grow_snowflake(const SnowflakeDials& dials) { return grow_snowflake_in_stages(dials, 0, {}); }
 
 std::shared_ptr<const SnowflakeField> grown_snowflake(const SnowflakeDials& d) {
     static std::mutex mutex;

@@ -19,7 +19,7 @@ struct Card {
     BindGroupLayoutHandle layout{};
     BindGroupLayoutHandle picture_layout{};
     ComputePipelineHandle flux{}, update{}, picture{}, photons{};
-    std::mutex busy{};
+    std::recursive_mutex busy{}; // recursive: a film draws the crystal while it is still growing
     std::string error{};
 
     bool ready() {
@@ -127,7 +127,7 @@ public:
 
 private:
     Card& card_;
-    std::unique_lock<std::mutex> lock_;
+    std::unique_lock<std::recursive_mutex> lock_;
     std::size_t cells_{0};
     BufferHandle params_{}, phi_[2]{}, u_[2]{}, flux_{}, lut_{}, air_{};
     BindGroupHandle groups_[2]{};
@@ -175,10 +175,12 @@ void picture_snowflake(const SnowflakeField& f, const IcePicture& v, std::vector
     q.samples = std::clamp(v.gem ? 6 : v.samples, 1, 6);
     q.gem = v.gem ? 1 : 0;
     q.fire = std::clamp(v.fire, 0.0f, 1.0f);
-    const float wide = std::max(f.radius / f.dx, 8.0f);
-    q.floor_z = -(f.half_height / f.dx + 0.75f * wide);
+    const float wide = std::max(v.frame_radius > 0.0f ? v.frame_radius : f.radius / f.dx, 8.0f);
+    q.floor_z = -((v.frame_half > 0.0f ? v.frame_half : f.half_height / f.dx) + 0.75f * wide);
     q.floor_half = 1.9f * wide;
     q.view_height = v.view_height;
+    q.pad0 = v.pan_right;
+    q.pad1 = v.pan_down;
     for (int i = 0; i < 3; ++i) q.backdrop[i] = std::clamp(v.backdrop[i], 0.0f, 4.0f);
     const auto unit = [](float* a) { const float l = std::sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]); for (int i = 0; i < 3; ++i) a[i] /= std::max(l, 1.0e-6f); };
     for (int i = 0; i < 3; ++i) q.back[i] = v.toward_camera[i];
@@ -219,7 +221,7 @@ void picture_snowflake(const SnowflakeField& f, const IcePicture& v, std::vector
     };
     if (v.gem) // first the lamp's light on the velvet, one colour after another
         for (q.sample = 0; q.sample < 3; ++q.sample)
-            for (q.row0 = 0; q.row0 < 1536; q.row0 += 64) strip(card.photons, 1536U / 8U, caustic);
+            for (q.row0 = 0; q.row0 < 2048; q.row0 += 64) strip(card.photons, 2048U / 8U, caustic);
     for (q.sample = 0; q.sample < q.samples * q.samples; ++q.sample)
         for (q.row0 = 0; q.row0 < q.height; q.row0 += 64) strip(card.picture, static_cast<std::uint32_t>((q.width + 7) / 8), sum);
     std::vector<float> light(pixels * 4U);

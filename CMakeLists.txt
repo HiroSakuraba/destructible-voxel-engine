@@ -2309,6 +2309,8 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
                 endif()
             endforeach()
 
+        add_executable(dve_snowflake_timelapse apps/dve_snowflake_timelapse.cpp)
+        target_link_libraries(dve_snowflake_timelapse PRIVATE dve::core dve::cryo_gpu)
             # Game and film pictures for the solid graph editor, which looks for them in render/
             if(WIN32 AND TARGET dve_solid_graph_editor AND TARGET dve_rhi_vulkan)
                 set(_crystal_dir "${CMAKE_CURRENT_SOURCE_DIR}/shaders/crystal")

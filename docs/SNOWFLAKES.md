@@ -32,6 +32,11 @@ The same dials always give the same crystal. Files to open in the editor: `snowf
   traced through the ice first, so the velvet shows real caustics.
 * **Draft and game looks, voxels, exports**: the crystal as an ordinary solid, like every other node.
 
+## Films of the growth
+
+`dve_snowflake_timelapse <folder> --frames 120 --size 1080 gem=1 humidity=1 flutter=1` draws the crystal at even steps of
+size during one growth run, with the frame held still. Turn the frames into a video with ffmpeg.
+
 ## The grid
 
 Each layer is grown on a honeycomb lattice, so every cell has six neighbours 60 degrees apart and no arm is favoured.

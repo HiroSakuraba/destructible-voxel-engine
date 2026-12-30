@@ -68,6 +68,10 @@ void set_snowflake_stepper_factory(std::function<std::unique_ptr<SnowflakeSteppe
 
 [[nodiscard]] SnowflakeField grow_snowflake(const SnowflakeDials& dials);
 
+/// Grows one crystal and hands `stage` the crystal as it stands, `stages` times, at even steps of size from the seed to
+/// the finished flake (the last call is the finished one). For films of the growth.
+[[nodiscard]] SnowflakeField grow_snowflake_in_stages(const SnowflakeDials& dials, int stages, const std::function<void(const SnowflakeField&, int)>& stage);
+
 /// A plate as photographed: `thickness` squeezes it along c (1 = as grown), and `ridges` raises the rib down each arm
 /// and the terraces left by each spell of richer air, which this grid is too coarse to grow by itself. Columns keep their shape.
 /// `rime` freezes cloud droplets onto the crystal; `second` > 0 sets a second plate that wide above the first, on a stem,

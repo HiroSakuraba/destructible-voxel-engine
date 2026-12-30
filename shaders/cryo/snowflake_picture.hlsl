@@ -6,8 +6,8 @@ struct Params {
     int3 n; int width;
     int height; int row0; int sample; int samples;
     float3 right; float view_height;
-    float3 up; float pad0;
-    float3 back; float pad1;       // towards the camera
+    float3 up; float pan_right;
+    float3 back; float pan_down;       // towards the camera
     float3 backdrop; float pad2;   // linear light
     int gem; float fire; float floor_z; float floor_half;   // the gem shot: velvet under the crystal
 };
@@ -18,7 +18,7 @@ struct Params {
 
 static const float kIce = 1.31f;
 static const int kFloor = 512;     // caustic map, each way
-static const int kPhotons = 1536;  // rays from the lamp, each way: nine to a place
+static const int kPhotons = 2048;  // rays from the lamp, each way: sixteen to a place
 static const float3 kLamp = float3(-0.46f, 0.38f, 0.80f);   // towards the lamp of the gem shot, in the crystal's axes
 
 // Red bends least and blue most. Real ice splits them very little; `fire` widens it, as a jeweller's light would
@@ -110,17 +110,19 @@ float3 floor_light(Params q, float3 at) {
         got = 0.0f;
         int2 i = int2(f);
         float2 t = f - float2(i);
+        float weights = 0.0f;
         for (int dy = -1; dy <= 2; ++dy)
             for (int dx = -1; dx <= 2; ++dx) {   // a smooth spread of the neighbouring places, against speckle
-                float w = max(0.0f, 2.0f - abs(float(dx) - t.x)) * max(0.0f, 2.0f - abs(float(dy) - t.y)) / 16.0f;
+                float w = max(0.0f, 1.5f - abs(float(dx) - t.x)) * max(0.0f, 1.5f - abs(float(dy) - t.y));
+                weights += w;
                 int base = (i.y + dy) * kFloor + i.x + dx;
                 got += w * float3(g_caustic[base], g_caustic[kFloor * kFloor + base], g_caustic[2 * kFloor * kFloor + base]);
             }
-        got /= 256.0f * float(kPhotons) * kPhotons / (float(kFloor) * kFloor);
+        got /= weights * 256.0f * float(kPhotons) * kPhotons / (float(kFloor) * kFloor);
     }
     float pool = exp(-1.3f * dot(at.xy, at.xy) / (q.floor_half * q.floor_half));
     // the lamp's share is what the ice let through or gathered; gathered light is bright
-    return q.backdrop * (0.12f + 2.2f * pool * got * got);
+    return q.backdrop * (0.10f + 2.0f * pool * got * got * (0.6f + 0.4f * got));
 }
 
 float3 surroundings(Params q, float3x3 cam, float3 o, float3 d, float2 uv) {
@@ -136,6 +138,16 @@ float3 surroundings(Params q, float3x3 cam, float3 o, float3 d, float2 uv) {
     c += float3(1.00f, 0.65f, 0.30f) * 14.0f * spot(d, float3(0.75f, 0.15f, 0.65f), 40.0f);
     c += float3(0.30f, 0.60f, 1.00f) * 16.0f * spot(d, float3(-0.05f, -0.70f, 0.70f), 40.0f);
     c += float3(0.95f, 0.97f, 1.00f) * 5.0f * spot(d, float3(0.20f, -0.15f, 0.97f), 70.0f);
+    // strip lamps broken into lengths, at the heights the sloped ridges and steps mirror: each draws a fine bright line.
+    // Ice mirrors only a fiftieth of what meets it head on, so these are very bright
+    float turn = atan2(d.y, d.x);
+    float high = smoothstep(0.62f, 0.70f, d.z) * (1.0f - smoothstep(0.80f, 0.88f, d.z));
+    float side = smoothstep(0.20f, 0.30f, d.z) * (1.0f - smoothstep(0.42f, 0.52f, d.z));
+    float low = max(0.0f, 1.0f - abs(d.z + 0.45f) / 0.08f);
+    c += float3(0.85f, 0.93f, 1.00f) * 40.0f * high * smoothstep(0.45f, 0.85f, sin(3.0f * turn + 0.7f));
+    c += float3(1.00f, 0.68f, 0.35f) * 30.0f * high * smoothstep(0.6f, 0.9f, sin(3.0f * turn + 3.6f));
+    c += float3(0.45f, 0.70f, 1.00f) * 14.0f * side * smoothstep(0.3f, 0.8f, sin(5.0f * turn - 1.1f));
+    c += float3(0.55f, 0.80f, 1.00f) * 3.0f * low * smoothstep(0.0f, 0.6f, sin(4.0f * turn - 1.1f));
     if (d.z < -0.02f) return c + floor_light(q, o + d * ((q.floor_z - o.z) / d.z));
     return c + float3(0.010f, 0.012f, 0.020f);
 }
@@ -249,7 +261,7 @@ void PictureMain(uint3 id : SV_DispatchThreadID) {
     float2 jitter = (float2(q.sample % side, q.sample / side) + 0.5f) / side;
     float2 uv = (float2(px) + jitter) / float2(q.width, q.height) - 0.5f;
     float reach = length(float3(q.n)) * 0.5f + 4.0f;
-    float3 o = q.right * (uv.x * q.view_height * q.width / q.height) - q.up * (uv.y * q.view_height) + q.back * reach;
+    float3 o = q.right * (uv.x * q.view_height * q.width / q.height + q.pan_right) - q.up * (uv.y * q.view_height + q.pan_down) + q.back * reach;
     int at = px.y * q.width + px.x;
     float3 c;
     if (q.gem != 0 && q.fire > 0.0f) {
@@ -259,6 +271,6 @@ void PictureMain(uint3 id : SV_DispatchThreadID) {
         c = 3.0f * keep * shade(q, o, -q.back, 2.0f * reach, float2(uv.x, -uv.y), index_of(q, channel));
     } else
         c = shade(q, o, -q.back, 2.0f * reach, float2(uv.x, -uv.y), kIce);
-    if (q.gem != 0) c = min(c, 7.0f); // a lone ray that hit a lamp would otherwise sparkle as noise
+    if (q.gem != 0) c = min(c, 4.0f); // a lone ray that hit a lamp would otherwise sparkle as noise
     g_sum[at] = q.sample == 0 ? float4(c, 1.0f) : g_sum[at] + float4(c, 1.0f);
 }

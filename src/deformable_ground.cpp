@@ -197,10 +197,14 @@ bool DeformableGround::query(float worldX, float worldZ, GroundQueryResult& out)
     if (!(u >= -epsU && v >= -epsV && u <= maxU + epsU && v <= maxV + epsV)) {
         return false;
     }
-    const auto i = std::min(cols_ - 2U, static_cast<std::uint32_t>(std::floor(u)));
-    const auto j = std::min(rows_ - 2U, static_cast<std::uint32_t>(std::floor(v)));
-    const float a = std::clamp(u - static_cast<float>(i), 0.0F, 1.0F);
-    const float b = std::clamp(v - static_cast<float>(j), 0.0F, 1.0F);
+    // Clamp into the grid before flooring: u/v in the epsilon band below 0
+    // would floor to -1 and wrap to the far side via the unsigned cast.
+    const float uc = std::clamp(u, 0.0F, maxU);
+    const float vc = std::clamp(v, 0.0F, maxV);
+    const auto i = std::min(cols_ - 2U, static_cast<std::uint32_t>(std::floor(uc)));
+    const auto j = std::min(rows_ - 2U, static_cast<std::uint32_t>(std::floor(vc)));
+    const float a = std::clamp(uc - static_cast<float>(i), 0.0F, 1.0F);
+    const float b = std::clamp(vc - static_cast<float>(j), 0.0F, 1.0F);
 
     const std::size_t k = idx(i, j);
     const std::size_t k1 = k + 1U;

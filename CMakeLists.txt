@@ -2498,6 +2498,22 @@ if(DVE_BUILD_TESTS)
         target_link_libraries(dve_vulkan_camera_outputs_tests PRIVATE dve::render_bridge dve::rhi_vulkan)
         add_test(NAME dve_vulkan_camera_outputs_tests COMMAND dve_vulkan_camera_outputs_tests)
 
+        find_program(DVE_DXC_EXECUTABLE NAMES dxc)
+        set(_dve_dxc_spirv OFF)
+        if(DVE_DXC_EXECUTABLE)
+            # Some DXC builds (e.g. the Windows SDK copy) lack SPIR-V codegen; probe before using it.
+            set(_probe_dir "${CMAKE_CURRENT_BINARY_DIR}/dxc-spirv-probe")
+            file(MAKE_DIRECTORY "${_probe_dir}")
+            file(WRITE "${_probe_dir}/probe.hlsl" "float4 main() : SV_Target { return 0; }\n")
+            execute_process(COMMAND "${DVE_DXC_EXECUTABLE}" -spirv -T ps_6_0 -E main
+                    -Fo "${_probe_dir}/probe.spv" "${_probe_dir}/probe.hlsl"
+                RESULT_VARIABLE _probe_result OUTPUT_QUIET ERROR_QUIET)
+            if(_probe_result EQUAL 0 AND EXISTS "${_probe_dir}/probe.spv")
+                set(_dve_dxc_spirv ON)
+            else()
+                message(STATUS "DXC at ${DVE_DXC_EXECUTABLE} has no SPIR-V codegen; GPU surface shader test will skip")
+            endif()
+        endif()
         if(TARGET dve_editor)
             add_executable(dve_gpu_material_surfaces_tests tests/test_gpu_material_surfaces.cpp)
             target_link_libraries(dve_gpu_material_surfaces_tests PRIVATE dve::rhi_vulkan dve::editor)
@@ -2506,22 +2522,6 @@ if(DVE_BUILD_TESTS)
             add_test(NAME dve_gpu_clear_glass_tests COMMAND dve_gpu_clear_glass_tests)
             set_tests_properties(dve_gpu_clear_glass_tests PROPERTIES
                 FAIL_REGULAR_EXPRESSION "\\[dve vulkan error\\];doesn.t match the VkImageView")
-            find_program(DVE_DXC_EXECUTABLE NAMES dxc)
-            set(_dve_dxc_spirv OFF)
-            if(DVE_DXC_EXECUTABLE)
-                # Some DXC builds (e.g. the Windows SDK copy) lack SPIR-V codegen; probe before using it.
-                set(_probe_dir "${CMAKE_CURRENT_BINARY_DIR}/dxc-spirv-probe")
-                file(MAKE_DIRECTORY "${_probe_dir}")
-                file(WRITE "${_probe_dir}/probe.hlsl" "float4 main() : SV_Target { return 0; }\n")
-                execute_process(COMMAND "${DVE_DXC_EXECUTABLE}" -spirv -T ps_6_0 -E main
-                        -Fo "${_probe_dir}/probe.spv" "${_probe_dir}/probe.hlsl"
-                    RESULT_VARIABLE _probe_result OUTPUT_QUIET ERROR_QUIET)
-                if(_probe_result EQUAL 0 AND EXISTS "${_probe_dir}/probe.spv")
-                    set(_dve_dxc_spirv ON)
-                else()
-                    message(STATUS "DXC at ${DVE_DXC_EXECUTABLE} has no SPIR-V codegen; GPU surface shader test will skip")
-                endif()
-            endif()
             if(_dve_dxc_spirv)
                 set(_split_rc_shader "${CMAKE_CURRENT_BINARY_DIR}/split-rc/split_rc_intervals_cs.spv")
                 add_custom_command(OUTPUT "${_split_rc_shader}"

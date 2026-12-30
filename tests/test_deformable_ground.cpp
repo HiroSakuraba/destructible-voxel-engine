@@ -27,6 +27,17 @@ int main() {
     check(snow.query(0.0F, 0.0F, center), "center query in bounds");
     check(snow.query(0.32F, 0.0F, rim), "rim query in bounds");
     check(!snow.query(100.0F, 0.0F, outside), "out-of-bounds rejected");
+    {
+        // Epsilon-band queries just outside the west/north edge must sample the
+        // near edge, not wrap to the far side of the grid.
+        DeformableGround edge(65, 65, 8.0F, 8.0F, 0.0F, 0.0F, GroundMaterial::Snow);
+        edge.stamp_footprint(3.9F, 3.9F, 0.0F, 0.25F, 0.45F, 1.0F);
+        GroundQueryResult west{}, north{};
+        check(edge.query(-4.00001F, 3.9F, west) && west.height > -0.01F,
+              "west epsilon-band query samples near edge");
+        check(edge.query(3.9F, -4.00001F, north) && north.height > -0.01F,
+              "north epsilon-band query samples near edge");
+    }
     check(center.height < -0.05F, "footprint depresses ground");
     check(center.footprint > 0.5F, "footprint mask populated");
     check(rim.height > 0.0F && rim.ridge > 0.2F, "displaced rim raised around footprint");

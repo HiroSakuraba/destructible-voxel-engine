@@ -1,3 +1,4 @@
+#include "dve/profiling.hpp"
 #include "dve/render/live_environment_renderer.hpp"
 #include "dve/rhi/pipeline_preparation.hpp"
 
@@ -582,6 +583,7 @@ bool record_live_environment_frame(rhi::IDevice& device,
                                    LiveEnvironmentFrameStats& stats,
                                    rhi::FenceHandle* fence,
                                    std::string* error) {
+    DVE_PROFILE_ZONE_N("record_live_environment_frame");
     stats = {};
     if (!lighting.valid() || !shadowPlan.validate(error) || !shadowAtlas.valid() ||
         !renderer.valid() || (!frame.colorTarget && !frame.depthPrepassOnly && !frame.shadowMapsOnly) || !frame.depthTarget ||

@@ -1,3 +1,4 @@
+#include "dve/profiling.hpp"
 #include "dve/weather_light.hpp"
 #include "dve/render/light_kinds.hpp"
 #include "dve/render/image_denoiser.hpp"
@@ -773,6 +774,7 @@ public:
     }
 
     bool render(const PlayerRenderView& view, std::string* error) override {
+        DVE_PROFILE_ZONE_N("VulkanPlayerRenderer::render");
         if (traceFrames_) traceStart_ = device_->statistics();
         device_->begin_frame();
         hud_ = view.hudPainter != nullptr ? view.hud : nullptr; hudPainter_ = view.hudPainter; // until present()
@@ -2497,6 +2499,7 @@ public:
     }
 
     bool present(std::string* error) override {
+        DVE_PROFILE_ZONE_N("VulkanPlayerRenderer::present");
         if (!rendered_) { set_error(error, "present() before render()"); return false; }
         const auto start = Clock::now();
         const bool capture = !swapchain_ || options_.captureFrames;
@@ -2525,6 +2528,7 @@ public:
             trace.fenceWaitMs = (end.nativeFenceWaitNs - traceStart_.nativeFenceWaitNs) / 1.0e6;
             trace.idleWaitMs = (end.deviceIdleWaitNs - traceStart_.deviceIdleWaitNs) / 1.0e6;
         }
+        DVE_PROFILE_FRAME();
         return true;
     }
 

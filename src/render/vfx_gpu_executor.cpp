@@ -1,3 +1,4 @@
+#include "dve/profiling.hpp"
 #include "dve/render/vfx_gpu_executor.hpp"
 
 #include <algorithm>
@@ -181,6 +182,7 @@ bool VfxGpuExecutor::initialize(const VfxGpuFramePlan& plan,
 bool VfxGpuExecutor::step(const VfxGpuStepParams& params,
                           VfxGpuTelemetry* outTelemetry,
                           std::string* error) {
+    DVE_PROFILE_ZONE_N("VfxGpuExecutor::step");
     if (!ready()) return fail(error, "VfxGpuExecutor is not initialized");
     const auto finite3 = [](const Float3& v) noexcept {
         return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);

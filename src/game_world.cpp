@@ -463,7 +463,7 @@ void GameWorld::ground_weather(GroundWeatherSegment weather, bool fromEnvironmen
     }
     auto& fields = ensure_ground_fields();
     weather.startSecond = fields.now();
-    fields.set_weather(weather);
+    fields.set_weather(GroundAdapter(*this), weather);
 }
 
 void GameWorld::ground_transition(GroundWeatherSegment target, float seconds) {
@@ -473,7 +473,7 @@ void GameWorld::ground_transition(GroundWeatherSegment target, float seconds) {
     transition_={from,target,from,0.F,std::clamp(seconds,0.F,86400.F),true};
     if (transition_.duration==0) {
         target.startSecond=fields.now();
-        fields.set_weather(target);
+        fields.set_weather(GroundAdapter(*this), target);
         transition_.current=target;
     }
 }
@@ -3080,7 +3080,7 @@ void GameWorld::advance_world_clock(float fixedDeltaSeconds) {
             tr.current={groundFields_->now(),mix(tr.from.rain,tr.target.rain),
                         mix(tr.from.snowfall,tr.target.snowfall),mix(tr.from.airCelsius,tr.target.airCelsius),
                         mix(tr.from.sun,tr.target.sun)};
-            groundFields_->set_weather(tr.current);
+            groundFields_->set_weather(GroundAdapter(*this), tr.current);
         }
         groundFields_->tick(GroundAdapter(*this), {});
     }

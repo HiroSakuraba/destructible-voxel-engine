@@ -80,7 +80,7 @@ void flag_off_and_identity() {
     MockWorld w; w.slab(1, 0, 16, 0, 0, 16, kSoil);
     const GroundSample s = probe(w, nullptr, 0.55F, 0.5F, 0.55F);
     require(s.hit && s.cell.voxel == Int3{5, 0, 5} && s.cell.face == 2U && s.step.kind == StepKind::Soil, "identity");
-    require(s.traffic == 0.0F && s.wet == 0.0F && s.sinkMeters == 0.0F && s.snow == SnowState::None, "flag off: authored defaults only");
+    require(s.traffic == 0.0F && s.wet == 0.0F && s.sinkMeters == 0.0F && s.snow == SnowState::NoSnow, "flag off: authored defaults only");
 }
 
 void traffic_and_heading() {
@@ -125,7 +125,7 @@ void destruction() {
 void overhangs_and_floors() {
     MockWorld w; w.slab(1, 0, 16, 0, 0, 16, kStone); w.slab(1, 0, 16, 20, 0, 16, kStone);  // two storeys
     GroundFields f;
-    f.set_weather(GroundWeatherSegment{0, 255, 0, 10, 0});
+    f.set_weather(w, GroundWeatherSegment{0, 255, 0, 10, 0});
     for (int i = 0; i < 10; ++i) f.deposit_step(w, probe(w, &f, 0.55F, 2.5F, 0.55F), walker(0.55F, 2.1F, 0.55F));
     f.set_now(600U);
     const GroundSample upper = probe(w, &f, 0.55F, 2.5F, 0.55F), lower = probe(w, &f, 0.55F, 1.0F, 0.55F);
@@ -138,8 +138,8 @@ void overhangs_and_floors() {
 void wetness() {
     MockWorld w; w.slab(1, 0, 4, 0, 0, 4, kSoil);
     GroundFields f;
-    f.set_weather(GroundWeatherSegment{0, 255, 0, 10, 0});
-    f.set_weather(GroundWeatherSegment{900, 0, 0, 10, 0});
+    f.set_weather(w, GroundWeatherSegment{0, 255, 0, 10, 0});
+    f.set_weather(w, GroundWeatherSegment{900, 0, 0, 10, 0});
     f.deposit_step(w, probe(w, &f, 0.15F, 0.5F, 0.15F), walker(0.15F, 0.1F, 0.15F));
     hl::GroundWet one{0.0F, 0.0F};
     const float porosity = w.materials[kSoil].porosity * (1.0F - 0.5F * probe(w, &f, 0.15F, 0.5F, 0.15F).compaction); // packed by the step
@@ -157,10 +157,10 @@ void wetness() {
 void snow_states() {
     MockWorld w; w.slab(1, 0, 4, 0, 0, 4, kStone);
     GroundFields f;
-    f.set_weather(GroundWeatherSegment{0, 0, 255, -4, 0});           // 2 h of heavy snow
-    f.set_weather(GroundWeatherSegment{7200, 0, 0, -4, 0});          // calm, frozen
-    f.set_weather(GroundWeatherSegment{7200 + 8 * 3600, 0, 0, 3, 0}); // thaw for an hour
-    f.set_weather(GroundWeatherSegment{7200 + 9 * 3600, 0, 0, -6, 0});// hard frost
+    f.set_weather(w, GroundWeatherSegment{0, 0, 255, -4, 0});           // 2 h of heavy snow
+    f.set_weather(w, GroundWeatherSegment{7200, 0, 0, -4, 0});          // calm, frozen
+    f.set_weather(w, GroundWeatherSegment{7200 + 8 * 3600, 0, 0, 3, 0}); // thaw for an hour
+    f.set_weather(w, GroundWeatherSegment{7200 + 9 * 3600, 0, 0, -6, 0});// hard frost
     f.deposit_step(w, probe(w, &f, 0.15F, 0.5F, 0.15F), walker(0.15F, 0.1F, 0.15F));
     auto at = [&](std::uint64_t t) { f.set_now(t); return probe(w, &f, 0.15F, 0.5F, 0.15F); };
     const auto key = at(0).cell;
@@ -181,6 +181,27 @@ void snow_states() {
     require(at(7200 + 11 * 3600).snow == SnowState::Icy, "frost turns wet snow to ice");
     const StepAudio a = step_audio_for(at(7200 + 11 * 3600), 0.7F, 0.6F);
     require(a.family == StepKind::Ice, "icy snow over stone sounds like ice, not stone");
+}
+
+void weather_prune_checkpoints_cells() {
+    // Pruning the oldest weather segment must not drop snow an un-aged cell has not lived
+    // through yet: a capped log and an uncapped one must agree on the cell afterwards.
+    MockWorld w; w.slab(1, 0, 4, 0, 0, 4, kStone);
+    GroundFieldSettings capped; capped.maximumWeatherSegments = 4;
+    GroundFields pruned(capped), kept;
+    for (GroundFields* f : {&pruned, &kept}) {
+        f->set_weather(w, GroundWeatherSegment{0, 0, 255, -4, 0});      // 2 h of heavy snow
+        f->deposit_step(w, probe(w, f, 0.15F, 0.5F, 0.15F), walker(0.15F, 0.1F, 0.15F));
+        f->set_weather(w, GroundWeatherSegment{7200, 0, 0, -4, 0});     // calm, frozen
+        f->set_weather(w, GroundWeatherSegment{7201, 0, 0, -4, 1});
+        f->set_weather(w, GroundWeatherSegment{7202, 0, 0, -4, 2});
+        f->set_weather(w, GroundWeatherSegment{7203, 0, 0, -4, 3});     // 5th segment: capped log prunes the snow
+        f->set_now(7203);
+    }
+    const GroundSample a = probe(w, &pruned, 0.15F, 0.5F, 0.15F), b = probe(w, &kept, 0.15F, 0.5F, 0.15F);
+    require(std::abs(a.snowDepthMeters - 0.2F) < 0.0001F, "pruned log keeps the snow it checkpointed: " + std::to_string(a.snowDepthMeters));
+    require(a.snow == b.snow && a.snowDepthMeters == b.snowDepthMeters && a.film == b.film && a.soak == b.soak,
+            "pruned and unpruned logs agree on the cell");
 }
 
 int printed_texels(const MockWorld& w, const GroundFields& f) {
@@ -209,7 +230,7 @@ void impressions() {
     MockWorld s; s.slab(1, 0, 16, 0, 0, 16, kStone);
     for (int x = 0; x < 16; ++x) for (int z = 0; z < 16; ++z) s.snow[{1, x, 0, z}] = 0.20F;
     GroundFields fresh;
-    fresh.set_weather(GroundWeatherSegment{0, 0, 255, -5, 0});
+    fresh.set_weather(s, GroundWeatherSegment{0, 0, 255, -5, 0});
     fresh.set_now(3600);
     fresh.deposit_step(s, probe(s, &fresh, 0.8F, 0.5F, 0.8F), walker(0.8F, 0.1F, 0.8F));
     const GroundSample fs = probe(s, &fresh, 0.8F, 0.5F, 0.8F);
@@ -291,7 +312,7 @@ void puddle_page_boundary() {
         world.set(1, {x,2,z}, kSoil);
     }
     GroundFields fields;
-    fields.set_weather({0,255,0,8,0});
+    fields.set_weather(world, {0,255,0,8,0});
     fields.set_now(30);
     for (int x = 5; x <= 15; ++x) {
         const auto sample = probe(world, &fields, (x+0.5F)*0.1F, 0.6F, 0.05F);
@@ -308,7 +329,7 @@ void puddles() {
     PuddleBasins b = find_puddle_basins(g);
     require(b.basins.size() == 1U && b.basins[0].bottom == 3 && b.basins[0].spill == 5, "one basin, bottom 3, spills at 5");
     GroundFields fields;
-    fields.set_weather({0,255,0,8,0});
+    fields.set_weather(w, {0,255,0,8,0});
     fields.set_now(30);
     const auto pool = probe(w, &fields, 0.95F, 0.55F, 0.95F);
     require(near(pool.puddleMeters,0.2F,0.001F), "rain fills an untouched depression");
@@ -362,7 +383,7 @@ void audio_mapping() {
 
 void run() {
     registry(); flag_off_and_identity(); traffic_and_heading(); destruction(); overhangs_and_floors(); wetness();
-    snow_states(); impressions(); caps_and_determinism(); gpu_mirror(); puddles(); puddle_page_boundary(); untiled_contrast(); audio_mapping();
+    snow_states(); weather_prune_checkpoints_cells(); impressions(); caps_and_determinism(); gpu_mirror(); puddles(); puddle_page_boundary(); untiled_contrast(); audio_mapping();
 }
 } // namespace
 

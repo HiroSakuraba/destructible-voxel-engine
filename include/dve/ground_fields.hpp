@@ -4,6 +4,7 @@
 // voxel face, keyed by (object, brick, face) pages, validated against Brick::generation().
 // Fixed-point state and integer transitions only, so a replay reproduces state_hash() exactly.
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -116,7 +117,7 @@ public:
     explicit GroundFields(GroundFieldSettings settings = {});
 
     // Time and weather. Weather is a log, so cells untouched for hours age correctly when read.
-    void set_weather(const GroundWeatherSegment& segment);
+    void set_weather(const GroundWorld& world, const GroundWeatherSegment& segment);
     GroundWeatherSegment weather() const { return weather_.empty() ? GroundWeatherSegment{} : weather_.back(); }
     void set_now(std::uint64_t worldSecond) noexcept { now_ = worldSecond; }
     [[nodiscard]] std::uint64_t now() const noexcept { return now_; }
@@ -154,7 +155,8 @@ private:
     [[nodiscard]] GroundCell advanced(const GroundCell&, const StepData&) const;
     std::uint16_t take_tile();
     void stamp(const GroundWorld&, const GroundSample&, const GroundStep&);
-    void advance_in_place(GroundCell&, const StepData&) const;
+    void advance_in_place(GroundCell&, const StepData&, std::uint64_t until) const;
+    void advance_in_place(GroundCell& c, const StepData& step) const { advance_in_place(c, step, now_); }
 
     GroundFieldSettings settings_;
     std::vector<GroundWeatherSegment> weather_;

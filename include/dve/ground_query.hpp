@@ -16,7 +16,8 @@ enum class StepKind : std::uint8_t {
     Stone, Concrete, Wood, Metal, Asphalt, Gravel, Grass, Soil, Mud, Sand, Snow, Ice, Glass, Carpet, Leaves, Water,
     Count
 };
-enum class SnowState : std::uint8_t { None, Fresh, Settled, Compacted, Wet, Icy, Churned, Count };
+// NoSnow, not "None": X11 headers macro-define that name (x11-header-compat test).
+enum class SnowState : std::uint8_t { NoSnow, Fresh, Settled, Compacted, Wet, Icy, Churned, Count };
 
 // Authored per material slot / earth kind. SI units, so the Alvarado et al. 2022 model reads them
 // directly: a cell under stress sigma compresses by L0 * sigma / E, never more than L0.
@@ -54,7 +55,7 @@ struct GroundSample {
     float headingCos2{}, headingSin2{}; // mean walking direction, angle-doubled, scaled by coherence
     float sinkMeters{};                 // below the undisturbed surface at the probe point
     float compaction{};                 // 0..1
-    SnowState snow{SnowState::None};
+    SnowState snow{SnowState::NoSnow};
     float snowDepthMeters{};
 };
 

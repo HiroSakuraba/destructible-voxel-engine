@@ -69,7 +69,7 @@ GroundFields::GroundFields(GroundFieldSettings settings) : settings_(settings) {
     tiles_.reserve(settings_.maximumTiles);
 }
 
-void GroundFields::set_weather(const GroundWeatherSegment& segment) {
+void GroundFields::set_weather(const GroundWorld& world, const GroundWeatherSegment& segment) {
     if (!weather_.empty() && segment.startSecond < weather_.back().startSecond) return; // the log only grows
     if (!weather_.empty()) {
         const auto& last = weather_.back();
@@ -78,20 +78,35 @@ void GroundFields::set_weather(const GroundWeatherSegment& segment) {
     }
     if (!weather_.empty() && segment.startSecond == weather_.back().startSecond) weather_.back() = segment;
     else weather_.push_back(segment);
-    if (weather_.size() > settings_.maximumWeatherSegments) weather_.erase(weather_.begin()); // older cells settle anyway
+    while (weather_.size() > settings_.maximumWeatherSegments) {
+        // Checkpoint before pruning: a cell last advanced before the oldest segment ends has not
+        // lived through it yet, so erasing the segment first would silently drop its rain/snow.
+        // Advance every such cell to the next segment's start, then the segment can go.
+        const std::uint64_t horizon = weather_.size() >= 2U ? weather_[1].startSecond : now_;
+        for (GroundPage& page : pages_) {
+            bool changed = false;
+            for (GroundCell& c : page.cells) {
+                if (c.lastSecond >= horizon) continue;
+                advance_in_place(c, world.step_data(page.key.objectId, c.material), horizon);
+                changed = true;
+            }
+            if (changed) page.gpuDirty = true;
+        }
+        weather_.erase(weather_.begin());
+    }
 }
 
 // --- lazy aging: everything a cell would have lived through since it was last advanced -------
-void GroundFields::advance_in_place(GroundCell& o, const StepData& step) const {
-    if (now_ <= o.lastSecond) return;
+void GroundFields::advance_in_place(GroundCell& o, const StepData& step, std::uint64_t until) const {
+    if (until <= o.lastSecond) return;
     // Difference of cumulative amounts preserves sub-unit changes across contacts.
     const auto recovered = [](std::uint64_t s) { return s * kTrafficRecoverPerHour / 3600U; };
-    o.traffic = static_cast<std::uint16_t>(o.traffic - std::min<std::uint64_t>(o.traffic, recovered(now_) - recovered(o.lastSecond)));
+    o.traffic = static_cast<std::uint16_t>(o.traffic - std::min<std::uint64_t>(o.traffic, recovered(until) - recovered(o.lastSecond)));
     std::uint64_t t = o.lastSecond;
     auto it = std::upper_bound(weather_.begin(), weather_.end(), t, [](std::uint64_t s, const GroundWeatherSegment& w) { return s < w.startSecond; });
-    while (t < now_) {
+    while (t < until) {
         GroundWeatherSegment seg{};                       // before the first entry: dry, mild
-        std::uint64_t end = now_;
+        std::uint64_t end = until;
         if (it != weather_.begin()) seg = *(it - 1);
         if (it != weather_.end()) end = std::min<std::uint64_t>(end, it->startSecond);
         const std::uint64_t T = end - t;   // closed form: any stretch costs O(1), so no step cap
@@ -121,19 +136,19 @@ void GroundFields::advance_in_place(GroundCell& o, const StepData& step) const {
             const auto rate = static_cast<std::uint64_t>(seg.airCelsius) * (255U + seg.sun);
             const auto melt = age * rate / (255U * 2400U) - prior * rate / (255U * 2400U);
             o.snowDepthMm = static_cast<std::uint16_t>(o.snowDepthMm - std::min<std::uint64_t>(o.snowDepthMm, melt));
-            if (age >= 600U && state != SnowState::None) state = SnowState::Wet;
+            if (age >= 600U && state != SnowState::NoSnow) state = SnowState::Wet;
         }
         if (fall(age) >= 10U && fresh > 0U) state = SnowState::Fresh;
         else if (state == SnowState::Wet && seg.airCelsius <= -1 && age >= 900U) state = SnowState::Icy;
         else if (state == SnowState::Fresh && seg.snowfall == 0U && clock >= 36U) state = SnowState::Settled;
-        if (o.snowDepthMm == 0U) state = SnowState::None;
-        else if (state == SnowState::None) state = SnowState::Settled;
+        if (o.snowDepthMm == 0U) state = SnowState::NoSnow;
+        else if (state == SnowState::NoSnow) state = SnowState::Settled;
         o.snowClock = state == before && fresh == 0U ? static_cast<std::uint8_t>(std::min<std::uint64_t>(255U, clock)) : 0U;
         o.snow = static_cast<std::uint8_t>(state);
         t = end;
         if (it != weather_.end() && t >= it->startSecond) ++it;
     }
-    o.lastSecond = static_cast<std::uint32_t>(now_);
+    o.lastSecond = static_cast<std::uint32_t>(until);
 }
 
 GroundCell GroundFields::advanced(const GroundCell& c, const StepData& step) const {
@@ -214,7 +229,7 @@ std::optional<GroundFields::Located> GroundFields::touch(const GroundWorld& worl
     c.material = material;
     c.flags = world.sheltered(key.objectId, key.voxel) ? kGroundSheltered : 0U;
     c.snowDepthMm = static_cast<std::uint16_t>(std::clamp(world.authored_snow_meters(key.objectId, key.voxel) * 1000.0F, 0.0F, 65535.0F));
-    c.snow = static_cast<std::uint8_t>(c.snowDepthMm > 0U ? SnowState::Settled : SnowState::None);
+    c.snow = static_cast<std::uint8_t>(c.snowDepthMm > 0U ? SnowState::Settled : SnowState::NoSnow);
     // New contacts inherit the rain and snow since weather recording began.
     c.lastSecond = static_cast<std::uint32_t>(weather_.empty() ? now_ : weather_.front().startSecond);
     advance_in_place(c, world.step_data(key.objectId, material));

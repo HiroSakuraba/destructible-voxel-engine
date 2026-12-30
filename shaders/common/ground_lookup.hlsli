@@ -126,7 +126,14 @@ void ApplyGround(inout ExtraSurface s, uint owner, float3 position, float3 world
         s.normal = normalize(s.normal - visible * mul(rotation, tilt));
     }
     const float4 setup = FrameFloat(FrameRow(5u).w+1u);
+    const float4 finish = FrameFloat(FrameRow(5u).w+2u);
     const float blend = setup.x;
+    if (finish.w >= 0.F && face == 2u) {
+        const float noise = GroundGrain(worldPosition.xz*3.F);
+        s.baseColor = lerp(s.baseColor,finish.xyz*(0.78F+0.44F*noise),0.9F);
+        s.roughness = finish.w;
+        s.metallic = 0.F;
+    }
     if (blend > 0.F && face == 2u) {
         const float2 p = worldPosition.xz;
         const float broad = GroundGrain(p*1.7F);
@@ -137,8 +144,10 @@ void ApplyGround(inout ExtraSurface s, uint owner, float3 position, float3 world
         const float join = max(lineMask,smoothstep(0.03F,0.94F,edge + edge*(1.F-edge)*(broad-0.5F)));
         const float mask = lerp(blend * smoothstep(0.14F,0.8F,broad*0.73F + grit*0.27F + c.traffic*0.25F),1.F,join);
         s.normal = normalize(lerp(s.normal,float3(0,1,0),join*0.6F));
-        s.baseColor = lerp(s.baseColor,lerp(float3(0.075,0.044,0.022),float3(0.36,0.245,0.13),grit),mask);
-        s.roughness = lerp(s.roughness,0.93F-0.2F*grit,mask);
+        const float3 soil = finish.w >= 0.F ? finish.xyz*(0.45F+grit) :
+            lerp(float3(0.075,0.044,0.022),float3(0.36,0.245,0.13),grit);
+        s.baseColor = lerp(s.baseColor,soil,mask);
+        s.roughness = lerp(s.roughness,finish.w >= 0.F ? saturate(finish.w+0.1F-0.2F*grit) : 0.93F-0.2F*grit,mask);
         s.metallic *= 1.F-mask;
     }
     const GroundSnowLook snow = GroundSnowShade(c.snow, c.snowDepth);

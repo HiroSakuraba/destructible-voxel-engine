@@ -22,6 +22,26 @@ PRESETS = {
     "Forest floor": ("dry", 56, 260, .16, .83, .7, False),
     "Storm trail": ("storm", 82, 85, .22, .8, .75, True),
 }
+COLLECTIONS = {"Original":list(PRESETS)}
+PROFILES = {}
+for line in Path(__file__).with_name("ground_environments.txt").read_text(encoding="utf8").splitlines():
+    if line.startswith("#"):
+        group=line[1:]
+        COLLECTIONS[group]=[]
+        continue
+    name, recipe=line.split("|")
+    weather, look, rgb, rough, first, second, a, b, spacing, scale=recipe.split()
+    COLLECTIONS[group].append(name)
+    PROFILES[name]=(look,rgb,int(rough)/100,first,second,int(scale)/100)
+    PRESETS[name]=(weather,int(a),int(b),int(spacing)/100,
+                   0.23 if group in ("Urban","Winter") else 0.63,
+                   0.45 if group=="Urban" else 0.7,
+                   group=="Industrial" or name in ("Mountain pass","Deep powder","Muddy riverbank","Wet pavement"))
+
+def props(cfg):
+    return PROFILES[cfg["profile"]][3:5] if cfg["profile"] else ("Stone","Grass")
+
+
 KEYS = ("weather", "rocks", "grass", "spacing", "blend", "feather", "tracks")
 RANGES = {
     "rocks": ("Rock count", 0, 512, 1), "grass": ("Grass count", 0, 512, 1),
@@ -32,11 +52,17 @@ RANGES = {
 
 
 def preset(name):
-    return dict(zip(KEYS, PRESETS[name]), path=True, seed=82, slope=35, radius=2.3, x=0., y=0., z=0.)
+    idx=list(PRESETS).index(name)
+    return dict(zip(KEYS, PRESETS[name]), profile=name if name in PROFILES else "",
+                path=True, seed=82 if idx<5 else 103*idx, slope=55 if name in COLLECTIONS["Mountain"] else 35,
+                radius=2.3, x=0., y=0., z=0.)
 
 
 def validate(values):
     cfg = dict(values)
+    cfg.setdefault("profile","")
+    if cfg["profile"] and cfg["profile"] not in PROFILES:
+        raise ValueError("Unknown environment profile")
     if set(cfg) != set(preset("Rain garden")) or cfg["weather"] not in WEATHER or any(type(cfg[k]) is not bool for k in ("tracks","path")):
         raise ValueError("Choose a Ground Studio preset.")
     for key in ("x", "y", "z", "seed", *RANGES):
@@ -58,10 +84,23 @@ def layer(values):
         conditions.append("math.abs(side+0.20)>0.42")
     if c["tracks"]:
         conditions.append("math.abs(p.x-lane)>0.22")
+    first, second=props(c)
+    style=[]
+    scale=1
+    if c["profile"]:
+        look,rgb,rough,_,_,scale=PROFILES[c["profile"]]
+        color=",".join(f"{(int(rgb[i:i+2],16)/255)**2.2:.5f}" for i in (0,2,4))
+        style=[f'    assert(world.set_look("{look}"))', f"    world.ground_finish({color},{rough})"]
+        if c["weather"]=="thaw":
+            style.append('    world.ground_preset("snow",1800)')
+    seconds={"Fresh snowfall":1260,"Deep powder":7200,"Frozen tundra":540}
+    duration=seconds.get(c["profile"]) if c["weather"]=="snow" else None
+    delay=f",{duration}" if duration else ""
     lines = [BEGIN, "local groundStudioStrength={blend}".format(**c), "do",
              "    local x,y,z,r = {x},{y},{z},{radius}".format(**c),
              "    world.ground_area(x,y,z,r+0.05,{feather})".format(**c),
-             '    world.ground_preset("{weather}")'.format(**c),
+             *style,
+             '    world.ground_preset("{weather}"{delay})'.format(delay=delay,**c),
              "    local lane=x-math.min(1.35,r*0.65)\n    world.ground_blend(groundStudioStrength)".format(**c),
              "    world.ground_clear()",
              "    local sites = world.ground_scatter{{x=x,y=y,z=z,radius=r,probe=8,count=COUNT,seed={seed},spacing={spacing},slope={slope},water=0.005}}".format(**c).replace("COUNT",str(min(512,c['rocks']+c['grass']))),
@@ -72,8 +111,8 @@ def layer(values):
              "        if " + (" and ".join(conditions) or "true") + " then",
              "            placed=placed+1",
              f"            local rock = (placed*{c['rocks']}) % {max(1,c['rocks']+c['grass'])} < {c['rocks']}",
-             '            local file = rock and "Stone.dmesh" or "Grass.dmesh"',
-             "            assert(world.ground_instance(file,p.x,p.y,p.z,hit.yaw,hit.scale))",
+             f'            local file = rock and "{first}.dmesh" or "{second}.dmesh"',
+             f"            assert(world.ground_instance(file,p.x,p.y,p.z,hit.yaw,hit.scale*{scale}))",
              "        end",
              "    end"]
     if c["tracks"]:
@@ -101,7 +140,7 @@ def install(folder, cfg):
     if BEGIN not in old and any(s.startswith("return") for s in old.splitlines()):
         raise ValueError("This script returns at top level. Use Export Lua and insert the layer before return.")
     updated = replace_layer(old,cfg)
-    assets = [SAMPLE/n for n in ("Stone.dmesh","Grass.dmesh")]
+    assets = [SAMPLE/(n+".dmesh") for n in props(validate(cfg))]
     for src in assets:
         target = folder/src.name
         if target.is_symlink() or (target.exists() and target.read_bytes()!=src.read_bytes()):
@@ -119,18 +158,24 @@ def install(folder, cfg):
 
 def demo(folder, cfg):
     folder.mkdir(parents=True,exist_ok=True)
-    for name in ("game.dvegame","terrain.dvox","terrain.dvoxscene.json","Soil.dmesh","Grass.dmesh","Stone.dmesh"):
+    for name in ("game.dvegame","terrain.dvox","terrain.dvoxscene.json","Soil.dmesh",*(n+".dmesh" for n in props(validate(cfg)))):
         shutil.copyfile(SAMPLE/name, folder/name)
+    if set(props(cfg)) & {"Pine","Oak","Maple"}:
+        manifest=folder/"game.dvegame"
+        lines=manifest.read_text(encoding="utf8").splitlines()
+        manifest.write_text("\n".join("camera=0.35,3.5,4.3 -> 0,0.45,0" if s.startswith("camera=") else s for s in lines)+"\n",encoding="utf8")
     script = (SAMPLE/"walk.lua").read_text(encoding="utf8")
     (folder/"walk.lua").write_text(replace_layer(script,dict(cfg,x=0,y=0,z=0)),encoding="utf8")
 
 
 def run_player(binary, folder, render=False):
     args = [str(binary), "--project",str(folder),"--renderer","vulkan","--quality","fast","--ao","off",
-            "--tile-contrast","--sun","190,32","--save-dir",str(folder/"saves")]
+            "--tile-contrast","--save-dir",str(folder/"saves")]
+    if "world.set_look(" not in (folder/"walk.lua").read_text(encoding="utf8"):
+        args += ["--sun","190,32"]
     if render:
         args += ["--headless","--render-size","640x360","--frames","45","--fixed-dt","0.1","--screenshot",str(folder/"preview.png")]
-        result = subprocess.run(args,cwd=binary.parent,capture_output=True,text=True,timeout=180,
+        result = subprocess.run(args,cwd=binary.parent,capture_output=True,text=True,timeout=360,
                                 creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
         if result.returncode:
             raise RuntimeError((result.stderr or result.stdout)[-700:])
@@ -171,21 +216,27 @@ class Studio:
         right.grid(row=1,column=1,sticky="ne")
         self.vars = {k: (tk.BooleanVar() if k in ("tracks","path") else tk.StringVar()) for k in preset("Rain garden")}
         self.name=tk.StringVar(value="Rain garden")
-        for i,(title,var,choices) in enumerate([("Preset",self.name,list(PRESETS)),("Weather",self.vars["weather"],WEATHER)]):
+        self.group=tk.StringVar(value="Original")
+        self.labels={}
+        for i,(title,var,choices) in enumerate([("Collection",self.group,list(COLLECTIONS)),("Preset",self.name,COLLECTIONS["Original"]),("Weather",self.vars["weather"],WEATHER)]):
             ttk.Label(left,text=title).grid(row=i,column=0,sticky="w")
-            box=ttk.Combobox(left,width=18,textvariable=var,values=choices,state="readonly")
+            box=ttk.Combobox(left,width=23,textvariable=var,values=choices,state="readonly")
             box.grid(row=i,column=1,pady=4)
             if i==0:
-                box.bind("<<ComboboxSelected>>",lambda e:self.choose())
-        for i,(k,(title,lo,hi,step)) in enumerate(RANGES.items(),2):
-            ttk.Label(left,text=title).grid(row=i,column=0,sticky="w")
+                box.bind("<<ComboboxSelected>>",lambda e:self.switch())
+            elif i==1:
+                self.picker=box
+                box.bind("<<ComboboxSelected>>",lambda e:self.safe(self.choose))
+        for i,(k,(title,lo,hi,step)) in enumerate(RANGES.items(),3):
+            self.labels[k]=ttk.Label(left,text=title)
+            self.labels[k].grid(row=i,column=0,sticky="w")
             tk.Scale(left,from_=lo,to=hi,resolution=step,orient="horizontal",variable=self.vars[k],length=155,
                      bg=bg,fg=a,troughcolor="#30464e",activebackground=a,highlightthickness=0,
                      sliderlength=14,bd=0,width=10).grid(row=i,column=1,pady=2)
-        ttk.Label(left,text="Random seed").grid(row=9,column=0,sticky="w",pady=6)
-        ttk.Entry(left,textvariable=self.vars["seed"],width=17).grid(row=9,column=1)
-        ttk.Checkbutton(left,text="Add a tire track",variable=self.vars["tracks"]).grid(row=10,column=0,columnspan=2,sticky="w")
-        ttk.Checkbutton(left,text="Leave a walking path",variable=self.vars["path"]).grid(row=11,column=0,columnspan=2,sticky="w")
+        ttk.Label(left,text="Random seed").grid(row=10,column=0,sticky="w",pady=6)
+        ttk.Entry(left,textvariable=self.vars["seed"],width=17).grid(row=10,column=1)
+        ttk.Checkbutton(left,text="Add a tire track",variable=self.vars["tracks"]).grid(row=11,column=0,columnspan=2,sticky="w")
+        ttk.Checkbutton(left,text="Leave a walking path",variable=self.vars["path"]).grid(row=12,column=0,columnspan=2,sticky="w")
         self.preview=tk.Label(right,text="DVE  /  VULKAN",fg=a,bg="#0c1b20",width=640,height=360,compound="center")
         self.image=tk.PhotoImage(width=640,height=360)
         self.preview.configure(image=self.image,bd=0)
@@ -212,9 +263,19 @@ class Studio:
         except Exception as exc:
             messagebox.showerror("Ground Studio",str(exc),parent=self.root)
 
+    def switch(self):
+        names=COLLECTIONS[self.group.get()]
+        self.picker.configure(values=names)
+        self.name.set(names[0])
+        self.safe(self.choose)
+
     def set_values(self,cfg):
         for key,v in validate(cfg).items():
             self.vars[key].set(v)
+        first,second=props(validate(cfg))
+        self.labels["rocks"].configure(text=first+" count")
+        self.labels["grass"].configure(text=second+" count")
+        self.status.set(f"{first} + {second}    /    Select Preview to update the sample.")
 
     def choose(self):
         cfg=preset(self.name.get())
@@ -264,7 +325,10 @@ class Studio:
         path=filedialog.askopenfilename(filetypes=[("Preset","*.json")])
         if path:
             self.set_values(json.loads(Path(path).read_text(encoding="utf8")))
-            self.name.set(Path(path).stem)
+            profile=self.vars["profile"].get()
+            self.group.set(next((g for g,names in COLLECTIONS.items() if profile in names),"Original"))
+            self.picker.configure(values=COLLECTIONS[self.group.get()])
+            self.name.set(profile or Path(path).stem)
             self.render()
 
     def export(self):
@@ -272,12 +336,12 @@ class Studio:
         path=filedialog.asksaveasfilename(defaultextension=".lua",filetypes=[("Lua","*.lua")])
         if path:
             Path(path).write_text(data+"\n",encoding="utf8")
-            self.status.set("Lua exported. Copy Stone.dmesh and Grass.dmesh beside game.dvegame.")
+            self.status.set("Copy "+" and ".join(n+".dmesh" for n in props(self.values()))+" beside game.dvegame.")
 
     def apply(self):
         cfg=self.values()
         path=filedialog.askdirectory(initialdir=self.project,title="Select a folder containing game.dvegame")
-        if path and messagebox.askokcancel("Apply ground layer",f"Back up and update the startup Lua script in {path} and add Stone.dmesh and Grass.dmesh? This replaces the previous Ground Studio layer and clears earlier render-only scatter at startup."):
+        if path and messagebox.askokcancel("Apply ground layer",f"Back up and update the startup Lua script in {path} and add the two selected meshes? This replaces the previous Ground Studio layer and clears earlier render-only scatter at startup."):
             backup=install(Path(path),cfg)
             self.status.set("Applied. Backup saved as "+backup.name)
 

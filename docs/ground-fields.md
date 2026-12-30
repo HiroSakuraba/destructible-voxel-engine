@@ -2,11 +2,29 @@
 
 Open **Materials > Ground Studio** in the SDL desktop editor. The panel runs as a separate Python 3 process using Tk. Keep the source tools and example assets available. Build the editor and player into the same directory. For a standalone launch use `python tools/ground_studio.py --bin <build-directory>`.
 
-1. Choose **Rain garden**, **Frosted meadow**, **Dry gravel**, **Forest floor** or **Storm trail**. Change weather independently of the placement recipe.
+1. Select a **Collection** and a **Preset**. Original contains the five earlier setups. The other eight collections add 40 environment recipes. The two count sliders follow the mesh pair. Weather can be changed separately. Click Preview after adjusting a control.
 2. Set the radius, seed, candidate counts, spacing and maximum slope. The combined candidate limit is 512. Rejections for spacing, water, slope and reserved paths reduce the actual count. Toggle **Leave a walking path** and **Add a tire track** as needed. **Soil strength** enables the common soil layer. **Edge fade** controls how far automatic joins reach in metres.
 3. Click **Preview** for a Vulkan still on the mixed terrain sample, or **Play sample** for interactive weather. The sample uses the origin and the supplied assets. Large radii extend beyond its 4.8 m square. This preview does not load the current editor document.
 4. Save and load JSON presets to reuse the settings. To use the setup in a game, set the centre in world metres and select **Apply to project**. Choose the folder containing `game.dvegame`. The studio backs up the existing Lua startup file next to it, adds or replaces its marked block and copies missing example meshes. Applying replaces the previous studio layer. It also clears earlier script scatter at startup. To undo, restore the backup. Reload the game to see changes.
-5. For manual integration use **Export Lua**. Place the block after the terrain is loaded. Copy the two .dmesh assets from the sample or change their paths in the exported code. A project using custom script control flow or multiple scatter layers should use this option.
+5. For manual integration use **Export Lua**. Place the block after the terrain is loaded. Copy the two .dmesh assets named in the export status from the sample or change their paths in the exported code. A project using custom script control flow or multiple scatter layers should use this option.
+
+## Environment library
+
+The recipes in `tools/ground_environments.txt` set the ground colour, roughness, scene look, weather, placement seed, spacing, scale and mesh pair. The script applies the look before setting precipitation and sky. Ground Studio saves a reference to the profile with your slider overrides. Older JSON presets use the original soil finish. The preset names describe surface treatments. They preserve your terrain geometry and existing gameplay and audio. For example, Black ice gives the ground a dark glossy finish but leaves friction unchanged. Floating islands does not create landforms. Trees, plants and rocks are small stylized scatter meshes for the sample area.
+
+| Collection | Presets |
+| --- | --- |
+| Original | Rain garden, Frosted meadow, Dry gravel, Forest floor, Storm trail |
+| Woodland | Pine forest, Ancient forest, Autumn woodland, Mossy forest, Rainforest |
+| Mountain | Alpine meadow, Scree slope, Granite cliffs, Volcanic ridge, Mountain pass |
+| Winter | Fresh snowfall, Deep powder, Melting snow, Frozen tundra, Black ice |
+| Desert | Sand dunes, Cracked earth, Rocky desert, Salt flats, Canyon floor |
+| Wetlands | Swamp, Muddy riverbank, Marsh, Flooded meadow, Tropical shoreline |
+| Urban | Weathered asphalt, Wet pavement, Cracked concrete, Cobblestone, Abandoned street |
+| Industrial | Gravel yard, Construction site, Oil-stained concrete, Scrapyard, Blasted battlefield |
+| Fantasy | Floating islands, Crystal forest, Enchanted meadow, Volcanic wasteland, Storm-cloud kingdom |
+
+Use `world.ground_finish(r,g,b,roughness)` with linear colour channels and roughness from 0 to 1 for custom tracked ground. The finish affects the upward surfaces of all tracked patches in this world. The original material still contributes detail. Snow and wetness layer over that finish.
 
 ## Player sample
 

@@ -705,6 +705,7 @@ bool EffectsScene::build(const PlayerRenderView& view, const RenderEnvironment& 
         f[5][3] = static_cast<std::uint32_t>(f.size());
         f.push_back({table, pages, cells, tiles});
         f.push_back(row(ground.blend,ground.seam.x,ground.seam.y,ground.seam.z));
+        f.push_back(row(ground.finish[0],ground.finish[1],ground.finish[2],ground.finish[3]));
     }
 
     const auto old = [&](const auto& e) { return e.second.used + 120U < call_; };

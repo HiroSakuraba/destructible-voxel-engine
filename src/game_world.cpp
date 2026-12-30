@@ -561,6 +561,7 @@ void GameWorld::ground_traffic(Float3 position, float amount) {
 void GameWorld::ground_mirror(GroundGpuMirror& mirror) const {
     if (groundFields_) groundFields_->build_gpu_mirror(GroundAdapter(*this), mirror);
     else mirror = {};
+    mirror.finish = groundFinish_;
     mirror.blend = groundBlend_;
     mirror.seam = groundSeam_;
 }
@@ -3746,6 +3747,7 @@ bool GameWorld::restore_save_state(const GameWorldSaveState& state, GameWorldRes
     groundSounds_.clear();
     explicitGroundWeather_ = false;
     groundOffset_ = 0;
+    groundFinish_ = {0,0,0,-1};
     groundBlend_ = 0;
     groundSeam_ = {};
     fixedDeltaSeconds_ = state.fixedDeltaSeconds;

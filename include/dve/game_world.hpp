@@ -363,6 +363,7 @@ public:
     [[nodiscard]] GroundSample ground_step(const GroundStep& step, float probeMeters = 1.5F);
     void ground_weather(GroundWeatherSegment weather, bool fromEnvironment = false);
     void ground_preview(GroundWeatherSegment weather, unsigned seconds);
+    void ground_finish(std::array<float,4> finish) { groundFinish_=finish; }
     void ground_blend(float amount, Float3 seam = {});
     struct GroundSound { Float3 position; StepAudio audio; };
     [[nodiscard]] std::span<const GroundSound> ground_sounds() const { return groundSounds_; }
@@ -768,6 +769,7 @@ private:
     std::vector<GroundSound> groundSounds_;
     bool explicitGroundWeather_{};
     std::uint64_t groundOffset_{};
+    std::array<float,4> groundFinish_{0,0,0,-1};
     float groundBlend_{};
     Float3 groundSeam_{};
     GroundFields& ensure_ground_fields();

@@ -94,6 +94,7 @@ struct GroundStep {
 
 // GPU mirror, rebuilt from the CPU state. One-text hash: shaders/common/ground_fields.hlsli.
 struct GroundGpuMirror {
+    std::array<float,4> finish{0,0,0,-1};
     float blend{};
     Float3 seam{}; // signed distance in half-widths = dot(seam, {world.x, world.z, 1})
     std::vector<std::array<std::uint32_t, 4>> table;  // open addressing, kGroundProbe probes max

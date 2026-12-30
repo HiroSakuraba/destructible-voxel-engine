@@ -489,6 +489,12 @@ int l_ground_preset(lua_State* L) {
     return 0;
 }
 
+int l_ground_finish(lua_State* L) {
+    world_from_state(L).ground_finish({ground_number(L,1,0.2F,0,1),ground_number(L,2,0.15F,0,1),
+                                       ground_number(L,3,0.1F,0,1),ground_number(L,4,0.8F,0,1)});
+    return 0;
+}
+
 int l_ground_blend(lua_State* L) {
     const float amount = ground_number(L,1,0.75F,0,1);
     Float3 seam{};
@@ -3463,6 +3469,7 @@ constexpr luaL_Reg kWorldFunctions[] = {
     {"ground_step", l_ground_step},
     {"ground_weather", l_ground_weather},
     {"ground_preset", l_ground_preset},
+    {"ground_finish", l_ground_finish},
     {"ground_blend", l_ground_blend},
     {"ground_scatter", l_ground_scatter},
     {"ground_traffic", l_ground_traffic},

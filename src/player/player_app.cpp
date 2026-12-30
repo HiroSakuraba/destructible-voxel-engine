@@ -4,13 +4,16 @@
 #include "dve/game_scene_loader.hpp"
 #include "dve/prototype_game.hpp"
 
+#include "dve/transform.hpp"
 #if defined(DVE_HAVE_LUA)
 #include "dve/game_script.hpp"
-#include "dve/transform.hpp"
 #endif
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
+#include <cstring>
+#include <fstream>
 #include <cmath>
 #include <cstdlib>
 #include <utility>
@@ -86,6 +89,7 @@ struct PlayerSession {
     std::string scenePath;
     std::string sceneName;
     std::size_t sceneObjects{};
+    std::vector<std::byte> levelData;
 
     PlayerSession() = default;
     PlayerSession(PlayerSession&&) noexcept = default;
@@ -103,6 +107,7 @@ struct PlayerSession {
             scenePath = std::move(other.scenePath);
             sceneName = std::move(other.sceneName);
             sceneObjects = other.sceneObjects;
+            levelData = std::move(other.levelData);
         }
         return *this;
     }
@@ -140,15 +145,22 @@ struct PlayerApp::Impl {
     bool quickloadHeld{};
     bool quit{};
     std::uint64_t ticks{};
+    struct Level { std::string scene; std::vector<std::byte> data; };
+    std::optional<Level> nextLevel; std::uint64_t levels{}; double levelMilliseconds{};
+    std::vector<ScriptSoundCommand> sounds; std::vector<std::string> pictures;
+    std::unique_ptr<ui::HudPainter> painter = std::make_unique<ui::HudPainter>(); std::map<std::string, std::string> fonts;
     PlayerSession session;
 
     void log(std::string_view line) const {
         if (options.log) options.log(line);
     }
-    [[nodiscard]] bool build_session(PlayerSession& out, const std::string& scenePath, bool logSteps, std::string* error);
+    [[nodiscard]] bool build_session(PlayerSession& out, const std::string& scenePath, std::vector<std::byte> levelData, bool logSteps, std::string* error);
+    [[nodiscard]] bool store_data(const std::string& name, const std::vector<std::byte>* write, std::vector<std::byte>* read, std::string* error) const;
+    void load_fonts();
+    void leave_sounds() { sounds.clear(); ScriptSoundCommand stop; stop.kind = ScriptSoundCommand::Kind::StopAll; stop.fade = 0.4F; sounds.push_back(std::move(stop)); load_fonts(); }
 };
 
-bool PlayerApp::Impl::build_session(PlayerSession& out, const std::string& scenePath, bool logSteps, std::string* error) {
+bool PlayerApp::Impl::build_session(PlayerSession& out, const std::string& scenePath, std::vector<std::byte> levelData, bool logSteps, std::string* error) {
     const auto fail = [&](std::string message) {
         if (error) *error = std::move(message);
         return false;
@@ -179,6 +191,7 @@ bool PlayerApp::Impl::build_session(PlayerSession& out, const std::string& scene
     // 6. Scripts (after the scene so the startup script can find scene objects).
     const std::string scriptPath = manifest.startup_script_or_default();
     const bool scriptPresent = content->exists(scriptPath);
+    out.levelData = levelData; // kept for the save even when no script runs
 #if defined(DVE_HAVE_LUA)
     if (options.enableScripts) {
         out.script = std::make_unique<GameScriptHost>(*out.world);
@@ -203,6 +216,16 @@ bool PlayerApp::Impl::build_session(PlayerSession& out, const std::string& scene
             pending.push_back({kind == ScriptSaveRequest::Load, slot, true});
             return true;
         });
+        out.script->set_level_request_handler([this](const std::string& scene, std::vector<std::byte> data, std::string* message) {
+            if (!content->exists(scene)) { if (message) *message = "there is no scene '" + scene + "'"; return false; }
+            nextLevel = Level{scene, std::move(data)};
+            return true;
+        });
+        out.script->set_data_store([this](const std::string& name, const std::vector<std::byte>* write, std::vector<std::byte>* read, std::string* message) {
+            return store_data(name, write, read, message);
+        });
+        if (!out.script->set_level(scenePath, std::move(levelData), &stepError)) return fail(stepError);
+        for (const auto& [name, value] : options.globals) out.script->set_global_number(name, value);
         if (scriptPresent) {
             if (!out.script->run_content_file(scriptPath, &stepError))
                 return fail("script '" + scriptPath + "': " + stepError);
@@ -212,14 +235,59 @@ bool PlayerApp::Impl::build_session(PlayerSession& out, const std::string& scene
         } else if (manifest.startupScript) {
             return fail("script '" + scriptPath + "' is missing");
         }
+        for (const std::filesystem::path& extra : options.extraScripts) {
+            if (!out.script->run_file(extra, &stepError)) return fail("script '" + extra.string() + "': " + stepError);
+            if (logSteps) log("script: " + extra.string());
+        }
+    } else if (!options.extraScripts.empty()) {
+        return fail("--script needs scripts to be on");
     } else if (logSteps) {
         log("script: disabled");
     }
 #else
     if (scriptPresent && logSteps) log("script: " + scriptPath + " skipped (built without Lua)");
+    if (!options.extraScripts.empty()) return fail("--script needs a player built with Lua");
 #endif
     out.prototype=std::make_unique<PrototypeGame>(*out.world);if(!out.prototype->start(&stepError))return fail("prototype: "+stepError);
     return true;
+}
+
+// Small tables a game keeps for good: <save folder>/data/<name>.dvedata, the value as GameScriptHost writes it after a mark.
+bool PlayerApp::Impl::store_data(const std::string& name, const std::vector<std::byte>* write, std::vector<std::byte>* read, std::string* error) const {
+    constexpr std::string_view mark = "DVEDATA1"; constexpr std::uintmax_t most = 16U * 1024U * 1024U;
+    const auto fail = [&](const std::string& what) { if (error) *error = "'" + name + "': " + what; return false; };
+    if (!valid_save_slot_name(name)) return fail("names are 1-64 of A-Z a-z 0-9 _ - .");
+    const std::filesystem::path folder = saveDirectory / "data", path = folder / (name + ".dvedata"); std::error_code ec;
+    if (write != nullptr) {
+        std::filesystem::create_directories(folder, ec); std::filesystem::path beside = path; beside += ".new";
+        {
+            std::ofstream out(beside, std::ios::binary | std::ios::trunc);
+            out.write(mark.data(), static_cast<std::streamsize>(mark.size())); out.write(reinterpret_cast<const char*>(write->data()), static_cast<std::streamsize>(write->size())); out.flush();
+            if (!out) return fail("cannot be written");
+        }
+        std::filesystem::rename(beside, path, ec);
+        return ec ? fail("cannot be written: " + ec.message()) : true;
+    }
+    read->clear(); if (!std::filesystem::is_regular_file(path, ec)) return true;
+    const auto size = std::filesystem::file_size(path, ec); if (ec || size < mark.size() || size > most) return fail("is damaged");
+    std::vector<char> bytes(static_cast<std::size_t>(size)); std::ifstream in(path, std::ios::binary); in.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    if (!in || std::string_view(bytes.data(), mark.size()) != mark) return fail("is damaged");
+    read->resize(bytes.size() - mark.size()); std::memcpy(read->data(), bytes.data() + mark.size(), read->size());
+    return true;
+}
+
+// The fonts that the running scripts named, as far as they are not there yet.
+void PlayerApp::Impl::load_fonts() {
+#if defined(DVE_HAVE_LUA)
+    if (!session.script) return;
+    for (const auto& [name, path] : session.script->hud_fonts()) {
+        if (const auto at = fonts.find(name); at != fonts.end() && at->second == path) continue;
+        fonts[name] = path; ContentError readError; std::string message;
+        const auto bytes = content->read(path, &readError, 32U * 1024U * 1024U);
+        if (!bytes) log("font '" + path + "': " + readError.message);
+        else if (!painter->add_font(name, *bytes, &message)) log("font '" + path + "': " + message);
+    }
+#endif
 }
 
 PlayerApp::PlayerApp() : impl_(std::make_unique<Impl>()) {}
@@ -286,8 +354,11 @@ std::unique_ptr<PlayerApp> PlayerApp::boot(
         });
 
     // 4-6. World + physics, scene, scripts.
-    if (!impl.build_session(impl.session, options.sceneOverride.value_or(impl.manifest.entryScene), true, &stepError))
+    const auto levelStart = std::chrono::steady_clock::now();
+    if (!impl.build_session(impl.session, options.sceneOverride.value_or(impl.manifest.entryScene), {}, true, &stepError))
         return fail(stepError);
+    impl.levels = 1U; impl.levelMilliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - levelStart).count();
+    impl.load_fonts();
 
     // 7. Optional save to resume (--load).
     if (options.loadSave) {
@@ -387,7 +458,48 @@ void PlayerApp::tick(float fixedDeltaSeconds) {
                  (event.ok ? std::to_string(event.fileBytes) + " bytes" : "failed: " + error));
         impl.saveEvents.push_back(std::move(event));
     }
+#if defined(DVE_HAVE_LUA)
+    if (impl.session.script) {
+        impl.load_fonts();
+        for (auto& s : impl.session.script->take_sounds()) impl.sounds.push_back(std::move(s));
+        if (impl.sounds.size() > 4096U) impl.sounds.erase(impl.sounds.begin(), impl.sounds.begin() + static_cast<std::ptrdiff_t>(impl.sounds.size() - 4096U)); // nobody listening: do not pile up
+        for (auto& p : impl.session.script->take_pictures()) impl.pictures.push_back(std::move(p));
+        if (impl.session.script->take_quit()) impl.quit = true;
+    }
+#endif
+    if (impl.nextLevel) {
+        const Impl::Level level = *std::exchange(impl.nextLevel, std::nullopt); std::string error;
+        if (!load_level(level.scene, level.data, &error)) impl.log("level " + level.scene + ": failed: " + error);
+    }
 }
+
+bool PlayerApp::load_level(const std::string& scenePath, std::vector<std::byte> data, std::string* error) {
+    Impl& impl = *impl_; const auto start = std::chrono::steady_clock::now();
+    // The new level's startup script may itself ask for a level or a save: those requests stand.
+    // The old level's are dropped, and put back if the new level cannot be built.
+    const auto oldNext = impl.nextLevel; const auto oldPending = impl.pending;
+    impl.nextLevel.reset(); impl.pending.clear();
+    PlayerSession fresh;
+    if (!impl.build_session(fresh, scenePath, std::move(data), false, error)) { impl.nextLevel = oldNext; impl.pending = oldPending; return false; }
+    fresh.world->set_frame_presentation(impl.session.world->frame_presentation());
+    { PlayerSession old = std::move(impl.session); }
+    impl.session = std::move(fresh);
+    impl.leave_sounds(); impl.input.reset_timeline(); ++impl.levels;
+    impl.levelMilliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    impl.log("level: " + scenePath + " in " + std::to_string(static_cast<long>(impl.levelMilliseconds)) + " ms");
+    return true;
+}
+std::uint64_t PlayerApp::level_count() const noexcept { return impl_->levels; }
+double PlayerApp::level_milliseconds() const noexcept { return impl_->levelMilliseconds; }
+std::vector<ScriptSoundCommand> PlayerApp::take_sounds() { return std::exchange(impl_->sounds, {}); }
+std::string PlayerApp::land() const {
+#if defined(DVE_HAVE_LUA)
+    return impl_->session.script ? impl_->session.script->land() : std::string{};
+#else
+    return {};
+#endif
+}
+std::vector<std::string> PlayerApp::take_pictures() { return std::exchange(impl_->pictures, {}); }
 
 std::optional<RuntimeReplayCheckpoint> PlayerApp::replay_checkpoint(std::string* error) const {
     std::optional<std::vector<std::byte>> script;
@@ -425,15 +537,23 @@ render::PolygonCamera PlayerApp::camera(float aspect) const {
     if(impl_->session.prototype&&impl_->session.prototype->active()){const auto p=impl_->session.prototype->camera();camera.position=p.position;camera.target=p.target;camera.up=p.up;}
     // ui::GameSettings::fieldOfViewDegrees is horizontal (60..130); the camera wants vertical.
     const float safeAspect = aspect > 0.0F && std::isfinite(aspect) ? aspect : 16.0F / 9.0F;
-    const float horizontal = impl_->settings.fieldOfViewDegrees * 0.017453292519943295F;
-    camera.verticalFieldOfViewRadians = 2.0F * std::atan(std::tan(horizontal * 0.5F) / safeAspect);
-    camera.nearPlane = 0.05F;
-    // A terrain overview can place even the look target kilometres from the eye.
+    // Terrain overview targets can be kilometres away. Lua can override this default below.
     const auto distance = std::hypot(camera.position.x - camera.target.x,
                                      camera.position.y - camera.target.y,
                                      camera.position.z - camera.target.z);
-    camera.farPlane = std::max(500.0F, 2.0F * distance);
-    camera.nearPlane = std::max(camera.nearPlane, camera.farPlane / 100000.0F);
+    float degrees = impl_->settings.fieldOfViewDegrees;
+    float far = std::max(500.0F, 2.0F * distance);
+#if defined(DVE_HAVE_LUA)
+    if (impl_->session.script) {
+        if (const auto up = impl_->session.script->global_vector(std::string(kCameraUpGlobal)); up && up->x * up->x + up->y * up->y + up->z * up->z > 1.0e-6F) camera.up = {up->x, up->y, up->z};
+        if (const auto v = impl_->session.script->global_number(std::string(kCameraFieldOfViewGlobal)); v && std::isfinite(*v)) degrees = std::clamp(static_cast<float>(*v), 10.0F, 150.0F);
+        if (const auto v = impl_->session.script->global_number(std::string(kCameraFarGlobal)); v && std::isfinite(*v)) far = std::clamp(static_cast<float>(*v), 10.0F, 20000.0F);
+    }
+#endif
+    const float horizontal = degrees * 0.017453292519943295F;
+    camera.verticalFieldOfViewRadians = 2.0F * std::atan(std::tan(horizontal * 0.5F) / safeAspect);
+    camera.nearPlane = std::max(0.05F, far / 100000.0F);
+    camera.farPlane = far;
     return camera;
 }
 
@@ -479,15 +599,43 @@ void PlayerApp::update_presentation(float frameDeltaSeconds,float interpolationA
     impl_->session.world->update_presentation(frameDeltaSeconds,interpolationAlpha);
 }
 
+namespace {
+// Objects with a near fade shrink about their middle as the camera closes in, and leave the picture before they fill it.
+void apply_near_fade(std::vector<GameRenderObject>& objects, Float3 eye) {
+    std::erase_if(objects, [&](GameRenderObject& object) {
+        if (!(object.nearFadeMeters > 0.0F) || object.voxels == nullptr) return false;
+        const auto bounds = object.voxels->occupied_bounds();
+        if (!bounds.valid) return false;
+        const Float3 size = multiply(object.voxelScale, object.voxelSizeMeters);
+        const Float3 local{0.5F * static_cast<float>(bounds.minimum.x + bounds.maximum.x + 1) * size.x,
+                           0.5F * static_cast<float>(bounds.minimum.y + bounds.maximum.y + 1) * size.y,
+                           0.5F * static_cast<float>(bounds.minimum.z + bounds.maximum.z + 1) * size.z};
+        const Float3 middle = add(object.transform.position, rotate(object.transform.rotation, local));
+        const Float3 away = subtract(middle, eye);
+        const float far = std::sqrt(away.x * away.x + away.y * away.y + away.z * away.z), third = object.nearFadeMeters / 3.0F;
+        const float left = std::clamp((far - third) / (object.nearFadeMeters - third), 0.0F, 1.0F);
+        if (left >= 1.0F) return false;
+        if (left <= 0.02F) return true;
+        object.voxelScale = multiply(object.voxelScale, left);
+        object.transform.position = subtract(middle, rotate(object.transform.rotation, multiply(local, left)));
+        return false;
+    });
+}
+} // namespace
+
 PlayerRenderView PlayerApp::render_view(std::vector<GameRenderObject>& objects, float aspect, float interpolationAlpha) const {
     objects = impl_->session.world->render_objects(interpolationAlpha);
     PlayerRenderView view;
-    view.objects = objects;
     view.camera = camera(aspect);
+    apply_near_fade(objects, view.camera.position);
+    view.objects = objects;
     view.environment = environment(interpolationAlpha);
     view.environment.lightingTimeSeconds =
         impl_->session.world->elapsed_seconds();
     view.prototypeHud=prototype_hud();
+#if defined(DVE_HAVE_LUA)
+    if (impl_->session.script) { view.hud = &impl_->session.script->hud_canvas(); view.hudPainter = impl_->painter.get(); }
+#endif
     if(impl_->session.prototype){view.racingEffects=impl_->session.prototype->racing_visual_effects();
         view.ocean=impl_->session.prototype->ocean_field();view.oceanTime=impl_->session.prototype->ocean_time();
         view.waterVolume=impl_->session.prototype->water_volume_settings();
@@ -550,6 +698,7 @@ std::optional<PlayerSaveResult> PlayerApp::save_game(std::string_view slotOrPath
             for(const unsigned char value:state)bytes.push_back(static_cast<std::byte>(value));
         }
     }
+    if (!impl.session.levelData.empty()) data.gameSections["player.level.v1"] = impl.session.levelData;
     data.runtimes = capture_game_runtime_state(*impl.session.world);
 #if defined(DVE_HAVE_LUA)
     if (impl.session.script) {
@@ -572,7 +721,11 @@ std::optional<PlayerSaveResult> PlayerApp::save_game(std::string_view slotOrPath
 
 std::optional<PlayerLoadResult> PlayerApp::load_game(std::string_view slotOrPath, std::string* error) {
     Impl& impl = *impl_;
+    // As in load_level: the loaded scene's startup script may ask for a level or a save, and
+    // those requests stand; the running game's are dropped, and put back on any failure.
+    std::optional<Impl::Level> oldNext; std::vector<PendingSaveRequest> oldPending; bool staged{};
     const auto fail = [&](std::string message) -> std::optional<PlayerLoadResult> {
+        if (staged) { impl.nextLevel = oldNext; impl.pending = oldPending; }
         if (error) *error = std::move(message);
         return std::nullopt;
     };
@@ -590,7 +743,11 @@ std::optional<PlayerLoadResult> PlayerApp::load_game(std::string_view slotOrPath
     if (data->metadata.scenePath.empty()) return fail("the save does not name a scene");
 
     PlayerSession fresh;
-    if (!impl.build_session(fresh, data->metadata.scenePath, false, &stepError)) return fail(stepError);
+    std::vector<std::byte> levelData;
+    if (const auto it = data->gameSections.find("player.level.v1"); it != data->gameSections.end()) levelData = it->second;
+    oldNext = impl.nextLevel; oldPending = impl.pending; staged = true;
+    impl.nextLevel.reset(); impl.pending.clear();
+    if (!impl.build_session(fresh, data->metadata.scenePath, std::move(levelData), false, &stepError)) return fail(stepError);
     if (const auto saved = data->metadata.info.find("physics");
         saved != data->metadata.info.end() && saved->second != fresh.physicsBackend)
         impl.log("save was made with " + saved->second + " physics; continuing with " + fresh.physicsBackend);
@@ -625,9 +782,9 @@ std::optional<PlayerLoadResult> PlayerApp::load_game(std::string_view slotOrPath
     // Swap in the new world; the old session (script host first) is destroyed here.
     { PlayerSession old = std::move(impl.session); }
     impl.session = std::move(fresh);
+    impl.leave_sounds();
     impl.input.reset_timeline();
     impl.ticks = data->metadata.tickCount;
-    impl.pending.clear();
     result.tickCount = impl.ticks;
     return result;
 }

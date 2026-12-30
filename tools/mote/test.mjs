@@ -26,6 +26,14 @@ try {
     assert.equal(first.equals(run('second')), true, 'Repeated cook changed the DVOX');
     const bad = spawnSync(cooker, [join(dir, 'bad.dvox'), '16', '1'], { input: Buffer.alloc(10) });
     assert.equal(bad.status, 1);
+    // A fully solid single-material brick reloads with a fresh brick generation;
+    // the cooker's round-trip check must compare voxel content, not that count.
+    const uniform = Buffer.alloc(132 * 3 + 16 ** 3);
+    for (let z = 0; z < 8; ++z)
+        for (let y = 0; y < 8; ++y)
+            for (let x = 0; x < 8; ++x) uniform[132 * 3 + x + 16 * (y + 16 * z)] = 1;
+    const solid = spawnSync(cooker, [join(dir, 'uniform.dvox'), '16', '1'], { input: uniform });
+    assert.equal(solid.status, 0, solid.stderr?.toString());
     console.log('Mote repeatability, overhangs and short input passed');
 } finally {
     rmSync(dir, { recursive: true, force: true });

@@ -341,6 +341,7 @@ struct GameRenderObject {
     RigidTransform transform{};                       // current world transform (object origin)
     float voxelSizeMeters{};
     Float3 voxelScale{1,1,1};
+    float nearFadeMeters{}; // drawn smaller as the camera comes this close, gone at a third of it; 0: never
     bool enabled{true};
     bool dynamic{};
     // false for visual-only voxel objects (spawn_visual_asset): drawn, but no physics body and
@@ -351,6 +352,9 @@ struct GameRenderObject {
     std::span<const PolygonLodLevel> polygonLods;
     bool castsShadow{true};                           // polygons on Vulkan; false for marks and guides
     const CookedPolygonAsset* rigRestMesh{};          // immutable topology/bindings for deformed rig parts
+    // Not 0: this voxel object still looks exactly like every other one with the same number, so renderers can build one mesh
+    // for all of them. It is 0 from the first change (damage, a brick, a material) on.
+    std::uint64_t sharedShape{};
 };
 
 // The tick loop and live, script-facing object model this engine did not previously have:
@@ -398,7 +402,8 @@ public:
     [[nodiscard]] GameObjectId spawn_asset_from_bytes(
         std::span<const std::byte> bytes, std::string_view extension, std::string name,
         const RigidTransform& transform, bool dynamic, bool structural = true,
-        std::string* error = nullptr);
+        std::string* error = nullptr,
+        bool visualOnly = false);
     // Spawns an already-decoded cooked voxel asset (what spawn_asset does after read_dvox).
     // Lets loaders validate every asset up front before creating any object.
     [[nodiscard]] GameObjectId spawn_cooked_asset(
@@ -409,9 +414,10 @@ public:
     // equivalent of DVOXSCENE generateCollision=false). It moves like a marker (set_position/
     // set_rotation always work), damage_sphere still carves it but never fragments it, and
     // replace_voxel_brick edits it without rebuilding collision.
+    // `sharedShape`: a number of the caller's for copies of one shape, see GameRenderObject::sharedShape (0: none).
     [[nodiscard]] GameObjectId spawn_visual_asset(
         CookedVoxelAsset asset, std::string name, const RigidTransform& transform,
-        std::string* error = nullptr);
+        std::string* error = nullptr, std::uint64_t sharedShape = 0U);
     // false for visual-only voxel objects; true for every other live object (markers have no
     // body either, but they never had geometry to collide with). nullopt for unknown ids.
     [[nodiscard]] std::optional<bool> has_collision(GameObjectId id) const noexcept;
@@ -585,6 +591,20 @@ public:
     [[nodiscard]] std::size_t pending_destruction_count() const noexcept;
     [[nodiscard]] std::uint64_t rejected_destruction_requests() const noexcept { return rejectedDestruction_; }
     std::optional<std::uint64_t> damage_sphere(GameObjectId id, Float3 worldCenter, float radius);
+
+    // damage_sphere, but what breaks off flies away as angular pieces of the same materials: they tumble, fall and
+    // are gone after `lifetime` seconds. They are pictures only and hit nothing. A visual-only object also breaks
+    // with a jagged edge that reaches up to `jagged` radii further out.
+    struct ShatterSettings { std::uint32_t pieces{24}; float speed{7.0F}, up{0.6F}, lifetime{2.2F}, gravity{9.8F}, jagged{0.7F}; std::uint32_t seed{1}; float nearFade{5.0F}; };
+    std::optional<std::uint64_t> shatter(GameObjectId id, Float3 worldCenter, float radius, const ShatterSettings& settings);
+    // For pictures only: a voxel object shrinks away as the camera nears it, so that debris and passing scraps do not fill
+    // the view. Full size from `meters` away, gone nearer than a third of that. 0 turns it off. False without such an object.
+    // Cosmetic: not saved, so a game that wants it after a load sets it again (a startup script does).
+    bool set_near_fade(GameObjectId id, float meters);
+    // The middle of the object's shape, from its origin, before it is turned: for turning a thing about its middle.
+    // Nothing for objects without a voxel or polygon shape.
+    [[nodiscard]] std::optional<Float3> local_middle(GameObjectId id) const;
+    [[nodiscard]] std::size_t shard_count() const noexcept { return shards_.size(); }
     // Damage marks (dve/surface_marks.hpp): every carve, immediate or queued, leaves a crater
     // mark (soot, cracks, fresh interior) in the object's own space; fragments that break off
     // keep copies of the marks that reach them; destroyed or pooled objects lose theirs. Marks
@@ -718,6 +738,8 @@ public:
     [[nodiscard]] std::optional<RigidTransform> presentation_transform(GameObjectId id, float alpha=1.0F) const;
     void reset_presentation_history() noexcept;
     [[nodiscard]] std::uint64_t tick_count() const noexcept { return tickCount_; }
+    // Milliseconds the last tick spent in each phase, in kWorldTickSchedule order.
+    [[nodiscard]] const std::array<double, 9>& tick_phase_ms() const noexcept { return tickPhaseMs_; }
     [[nodiscard]] float fixed_delta_seconds() const noexcept { return fixedDeltaSeconds_; }
     [[nodiscard]] double elapsed_seconds() const noexcept;
 
@@ -769,6 +791,9 @@ private:
     void step_secondary_motion(float dt);
     void dispatch_tick_listeners(float dt);
     bool framePresentation_{};
+    // Meshes read from asset bytes, kept by content so that spawning another copy costs no reading.
+    std::map<std::pair<std::size_t, std::size_t>, std::shared_ptr<const SharedPolygon>> polygonCache_{};
+    std::array<double, 9> tickPhaseMs_{};
     bool inTick_{};
     std::map<GameObjectId, RigidTransform> presentationPrevious_;
 
@@ -856,6 +881,9 @@ private:
     SurfaceMarkList surfaceMarks_;
     void copy_marks_to_fragment(GameObjectId parent, GameObjectId fragment, const Object& fragmentObject);
     std::uint64_t nextDebrisSequence_{1};
+    struct Shard { GameObjectId id{}; Float3 center{}, velocity{}, axis{}, middle{}; Quaternion start{}; float rate{}, age{}, life{}, gravity{}; };
+    std::vector<Shard> shards_;
+    void step_shards(float dt);
     GameObjectPoolId nextPoolId_{1};
     std::vector<Timer> timers_;
     TimerId nextTimerId_{1};

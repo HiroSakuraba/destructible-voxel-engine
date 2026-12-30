@@ -1,9 +1,12 @@
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
+#include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <memory>
 
 #include "dve/scene_looks.hpp"
@@ -1198,6 +1201,98 @@ void test_looks_from_lua() {
     }
 }
 
+void test_voxel_shapes_from_lua() {
+    GameWorld world(std::make_unique<ReferenceRigidBodyWorld>()); GameScriptHost host(world); std::string error;
+    const bool ok = host.run_string(R"(
+        world.make_voxels("slab", {size = {8, 2, 4}, voxel = .25, materials = {{color = "#ff0000", roughness = .2}, {color = {0, 1, 0}, glow = 2}},
+            fill = function(x, y, z) if y == 1 and x == 0 then return 0 end return x < 4 and 1 or 2 end})
+        a = assert(world.spawn_voxels("slab", 0, 0, 0)); b = assert(world.spawn_voxels("slab", 5, 0, 0)); c = assert(world.spawn_voxels("slab", 0, 5, 0, {solid = true}))
+        assert(world.set_position(a, 0, 1, 0)); assert(world.damage_sphere(a, 0, 1, 0, .6) > 0)
+        assert(world.spawn_voxels("nothing", 0, 0, 0) == nil)
+        assert(not pcall(world.make_voxels, "x", {size = {1, 1, 1}, voxel = .1, materials = {{}}, fill = function() return 2 end}))
+        assert(not pcall(world.make_voxels, "x", {size = {1, 1, 1}, voxel = .1, materials = {{}}, fill = function() error("no") end}))
+        assert(not pcall(world.make_voxels, "x", {size = {0, 1, 1}, voxel = .1, materials = {{}}, fill = function() return 1 end}))
+    )", "shapes", &error);
+    if (!ok) std::cerr << error << '\n';
+    CHECK(ok);
+    const auto objects = world.render_objects(1.0F); CHECK(objects.size() == 3U);
+    if (objects.size() != 3U) return;
+    CHECK(objects[0].sharedShape == 0U); CHECK(objects[1].sharedShape != 0U);
+    CHECK(objects[1].voxels->occupied_voxel_count() == 60U); CHECK(!objects[1].collision && objects[2].collision);
+    CHECK(objects[1].materials.size() == 3U && objects[1].materials[2].emissive.y > 1.9F);
+    // Shattering: a jagged hole, pieces that fly, and nothing left of them afterwards
+    CHECK(host.run_string(R"(
+        world.make_voxels("plate", { size = { 24, 4, 24 }, voxel = .25, materials = { { color = "#ff0000" } }, fill = function() return 1 end })
+        plate = world.spawn_voxels("plate", 10, 0, 10)
+        assert(world.shatter(plate, 13, .5, 13, 1.5, { pieces = 12, seed = 3, life = .2 }) > 100, "nothing broke off")
+        local at = world.get_middle(plate)
+        assert(at and world.set_middle(plate, at.x, at.y, at.z, 0, 90, 0), "turning about the middle")
+        local after = world.get_middle(plate)
+        assert(math.abs(after.x - at.x) < .001 and math.abs(after.z - at.z) < .001, "the middle stays where it is")
+        assert(world.get_middle(999999) == nil and not world.set_middle(999999, 0, 0, 0), "there is nothing there")
+        assert(world.set_near_fade(plate, 4) and not world.set_near_fade(999999, 4), "the near fade is for voxel objects there are")
+    )", "shatter", &error));
+    const std::size_t flying = world.shard_count(); CHECK(flying > 4U && flying <= 12U); CHECK(world.render_objects(1.0F).size() == 4U + flying);
+    CHECK(world.capture_save_state().objects.size() == 4U); // flying pieces are not saved, to freeze for ever
+    for (int i = 0; i < 30; ++i) world.tick(1.0F / 60.0F);
+    CHECK(world.shard_count() == 0U); CHECK(world.render_objects(1.0F).size() == 4U);
+}
+
+void test_display_sound_and_levels_from_lua() {
+    GameWorld world(std::make_unique<ReferenceRigidBodyWorld>()); GameScriptHost host(world); std::string error;
+    CHECK(host.run_string(R"(
+        world.hud_text("score", {text = "SCORE 12", anchor = "top-right", x = 20, y = 10, size = 40, color = "#ff8000"})
+        world.hud_text("score", {text = "SCORE 13"})             -- the rest stays
+        world.hud_bar("charge", {anchor = "bottom-left", x = 0, y = 0, width = 200, height = 20, value = 0.5, color = {0, 1, 0}, back = {0, 0, 0, 1}})
+        assert(not pcall(world.hud_text, "bad", {anchor = "nowhere"}))
+        assert(not pcall(world.hud_text, "bad", {color = "red"}))
+        assert(not world.hud_remove("bad"))
+        wind = world.play_sound("Canyon Aeolian Wind", {volume = 0.3, dials = {gain = 0.5}, position = {x = 1, y = 2, z = 3}})
+        world.set_sound(wind, {volume = 0.6}); world.play_tone(440, {to = 880, seconds = 0.2}); world.stop_sound(wind, 0.5)
+        assert(not pcall(world.play_sound, "x", {dials = {gain = "loud"}}))
+        local ok, why = world.load_level("scenes/other.json"); assert(not ok and why)
+        assert(world.level_data().lives == 3 and world.level_name() == "here")
+        assert(world.store_data("best", {time = 41.5, names = {"a", "b"}})); assert(world.stored_data("best").names[2] == "b"); assert(world.stored_data("none") == nil)
+    )", "none", &error) == false); // nothing given yet: level_data() is nil
+    host.set_data_store([kept = std::map<std::string, std::vector<std::byte>>{}](const std::string& name, const std::vector<std::byte>* write, std::vector<std::byte>* read, std::string*) mutable {
+        if (write) kept[name] = *write; else *read = kept.contains(name) ? kept[name] : std::vector<std::byte>{};
+        return true;
+    });
+    std::vector<std::byte> given; std::string to;
+    host.set_level_request_handler([&](const std::string& scene, std::vector<std::byte> data, std::string*) { to = scene; given = std::move(data); return true; });
+    error.clear(); CHECK(host.run_string("assert(world.load_level('there', {lives = 3}))", "go", &error)); CHECK(error.empty()); CHECK(to == "there");
+    CHECK(host.set_level("here", given, &error)); CHECK(!host.set_level("here", {std::byte{99}}, &error)); error.clear();
+    CHECK(host.run_string(R"(assert(world.level_data().lives == 3 and world.level_name() == "here")
+        assert(world.store_data("best", {time = 41.5, names = {"a", "b"}})); assert(world.stored_data("best").names[2] == "b"); assert(world.stored_data("none") == nil)
+        world.take_picture("one"); world.quit())", "level", &error)); CHECK(error.empty()); if (!error.empty()) std::cerr << error << '\n';
+    CHECK(host.take_quit() && !host.take_quit()); CHECK(host.take_pictures().size() == 1U);
+    const ui::HudElement* score = host.hud_canvas().find("score"); CHECK(score != nullptr && score->text == "SCORE 13" && score->anchor == ui::HudAnchor::TopRight && score->color.g > 0.49F && score->color.g < 0.51F);
+    const auto sounds = host.take_sounds(); CHECK(sounds.size() == 4U); CHECK(host.take_sounds().empty());
+    if (sounds.size() == 4U) { CHECK(sounds[0].position && sounds[0].dials.size() == 1U && sounds[1].sound == sounds[0].sound); CHECK(sounds[2].toHertz == 880.0F); CHECK(sounds[3].kind == ScriptSoundCommand::Kind::Stop); }
+
+    ui::HudPainter painter; const auto quads = painter.paint(host.hud_canvas(), 640U, 540U); // half of the units
+    CHECK(quads.size() == 2U + 7U); // the bar's back and filled part, and seven letters
+    std::vector<std::uint8_t> picture(640U * 540U * 4U, 200U); ui::draw_hud(quads, painter.atlas(), picture, 640U, 540U);
+    const auto at = [&](std::size_t x, std::size_t y) { const auto* p = &picture[(y * 640U + x) * 4U]; return std::array<int, 3>{p[0], p[1], p[2]}; };
+    CHECK((at(25, 535) == std::array<int, 3>{0, 255, 0})); CHECK((at(75, 535) == std::array<int, 3>{0, 0, 0})); CHECK((at(105, 535) == std::array<int, 3>{200, 200, 200}));
+    std::size_t orange = 0U, right = 0U; for (std::size_t y = 0; y < 60U; ++y) for (std::size_t x = 0; x < 640U; ++x) if (const auto c = at(x, y); c[0] > 250 && c[2] < 5) { ++orange; right = std::max(right, x); }
+    if (const char* out = std::getenv("DVE_HUD_PICTURE")) { std::ofstream file(out, std::ios::binary); file << "P6\n640 540\n255\n"; for (std::size_t i = 0; i < picture.size(); ++i) if (i % 4U != 3U) file.put(static_cast<char>(picture[i])); std::cerr << "orange " << orange << '\n'; }
+    CHECK(orange > 100U && orange < 200U); // 134 pixels are full in letters this small
+    CHECK(right > 615U && right < 631U); // ends 20 units, 10 pixels, from the edge
+
+    // Numbers that are not numbers must not reach the mixer or the display
+    CHECK(host.run_string(R"(
+        world.set_volume("music", 0/0); world.play_tone(0/0); world.strike_sound(1, 0/0); world.stop_sound(1, 0/0)
+        world.hud_panel("neg", {width = 10, height = 10, radius = -5, border = -2})
+        assert(not pcall(world.make_voxels, "nan", {size = {1,1,1}, voxel = .1, materials = {{color = {0/0, 0, 0}}}, fill = function() return 1 end}))
+    )", "nan", &error));
+    for (const auto& command : host.take_sounds()) {
+        CHECK(std::isfinite(command.hertz) && std::isfinite(command.strength) && std::isfinite(command.fade));
+        CHECK(!command.volume || std::isfinite(*command.volume));
+    }
+    const ui::HudElement* neg = host.hud_canvas().find("neg"); CHECK(neg != nullptr && neg->radius == 0.0F && neg->border == 0.0F);
+}
+
 int main() {
     test_looks_from_lua();
     test_kinds_of_light_and_sight();
@@ -1230,6 +1325,8 @@ int main() {
     test_environment_validation_rejects_and_rolls_back_from_lua();
     test_playable_runtime_bindings_from_lua();
     test_membership_lifecycle_and_pooling_from_lua();
+    test_display_sound_and_levels_from_lua();
+    test_voxel_shapes_from_lua();
 
     if (failures == 0) {
         std::cout << "dve_game_script_tests: PASS\n";

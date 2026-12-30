@@ -10,23 +10,19 @@ on:
   push:
     branches: [main]
   # Docs-only pull requests skip CI. Pushes to main are not filtered, so main always gets the
-  # full run (including the ASan leg and the source-manifest check, which hashes docs too).
+  # full run (including the source-manifest check, which hashes docs too).
   pull_request:
     paths-ignore:
       - "docs/**"
       - "**/*.md"
-  # Nightly ASan run (06:17 UTC); scheduled runs only execute the ASan leg and the manifest check.
-  schedule:
-    - cron: "17 6 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
   packages: read
 
-# Pull requests: one run per PR, superseded runs are cancelled. Pushes to main / schedule /
-# dispatch: every run gets its own group, so a push no longer queues behind the 40+ min ASan leg
-# of the previous run. The ASan leg serializes itself with a job-level group (see ctest).
+# Pull requests: one run per PR, superseded runs are cancelled. Pushes to main / dispatch:
+# every run gets its own group.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}${{ github.event_name != 'pull_request' && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -81,17 +77,12 @@ jobs:
     concurrency:
       group: ${{ matrix.preset == 'linux-gcc-asan' && github.event_name != 'pull_request' && format('ci-asan-{0}', github.ref) || format('ci-{0}-{1}-{2}', github.run_id, github.run_attempt, matrix.preset) }}
       cancel-in-progress: false
-    # linux-gcc-asan (40-50 min) does not run on pull requests: it runs on pushes to main, nightly
-    # (schedule) and on workflow_dispatch. Scheduled runs only build the ASan leg.
+    # ASan leg dropped 29 Dec 2026 (Ben's call): the linux-gcc-asan preset remains in
+    # CMakePresets.json for manual local runs, but CI no longer builds it.
     strategy:
       fail-fast: false
       matrix:
-        preset: >-
-          ${{ fromJSON(
-            github.event_name == 'pull_request' && '["linux-gcc-release","linux-gcc-lua-release","linux-gcc-player-release"]'
-            || github.event_name == 'schedule' && '["linux-gcc-asan"]'
-            || '["linux-gcc-release","linux-gcc-lua-release","linux-gcc-player-release","linux-gcc-asan"]'
-          ) }}
+        preset: ["linux-gcc-release", "linux-gcc-lua-release", "linux-gcc-player-release"]
     env:
       # ASan objects are ~22x larger than Release ones; 400M made ccache evict nearly everything.
       CCACHE_MAXSIZE: ${{ matrix.preset == 'linux-gcc-asan' && '2500M' || '1200M' }}

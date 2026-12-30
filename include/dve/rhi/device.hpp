@@ -693,6 +693,10 @@ public:
     // Before a resource is written again or destroyed. Without overlap the same as wait_idle(); with it the device keeps
     // track by itself and nothing has to wait.
     virtual void before_reuse() noexcept { wait_idle(); }
+    // Uploads between these two may travel together instead of one at a time, each waited for. For loading many
+    // textures and meshes. Nothing else may be assumed about them until end_uploads has returned true. They nest.
+    virtual void begin_uploads() noexcept {}
+    virtual bool end_uploads(std::string* error) { (void)error; return true; }
 };
 
 [[nodiscard]] std::string_view backend_name(Backend backend) noexcept;

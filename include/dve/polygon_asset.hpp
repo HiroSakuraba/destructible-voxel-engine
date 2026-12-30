@@ -57,6 +57,7 @@ struct PolygonMaterialLayerBinding {
 struct PolygonMaterialBinding {
     bool doubleSided{};
     float alphaCutoff{0.5F};
+    Float2 flow{}; // pictures that slide: texture coordinates a second (running water). Made at run time, not saved in .dmesh
     PolygonTextureBinding baseColor{std::nullopt, 0U, PolygonTextureColorSpace::Srgb};
     PolygonTextureBinding metallicRoughness{};
     PolygonTextureBinding normal{};

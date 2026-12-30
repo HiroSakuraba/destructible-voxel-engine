@@ -36,6 +36,8 @@ public:
     // persistent cache; DVE_PSO_CACHE_FILE provides the default constructor's path.
     explicit VulkanDevice(std::filesystem::path pipelineCacheFile);
     [[nodiscard]] VulkanPipelineCacheStats pipeline_cache_stats() const noexcept;
+    void begin_uploads() noexcept override;
+    bool end_uploads(std::string* error) override;
     [[nodiscard]] bool flush_pipeline_cache() noexcept;
     // Validation-layer messages seen since creation (0 when the layer is off).
     [[nodiscard]] bool validation_enabled() const noexcept;

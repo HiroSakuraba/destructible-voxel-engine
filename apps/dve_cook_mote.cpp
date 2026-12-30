@@ -4,6 +4,7 @@
 #include <charconv>
 #include <cmath>
 #include <iostream>
+#include <string>
 #include <string_view>
 #include <vector>
 #ifdef _WIN32
@@ -91,7 +92,20 @@ int main(int argc, char** argv) {
         return 1;
     }
     auto check = dve::read_dvox(argv[1]);
-    if (!check.success || check.asset.object.state_hash() != asset.object.state_hash()) {
+    // Compare voxel content, not state_hash(): that hash includes each brick's
+    // generation (its edit count), which a DVOX reload does not restore for a
+    // uniform-solid brick, so identical terrain could fail its own check.
+    bool roundTrip = check.success && check.asset.materials.size() == asset.materials.size() &&
+                     check.asset.object.occupied_voxel_count() == filled;
+    for (int z = 0; roundTrip && z < side; ++z)
+        for (int y = 0; roundTrip && y < side; ++y)
+            for (int x = 0; x < side; ++x)
+                if (check.asset.object.material_at({x-side/2, y-side/2, z-side/2}) !=
+                    remap[ids[x + side * (y + side * z)]]) {
+                    roundTrip = false;
+                    break;
+                }
+    if (!roundTrip) {
         std::cerr << "Terrain round trip failed " << check.error << '\n';
         return 1;
     }

@@ -18,7 +18,10 @@
 
 #include <algorithm>
 #include <atomic>
+#include <array>
 #include <bit>
+#include <chrono>
+#include <cstdlib>
 #include <cmath>
 #include <cstring>
 #include <functional>
@@ -32,6 +35,7 @@
 #include <iterator>
 #include <sstream>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 extern "C" {
@@ -78,6 +82,13 @@ struct GameScriptHost::Impl {
     std::map<std::string, int, std::less<>> timerHandlers;
     std::map<std::uint64_t, NamedTimer> namedTimers;
     GameScriptHost::SaveRequestHandler saveRequests;
+    GameScriptHost::LevelRequestHandler levelRequests;
+    GameScriptHost::DataStore dataStore;
+    std::string level; std::vector<std::byte> levelData;
+    ui::HudCanvas canvas; std::vector<std::pair<std::string, std::string>> fonts;
+    std::vector<ScriptSoundCommand> sounds; std::uint64_t nextSound{1};
+    std::vector<std::string> pictures; std::string land; bool quit{};
+    struct Shape { std::shared_ptr<const CookedVoxelAsset> asset; Float3 size{}; }; std::map<std::string, Shape, std::less<>> shapes; // world.make_voxels
 };
 
 namespace {
@@ -387,6 +398,40 @@ int l_set_rotation(lua_State* L) {
     return 1;
 }
 
+// world.get_middle(id) and world.set_middle(id, x, y, z [, rx, ry, rz]): where the middle of an object is, and
+// placing (and turning, in degrees as set_rotation) it by that middle instead of by its origin.
+int l_get_middle(lua_State* L) {
+    const auto id = static_cast<GameObjectId>(luaL_checkinteger(L, 1));
+    GameWorld& world = world_from_state(L);
+    const auto at = world.transform(id);
+    const auto local = world.local_middle(id);
+    if (!at || !local) { lua_pushnil(L); return 1; }
+    const Float3 turned = rotate(at->rotation, *local);
+    push_float3_table(L, Float3{at->position.x + turned.x, at->position.y + turned.y, at->position.z + turned.z});
+    return 1;
+}
+
+int l_set_middle(lua_State* L) {
+    const auto id = static_cast<GameObjectId>(luaL_checkinteger(L, 1));
+    const Float3 middle = check_float3(L, 2);
+    GameWorld& world = world_from_state(L);
+    const auto at = world.transform(id);
+    const auto local = world.local_middle(id);
+    bool placed = at && local;
+    if (placed) {
+        const bool turn = !lua_isnoneornil(L, 5);
+        const Quaternion rotation = turn ? quaternion_from_euler_xyz(multiply(check_float3(L, 5), 0.017453292519943295F)) : at->rotation;
+        const Float3 turned = rotate(rotation, *local);
+        placed = !turn || world.set_rotation(id, rotation);
+        if (placed && !world.set_position(id, {middle.x - turned.x, middle.y - turned.y, middle.z - turned.z})) {
+            if (turn) (void)world.set_rotation(id, at->rotation); // not half-placed
+            placed = false;
+        }
+    }
+    lua_pushboolean(L, placed);
+    return 1;
+}
+
 int l_get_velocity(lua_State* L) {
     const auto id = static_cast<GameObjectId>(luaL_checkinteger(L, 1));
     const auto v = world_from_state(L).linear_velocity(id);
@@ -642,6 +687,31 @@ int l_ground_traffic(lua_State* L) {
     return 0;
 }
 
+// world.shatter(id, x,y,z, radius[, {pieces=, speed=, up=, life=, gravity=, jagged=, seed=}]) -> cubes broken off, or nil
+// world.set_near_fade(id, meters): the object shrinks away as the camera comes near.
+int l_set_near_fade(lua_State* L) {
+    const auto id = static_cast<GameObjectId>(luaL_checkinteger(L, 1));
+    lua_pushboolean(L, world_from_state(L).set_near_fade(id, static_cast<float>(luaL_checknumber(L, 2))));
+    return 1;
+}
+int l_shatter(lua_State* L) {
+    const auto id = static_cast<GameObjectId>(luaL_checkinteger(L, 1));
+    const Float3 center = check_float3(L, 2);
+    const float radius = static_cast<float>(luaL_checknumber(L, 5));
+    GameWorld::ShatterSettings s;
+    if (lua_istable(L, 6)) {
+        const auto number = [&](const char* key, float fallback) { lua_getfield(L, 6, key); const float v = static_cast<float>(luaL_optnumber(L, -1, fallback)); lua_pop(L, 1); return std::isfinite(v) ? v : fallback; };
+        s.pieces = static_cast<std::uint32_t>(std::clamp(number("pieces", 24.0F), 1.0F, 64.0F)); s.speed = std::clamp(number("speed", s.speed), 0.0F, 100.0F); s.up = std::clamp(number("up", s.up), -5.0F, 5.0F);
+        s.lifetime = std::clamp(number("life", s.lifetime), 0.1F, 30.0F); s.gravity = std::clamp(number("gravity", s.gravity), -100.0F, 100.0F); s.jagged = std::clamp(number("jagged", s.jagged), 0.0F, 2.0F);
+        s.seed = static_cast<std::uint32_t>(std::clamp(number("seed", 1.0F), 0.0F, 1.0e9F));
+        s.nearFade = std::clamp(number("near_fade", s.nearFade), 0.0F, 1000.0F);
+    }
+    const auto removed = world_from_state(L).shatter(id, center, radius, s);
+    if (!removed) { lua_pushnil(L); return 1; }
+    lua_pushinteger(L, static_cast<lua_Integer>(*removed));
+    return 1;
+}
+
 int l_raycast(lua_State* L) {
     const Float3 origin = check_float3(L, 1);
     const Float3 direction = check_float3(L, 4);
@@ -761,6 +831,30 @@ int l_rig_bone(lua_State* L) {
     return 1;
 }
 
+int l_rig_spring(lua_State* L) {
+    RigInstance* rig = rig_argument(L);
+    const char* name = luaL_checkstring(L, 2);
+    if (!lua_istable(L, 3) && !lua_isnoneornil(L, 3) && !lua_isboolean(L, 3))
+        return rig_failed(L, "rig_spring takes a table of settings, true, or false to still the bone");
+    std::optional<RigSpring> spring;
+    if (lua_istable(L, 3) || lua_isnoneornil(L, 3) || lua_toboolean(L, 3)) spring.emplace();
+    if (spring && lua_istable(L, 3)) {
+        const auto read = [L](const char* key, float fallback) { return static_cast<float>(read_number_field(L, 3, key, fallback)); };
+        spring->stiffness = read("stiffness", spring->stiffness);
+        spring->damping = read("damping", spring->damping);
+        spring->gravity = read("gravity", spring->gravity);
+        spring->inherit = read("inherit", spring->inherit);
+        spring->flutter = read("flutter", spring->flutter);
+        spring->limitDegrees = read("limit", spring->limitDegrees);
+    }
+    if (!rig) return rig_failed(L, "the object has no rig");
+    const auto bone = find_bone(rig->model().skeleton, name);
+    if (!bone) return rig_failed(L, std::string("the rig has no bone '") + name + "'");
+    if (!rig->set_spring(*bone, spring)) return rig_failed(L, "spring values must be finite numbers");
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
 int l_rig_play(lua_State* L) {
     RigInstance* rig = rig_argument(L);
     const char* clip = luaL_checkstring(L, 2);
@@ -818,6 +912,17 @@ bool read_color_field(lua_State* L, int table, const char* key, Float4& color) {
     lua_pop(L, 1);
     color = {v[0], v[1], v[2], v[3]};
     return true;
+}
+
+// world.rig_clip_ground(id, clip) -> metres to raise the object so the clip does not dip below the rest pose.
+int l_rig_clip_ground(lua_State* L) {
+    RigInstance* rig = rig_argument(L);
+    const char* clip = luaL_checkstring(L, 2);
+    if (!rig) return rig_failed(L, "the object has no rig");
+    const auto ground = rig->clip_ground(clip);
+    if (!ground) return rig_failed(L, std::string("the model has no clip '") + clip + "'");
+    lua_pushnumber(L, *ground);
+    return 1;
 }
 
 int l_rig_material(lua_State* L) {
@@ -1063,11 +1168,15 @@ GameObjectId spawn_solid_graph(
     return id;
 }
 
+// The fifth argument is true for a thing that falls, or {solid = false} for one that only shows and may be moved freely.
 int l_spawn_asset(lua_State* L) {
     const char* path = luaL_checkstring(L, 1);
     const Float3 position = check_float3(L, 2);
-    const bool dynamic = lua_toboolean(L, 5) != 0;
-    const bool structural = lua_isnoneornil(L, 6) ? true : (lua_toboolean(L, 6) != 0);
+    bool dynamic = false, structural = lua_isnoneornil(L, 6) || lua_toboolean(L, 6) != 0, solid = true;
+    if (lua_istable(L, 5)) {
+        const auto flag = [L](const char* name, bool otherwise) { lua_getfield(L, 5, name); const bool v = lua_isnil(L, -1) ? otherwise : lua_toboolean(L, -1) != 0; lua_pop(L, 1); return v; };
+        solid = flag("solid", true); dynamic = flag("dynamic", false); structural = flag("structural", true);
+    } else dynamic = lua_toboolean(L, 5) != 0;
     std::string error;
     GameObjectId id = kInvalidGameObjectId;
     if (is_solid_graph_source(path)) {
@@ -1081,7 +1190,7 @@ int l_spawn_asset(lua_State* L) {
             const std::filesystem::path asPath(path);
             id = world_from_state(L).spawn_asset_from_bytes(
                 *bytes, asPath.extension().string(), asPath.stem().string(),
-                make_rigid_transform(position, {}), dynamic, structural, &error);
+                make_rigid_transform(position, {}), dynamic, structural, &error, !solid);
             // Lets a save game store this object's voxels as a delta against the asset.
             if (id != kInvalidGameObjectId)
                 (void)world_from_state(L).set_object_source(id, GameObjectSource{path, game_save_content_hash(*bytes), false});
@@ -3453,7 +3562,312 @@ int l_save_game(lua_State* L) { return script_save_request(L, ScriptSaveRequest:
 int l_load_game(lua_State* L) { return script_save_request(L, ScriptSaveRequest::Load); }
 int l_save_exists(lua_State* L) { return script_save_request(L, ScriptSaveRequest::Exists); }
 
+// --- Display, sound, levels (docs/GAME_SCRIPT_HUD_SOUND_LEVELS.md) ---------------------------------------------------
+#if defined(_MSC_VER)
+#define DVE_APART __declspec(noinline)   // never part of the function that raises the error, see load_file
+#else
+#define DVE_APART __attribute__((noinline))
+#endif
+// Tables are read into plain values first, so that luaL_error never jumps over a string that has to be freed: each reader
+// returns false with the message pushed, and only the bound function itself raises.
+constexpr std::size_t kMaximumSoundCommands = 1024U;
+
+struct OptionReader {
+    lua_State* L; int table; std::string problem;
+    void number(const char* key, float& to) {
+        lua_getfield(L, table, key);
+        if (lua_isnumber(L, -1)) { const auto v = static_cast<float>(lua_tonumber(L, -1)); if (std::isfinite(v)) to = v; else if (problem.empty()) problem = std::string(key) + " is not finite"; }
+        else if (!lua_isnil(L, -1) && problem.empty()) problem = std::string(key) + " must be a number";
+        lua_pop(L, 1);
+    }
+    [[nodiscard]] bool has(const char* key) { lua_getfield(L, table, key); const bool is = !lua_isnil(L, -1); lua_pop(L, 1); return is; }
+    void text(const char* key, std::string& to) {
+        lua_getfield(L, table, key);
+        if (lua_type(L, -1) == LUA_TSTRING || lua_type(L, -1) == LUA_TNUMBER) { std::size_t n = 0U; const char* s = lua_tolstring(L, -1, &n); to.assign(s, n); }
+        else if (!lua_isnil(L, -1) && problem.empty()) problem = std::string(key) + " must be text";
+        lua_pop(L, 1);
+    }
+    // {r,g,b[,a]} of what is seen (0..1), or "#rrggbb" / "#rrggbbaa"
+    [[nodiscard]] bool color(const char* key, ui::HudColor& to) {
+        lua_getfield(L, table, key); bool found = false;
+        if (lua_istable(L, -1)) {
+            std::array<float, 4> c{1.0F, 1.0F, 1.0F, 1.0F}; found = true;
+            for (int i = 0; i < 4; ++i) { lua_rawgeti(L, -1, i + 1); if (lua_isnumber(L, -1) && std::isfinite(lua_tonumber(L, -1))) c[static_cast<std::size_t>(i)] = static_cast<float>(lua_tonumber(L, -1)); else if (i < 3 || lua_isnumber(L, -1)) found = false; lua_pop(L, 1); }
+            if (found) to = {c[0], c[1], c[2], c[3]};
+        } else if (lua_type(L, -1) == LUA_TSTRING) {
+            const std::string_view s = lua_tostring(L, -1); found = (s.size() == 7U || s.size() == 9U) && s[0] == '#'; std::array<float, 4> c{0.0F, 0.0F, 0.0F, 1.0F};
+            for (std::size_t i = 1; found && i < s.size(); ++i) {
+                const char h = s[i]; const int v = h >= '0' && h <= '9' ? h - '0' : h >= 'a' && h <= 'f' ? h - 'a' + 10 : h >= 'A' && h <= 'F' ? h - 'A' + 10 : -1; if (v < 0) { found = false; break; }
+                float& to4 = c[(i - 1U) / 2U]; to4 = i % 2U == 1U ? static_cast<float>(v * 16) : (to4 + static_cast<float>(v)) / 255.0F;
+            }
+            if (found) to = {c[0], c[1], c[2], c[3]};
+        } else if (lua_isnil(L, -1)) { lua_pop(L, 1); return false; }
+        if (!found && problem.empty()) problem = std::string(key) + " must be {r,g,b[,a]} or \"#rrggbb\"";
+        lua_pop(L, 1); return found;
+    }
+};
+
+// Pushes an error message and returns false, or puts the element on the canvas. A name that is there already keeps what the
+// table does not mention.
+DVE_APART bool set_hud_element(lua_State* L, ui::HudKind kind) {
+    auto* impl = impl_from_state(L); const std::string id = lua_tostring(L, 1);
+    ui::HudElement e; e.kind = kind; if (const auto* old = impl->canvas.find(id); old != nullptr && old->kind == kind) e = *old;
+    OptionReader r{L, 2, {}};
+    std::string anchor; r.text("anchor", anchor);
+    if (!anchor.empty()) { if (const auto a = ui::find_hud_anchor(anchor)) e.anchor = *a; else r.problem = "no anchor '" + anchor + "'"; }
+    r.number("x", e.x); r.number("y", e.y); r.number("width", e.width); r.number("height", e.height); r.text("text", e.text); r.text("font", e.font);
+    r.number("size", e.size); r.number("spacing", e.spacing); r.number("weight", e.weight); r.number("value", e.value); r.number("border", e.border); r.number("shadow", e.shadow); r.number("radius", e.radius); r.number("opacity", e.opacity);
+    float layer = static_cast<float>(e.layer); r.number("layer", layer); e.layer = static_cast<int>(std::clamp(layer, -10000.0F, 10000.0F));
+    (void)r.color("color", e.color); (void)r.color("back", e.back); (void)r.color("border_color", e.borderColor); (void)r.color("shadow_color", e.shadowColor);
+    if (ui::HudColor second; r.color("color2", second)) e.color2 = second;
+    std::string error = std::move(r.problem); const bool ok = error.empty() && impl->canvas.set(id, std::move(e), &error);
+    if (!ok) lua_pushlstring(L, error.data(), error.size());
+    return ok;
+}
+int hud_element(lua_State* L, ui::HudKind kind) {
+    (void)luaL_checkstring(L, 1); luaL_checktype(L, 2, LUA_TTABLE); lua_settop(L, 2);
+    if (!set_hud_element(L, kind)) return luaL_error(L, "display: %s", lua_tostring(L, -1));
+    return 0;
+}
+int l_hud_text(lua_State* L) { return hud_element(L, ui::HudKind::Text); }
+int l_hud_bar(lua_State* L) { return hud_element(L, ui::HudKind::Bar); }
+int l_hud_panel(lua_State* L) { return hud_element(L, ui::HudKind::Panel); }
+int l_hud_remove(lua_State* L) { lua_pushboolean(L, impl_from_state(L)->canvas.remove(luaL_checkstring(L, 1)) ? 1 : 0); return 1; }
+int l_hud_clear(lua_State* L) { impl_from_state(L)->canvas.clear(); return 0; }
+int l_hud_font(lua_State* L) {
+    const char* name = luaL_checkstring(L, 1); const char* path = luaL_checkstring(L, 2); auto& fonts = impl_from_state(L)->fonts;
+    for (auto& font : fonts) if (font.first == name) { font.second = path; return 0; } // the same name again replaces it
+    if (fonts.size() >= 16U) return luaL_error(L, "too many fonts");
+    fonts.emplace_back(name, path); return 0;
+}
+
+// Reads the options at stack index 2, if there are any. False: message pushed.
+bool read_sound_options(lua_State* L, ScriptSoundCommand& c) {
+    if (lua_isnoneornil(L, 2)) return true;
+    OptionReader r{L, 2, {}};
+    if (r.has("volume")) { float v = 1.0F; r.number("volume", v); c.volume = std::clamp(v, 0.0F, 8.0F); }
+    r.number("pitch", c.pitch); r.number("strength", c.strength); r.number("delay", c.delay); r.text("bus", c.bus);
+    r.number("to", c.toHertz); r.number("seconds", c.seconds); r.number("bell", c.bell);
+    lua_getfield(L, 2, "position");
+    if (lua_istable(L, -1)) { Float3 p{}; OptionReader at{L, lua_gettop(L), {}}; at.number("x", p.x); at.number("y", p.y); at.number("z", p.z); if (r.problem.empty()) r.problem = at.problem; c.position = p; }
+    lua_pop(L, 1); lua_getfield(L, 2, "dials");
+    if (lua_istable(L, -1)) {
+        lua_pushnil(L);
+        while (lua_next(L, -2) != 0) {
+            if (lua_type(L, -2) == LUA_TSTRING && lua_isnumber(L, -1) && std::isfinite(lua_tonumber(L, -1))) c.dials.emplace_back(lua_tostring(L, -2), static_cast<float>(lua_tonumber(L, -1)));
+            else if (r.problem.empty()) r.problem = "dials must be a table of numbers by name";
+            lua_pop(L, 1);
+        }
+    }
+    lua_pop(L, 1);
+    if (!r.problem.empty()) { lua_pushlstring(L, r.problem.data(), r.problem.size()); return false; }
+    c.pitch = std::clamp(c.pitch, 0.05F, 20.0F); c.strength = std::clamp(c.strength, 0.0F, 4.0F); c.delay = std::clamp(c.delay, 0.0F, 60.0F); c.seconds = std::clamp(c.seconds, 0.02F, 10.0F); c.bell = std::clamp(c.bell, 0.0F, 2.0F);
+    return true;
+}
+// Pushes the number of a new sound, or nothing and false with a message.
+DVE_APART bool begin_sound(lua_State* L, ScriptSoundCommand::Kind kind) {
+    auto* impl = impl_from_state(L); ScriptSoundCommand c; c.kind = kind; bool ok = true;
+    if (kind == ScriptSoundCommand::Kind::Tone) { const float hertz = static_cast<float>(lua_tonumber(L, 1)); c.hertz = c.toHertz = std::clamp(std::isfinite(hertz) ? hertz : 440.0F, 10.0F, 16000.0F); }
+    else c.name = lua_tostring(L, 1);
+    ok = read_sound_options(L, c); if (!ok) return false;
+    c.toHertz = std::clamp(c.toHertz, 10.0F, 16000.0F); c.sound = impl->nextSound++;
+    lua_pushinteger(L, static_cast<lua_Integer>(c.sound));
+    if (impl->sounds.size() < kMaximumSoundCommands) impl->sounds.push_back(std::move(c));
+    return true;
+}
+int l_play_sound(lua_State* L) {
+    (void)luaL_checkstring(L, 1); if (!lua_isnoneornil(L, 2)) luaL_checktype(L, 2, LUA_TTABLE);
+    return begin_sound(L, ScriptSoundCommand::Kind::Play) ? 1 : luaL_error(L, "sound: %s", lua_tostring(L, -1));
+}
+int l_play_tone(lua_State* L) {
+    (void)luaL_checknumber(L, 1); if (!lua_isnoneornil(L, 2)) luaL_checktype(L, 2, LUA_TTABLE);
+    return begin_sound(L, ScriptSoundCommand::Kind::Tone) ? 1 : luaL_error(L, "tone: %s", lua_tostring(L, -1));
+}
+DVE_APART bool change_sound(lua_State* L) {
+    auto* impl = impl_from_state(L); ScriptSoundCommand c; c.kind = ScriptSoundCommand::Kind::Change; c.sound = static_cast<std::uint64_t>(lua_tointeger(L, 1));
+    if (!read_sound_options(L, c)) return false;
+    if (impl->sounds.size() < kMaximumSoundCommands) impl->sounds.push_back(std::move(c));
+    return true;
+}
+int l_set_sound(lua_State* L) {
+    (void)luaL_checkinteger(L, 1); luaL_checktype(L, 2, LUA_TTABLE);
+    return change_sound(L) ? 0 : luaL_error(L, "sound: %s", lua_tostring(L, -1));
+}
+void push_sound(lua_State* L, ScriptSoundCommand::Kind kind, std::uint64_t sound, float amount, const char* name = "") {
+    if (!std::isfinite(amount)) amount = kind == ScriptSoundCommand::Kind::Bus ? 1.0F : kind == ScriptSoundCommand::Kind::Strike ? 1.0F : 0.05F;
+    auto* impl = impl_from_state(L); if (impl->sounds.size() >= kMaximumSoundCommands) return;
+    ScriptSoundCommand c; c.kind = kind; c.sound = sound; c.name = name; c.strength = std::clamp(amount, 0.0F, 4.0F); c.fade = std::clamp(amount, 0.0F, 30.0F); c.volume = c.strength; impl->sounds.push_back(std::move(c));
+}
+int l_strike_sound(lua_State* L) { push_sound(L, ScriptSoundCommand::Kind::Strike, static_cast<std::uint64_t>(luaL_checkinteger(L, 1)), static_cast<float>(luaL_optnumber(L, 2, 1.0))); return 0; }
+int l_stop_sound(lua_State* L) { push_sound(L, ScriptSoundCommand::Kind::Stop, static_cast<std::uint64_t>(luaL_checkinteger(L, 1)), static_cast<float>(luaL_optnumber(L, 2, 0.05))); return 0; }
+int l_stop_sounds(lua_State* L) { push_sound(L, ScriptSoundCommand::Kind::StopAll, 0U, static_cast<float>(luaL_optnumber(L, 1, 0.05))); return 0; }
+int l_set_volume(lua_State* L) { const char* bus = luaL_checkstring(L, 1); push_sound(L, ScriptSoundCommand::Kind::Bus, 0U, static_cast<float>(luaL_checknumber(L, 2)), bus); return 0; }
+
+// 1: true pushed, 2: nil and a message pushed.
+int answer(lua_State* L, bool ok, const std::string& message) {
+    if (ok) { lua_pushboolean(L, 1); return 1; }
+    lua_pushnil(L); lua_pushlstring(L, message.data(), message.size()); return 2;
+}
+bool value_bytes(lua_State* L, int index, std::vector<std::byte>& out, std::string& error) {
+    ScriptStateWriter w; std::vector<const void*> active; lua_pushvalue(L, index);
+    const bool ok = write_script_value(L, lua_gettop(L), w, 0, active, "value"); lua_settop(L, index); error = w.error; out = std::move(w.out); return ok;
+}
+int l_load_level(lua_State* L) {
+    (void)luaL_checkstring(L, 1); lua_settop(L, 2); auto* impl = impl_from_state(L);
+    std::string error; std::vector<std::byte> data; bool ok = value_bytes(L, 2, data, error);
+    if (ok) { ok = false; if (impl->levelRequests) ok = impl->levelRequests(lua_tostring(L, 1), std::move(data), &error); else error = "this host has one level only"; }
+    return answer(L, ok, error);
+}
+int l_level_name(lua_State* L) { const auto& n = impl_from_state(L)->level; lua_pushlstring(L, n.data(), n.size()); return 1; }
+int push_bytes(lua_State* L, std::span<const std::byte> bytes) {
+    if (bytes.empty()) { lua_pushnil(L); return 1; }
+    ScriptStateReader r{bytes, 0U, {}}; const int top = lua_gettop(L);
+    if (!read_script_value(L, r, 0, false)) { lua_settop(L, top); lua_pushnil(L); }
+    return 1;
+}
+int l_level_data(lua_State* L) { return push_bytes(L, impl_from_state(L)->levelData); }
+int l_store_data(lua_State* L) {
+    (void)luaL_checkstring(L, 1); luaL_checkany(L, 2); lua_settop(L, 2); auto* impl = impl_from_state(L);
+    std::string error; std::vector<std::byte> data; bool ok = value_bytes(L, 2, data, error);
+    if (ok) { ok = false; if (impl->dataStore) ok = impl->dataStore(lua_tostring(L, 1), &data, nullptr, &error); else error = "this host keeps nothing"; }
+    return answer(L, ok, error);
+}
+int l_stored_data(lua_State* L) {
+    (void)luaL_checkstring(L, 1); auto* impl = impl_from_state(L); std::string error; std::vector<std::byte> data;
+    if (!impl->dataStore || !impl->dataStore(lua_tostring(L, 1), nullptr, &data, &error)) return answer(L, false, error.empty() ? "this host keeps nothing" : error);
+    ScriptStateReader check{data, 0U, {}}; if (!data.empty() && !read_script_value(nullptr, check, 0, false)) return answer(L, false, "the stored data is damaged");
+    return push_bytes(L, data);
+}
+// --- Voxel shapes made by scripts ---------------------------------------------------------------------------------------
+// The number of colour channels etc. is read with OptionReader, so nothing here raises while C++ values are alive.
+bool read_voxel_material(lua_State* L, int table, VoxelMaterialDefinition& m, std::string& problem) {
+    OptionReader r{L, table, {}}; ui::HudColor c{m.baseColor.x, m.baseColor.y, m.baseColor.z, 1.0F};
+    const auto linear = [](float v) { v = std::clamp(v, 0.0F, 1.0F); return v <= 0.04045F ? v / 12.92F : std::pow((v + 0.055F) / 1.055F, 2.4F); };
+    if (r.color("color", c)) m.baseColor = {linear(c.r), linear(c.g), linear(c.b), 1.0F};
+    float glow = 0.0F; r.number("glow", glow); glow = std::clamp(glow, 0.0F, 100.0F); if (glow > 0.0F) { ui::HudColor g = c; (void)r.color("glow_color", g); m.emissive = {glow * linear(g.r), glow * linear(g.g), glow * linear(g.b)}; }
+    r.number("roughness", m.roughness); r.number("metallic", m.metallic); r.number("specular", m.specular); r.number("clear_coat", m.clearCoat); r.number("clear_coat_roughness", m.clearCoatRoughness);
+    r.number("iridescence", m.iridescence); r.number("iridescence_nm", m.iridescenceThicknessNm); r.number("density", m.densityKilogramsPerCubicMeter); r.text("name", m.name);
+    // Glass and gems: how much light passes, how it bends, and the colour it takes on after `depth` metres inside
+    r.number("transmission", m.transmission); r.number("ior", m.indexOfRefraction); r.number("depth", m.attenuationDistanceMeters);
+    ui::HudColor tint{1.0F, 1.0F, 1.0F, 1.0F}; if (r.color("tint", tint)) m.attenuationColor = {linear(tint.r), linear(tint.g), linear(tint.b)};
+    m.transmission = std::clamp(m.transmission, 0.0F, 1.0F); m.indexOfRefraction = std::clamp(m.indexOfRefraction, 1.0F, 3.0F); m.attenuationDistanceMeters = std::clamp(m.attenuationDistanceMeters, 0.0F, 100.0F);
+    m.roughness = std::clamp(m.roughness, 0.02F, 1.0F); m.metallic = std::clamp(m.metallic, 0.0F, 1.0F); m.specular = std::clamp(m.specular, 0.0F, 1.0F); m.clearCoat = std::clamp(m.clearCoat, 0.0F, 1.0F); m.clearCoatRoughness = std::clamp(m.clearCoatRoughness, 0.0F, 1.0F);
+    m.iridescence = std::clamp(m.iridescence, 0.0F, 1.0F); m.iridescenceThicknessNm = std::clamp(m.iridescenceThicknessNm, 1.0F, 2000.0F); m.densityKilogramsPerCubicMeter = std::clamp(m.densityKilogramsPerCubicMeter, 1.0F, 30000.0F);
+    problem = std::move(r.problem); return problem.empty();
+}
+// world.make_voxels(name, {size = {x,y,z}, voxel = metres, materials = {{...}, ...}, fill = function(x,y,z) return 0..n end})
+// Pushes true, or a message and gives back false. Lua errors of `fill` are caught by lua_pcall.
+DVE_APART bool make_voxels(lua_State* L) {
+    auto* impl = impl_from_state(L); const std::string name = lua_tostring(L, 1); std::string problem; std::array<int, 3> size{};
+    const auto fail = [&](const std::string& what) { lua_settop(L, 2); lua_pushlstring(L, what.data(), what.size()); return false; };
+    OptionReader r{L, 2, {}}; auto made = std::make_shared<CookedVoxelAsset>(1U); r.number("voxel", made->voxelSizeMeters); if (!r.problem.empty()) return fail(r.problem);
+    if (!(made->voxelSizeMeters >= 0.001F && made->voxelSizeMeters <= 10.0F)) return fail("voxel is a size of 0.001 to 10 metres");
+    lua_getfield(L, 2, "size"); if (!lua_istable(L, -1)) return fail("size = {x, y, z} is needed");
+    for (int i = 0; i < 3; ++i) { lua_rawgeti(L, -1, i + 1); size[static_cast<std::size_t>(i)] = static_cast<int>(lua_tointeger(L, -1)); lua_pop(L, 1); }
+    if (size[0] < 1 || size[1] < 1 || size[2] < 1 || size[0] > 1024 || size[1] > 1024 || size[2] > 1024 || static_cast<std::int64_t>(size[0]) * size[1] * size[2] > 4'000'000) return fail("size: 1 to 1024 each way, at most 4 million together");
+    lua_settop(L, 2); lua_getfield(L, 2, "materials"); if (!lua_istable(L, -1)) return fail("materials = {{color = ...}, ...} is needed");
+    const int count = static_cast<int>(lua_rawlen(L, -1)); if (count < 1 || count > 254) return fail("1 to 254 materials");
+    made->materials.resize(static_cast<std::size_t>(count) + 1U);
+    for (int i = 1; i <= count; ++i) {
+        lua_rawgeti(L, 3, i); if (!lua_istable(L, -1)) return fail("material " + std::to_string(i) + " must be a table");
+        if (!read_voxel_material(L, lua_gettop(L), made->materials[static_cast<std::size_t>(i)], problem)) return fail("material " + std::to_string(i) + ": " + problem);
+        lua_settop(L, 3);
+    }
+    lua_settop(L, 2); lua_getfield(L, 2, "fill"); if (!lua_isfunction(L, 3)) return fail("fill = function(x, y, z) is needed");
+    for (int z = 0; z < size[2]; ++z) for (int y = 0; y < size[1]; ++y) for (int x = 0; x < size[0]; ++x) {
+        lua_pushvalue(L, 3); lua_pushinteger(L, x); lua_pushinteger(L, y); lua_pushinteger(L, z);
+        if (lua_pcall(L, 3, 1, 0) != LUA_OK) { const char* what = lua_tostring(L, -1); return fail(what != nullptr ? what : "fill failed"); }
+        const auto material = lua_tointeger(L, -1); lua_settop(L, 3);
+        if (material < 0 || material > count) return fail("fill gave a material that is not there");
+        if (material > 0) (void)made->object.set_voxel({x, y, z}, static_cast<MaterialId>(material));
+    }
+    if (made->object.occupied_voxel_count() == 0U) return fail("nothing was filled in");
+    impl->shapes[name] = {std::move(made), {static_cast<float>(size[0]), static_cast<float>(size[1]), static_cast<float>(size[2])}};
+    lua_settop(L, 2); lua_pushboolean(L, 1); return true;
+}
+int l_make_voxels(lua_State* L) {
+    (void)luaL_checkstring(L, 1); luaL_checktype(L, 2, LUA_TTABLE); lua_settop(L, 2);
+    return make_voxels(L) ? 1 : luaL_error(L, "voxels: %s", lua_tostring(L, -1));
+}
+// world.spawn_voxels(name, x,y,z[, {solid=, dynamic=, structural=}]) -> id. Without `solid` nothing collides with it, it can be moved
+// like a marker, and damage_sphere carves it. The place is that of the corner (0,0,0) of the shape.
+int l_spawn_voxels(lua_State* L) {
+    const char* name = luaL_checkstring(L, 1); const Float3 at = check_float3(L, 2); auto* impl = impl_from_state(L);
+    bool solid = false, dynamic = false, structural = true;
+    if (lua_istable(L, 5)) { const auto flag = [&](const char* key, bool& to) { lua_getfield(L, 5, key); if (!lua_isnil(L, -1)) to = lua_toboolean(L, -1) != 0; lua_pop(L, 1); }; flag("solid", solid); flag("dynamic", dynamic); flag("structural", structural); }
+    std::string error; GameObjectId id = kInvalidGameObjectId;
+    {
+        const auto shape = impl->shapes.find(name);
+        if (shape == impl->shapes.end()) error = std::string("there are no voxels '") + name + "'";
+        else {
+            const CookedVoxelAsset& from = *shape->second.asset; CookedVoxelAsset copy(1U); copy.voxelSizeMeters = from.voxelSizeMeters; copy.materials = from.materials;
+            copy.object = from.object.clone();
+            const RigidTransform transform = make_rigid_transform(at, {}); GameWorld& world = world_from_state(L);
+            id = solid || dynamic ? world.spawn_cooked_asset(std::move(copy), name, transform, dynamic, structural, &error) : world.spawn_visual_asset(std::move(copy), name, transform, &error, from.object.revision());
+        }
+    }
+    if (id == kInvalidGameObjectId) { lua_pushnil(L); lua_pushlstring(L, error.data(), error.size()); return 2; }
+    lua_pushinteger(L, static_cast<lua_Integer>(id)); return 1;
+}
+
+// Runs another script of the content and gives back what it returns (nil: true). Each file runs once; later calls get the same value.
+// Puts the loaded code, or what went wrong, on the stack. A function of its own: an error of Lua leaves by longjmp, which on Windows
+// runs destructors on its way, so no string may live in the function that raises it.
+DVE_APART bool load_file(lua_State* L, const char* path) {
+    const ContentSource* content = impl_from_state(L)->content; ContentError problem;
+    if (content == nullptr) { lua_pushliteral(L, "there is no content to read"); return false; }
+    const auto code = content->read_text(path, &problem, 16ULL * 1024ULL * 1024ULL);
+    if (!code) { const std::string message = "cannot read '" + std::string(path) + "': " + problem.message; lua_pushlstring(L, message.data(), message.size()); return false; }
+    const std::string name = "@" + std::string(path); return luaL_loadbuffer(L, code->data(), code->size(), name.c_str()) == LUA_OK;
+}
+int l_run_file(lua_State* L) {
+    const char* path = luaL_checkstring(L, 1); lua_settop(L, 1);
+    luaL_getsubtable(L, LUA_REGISTRYINDEX, "dve.files"); lua_pushvalue(L, 1);
+    if (lua_rawget(L, 2) != LUA_TNIL) return 1;
+    lua_pop(L, 1);
+    if (!load_file(L, path)) return luaL_error(L, "%s", lua_tostring(L, -1));
+    lua_call(L, 0, 1);
+    if (lua_isnil(L, -1)) { lua_pop(L, 1); lua_pushboolean(L, 1); }
+    lua_pushvalue(L, 1); lua_pushvalue(L, -2); lua_rawset(L, 2);
+    return 1;
+}
+// world.set_land("plants/meadow.veg") grows that landscape (docs/VEGETATION.md) around the scene; without a path it goes away.
+int l_set_land(lua_State* L) { const char* path = luaL_optstring(L, 1, ""); if (std::strlen(path) > 1024U) return luaL_error(L, "the path is too long"); impl_from_state(L)->land = path; return 0; }
+int l_take_picture(lua_State* L) { const char* name = luaL_checkstring(L, 1); auto& p = impl_from_state(L)->pictures; if (p.size() < 64U) p.emplace_back(name); return 0; }
+int l_quit(lua_State* L) { impl_from_state(L)->quit = true; return 0; }
+
+// DVE_SCRIPT_SPIKE_MS=N: an on_tick that takes longer than N ms prints where the time went.
+double spike_limit_ms() {
+    static const double limit = [] { const char* value = std::getenv("DVE_SCRIPT_SPIKE_MS"); return value != nullptr ? std::atof(value) : 0.0; }();
+    return limit;
+}
+struct CallTime { const char* name; unsigned calls; double ms; };
+std::vector<CallTime>& call_times() { static thread_local std::vector<CallTime> times; return times; }
+int l_timed(lua_State* L) {
+    const auto* entry = static_cast<const luaL_Reg*>(lua_touserdata(L, lua_upvalueindex(1)));
+    const auto began = std::chrono::steady_clock::now();
+    const int results = entry->func(L);
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+    for (CallTime& time : call_times())
+        if (time.name == entry->name) { ++time.calls; time.ms += ms; return results; }
+    call_times().push_back({entry->name, 1U, ms});
+    return results;
+}
+void report_spike(lua_State* L, double total, double limit) {
+    if (total < limit) return;
+    auto times = call_times();
+    std::sort(times.begin(), times.end(), [](const CallTime& a, const CallTime& b) { return a.ms > b.ms; });
+    double inCalls = 0.0; for (const CallTime& time : times) inCalls += time.ms;
+    std::printf("script_spike ms=%.1f own_lua=%.1f memory_kb=%d", total, std::max(0.0, total - inCalls), lua_gc(L, LUA_GCCOUNT, 0));
+    for (std::size_t i = 0; i < times.size() && i < 6U; ++i) std::printf(" %s=%.1fms/%u", times[i].name, times[i].ms, times[i].calls);
+    std::printf("\n");
+}
+
 constexpr luaL_Reg kWorldFunctions[] = {
+    {"hud_text", l_hud_text}, {"hud_bar", l_hud_bar}, {"hud_panel", l_hud_panel}, {"hud_remove", l_hud_remove}, {"hud_clear", l_hud_clear}, {"hud_font", l_hud_font},
+    {"play_sound", l_play_sound}, {"play_tone", l_play_tone}, {"set_sound", l_set_sound}, {"strike_sound", l_strike_sound}, {"stop_sound", l_stop_sound}, {"stop_sounds", l_stop_sounds}, {"set_volume", l_set_volume},
+    {"load_level", l_load_level}, {"level_name", l_level_name}, {"level_data", l_level_data}, {"store_data", l_store_data}, {"stored_data", l_stored_data},
+    {"make_voxels", l_make_voxels}, {"spawn_voxels", l_spawn_voxels}, {"run_file", l_run_file}, {"set_land", l_set_land}, {"take_picture", l_take_picture}, {"quit", l_quit},
     {"find_by_name", l_find_by_name},
     {"find_by_tag", l_find_by_tag},
     {"find_by_group", l_find_by_group},
@@ -3470,12 +3884,12 @@ constexpr luaL_Reg kWorldFunctions[] = {
     {"get_position", l_get_position},
     {"set_position", l_set_position},
     {"get_rotation", l_get_rotation},
-    {"set_rotation", l_set_rotation},
+    {"set_rotation", l_set_rotation}, {"get_middle", l_get_middle}, {"set_middle", l_set_middle},
     {"get_velocity", l_get_velocity},
     {"set_velocity", l_set_velocity},
     {"apply_impulse", l_apply_impulse},
     {"apply_force", l_apply_force},
-    {"damage_sphere", l_damage_sphere},
+    {"damage_sphere", l_damage_sphere}, {"shatter", l_shatter}, {"set_near_fade", l_set_near_fade},
     {"raycast", l_raycast},
     {"ground_at", l_ground_at},
     {"ground_step", l_ground_step},
@@ -3498,8 +3912,10 @@ constexpr luaL_Reg kWorldFunctions[] = {
     {"rig_reset", l_rig_reset},
     {"rig_bone", l_rig_bone},
     {"rig_play", l_rig_play},
+    {"rig_spring", l_rig_spring},
     {"rig_stop", l_rig_stop},
     {"rig_clip", l_rig_clip},
+    {"rig_clip_ground", l_rig_clip_ground},
     {"rig_material", l_rig_material},
     {"rig_show", l_rig_show},
     {"sphere_overlap", l_sphere_overlap},
@@ -3688,15 +4104,27 @@ GameScriptHost::GameScriptHost(GameWorld& world) : impl_(std::make_unique<Impl>(
 
     lua_newtable(impl_->L);
     luaL_setfuncs(impl_->L, kWorldFunctions, 0);
+    if (spike_limit_ms() > 0.0) { // time every world call, to say what a slow frame did
+        for (const luaL_Reg& entry : kWorldFunctions) {
+            if (entry.name == nullptr) break;
+            lua_pushlightuserdata(impl_->L, const_cast<luaL_Reg*>(&entry));
+            lua_pushcclosure(impl_->L, l_timed, 1);
+            lua_setfield(impl_->L, -2, entry.name);
+        }
+    }
     lua_setglobal(impl_->L, "world");
 
     Impl* impl = impl_.get();
     world.on_tick([impl](float dt) {
+        const double limit = spike_limit_ms();
+        if (limit > 0.0) call_times().clear();
+        const auto began = std::chrono::steady_clock::now();
         for (int ref : impl->tickRefs) {
             lua_rawgeti(impl->L, LUA_REGISTRYINDEX, ref);
             lua_pushnumber(impl->L, dt);
             if (lua_pcall(impl->L, 1, 0, 0) != LUA_OK) report_callback_error(impl->L, "on_tick");
         }
+        if (limit > 0.0) report_spike(impl->L, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count(), limit);
     });
     world.on_damage([impl](const GameDamageEvent& event) {
         for (int ref : impl->damageRefs) {
@@ -3810,6 +4238,7 @@ std::size_t GameScriptHost::tick_listener_count() const noexcept { return impl_-
 std::size_t GameScriptHost::damage_listener_count() const noexcept { return impl_->damageRefs.size(); }
 std::size_t GameScriptHost::destroyed_listener_count() const noexcept { return impl_->destroyRefs.size(); }
 
+void GameScriptHost::set_global_number(const std::string& key, double value) { restore_script_global(impl_.get(), key, value); }
 std::optional<double> GameScriptHost::global_number(const std::string& key) const {
     const auto it = impl_->globals.find(key);
     if (it == impl_->globals.end()) return std::nullopt;
@@ -3994,6 +4423,22 @@ std::uint64_t GameScriptHost::ground_revision() const { return impl_->scatterRev
 const std::vector<player::StreamPlacement>& GameScriptHost::ground_instances() const {
     return impl_->scatter.instances;
 }
+void GameScriptHost::set_level_request_handler(LevelRequestHandler handler) { impl_->levelRequests = std::move(handler); }
+void GameScriptHost::set_data_store(DataStore store) { impl_->dataStore = std::move(store); }
+bool GameScriptHost::set_level(std::string name, std::vector<std::byte> data, std::string* error) {
+    if (!data.empty()) {
+        ScriptStateReader r{data, 0U, {}};
+        if (!read_script_value(nullptr, r, 0, false)) { if (error) *error = "level data: " + r.error; return false; }
+    }
+    impl_->level = std::move(name); impl_->levelData = std::move(data);
+    return true;
+}
+const ui::HudCanvas& GameScriptHost::hud_canvas() const noexcept { return impl_->canvas; }
+const std::vector<std::pair<std::string, std::string>>& GameScriptHost::hud_fonts() const noexcept { return impl_->fonts; }
+std::vector<ScriptSoundCommand> GameScriptHost::take_sounds() { return std::exchange(impl_->sounds, {}); }
+const std::string& GameScriptHost::land() const noexcept { return impl_->land; }
+std::vector<std::string> GameScriptHost::take_pictures() { return std::exchange(impl_->pictures, {}); }
+bool GameScriptHost::take_quit() noexcept { return std::exchange(impl_->quit, false); }
 
 const ui::GameHudModel& GameScriptHost::hud_model() const { return impl_->hud; }
 const MaterialLibrary& GameScriptHost::material_library() const { return impl_->materials; }

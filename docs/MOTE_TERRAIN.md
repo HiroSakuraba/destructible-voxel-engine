@@ -17,4 +17,4 @@ The generator evaluates the bare planet from [Mote](https://github.com/3merillon
 
 Each scene contains one anchored DVOX with collision enabled. This is a fixed-resolution crop. Planet streaming, the fossil tree, separate loose stone placement and Gaussian splat shading are outside this path. Empty stone lists can also change fine relief near stones. Thin features smaller than a voxel may disappear. The player adjusts its clipping planes for distant targets.
 
-Run `node tools/mote/test.mjs build/dve_cook_mote.exe` to check repeatability on the same device, air gaps below solid material, collision settings and malformed input. The cooker reads each DVOX back and checks the voxel state hash.
+Run `node tools/mote/test.mjs build/dve_cook_mote.exe` to check repeatability on the same device, air gaps below solid material, collision settings and malformed input. The cooker reads each DVOX back and checks every voxel against the sampled volume.

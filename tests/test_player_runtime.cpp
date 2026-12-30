@@ -17,6 +17,7 @@
 #include <cstdlib>
 #include <iterator>
 #include <optional>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -726,7 +727,70 @@ void test_save_load() {
 
 } // namespace
 
+void test_levels() {
+    if (!PlayerApp::scripting_compiled_in()) return;
+    const auto directory = make_temp_dir("levels"), project = directory / "project"; std::filesystem::copy(kSample, project, std::filesystem::copy_options::recursive);
+    std::ofstream(project / "scripts" / "main.lua", std::ios::trunc) << R"(
+        assert(world.run_file("scripts/more.lua").seven == 7 and world.run_file("scripts/more.lua") == world.run_file("scripts/more.lua"))
+        assert(not pcall(world.run_file, "scripts/none.lua"))
+        local data = world.level_data()
+        if data == nil then
+            assert(world.get_global("start") == 7)
+            world.play_sound("Stone Chip"); assert(world.load_level("scenes/nowhere.json") == nil)
+            world.store_data("visits", (world.stored_data("visits") or 0) + 1)
+            assert(world.load_level(world.level_name(), {number = world.stored_data("visits")}))
+        else
+            world.set_global("number", data.number); world.set_global("player_camera_fov", 100); world.set_global_vector("player_camera_up", 1, 0, 0)
+            world.hud_panel("all", {color = {1, 0, 1}}); world.take_picture("second")
+        end)";
+    std::ofstream(project / "scripts" / "more.lua") << "return {seven = 7}";
+    std::string error; PlayerBootOptions options; options.saveDirectory = directory / "saves"; options.globals["start"] = 7.0;
+    for (int visit = 1; visit <= 2; ++visit) {
+        auto app = PlayerApp::boot(LooseContentSource::open(project, &error), options, &error); CHECK(app != nullptr); if (!app) { std::cerr << error << '\n'; return; }
+        CHECK(app->level_count() == 1U); app->tick(1.0F / 60.0F); CHECK(app->level_count() == 2U); CHECK(app->script_global("number") == static_cast<double>(visit));
+        const auto sounds = app->take_sounds(); CHECK(sounds.size() == 1U && sounds[0].kind == ScriptSoundCommand::Kind::StopAll);
+        app->tick(1.0F / 60.0F); CHECK(app->take_pictures() == std::vector<std::string>{"second"}); CHECK(app->camera(1.0F).up.x == 1.0F);
+        auto renderer = make_cpu_player_renderer(nullptr); CHECK(renderer->resize(48, 27, &error)); std::vector<GameRenderObject> objects;
+        CHECK(renderer->render(app->render_view(objects, 48.0F / 27.0F), &error)); const Rgba8Image* image = renderer->readback();
+        CHECK(image != nullptr && image->pixels[0] == 255U && image->pixels[1] == 0U && image->pixels[2] == 255U);
+        CHECK(app->save_game("there", &error)); CHECK(app->load_game("there", &error)); CHECK(app->script_global("number") == static_cast<double>(visit)); // the level's data is in the save
+    }
+    std::error_code ec; std::filesystem::remove_all(directory, ec);
+}
+
+void test_level_chain_and_failed_level() {
+    if (!PlayerApp::scripting_compiled_in()) return;
+    const auto directory = make_temp_dir("chain"), project = directory / "project"; std::filesystem::copy(kSample, project, std::filesystem::copy_options::recursive);
+    std::string error; PlayerBootOptions options; options.saveDirectory = directory / "saves";
+    // A startup script that asks for the next level at once: the request stands
+    std::ofstream(project / "scripts" / "main.lua", std::ios::trunc) << R"(
+        local data = world.level_data()
+        if data == nil then assert(world.load_level(world.level_name(), {n = 1}))
+        elseif data.n == 1 then assert(world.load_level(world.level_name(), {n = 2}))
+        else world.set_global("done", data.n) end)";
+    {
+        auto app = PlayerApp::boot(LooseContentSource::open(project, &error), options, &error); CHECK(app != nullptr); if (!app) { std::cerr << error << '\n'; return; }
+        app->tick(1.0F / 60.0F); CHECK(app->level_count() == 2U);
+        app->tick(1.0F / 60.0F); CHECK(app->level_count() == 3U); CHECK(app->script_global("done") == 2.0);
+    }
+    // A level that asks to go elsewhere and then fails leaves the running game alone
+    std::ofstream(project / "scripts" / "main.lua", std::ios::trunc) << R"(
+        local data = world.level_data()
+        if data == nil then assert(world.load_level(world.level_name(), {bad = 1}))
+        else assert(world.load_level(world.level_name(), {n = 9})); error("boom") end)";
+    {
+        auto app = PlayerApp::boot(LooseContentSource::open(project, &error), options, &error); CHECK(app != nullptr); if (!app) { std::cerr << error << '\n'; return; }
+        app->tick(1.0F / 60.0F); CHECK(app->level_count() == 1U); // the bad level did not load
+        app->tick(1.0F / 60.0F); CHECK(app->level_count() == 1U); // and its request did not survive
+    }
+    std::error_code ec; std::filesystem::remove_all(directory, ec);
+}
+
+// DVE_TEST_TRACE=1 names every part as it begins; a word instead runs only parts with it in their name
+#define RUN(part) do { const char* wanted = std::getenv("DVE_TEST_TRACE"); if (!wanted || std::string(wanted) == "1" || std::string(#part).find(wanted) != std::string::npos) { if (wanted) std::cerr << #part << std::endl; part(); } } while (false)
+
 int main(int argc, char** argv) {
+    std::set_terminate([] { try { if (const auto e = std::current_exception()) std::rethrow_exception(e); } catch (const std::exception& e) { std::cerr << "stopped by: " << e.what() << std::endl; } std::_Exit(3); });
     if (argc == 5 && std::string(argv[1]) == "--corrupt-entry") {
         return corrupt_entry(argv[2], argv[3], argv[4]) ? 0 : 1;
     }
@@ -746,16 +810,18 @@ int main(int argc, char** argv) {
         test_fixed_step_clock();
         return failures == 0 ? 0 : 1;
     }
-    test_frame_image();
-    test_input_bindings();
-    test_fixed_step_clock();
-    test_scene_light_components_and_quality();
-    test_sample_boot_loose_and_pak();
-    test_scripts_disabled_and_polygon_seam();
-    test_cpu_renderer_draws_polygons();
-    test_cpu_renderer_fog();
-    test_save_directories();
-    test_save_load();
+    RUN(test_frame_image);
+    RUN(test_input_bindings);
+    RUN(test_fixed_step_clock);
+    RUN(test_scene_light_components_and_quality);
+    RUN(test_sample_boot_loose_and_pak);
+    RUN(test_scripts_disabled_and_polygon_seam);
+    RUN(test_cpu_renderer_draws_polygons);
+    RUN(test_cpu_renderer_fog);
+    RUN(test_save_directories);
+    RUN(test_save_load);
+    RUN(test_levels);
+    RUN(test_level_chain_and_failed_level);
     if (failures == 0) std::cout << "dve_player_runtime_tests: PASS\n";
     return failures == 0 ? 0 : 1;
 }

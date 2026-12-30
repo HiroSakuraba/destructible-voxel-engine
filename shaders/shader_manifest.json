@@ -4162,6 +4162,48 @@
       ]
     },
     {
+      "name": "player_hud_vs",
+      "source": "player_hud_vs.hlsl",
+      "stage": "vertex",
+      "entry": "main",
+      "profile": "vs_6_0",
+      "bindings": [
+        {
+          "name": "PlayerHudConstants",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b0"
+        },
+        {
+          "name": "gQuads",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t0"
+        }
+      ]
+    },
+    {
+      "name": "player_hud_ps",
+      "source": "player_hud_ps.hlsl",
+      "stage": "pixel",
+      "entry": "main",
+      "profile": "ps_6_0",
+      "bindings": [
+        {
+          "name": "gSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s2"
+        },
+        {
+          "name": "gLetters",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t2"
+        }
+      ]
+    },
+    {
       "name": "player_rtp_volume_ps",
       "source": "player_rtp_volume_ps.hlsl",
       "stage": "pixel",

@@ -954,6 +954,8 @@ if(DVE_BUILD_ASSET_COOKER OR DVE_BUILD_BENCHMARK OR DVE_BUILD_EDITOR OR
 
     add_executable(dve_cook_heightmap apps/dve_cook_heightmap.cpp)
     target_link_libraries(dve_cook_heightmap PRIVATE dve::asset_pipeline)
+    add_executable(dve_cook_mote apps/dve_cook_mote.cpp)
+    target_link_libraries(dve_cook_mote PRIVATE dve::asset_pipeline)
 
     # Solid node graphs (docs/SOLID_GRAPHS.md): .graph -> .dvox / .dmesh / a project for dve_player
     add_executable(dve_cook_solid_graph apps/dve_cook_solid_graph.cpp)

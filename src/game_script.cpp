@@ -1,5 +1,8 @@
 #include "dve/deformable_ground.hpp"
 #include "dve/material_carving.hpp"
+#include "dve/camera_rig_weights.hpp"
+#include "dve/stylized_fx_recipes.hpp"
+#include "dve/xpbd_fracture_cloth.hpp"
 #include "dve/game_script.hpp"
 
 #include "dve/game_ui.hpp"
@@ -93,6 +96,9 @@ struct GameScriptHost::Impl {
     struct Shape { std::shared_ptr<const CookedVoxelAsset> asset; Float3 size{}; }; std::map<std::string, Shape, std::less<>> shapes; // world.make_voxels
     std::unique_ptr<DeformableGround> deformableGround; // world.ground_* (GroundsJS)
     std::unique_ptr<CarvingStock> carvingStock;         // world.carve_* (cutrail)
+    std::unique_ptr<WeightedCameraRig> weightedCameraRig; // world.camera_rig_* (bloodgrip)
+    std::unique_ptr<FireworksEffectSystem> fireworks;     // world.fireworks_* (wobble-fx)
+    std::unique_ptr<XpbdClothMesh> xpbdCloth;             // world.cloth_* (physika)
 };
 
 namespace {
@@ -1027,6 +1033,153 @@ int l_carve_segment(lua_State* L) {
     const auto substeps = static_cast<std::uint32_t>(std::clamp<lua_Integer>(luaL_optinteger(L, 10, 16), 1, 4096));
     const double removed = stock->carve_segment(tool, start, end, substeps);
     lua_pushnumber(L, removed);
+    return 1;
+}
+
+CameraMountKind parse_camera_mount(std::string_view name) noexcept {
+    if (name == "tripod") return CameraMountKind::FluidHeadTripod;
+    if (name == "locked") return CameraMountKind::LockedTripod;
+    if (name == "handheld") return CameraMountKind::HandheldLight;
+    if (name == "shoulder") return CameraMountKind::ShoulderRig;
+    if (name == "steadicam") return CameraMountKind::Steadicam;
+    if (name == "gimbal") return CameraMountKind::GimbalHandheld;
+    if (name == "dolly") return CameraMountKind::DollyRails;
+    if (name == "crane") return CameraMountKind::Technocrane;
+    if (name == "drone") return CameraMountKind::CinemaHeavyDrone;
+    return CameraMountKind::ShoulderRig;
+}
+
+CinemaLensPreset parse_cinema_lens(std::string_view name) noexcept {
+    if (name == "18mm") return CinemaLensPreset::UltraWide18mm;
+    if (name == "24mm") return CinemaLensPreset::Wide24mm;
+    if (name == "35mm") return CinemaLensPreset::Classic35mm;
+    if (name == "50mm") return CinemaLensPreset::Standard50mm;
+    if (name == "85mm") return CinemaLensPreset::Portrait85mm;
+    if (name == "135mm") return CinemaLensPreset::Telephoto135mm;
+    if (name == "anamorphic") return CinemaLensPreset::Anamorphic40mm;
+    return CinemaLensPreset::Standard50mm;
+}
+
+int l_camera_rig_init(lua_State* L) {
+    const std::string_view mountStr = luaL_optstring(L, 1, "shoulder");
+    const std::string_view lensStr = luaL_optstring(L, 2, "35mm");
+    const auto seed = static_cast<std::uint32_t>(luaL_optinteger(L, 3, 1337));
+    impl_from_state(L)->weightedCameraRig = std::make_unique<WeightedCameraRig>(
+        parse_camera_mount(mountStr), parse_cinema_lens(lensStr), seed);
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+int l_camera_rig_set_mount(lua_State* L) {
+    auto* rig = impl_from_state(L)->weightedCameraRig.get();
+    if (!rig) return luaL_error(L, "camera_rig_set_mount: call world.camera_rig_init first");
+    const std::string_view mountStr = luaL_checkstring(L, 1);
+    const float handoff = static_cast<float>(std::max(0.0, luaL_optnumber(L, 2, 0.75)));
+    rig->set_mount(parse_camera_mount(mountStr), handoff);
+    return 0;
+}
+
+int l_camera_rig_update(lua_State* L) {
+    auto* rig = impl_from_state(L)->weightedCameraRig.get();
+    if (!rig) return luaL_error(L, "camera_rig_update: call world.camera_rig_init first");
+    const float dt = static_cast<float>(std::clamp(luaL_checknumber(L, 1), 1.0e-5, 0.25));
+    const Float3 pos{static_cast<float>(luaL_checknumber(L, 2)),
+                     static_cast<float>(luaL_checknumber(L, 3)),
+                     static_cast<float>(luaL_checknumber(L, 4))};
+    const Float3 look{static_cast<float>(luaL_checknumber(L, 5)),
+                      static_cast<float>(luaL_checknumber(L, 6)),
+                      static_cast<float>(luaL_checknumber(L, 7))};
+    const float roll = static_cast<float>(luaL_optnumber(L, 8, 0.0));
+    const CameraRigFrame f = rig->update(dt, pos, look, roll);
+    lua_newtable(L);
+    lua_pushnumber(L, f.position.x); lua_setfield(L, -2, "x");
+    lua_pushnumber(L, f.position.y); lua_setfield(L, -2, "y");
+    lua_pushnumber(L, f.position.z); lua_setfield(L, -2, "z");
+    lua_pushnumber(L, f.lookAt.x); lua_setfield(L, -2, "lx");
+    lua_pushnumber(L, f.lookAt.y); lua_setfield(L, -2, "ly");
+    lua_pushnumber(L, f.lookAt.z); lua_setfield(L, -2, "lz");
+    lua_pushnumber(L, f.rollRadians); lua_setfield(L, -2, "roll");
+    lua_pushnumber(L, f.verticalFovRadians); lua_setfield(L, -2, "fov");
+    lua_pushnumber(L, f.focalLengthMm); lua_setfield(L, -2, "focal_mm");
+    lua_pushnumber(L, f.linearSpeedMetersPerSec); lua_setfield(L, -2, "speed");
+    return 1;
+}
+
+int l_fireworks_launch(lua_State* L) {
+    auto* impl = impl_from_state(L);
+    if (!impl->fireworks) impl->fireworks = std::make_unique<FireworksEffectSystem>(4242U);
+    const Float3 origin{static_cast<float>(luaL_checknumber(L, 1)),
+                        static_cast<float>(luaL_checknumber(L, 2)),
+                        static_cast<float>(luaL_checknumber(L, 3))};
+    const Float3 vel{static_cast<float>(luaL_optnumber(L, 4, 0.0)),
+                     static_cast<float>(luaL_optnumber(L, 5, 7.5)),
+                     static_cast<float>(luaL_optnumber(L, 6, 0.0))};
+    const Float3 col{static_cast<float>(luaL_optnumber(L, 7, 1.0)),
+                     static_cast<float>(luaL_optnumber(L, 8, 0.72)),
+                     static_cast<float>(luaL_optnumber(L, 9, 0.25))};
+    const float fuse = static_cast<float>(std::clamp(luaL_optnumber(L, 10, 0.8), 0.05, 5.0));
+    const std::string_view styleStr = luaL_optstring(L, 11, "peony");
+    FireworkBurstStyle style = FireworkBurstStyle::PeonySphere;
+    if (styleStr == "willow") style = FireworkBurstStyle::WillowTrails;
+    else if (styleStr == "ring") style = FireworkBurstStyle::RingHalo;
+    else if (styleStr == "crackle") style = FireworkBurstStyle::DoubleCrackle;
+    impl->fireworks->launch_shell(origin, vel, col, fuse, style);
+    lua_pushinteger(L, static_cast<lua_Integer>(impl->fireworks->particles().size()));
+    return 1;
+}
+
+int l_fireworks_step(lua_State* L) {
+    auto* impl = impl_from_state(L);
+    if (!impl->fireworks) impl->fireworks = std::make_unique<FireworksEffectSystem>(4242U);
+    const float dt = static_cast<float>(std::clamp(luaL_checknumber(L, 1), 1.0e-5, 0.25));
+    impl->fireworks->step(dt);
+    lua_newtable(L);
+    lua_pushinteger(L, static_cast<lua_Integer>(impl->fireworks->particles().size()));
+    lua_setfield(L, -2, "particles");
+    lua_pushinteger(L, static_cast<lua_Integer>(impl->fireworks->active_lights().size()));
+    lua_setfield(L, -2, "lights");
+    return 1;
+}
+
+int l_cloth_init(lua_State* L) {
+    const auto cols = static_cast<std::uint32_t>(std::clamp<lua_Integer>(luaL_optinteger(L, 1, 8), 2, 48));
+    const auto rows = static_cast<std::uint32_t>(std::clamp<lua_Integer>(luaL_optinteger(L, 2, 8), 2, 48));
+    const float w = static_cast<float>(std::clamp(luaL_optnumber(L, 3, 1.4), 0.1, 20.0));
+    const float h = static_cast<float>(std::clamp(luaL_optnumber(L, 4, 1.8), 0.1, 20.0));
+    const Float3 origin{static_cast<float>(luaL_optnumber(L, 5, 0.0)),
+                        static_cast<float>(luaL_optnumber(L, 6, 2.2)),
+                        static_cast<float>(luaL_optnumber(L, 7, -1.0))};
+    const std::string_view fabricStr = luaL_optstring(L, 8, "silk");
+    ClothFabricPreset fabric = ClothFabricPreset::Silk;
+    if (fabricStr == "cotton") fabric = ClothFabricPreset::Cotton;
+    else if (fabricStr == "denim") fabric = ClothFabricPreset::Denim;
+    else if (fabricStr == "canvas") fabric = ClothFabricPreset::Canvas;
+    else if (fabricStr == "leather") fabric = ClothFabricPreset::Leather;
+    else if (fabricStr == "wool") fabric = ClothFabricPreset::Wool;
+    else if (fabricStr == "nylon") fabric = ClothFabricPreset::Nylon;
+    auto cloth = std::make_unique<XpbdClothMesh>(XpbdClothMesh::make_grid(cols, rows, w, h, origin, fabric));
+    cloth->set_vertex_hold(0U, -1.0F, origin);
+    cloth->set_vertex_hold(cols - 1U, -1.0F, {origin.x + w, origin.y, origin.z});
+    impl_from_state(L)->xpbdCloth = std::move(cloth);
+    lua_pushinteger(L, static_cast<lua_Integer>(cols * rows));
+    return 1;
+}
+
+int l_cloth_step(lua_State* L) {
+    auto* cloth = impl_from_state(L)->xpbdCloth.get();
+    if (!cloth) return luaL_error(L, "cloth_step: call world.cloth_init first");
+    const float dt = static_cast<float>(std::clamp(luaL_checknumber(L, 1), 1.0e-5, 0.1));
+    const Float3 wind{static_cast<float>(luaL_optnumber(L, 2, 1.2)),
+                      static_cast<float>(luaL_optnumber(L, 3, 0.0)),
+                      static_cast<float>(luaL_optnumber(L, 4, 0.6))};
+    const float groundY = static_cast<float>(luaL_optnumber(L, 5, 0.0));
+    const ClothStepStats stats = cloth->step(dt, {0.0F, -9.81F, 0.0F}, wind, {}, groundY, 3U);
+    lua_newtable(L);
+    lua_pushinteger(L, static_cast<lua_Integer>(cloth->positions().size())); lua_setfield(L, -2, "vertices");
+    lua_pushinteger(L, static_cast<lua_Integer>(stats.activeEdges)); lua_setfield(L, -2, "active_edges");
+    lua_pushinteger(L, static_cast<lua_Integer>(stats.tornEdgesThisStep)); lua_setfield(L, -2, "torn_this_step");
+    lua_pushinteger(L, static_cast<lua_Integer>(stats.totalTornEdges)); lua_setfield(L, -2, "total_torn");
+    lua_pushnumber(L, stats.maxStrain); lua_setfield(L, -2, "max_strain");
     return 1;
 }
 
@@ -4068,6 +4221,13 @@ constexpr luaL_Reg kWorldFunctions[] = {
     {"carve_init", l_carve_init},
     {"carve_segment", l_carve_segment},
     {"carve_height", l_carve_height},
+    {"camera_rig_init", l_camera_rig_init},
+    {"camera_rig_set_mount", l_camera_rig_set_mount},
+    {"camera_rig_update", l_camera_rig_update},
+    {"fireworks_launch", l_fireworks_launch},
+    {"fireworks_step", l_fireworks_step},
+    {"cloth_init", l_cloth_init},
+    {"cloth_step", l_cloth_step},
     {"carve_volume", l_carve_volume},
     {"rig_material", l_rig_material},
     {"rig_show", l_rig_show},

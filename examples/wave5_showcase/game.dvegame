@@ -17,3 +17,6 @@ bind.ground_rain=key:2
 bind.ground_storm=key:3
 bind.ground_snow=key:4
 bind.ground_thaw=key:5
+bind.camera_mount=key:c
+bind.fireworks_burst=key:f
+bind.cloth_gust=key:k

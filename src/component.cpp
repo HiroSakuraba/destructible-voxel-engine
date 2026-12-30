@@ -350,6 +350,46 @@ ComponentTypeRegistry ComponentTypeRegistry::make_default() {
         "dve.prefab_instance", "Prefab Instance", false,
         {{"asset", std::string{}, true, true}, {"instance_id", std::int64_t{0}, true, false}}}, &ignored);
     (void)registry.register_type({"dve.marker","Runtime Marker",false,{}},&ignored);
+    (void)registry.register_type({
+        "dve.deformable_ground", "Deformable Ground (GroundsJS)", false,
+        {{"material", std::string{"snow"}, false, false, "Ground Material (snow/mud/sand/moss/earth)"},
+         {"columns", std::int64_t{64}, false, false, "Grid Columns"},
+         {"rows", std::int64_t{64}, false, false, "Grid Rows"},
+         {"size_x", 16.0, false, false, "World Size X (m)"},
+         {"size_z", 16.0, false, false, "World Size Z (m)"},
+         {"relaxation_rate", 0.05, false, false, "Recovery Rate (1/s)"}}}, &ignored);
+    (void)registry.register_type({
+        "dve.carving_stock", "Material Carving Stock (cutrail)", false,
+        {{"size_x", std::int64_t{64}, false, false, "Grid Samples X"},
+         {"size_z", std::int64_t{64}, false, false, "Grid Samples Z"},
+         {"world_size_x", 8.0, false, false, "World Size X (m)"},
+         {"world_size_z", 8.0, false, false, "World Size Z (m)"},
+         {"initial_height", 1.0, false, false, "Initial Height (m)"},
+         {"tool_kind", std::string{"ball"}, false, false, "Cutter Kind (flat/ball/bullnose)"},
+         {"tool_radius", 0.5, false, false, "Cutter Radius (m)"},
+         {"corner_radius", 0.15, false, false, "Corner Radius (m)"}}}, &ignored);
+    (void)registry.register_type({
+        "dve.impostor", "Octahedral Impostor (SmartImposter)", false,
+        {{"enabled", true, false, false, "Enabled"},
+         {"grid_size", std::int64_t{12}, false, false, "Grid Size (N x N)"},
+         {"switch_distance_meters", 50.0, false, false, "Mesh -> High Impostor (m)"},
+         {"standard_distance_meters", 100.0, false, false, "High -> Standard Impostor (m)"},
+         {"transition_band_meters", 8.0, false, false, "Cross-Fade Band (m)"}}}, &ignored);
+    (void)registry.register_type({
+        "dve.engine_audio", "Engine Audio Synth (Firing Order)", false,
+        {{"preset", std::string{"Muscle V8"}, false, false, "Engine Preset"},
+         {"throttle", 0.25, false, false, "Throttle (0..1)"},
+         {"rpm", 1200.0, false, false, "RPM"},
+         {"automatic", true, false, false, "Automatic Gearbox"},
+         {"gain", 0.8, false, false, "Output Gain"}}}, &ignored);
+    (void)registry.register_type({
+        "dve.vfx_emitter", "GPU Particle Emitter (VFX)", false,
+        {{"max_particles", std::int64_t{1024}, false, false, "Max Particles"},
+         {"spawn_rate", 64.0, false, false, "Spawn Rate (particles/s)"},
+         {"lifetime_seconds", 1.5, false, false, "Lifetime (s)"},
+         {"particle_size", 0.15, false, false, "Particle Size (m)"},
+         {"sort_transparent", true, false, false, "Back-to-Front Sort"},
+         {"gpu_execute", true, false, false, "Execute on GPU"}}}, &ignored);
     register_prototype_components(registry);
     return registry;
 }

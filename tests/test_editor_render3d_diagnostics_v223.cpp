@@ -50,7 +50,7 @@ int main() {
         controller.resize(1280, 800);
         const MenuAction* action = std::as_const(controller.workspace().menus()).find("render.diagnostics3d");
         require(action != nullptr, "3D diagnostics menu action is missing");
-        require(action->shortcut == "F11", "3D diagnostics shortcut is wrong");
+        require(action->shortcut == "Shift+F11", "3D diagnostics shortcut is wrong");
         require(controller.dispatch_action("render.diagnostics3d"), "3D diagnostics action failed");
         require(controller.render3d_diagnostics_open(), "3D diagnostics panel did not open");
         const Render3DDiagnosticsReport& report = controller.render3d_diagnostics_report();

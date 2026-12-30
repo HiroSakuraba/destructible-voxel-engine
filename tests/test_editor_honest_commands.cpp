@@ -635,6 +635,22 @@ void test_menu_reasons_and_handlers() {
         check(controller.dispatch_action("edit.undo") && controller.workspace().document().objects().size() == before,
               "one undo removes the cube");
     }
+    for (const auto& [actionId, compType] : std::array<std::pair<const char*, const char*>, 4>{{
+             {"create.deformable_ground", "dve.deformable_ground"},
+             {"create.carving_stock", "dve.carving_stock"},
+             {"create.vfx_emitter", "dve.vfx_emitter"},
+             {"create.engine_audio", "dve.engine_audio"}}}) {
+        const std::size_t before = controller.workspace().document().objects().size();
+        check(controller.dispatch_action(actionId) && !controller.status().error,
+              std::string(actionId) + " creates an object cleanly");
+        const auto created = controller.workspace().selected_object();
+        const EditorObject* obj = created ? controller.workspace().document().find_object(*created) : nullptr;
+        check(obj != nullptr && find_component_by_type(std::span<const Component>(obj->components), compType) != nullptr &&
+                  controller.workspace().document().objects().size() == before + 1,
+              std::string(actionId) + " attaches " + compType);
+        check(controller.dispatch_action("edit.undo") && controller.workspace().document().objects().size() == before,
+              std::string(actionId) + " undoes in one step");
+    }
     check(!controller.dispatch_action("polygon.import") && controller.status().error &&
               controller.status().text.find("Assets panel") != std::string::npos,
           "Polygon > Import Polygon Model needs a model selected in the Assets panel");

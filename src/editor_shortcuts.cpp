@@ -922,7 +922,8 @@ void EditorShortcutRegistry::install_builtin_profiles() {
     bind(dve, "help.command_palette", ShortcutContext::Global, keyboard_shortcut("p", true, true), keyboard_shortcut("k", true));
     bind(dve, "edit.preferences", ShortcutContext::Global, keyboard_shortcut(",", true));
     bind(dve, "help.docs", ShortcutContext::Global, keyboard_shortcut("f1"));
-    bind(dve, "render.diagnostics3d", ShortcutContext::Global, keyboard_shortcut("f11"));
+    // Shift+F11 avoids collision with Viewport's view.immersive (F11).
+    bind(dve, "render.diagnostics3d", ShortcutContext::Global, keyboard_shortcut("f11", false, true));
     bind(dve, "build.package", ShortcutContext::Global, keyboard_shortcut("b", true, true));
     bind(dve, "build.validate", ShortcutContext::Global, keyboard_shortcut("f6"));
     bind(dve, "physics.play", ShortcutContext::Global, keyboard_shortcut("p", false, false, true));

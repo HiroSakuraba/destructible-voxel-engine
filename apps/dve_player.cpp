@@ -205,7 +205,7 @@ window / rendering
                             (keys with --free-camera or --vegetation: L next light, V next way of seeing)
   --exposure x              with --vegetation: brightness of the picture (default 1)
   --denoise simple|intel|vulkan|off  vulkan: what clears grain and jagged edges: DVE's own mixing of frames,
-                            Intel's network (docs/IMAGE_DENOISER.md; slow, for stills), or nothing
+                            Open Image Denoise 3 via SYCL (intel) or Vulkan (vulkan; docs/IMAGE_DENOISER.md), or nothing
   --aa on|off               vulkan: smooth edges over frames (default: on with --vegetation)
   --still                   with --frames N: average the N frames of one moment into the screenshot
   --at SECONDS              with --still: which moment (default 1.7)
@@ -1077,11 +1077,10 @@ int run(int argc, char** argv) {
     }
 
     // --- Renderer ---------------------------------------------------------------------------
-    // Optional editor_settings.txt overrides for new rendering modules (CLI flags win).
-    bool stbnEnabled = true;
-    bool impostorsEnabled = true;
-    std::uint32_t impostorGridSize = 12U;
-    float impostorDistanceMeters = 50.0F;
+    // Optional editor settings for the denoiser (CLI flags win). The editor
+    // writes DVE_SETTINGS format: a header, a count, then quoted
+    // "id" type value lines (see EditorSettingsRegistry::serialize_scope);
+    // the player cannot link the editor registry, so parse that format here.
     bool denoiserFastMode = false;
     bool denoiserFloat16 = false;
     std::string settingsDenoiser;
@@ -1089,27 +1088,36 @@ int run(int argc, char** argv) {
         for (const auto& rel : {std::filesystem::path(".dve/project/editor_settings.txt"), std::filesystem::path("editor_settings.txt")}) {
             std::ifstream sf(location / rel);
             if (!sf) continue;
-            std::string line;
-            while (std::getline(sf, line)) {
-                const auto eq = line.find('=');
-                if (eq == std::string::npos) continue;
-                auto trim = [](std::string_view sv) -> std::string_view {
-                    while (!sv.empty() && std::isspace(static_cast<unsigned char>(sv.front()))) sv.remove_prefix(1);
-                    while (!sv.empty() && std::isspace(static_cast<unsigned char>(sv.back()))) sv.remove_suffix(1);
-                    return sv;
-                };
-                const std::string_view k = trim(std::string_view(line).substr(0, eq));
-                const std::string_view v = trim(std::string_view(line).substr(eq + 1));
-                if (k == "render.denoiser") settingsDenoiser = std::string(v);
-                else if (k == "render.denoiser.vulkan_fast_mode") denoiserFastMode = (v == "true" || v == "1");
-                else if (k == "render.denoiser.vulkan_float16") denoiserFloat16 = (v == "true" || v == "1");
-                else if (k == "render.stbn.enabled") stbnEnabled = (v != "false" && v != "0");
-                else if (k == "render.impostor.enabled") impostorsEnabled = (v != "false" && v != "0");
-                else if (k == "render.impostor.grid_size") impostorGridSize = static_cast<std::uint32_t>(std::clamp(std::atoi(std::string(v).c_str()), 4, 24));
-                else if (k == "render.impostor.distance_meters") impostorDistanceMeters = std::clamp(std::strtof(std::string(v).c_str(), nullptr), 5.0F, 500.0F);
+            std::string magic, scopeName, key;
+            int version = 0;
+            std::size_t count = 0;
+            if ((sf >> magic >> version >> scopeName) && magic == "DVE_SETTINGS" && version == 1 &&
+                (sf >> key >> count) && key == "count" && count <= 100000U) {
+                for (std::size_t i = 0; i < count; ++i) {
+                    std::string id, type;
+                    if (!(sf >> std::quoted(id) >> type)) break;
+                    if (type == "enum" || type == "string") {
+                        std::string value;
+                        if (!(sf >> std::quoted(value))) break;
+                        if (id == "render.denoiser") settingsDenoiser = value;
+                    } else if (type == "bool" || type == "int") {
+                        long long value = 0;
+                        if (!(sf >> value)) break;
+                        if (id == "render.denoiser.vulkan_fast_mode") denoiserFastMode = value != 0;
+                        else if (id == "render.denoiser.vulkan_float16") denoiserFloat16 = value != 0;
+                    } else if (type == "float") {
+                        double value = 0.0;
+                        if (!(sf >> value)) break;
+                    } else break;
+                }
             }
             break;
         }
+    }
+    if (!settingsDenoiser.empty() && settingsDenoiser != "off" && settingsDenoiser != "simple" &&
+        settingsDenoiser != "intel" && settingsDenoiser != "vulkan") {
+        std::cerr << "dve_player: ignoring unknown render.denoiser setting '" << settingsDenoiser << "'\n";
+        settingsDenoiser.clear();
     }
     const std::string activeDenoise = options.denoise.empty() ? settingsDenoiser : options.denoise;
     std::unique_ptr<render::ImageDenoiser> denoiser;
@@ -1117,10 +1125,6 @@ int run(int argc, char** argv) {
 #if defined(DVE_PLAYER_HAVE_VULKAN)
     if (options.vulkan) {
         VulkanPlayerRendererOptions vulkanOptions;
-        vulkanOptions.spatiotemporalNoise = stbnEnabled;
-        vulkanOptions.impostorsEnabled = impostorsEnabled;
-        vulkanOptions.impostorGridSize = impostorGridSize;
-        vulkanOptions.impostorDistanceMeters = impostorDistanceMeters;
         vulkanOptions.halfResolutionClouds = options.halfResolutionClouds && !options.still;
         vulkanOptions.reuseClouds = options.reuseClouds;
         vulkanOptions.quality = options.quality;
@@ -1146,8 +1150,12 @@ int run(int argc, char** argv) {
             }
         }
         vulkanOptions.temporalAntiAliasing = options.antiAliasing.value_or(plants != nullptr);
-        if (activeDenoise == "off") vulkanOptions.temporalAntiAliasing = false;
-        else if (!activeDenoise.empty()) vulkanOptions.temporalAntiAliasing = true;
+        // An explicit --aa wins over the denoise choice; otherwise the
+        // denoise choice implies frame mixing on (or off).
+        if (!options.antiAliasing.has_value()) {
+            if (activeDenoise == "off") vulkanOptions.temporalAntiAliasing = false;
+            else if (!activeDenoise.empty()) vulkanOptions.temporalAntiAliasing = true;
+        }
         if (activeDenoise == "intel" || activeDenoise == "vulkan") {
 #if defined(_WIN32)
             if (activeDenoise == "vulkan") {
@@ -1156,13 +1164,13 @@ int run(int argc, char** argv) {
                     (void)_putenv_s("DVE_OIDN_DEVICE", "vulkan");
                 std::free(cur);
             }
-            if (denoiserFastMode) (void)_putenv_s("DVE_OIDN_FAST_MODE", "1");
-            if (denoiserFloat16) (void)_putenv_s("DVE_OIDN_FLOAT16", "1");
+            if (activeDenoise == "vulkan" && denoiserFastMode) (void)_putenv_s("DVE_OIDN_FAST_MODE", "1");
+            if (activeDenoise == "vulkan" && denoiserFloat16) (void)_putenv_s("DVE_OIDN_FLOAT16", "1");
 #else
             if (activeDenoise == "vulkan" && (std::getenv("DVE_OIDN_DEVICE") == nullptr || std::getenv("DVE_OIDN_DEVICE")[0] == '\0'))
                 (void)setenv("DVE_OIDN_DEVICE", "vulkan", 0);
-            if (denoiserFastMode) (void)setenv("DVE_OIDN_FAST_MODE", "1", 0);
-            if (denoiserFloat16) (void)setenv("DVE_OIDN_FLOAT16", "1", 0);
+            if (activeDenoise == "vulkan" && denoiserFastMode) (void)setenv("DVE_OIDN_FAST_MODE", "1", 1);
+            if (activeDenoise == "vulkan" && denoiserFloat16) (void)setenv("DVE_OIDN_FLOAT16", "1", 1);
 #endif
             denoiser = render::ImageDenoiser::create({}, &error);
             if (!denoiser) { std::cerr << "dve_player: --denoise " << activeDenoise << ": " << error << '\n'; return kExitRuntimeError; }

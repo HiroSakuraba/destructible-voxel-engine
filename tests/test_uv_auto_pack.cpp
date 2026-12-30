@@ -1,6 +1,9 @@
 #include "dve/uv_auto_pack.hpp"
 
 #include <cmath>
+#include <cstddef>
+#include <limits>
+#include <vector>
 #include <iostream>
 
 namespace {
@@ -43,7 +46,25 @@ int main() {
     // Malformed out-of-bounds triangle indices must not crash.
     UvIslandInput bad{{{{0, 0}, {1, 0}, {0, 1}}}, {0, 1, 99}};
     const auto badPack = pack_uv_islands_bitboard({bad}, 64U, 1U, 1U);
-    check(badPack.placements.size() == 1U, "bad index handled safely");
+    check(badPack.placements.size() == 1U && !badPack.allPlaced,
+          "island with no valid triangle is not reported placed");
+    // NaN UVs must fail rather than collapse the chart onto an offset.
+    UvIslandInput nanIsland{{{{0, 0}, {std::numeric_limits<float>::quiet_NaN(), 0}, {0, 1}}}, {0, 1, 2}};
+    check(!pack_uv_islands_bitboard({nanIsland}, 64U, 1U, 1U).allPlaced, "NaN island not placed");
+    // Huge margin / long-thin island: no oversized allocation or UB conversion.
+    UvIslandInput thin{{{{0, 0}, {1e6F, 0}, {0, 1e-6F}}}, {0, 1, 2}};
+    const auto thinPack = pack_uv_islands_bitboard({thin}, 256U, 0xFFFFFFFFU, 4U);
+    check(thinPack.placements.size() == 1U, "long-thin island with huge margin handled");
+    // Crowded atlas: fits land past x=100, exercising continued search after
+    // an improved fit (moved-from mask regression).
+    std::vector<UvIslandInput> many;
+    for (int i = 0; i < 40; ++i)
+        many.push_back(UvIslandInput{{{{0, 0}, {1, 0}, {1, 1}, {0, 1}}}, {0, 1, 2, 0, 2, 3}});
+    const auto crowded = pack_uv_islands_bitboard(many, 256U, 2U, 4U);
+    check(crowded.allPlaced, "crowded atlas packs");
+    for (const auto& p : crowded.placements)
+        check(p.placed && p.offset.x >= 0.0F && p.offset.x <= 1.0F && p.offset.y >= 0.0F && p.offset.y <= 1.0F,
+              "crowded placement in [0,1]^2");
     for (const auto& p : pack.placements) {
         check(p.placed && p.offset.x >= 0.0F && p.offset.x <= 1.0F && p.offset.y >= 0.0F && p.offset.y <= 1.0F,
               "placement in [0,1]^2");

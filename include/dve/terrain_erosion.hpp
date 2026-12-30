@@ -3,6 +3,7 @@
 // Procedural terrain erosion, drainage routing, thermal slumping, and bedded-strata carving
 // adapted from cliffgen (MIT). See third_party/cliffgen/NOTICE.md.
 
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -13,11 +14,16 @@ struct TerrainHeightfield {
     float cellMeters{1.0F};
     std::vector<float> heights;
 
+    // Indices clamp to the edge cell; the field must be non-empty.
     [[nodiscard]] float at(std::uint32_t x, std::uint32_t z) const noexcept {
-        return heights[static_cast<std::size_t>(z) * size + x];
+        const std::uint32_t cx = x < size ? x : size - 1U;
+        const std::uint32_t cz = z < size ? z : size - 1U;
+        return heights[static_cast<std::size_t>(cz) * size + cx];
     }
     [[nodiscard]] float& at(std::uint32_t x, std::uint32_t z) noexcept {
-        return heights[static_cast<std::size_t>(z) * size + x];
+        const std::uint32_t cx = x < size ? x : size - 1U;
+        const std::uint32_t cz = z < size ? z : size - 1U;
+        return heights[static_cast<std::size_t>(cz) * size + cx];
     }
 };
 

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <fstream>
@@ -83,6 +84,7 @@ bool load_xyz(const std::string& path, std::vector<dve::OrientedPoint>& out, std
         if (!std::isfinite(p.position.x) || !std::isfinite(p.position.y) || !std::isfinite(p.position.z)) continue;
         p.normal = normalize_or_up(p.normal);
         out.push_back(p);
+        if (out.size() > 2000000U) { error = "too many points (cap 2000000)"; return false; }
     }
     if (out.empty()) { error = "no oriented points found in XYZ file: " + path; return false; }
     return true;
@@ -113,7 +115,11 @@ bool load_ascii_ply(const std::string& path, std::vector<dve::OrientedPoint>& ou
             }
         } else if (tok == "property" && inVertex) {
             std::string type, name;
-            if (ss >> type >> name) {
+            if (ss >> type && type == "list") {
+                error = "PLY list properties in the vertex element are not supported";
+                return false;
+            }
+            if (ss >> name) {
                 if (name == "x") ix = static_cast<int>(propIndex);
                 else if (name == "y") iy = static_cast<int>(propIndex);
                 else if (name == "z") iz = static_cast<int>(propIndex);
@@ -145,6 +151,7 @@ bool load_ascii_ply(const std::string& path, std::vector<dve::OrientedPoint>& ou
         p.normal = normalize_or_up({vals[inx], vals[iny], vals[inz]});
         if (!std::isfinite(p.position.x) || !std::isfinite(p.position.y) || !std::isfinite(p.position.z)) continue;
         out.push_back(p);
+        if (out.size() > 2000000U) { error = "too many points (cap 2000000)"; return false; }
     }
     if (out.empty()) { error = "no valid vertices loaded from PLY file: " + path; return false; }
     return true;
@@ -198,9 +205,17 @@ int main(int argc, char** argv) {
         lo.x = std::min(lo.x, pt.position.x); lo.y = std::min(lo.y, pt.position.y); lo.z = std::min(lo.z, pt.position.z);
         hi.x = std::max(hi.x, pt.position.x); hi.y = std::max(hi.y, pt.position.y); hi.z = std::max(hi.z, pt.position.z);
     }
-    const float spanX = std::max(hi.x - lo.x, 1.0e-3F);
-    const float spanY = std::max(hi.y - lo.y, 1.0e-3F);
-    const float spanZ = std::max(hi.z - lo.z, 1.0e-3F);
+    const double spanXd = std::max(static_cast<double>(hi.x) - lo.x, 1.0e-3);
+    const double spanYd = std::max(static_cast<double>(hi.y) - lo.y, 1.0e-3);
+    const double spanZd = std::max(static_cast<double>(hi.z) - lo.z, 1.0e-3);
+    if (!std::isfinite(spanXd) || !std::isfinite(spanYd) || !std::isfinite(spanZd) ||
+        spanXd > 1e30 || spanYd > 1e30 || spanZd > 1e30) {
+        std::cerr << "dve_pointcloud_to_sdf: point bounds span is not finite/sane\n";
+        return 1;
+    }
+    const float spanX = static_cast<float>(spanXd);
+    const float spanY = static_cast<float>(spanYd);
+    const float spanZ = static_cast<float>(spanZd);
     lo.x -= spanX * pad; lo.y -= spanY * pad; lo.z -= spanZ * pad;
     hi.x += spanX * pad; hi.y += spanY * pad; hi.z += spanZ * pad;
 

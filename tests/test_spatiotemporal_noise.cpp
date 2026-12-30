@@ -1,6 +1,7 @@
 #include "dve/render/spatiotemporal_noise.hpp"
 
 #include <cmath>
+#include <cstddef>
 #include <iostream>
 
 namespace {
@@ -73,6 +74,25 @@ int main() {
     check(sr >= 0.0F && sr < 1.0F && se >= 0.0F && se < 1.0F, "sampling helpers in range");
     check(opt.to_unorm8().size() == opt.values.size(), "unorm8 conversion size");
 
+    // Inconsistent public aggregate must not read out of bounds.
+    {
+        SpatiotemporalNoiseVolume bad;
+        bad.width = 32; bad.height = 32; bad.depth = 16;
+        bad.values.assign(10, 0.25F);
+        check(bad.sample(31U, 31U, 15U) == 0.5F, "inconsistent volume samples safely");
+        check(spatiotemporal_filter_energy(bad, cfg) == 0.0, "inconsistent volume energy is 0");
+        SpatiotemporalNoiseVolume empty;
+        check(empty.index(1U, 2U, 3U) == 0U && empty.sample(0U, 0U, 0U) == 0.5F,
+              "default volume is safe");
+        SpatiotemporalNoiseConfig hugeCfg;
+        hugeCfg.width = 0xFFFFFFFFU; hugeCfg.height = 0xFFFFFFFFU; hugeCfg.depth = 0xFFFFFFFFU;
+        hugeCfg.spatialBoxWidth = 0xFFFFFFFFU;
+        hugeCfg.spatialFilter = SpatiotemporalSpatialFilter::Box;
+        hugeCfg.annealingSteps = 0U;
+        const auto hugeVol = generate_spatiotemporal_noise(hugeCfg);
+        check(hugeVol.consistent() && hugeVol.values.size() <= (std::size_t{1} << 24U),
+              "huge noise config capped");
+    }
     if (failures == 0) std::cout << "spatiotemporal noise tests passed\n";
     return failures == 0 ? 0 : 1;
 }

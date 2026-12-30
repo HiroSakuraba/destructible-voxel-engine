@@ -3,7 +3,10 @@
 // and applies stream-power erosion, hydraulic droplets, thermal slumping, and bedded strata.
 #include "dve/terrain_erosion.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -26,7 +29,9 @@ bool read_r32(const std::filesystem::path& path, dve::TerrainHeightfield& field)
     in.seekg(0);
     field.size = side;
     field.heights.resize(count);
-    return static_cast<bool>(in.read(reinterpret_cast<char*>(field.heights.data()), bytes));
+    if (!in.read(reinterpret_cast<char*>(field.heights.data()), bytes)) return false;
+    for (float h : field.heights) if (!std::isfinite(h)) return false;
+    return true;
 }
 
 bool write_r32(const std::filesystem::path& path, const dve::TerrainHeightfield& field) {
@@ -35,6 +40,23 @@ bool write_r32(const std::filesystem::path& path, const dve::TerrainHeightfield&
     out.write(reinterpret_cast<const char*>(field.heights.data()),
               static_cast<std::streamsize>(field.heights.size() * sizeof(float)));
     return static_cast<bool>(out);
+}
+
+bool parse_u32(const char* text, std::uint32_t maxValue, std::uint32_t& out) {
+    if (!text || *text == '\0' || *text == '-') return false;
+    char* end = nullptr;
+    const unsigned long v = std::strtoul(text, &end, 10);
+    if (!end || *end != '\0' || v > maxValue) return false;
+    out = static_cast<std::uint32_t>(v);
+    return true;
+}
+bool parse_float(const char* text, float& out) {
+    if (!text || *text == '\0') return false;
+    char* end = nullptr;
+    const float v = std::strtof(text, &end);
+    if (!end || *end != '\0' || !std::isfinite(v)) return false;
+    out = v;
+    return true;
 }
 
 void print_usage() {
@@ -54,12 +76,12 @@ int main(int argc, char** argv) {
         auto next = [&]() -> const char* { return i + 1 < argc ? argv[++i] : nullptr; };
         if (a == "--in") { if (auto* v = next()) inPath = v; else { print_usage(); return 2; } }
         else if (a == "--out") { if (auto* v = next()) outPath = v; else { print_usage(); return 2; } }
-        else if (a == "--demo") { if (auto* v = next()) demoSize = static_cast<std::uint32_t>(std::strtoul(v, nullptr, 10)); else { print_usage(); return 2; } }
-        else if (a == "--cell") { if (auto* v = next()) cellMeters = std::strtof(v, nullptr); else { print_usage(); return 2; } }
-        else if (a == "--spl") { if (auto* v = next()) splIters = static_cast<std::uint32_t>(std::strtoul(v, nullptr, 10)); else { print_usage(); return 2; } }
-        else if (a == "--droplets") { if (auto* v = next()) droplets = static_cast<std::uint32_t>(std::strtoul(v, nullptr, 10)); else { print_usage(); return 2; } }
-        else if (a == "--thermal") { if (auto* v = next()) thermalIters = static_cast<std::uint32_t>(std::strtoul(v, nullptr, 10)); else { print_usage(); return 2; } }
-        else if (a == "--strata") { if (auto* v = next()) strataThickness = std::strtof(v, nullptr); else { print_usage(); return 2; } }
+        else if (a == "--demo") { const char* v = next(); if (!v || !parse_u32(v, 4096U, demoSize)) { print_usage(); return 2; } }
+        else if (a == "--cell") { const char* v = next(); if (!v || !parse_float(v, cellMeters) || !(cellMeters > 0.0F)) { print_usage(); return 2; } }
+        else if (a == "--spl") { const char* v = next(); if (!v || !parse_u32(v, 4096U, splIters)) { print_usage(); return 2; } }
+        else if (a == "--droplets") { const char* v = next(); if (!v || !parse_u32(v, 10000000U, droplets)) { print_usage(); return 2; } }
+        else if (a == "--thermal") { const char* v = next(); if (!v || !parse_u32(v, 10000U, thermalIters)) { print_usage(); return 2; } }
+        else if (a == "--strata") { const char* v = next(); if (!v || !parse_float(v, strataThickness) || strataThickness < 0.0F) { print_usage(); return 2; } }
         else { print_usage(); return 2; }
     }
 

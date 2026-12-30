@@ -26,7 +26,8 @@ float edge_fn(Float2 a, Float2 b, Float2 p) noexcept {
     return (p.x - a.x) * (b.y - a.y) - (p.y - a.y) * (b.x - a.x);
 }
 
-BitRaster rasterize_island(const UvIslandInput& island, float angle, float scale, std::uint32_t marginPx) {
+BitRaster rasterize_island(const UvIslandInput& island, float angle, float scale, std::uint32_t marginPx,
+                           std::uint32_t resolution) {
     BitRaster r{};
     if (island.uvs.empty() || island.indices.size() < 3U) return r;
     const float c = std::cos(angle);
@@ -46,9 +47,18 @@ BitRaster rasterize_island(const UvIslandInput& island, float angle, float scale
         maxY = std::max(maxY, pts[i].y);
     }
 
-    const float pad = static_cast<float>(marginPx);
-    r.w = static_cast<std::uint32_t>(std::max(1.0F, std::ceil(maxX - minX) + 2.0F * pad + 1.0F));
-    r.h = static_cast<std::uint32_t>(std::max(1.0F, std::ceil(maxY - minY) + 2.0F * pad + 1.0F));
+    // Reject non-finite or oversized extents in double before any conversion
+    // or allocation: a long-thin island must not allocate a huge mask that
+    // the caller then discards for exceeding the atlas.
+    if (!std::isfinite(minX) || !std::isfinite(minY) || !std::isfinite(maxX) || !std::isfinite(maxY) ||
+        !std::isfinite(scale)) return BitRaster{};
+    const double padD = static_cast<double>(std::min(marginPx, resolution));
+    const double wD = std::ceil(static_cast<double>(maxX) - minX) + 2.0 * padD + 1.0;
+    const double hD = std::ceil(static_cast<double>(maxY) - minY) + 2.0 * padD + 1.0;
+    if (!(wD >= 1.0) || !(hD >= 1.0) || wD > resolution || hD > resolution) return BitRaster{};
+    const float pad = static_cast<float>(padD);
+    r.w = static_cast<std::uint32_t>(wD);
+    r.h = static_cast<std::uint32_t>(hD);
     r.stride = (r.w + 63U) / 64U;
     r.words.assign(static_cast<std::size_t>(r.h) * r.stride, 0ULL);
 
@@ -84,9 +94,14 @@ BitRaster rasterize_island(const UvIslandInput& island, float angle, float scale
         for (int y = y0; y <= y1; ++y) {
             for (int x = x0; x <= x1; ++x) {
                 const Float2 p{static_cast<float>(x) + 0.5F, static_cast<float>(y) + 0.5F};
-                if (edge_fn(a, b, p) * sign >= -pad &&
-                    edge_fn(b, d, p) * sign >= -pad &&
-                    edge_fn(d, a, p) * sign >= -pad) {
+                // edge_fn is signed distance times edge length, so the
+                // margin threshold scales with each edge's length.
+                const float lenAB = std::hypot(b.x - a.x, b.y - a.y);
+                const float lenBD = std::hypot(d.x - b.x, d.y - b.y);
+                const float lenDA = std::hypot(a.x - d.x, a.y - d.y);
+                if (edge_fn(a, b, p) * sign >= -pad * lenAB &&
+                    edge_fn(b, d, p) * sign >= -pad * lenBD &&
+                    edge_fn(d, a, p) * sign >= -pad * lenDA) {
                     mark(static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(y));
                 }
             }
@@ -135,7 +150,7 @@ void stamp_board(std::vector<std::uint64_t>& board, std::uint32_t boardStride,
 } // namespace
 
 std::vector<Float3> uv_fibonacci_hemisphere(std::uint32_t rayCount) {
-    const std::uint32_t n = std::max(rayCount, 1U);
+    const std::uint32_t n = std::clamp(rayCount, 1U, 1U << 20U);
     const float goldenAngle = kPi * (3.0F - std::sqrt(5.0F));
     std::vector<Float3> dirs;
     dirs.reserve(n);
@@ -151,6 +166,8 @@ std::vector<Float3> uv_fibonacci_hemisphere(std::uint32_t rayCount) {
 }
 
 float compute_uv_cut_cost(const UvEdgeCostInput& edge) noexcept {
+    if (!std::isfinite(edge.length) || !std::isfinite(edge.signedDihedralDeg) ||
+        !std::isfinite(edge.visibility01)) return 1e6F;
     const float baseLen = std::max(edge.length, 1e-6F);
     if (edge.isLockedInterior) return 1e6F * baseLen;
     const float visFactor = 0.30F + 0.70F * std::clamp(edge.visibility01, 0.0F, 1.0F);
@@ -175,6 +192,19 @@ UvPackResult pack_uv_islands_bitboard(const std::vector<UvIslandInput>& islands,
     }
 
     const std::uint32_t res = std::clamp(resolution, 32U, 1024U);
+    marginPx = std::min(marginPx, res / 4U);
+    // An island with no valid triangle or non-finite UVs cannot be placed;
+    // reporting it placed would let callers collapse the chart onto the
+    // placement offset.
+    for (const auto& island : islands) {
+        bool valid = false;
+        for (const Float2 p : island.uvs)
+            if (!std::isfinite(p.x) || !std::isfinite(p.y)) return out;
+        for (std::size_t t = 0; t + 2U < island.indices.size(); t += 3U)
+            if (island.indices[t] < island.uvs.size() && island.indices[t + 1U] < island.uvs.size() &&
+                island.indices[t + 2U] < island.uvs.size()) valid = true;
+        if (!valid) return out;
+    }
     const std::uint32_t stride = (res + 63U) / 64U;
     const std::uint32_t rots = std::clamp(rotationSteps, 1U, 8U);
 
@@ -189,8 +219,9 @@ UvPackResult pack_uv_islands_bitboard(const std::vector<UvIslandInput>& islands,
             maxX = std::max(maxX, p.x);
             maxY = std::max(maxY, p.y);
         }
-        const float a = std::max(0.0F, (maxX - minX) * (maxY - minY));
-        islandArea[i] = a;
+        const double a = std::max(0.0, (static_cast<double>(maxX) - minX) *
+                                       (static_cast<double>(maxY) - minY));
+        islandArea[i] = static_cast<float>(std::min(a, 1e30));
         totalArea += a;
     }
 
@@ -200,7 +231,9 @@ UvPackResult pack_uv_islands_bitboard(const std::vector<UvIslandInput>& islands,
         return islandArea[a] > islandArea[b];
     });
 
-    float scale = totalArea > 1e-12 ? (static_cast<float>(res) * 0.85F / std::sqrt(static_cast<float>(totalArea))) : 1.0F;
+    float scale = totalArea > 1e-12
+        ? static_cast<float>(static_cast<double>(res) * 0.85 / std::sqrt(totalArea)) : 1.0F;
+    if (!std::isfinite(scale) || !(scale > 0.0F)) return out;
     const float invRes = 1.0F / static_cast<float>(res);
 
     for (int attempt = 0; attempt < 8; ++attempt) {
@@ -263,7 +296,7 @@ UvPackResult pack_uv_islands_bitboard(const std::vector<UvIslandInput>& islands,
 
             for (std::uint32_t ri = 0; ri < rots; ++ri) {
                 const float angle = (2.0F * kPi * static_cast<float>(ri)) / static_cast<float>(rots);
-                BitRaster mask = rasterize_island(islands[idx], angle, scale, marginPx);
+                BitRaster mask = rasterize_island(islands[idx], angle, scale, marginPx, res);
                 if (mask.w > res || mask.h > res || mask.w == 0U || mask.h == 0U) continue;
                 const std::uint32_t maxY = res - mask.h;
                 const std::uint32_t maxX = res - mask.w;
@@ -283,7 +316,7 @@ UvPackResult pack_uv_islands_bitboard(const std::vector<UvIslandInput>& islands,
                                 bestX = x;
                                 bestY = y;
                                 bestAngle = angle;
-                                bestMask = std::move(mask);
+                                bestMask = mask; // copy: the row search continues with mask
                                 placed = true;
                             }
                             break; // leftmost valid X on this row

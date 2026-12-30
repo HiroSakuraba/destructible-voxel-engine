@@ -40,6 +40,12 @@ int main() {
     check(stock.carve_segment(ball, {std::numeric_limits<float>::quiet_NaN(), 0.0F, 0.0F}, {0.0F, 0.0F, 0.0F}) == 0.0,
           "non-finite carve segment rejected");
 
+    // Huge tool/segment must not overflow casts or poison heights with -inf.
+    CarvingTool hugeBall{CarvingToolKind::BallEndMill, 1e20F, 0.0F, 2.0F};
+    const double hugeRemoved = stock.carve_segment(hugeBall, {-3e38F, 0.5F, 0.0F}, {3e38F, 0.5F, 0.0F});
+    check(std::isfinite(hugeRemoved) && std::isfinite(stock.height_at(0, 0)),
+          "huge carve stays finite");
+    check(std::isfinite(stock.height_at(100000U, 100000U)), "height_at clamps out-of-range indices");
     if (failures == 0) std::cout << "material carving tests passed\n";
     return failures == 0 ? 0 : 1;
 }

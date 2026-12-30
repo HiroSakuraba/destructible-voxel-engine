@@ -8,6 +8,7 @@
 // during render().
 
 #include "dve/audio/audio_asset.hpp"
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -53,8 +54,8 @@ struct FiringOrderTelemetry {
 enum class FiringOrderShiftResult : std::uint8_t { Ok, AtEnd, TooFast };
 
 // List all built-in engine presets (18 presets: V8/V10/V12, flat-six, rotary, aircraft, diesel, etc.).
-[[nodiscard]] std::span<const FiringOrderPresetInfo> firing_order_presets() noexcept;
-[[nodiscard]] std::size_t find_firing_order_preset(std::string_view name) noexcept;
+[[nodiscard]] std::span<const FiringOrderPresetInfo> firing_order_presets();
+[[nodiscard]] std::size_t find_firing_order_preset(std::string_view name);
 
 class FiringOrderEngine {
 public:

@@ -65,6 +65,12 @@ int main() {
     GroundQueryResult afterNan{};
     check(snow.query(0.0F, 0.0F, afterNan) && afterNan.height == hBeforeNan, "non-finite stamps ignored");
 
+    // Huge-but-finite coordinates must not overflow the grid-index cast.
+    snow.stamp_footprint(3e38F, -3e38F, 0.0F, 3e38F, 3e38F, 1.0F);
+    snow.stamp_wheel_segment(-3e38F, 0.0F, 3e38F, 0.0F, 3e38F, 1.0F);
+    GroundQueryResult afterHuge{};
+    check(snow.query(0.0F, 0.0F, afterHuge) && std::isfinite(afterHuge.height),
+          "huge finite stamps stay finite");
     if (failures == 0) std::cout << "deformable ground tests passed\n";
     return failures == 0 ? 0 : 1;
 }

@@ -709,10 +709,12 @@ int l_ground_init(lua_State* L) {
     }
     const std::string_view mat = luaL_optstring(L, 5, "snow");
     GroundMaterial m = GroundMaterial::Snow;
-    if (mat == "mud") m = GroundMaterial::Mud;
+    if (mat == "snow") m = GroundMaterial::Snow;
+    else if (mat == "mud") m = GroundMaterial::Mud;
     else if (mat == "sand") m = GroundMaterial::Sand;
     else if (mat == "moss") m = GroundMaterial::Moss;
     else if (mat == "earth") m = GroundMaterial::Earth;
+    else return luaL_error(L, "ground_init: material must be 'snow', 'mud', 'sand', 'moss', or 'earth'");
     impl_from_state(L)->deformableGround = std::make_unique<DeformableGround>(cols, rows, sx, sz, 0.0F, 0.0F, m);
     lua_pushboolean(L, 1);
     return 1;
@@ -813,8 +815,8 @@ int l_carve_height(lua_State* L) {
     if (!stock) { lua_pushnil(L); return 1; }
     const lua_Integer ix = luaL_checkinteger(L, 1);
     const lua_Integer iz = luaL_checkinteger(L, 2);
-    if (ix < 0 || iz < 0 || static_cast<std::uint32_t>(ix) >= stock->size_x() ||
-        static_cast<std::uint32_t>(iz) >= stock->size_z()) {
+    if (ix < 0 || iz < 0 || ix >= static_cast<lua_Integer>(stock->size_x()) ||
+        iz >= static_cast<lua_Integer>(stock->size_z())) {
         lua_pushnil(L);
         return 1;
     }

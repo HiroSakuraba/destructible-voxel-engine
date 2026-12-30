@@ -83,7 +83,9 @@ public:
     // Frames of one sequence in order; what earlier frames showed is kept inside.
     [[nodiscard]] bool denoise(const DenoiseFrame& frame, std::span<Float3> output, float exposure = 0.0F, std::string* error = nullptr);
     // Optional oidn3-vulkan async command-buffer execution hook (oidnExecuteVulkanFilterAsync).
-    // Returns false cleanly when the loaded OIDN build does not expose Vulkan async symbols.
+    // Only valid on a create_vulkan() denoiser after a denoise() call prepared the filter;
+    // the caller owns barriers around the recorded work and must finish it before releasing
+    // or recommitting the filter. Returns false cleanly when unsupported.
     [[nodiscard]] bool is_shared_vulkan() const noexcept;
     [[nodiscard]] bool has_vulkan_async() const noexcept;
     [[nodiscard]] bool has_vulkan_shared_buffer() const noexcept;

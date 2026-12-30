@@ -6,7 +6,8 @@ Ray-traced pictures with few light paths are grainy, and rasterised frames have 
 |---|---|---|
 | `off` | nothing | |
 | `simple` | DVE's own: a small filter for ray-traced crystals, mixing of frames in the Vulkan player | |
-| `intel` | Open Image Denoise 3, a trained network (Intel SYCL alpha or `oidn3-vulkan`) | the library below; Intel XMX for SYCL, or Vulkan 1.2 for `oidn3-vulkan` |
+| `intel` | Open Image Denoise 3, a trained network (Intel SYCL alpha) | the library below; Intel XMX |
+| `vulkan` | Open Image Denoise 3 via the `oidn3-vulkan` port | the library below; Vulkan 1.2 |
 
 ```
 dve_render_specimens crystal_specimen.spv out 1080 64 aquamarine --noise intel

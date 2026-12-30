@@ -55,13 +55,22 @@ struct SpatiotemporalNoiseVolume {
     std::uint32_t depth{};
     std::vector<float> values; // normalized uniform [0, 1), layout: (z * height + y) * width + x
 
+    // True when values actually holds width*height*depth entries (the
+    // aggregate is public, so consumers must not trust the dims alone).
+    [[nodiscard]] bool consistent() const noexcept {
+        if (width == 0U || height == 0U || depth == 0U) return false;
+        const std::size_t slice = static_cast<std::size_t>(width) * height;
+        return slice <= values.size() / depth && values.size() >= slice * depth;
+    }
+
     [[nodiscard]] std::size_t index(std::uint32_t x, std::uint32_t y, std::uint32_t z) const noexcept {
+        if (width == 0U || height == 0U || depth == 0U) return 0U;
         return (static_cast<std::size_t>(z % depth) * height + (y % height)) * width + (x % width);
     }
 
     // Toroidal sample at pixel (x, y) and frame `frame`.
     [[nodiscard]] float sample(std::uint32_t x, std::uint32_t y, std::uint32_t frame) const noexcept {
-        if (values.empty() || width == 0U || height == 0U || depth == 0U) return 0.5F;
+        if (!consistent()) return 0.5F;
         return values[index(x, y, frame)];
     }
 

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numeric>
+#include <utility>
 
 namespace dve {
 namespace {
@@ -16,29 +17,43 @@ float coord(Float3 p, std::uint8_t axis) noexcept {
 }
 
 Float3 normalize3(Float3 v) noexcept {
-    const float l2 = dot3(v, v);
-    if (l2 <= 1e-20F) return {0.0F, 1.0F, 0.0F};
-    const float inv = 1.0F / std::sqrt(l2);
-    return {v.x * inv, v.y * inv, v.z * inv};
+    const double l2 = static_cast<double>(v.x) * v.x + static_cast<double>(v.y) * v.y +
+                      static_cast<double>(v.z) * v.z;
+    if (!(l2 > 1e-20) || !std::isfinite(l2)) return {0.0F, 1.0F, 0.0F};
+    const double inv = 1.0 / std::sqrt(l2);
+    return {static_cast<float>(v.x * inv), static_cast<float>(v.y * inv),
+            static_cast<float>(v.z * inv)};
 }
 
 // Local signed distance to an oriented point with optional mean curvature (osculating sphere/torus proxy).
 float local_signed_distance(Float3 q, const OrientedPoint& p) noexcept {
-    const Float3 d = sub3(q, p.position);
-    const float planeDist = dot3(d, p.normal);
-    if (std::abs(p.meanCurvature) < 1e-4F) return planeDist;
-    const float r = 1.0F / p.meanCurvature;
-    const Float3 center{p.position.x - p.normal.x * r,
-                        p.position.y - p.normal.y * r,
-                        p.position.z - p.normal.z * r};
-    const float distC = std::sqrt(dot3(sub3(q, center), sub3(q, center)));
-    return p.meanCurvature > 0.0F ? (distC - r) : (std::abs(r) - distC);
+    const double dx = static_cast<double>(q.x) - p.position.x;
+    const double dy = static_cast<double>(q.y) - p.position.y;
+    const double dz = static_cast<double>(q.z) - p.position.z;
+    const double planeDist = dx * p.normal.x + dy * p.normal.y + dz * p.normal.z;
+    if (!std::isfinite(p.meanCurvature) || std::abs(p.meanCurvature) < 1e-4F)
+        return static_cast<float>(std::clamp(planeDist, -1e30, 1e30));
+    const double r = 1.0 / static_cast<double>(p.meanCurvature);
+    const double cx = dx + p.normal.x * r;
+    const double cy = dy + p.normal.y * r;
+    const double cz = dz + p.normal.z * r;
+    const double distC = std::sqrt(cx * cx + cy * cy + cz * cz);
+    const double d = p.meanCurvature > 0.0F ? (distC - r) : (std::abs(r) - distC);
+    return static_cast<float>(std::clamp(d, -1e30, 1e30));
 }
 
 } // namespace
 
-PointCloudSdf::PointCloudSdf(std::vector<OrientedPoint> points) : points_(std::move(points)) {
-    for (OrientedPoint& p : points_) p.normal = normalize3(p.normal);
+PointCloudSdf::PointCloudSdf(std::vector<OrientedPoint> points) {
+    // Drop non-finite points: NaN coordinates would break the KD-tree
+    // comparator's strict weak ordering.
+    for (OrientedPoint& p : points) {
+        if (!std::isfinite(p.position.x) || !std::isfinite(p.position.y) ||
+            !std::isfinite(p.position.z)) continue;
+        if (!std::isfinite(p.meanCurvature)) p.meanCurvature = 0.0F;
+        p.normal = normalize3(p.normal);
+        points_.push_back(p);
+    }
     if (!points_.empty()) {
         std::vector<std::uint32_t> order(points_.size());
         std::iota(order.begin(), order.end(), 0U);
@@ -67,14 +82,14 @@ std::int32_t PointCloudSdf::build_kd(std::vector<std::uint32_t>& indices,
     return nodeIdx;
 }
 
-float PointCloudSdf::signed_distance(Float3 query, std::uint32_t kNeighbors) const noexcept {
+float PointCloudSdf::signed_distance(Float3 query, std::uint32_t kNeighbors) const {
     if (points_.empty() || root_ < 0 || !std::isfinite(query.x) || !std::isfinite(query.y) || !std::isfinite(query.z)) {
         return 0.0F;
     }
     const std::size_t k = std::min<std::size_t>(std::max(kNeighbors, 1U), points_.size());
 
     struct Cand {
-        float distSq;
+        double distSq;
         std::uint32_t idx;
     };
     const auto maxCmp = [](const Cand& a, const Cand& b) noexcept { return a.distSq < b.distSq; };
@@ -94,8 +109,10 @@ float PointCloudSdf::signed_distance(Float3 query, std::uint32_t kNeighbors) con
         if (ni < 0) continue;
         const KdNode& node = nodes_[static_cast<std::size_t>(ni)];
         const Float3& pos = points_[node.pointIndex].position;
-        const Float3 d = sub3(query, pos);
-        const float distSq = dot3(d, d);
+        const double ddx = static_cast<double>(query.x) - pos.x;
+        const double ddy = static_cast<double>(query.y) - pos.y;
+        const double ddz = static_cast<double>(query.z) - pos.z;
+        const double distSq = ddx * ddx + ddy * ddy + ddz * ddz;
 
         if (heap.size() < k) {
             heap.push_back({distSq, node.pointIndex});
@@ -111,7 +128,7 @@ float PointCloudSdf::signed_distance(Float3 query, std::uint32_t kNeighbors) con
         const std::int32_t farChild = planeDelta <= 0.0F ? node.right : node.left;
 
         // Visit far branch only when the splitting plane intersects the current k-NN sphere.
-        if (farChild >= 0 && (heap.size() < k || planeDelta * planeDelta < heap.front().distSq)) {
+        if (farChild >= 0 && (heap.size() < k || static_cast<double>(planeDelta) * planeDelta < heap.front().distSq)) {
             stack.push_back(farChild);
         }
         if (nearChild >= 0) {
@@ -119,21 +136,21 @@ float PointCloudSdf::signed_distance(Float3 query, std::uint32_t kNeighbors) con
         }
     }
 
-    float maxDistSq = 1e-12F;
+    double maxDistSq = 1e-12;
     for (const Cand& c : heap) maxDistSq = std::max(maxDistSq, c.distSq);
-    const float sigma2 = std::max(0.25F * maxDistSq, 1e-8F);
+    const double sigma2 = std::max(0.25 * maxDistSq, 1e-8);
 
-    float wSum = 0.0F;
-    float dSum = 0.0F;
+    double wSum = 0.0;
+    double dSum = 0.0;
     for (const Cand& c : heap) {
-        const float w = std::exp(-c.distSq / sigma2) + 1e-6F;
+        const double w = std::exp(-c.distSq / sigma2) + 1e-6;
         wSum += w;
         dSum += w * local_signed_distance(query, points_[c.idx]);
     }
-    return dSum / wSum;
+    return static_cast<float>(dSum / wSum);
 }
 
-PointCloudSdfResult PointCloudSdf::query(Float3 q, std::uint32_t kNeighbors) const noexcept {
+PointCloudSdfResult PointCloudSdf::query(Float3 q, std::uint32_t kNeighbors) const {
     PointCloudSdfResult res{};
     res.distance = signed_distance(q, kNeighbors);
     constexpr float h = 1e-3F;

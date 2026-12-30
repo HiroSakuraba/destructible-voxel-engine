@@ -72,7 +72,7 @@ struct ImpostorLodDecision {
     float highTierFade01{}; // 1 = high-detail impostor, 0 = standard impostor
 };
 
-// Evaluates the 3-tier vegetation impostor LOD chain (driven by render.impostor.* settings).
+// Evaluates the 3-tier vegetation impostor LOD chain.
 [[nodiscard]] ImpostorLodDecision select_impostor_lod(float distanceMeters,
                                                       const ImpostorLodConfig& config) noexcept;
 

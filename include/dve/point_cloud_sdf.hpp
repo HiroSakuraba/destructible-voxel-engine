@@ -6,6 +6,7 @@
 // Accelerated with an internal balanced KD-tree (zero external deps, O(log N) typical queries)
 // and thread-local traversal scratch so repeated queries allocate zero heap memory after warmup.
 
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -32,10 +33,10 @@ public:
 
     // Evaluates smooth blended signed distance from the k nearest oriented points (using a
     // local osculating sphere/torus correction when curvature is nonzero).
-    [[nodiscard]] float signed_distance(Float3 query, std::uint32_t kNeighbors = 12U) const noexcept;
+    [[nodiscard]] float signed_distance(Float3 query, std::uint32_t kNeighbors = 12U) const;
 
     // Evaluates signed distance and normalized gradient.
-    [[nodiscard]] PointCloudSdfResult query(Float3 query, std::uint32_t kNeighbors = 12U) const noexcept;
+    [[nodiscard]] PointCloudSdfResult query(Float3 query, std::uint32_t kNeighbors = 12U) const;
 
 private:
     struct KdNode {

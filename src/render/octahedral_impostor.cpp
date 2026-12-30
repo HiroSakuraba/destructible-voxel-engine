@@ -15,10 +15,12 @@ Float3 cross3(Float3 a, Float3 b) noexcept {
 }
 
 Float3 normalize3(Float3 v) noexcept {
-    const float lenSq = dot3(v, v);
-    if (lenSq <= 1e-20F) return {0.0F, 1.0F, 0.0F};
-    const float inv = 1.0F / std::sqrt(lenSq);
-    return {v.x * inv, v.y * inv, v.z * inv};
+    const double lenSq = static_cast<double>(v.x) * v.x + static_cast<double>(v.y) * v.y +
+                         static_cast<double>(v.z) * v.z;
+    if (!(lenSq > 1e-20) || !std::isfinite(lenSq)) return {0.0F, 1.0F, 0.0F};
+    const double inv = 1.0 / std::sqrt(lenSq);
+    return {static_cast<float>(v.x * inv), static_cast<float>(v.y * inv),
+            static_cast<float>(v.z * inv)};
 }
 
 float frac01(float x) noexcept { return x - std::floor(x); }
@@ -35,11 +37,16 @@ ImpostorLodDecision select_impostor_lod(float distanceMeters,
     if (!config.enabled || !std::isfinite(distanceMeters) || distanceMeters < 0.0F) {
         d.tier = ImpostorLodTier::RealMesh;
         d.meshFade01 = 1.0F;
+        d.highTierFade01 = 1.0F;
         return d;
     }
-    const float halfBand = std::max(config.transitionBandMeters, 0.0F) * 0.5F;
-    const float sw = std::max(config.switchDistanceMeters, 1.0F);
-    const float stdDist = std::max(config.standardDistanceMeters, sw + halfBand);
+    const auto finite_or = [](float v, float fallback) noexcept {
+        return std::isfinite(v) ? v : fallback;
+    };
+    const float halfBand = std::max(finite_or(config.transitionBandMeters, 0.0F), 0.0F) * 0.5F;
+    const float sw = std::max(finite_or(config.switchDistanceMeters, 50.0F), 1.0F);
+    const float stdDist = std::max(finite_or(config.standardDistanceMeters, sw + halfBand),
+                                   sw + halfBand);
 
     if (distanceMeters <= sw - halfBand) {
         d.tier = ImpostorLodTier::RealMesh;
@@ -75,7 +82,7 @@ ImpostorLodDecision select_impostor_lod(float distanceMeters,
 
 Float2 oct_encode(Float3 n) noexcept {
     const float l1 = std::abs(n.x) + std::abs(n.y) + std::abs(n.z);
-    if (l1 <= 1e-20F) return {0.0F, 0.0F};
+    if (!(l1 > 1e-20F) || !std::isfinite(l1)) return {0.0F, 0.0F};
     n.x /= l1;
     n.y /= l1;
     n.z /= l1;
@@ -100,9 +107,10 @@ Float3 oct_decode(Float2 e) noexcept {
 }
 
 Float2 hemi_oct_encode(Float3 d) noexcept {
+    if (!std::isfinite(d.x) || !std::isfinite(d.y) || !std::isfinite(d.z)) return {0.5F, 0.5F};
     d.y = std::max(d.y, 0.0F);
     const float l1 = std::abs(d.x) + d.y + std::abs(d.z);
-    if (l1 <= 1e-20F) return {0.5F, 0.5F};
+    if (!(l1 > 1e-20F) || !std::isfinite(l1)) return {0.5F, 0.5F};
     d.x /= l1;
     d.y /= l1;
     d.z /= l1;
@@ -119,8 +127,10 @@ Float3 hemi_oct_decode(Float2 uv) noexcept {
 
 Float3 impostor_frame_direction(std::uint32_t cellX, std::uint32_t cellY,
                                 std::uint32_t gridSize) noexcept {
-    const float denom = static_cast<float>(std::max(gridSize, 2U) - 1U);
-    return hemi_oct_decode({static_cast<float>(cellX) / denom, static_cast<float>(cellY) / denom});
+    const std::uint32_t n = std::clamp(gridSize, 2U, 4096U);
+    const float denom = static_cast<float>(n - 1U);
+    return hemi_oct_decode({static_cast<float>(std::min(cellX, n - 1U)) / denom,
+                            static_cast<float>(std::min(cellY, n - 1U)) / denom});
 }
 
 ImpostorBasis impostor_frame_basis(Float3 forward) noexcept {
@@ -132,7 +142,7 @@ ImpostorBasis impostor_frame_basis(Float3 forward) noexcept {
 }
 
 ImpostorFrameSelection select_impostor_frames(Float3 viewDir, std::uint32_t gridSize) noexcept {
-    const std::uint32_t n = std::max(gridSize, 2U);
+    const std::uint32_t n = std::clamp(gridSize, 2U, 4096U);
     const float scale = static_cast<float>(n - 1U);
     const Float2 enc = hemi_oct_encode(viewDir);
     const float gx = std::clamp(enc.x * scale, 0.0F, scale);
@@ -185,7 +195,14 @@ ImpostorMarchHit march_impostor_frame(const ImpostorMarchParams& params,
                                       Float3 rayDir,
                                       const ImpostorDepthSampler& sampler) {
     ImpostorMarchHit miss{};
-    if (!sampler || !(params.radius > 0.0F) || !(params.tMax > params.tMin)) return miss;
+    if (!sampler || !std::isfinite(params.radius) || !(params.radius > 0.0F) ||
+        !std::isfinite(params.tMin) || !std::isfinite(params.tMax) ||
+        !(params.tMax > params.tMin) ||
+        !std::isfinite(rayOrigin.x) || !std::isfinite(rayOrigin.y) || !std::isfinite(rayOrigin.z) ||
+        !std::isfinite(rayDir.x) || !std::isfinite(rayDir.y) || !std::isfinite(rayDir.z) ||
+        !std::isfinite(params.center.x) || !std::isfinite(params.center.y) ||
+        !std::isfinite(params.center.z) || !std::isfinite(params.bias) ||
+        !std::isfinite(params.threshold)) return miss;
 
     const Float3 f = impostor_frame_direction(cellX, cellY, params.gridSize);
     const ImpostorBasis basis = impostor_frame_basis(f);
@@ -196,12 +213,16 @@ ImpostorMarchHit march_impostor_frame(const ImpostorMarchParams& params,
     const Float3 a{dot3(q0, basis.right) * s + 0.5F, dot3(q0, basis.up) * s + 0.5F, dot3(q0, basis.forward) * invR};
     const Float3 b{dot3(rayDir, basis.right) * s, dot3(rayDir, basis.up) * s, dot3(rayDir, basis.forward) * invR};
 
-    const float shell = params.shellThickness > 0.0F ? params.shellThickness : 0.12F;
-    const float thick = (params.frontOnly && !params.layered) ? params.shellThickness : 0.0F;
-    int steps = std::max(params.steps, 1);
+    const float shell = (std::isfinite(params.shellThickness) && params.shellThickness > 0.0F)
+                            ? params.shellThickness : 0.12F;
+    const float thick = (params.frontOnly && !params.layered && std::isfinite(params.shellThickness))
+                            ? params.shellThickness : 0.0F;
+    int steps = std::clamp(params.steps, 1, 100000);
     if (params.frontOnly) {
-        const float depthSpan = std::abs(b.z) * (params.tMax - params.tMin);
-        const int needed = static_cast<int>(std::ceil(depthSpan / (0.8F * shell)));
+        const double depthSpan = std::abs(static_cast<double>(b.z)) *
+                                 (static_cast<double>(params.tMax) - params.tMin);
+        const double neededD = std::ceil(depthSpan / (0.8 * shell));
+        const int needed = static_cast<int>(std::clamp(neededD, 0.0, 100000.0));
         steps = std::clamp(needed, std::min(6, steps), steps);
     }
 

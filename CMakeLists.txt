@@ -112,6 +112,10 @@ add_library(dve_core
     src/point_cloud_sdf.cpp
     src/material_carving.cpp
     src/uv_auto_pack.cpp
+    src/ppf_contact_solver.cpp
+    src/terrain_locomotion.cpp
+    src/surface_fractal_dither.cpp
+    src/lightweight_rigid_solver.cpp
     src/texture_native_cook.cpp
     src/brick.cpp
     src/voxel_object.cpp
@@ -2472,6 +2476,18 @@ if(DVE_BUILD_TESTS)
     add_executable(dve_uv_auto_pack_tests tests/test_uv_auto_pack.cpp)
     target_link_libraries(dve_uv_auto_pack_tests PRIVATE dve::core)
     add_test(NAME dve_uv_auto_pack_tests COMMAND dve_uv_auto_pack_tests)
+    add_executable(dve_ppf_contact_solver_tests tests/test_ppf_contact_solver.cpp)
+    target_link_libraries(dve_ppf_contact_solver_tests PRIVATE dve::core)
+    add_test(NAME dve_ppf_contact_solver_tests COMMAND dve_ppf_contact_solver_tests)
+    add_executable(dve_terrain_locomotion_tests tests/test_terrain_locomotion.cpp)
+    target_link_libraries(dve_terrain_locomotion_tests PRIVATE dve::core)
+    add_test(NAME dve_terrain_locomotion_tests COMMAND dve_terrain_locomotion_tests)
+    add_executable(dve_surface_fractal_dither_tests tests/test_surface_fractal_dither.cpp)
+    target_link_libraries(dve_surface_fractal_dither_tests PRIVATE dve::core)
+    add_test(NAME dve_surface_fractal_dither_tests COMMAND dve_surface_fractal_dither_tests)
+    add_executable(dve_lightweight_rigid_solver_tests tests/test_lightweight_rigid_solver.cpp)
+    target_link_libraries(dve_lightweight_rigid_solver_tests PRIVATE dve::core)
+    add_test(NAME dve_lightweight_rigid_solver_tests COMMAND dve_lightweight_rigid_solver_tests)
 
     if(TARGET dve_rhi_vulkan)
         add_executable(dve_pso_cache_file_tests tests/test_pipeline_cache_file.cpp)

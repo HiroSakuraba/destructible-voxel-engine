@@ -2,8 +2,8 @@
 #include <iostream>
 
 int main(int argc, char** argv) {
-    if (argc!=3 && argc!=7 && argc!=8) {
-        std::cerr<<"Usage: dve_cook_inverse picture output_folder [size steps cutoff width_cm [negative]]\n";
+    if (argc<3) {
+        std::cerr<<"Usage: dve_cook_inverse picture output_folder [size steps cutoff width_cm [negative]]\nOr append shadow size width_cm [side.png] or litho size width_cm thin_mm thick_mm absorption\n";
         return 2;
     }
     dve::InverseMaskSettings settings;
@@ -15,6 +15,7 @@ int main(int argc, char** argv) {
         std::cerr<<error<<'\n';
         return 1;
     }
+    if (!result.summary.empty()) { std::cout<<result.folder<<" "<<result.summary<<'\n'; return 0; }
     std::cout<<result.folder<<" errors "<<result.before<<" -> "<<result.best
              <<" at step "<<result.iteration<<", last "<<result.last
              <<", fixed exposure "<<result.exposureError<<'\n';

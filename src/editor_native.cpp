@@ -2084,7 +2084,9 @@ void NativeEditorController::refresh_menu_state() noexcept {
             enabled("polygon.import", (model || extension == ".dmesh") && !playActive,
                     playActive ? "Stop Play or Simulate before importing."
                                : "Select an OBJ, glTF, GLB or DMESH model in the Assets panel first.");
-            { const auto reason = picture_glass_disabled_reason(); enabled("glass.from_picture", reason.empty(), reason); enabled("inverse.mask", reason.empty(), reason); }
+            { const auto reason = picture_glass_disabled_reason(); enabled("glass.from_picture", reason.empty(), reason); enabled("inverse.mask", reason.empty(), reason);
+              enabled("inverse.shadow", reason.empty(), reason);
+              enabled("inverse.litho", reason.empty(), reason); }
             enabled("polygon.import_exact", asset && is_exact_cad_source(asset->relativePath) && !playActive,
                     playActive ? "Stop Play or Simulate before importing."
                                : "Select a STEP, BREP or OpenUSD B-rep (.usda) file in the Assets panel first.");
@@ -7353,6 +7355,14 @@ bool NativeEditorController::dispatch_action(std::string_view actionId) {
         for(auto id:workspace_.selected_objects()) { const auto* object=workspace_.document().find_object(id);
             if(object && object->is_nurbs()) {set_status("Use NURBS controls or Bake to New Polygon before polygon editing",true);return false;}
         }
+    }
+    if (actionId == "inverse.shadow" || actionId == "inverse.litho") {
+        if (!open_picture_glass(true)) return false;
+        const bool shadow = actionId == "inverse.shadow";
+        textEdit_.buffer = shadow ? "shadow 64 20" : "litho 128 15 0.8 3.2 1.2";
+        set_status(shadow ? "Shadow | size 32-96, width cm, optional second filename from the same folder. Bright pixels cast shadow."
+                          : "Lithophane | size 32-256, width cm, thin mm, thick mm, absorption per mm.", false, 0.0F);
+        return true;
     }
     if (actionId == "inverse.mask") return open_picture_glass(true);
     if (actionId == "glass.from_picture") return open_picture_glass();

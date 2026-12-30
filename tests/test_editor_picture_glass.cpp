@@ -13,6 +13,7 @@
 #include "dve/editor_native.hpp"
 #include "dve/inverse_mask.hpp"
 #include "dve/dvox.hpp"
+#include "dve/polygon_asset.hpp"
 #include "dve/rgba8_png.hpp"
 
 using namespace dve; using namespace dve::editor;
@@ -45,6 +46,34 @@ int main() {
               std::filesystem::exists(first/"mask.png"),"variants keep original files");
         check(write_rgba8_png(root/"blank.png",64,64,std::vector<std::uint8_t>(64*64*4,255),&error),"blank input");
         check(!bake_inverse_mask(root/"blank.png",dest,s,result,error),"reject blank");
+        check(!parse_inverse_mask("shadow 64 20 ../bad.png",s,error),"reject paths outside picture folder");
+        check(!parse_inverse_mask("litho 32 20 2 1 1",s,error),"reject reversed thickness");
+        check(parse_inverse_mask(" litho 32 20 0.8 3.2 1.2",s,error),"lithophane settings");
+        check(bake_inverse_mask(image,dest,s,result,error),"lithophane bake");
+        auto relief=read_dmesh(result.folder/"lithophane.dmesh");
+        check(relief && std::abs(relief.asset.bounds.maximum.y-.0032F)<.0001F &&
+              std::abs(relief.asset.bounds.minimum.y)<1.e-6F,"plate thickness");
+        check(std::filesystem::file_size(result.folder/"lithophane.stl",none)==84+50*(4*31*31+8*31),"STL face count");
+        check(parse_inverse_mask("shadow 64 20 spot.png",s,error),"two shadow settings");
+        check(bake_inverse_mask(image,dest,s,result,error) && result.frontMiss==0 && result.sideMiss==0,
+              "both projections satisfied");
+        const auto volume=read_dvox(result.folder/"sculpture.dvox");
+        check(volume.success,"read voxel sculpture");
+        bool matches=volume.success;
+        for (int y=0;y<64;++y) for (int x=0;x<64;++x) {
+            bool front=false,side=false;
+            for (int z=0;z<64;++z) {
+                front|=volume.asset.object.material_at({x-32,63-y,z-32})!=0;
+                side|=volume.asset.object.material_at({z-32,63-y,x-32})!=0;
+            }
+            bool expected=(x-20)*(x-20)+(y-24)*(y-24)<150;
+            matches=matches && front==expected && side==expected;
+        }
+        check(matches,"saved volume matches target from both directions");
+        check(write_rgba8_png(root/"pictures"/"blank.png",64,64,std::vector<std::uint8_t>(64*64*4,255),&error),"second target");
+        s.sideImage="blank.png";
+        check(bake_inverse_mask(image,dest,s,result,error) && result.frontMiss==0 && result.sideMiss>0,
+              "incompatible shadow rows reported");
         // Same unresolved contact array as the NumPy reconstruction. Never return a worse mask.
         std::vector<std::uint8_t> dots(256*256*4,0);
         for (int y=65; y<=191; y+=14) for (int x=65; x<=191; x+=14)
@@ -83,6 +112,18 @@ int main() {
         c.asset_browser_state().selectedId = picture->id;
         c.refresh_menu_state();
 
+        for (const auto id : {"inverse.shadow","inverse.litho"}) {
+            check(c.dispatch_action(id),"open optics tool");
+            (void)c.key_down("enter",false,false,false);
+            while (c.wait_for_long_job(110.0)) {}
+            check(!c.status().error && c.workspace().document().objects().size()==before+1,
+                  "optical mesh placed " + c.status().text);
+            check(c.workspace().commands().undo(c.workspace().document()).success,"undo optical mesh");
+            picture=std::as_const(c.asset_database()).find_path("pictures/spot.png");
+            if (!picture) return 1;
+            c.asset_browser_state().selectedId=picture->id;
+            c.refresh_menu_state();
+        }
         // What is typed wrongly stays in the field, with the reason
         for (const char* wrong : {"", "bowl 12", "disc", "disc wide", "disc 12 distance", "disc 12 distance 20 colour 3", "disc 12 sun 4", "disc nan"}) {
             check(c.dispatch_action("glass.from_picture") && c.text_edit().kind == TextEditKind::PictureGlass, "the field opens");

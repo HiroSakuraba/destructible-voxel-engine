@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cctype>
 #include <complex>
 #include <cstdint>
 #include <fstream>
@@ -17,6 +18,9 @@
 #include <vector>
 
 namespace dve {
+bool bake_inverse_optics(const std::filesystem::path&, const std::filesystem::path&,
+                         const InverseMaskSettings&, InverseMaskResult&, std::string&,
+                         const std::function<bool(float)>&);
 namespace {
 using Pixels = std::vector<unsigned char>;
 using Complex = std::complex<double>;
@@ -159,10 +163,33 @@ CookedPolygonAsset stencil(const Pixels& mask, unsigned n, float width) {
 } // namespace
 
 bool parse_inverse_mask(std::string_view text, InverseMaskSettings& settings, std::string& error) {
+    while (!text.empty() && std::isspace(static_cast<unsigned char>(text.front()))) text.remove_prefix(1);
     std::istringstream in{std::string(text)};
     in.imbue(std::locale::classic());
     InverseMaskSettings s;
     std::string mode, extra;
+    if (text.starts_with("shadow") || text.starts_with("litho")) {
+        if (in>>mode>>s.size>>s.widthCm && s.widthCm>=1 && s.widthCm<=500 && s.size>=32) {
+            if (mode=="shadow" && s.size<=96) {
+                s.mode=InverseMode::Shadow;
+                std::getline(in>>std::ws,s.sideImage);
+                const auto& name=s.sideImage;
+                if (name.find_first_of("/\\:")==std::string::npos && name!="." && name!="..") {
+                    settings=s;
+                    return true;
+                }
+            }
+            if (mode=="litho" && s.size<=256 && (in>>s.thinMm>>s.thickMm>>s.absorption)
+                && s.thinMm>=.1 && s.thickMm>s.thinMm && s.thickMm<=20 && s.absorption>=.05
+                && s.absorption<=10 && !(in>>extra)) {
+                s.mode=InverseMode::Lithophane;
+                settings=s;
+                return true;
+            }
+        }
+        error="Try shadow 64 20 [side.png] or litho 128 15 0.8 3.2 1.2";
+        return false;
+    }
     if (!(in>>s.size>>s.steps>>s.cutoff>>s.widthCm) || !valid(s) ||
         ((in>>mode) && (mode!="negative" || (in>>extra)))) {
         error="Use size 64/128/256/512, steps 1-288, cutoff 0.01-0.45, width 1-500 cm and optional negative";
@@ -176,6 +203,8 @@ bool parse_inverse_mask(std::string_view text, InverseMaskSettings& settings, st
 bool bake_inverse_mask(const std::filesystem::path& image, const std::filesystem::path& parent,
                        const InverseMaskSettings& s, InverseMaskResult& out,
                        std::string& error, const std::function<bool(float)>& progress) {
+    if (s.mode!=InverseMode::Stencil)
+        return bake_inverse_optics(image,parent,s,out,error,progress);
     std::filesystem::path created;
     error.clear();
     try {

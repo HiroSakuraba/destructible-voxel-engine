@@ -99,7 +99,7 @@ bool NativeEditorController::commit_inverse_mask() {
             std::string failure;
             if (!bake_inverse_mask(image, root / "Inverse Designer", settings, *result, failure,
                 [&job](float p) {
-                    job.report(p, p < .9F ? "Optimizing light mask" : "Building stencil and preview");
+                    job.report(p, p < .9F ? "Solving optical design" : "Writing geometry and preview");
                     return !job.cancelled();
                 }) && !job.cancelled()) {
                 std::lock_guard lock(job.mutex);
@@ -109,11 +109,12 @@ bool NativeEditorController::commit_inverse_mask() {
             if (result->folder.empty()) return false;
             const auto relative = result->folder.lexically_relative(root);
             (void)refresh_asset_database(false);
-            if (!import_polygon_model(relative / "stencil.dmesh")) return false;
+            if (!import_polygon_model(relative / result->mesh)) return false;
             std::ostringstream message;
-            message << "Pixel errors " << result->before << " -> " << result->best;
-            if (!result->iteration) message << " (original mask retained)";
-            message << ". Compare in " << (relative / "preview.png").string();
+            if (!result->summary.empty()) message << result->summary;
+            else message << "Pixel errors " << result->before << " -> " << result->best;
+            if (result->summary.empty() && !result->iteration) message << " (original mask retained)";
+            message << ". Compare in " << (relative / "review.html").string();
             set_status(message.str(), false, 15.0F);
             return true;
         });

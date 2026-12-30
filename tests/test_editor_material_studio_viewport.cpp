@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -94,6 +95,37 @@ int main() {
         // Toggle 3D paint mode back off.
         check(c.dispatch_action("material.studio_painter_mode"), "toggle 3D painter mode off");
         check(!c.material_painter_mode(), "painter mode is now off");
+
+        // Brush controls: erase, radius +/-, color preset cycle.
+        const float rBefore = c.material_painter_brush().radius;
+        check(c.dispatch_action("material.studio_brush_larger"), "brush larger");
+        check(c.material_painter_brush().radius > rBefore, "radius increased");
+        check(c.dispatch_action("material.studio_brush_smaller"), "brush smaller");
+        check(c.dispatch_action("material.studio_brush_erase"), "brush erase toggle");
+        check(c.material_painter_brush().erase, "erase enabled");
+        check(c.dispatch_action("material.studio_brush_color_next"), "brush color preset next");
+
+        // Smart Mask layers (Metal Edge Wear + Cavity Dirt + Top-Down Moss + Ground Grime).
+        const std::size_t layersBeforeMasks = c.material_studio().painter_document()->layer_count();
+        check(c.dispatch_action("material.studio_mask_edge_wear"), "add edge wear smart mask");
+        check(c.dispatch_action("material.studio_mask_cavity_dirt"), "add cavity dirt smart mask");
+        check(c.dispatch_action("material.studio_mask_top_moss"), "add top-down moss smart mask");
+        check(c.dispatch_action("material.studio_mask_ground_grime"), "add ground grime smart mask");
+        check(c.material_studio().painter_document()->layer_count() == layersBeforeMasks + 4U,
+              "4 smart mask layers added");
+
+        // Export & bind PNGs to temp folder and verify files on disk + material panel draft slots.
+        const std::filesystem::path exportDir =
+            std::filesystem::temp_directory_path() / "dve_test_material_studio_viewport_export";
+        check(c.export_and_apply_material_studio_maps(exportDir), "export and apply PNG maps");
+        for (const auto& pngPath : c.material_painter_exported_paths()) {
+            check(std::filesystem::exists(pngPath) && std::filesystem::file_size(pngPath) > 64U,
+                  "exported PNG exists and is non-empty");
+        }
+        check(c.material_panel().draft.baseColorMap != nullptr, "albedo PNG bound to material panel draft");
+        check(c.material_panel().draft.ormMap != nullptr, "ORM PNG bound to material panel draft");
+        std::error_code cleanupEc;
+        std::filesystem::remove_all(exportDir, cleanupEc);
 
         std::cout << "PASS: dve_editor_material_studio_viewport_tests (painted_texels=" << paintedRed << ")\n";
         return 0;

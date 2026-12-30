@@ -664,8 +664,13 @@ public:
     [[nodiscard]] const std::optional<MaterialStudioExportPack>& material_painter_last_pack() const noexcept {
         return materialPainterLastPack_;
     }
+    [[nodiscard]] const std::array<std::filesystem::path, 3>& material_painter_exported_paths() const noexcept {
+        return materialPainterExportedPaths_;
+    }
     bool bake_material_studio_for_selection(std::uint32_t resolution = 64U);
     bool paint_material_studio_at(int viewportX, int viewportY);
+    bool add_material_studio_smart_mask(SmartMaskPreset preset);
+    bool export_and_apply_material_studio_maps(const std::filesystem::path& outputDir = {});
     [[nodiscard]] MaterialPanelLayout material_panel_layout() const;
     [[nodiscard]] std::vector<const MaterialPresetAsset*> material_panel_entries() const;
     [[nodiscard]] std::vector<MaterialPresetControl> material_panel_controls() const;
@@ -1552,8 +1557,10 @@ private:
     bool materialPainterStroking_{false};
     std::optional<EditorObjectId> materialPainterTarget_{};
     std::uint32_t materialPainterActiveLayer_{0U};
+    std::uint32_t materialPainterColorPreset_{0U};
     PainterBrushStroke materialPainterBrush_{};
     std::optional<MaterialStudioExportPack> materialPainterLastPack_{};
+    std::array<std::filesystem::path, 3> materialPainterExportedPaths_{};
     EditorAssetDatabase assetDatabase_{};
     bool thumbnailBacklog_{};
     EditorAssetBrowserState assetBrowserState_{};

@@ -1,10 +1,14 @@
--- Wave 5 Showcase: OpenPBR material gallery + live ReSTIR GI + Deformable Ground footprints.
+-- Wave 5 Showcase: OpenPBR material gallery + live ReSTIR GI + Deformable Ground +
+-- Weighted Cinema Camera Rig + Fireworks VFX + XPBD Cloth simulation.
 -- Controls:
 --   Q/E       : Rotate sun azimuth
 --   Z/X       : Lower / raise sun elevation
 --   R         : Reset sun & lighting
 --   T         : Toggle ambient-occlusion diagnostic view
 --   1/2/3/4/5 : Switch deformable ground weather (dry / rain / storm / snow / thaw)
+--   C         : Cycle weighted cinema camera mount (shoulder / steadicam / dolly / crane / handheld)
+--   F         : Launch celebratory fireworks shell
+--   K         : Trigger strong wind gust across XPBD cloth banner
 
 local soil = assert(world.spawn_asset("Soil.dmesh", 0.0, 0.003, 0.0, false, false))
 assert(world.spawn_asset("Steel.dmesh", -0.95, 0.35, 0.45, false, false))
@@ -20,8 +24,17 @@ do
   world.ground_clear()
 end
 
+-- Initialize Wave 5 gameplay systems via Lua bindings.
+local mounts = {"shoulder", "steadicam", "dolly", "crane", "handheld"}
+local mountIndex = 1
+assert(world.camera_rig_init(mounts[mountIndex], "35mm", 1337))
+local clothVertices = assert(world.cloth_init(8, 8, 1.4, 1.6, -0.7, 2.4, -1.2, "silk"))
+world.fireworks_launch(0.0, 0.4, -1.8, 0.0, 7.2, 0.0, 1.0, 0.78, 0.28, 0.25, "peony")
+
 local azimuth, elevation = 0.62, 0.88
 local aoView, aoHeld = false, false
+local camHeld, fwHeld, gustHeld = false, false, false
+local gustTimer = 0.0
 local elapsed, stepIndex = 0.0, -3
 local weatherModes = {"dry", "rain", "storm", "snow", "thaw"}
 local weatherHeld = {}
@@ -47,10 +60,13 @@ end
 
 apply_look()
 apply_sun()
-world.log("Wave 5 Showcase ready: --gi restir + OpenPBR props + Deformable Snow Ground")
+world.log("Wave 5 Showcase ready: --gi restir + OpenPBR + Snow + CameraRig + Fireworks + XPBD Cloth(" .. tostring(clothVertices) .. "v)")
 
 world.on_save("wave5_showcase", function()
-  return {azimuth = azimuth, elevation = elevation, aoView = aoView, elapsed = elapsed, stepIndex = stepIndex}
+  return {
+    azimuth = azimuth, elevation = elevation, aoView = aoView,
+    elapsed = elapsed, stepIndex = stepIndex, mountIndex = mountIndex,
+  }
 end)
 
 world.on_load("wave5_showcase", function(saved)
@@ -59,6 +75,8 @@ world.on_load("wave5_showcase", function(saved)
   aoView = saved.aoView or false
   elapsed = saved.elapsed or 0.0
   stepIndex = saved.stepIndex or -3
+  mountIndex = saved.mountIndex or 1
+  world.camera_rig_set_mount(mounts[mountIndex], 0.5)
   apply_look()
   apply_sun()
 end)
@@ -72,11 +90,32 @@ world.on_tick(function(dt)
   if world.is_action_pressed("sun_reset") then azimuth, elevation = 0.62, 0.88 end
 
   local t = world.is_action_pressed("ao_view")
-  if t and not aoHeld then
-    aoView = not aoView
-    apply_look()
-  end
+  if t and not aoHeld then aoView = not aoView; apply_look() end
   aoHeld = t
+
+  local c = world.is_action_pressed("camera_mount")
+  if c and not camHeld then
+    mountIndex = (mountIndex % #mounts) + 1
+    world.camera_rig_set_mount(mounts[mountIndex], 0.65)
+    world.log("Camera rig mount -> " .. mounts[mountIndex])
+  end
+  camHeld = c
+
+  local f = world.is_action_pressed("fireworks_burst")
+  if f and not fwHeld then
+    local styles = {"peony", "willow", "ring", "crackle"}
+    local style = styles[(math.floor(elapsed * 3) % #styles) + 1]
+    world.fireworks_launch(0.0, 0.4, -1.8, 0.35 * math.sin(elapsed), 8.2, 0.0, 0.95, 0.55, 0.92, 0.6, style)
+    world.log("Launched firework -> " .. style)
+  end
+  fwHeld = f
+
+  local k = world.is_action_pressed("cloth_gust")
+  if k and not gustHeld then
+    gustTimer = 1.2
+    world.log("XPBD cloth wind gust!")
+  end
+  gustHeld = k
 
   for _, mode in ipairs(weatherModes) do
     local down = world.is_action_pressed("ground_" .. mode)
@@ -87,10 +126,23 @@ world.on_tick(function(dt)
     weatherHeld[mode] = down
   end
 
-  -- Gently sweep sun and stamp snow footprints along the central gallery path.
   elapsed = elapsed + dt
   azimuth = azimuth + 0.08 * dt
   apply_sun()
+
+  -- Step weighted cinema camera rig, fireworks, and XPBD cloth each tick.
+  local camTargetX = 0.4 + 0.65 * math.sin(elapsed * 0.45)
+  local camTargetZ = 5.6 - 0.35 * math.cos(elapsed * 0.45)
+  local rigFrame = world.camera_rig_update(dt, camTargetX, 2.1, camTargetZ, 0.0, 0.9, 0.0, 0.0)
+  assert(rigFrame and rigFrame.fov > 0.0, "weighted camera rig frame invalid")
+
+  local fw = world.fireworks_step(dt)
+  assert(fw and fw.particles >= 0, "fireworks step invalid")
+
+  local windBoost = gustTimer > 0.0 and 6.5 or 1.4
+  if gustTimer > 0.0 then gustTimer = math.max(0.0, gustTimer - dt) end
+  local clothStats = world.cloth_step(dt, windBoost * math.cos(elapsed), 0.15, 0.9 * math.sin(elapsed), 0.0)
+  assert(clothStats and clothStats.active_edges > 0, "cloth step invalid")
 
   while stepIndex <= 3 and elapsed >= (stepIndex + 3) * 0.35 do
     local z = stepIndex * 0.38

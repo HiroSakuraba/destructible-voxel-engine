@@ -147,6 +147,8 @@ struct PlayerRenderStats {
     std::uint64_t submissions{};
     std::uint64_t restirSamplesDispatched{};
     double restirMilliseconds{};
+    std::uint64_t whitewaterSamplesDispatched{};
+    double whitewaterMilliseconds{};
     GpuPassTimings gpu;
     // Per-frame counters for DVE_FRAME_TRACE. The upload scope includes
     // material rebinding and waits, so these timings can overlap.

@@ -1,4 +1,5 @@
 #include "dve/editor_native.hpp"
+#include "dve/rgba8_png.hpp"
 #include "editor_native_long_job.hpp"
 #include "dve/editor_exact_cad.hpp"
 #include "dve/collision_convex_set.hpp"
@@ -2134,6 +2135,17 @@ void NativeEditorController::refresh_menu_state() noexcept {
         enabled("material.studio_painter_mirror_x", true, "");
         enabled("material.studio_painter_pack_maps", materialStudio_.has_painter_document(),
                 "Bake or paint an object in Material Studio first.");
+        enabled("material.studio_painter_export_apply", !playActive && workspace_.mode() == EditorMode::Edit,
+                kCreatePolygonBlocked);
+        enabled("material.studio_brush_erase", true, "");
+        enabled("material.studio_brush_larger", true, "");
+        enabled("material.studio_brush_smaller", true, "");
+        enabled("material.studio_brush_color_next", true, "");
+        for (std::string_view maskId : {"material.studio_mask_edge_wear", "material.studio_mask_cavity_dirt",
+                                        "material.studio_mask_top_moss", "material.studio_mask_ground_grime"}) {
+            enabled(maskId, materialStudio_.has_painter_document() || (!playActive && hasSelection),
+                    "Bake or select an object to add a Material Studio Smart Mask.");
+        }
         const std::string joinReason = voxel_join_disabled_reason();
         enabled("voxel.join", joinReason.empty(), joinReason);
         const std::string joinBlocked = voxelJoin_.blocked_reason(workspace_.document());
@@ -8680,6 +8692,41 @@ camera_menu_dispatch_complete:
                    std::to_string(materialPainterLastPack_->height) + " Albedo/Normal/ORM RGBA8 maps");
         return true;
     }
+    if (actionId == "material.studio_painter_export_apply") {
+        return export_and_apply_material_studio_maps();
+    }
+    if (actionId == "material.studio_brush_erase") {
+        materialPainterBrush_.erase = !materialPainterBrush_.erase;
+        set_status(materialPainterBrush_.erase ? "Material Studio 3D Brush Erase ON"
+                                               : "Material Studio 3D Brush Erase OFF");
+        return true;
+    }
+    if (actionId == "material.studio_brush_larger" || actionId == "material.studio_brush_smaller") {
+        const float factor = actionId == "material.studio_brush_larger" ? 1.25F : 0.8F;
+        const float base = materialPainterBrush_.radius > 1.0e-4F ? materialPainterBrush_.radius : 0.35F;
+        materialPainterBrush_.radius = std::clamp(base * factor, 0.04F, 4.0F);
+        set_status("Material Studio 3D Brush Radius = " + std::to_string(materialPainterBrush_.radius));
+        return true;
+    }
+    if (actionId == "material.studio_brush_color_next") {
+        static constexpr std::array<std::pair<const char*, Float3>, 6> kBrushColors{{
+            {"Crimson", {0.88F, 0.14F, 0.12F}},
+            {"Cobalt",  {0.14F, 0.36F, 0.86F}},
+            {"Gold",    {0.92F, 0.72F, 0.20F}},
+            {"Moss",    {0.20F, 0.56F, 0.24F}},
+            {"Rust",    {0.62F, 0.26F, 0.12F}},
+            {"Chalk",   {0.94F, 0.94F, 0.92F}},
+        }};
+        materialPainterColorPreset_ = (materialPainterColorPreset_ + 1U) % static_cast<std::uint32_t>(kBrushColors.size());
+        const auto& preset = kBrushColors[materialPainterColorPreset_];
+        materialPainterBrush_.albedo = preset.second;
+        set_status(std::string("Material Studio 3D Brush Color: ") + preset.first);
+        return true;
+    }
+    if (actionId == "material.studio_mask_edge_wear") return add_material_studio_smart_mask(SmartMaskPreset::MetalEdgeWear);
+    if (actionId == "material.studio_mask_cavity_dirt") return add_material_studio_smart_mask(SmartMaskPreset::CavityDirt);
+    if (actionId == "material.studio_mask_top_moss") return add_material_studio_smart_mask(SmartMaskPreset::TopDownDustOrMoss);
+    if (actionId == "material.studio_mask_ground_grime") return add_material_studio_smart_mask(SmartMaskPreset::GroundGrime);
     if (actionId == "create.deformable_ground" || actionId == "create.carving_stock" ||
         actionId == "create.vfx_emitter" || actionId == "create.engine_audio" ||
         actionId == "create.openpbr_material" || actionId == "create.material_painter" ||
@@ -15477,6 +15524,99 @@ bool NativeEditorController::paint_material_studio_at(int viewportX, int viewpor
     set_status("3D Brush painted " + std::to_string(painted) + " texel(s) on object " +
                std::to_string(hit->objectId) + (stroke.mirrorX ? " [Mirror X]" : ""));
     return painted > 0U;
+}
+
+bool NativeEditorController::add_material_studio_smart_mask(SmartMaskPreset preset) {
+    if (!materialStudio_.has_painter_document()) {
+        if (!bake_material_studio_for_selection(64U)) return false;
+    }
+    SmartMaskConfig mask{};
+    mask.preset = preset;
+    mask.balance = 0.52F;
+    mask.contrast = 0.65F;
+    mask.grungeAmount = 0.35F;
+    const char* name = "Smart Mask";
+    Float3 albedo{0.65F, 0.65F, 0.65F};
+    float roughness = 0.45F;
+    float metallic = 0.0F;
+    float height = 0.55F;
+    switch (preset) {
+        case SmartMaskPreset::MetalEdgeWear:
+            name = "Metal Edge Wear";
+            albedo = {0.86F, 0.87F, 0.89F};
+            roughness = 0.22F;
+            metallic = 0.92F;
+            height = 0.62F;
+            break;
+        case SmartMaskPreset::CavityDirt:
+            name = "Cavity Dirt";
+            albedo = {0.22F, 0.17F, 0.13F};
+            roughness = 0.88F;
+            metallic = 0.0F;
+            height = 0.35F;
+            break;
+        case SmartMaskPreset::TopDownDustOrMoss:
+            name = "Top-Down Moss";
+            albedo = {0.22F, 0.42F, 0.18F};
+            roughness = 0.82F;
+            metallic = 0.0F;
+            height = 0.68F;
+            break;
+        case SmartMaskPreset::GroundGrime:
+            name = "Ground Grime";
+            albedo = {0.26F, 0.22F, 0.17F};
+            roughness = 0.86F;
+            metallic = 0.0F;
+            height = 0.40F;
+            break;
+        default:
+            break;
+    }
+    (void)materialStudio_.add_fill_layer_undoable(name, albedo, roughness, metallic, height, mask);
+    materialPainterLastPack_ = materialStudio_.pack_painter_rgba8();
+    refresh_menu_state();
+    set_status(std::string("Added Material Studio Smart Mask layer: ") + name);
+    return true;
+}
+
+bool NativeEditorController::export_and_apply_material_studio_maps(const std::filesystem::path& outputDir) {
+    MaterialStudioExportPack pack{};
+    if (const auto painted = materialStudio_.pack_painter_rgba8()) {
+        pack = *painted;
+    } else {
+        pack = materialStudio_.pack_designer_rgba8(128U);
+    }
+    if (pack.width == 0U || pack.height == 0U) {
+        set_status("Material Studio has no texture maps to export", true);
+        return false;
+    }
+    std::filesystem::path dir = outputDir;
+    if (dir.empty()) {
+        dir = projectRoot_.empty() ? (std::filesystem::temp_directory_path() / "dve_material_studio")
+                                   : (projectRoot_ / "materials");
+    }
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    const std::filesystem::path albedoPath = dir / "material_studio_albedo.png";
+    const std::filesystem::path normalPath = dir / "material_studio_normal.png";
+    const std::filesystem::path ormPath = dir / "material_studio_orm.png";
+    std::string error;
+    if (!write_rgba8_png(albedoPath, pack.width, pack.height, pack.albedoRgba8, &error) ||
+        !write_rgba8_png(normalPath, pack.width, pack.height, pack.normalRgba8, &error) ||
+        !write_rgba8_png(ormPath, pack.width, pack.height, pack.ormRgba8, &error)) {
+        set_status("Material Studio PNG export failed: " + error, true);
+        return false;
+    }
+    materialPainterExportedPaths_ = {albedoPath, normalPath, ormPath};
+    materialPainterLastPack_ = std::move(pack);
+    const bool loadedBase = material_panel_import_map(0U, albedoPath);
+    const bool loadedOrm = material_panel_import_map(1U, ormPath);
+    if (!loadedBase || !loadedOrm) {
+        set_status("Exported Material Studio PNGs to " + dir.string() + " (draft import warning)", false);
+        return true;
+    }
+    set_status("Exported & bound Material Studio Albedo/Normal/ORM PNGs in " + dir.string());
+    return true;
 }
 
 } // namespace dve::editor

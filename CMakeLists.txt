@@ -116,6 +116,10 @@ add_library(dve_core
     src/terrain_locomotion.cpp
     src/surface_fractal_dither.cpp
     src/lightweight_rigid_solver.cpp
+    src/openpbr_surface.cpp
+    src/material_graph_designer.cpp
+    src/material_painter_core.cpp
+    src/restir_path_tracer.cpp
     src/texture_native_cook.cpp
     src/brick.cpp
     src/voxel_object.cpp
@@ -2488,6 +2492,18 @@ if(DVE_BUILD_TESTS)
     add_executable(dve_lightweight_rigid_solver_tests tests/test_lightweight_rigid_solver.cpp)
     target_link_libraries(dve_lightweight_rigid_solver_tests PRIVATE dve::core)
     add_test(NAME dve_lightweight_rigid_solver_tests COMMAND dve_lightweight_rigid_solver_tests)
+    add_executable(dve_openpbr_surface_tests tests/test_openpbr_surface.cpp)
+    target_link_libraries(dve_openpbr_surface_tests PRIVATE dve::core)
+    add_test(NAME dve_openpbr_surface_tests COMMAND dve_openpbr_surface_tests)
+    add_executable(dve_material_graph_designer_tests tests/test_material_graph_designer.cpp)
+    target_link_libraries(dve_material_graph_designer_tests PRIVATE dve::core)
+    add_test(NAME dve_material_graph_designer_tests COMMAND dve_material_graph_designer_tests)
+    add_executable(dve_material_painter_core_tests tests/test_material_painter_core.cpp)
+    target_link_libraries(dve_material_painter_core_tests PRIVATE dve::core)
+    add_test(NAME dve_material_painter_core_tests COMMAND dve_material_painter_core_tests)
+    add_executable(dve_restir_path_tracer_tests tests/test_restir_path_tracer.cpp)
+    target_link_libraries(dve_restir_path_tracer_tests PRIVATE dve::core)
+    add_test(NAME dve_restir_path_tracer_tests COMMAND dve_restir_path_tracer_tests)
 
     if(TARGET dve_rhi_vulkan)
         add_executable(dve_pso_cache_file_tests tests/test_pipeline_cache_file.cpp)

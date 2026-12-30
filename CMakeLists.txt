@@ -118,6 +118,7 @@ add_library(dve_core
     src/lightweight_rigid_solver.cpp
     src/texture_native_cook.cpp
     src/brick.cpp
+    src/inverse_lod.cpp
     src/voxel_object.cpp
     src/damage.cpp
     src/resumable_destruction.cpp
@@ -920,6 +921,7 @@ if(DVE_BUILD_ASSET_COOKER OR DVE_BUILD_BENCHMARK OR DVE_BUILD_EDITOR OR
 
     add_library(dve_asset_pipeline
         src/asset_cooker.cpp
+        src/inverse_voxel_lod.cpp
         src/inverse_mask.cpp
         src/inverse_optics.cpp
         src/inverse_lantern.cpp
@@ -2366,7 +2368,11 @@ if(DVE_BUILD_ASSET_COOKER)
     add_executable(dve_cook_mapsynth apps/dve_cook_mapsynth.cpp)
     target_link_libraries(dve_cook_mapsynth PRIVATE dve::asset_pipeline)
     add_executable(dve_cook_inverse apps/dve_cook_inverse.cpp)
-    target_link_libraries(dve_cook_inverse PRIVATE dve::asset_pipeline)
+    target_link_libraries(dve_cook_inverse PRIVATE dve::asset_pipeline PNG::PNG)
+    if(TARGET dve_render_bridge)
+        target_link_libraries(dve_cook_inverse PRIVATE dve::render_bridge)
+        target_compile_definitions(dve_cook_inverse PRIVATE DVE_INVERSE_MIPS=1)
+    endif()
     add_executable(dve_cook_caustic apps/dve_cook_caustic.cpp)
     target_link_libraries(dve_cook_caustic PRIVATE dve::asset_pipeline)
     add_executable(dve_cook_scratches apps/dve_cook_scratches.cpp)
@@ -4256,6 +4262,11 @@ if(DVE_BUILD_TESTS AND DVE_BUILD_RHI)
     add_executable(dve_v204_physics2d_tests tests/test_physics2d_v204.cpp)
     target_link_libraries(dve_v204_physics2d_tests PRIVATE dve::core)
     add_test(NAME dve_v204_physics2d_tests COMMAND dve_v204_physics2d_tests)
+    if(TARGET dve_asset_pipeline)
+        add_executable(dve_inverse_lod_tests tests/test_inverse_lod.cpp)
+        target_link_libraries(dve_inverse_lod_tests PRIVATE dve::asset_pipeline dve::render_bridge)
+        add_test(NAME dve_inverse_lod_tests COMMAND dve_inverse_lod_tests)
+    endif()
     add_executable(dve_texture_residency_tests tests/test_texture_residency.cpp)
     target_link_libraries(dve_texture_residency_tests PRIVATE dve::render_bridge)
     add_test(NAME dve_texture_residency_tests COMMAND dve_texture_residency_tests)

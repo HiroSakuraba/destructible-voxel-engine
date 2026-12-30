@@ -25,6 +25,9 @@
 
 namespace dve {
 
+[[nodiscard]] Float4 sample_voxel_image_untiled_vp(const VoxelNormalMap&, float u, float v, float level,
+                                                  float band, int projection, float meanLum, float sharpen) noexcept;
+
 enum class VoxelImageRole : std::uint8_t {
     Normal = 0,   // tangent-space vectors: mips average decoded vectors and renormalise
     Color = 1,    // sRGB colour: mips average linear light

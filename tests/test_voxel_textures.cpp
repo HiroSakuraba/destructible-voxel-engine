@@ -48,6 +48,13 @@ void test_mips_and_sampling() {
     const auto colour = make_voxel_image("checker", 16, 16, checker(16), VoxelImageRole::Color);
     const auto data = make_voxel_image("checker", 16, 16, checker(16), VoxelImageRole::Data);
     check(colour && colour->mips.size() == 4U && colour->mips.back().width == 1U, "a 16 x 16 image has 4 reduced levels down to 1 x 1");
+    const auto inside = sample_voxel_image_untiled(*colour, 0.5F, -0.5F, 0, 0.15F, 1);
+    const auto preserved = sample_voxel_image_untiled_vp(*colour, 0.5F, -0.5F, 0, 0.15F, 1, 0.5F, 1);
+    check(inside.x == preserved.x && inside.y == preserved.y && inside.z == preserved.z && inside.w == preserved.w,
+          "variance preservation leaves single-tap interiors exact");
+    const auto corner = sample_voxel_image_untiled_vp(*colour, 0, 0, 0, 0.15F, 1, 0.5F, 1);
+    check(std::isfinite(corner.x) && corner.x >= 0 && corner.x <= 1 && corner.w == 1,
+          "four-tap seam has finite colour and preserves alpha");
     // Level 1 of a 1-texel checker: colour is the linear mean (0.5 -> sRGB 188), data the raw mean (128).
     std::printf("checker mip 1: colour byte %u (sRGB of linear 0.5 = 188), data byte %u (128)\n", colour->mips[0].rgba8[0],
                 data->mips[0].rgba8[0]);

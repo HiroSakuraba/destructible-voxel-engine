@@ -422,6 +422,73 @@ int l_damage_sphere(lua_State* L) {
     return 1;
 }
 
+int push_ground(lua_State* L, const GroundSample& s) {
+    if (!s.hit) { lua_pushnil(L); return 1; }
+    lua_newtable(L);
+    const auto number = [L](const char* key, double value) {
+        lua_pushnumber(L, value);
+        lua_setfield(L, -2, key);
+    };
+    lua_pushinteger(L, static_cast<lua_Integer>(s.cell.objectId)); lua_setfield(L, -2, "id");
+    push_float3_table(L, s.position); lua_setfield(L, -2, "position");
+    push_float3_table(L, s.normal); lua_setfield(L, -2, "normal");
+    number("material", s.material);
+    number("kind", static_cast<int>(s.step.kind));
+    number("film", s.film);
+    number("soak", s.soak);
+    number("wet", s.wet);
+    number("puddle", s.puddleMeters);
+    number("traffic", s.traffic);
+    number("headingCos2", s.headingCos2);
+    number("headingSin2", s.headingSin2);
+    number("sink", s.sinkMeters);
+    number("compaction", s.compaction);
+    number("snow", static_cast<int>(s.snow));
+    number("snowDepth", s.snowDepthMeters);
+    return 1;
+}
+
+float ground_number(lua_State* L, int index, float fallback, float low, float high) {
+    const float value = static_cast<float>(luaL_optnumber(L, index, fallback));
+    luaL_argcheck(L, std::isfinite(value) && value >= low && value <= high, index, "ground value outside range");
+    return value;
+}
+
+int l_ground_at(lua_State* L) {
+    return push_ground(L, world_from_state(L).ground_at(check_float3(L, 1), ground_number(L, 4, 1.5F, 0.01F, 100.F)));
+}
+
+int l_ground_step(lua_State* L) {
+    GroundStep step;
+    step.worldPosition = check_float3(L, 1);
+    step.heading = {ground_number(L, 4, 0, -1, 1), 0, ground_number(L, 5, 1, -1, 1)};
+    step.massKg = ground_number(L, 6, 75, 0.1F, 1000000.F);
+    step.worldVelocity.y = -ground_number(L, 7, 0, 0, 100);
+    step.footLength = ground_number(L, 8, 0.27F, 0.01F, 10.F);
+    step.footWidth = ground_number(L, 9, std::min(step.footLength, 0.1F), 0.01F, step.footLength);
+    return push_ground(L, world_from_state(L).ground_step(step));
+}
+
+int l_ground_weather(lua_State* L) {
+    GroundWeatherSegment w;
+    w.rain = static_cast<std::uint8_t>(255 * ground_number(L, 1, 0, 0, 1));
+    w.snowfall = static_cast<std::uint8_t>(255 * ground_number(L, 2, 0, 0, 1));
+    w.airCelsius = static_cast<std::int8_t>(ground_number(L, 3, 5, -100, 100));
+    w.sun = static_cast<std::uint8_t>(255 * ground_number(L, 4, 0, 0, 1));
+    world_from_state(L).ground_weather(w);
+    return 0;
+}
+
+int l_ground_patch(lua_State* L) {
+    world_from_state(L).ground_patch(check_float3(L, 1), static_cast<int>(ground_number(L, 4, 8, 0, 32)));
+    return 0;
+}
+
+int l_ground_traffic(lua_State* L) {
+    world_from_state(L).ground_traffic(check_float3(L, 1), ground_number(L, 4, 1, 0, 1));
+    return 0;
+}
+
 int l_raycast(lua_State* L) {
     const Float3 origin = check_float3(L, 1);
     const Float3 direction = check_float3(L, 4);
@@ -3257,6 +3324,11 @@ constexpr luaL_Reg kWorldFunctions[] = {
     {"apply_force", l_apply_force},
     {"damage_sphere", l_damage_sphere},
     {"raycast", l_raycast},
+    {"ground_at", l_ground_at},
+    {"ground_step", l_ground_step},
+    {"ground_weather", l_ground_weather},
+    {"ground_traffic", l_ground_traffic},
+    {"ground_patch", l_ground_patch},
     {"rig_info", l_rig_info},
     {"rig_turn", l_rig_turn},
     {"rig_slide", l_rig_slide},

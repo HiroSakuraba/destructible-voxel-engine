@@ -125,6 +125,7 @@ struct PendingSaveRequest {
 } // namespace
 
 struct PlayerApp::Impl {
+    GroundGpuMirror ground;
     // The content source outlives the session (the script host holds a pointer to it).
     std::unique_ptr<ContentSource> content;
     GameManifest manifest;
@@ -351,6 +352,17 @@ void PlayerApp::tick(float fixedDeltaSeconds) {
     impl.input.apply(*impl.session.world);
     impl.input.end_tick();  // presses shorter than a tick have now reached this tick
     if(impl.session.prototype&&impl.session.prototype->active())impl.session.prototype->step(fixedDeltaSeconds);else impl.session.world->tick(fixedDeltaSeconds);
+    auto sky = impl.settings.weather;
+#if defined(DVE_HAVE_LUA)
+    if (impl.session.script) sky = impl.session.script->environment().weather;
+#endif
+    GroundWeatherSegment weather;
+    if (sky.temperature > -100.F)
+        weather.airCelsius = static_cast<std::int8_t>(std::clamp(sky.temperature, -99.F, 100.F));
+    const auto precipitation = static_cast<std::uint8_t>(std::clamp(sky.rain, 0.F, 1.F) * 255.F);
+    if (weather.airCelsius <= 0) weather.snowfall = precipitation;
+    else weather.rain = precipitation;
+    impl.session.world->ground_weather(weather, true);
     ++impl.ticks;
 
     std::vector<PendingSaveRequest> requests;
@@ -473,6 +485,8 @@ PlayerRenderView PlayerApp::render_view(std::vector<GameRenderObject>& objects, 
         view.waterSpray=impl_->session.prototype->water_spray_effects();}
     view.polygonFrustumCulling = impl_->settings.polygonFrustumCulling;
     view.polygonLodBias = impl_->settings.polygonLodBias;
+    impl_->session.world->ground_mirror(impl_->ground);
+    if (!impl_->ground.cells.empty()) view.ground = &impl_->ground;
     view.surfaceMarks = impl_->session.world->surface_marks();   // the world keeps and saves them
     return view;
 }

@@ -67,6 +67,8 @@ struct PlayerRenderView {
     // Damage marks on voxel objects (object-local metres; GameWorld::surface_marks()) and decals
     // (world metres).
     std::span<const SurfaceMark> surfaceMarks{};
+    const GroundGpuMirror* ground{};
+    bool preserveTileContrast{};
     std::span<const MaterialDecal> decals{};
     // Optional active RealTimeParticle volumetric plume (world metres).
     const dve::rtp::RtpVolumeView* rtpVolume{};

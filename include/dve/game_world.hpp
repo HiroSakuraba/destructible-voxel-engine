@@ -20,6 +20,7 @@
 #include "dve/component.hpp"
 #include "dve/damage.hpp"
 #include "dve/editor_materials.hpp"
+#include "dve/ground_fields.hpp"
 #include "dve/surface_marks.hpp"
 #include "dve/fragment.hpp"
 #include "dve/geometry_build.hpp"
@@ -135,6 +136,8 @@ struct GameRaycastHit {
     float distance{};
     MaterialId material{};
     std::string bone;   // rigged models: the bone whose geometry was hit
+    Int3 voxel{};
+    Int3 voxelNormal{};
 };
 
 
@@ -354,6 +357,17 @@ public:
     ~GameWorld();
     GameWorld(const GameWorld&) = delete;
     GameWorld& operator=(const GameWorld&) = delete;
+
+    // Ground history is session-local and allocated on the first write.
+    [[nodiscard]] GroundSample ground_at(Float3 position, float probeMeters = 1.5F) const;
+    [[nodiscard]] GroundSample ground_step(const GroundStep& step, float probeMeters = 1.5F);
+    void ground_weather(GroundWeatherSegment weather, bool fromEnvironment = false);
+    struct GroundSound { Float3 position; StepAudio audio; };
+    [[nodiscard]] std::span<const GroundSound> ground_sounds() const { return groundSounds_; }
+    void clear_ground_sounds() { groundSounds_.clear(); }
+    void ground_patch(Float3 center, int radius);
+    void ground_traffic(Float3 position, float amount);
+    void ground_mirror(GroundGpuMirror& mirror) const;
 
     [[nodiscard]] GameObjectId create_object(GameObjectDesc desc, std::string* error = nullptr);
     // Loads a .dvox cooked voxel asset (see dvox.hpp) and spawns it as a new object at the
@@ -745,6 +759,11 @@ private:
     std::map<GameObjectId, RigidTransform> presentationPrevious_;
 
     struct Object;
+    struct GroundAdapter;
+    std::unique_ptr<GroundFields> groundFields_;
+    std::vector<GroundSound> groundSounds_;
+    bool explicitGroundWeather_{};
+    GroundFields& ensure_ground_fields();
     [[nodiscard]] GameObjectId spawn_polygon_object(
         std::shared_ptr<const SharedPolygon> geometry, std::shared_ptr<const RiggedModelAsset> rig, std::string name,
         const RigidTransform& transform, bool dynamic, bool structural, bool visualOnly, std::string* error);

@@ -439,7 +439,7 @@ bool EffectsScene::build(const PlayerRenderView& view, const RenderEnvironment& 
             r[13] = row(b.mapping.baseTransform.scale.x, b.mapping.baseTransform.scale.y, b.mapping.baseTransform.offset.x, b.mapping.baseTransform.offset.y);
             const float tile = std::max(m.textureTileMeters, 1.0e-4F);
             const float texel = m.heightMap ? tile / static_cast<float>(std::max({m.heightMap->width, m.heightMap->height, 1U})) : std::max(m.surfaceDetail.periodMeters, 1.0e-5F) * 0.01F;
-            r[14] = row(b.mapping.baseTransform.rotationRadians, 1.0F / tile, texel, 0.0F);
+            r[14] = row(b.mapping.baseTransform.rotationRadians, 1.0F / tile, texel, view.preserveTileContrast ? 1.0F : 0.0F);
             r[15] = {b.baseColor.colorSpace == PolygonTextureColorSpace::Srgb ? 1U : 0U, b.emissive.colorSpace == PolygonTextureColorSpace::Srgb ? 1U : 0U, static_cast<std::uint32_t>(in.objectId & 0xFFFFFFFFU), 0U};
             if (material_has_wear(m)) {   // shaders/common/paint_wear.hlsli, PaintWear: nine rows in the order of its fields
                 const SurfaceWear& w = m.wear;
@@ -679,6 +679,17 @@ bool EffectsScene::build(const PlayerRenderView& view, const RenderEnvironment& 
     f[3] = {caustic, caustic != 0U ? static_cast<std::uint32_t>(caustic + causticRows_.size() - static_cast<std::size_t>(causticTriangles_) * 4U) : 0U, curvesAt, authored};
     f[4] = row(options.cameraPosition, environment.displacementTraceDistanceMeters);
     f[5] = row(options.footprintPerMeter, static_cast<float>(total), causticCell_, 0.0F);
+
+    // Reuse the frame storage buffer so the ground pass needs no extra descriptors.
+    if (view.ground && !view.ground->cells.empty()) {
+        const auto& ground = *view.ground;
+        const auto table = put(ground.table);
+        const auto pages = put(ground.pages);
+        const auto cells = put(ground.cells);
+        const auto tiles = put(ground.tiles);
+        f[5][3] = static_cast<std::uint32_t>(f.size());
+        f.push_back({table, pages, cells, tiles});
+    }
 
     const auto old = [&](const auto& e) { return e.second.used + 120U < call_; };
     std::erase_if(trees_, old);

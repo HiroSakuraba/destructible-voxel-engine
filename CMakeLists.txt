@@ -159,6 +159,10 @@ add_library(dve_core
     src/physics2d.cpp
     src/character_controller2d.cpp
     src/game_world.cpp
+    src/ground_query.cpp
+    src/ground_fields.cpp
+    src/ground_puddles.cpp
+    src/voxel_textures_vp.cpp
     src/gameplay_runtime.cpp
     src/prototype_components.cpp
     src/racing_game.cpp
@@ -3199,6 +3203,9 @@ if(DVE_BUILD_TESTS)
         add_test(NAME dve_clockwork_tests COMMAND dve_clockwork_tests)
     endif()
     add_executable(dve_game_world_tests tests/test_game_world.cpp)
+    add_executable(dve_ground_fields_tests tests/test_ground_fields.cpp)
+    target_link_libraries(dve_ground_fields_tests PRIVATE dve::core)
+    add_test(NAME dve_ground_fields_tests COMMAND dve_ground_fields_tests)
     target_link_libraries(dve_game_world_tests PRIVATE dve::core)
     add_test(NAME dve_game_world_tests COMMAND dve_game_world_tests)
 

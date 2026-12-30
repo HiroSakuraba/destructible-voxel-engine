@@ -315,6 +315,146 @@ struct GameWorld::Object {
     std::optional<GameObjectSource> source; // save games: the asset this geometry came from
 };
 
+// Resolve each object on demand. Destruction can replace an object during a tick.
+struct GameWorld::GroundAdapter final : GroundWorld {
+    const GameWorld& world;
+    explicit GroundAdapter(const GameWorld& owner) : world(owner) {}
+
+    const Object* find(GameObjectId id) const {
+        const auto it = world.objects_.find(id);
+        return it != world.objects_.end() && it->second.voxels ? &it->second : nullptr;
+    }
+    std::optional<Hit> ground_ray(Float3 origin, Float3 direction, float distance) const override {
+        const auto hit = world.raycast(origin, direction, distance);
+        if (!hit || !find(hit->objectId) || hit->voxelNormal == Int3{}) return std::nullopt;
+        return Hit{hit->objectId, hit->voxel, hit->voxelNormal, hit->worldPosition, hit->worldNormal, hit->material};
+    }
+    MaterialId material_at(GameObjectId id, Int3 v) const override {
+        const auto* object = find(id);
+        return object ? object->voxels->material_at(v) : kAirMaterial;
+    }
+    std::uint32_t brick_stamp(GameObjectId id, BrickKey key) const override {
+        const auto* object = find(id);
+        const auto* brick = object ? object->voxels->find_brick(key) : nullptr;
+        return brick ? brick->generation() + 1U : 0U;
+    }
+    std::optional<Float3> to_voxel_space(GameObjectId id, Float3 point) const override {
+        const auto* object = find(id);
+        if (!object) return std::nullopt;
+        const auto p = inverse_transform_point(world.resolve_transform(*object), point);
+        const auto scale = multiply(object->voxelScale, object->voxelSizeMeters);
+        return Float3{p.x / scale.x, p.y / scale.y, p.z / scale.z};
+    }
+    float voxel_meters(GameObjectId id) const override {
+        const auto* object = find(id);
+        return object ? object->voxelSizeMeters : 0.1F;
+    }
+    // Adapter lifetime is one world operation. Reuse classifications across its voxels.
+    mutable GameObjectId cachedObject{};
+    mutable std::array<const StepData*, 256> cachedSteps{};
+    const StepData& step_data(GameObjectId id, MaterialId material) const override {
+        if (material >= cachedSteps.size()) return classify(id, material);
+        if (id != cachedObject) {
+            cachedSteps.fill(nullptr);
+            cachedObject = id;
+        }
+        auto& entry = cachedSteps[material];
+        if (!entry) entry = &classify(id, material);
+        return *entry;
+    }
+    const StepData& classify(GameObjectId id, MaterialId material) const {
+        const auto* object = find(id);
+        if (!object || material >= object->materials.size()) return step_data_default(StepKind::Stone);
+        std::string name = object->materials[material].name;
+        for (char& ch : name) if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch + ('a' - 'A'));
+        static constexpr std::pair<std::string_view, StepKind> kinds[]{
+            {"snow", StepKind::Snow}, {"ice", StepKind::Ice}, {"sandstone", StepKind::Stone},
+            {"sand", StepKind::Sand}, {"mud", StepKind::Mud}, {"soil", StepKind::Soil},
+            {"earth", StepKind::Soil}, {"dirt", StepKind::Soil}, {"grass", StepKind::Grass},
+            {"turf", StepKind::Grass}, {"gravel", StepKind::Gravel}, {"pebble", StepKind::Gravel},
+            {"wood", StepKind::Wood}, {"metal", StepKind::Metal}, {"steel", StepKind::Metal},
+            {"glass", StepKind::Glass}, {"leaves", StepKind::Leaves}, {"asphalt", StepKind::Asphalt},
+            {"concrete", StepKind::Concrete}, {"carpet", StepKind::Carpet}, {"water", StepKind::Water}};
+        for (const auto& [token, kind] : kinds)
+            if (name.find(token) != std::string::npos) return step_data_default(kind);
+        return step_data_default(object->materials[material].metallic > 0.5F ? StepKind::Metal : StepKind::Stone);
+    }
+    bool sheltered(GameObjectId id, Int3 v) const override {
+        const auto* object = find(id);
+        if (!object) return false;
+        const auto scale = multiply(object->voxelScale, object->voxelSizeMeters);
+        const auto top = transform_point(world.resolve_transform(*object),
+            {(v.x + 0.5F) * scale.x, (v.y + 1.01F) * scale.y, (v.z + 0.5F) * scale.z});
+        return world.raycast(top, {0,1,0}, 60.0F).has_value();
+    }
+};
+
+GroundFields& GameWorld::ensure_ground_fields() {
+    if (!groundFields_) groundFields_ = std::make_unique<GroundFields>();
+    groundFields_->set_now(static_cast<std::uint64_t>(elapsed_seconds()));
+    return *groundFields_;
+}
+
+GroundSample GameWorld::ground_at(Float3 position, float probeMeters) const {
+    const GroundAdapter adapter(*this);
+    return dve::ground_at(adapter, groundFields_.get(), position, {0,-1,0}, probeMeters);
+}
+
+GroundSample GameWorld::ground_step(const GroundStep& step, float probeMeters) {
+    const auto sample = ground_at(step.worldPosition, probeMeters);
+    if (!sample.hit) return sample;
+    ensure_ground_fields().deposit_step(GroundAdapter(*this), sample, step);
+    const auto result = ground_at(step.worldPosition, probeMeters);
+    if (groundSounds_.size() < 32) {
+        const auto intensity = std::clamp(step.support * step.massKg / 100.0F, 0.0F, 1.0F);
+        groundSounds_.push_back({result.position, step_audio_for(result, intensity, 0.6F)});
+    }
+    return result;
+}
+
+void GameWorld::ground_weather(GroundWeatherSegment weather, bool fromEnvironment) {
+    if (fromEnvironment && (explicitGroundWeather_ || (!groundFields_ && !weather.rain && !weather.snowfall))) return;
+    if (!fromEnvironment) explicitGroundWeather_ = true;
+    auto& fields = ensure_ground_fields();
+    weather.startSecond = fields.now();
+    fields.set_weather(weather);
+}
+
+void GameWorld::ground_patch(Float3 center, int radius) {
+    const GroundAdapter adapter(*this);
+    const auto hit = dve::ground_at(adapter, nullptr, center);
+    if (!hit.hit || hit.cell.face != 2 || hit.normal.y < 0.999F) return;
+    const auto& object = objects_.at(hit.cell.objectId);
+    const auto scale = multiply(object.voxelScale, object.voxelSizeMeters);
+    const auto frame = resolve_transform(object);
+    auto& fields = ensure_ground_fields();
+    radius = std::clamp(radius, 0, 32);
+    const auto v = hit.cell.voxel;
+    for (int z = v.z-radius; z <= v.z+radius; ++z) {
+        for (int x = v.x-radius; x <= v.x+radius; ++x) {
+            for (int y = v.y+4; y >= v.y-4; --y) {
+                const Int3 voxel{x,y,z};
+                if (!object.voxels->material_at(voxel)) continue;
+                auto surface = hit;
+                surface.cell.voxel = voxel;
+                surface.position = transform_point(frame, {(x+0.5F)*scale.x,(y+1.F)*scale.y,(z+0.5F)*scale.z});
+                fields.track_surface(adapter, surface);
+                break;
+            }
+        }
+    }
+}
+
+void GameWorld::ground_traffic(Float3 position, float amount) {
+    const auto sample = ground_at(position);
+    if (sample.hit) ensure_ground_fields().seed_traffic(GroundAdapter(*this), sample.cell, amount);
+}
+
+void GameWorld::ground_mirror(GroundGpuMirror& mirror) const {
+    if (groundFields_) groundFields_->build_gpu_mirror(GroundAdapter(*this), mirror);
+    else mirror = {};
+}
+
 namespace {
 std::uint64_t timer_ticks(double seconds, float fixedDelta) noexcept {
     if (!(seconds > 0.0) || !std::isfinite(seconds)) return 0U;
@@ -976,6 +1116,7 @@ bool GameWorld::destroy_object_internal(GameObjectId id, bool dispatchDestroy) {
 #endif
     if (it->second.hasBody) physics_->destroy_body(it->second.bodyHandle);
     surfaceMarks_.remove_object(id);
+    if (groundFields_) groundFields_->remove_object(id);
     objects_.erase(it);
     return true;
 }
@@ -1866,12 +2007,13 @@ bool GameWorld::commit_prepared_destruction(PendingDestruction& pending) {
     auto& components = pending.job->components();
     if (components.empty()) {
         const GameDamageEvent event{parent.id, pending.state.worldCenter, pending.state.radius, removed, true, {}};
+        if (groundFields_) groundFields_->on_damage(event.objectId, event.worldCenter, event.radius);
         for (const auto& listener : damageListeners_) listener(event);
         (void)destroy_object(pending.state.objectId);
         return true;
     }
     // Same debris policy as damage_sphere: retire the oldest debris (never the object being
-    // split) to make room, and drop any new fragments that still do not fit — the carve
+    // split) to make room, and drop any new fragments that still do not fit â€” the carve
     // itself always lands, exactly as on the synchronous path. (Wholesale rejection here
     // made queued hits silently do nothing at a zero cap, or when splitting a debris body
     // at a full cap, while the same synchronous hit carved and dropped the fragment.)
@@ -1962,6 +2104,7 @@ bool GameWorld::commit_prepared_destruction(PendingDestruction& pending) {
     parent.localCenterOfMassMeters=centers[primary];
     const GameDamageEvent event{parent.id,pending.state.worldCenter,pending.state.radius,removed,false,fragments};
     for (const auto id : fragments) dispatch_lifecycle({GameLifecycleEventKind::Spawn,id});
+    if (groundFields_) groundFields_->on_damage(event.objectId, event.worldCenter, event.radius);
     for (const auto& listener : damageListeners_) listener(event);
     return true;
 }
@@ -2159,6 +2302,7 @@ std::optional<std::uint64_t> GameWorld::damage_sphere(GameObjectId id, Float3 wo
     }
 
     GameDamageEvent event{id, worldCenter, radius, report.removedVoxelCount, destroyed, std::move(newFragmentIds)};
+    if (groundFields_) groundFields_->on_damage(event.objectId, event.worldCenter, event.radius);
     for (const DamageListener& listener : damageListeners_) listener(event);
 
     if (destroyed) (void)destroy_object(id);
@@ -2398,7 +2542,7 @@ std::optional<GameRaycastHit> GameWorld::raycast(Float3 worldOrigin, Float3 worl
             hit->worldPosition,
             hit->worldNormal,
             distanceMeters,
-            hit->objectHit.material};
+            hit->objectHit.material, {}, hit->objectHit.voxel, hit->objectHit.normal};
     }
     return best;
 }
@@ -2759,6 +2903,10 @@ void GameWorld::advance_world_clock(float fixedDeltaSeconds) {
         fixedDeltaSeconds_ = fixedDeltaSeconds;
     }
     tickCount_ = saturating_time_add(tickCount_, 1U);
+    if (groundFields_) {
+        groundFields_->set_now(static_cast<std::uint64_t>(elapsed_seconds()));
+        groundFields_->tick(GroundAdapter(*this), {});
+    }
 
 }
 void GameWorld::dispatch_timers() {
@@ -3484,6 +3632,9 @@ bool GameWorld::restore_save_state(const GameWorldSaveState& state, GameWorldRes
     }
     presentationPrevious_.clear();
     tickCount_ = state.integerClock ? state.tickCount : timer_ticks(state.elapsedSeconds, state.fixedDeltaSeconds);
+    groundFields_.reset();
+    groundSounds_.clear();
+    explicitGroundWeather_ = false;
     fixedDeltaSeconds_ = state.fixedDeltaSeconds;
 
     GameObjectId highestObject = 0U;

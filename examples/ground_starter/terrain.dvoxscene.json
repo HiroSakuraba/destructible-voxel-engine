@@ -1,0 +1,36 @@
+{
+  "format": "DVOXSCENE",
+  "version": 1,
+  "name": "Sand",
+  "objects": [
+    {
+      "index": 0,
+      "id": 1,
+      "name": "Sand",
+      "nodePath": "/Sand",
+      "file": "terrain.dvox",
+      "parent": null,
+      "anchored": true,
+      "structural": false,
+      "generateCollision": true,
+      "worldMatrix": [
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1
+      ]
+    }
+  ]
+}

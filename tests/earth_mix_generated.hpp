@@ -1,0 +1,37 @@
+// GENERATED from src/vegetation/earth.cpp by tools/gen_earth_mix.py (test input only)
+#pragma once
+#include "dve/ground_query.hpp"
+struct EarthRow { const char* name; dve::SoilMix mix; };
+inline constexpr EarthRow kEarthRows[] = {
+    {"red-clay", {0.8F, 0.15F, 0.0F, 0.005F, 0.0F, 0.0F}},
+    {"orange-subsoil", {0.55F, 0.35F, 0.02F, 0.02F, 0.012F, 0.0F}},
+    {"sandy-soil", {0.1F, 0.9F, 0.02F, 0.05F, 0.003F, 0.0F}},
+    {"builders-sand", {0.25F, 0.8F, 0.0F, 0.003F, 0.0F, 0.12F}},
+    {"mixed-fill", {0.6F, 0.25F, 0.1F, 0.01F, 0.01F, 0.0F}},
+    {"topsoil", {0.3F, 0.4F, 0.45F, 0.015F, 0.004F, 0.0F}},
+    {"garden-loam", {0.4F, 0.45F, 0.2F, 0.03F, 0.006F, 0.0F}},
+    {"dark-humus", {0.25F, 0.35F, 0.8F, 0.02F, 0.008F, 0.04F}},
+    {"stony-ground", {0.45F, 0.3F, 0.2F, 0.35F, 0.34F, 0.1F}},
+    {"gravelly-soil", {0.4F, 0.35F, 0.15F, 0.7F, 0.03F, 0.0F}},
+    {"flinty-field", {0.6F, 0.25F, 0.25F, 0.2F, 0.09F, 0.3F}},
+    {"pumice-gravel", {0.2F, 0.6F, 0.0F, 0.7F, 0.8F, 0.0F}},
+    {"river-mud", {0.7F, 0.25F, 0.05F, 0.28F, 0.17F, 0.82F}},
+    {"woodland-floor", {0.35F, 0.5F, 0.25F, 0.01F, 0.004F, 0.0F}},
+    {"gravel-track", {0.3F, 0.55F, 0.02F, 1.1F, 0.62F, 0.0F}},
+    {"red-desert", {0.4F, 0.6F, 0.0F, 0.45F, 0.2F, 0.0F}},
+    {"cracked-clay", {0.95F, 0.1F, 0.0F, 0.01F, 0.0F, 0.0F}},
+    {"black-mud", {0.7F, 0.15F, 0.5F, 0.02F, 0.01F, 0.9F}},
+    {"volcanic-ash", {0.1F, 0.8F, 0.0F, 0.25F, 0.05F, 0.0F}},
+    {"peat", {0.2F, 0.15F, 1.0F, 0.0F, 0.0F, 0.35F}},
+    {"iron-band", {0.5F, 0.5F, 0.0F, 0.10F, 0.0F, 0.1F}},
+    {"yellow-subsoil", {0.4F, 0.6F, 0.0F, 0.10F, 0.01F, 0.05F}},
+    {"loess", {0.45F, 0.5F, 0.0F, 0.01F, 0.0F, 0.0F}},
+    {"pebble-bed", {0.15F, 0.7F, 0.0F, 0.75F, 0.60F, 0.05F}},
+    {"glacial-till", {0.5F, 0.35F, 0.0F, 0.9F, 0.40F, 0.05F}},
+    {"crushed-stone", {0.2F, 0.5F, 0.0F, 1.5F, 1.0F, 0.05F}},
+    {"road-base", {0.3F, 0.5F, 0.0F, 1.5F, 0.8F, 0.0F}},
+    {"asphalt", {0.1F, 0.4F, 0.0F, 0.55F, 0.0F, 0.0F}},
+    {"shale-bedrock", {0.4F, 0.1F, 0.0F, 0.10F, 0.03F, 0.0F}},
+    {"chalk-bedrock", {0.3F, 0.1F, 0.0F, 0.10F, 0.05F, 0.0F}},
+    {"chalky-soil", {0.45F, 0.35F, 0.08F, 0.16F, 0.06F, 0.0F}},
+};

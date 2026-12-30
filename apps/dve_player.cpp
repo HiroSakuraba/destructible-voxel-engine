@@ -66,6 +66,43 @@ using Clock = std::chrono::steady_clock;
 
 
 #if defined(DVE_PLAYER_HAVE_AUDIO)
+void play_ground_step(audio::AudioMixer& mixer, const GameWorld::GroundSound& sound) {
+    using enum StepKind;
+    const auto preset = [](StepKind kind) {
+        switch (kind) {
+        case Wood: return "Wooden Floor Footsteps";
+        case Metal: return "Metal Catwalk Footsteps";
+        case Gravel: return "Gravel Path Footsteps";
+        case Grass: case Soil: return "Grass Footsteps";
+        case Mud: return "Deep Mud Footsteps";
+        case Sand: return "Dry Quartz Sand Footstep";
+        case Ice: case Snow: return "Powder Snow Footstep Squeak";
+        case Glass: return "Broken Glass Footsteps";
+        case Carpet: return "Carpet Footsteps";
+        case Leaves: return "Dry Forest Leaves Crackle";
+        case Water: return "Wet Swash Sand Squelch";
+        default: return "Concrete Footsteps";
+        }
+    };
+    const auto& step = sound.audio;
+    auto patch = audio::procedural_preset_patch(preset(step.family));
+    if (!patch) return;
+    if (step.blend > 0.0F) {
+        if (auto other = audio::procedural_preset_patch(preset(step.blendFamily)))
+            *patch = audio::morph_procedural_patches(*patch, *other, step.blend);
+    }
+    patch->set("pace", 0);
+    patch->set("weight", step.weight);
+    patch->set("heel", step.heel);
+    patch->set("wet", step.wet);
+    patch->set("squeak", step.squeak);
+    patch->set("thud_ring", patch->get("thud_ring") * step.decayScale);
+    audio::PlayProceduralDesc desc;
+    desc.patch = std::move(*patch);
+    desc.emitter.position = {sound.position.x, sound.position.y, sound.position.z};
+    (void)mixer.play_procedural(desc);
+}
+
 // M5 mecha audio is synthesized into five short resident samples. The callback
 // never synthesizes, allocates, or reads the game world; it only mixes resident voices.
 class MechaAudioDriver {
@@ -223,6 +260,7 @@ window / rendering
   --free-camera             Maya-style Alt+mouse orbit/pan/dolly; RMB look; WASD move
   --no-vsync                vulkan: present without waiting for vertical blank (mailbox
                             when available, else immediate, which can tear)
+  --tile-contrast           preserve base colour contrast at anti-tiled seams (Vulkan)
   --quality fast|balanced|reference   lighting cost (default fast: hard shadows,
                             ambient GI; reference = scene environment unchanged)
   --headless                no window at all (render + readback only)
@@ -319,6 +357,7 @@ struct Options {
     std::filesystem::path lapidaryMachines{"assets/lapidary"};
     std::optional<std::filesystem::path> lapidarySave;
     bool headless{};
+    bool preserveTileContrast{};
     bool noAudio{};
     bool noScript{};
     Physics3DBackend physics{Physics3DBackend::Automatic};
@@ -403,6 +442,8 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
         } else if (argument == "--threads") {
             if (!(v = value())) return bad("--threads needs a number");
             options.threads = static_cast<std::uint32_t>(std::strtoul(v->c_str(), nullptr, 10));
+        } else if (argument == "--tile-contrast") {
+            options.preserveTileContrast = true;
         } else if (argument == "--quality") {
             if (!(v = value()) || !parse_cpu_render_quality(*v, options.quality))
                 return bad("--quality must be fast, balanced or reference");
@@ -1198,9 +1239,12 @@ int run(int argc, char** argv) {
             racingAudio->update(state, elapsed);
         }
         if(mechaAudio)mechaAudio->update(app->prototype_hud());
+        if (mixer) for (const auto& sound : app->world().ground_sounds()) play_ground_step(*mixer, sound);
 #endif
+        app->world().clear_ground_sounds();
         const auto viewStart = traceFrames ? Clock::now() : Clock::time_point{};
         PlayerRenderView view = app->render_view(objects, aspect, interpolationAlpha);
+        view.preserveTileContrast = options.preserveTileContrast;
         const double viewMs = traceFrames ? std::chrono::duration<double, std::milli>(Clock::now()-viewStart).count() : 0;
         if (!options.bakedShadows.empty()) view.bakedShadowFolder = &options.bakedShadows;
         const double effectsSeconds = options.still ? options.at : deterministic ? static_cast<double>(framesRendered) * options.fixedDt

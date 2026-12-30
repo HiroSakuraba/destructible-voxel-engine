@@ -17,6 +17,8 @@ DVE_LIVE_BIND(7,0) StructuredBuffer<uint4> gEffectsBulk : register(t48);
 #include "common/surface_layers.hlsli"
 #include "common/surface_tables.hlsli"
 #include "common/surface_extras.hlsli"
+#include "common/ground_fields.hlsli"
+#include "common/ground_lookup.hlsli"
 #include "common/live_material_sampling.hlsli"
 // Scratches, flakes, wax and the rest (dve/surface_wear.hpp) at this pixel
 static bool gWorn = false;
@@ -354,8 +356,11 @@ float4 main(float4 position : SV_Position, float3 worldPosition : TEXCOORD0,
     const bool hasEmissive = mapping.emissiveTexture != kNoMaterialTexture;
     const bool hasOpacity = mapping.opacityTexture != kNoMaterialTexture;
 
+    if (surface != 0u && gMapBand > 0.0F)
+        gPreserveTileContrast = FrameFloat(SurfaceRow(surface) + 14u).w > 0.0F;
     const float4 baseColorSample = hasBaseColor
         ? SampleLiveMaterialMap(gLiveBaseColorTexture,gBaseColorSampler,mapping,uv,uv1,mapping.baseTexcoord,worldPosition,objectPosition,normal,(float3x3)gObjectToWorld) : 1.0F.xxxx;
+    gPreserveTileContrast = false;
     const float4 metallicRoughnessSample = hasMetallicRoughness
         ? SampleLiveMaterialMap(gLiveMetallicRoughnessTexture,gMetallicRoughnessSampler,mapping,uv,uv1,mapping.additionalTexcoords & 1U,worldPosition,objectPosition,normal,(float3x3)gObjectToWorld) : 1.0F.xxxx;
     const float4 emissiveSample = hasEmissive
@@ -385,11 +390,15 @@ float4 main(float4 position : SV_Position, float3 worldPosition : TEXCOORD0,
     ApplySurfaceDetail(gLiveSurfaceDetails[0],objectPosition,worldPosition,uv,uv1,
         (float3x3)gObjectToWorld,worldTangent,baseColor,roughness,shadingNormal);
     if(material.blendMode==kBlendModeMasked)clip(alpha-mapping.alphaCutoff);
-    [branch] if (surface != 0u && (FrameRow(0u).w | FrameRow(1u).y) != 0u) {
+    float2 trafficHeading = 0.0F.xx;
+    [branch] if (surface != 0u && (FrameRow(0u).w | FrameRow(1u).y | FrameRow(5u).w) != 0u) {
         ExtraSurface s;
         s.baseColor = baseColor; s.opacity = alpha; s.normal = shadingNormal; s.metallic = metallic; s.roughness = roughness; s.specular = specular; s.emissive = emissive;
         const uint owner = FrameRow(SurfaceRow(surface) + 12u).w;
         const float3 eye = gCameraWorldPosition.xyz - worldPosition;
+        if (FrameRow(5u).w != 0u && owner != kNoRow)
+            ApplyGround(s, owner, objectPosition, normalize(mul(transpose((float3x3)gObjectToWorld), faceNormal)),
+                        (float3x3)gObjectToWorld, wearBlur, trafficHeading);
         if (FrameRow(1u).y != 0u && owner != kNoRow) ApplySurfaceMarks(s, FrameRow(FrameRow(0u).y + owner + 3u).xy, objectPosition, length(eye) * FrameFloat(5u).x);
         if (FrameRow(0u).w != 0u) {
             // Decals look at the side that faces the camera
@@ -405,6 +414,11 @@ float4 main(float4 position : SV_Position, float3 worldPosition : TEXCOORD0,
     [branch] if (wearRow != 0u) {
         gWorn = true;
         LoadWear(wearRow);
+        if (dot(trafficHeading, trafficHeading) > 1.0e-6F) {
+            const float2 authored = float2(cos(2.0F * gWear.direction), sin(2.0F * gWear.direction));
+            const float2 lane = authored * (1.0F - saturate(length(trafficHeading))) + trafficHeading;
+            if (dot(lane, lane) > 1.0e-6F) gWear.direction = 0.5F * atan2(lane.y, lane.x);
+        }
         PlaceWear(objectPosition, (float3x3)gObjectToWorld, faceNormal, gShadowTurn / 6.2831853F, wearBlur);
         const WornSurface worn = WearSurface(gWear, gWearSkin, baseColor, metallic, roughness, coat, coatRoughness);
         baseColor = worn.base; metallic = worn.metallic; roughness = worn.roughness; coat = worn.coat; coatRoughness = worn.coatRoughness;

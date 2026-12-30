@@ -72,8 +72,6 @@ void main(uint3 tid : SV_DispatchThreadID) {
     uint bucket = 0U;
     uint chk = 0U;
     ComputeRadianceHashKey(inp.worldPosRoughness.xyz, N, gCameraPosCellSize.xyz, max(gCameraPosCellSize.w, 0.05F), bucket, chk);
-    uint adaptiveSpp = ComputeAdaptiveSpp(ReSTIRLuminance(direct) * 0.05F, 0.0F, max(gMinSpp, 1U), max(gMaxSpp, 1U));
-    (void)adaptiveSpp; // reported through the CPU path; kept for parity checks
     gRadianceHashKeys[idx] = uint2(bucket, chk); // checksum identity must not depend on SPP
 
     float ditherFactor = 1.0F;

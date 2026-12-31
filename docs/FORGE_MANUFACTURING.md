@@ -2,6 +2,8 @@
 
 Open **Tools → Picture Glass → Forge Optical Bench → Make**. From a solved Inverse Designer project, choose **Manufacture** to start with the solved geometry as bronze and a copy of its mask. Both entry points launch a separate window and leave the source project unchanged. Older running Forge windows need a relaunch to pick up these controls.
 
+Choose **Gel printing** to draw a virtual gel part and send it back to Manufacturing. See [Gel printing](FORGE_GEL.md) for the printing modes, cut planes and deformation controls.
+
 ## First job
 
 1. Start with **Circuit wafer**. Double-click each history row to see the silicon stock, patterned resist, exposed copper removal and final strip. Drag the Z slider to inspect sections. The section height is fitted to the workpiece. The preview colors identify materials and finishes.

@@ -160,6 +160,47 @@ float WaterToAir(float cosine) {
     return saturate((rs * rs + rp * rp) * 0.5F);
 }
 
+// Project a small patch of moving wavefront onto the depth plane. The
+// determinant of its refracted footprint gives the local irradiance gain.
+// On open water work directly in the parametric wave domain. Each footprint
+// then needs one wave evaluation and no iterative inversion of crest displacement.
+// The area ratio below cancels the horizontal stretch of this parametrization.
+float2 ProjectWave(float2 q,float z,out float areaScale) {
+    const WavePoint w=Waves(q);
+    float3 n=cross(w.dx,w.dy);
+    areaScale=abs(n.z);
+    n=normalize(n);
+    const float3 d=refract(-gCoastTime.yzw,n,1.0F/1.333F);
+    return w.p.xy+d.xy*(w.p.z-z)/max(-d.z,.05F);
+}
+float2 WaveFoot(float2 uv, float z) {
+    const Sea s=SeaAt(uv);
+    const float3 d=refract(-gCoastTime.yzw,s.normal,1.0F/1.333F);
+    return uv+d.xy*(s.height-z)/max(-d.z,.05F);
+}
+float3 WaveLight(float3 p) {
+    const float3 sun=gCoastTime.yzw;
+    const float3 flat=refract(-sun,float3(0,0,1),1.0F/1.333F);
+    float2 uv=p.xy-flat.xy*(p.z/flat.z);
+    float2 dx,dy;
+    float scale=1;
+    [branch] if (gCounts.y<.5 && gScattering.w<.5) {
+        float scratch;
+        uv+=clamp(p.xy-ProjectWave(uv,p.z,scratch),-1.5F,1.5F);
+        const float2 center=ProjectWave(uv,p.z,scale);
+        dx=(ProjectWave(uv+float2(.08F,0),p.z,scratch)-center)*12.5F;
+        dy=(ProjectWave(uv+float2(0,.08F),p.z,scratch)-center)*12.5F;
+    } else {
+        // Wakes and coasts are defined in world coordinates.
+        uv+=clamp(p.xy-WaveFoot(uv,p.z),-1.5F,1.5F);
+        const float2 center=WaveFoot(uv,p.z);
+        dx=(WaveFoot(uv+float2(.08F,0),p.z)-center)*12.5F;
+        dy=(WaveFoot(uv+float2(0,.08F),p.z)-center)*12.5F;
+    }
+    const float area=abs(dx.x*dy.y-dx.y*dy.x);
+    const float gain=clamp(scale/max(.16F,area)-1,0,5);
+    return gSky.w*sun.z*gain*exp(-gDaylight.rgb*max(-p.z,0)/max(-flat.z,.05F));
+}
 float3 UnderWater(float3 light, float3 direction, float depthAhead, bool hit) {
     const float facing = dot(direction, gForward.xyz);
     if (facing <= 0.02F) return light;
@@ -188,6 +229,14 @@ float3 UnderWater(float3 light, float3 direction, float depthAhead, bool hit) {
     if (hit && endsInWater) thing *= exp(-gDaylight.rgb * max(0.0F, overEnd.height - end.z)) + LampLight(end);
     const float3 sigma = gAbsorption.rgb + gScattering.rgb;
     float3 seen = clamp(thing * Kept(wet) + gSky.rgb * 0.20F * gScattering.rgb * Glow(sigma, gDaylight.rgb, eyeDepth, direction.z, wet), 0.0F, 64.0F);
+    [branch] if (gSky.w>0) {
+        if (hit && endsInWater) seen+=thing*Kept(wet)*WaveLight(end)*.16F;
+        const float stride=min(wet,18.F)/6;
+        [loop] for (uint i=0;i<6;++i) {
+            const float t=(i+.5F)*stride;
+            seen+=WaveLight(enters+direction*t)*gScattering.rgb*Kept(t)*(.08F*stride);
+        }
+    }
     if (gCounts.z > 0.5F) {   // the lamps' beams
         const float step = min(wet, 24.0F) / 4.0F;
         [loop] for (uint k = 0u; k < 4u; ++k) {

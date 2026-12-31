@@ -3761,6 +3761,32 @@
       ]
     },
     {
+      "name": "inverse_alpha_cs",
+      "source": "inverse_alpha_cs.hlsl",
+      "stage": "compute",
+      "entry": "main",
+      "profile": "cs_6_0",
+      "bindings": [
+        {
+          "name": "source",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t0"
+        },
+        {
+          "name": "outputAlpha",
+          "kind": "storage_buffer",
+          "access": "read_write",
+          "register": "u1"
+        }
+      ],
+      "threads": [
+        16,
+        16,
+        1
+      ]
+    },
+    {
       "name": "player_fog_ps",
       "source": "player_fog_ps.hlsl",
       "stage": "pixel",
@@ -3826,6 +3852,107 @@
           "kind": "sampled_texture",
           "access": "read",
           "register": "t6"
+        }
+      ]
+    },
+    {
+      "name": "player_r3v_field_cs",
+      "source": "player_r3v_field_cs.hlsl",
+      "stage": "compute",
+      "entry": "main",
+      "profile": "cs_6_0",
+      "bindings": [
+        {
+          "name": "beams",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t0"
+        },
+        {
+          "name": "field",
+          "kind": "storage_buffer",
+          "access": "read_write",
+          "register": "u1"
+        }
+      ],
+      "threads": [
+        4,
+        4,
+        4
+      ]
+    },
+    {
+      "name": "player_r3v_ps",
+      "source": "player_r3v_ps.hlsl",
+      "stage": "pixel",
+      "entry": "main",
+      "profile": "ps_6_0",
+      "bindings": [
+        {
+          "name": "PlayerFogConstants",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b0"
+        },
+        {
+          "name": "gDepthSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s0"
+        },
+        {
+          "name": "gStaticShadowSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s5"
+        },
+        {
+          "name": "gDynamicShadowSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s6"
+        },
+        {
+          "name": "gSceneDepth",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t0"
+        },
+        {
+          "name": "gGridCells",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t2"
+        },
+        {
+          "name": "gGridPalette",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t3"
+        },
+        {
+          "name": "gFogData",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t4"
+        },
+        {
+          "name": "gStaticShadowDepth",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t5"
+        },
+        {
+          "name": "gDynamicShadowDepth",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t6"
+        },
+        {
+          "name": "gBeamField",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t7"
         }
       ]
     },
@@ -7805,6 +7932,38 @@
       ]
     },
     {
+      "name": "test_thin_film_compile_cs",
+      "source": "test_thin_film_compile_cs.hlsl",
+      "stage": "compute",
+      "entry": "main",
+      "profile": "cs_6_0",
+      "bindings": [
+        {
+          "name": "gThinFilmSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s0"
+        },
+        {
+          "name": "gThinFilmLut",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t0"
+        },
+        {
+          "name": "gOut",
+          "kind": "storage_buffer",
+          "access": "read_write",
+          "register": "u0"
+        }
+      ],
+      "threads": [
+        64,
+        1,
+        1
+      ]
+    },
+    {
       "name": "texture_preview",
       "source": "texture_preview.hlsl",
       "stage": "compute",
@@ -8035,6 +8194,88 @@
         },
         {
           "name": "masks",
+          "kind": "storage_buffer",
+          "access": "read_write",
+          "register": "u0"
+        }
+      ]
+    },
+    {
+      "name": "openpbr_restir_shade_cs",
+      "source": "openpbr_restir_shade_cs.hlsl",
+      "stage": "compute",
+      "entry": "main",
+      "profile": "cs_6_0",
+      "threads": [
+        64,
+        1,
+        1
+      ],
+      "bindings": [
+        {
+          "name": "OpenPbrRestirConstants",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b0"
+        },
+        {
+          "name": "gSurfaceInputs",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t0"
+        },
+        {
+          "name": "gPrevReservoirs",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t1"
+        },
+        {
+          "name": "gRadianceOut",
+          "kind": "storage_buffer",
+          "access": "read_write",
+          "register": "u0"
+        },
+        {
+          "name": "gReservoirsOut",
+          "kind": "storage_buffer",
+          "access": "read_write",
+          "register": "u1"
+        },
+        {
+          "name": "gRadianceHashKeys",
+          "kind": "storage_buffer",
+          "access": "read_write",
+          "register": "u2"
+        }
+      ]
+    },
+    {
+      "name": "water_whitewater_fx_cs",
+      "source": "water_whitewater_fx_cs.hlsl",
+      "stage": "compute",
+      "entry": "main",
+      "profile": "cs_6_0",
+      "threads": [
+        64,
+        1,
+        1
+      ],
+      "bindings": [
+        {
+          "name": "WaterWhitewaterFxConstants",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b0"
+        },
+        {
+          "name": "gSamples",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t0"
+        },
+        {
+          "name": "gShadedOut",
           "kind": "storage_buffer",
           "access": "read_write",
           "register": "u0"

@@ -18,6 +18,7 @@
 #include "ore.hpp"
 #include "rock.hpp"
 #include "slab.hpp"
+#include "snow.hpp"
 
 namespace dve::vegetation {
 
@@ -179,7 +180,7 @@ template <class List> std::string names_of(const List& list) { std::string s; fo
 std::vector<std::string> split_names(const std::string& s) { std::vector<std::string> out; std::size_t at = 0; while (at <= s.size()) { const auto end = std::min(s.find(',', at), s.size()); if (end > at) out.push_back(s.substr(at, end - at)); at = end + 1U; } return out; }
 } // namespace
 
-bool is_growth(const std::string& s) noexcept { return one_of(s, {"fungus:", "moss:", "lichen:", "trunk:", "stump:", "log:", "twig:", "stone:", "slab:", "cliff:", "quarry:", "cave:", "specimen:", "metal:", "ore:", "crystal:", "gem:", "soil:", "bank:", "root:", "vessel:", "glass:", "studio:"}); }
+bool is_growth(const std::string& s) noexcept { return one_of(s, {"fungus:", "moss:", "lichen:", "trunk:", "stump:", "log:", "twig:", "stone:", "slab:", "cliff:", "quarry:", "cave:", "specimen:", "metal:", "ore:", "crystal:", "gem:", "soil:", "bank:", "root:", "vessel:", "glass:", "studio:", "snow:"}); }
 std::vector<SpeciesInfo> growths() {
     std::vector<SpeciesInfo> list;
     for (const auto& n : fungus_names()) list.push_back({"fungus:" + n, "fungus"});
@@ -200,6 +201,7 @@ std::vector<SpeciesInfo> growths() {
     for (const auto& s : hollow_names()) list.push_back({"cave:" + s, "cave"});
     for (const auto& s : cliff_names()) list.push_back({"cliff:" + s, "cliff"});
     for (const auto& s : quarry_names()) list.push_back({"quarry:" + s, "quarry"});
+    for (const auto& s : snow_names()) list.push_back({"snow:" + s, "snow"});
     for (const auto& s : earth_names()) list.push_back({"soil:" + s, "ground"});
     for (const auto& s : bank_names()) list.push_back({"bank:" + s, "ground"});
     for (const auto& s : root_names()) list.push_back({"root:" + s, "root"});
@@ -303,6 +305,7 @@ bool grow_growth(const PlantSpec& spec, std::map<std::string, std::string>& sett
     if (form == "vessel") { if (!grow_vessel(name, settings, spec.seed, spec.heightMeters, spec.quality == PlantQuality::Film, out, error)) return false; out.autumn.still = true; return true; }
     if (form == "glass") { if (!grow_caustic_glass(name, settings, spec.heightMeters, spec.quality == PlantQuality::Film, out, error)) return false; out.autumn.still = true; return true; }
     if (form == "gem") { if (!grow_gem(name, settings, spec.seed, spec.heightMeters, spec.quality == PlantQuality::Film, out, error)) return false; out.autumn.still = true; return true; }
+    if (form == "snow") return grow_snow(name, settings, spec.seed, spec.heightMeters, film, out, error);
     if (form == "crystal") { if (!grow_crystal(name, settings, spec.seed, spec.heightMeters, out, error)) return false; out.autumn.still = true; return true; }
 
     if (form == "metal") {

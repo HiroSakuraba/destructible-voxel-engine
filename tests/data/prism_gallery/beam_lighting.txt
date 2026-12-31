@@ -1,0 +1,10 @@
+DVE_BEAMS_1
+1 0.065
+-6.4 0 -3.23 1 0 0.25 54 54 54 0.017 14
+off
+off
+off
+off
+off
+off
+off

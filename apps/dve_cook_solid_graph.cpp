@@ -4,6 +4,9 @@
 //                                                               (--replace: write over an earlier one)
 //   dve_cook_solid_graph rock.graph --list                         the nodes and dials of the graph
 // Settings: --node NAME  --cell METRES  --scale X  --detail 0..3  --dial NAME=VALUE (repeatable)  --id N
+#ifdef DVE_HAVE_SNOWFLAKE_GPU
+#include "dve/cryo/snowflake_gpu.hpp"
+#endif
 #include "dve/dvox.hpp"
 #include "dve/geology/solid_graph.hpp"
 #include "dve/polygon_asset.hpp"
@@ -96,6 +99,9 @@ void write_project(const std::filesystem::path& folder, const std::filesystem::p
 } // namespace
 
 int main(int argc, char** argv) try {
+#ifdef DVE_HAVE_SNOWFLAKE_GPU
+    (void)dve::cryo::use_snowflake_gpu(); // without a card the processor grows them
+#endif
     const std::span<char*> arguments(argv, static_cast<std::size_t>(argc));
     std::filesystem::path source, voxels, polygons, project;
     dve::SolidGraphUse use;

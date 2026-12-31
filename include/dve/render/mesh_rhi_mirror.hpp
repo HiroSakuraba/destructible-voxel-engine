@@ -45,7 +45,9 @@ public:
     MeshRhiMirror(const MeshRhiMirror&) = delete;
     MeshRhiMirror& operator=(const MeshRhiMirror&) = delete;
 
-    bool upload(const CookedPolygonAsset& asset, std::string* error = nullptr);
+    // A matching previous static publication allows unchanged buffer spans to stay resident.
+    bool upload(const CookedPolygonAsset& asset, std::string* error = nullptr,
+                const CookedPolygonAsset* previous = nullptr);
     // For a previously published mesh with identical topology and bindings.
     [[nodiscard]] bool update_vertices(std::span<const PolygonVertex> vertices, std::string* error = nullptr);
     // The same mesh in another pose: only the corners are sent. A mesh whose content hash is not that of the

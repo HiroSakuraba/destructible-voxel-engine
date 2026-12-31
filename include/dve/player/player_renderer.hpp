@@ -1,4 +1,5 @@
 #pragma once
+#include "dve/beam_lighting.hpp"
 #include "dve/player/stream_placements.hpp"
 // Rendering seam of dve_player. The frame loop, content and GameWorld code only see
 // IPlayerRenderer; a backend turns a PlayerRenderView (backend-neutral: GameWorld's
@@ -59,6 +60,8 @@ struct PlayerRenderView {
     // Optional local media supplied by the scene owner, in metre space.
     std::span<const render::CpuFogVolume> fogVolumes{};
     render::CpuFogSettings fogSettings{};
+    std::span<const LaserEmitter> lasers{};
+    bool causticFog{}; // refracted sun ribbons through clear materials and ocean surfaces
     render::CpuSurfaceDetailSettings surfaceDetail{};
     const PrototypeHud* prototypeHud{};
     // A game's display, drawn over the finished picture; both or neither.
@@ -90,6 +93,9 @@ struct PlayerRenderView {
     // Vulkan sky and precipitation. Leave empty for the original clear background.
     std::optional<::rtp::atmo::WeatherPreset> weather{};
     double weatherSeconds{};
+    // Supply the opposite camera on each stereo draw (same viewport dimensions).
+    // Both eyes select the finer inverse voxel level requested by either camera.
+    std::optional<render::PolygonCamera> voxelLodOtherEye;
 };
 
 struct GpuPassTimings {
@@ -123,6 +129,7 @@ struct PlayerRenderStats {
     double resolveMilliseconds{};  // HDR -> RGBA8
     double presentMilliseconds{};  // blit / swap
     std::uint64_t voxelInstances{};
+    std::uint64_t voxelLodInstances{}, voxelLodBricks{};
     std::uint64_t polygonInstances{};
     std::uint64_t scatterTotal{}, scatterResident{};
     bool scatterGpu{};

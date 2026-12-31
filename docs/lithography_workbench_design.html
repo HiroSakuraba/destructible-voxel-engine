@@ -1,0 +1,995 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DVE Lithography &amp; Photonics Design Workbench — Design Document</title>
+  <style>
+    :root {
+      --bg: #0b1020;
+      --bg-elev: #121a30;
+      --bg-card: #16203a;
+      --border: #263458;
+      --text: #e6ecf7;
+      --muted: #9aa9c7;
+      --accent: #58a6ff;
+      --accent-2: #3dd9b2;
+      --warn: #f5b942;
+      --danger: #f26d6d;
+      --code-bg: #090e1c;
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Helvetica, Arial, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+    }
+
+    * { box-sizing: border-box; }
+
+    html { scroll-behavior: smooth; }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      line-height: 1.62;
+      font-size: 15px;
+    }
+
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+
+    .layout {
+      display: grid;
+      grid-template-columns: 260px minmax(0, 1fr);
+      min-height: 100vh;
+    }
+
+    nav.toc {
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      overflow-y: auto;
+      padding: 28px 20px;
+      border-right: 1px solid var(--border);
+      background: var(--bg-elev);
+    }
+
+    .toc-brand {
+      font-weight: 700;
+      font-size: 14px;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--accent-2);
+      margin-bottom: 6px;
+    }
+
+    .toc-sub {
+      font-size: 12px;
+      color: var(--muted);
+      margin-bottom: 20px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    nav.toc ul {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+    }
+
+    nav.toc li { margin: 4px 0; }
+
+    nav.toc a {
+      display: block;
+      padding: 5px 8px;
+      border-radius: 6px;
+      color: var(--muted);
+      font-size: 13px;
+      transition: background 0.15s, color 0.15s;
+    }
+
+    nav.toc a:hover {
+      background: rgba(88, 166, 255, 0.12);
+      color: var(--text);
+      text-decoration: none;
+    }
+
+    nav.toc li.sub a {
+      padding-left: 20px;
+      font-size: 12.5px;
+    }
+
+    main {
+      padding: 44px 56px 96px;
+      max-width: 1040px;
+    }
+
+    header.doc-header {
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 26px;
+      margin-bottom: 34px;
+    }
+
+    .badge-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+
+    .badge {
+      display: inline-block;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 600;
+      letter-spacing: 0.03em;
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      color: var(--muted);
+    }
+
+    .badge.accent { border-color: rgba(88, 166, 255, 0.45); color: var(--accent); }
+    .badge.ok { border-color: rgba(61, 217, 178, 0.45); color: var(--accent-2); }
+    .badge.warn { border-color: rgba(245, 185, 66, 0.45); color: var(--warn); }
+    .badge.danger { border-color: rgba(242, 109, 109, 0.45); color: var(--danger); }
+
+    h1 {
+      margin: 0 0 10px;
+      font-size: 32px;
+      line-height: 1.2;
+      letter-spacing: -0.02em;
+    }
+
+    .lead {
+      font-size: 16.5px;
+      color: var(--muted);
+      margin: 0 0 18px;
+    }
+
+    .meta-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 10px;
+      margin-top: 14px;
+    }
+
+    .meta-item {
+      background: var(--bg-elev);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+    }
+
+    .meta-item .k { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+    .meta-item .v { font-size: 13.5px; font-weight: 600; margin-top: 2px; }
+
+    h2 {
+      font-size: 22px;
+      margin: 42px 0 12px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--border);
+      letter-spacing: -0.01em;
+    }
+
+    h3 {
+      font-size: 16.5px;
+      margin: 24px 0 8px;
+      color: var(--accent);
+    }
+
+    p { margin: 10px 0; }
+    ul, ol { margin: 8px 0 14px; padding-left: 22px; }
+    li { margin: 4px 0; }
+
+    code {
+      font-family: var(--font-mono);
+      font-size: 0.9em;
+      background: rgba(88, 166, 255, 0.1);
+      padding: 1px 5px;
+      border-radius: 4px;
+      color: #cfe3ff;
+    }
+
+    pre {
+      background: var(--code-bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px 16px;
+      overflow-x: auto;
+      font-family: var(--font-mono);
+      font-size: 12.8px;
+      line-height: 1.5;
+      color: #d6e2f5;
+      margin: 12px 0 18px;
+    }
+
+    pre code {
+      background: none;
+      padding: 0;
+      color: inherit;
+    }
+
+    .callout {
+      border-left: 4px solid var(--accent);
+      background: var(--bg-elev);
+      border-top: 1px solid var(--border);
+      border-right: 1px solid var(--border);
+      border-bottom: 1px solid var(--border);
+      border-radius: 0 8px 8px 0;
+      padding: 12px 16px;
+      margin: 16px 0;
+    }
+
+    .callout.ok { border-left-color: var(--accent-2); }
+    .callout.warn { border-left-color: var(--warn); }
+    .callout.danger { border-left-color: var(--danger); }
+
+    .callout strong.label {
+      display: block;
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      margin-bottom: 4px;
+      color: var(--accent);
+    }
+
+    .callout.ok strong.label { color: var(--accent-2); }
+    .callout.warn strong.label { color: var(--warn); }
+    .callout.danger strong.label { color: var(--danger); }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 14px 0 22px;
+      font-size: 13.5px;
+      background: var(--bg-elev);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+
+    th, td {
+      padding: 10px 12px;
+      text-align: left;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+
+    th {
+      background: var(--bg-card);
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+    }
+
+    tr:last-child td { border-bottom: none; }
+
+    .card-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 14px;
+      margin: 16px 0 22px;
+    }
+
+    .card {
+      background: var(--bg-elev);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px 18px;
+    }
+
+    .card h4 {
+      margin: 0 0 8px;
+      font-size: 15px;
+      color: var(--text);
+    }
+
+    .card p { font-size: 13.5px; color: var(--muted); margin: 0; }
+
+    .diagram-box {
+      background: var(--code-bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 18px;
+      margin: 16px 0 22px;
+      overflow-x: auto;
+    }
+
+    .math-block {
+      background: var(--bg-elev);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px 16px;
+      font-family: var(--font-mono);
+      font-size: 13.5px;
+      color: #d7f7ee;
+      margin: 12px 0;
+      text-align: center;
+    }
+
+    .phase-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+
+    .phase-title { font-weight: 700; font-size: 15.5px; }
+
+    footer {
+      margin-top: 56px;
+      padding-top: 18px;
+      border-top: 1px solid var(--border);
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+
+    @media (max-width: 900px) {
+      .layout { grid-template-columns: 1fr; }
+      nav.toc { position: relative; height: auto; border-right: none; border-bottom: 1px solid var(--border); }
+      main { padding: 26px 20px 64px; }
+    }
+
+    @media print {
+      :root {
+        --bg: #ffffff;
+        --bg-elev: #f7f9fc;
+        --bg-card: #eef2f8;
+        --border: #cfd8e6;
+        --text: #111827;
+        --muted: #4b5563;
+        --accent: #1d4ed8;
+        --accent-2: #047857;
+        --warn: #b45309;
+        --danger: #b91c1c;
+        --code-bg: #f3f4f6;
+      }
+      nav.toc { display: none; }
+      .layout { display: block; }
+      main { max-width: none; padding: 0; }
+      .card, .diagram-box, table, pre { break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+<div class="layout">
+  <nav class="toc" aria-label="Table of contents">
+    <div class="toc-brand">DVE Design Doc</div>
+    <div class="toc-sub">Lithography &amp; Photonics Stack<br />Draft v0.1 &middot; 2026-12-30</div>
+    <ul>
+      <li><a href="#summary">1. Executive Summary</a></li>
+      <li><a href="#scope">2. Scope &amp; Non-Goals</a></li>
+      <li><a href="#architecture">3. System Architecture</a></li>
+      <li><a href="#reuse">4. Existing DVE Assets</a></li>
+      <li><a href="#gaps">5. Core Technical Design</a></li>
+      <li class="sub"><a href="#precision">5.1 int64 DBU &amp; Tile Shifting</a></li>
+      <li class="sub"><a href="#layout-io">5.2 GDSII / OASIS Ingestion</a></li>
+      <li class="sub"><a href="#fft">5.3 Vulkan 2D FFT Compute</a></li>
+      <li class="sub"><a href="#imaging">5.4 Lithography Imaging Pipeline</a></li>
+      <li class="sub"><a href="#voxel-process">5.5 3D Voxel Resist &amp; Etch</a></li>
+      <li class="sub"><a href="#caustic-bridge">5.6 Extending PR #306 (caustic_lens.hpp)</a></li>
+      <li><a href="#ecosystem">6. External Repos &amp; Licensing</a></li>
+      <li><a href="#roadmap">7. Phased Roadmap</a></li>
+      <li><a href="#modules">8. Proposed Module Layout</a></li>
+      <li><a href="#validation">9. Testing &amp; GTX 1080 Targets</a></li>
+      <li><a href="#risks">10. Risks &amp; Open Questions</a></li>
+    </ul>
+  </nav>
+
+  <main>
+    <header class="doc-header">
+      <div class="badge-row">
+        <span class="badge accent">Design Document</span>
+        <span class="badge ok">MIT Core Compatible</span>
+        <span class="badge">C++23 &middot; Vulkan &middot; HLSL / Slang</span>
+        <span class="badge">Target GPU: GTX 1080 (8 GB)</span>
+      </div>
+      <h1>DVE Lithography &amp; Photonics Chipset Design Workbench</h1>
+      <p class="lead">
+        Turning the Destructible Voxel Engine into a GPU-first interactive layout inspector,
+        aerial-image simulator, and 3D resist/etch process twin &mdash; paired with open-source
+        optics and photonics oracles instead of reinventing foundry sign-off tools.
+      </p>
+      <div class="meta-grid">
+        <div class="meta-item"><div class="k">Status</div><div class="v">Proposal / RFC (v0.1)</div></div>
+        <div class="meta-item"><div class="k">Date</div><div class="v">2026-12-30</div></div>
+        <div class="meta-item"><div class="k">Engine Baseline</div><div class="v">DVE main (incl. PR #306, #311; local @ a996ba5)</div></div>
+        <div class="meta-item"><div class="k">First Vertical Slice</div><div class="v">GDSII Tile + Vulkan 2D FFT</div></div>
+      </div>
+    </header>
+
+    <section id="summary">
+      <h2>1. Executive Summary</h2>
+      <p>
+        <strong>Short verdict:</strong> DVE is well positioned to serve as the
+        <strong>interactive GPU simulation host, 3D layer-stack workbench, and voxel process twin</strong>
+        for a lithography/photonics chipset stack. It should <em>not</em> attempt to replace certified
+        foundry ASIC tape-out tools (commercial DRC/LVS sign-off, calibrated foundry OPC/ILT, or
+        full-die EUV Maxwell solvers).
+      </p>
+      <p>
+        DVE already supplies Vulkan compute pipelines, dual HLSL/Slang shader tooling, sparse
+        destructible voxel grids, hybrid voxel/polygon/NURBS/CAD geometry, undoable editor actions,
+        and deterministic test/manifest harnesses. The highest-value differentiator is using DVE's
+        <strong>sparse voxel engine directly for 3D photoresist development, plasma etch, and
+        deposition</strong> coupled to a real-time <strong>Vulkan 2D FFT aerial-image pipeline</strong>.
+      </p>
+      <div class="callout ok">
+        <strong class="label">Existing Head Start: PR #306 (Merged 2026-12-29)</strong>
+        DVE <code>origin/main</code> already contains a zero-dependency optimal-transport freeform
+        lens &amp; caustic lightmask solver (<code>include/dve/caustic_lens.hpp</code>,
+        <code>apps/dve_cook_caustic.cpp</code>, <code>docs/CAUSTIC_GLASS.md</code>) with iterative
+        ray-traced correction, finite-source blur evaluation, <code>.dveglass</code> / <code>.dmesh</code> /
+        <code>.stl</code> export, and editor integration (<strong>Tools &gt; Picture Glass</strong>).
+        For lithography, this directly becomes the foundation for <strong>condenser beam shapers,
+        freeform refractive illumination masks, and diffractive/phase-element prototypes</strong>.
+      </div>
+      <div class="callout">
+        <strong class="label">Recommended First Milestone</strong>
+        Sync local checkout with <code>origin/main</code> (bringing in PR #306 &amp; #311; track open
+        PR #312 for OpenPBR/ReSTIR), then build a self-contained vertical slice: an <code>int64</code>
+        DBU GDSII tile loader feeding a new reusable Vulkan <strong>2D complex FFT</strong> compute
+        pass and a coherent/Abbe aerial-image shader, validated quantitatively against
+        <code>prysm</code> (MIT) and <code>poppy</code> (BSD-3-Clause) on a single GTX 1080 at 60 FPS.
+      </div>
+    </section>
+
+    <section id="scope">
+      <h2>2. Scope &amp; Non-Goals</h2>
+      <div class="card-grid">
+        <div class="card">
+          <h4>In Scope</h4>
+          <ul>
+            <li>Hierarchical 2D layout import (GDSII first, OASIS later) in integer database units (<code>int64</code> DBU).</li>
+            <li>Interactive 3D layer-stack extrusion, cross-section slicing, and process inspection.</li>
+            <li>Real-time DUV/EUV aerial-image synthesis via Vulkan 2D FFT, Zernike aberrations, defocus, NA, and partial coherence (&sigma;).</li>
+            <li>3D voxel photoresist exposure, bake diffusion, dissolution, plasma etch, and deposition simulation.</li>
+            <li>External oracle bridges to Python optics/photonics tools (<code>gdsfactory</code>, <code>prysm</code>, <code>optiland</code>, <code>TorchFDTD</code>, <code>meep</code>).</li>
+            <li>CD (critical dimension), EPE (edge placement error), and focus-exposure matrix (FEM) overlays.</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h4>Explicit Non-Goals</h4>
+          <ul>
+            <li>Replacing foundry-certified DRC/LVS/ERC sign-off engines (use KLayout / Magic / commercial tools).</li>
+            <li>Proprietary foundry PDK compliance or certified sub-2 nm tape-out sign-off.</li>
+            <li>Full-die (26 mm &times; 33 mm) 3D Maxwell FDTD inside the real-time loop.</li>
+            <li>Copying GPL-2.0 source code (e.g., <code>meep</code>) into MIT-licensed DVE.</li>
+            <li>Reimplementing mature multi-element lens optimization solvers inside DVE (delegate to <code>optiland</code> / <code>DeepLens</code>).</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section id="architecture">
+      <h2>3. System Architecture</h2>
+      <p>
+        The workbench splits responsibilities cleanly across three layers: (1) an exact
+        <code>int64</code> layout &amp; process database on the CPU, (2) tile-relative Vulkan
+        compute/render passes on the GPU, and (3) external open-source reference oracles for
+        authoring, validation, and rigorous electromagnetic cross-checks.
+      </p>
+      <div class="diagram-box" role="img" aria-label="DVE Lithography Workbench Architecture Diagram">
+        <svg viewBox="0 0 920 350" width="100%" xmlns="http://www.w3.org/2000/svg" style="font-family: -apple-system, Segoe UI, sans-serif;">
+          <defs>
+            <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#58a6ff"/>
+            </marker>
+            <marker id="arrow-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#3dd9b2"/>
+            </marker>
+          </defs>
+
+          <!-- Column 1: Authoring & External Oracles -->
+          <rect x="16" y="20" width="220" height="310" rx="10" fill="#121a30" stroke="#263458" stroke-width="1.5"/>
+          <text x="126" y="46" fill="#9aa9c7" font-size="11" font-weight="700" text-anchor="middle" letter-spacing="1">EXTERNAL ECOSYSTEM</text>
+
+          <rect x="32" y="64" width="188" height="48" rx="6" fill="#16203a" stroke="#3dd9b2"/>
+          <text x="126" y="85" fill="#e6ecf7" font-size="12.5" font-weight="600" text-anchor="middle">gdsfactory / KLayout</text>
+          <text x="126" y="102" fill="#9aa9c7" font-size="10.5" text-anchor="middle">GDSII / OASIS &middot; PDK &middot; Netlists</text>
+
+          <rect x="32" y="128" width="188" height="48" rx="6" fill="#16203a" stroke="#58a6ff"/>
+          <text x="126" y="149" fill="#e6ecf7" font-size="12.5" font-weight="600" text-anchor="middle">prysm / poppy / optiland</text>
+          <text x="126" y="166" fill="#9aa9c7" font-size="10.5" text-anchor="middle">Pupil, Zernike, PSF Oracles (MIT/BSD)</text>
+
+          <rect x="32" y="192" width="188" height="48" rx="6" fill="#16203a" stroke="#58a6ff"/>
+          <text x="126" y="213" fill="#e6ecf7" font-size="12.5" font-weight="600" text-anchor="middle">TorchFDTD (MIT, CUDA)</text>
+          <text x="126" y="230" fill="#9aa9c7" font-size="10.5" text-anchor="middle">Mask-3D / Metalens Near-Fields</text>
+
+          <rect x="32" y="256" width="188" height="54" rx="6" fill="#16203a" stroke="#f26d6d" stroke-dasharray="5 3"/>
+          <text x="126" y="278" fill="#e6ecf7" font-size="12.5" font-weight="600" text-anchor="middle">meep (GPL-2.0 Subprocess)</text>
+          <text x="126" y="295" fill="#f2a2a2" font-size="10.5" text-anchor="middle">Strict Process Isolation &middot; No Linking</text>
+
+          <!-- Column 2: DVE CPU / Data Layer -->
+          <rect x="280" y="20" width="248" height="310" rx="10" fill="#121a30" stroke="#263458" stroke-width="1.5"/>
+          <text x="404" y="46" fill="#9aa9c7" font-size="11" font-weight="700" text-anchor="middle" letter-spacing="1">DVE CPU / DATA CORE (C++23)</text>
+
+          <rect x="296" y="64" width="216" height="52" rx="6" fill="#16203a" stroke="#3dd9b2"/>
+          <text x="404" y="86" fill="#e6ecf7" font-size="12.5" font-weight="600" text-anchor="middle">LithoLayout (int64 DBU)</text>
+          <text x="404" y="103" fill="#9aa9c7" font-size="10.5" text-anchor="middle">Cells, SREF/AREF, Layers, Local Tiles</text>
+
+          <rect x="296" y="130" width="216" height="52" rx="6" fill="#16203a" stroke="#263458"/>
+          <text x="404" y="152" fill="#e6ecf7" font-size="12.5" font-weight="600" text-anchor="middle">Material &amp; Stack Recipe</text>
+          <text x="404" y="169" fill="#9aa9c7" font-size="10.5" text-anchor="middle">Complex (n + ik), &lambda;, Thickness, Etch Rate</text>
+
+          <rect x="296" y="196" width="216" height="52" rx="6" fill="#16203a" stroke="#263458"/>
+          <text x="404" y="218" fill="#e6ecf7" font-size="12.5" font-weight="600" text-anchor="middle">Sparse Voxel Process Grid</text>
+          <text x="404" y="235" fill="#9aa9c7" font-size="10.5" text-anchor="middle">Brickmaps for Resist, Etch, CMP, Layers</text>
+
+          <rect x="296" y="262" width="216" height="50" rx="6" fill="#16203a" stroke="#263458"/>
+          <text x="404" y="284" fill="#e6ecf7" font-size="12.5" font-weight="600" text-anchor="middle">Editor, Undo &amp; Plugins</text>
+          <text x="404" y="301" fill="#9aa9c7" font-size="10.5" text-anchor="middle">Slicing, Probes, Python/Lua Scripting</text>
+
+          <!-- Column 3: DVE GPU / Vulkan Layer -->
+          <rect x="572" y="20" width="332" height="310" rx="10" fill="#121a30" stroke="#58a6ff" stroke-width="1.5"/>
+          <text x="738" y="46" fill="#58a6ff" font-size="11" font-weight="700" text-anchor="middle" letter-spacing="1">DVE VULKAN COMPUTE &amp; VIEWPORT</text>
+
+          <rect x="590" y="64" width="296" height="48" rx="6" fill="#16203a" stroke="#58a6ff"/>
+          <text x="738" y="85" fill="#e6ecf7" font-size="12.5" font-weight="600" text-anchor="middle">1. Tile Mask Raster &rarr; Complex Field</text>
+          <text x="738" y="102" fill="#9aa9c7" font-size="10.5" text-anchor="middle">Tile-shifted FP32/FP64 &middot; Attenuating / Phase-Shift Mask</text>
+
+          <rect x="590" y="126" width="296" height="50" rx="6" fill="#16203a" stroke="#58a6ff"/>
+          <text x="738" y="148" fill="#e6ecf7" font-size="12.5" font-weight="600" text-anchor="middle">2. Vulkan 2D FFT &amp; Pupil Filter</text>
+          <text x="738" y="165" fill="#9aa9c7" font-size="10.5" text-anchor="middle">Stockham Radix-2/4 &middot; Zernike &middot; Defocus &middot; TE/TM &middot; &sigma;</text>
+
+          <rect x="590" y="190" width="296" height="50" rx="6" fill="#16203a" stroke="#3dd9b2"/>
+          <text x="738" y="212" fill="#e6ecf7" font-size="12.5" font-weight="600" text-anchor="middle">3. Resist Dose, PEB Diffusion &amp; Etch</text>
+          <text x="738" y="229" fill="#9aa9c7" font-size="10.5" text-anchor="middle">Voxel Dissolution &middot; Threshold / Mack Model &middot; Anisotropy</text>
+
+          <rect x="590" y="254" width="296" height="58" rx="6" fill="#16203a" stroke="#263458"/>
+          <text x="738" y="276" fill="#e6ecf7" font-size="12.5" font-weight="600" text-anchor="middle">4. Interactive 3D Viewport &amp; Metrics</text>
+          <text x="738" y="294" fill="#9aa9c7" font-size="10.5" text-anchor="middle">Aerial Heatmaps &middot; CD/EPE Contours &middot; GPU Timestamps</text>
+
+          <!-- Arrows -->
+          <line x1="220" y1="88" x2="294" y2="88" stroke="#3dd9b2" stroke-width="1.8" marker-end="url(#arrow-green)"/>
+          <line x1="220" y1="152" x2="294" y2="152" stroke="#58a6ff" stroke-width="1.8" marker-end="url(#arrow)"/>
+          <line x1="220" y1="216" x2="294" y2="165" stroke="#58a6ff" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arrow)"/>
+          <line x1="220" y1="282" x2="294" y2="173" stroke="#f26d6d" stroke-width="1.4" stroke-dasharray="4 3"/>
+
+          <line x1="512" y1="90" x2="588" y2="90" stroke="#3dd9b2" stroke-width="1.8" marker-end="url(#arrow-green)"/>
+          <line x1="512" y1="156" x2="588" y2="150" stroke="#58a6ff" stroke-width="1.8" marker-end="url(#arrow)"/>
+          <line x1="512" y1="222" x2="588" y2="216" stroke="#3dd9b2" stroke-width="1.8" marker-end="url(#arrow-green)"/>
+
+          <line x1="738" y1="112" x2="738" y2="124" stroke="#58a6ff" stroke-width="1.8" marker-end="url(#arrow)"/>
+          <line x1="738" y1="176" x2="738" y2="188" stroke="#58a6ff" stroke-width="1.8" marker-end="url(#arrow)"/>
+          <line x1="738" y1="240" x2="738" y2="252" stroke="#3dd9b2" stroke-width="1.8" marker-end="url(#arrow-green)"/>
+        </svg>
+      </div>
+    </section>
+
+    <section id="reuse">
+      <h2>4. Existing DVE Assets to Reuse</h2>
+      <p>The following subsystems already exist in DVE and should be extended rather than rewritten:</p>
+      <table>
+        <thead>
+          <tr><th>Subsystem</th><th>Key Files in DVE</th><th>Role in Lithography Stack</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Vulkan RHI &amp; Compute</strong></td>
+            <td><code>include/dve/rhi/device.hpp</code><br /><code>include/dve/rhi/vulkan_device.hpp</code></td>
+            <td>Hosts 2D FFT, pupil filtering, resist diffusion, and GPU timestamp profiling (<code>VkQueryPool</code>).</td>
+          </tr>
+          <tr>
+            <td><strong>Dual Shader Pipeline</strong></td>
+            <td><code>scripts/compile_shaders.py</code><br /><code>cmake/DveSlangShaders.cmake</code></td>
+            <td>Compiles HLSL/Slang compute kernels to SPIR-V via DXC for Vulkan and DXIL/Metal later.</td>
+          </tr>
+          <tr>
+            <td><strong>Sparse Voxel Engine</strong></td>
+            <td><code>include/dve/voxel_object.hpp</code><br /><code>include/dve/voxel_boolean.hpp</code><br /><code>include/dve/voxel_displacement.hpp</code></td>
+            <td>Represents 3D resist exposure, etching, deposition, CMP, and destructive material removal.</td>
+          </tr>
+          <tr>
+            <td><strong>CAD / NURBS / Solid Graphs</strong></td>
+            <td><code>include/dve/editor_exact_cad.hpp</code><br /><code>include/dve/nurbs_*.hpp</code><br /><code>include/dve/solid_graph_asset.hpp</code></td>
+            <td>Supports optical elements, curved waveguides, mirrors, lenses, and parametric chip enclosures.</td>
+          </tr>
+          <tr>
+            <td><strong>Caustic Lens / Lightmask Solver<br /><span class="badge ok">PR #306</span></strong></td>
+            <td><code>include/dve/caustic_lens.hpp</code><br /><code>apps/dve_cook_caustic.cpp</code><br /><code>docs/CAUSTIC_GLASS.md</code></td>
+            <td>Zero-dependency optimal-transport heightfield solver (64&ndash;2048 cells), ray-traced error correction, finite-source blur preview (<code>throw_caustic_picture</code>), and millimetre <code>.stl</code> export. Reused for refractive condenser beam-shaping &amp; illumination pupil masks.</td>
+          </tr>
+          <tr>
+            <td><strong>OpenPBR + ReSTIR (Open)<br /><span class="badge accent">PR #312</span></strong></td>
+            <td><code>include/dve/openpbr_surface.hpp</code><br /><code>shaders/common/openpbr_surface.hlsli</code><br /><code>include/dve/render/openpbr_restir_gpu_executor.hpp</code></td>
+            <td>Unified surface shading &amp; GPU ReSTIR path tracing for macro optical visualization and illumination previews (note: lithography core still uses narrowband complex wave optics).</td>
+          </tr>
+          <tr>
+            <td><strong>Optics &amp; Light Transport</strong></td>
+            <td><code>include/dve/render/optical_scene.hpp</code><br /><code>include/dve/render/caustic_map.hpp</code><br /><code>include/dve/render/caustic_photons.hpp</code><br /><code>include/dve/crystal_optics.hpp</code></td>
+            <td>Geometric ray tracing, refraction, Fresnel, and reference photon accumulation for illumination condensers &amp; macro optics.</td>
+          </tr>
+          <tr>
+            <td><strong>Editor, Scripting &amp; Tests</strong></td>
+            <td><code>docs/V235_FOUNDATIONS.md</code><br /><code>tests/</code> &middot; <code>SOURCE_MANIFEST.sha256</code></td>
+            <td>Undoable authoring operations, plugin registration, Lua automation, and deterministic validation harness.</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section id="gaps">
+      <h2>5. Core Technical Design</h2>
+
+      <h3 id="precision">5.1 Integer Database Units (<code>int64</code> DBU) &amp; Tile-Relative Shifting</h3>
+      <p>
+        Standard <code>float32</code> metre coordinates cannot represent a semiconductor reticle field
+        (<code>26 mm &times; 33 mm</code>) at nanometer resolution without catastrophic rounding:
+        <code>3.3 &times; 10<sup>7</sup></code> dynamic range exhausts <code>FP32</code>'s 24-bit significand.
+      </p>
+      <ul>
+        <li><strong>Canonical layout storage:</strong> Store all polygon vertices, cell origins, and layer thicknesses in <strong><code>int64_t</code> database units</strong> (default: <code>1 DBU = 1 pm</code> or <code>0.1 nm</code>, matching GDSII/OASIS conventions).</li>
+        <li><strong>Tile-relative GPU dispatch:</strong> Before rasterizing or simulating an optical window (e.g., <code>2 &mu;m &times; 2 &mu;m</code> or <code>4 &mu;m &times; 4 &mu;m</code>), subtract the tile's <code>int64_t</code> origin on the CPU and convert only local offsets to <code>float</code>/<code>double</code>.</li>
+        <li><strong>Coordinate invariant:</strong> Never store absolute die coordinates inside GPU vertex buffers or compute constants.</li>
+      </ul>
+      <pre><code>struct LithoDbuPoint {
+    std::int64_t x{}; // database units (e.g. 1 DBU = 1 nm or 1 pm)
+    std::int64_t y{};
+};
+
+struct LithoTileOrigin {
+    std::int64_t x{};
+    std::int64_t y{};
+    double metersPerDbu{1.0e-9}; // 1 nm/DBU default
+
+    [[nodiscard]] constexpr double to_local_nm(LithoDbuPoint p) const noexcept {
+        return static_cast<double>(p.x - x) * (metersPerDbu * 1.0e9);
+    }
+};</code></pre>
+
+      <h3 id="layout-io">5.2 GDSII / OASIS Ingestion &amp; Hierarchical Instancing</h3>
+      <ul>
+        <li><strong>Phase 1 format:</strong> Implement a clean, dependency-free C++23 <strong>GDSII binary reader/writer</strong> supporting <code>HEADER</code>, <code>BGNSTR</code>, <code>BOUNDARY</code>, <code>PATH</code>, <code>SREF</code>, <code>AREF</code>, <code>LAYER</code>, <code>DATATYPE</code>, and <code>UNITS</code>.</li>
+        <li><strong>Spatial tiling:</strong> Flatten only polygons intersecting the active simulation tile (plus optical halo margin of <code>~3 &lambda; / NA</code>) using cell bounding-box culling &mdash; never eagerly flatten an entire die.</li>
+        <li><strong>OASIS &amp; Booleans:</strong> Add OASIS reading in a later phase, or accept preprocessed tiles from <code>gdsfactory</code> / KLayout via JSON/binary tile dumps during early bring-up.</li>
+        <li><strong>Layer Stack Table:</strong> Map <code>(layer, datatype)</code> pairs to physical process properties: thickness (nm), z-elevation (nm), complex refractive index <code>(n, k)</code> at the active wavelength &lambda;, etch selectivity, and display color.</li>
+      </ul>
+
+      <h3 id="fft">5.3 Vulkan 2D Complex FFT Compute Primitive</h3>
+      <p>
+        DVE currently lacks a GPU FFT. Adding a reusable, engine-level <strong>2D complex FFT</strong>
+        (power-of-two sizes: <code>256&times;256</code>, <code>512&times;512</code>, <code>1024&times;1024</code>,
+        <code>2048&times;2048</code>) unlocks Fourier optics, pupil filtering, angular-spectrum propagation,
+        and Hopkins imaging &mdash; and also benefits future audio/ocean/bloom passes.
+      </p>
+      <ul>
+        <li><strong>Representation:</strong> <code>RG32Float</code> (<code>float2</code> complex <code>(re, im)</code>) ping-pong storage buffers/textures for GTX 1080 throughput. Support optional <code>FP64</code> CPU reference for exact numerical verification.</li>
+        <li><strong>Algorithm:</strong> Stockham auto-sort radix-2/radix-4 separable row-pass + column-pass compute shaders using workgroup shared memory (LDS) so a <code>512&times;512</code> transform completes in a single row dispatch + single column dispatch (zero bit-reversal pass).</li>
+        <li><strong>Memory budget (GTX 1080, 8 GB VRAM):</strong> A single <code>1024&times;1024</code> complex <code>FP32</code> buffer is only <strong>8 MB</strong>; ping-pong + pupil + aerial intensity uses &lt; 64 MB total.</li>
+      </ul>
+
+      <h3 id="imaging">5.4 Lithography Imaging Pipeline (Abbe &rarr; Hopkins TCC)</h3>
+      <p>
+        Unlike RGB PBR rendering, projection lithography models <strong>monochromatic/narrowband
+        polarized diffraction</strong> through a band-limited pupil:
+      </p>
+      <div class="math-block">
+        I(x, y) = &Sigma;<sub>s</sub> w<sub>s</sub> &middot; | F<sup>&minus;1</sup>{ P(f<sub>x</sub>, f<sub>y</sub>) &middot; exp(i &middot; W(f<sub>x</sub>, f<sub>y</sub>; &Delta;z)) &middot; F{ M(x, y) &middot; exp(i &middot; 2&pi; s &middot; x) } } |<sup>2</sup>
+      </div>
+      <ul>
+        <li><strong>Mask field <code>M(x,y)</code>:</strong> Complex transmission (<code>1.0</code> clear, <code>0.0</code> Chrome/opaque, or phase-shifted <code>&minus;t&middot;exp(i&pi;)</code> for attPSM / alternating PSM).</li>
+        <li><strong>Pupil <code>P(f)</code>:</strong> Circular aperture bounded by numerical aperture <code>NA / &lambda;</code>, with optional central obscuration (for reflective EUV optics) and apodization.</li>
+        <li><strong>Wavefront aberration <code>W(f; &Delta;z)</code>:</strong> Noll/ANSI-indexed <strong>Zernike polynomial</strong> phase map plus defocus term <code>&Delta;z</code> (supporting live focus sweeps and Through-Focus FEM plots).</li>
+        <li><strong>Partial coherence (Abbe source sum):</strong> Sum intensity incoherently over discrete source points <code>(s<sub>x</sub>, s<sub>y</sub>)</code> (conventional disk, annular, dipole, quadrupole). Phase 2b adds <strong>Hopkins TCC</strong> (SVD eigenmode sum) for faster large-source evaluation.</li>
+        <li><strong>Vector / polarization extension:</strong> Split <code>E<sub>x</sub>, E<sub>y</sub>, E<sub>z</sub></code> components for high-NA (&ge; 0.9) immersion ArF (193 nm) and EUV (13.5 nm) oblique chief-ray shadowing.</li>
+      </ul>
+
+      <h3 id="voxel-process">5.5 3D Voxel Resist, Bake, Etch &amp; Deposition Twin</h3>
+      <p>
+        This is where DVE stands apart from 2D mask viewers. Map the computed 2D/3D aerial dose
+        directly onto DVE's sparse voxel brickmap:
+      </p>
+      <ol>
+        <li><strong>Exposure:</strong> Convert 3D aerial image intensity <code>I(x,y,z)</code> &times; exposure time into latent inhibitor concentration (Dill ABC model) per voxel.</li>
+        <li><strong>Post-Exposure Bake (PEB):</strong> Run a 3D separable Gaussian blur compute pass (Fickian acid diffusion length &sigma;<sub>PEB</sub>).</li>
+        <li><strong>Development:</strong> Compute dissolution rate <code>R(m)</code> (constant threshold first, Mack kinetic model second) and step voxel erosion / removal through DVE's voxel mutation API.</li>
+        <li><strong>Etch &amp; Deposition:</strong> Apply anisotropic vertical + isotropic lateral etch rates per material ID, producing true 3D sidewall profiles (undercut, foot, taper, standing waves) sliceable live in the viewport.</li>
+      </ol>
+
+      <h3 id="caustic-bridge">5.6 Extending PR #306 (<code>caustic_lens.hpp</code>) for Lithography Optics</h3>
+      <p>
+        The existing optimal-transport solver in <code>caustic_lens.hpp</code> (merged in PR #306)
+        solves the <em>geometric</em> inverse problem: finding a smooth refractive heightfield
+        <code>depth(x,y)</code> that maps uniform collimated/point light to any target intensity map
+        <code>CausticPicture</code> without folds or steps. Three targeted upgrades turn it into a
+        lithography-grade illumination &amp; phase-mask primitive:
+      </p>
+      <ul>
+        <li><strong>Source-pupil &amp; beam-shaping targets:</strong> Feed annular, dipole, quadrupole, or custom freeform EUV/DUV illumination maps into <code>make_caustic_lens()</code> to synthesize refractive condenser diffusers and homogenizers.</li>
+        <li><strong>Exact <code>double</code> &amp; wavelength dispersion:</strong> Replace <code>float</code> heightfield IOR with wavelength-specific <code>(n(&lambda;), k(&lambda;))</code> and <code>int64</code>/<code>double</code> pitch so micro-optical arrays and Fresnel lenses don't lose sub-micron accuracy.</li>
+        <li><strong>Wave-optics handoff:</strong> Convert the solved <code>CausticLens::depth</code> array directly into a complex phase screen <code>exp(i &middot; 2&pi; &middot; (n &minus; 1) &middot; depth / &lambda;)</code> to feed into the new Vulkan <strong>2D FFT</strong> propagator &mdash; validating geometric caustic predictions against full diffraction (Fresnel/angular spectrum).</li>
+      </ul>
+    </section>
+
+    <section id="ecosystem">
+      <h2>6. Useful Repositories &amp; License Boundaries</h2>
+      <p>
+        Actionable shortlist from the repositories you starred and forked on <strong>2026-12-30</strong>
+        (plus companion links to your forks on <code>HiroSakuraba/*</code>), mapped directly to DVE
+        phases and MIT license boundaries:
+      </p>
+
+      <h3>6.1 Core Lithography, Optics &amp; Photonics (Direct Use / Reference)</h3>
+      <table>
+        <thead>
+          <tr><th>Repository &amp; Fork</th><th>Lang / License</th><th>Phase</th><th>Integration Policy</th><th>Why It's Useful for DVE</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>
+              <strong><a href="https://github.com/gdsfactory/gdsfactory" target="_blank" rel="noopener">gdsfactory/gdsfactory</a></strong><br />
+              <span style="font-size:12px;color:var(--muted);">Fork: <a href="https://github.com/HiroSakuraba/gdsfactory" target="_blank" rel="noopener">HiroSakuraba/gdsfactory</a> &middot; &starf; 1,158</span>
+            </td>
+            <td>Python<br /><span class="badge ok">Apache-2.0</span></td>
+            <td><span class="badge ok">Phase 1</span></td>
+            <td>Companion authoring &amp; test-layout generator</td>
+            <td>Generates PDK cells, photonic waveguides, metalenses, and GDSII test fixtures for DVE's <code>int64</code> DBU tile loader.</td>
+          </tr>
+          <tr>
+            <td>
+              <strong><a href="https://github.com/brandondube/prysm" target="_blank" rel="noopener">brandondube/prysm</a></strong><br />
+              <span style="font-size:12px;color:var(--muted);">Fork: <a href="https://github.com/HiroSakuraba/prysm" target="_blank" rel="noopener">HiroSakuraba/prysm</a> &middot; &starf; 382</span>
+            </td>
+            <td>Python<br /><span class="badge ok">MIT</span></td>
+            <td><span class="badge accent">Phase 2</span></td>
+            <td>Direct math/algorithm reference &amp; Python oracle</td>
+            <td>Zernike/Forbes polynomials, PSF/MTF, thin-film optics, wavefront &amp; detector modeling. Primary reference oracle for the Vulkan 2D FFT imaging pass.</td>
+          </tr>
+          <tr>
+            <td>
+              <strong><a href="https://github.com/spacetelescope/poppy" target="_blank" rel="noopener">spacetelescope/poppy</a></strong><br />
+              <span style="font-size:12px;color:var(--muted);">Fork: <a href="https://github.com/HiroSakuraba/poppy" target="_blank" rel="noopener">HiroSakuraba/poppy</a> &middot; &starf; 298</span>
+            </td>
+            <td>Python<br /><span class="badge ok">BSD-3</span></td>
+            <td><span class="badge accent">Phase 2</span></td>
+            <td>Python validation oracle</td>
+            <td>Cross-check Fresnel/Fraunhofer propagation and obscured pupil aperture PSFs against DVE's FFT output.</td>
+          </tr>
+          <tr>
+            <td>
+              <strong><a href="https://github.com/optiland/optiland" target="_blank" rel="noopener">optiland/optiland</a></strong><br />
+              <span style="font-size:12px;color:var(--muted);">Fork: <a href="https://github.com/HiroSakuraba/optiland" target="_blank" rel="noopener">HiroSakuraba/optiland</a> &middot; &starf; 1,226</span>
+            </td>
+            <td>Python<br /><span class="badge ok">MIT</span></td>
+            <td><span class="badge accent">Phase 2&ndash;4</span></td>
+            <td>Design companion / ray-trace reference</td>
+            <td>Multi-element projection lens design, multilayer coatings, polarization, scattering, and differentiable ray tracing via PyTorch.</td>
+          </tr>
+          <tr>
+            <td>
+              <strong><a href="https://github.com/vccimaging/DeepLens" target="_blank" rel="noopener">vccimaging/DeepLens</a></strong><br />
+              <span style="font-size:12px;color:var(--muted);">Fork: <a href="https://github.com/HiroSakuraba/DeepLens" target="_blank" rel="noopener">HiroSakuraba/DeepLens</a> &middot; &starf; 806</span>
+            </td>
+            <td>Python<br /><span class="badge ok">Apache-2.0</span></td>
+            <td><span class="badge">Phase 4</span></td>
+            <td>Reference / offline optimization</td>
+            <td>Differentiable ray-wave hybrid lens modeling and surrogate PSF networks for end-to-end imaging experiments.</td>
+          </tr>
+          <tr>
+            <td>
+              <strong><a href="https://github.com/mjhoptics/ray-optics" target="_blank" rel="noopener">mjhoptics/ray-optics</a></strong><br />
+              <span style="font-size:12px;color:var(--muted);">Fork: <a href="https://github.com/HiroSakuraba/ray-optics" target="_blank" rel="noopener">HiroSakuraba/ray-optics</a> &middot; &starf; 443</span>
+            </td>
+            <td>Python<br /><span class="badge ok">BSD-3</span></td>
+            <td><span class="badge accent">Phase 2</span></td>
+            <td>Reference / geometric cross-check</td>
+            <td>Classical sequential geometric ray tracing for condenser, relay, and projection lens assemblies.</td>
+          </tr>
+          <tr>
+            <td>
+              <strong><a href="https://github.com/hyoseokp/TorchFDTD" target="_blank" rel="noopener">hyoseokp/TorchFDTD</a></strong><br />
+              <span style="font-size:12px;color:var(--muted);">Fork: <a href="https://github.com/HiroSakuraba/TorchFDTD" target="_blank" rel="noopener">HiroSakuraba/TorchFDTD</a> &middot; &starf; 49</span>
+            </td>
+            <td>Python / CUDA<br /><span class="badge ok">MIT</span></td>
+            <td><span class="badge">Phase 4</span></td>
+            <td>External CUDA solver (optional near-field import)</td>
+            <td>Differentiable GPU FDTD for small Mask-3D / metalens tiles; export complex near-fields back into DVE's wave-optics propagator.</td>
+          </tr>
+          <tr>
+            <td>
+              <strong><a href="https://github.com/LuxCoreRender/LuxCore" target="_blank" rel="noopener">LuxCoreRender/LuxCore</a></strong><br />
+              <span style="font-size:12px;color:var(--muted);">Fork: <a href="https://github.com/HiroSakuraba/LuxCore" target="_blank" rel="noopener">HiroSakuraba/LuxCore</a> &middot; &starf; 1,396</span>
+            </td>
+            <td>C++<br /><span class="badge ok">Apache-2.0</span></td>
+            <td><span class="badge warn">Phase 2&ndash;3</span></td>
+            <td>C++ light-transport reference</td>
+            <td>Spectral dispersion (Cauchy/Sellmeier, Abbe number), BDPT, caustics, and volumetric scattering for extending <code>optical_scene.hpp</code> &amp; <code>caustic_lens.hpp</code>.</td>
+          </tr>
+          <tr>
+            <td>
+              <strong><a href="https://github.com/AcademySoftwareFoundation/OpenPBR" target="_blank" rel="noopener">AcademySoftwareFoundation/OpenPBR</a></strong><br />
+              <span style="font-size:12px;color:var(--muted);">Fork: <a href="https://github.com/HiroSakuraba/OpenPBR" target="_blank" rel="noopener">HiroSakuraba/OpenPBR</a> &middot; &starf; 899</span>
+            </td>
+            <td>Spec / Ref<br /><span class="badge ok">Apache-2.0</span></td>
+            <td><span class="badge">Viewport</span></td>
+            <td>Shading specification target (aligns w/ open PR #312)</td>
+            <td>Unifies clear-coat, thin-film interference, transmission, and sheen lobes for optical-bench &amp; crystal visualization.</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h3>6.2 External Oracles Requiring Strict License Isolation</h3>
+      <table>
+        <thead>
+          <tr><th>Repository &amp; Fork</th><th>Lang / License</th><th>Integration Policy</th><th>Boundary Rule</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>
+              <strong><a href="https://github.com/NanoComp/meep" target="_blank" rel="noopener">NanoComp/meep</a></strong><br />
+              <span style="font-size:12px;color:var(--muted);">Fork: <a href="https://github.com/HiroSakuraba/meep" target="_blank" rel="noopener">HiroSakuraba/meep</a> &middot; &starf; 1,905</span>
+            </td>
+            <td>C++ / Python<br /><span class="badge danger">GPL-2.0</span></td>
+            <td><strong>External subprocess ONLY</strong></td>
+            <td>Rigorous Maxwell FDTD oracle (with GPU acceleration). <strong>Never link into or copy code into MIT-licensed DVE</strong>; exchange data strictly via HDF5/NPY/binary field files.</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="callout">
+        <strong class="label">Recommended Starting Combo</strong>
+        For the smallest useful vertical slice, install only <strong><code>gdsfactory</code></strong> (generate
+        test GDSII tiles) and <strong><code>prysm</code></strong> (verify DVE's Vulkan 2D FFT aerial
+        images against an MIT Python oracle), and keep <strong><code>caustic_lens.hpp</code></strong>
+        (from PR #306) as DVE's built-in inverse refractive beam-shaper.
+      </div>
+    </section>
+
+    <section id="roadmap">
+      <h2>7. Phased Implementation Roadmap</h2>
+
+      <div class="card" style="margin-bottom: 14px;">
+        <div class="phase-header">
+          <span class="phase-title">Phase 1 &mdash; Layout Core &amp; 3D Layer Stack Viewer</span>
+          <span class="badge ok">Foundation &middot; ~1–2 weeks</span>
+        </div>
+        <p>
+          Add <code>int64_t</code> DBU coordinate primitives, a minimal C++23 GDSII reader,
+          cell bounding-box culling, and a layer-stack recipe (<code>(layer, datatype) &rarr; thickness, z, n, k</code>).
+          Render extruded 3D chip tiles inside the existing DVE editor/player with interactive Z-slicing.
+          Generate test fixtures with <code>gdsfactory</code>.
+        </p>
+      </div>
+
+      <div class="card" style="margin-bottom: 14px;">
+        <div class="phase-header">
+          <span class="phase-title">Phase 2 &mdash; Vulkan 2D FFT &amp; Interactive Aerial-Image Simulator</span>
+          <span class="badge accent">Core Physics &middot; ~2–3 weeks</span>
+        </div>
+        <p>
+          Implement a reusable Stockham radix-2/4 <strong>Vulkan 2D complex FFT</strong> compute module
+          plus a CPU <code>FP64</code> reference. Build the Abbe partial-coherence imaging pipeline
+          (mask raster &rarr; FFT &rarr; pupil + Zernike + defocus &rarr; IFFT &rarr; accumulate intensity).
+          Add live sliders for <code>&lambda;</code>, <code>NA</code>, <code>&sigma;</code>, defocus, and
+          dose threshold with CD/EPE contour overlays. Validate against <code>prysm</code>.
+        </p>
+      </div>
+
+      <div class="card" style="margin-bottom: 14px;">
+        <div class="phase-header">
+          <span class="phase-title">Phase 3 &mdash; 3D Voxel Resist, PEB Diffusion &amp; Etch Twin</span>
+          <span class="badge warn">DVE Differentiator &middot; ~2–3 weeks</span>
+        </div>
+        <p>
+          Feed the 3D aerial-dose stack into a sparse voxel brickmap. Add Dill exposure, separable 3D
+          PEB Gaussian diffusion compute pass, threshold/Mack dissolution, and anisotropic etch/deposition
+          passes. Visualize 3D sidewalls, line-edge roughness, and standing waves with live cutaway planes.
+        </p>
+      </div>
+
+      <div class="card">
+        <div class="phase-header">
+          <span class="phase-title">Phase 4 &mdash; High-NA Polarization, Hopkins TCC &amp; FDTD Bridge</span>
+          <span class="badge">Advanced &middot; Ongoing</span>
+        </div>
+        <p>
+          Upgrade imaging with Hopkins TCC eigenmode decomposition (10&times; faster for large source shapes),
+          TE/TM vector interference for high-NA immersion and EUV, and an import/export bridge for
+          <code>TorchFDTD</code> (MIT) / <code>meep</code> (GPL-2.0 subprocess) complex near-field slices
+          to capture Mask-3D shadowing effects.
+        </p>
+      </div>
+    </section>
+
+    <section id="modules">
+      <h2>8. Proposed Module Layout</h2>
+      <p>Keep lithography opt-in behind a clean CMake flag (<code>DVE_BUILD_LITHO</code>) so default game-engine builds remain lightweight:</p>
+      <pre><code>include/dve/litho/
+  litho_units.hpp          # int64_t DBU coordinates, tile-relative shifts, wavelength/NA helpers
+  litho_layout.hpp         # Hierarchical Cell, SREF/AREF, Boundary, Path, LayerMap
+  litho_gdsii.hpp          # Minimal dependency-free GDSII binary reader/writer
+  litho_stack.hpp          # Layer-to-process stack (thickness, z, complex n+ik, etch rate)
+  litho_imaging.hpp        # Pupil, Zernike aberration, Abbe/Hopkins parameters, CPU FP64 oracle
+  litho_process.hpp        # Dill exposure, PEB diffusion, resist development &amp; etch settings
+
+src/litho/
+  litho_gdsii.cpp
+  litho_layout.cpp
+  litho_imaging_cpu.cpp    # Deterministic FP64 reference (unit-test &amp; Python parity oracle)
+  litho_gpu_fft.cpp        # Reusable Vulkan 2D complex FFT driver (ping-pong buffers + timestamps)
+  litho_gpu_imaging.cpp    # Tile mask raster -> FFT -> pupil -> IFFT -> aerial intensity + CD/EPE
+  litho_gpu_process.cpp    # 3D voxel resist exposure / PEB / dissolution / etch compute passes
+
+shaders/litho/
+  fft2d_stockham.hlsl      # Shared-memory radix-2/4 Stockham row/col compute pass
+  litho_mask_raster.hlsl   # Local-origin polygon/mask -> complex transmission field
+  litho_pupil_filter.hlsl  # NA aperture, central obscuration, Zernike phase, defocus, shift
+  litho_aerial_accum.hlsl  # Source-point incoherent sum + threshold/CD/EPE contour output
+  litho_resist_peb.hlsl    # 3D separable Gaussian PEB diffusion &amp; Mack dissolution
+
+tests/
+  test_litho_gdsii.cpp
+  test_litho_fft2d_gpu.cpp # GPU FP32 FFT vs CPU FP64 reference (rel L2 error &lt; 1e-5)
+  test_litho_imaging.cpp   # Doublet/grating/contact-hole aerial images vs prysm fixtures
+scripts/
+  litho_prysm_oracle.py    # Offline Python generator for reference aerial-image CSV/NPY fixtures</code></pre>
+    </section>
+
+    <section id="validation">
+      <h2>9. Testing &amp; GTX 1080 Performance Targets</h2>
+      <p>
+        Use DVE's existing <code>DVE_REQUIRE_VULKAN=1</code>, <code>DVE_VULKAN_VALIDATION=1</code>, and
+        <code>VkQueryPool</code> hardware timestamp profiling (<code>DVE_GPU_TIMESTAMPS=1</code>) on the
+        local <strong>NVIDIA GeForce GTX 1080 (8 GB, Vulkan 1.4.312)</strong>:
+      </p>
+      <table>
+        <thead>
+          <tr><th>Benchmark / Test Gate</th><th>Resolution / Size</th><th>Accuracy Gate</th><th>GTX 1080 Target</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>GDSII Round-Trip &amp; Tiling</strong></td>
+            <td>Synthetic <code>gdsfactory</code> cell hierarchy (100k+ polys)</td>
+            <td>Bit-exact <code>int64_t</code> DBU preservation; zero FP32 drift across 33 mm field</td>
+            <td>&lt; 25 ms tile cull</td>
+          </tr>
+          <tr>
+            <td><strong>Vulkan 2D Complex FFT</strong></td>
+            <td><code>512&times;512</code> / <code>1024&times;1024</code> <code>RG32F</code></td>
+            <td>Relative L<sub>2</sub> error &lt; <code>10<sup>&minus;5</sup></code> vs CPU FP64 DFT/FFT</td>
+            <td>&lt; 0.35 ms (512) / &lt; 1.2 ms (1024)</td>
+          </tr>
+          <tr>
+            <td><strong>Abbe Aerial Image (16 source pts)</strong></td>
+            <td><code>512&times;512</code> tile, 193 nm / 13.5 nm</td>
+            <td>MAE &lt; <code>10<sup>&minus;3</sup></code> normalized intensity vs <code>prysm</code> oracle</td>
+            <td>&lt; 8 ms (interactive 60+ FPS)</td>
+          </tr>
+          <tr>
+            <td><strong>3D Voxel Resist + PEB + Etch</strong></td>
+            <td><code>256&times;256&times;128</code> voxel volume (8.4M voxels)</td>
+            <td>Monotonic dissolution, mass conservation, sidewall sanity vs analytic threshold</td>
+            <td>&lt; 10 ms per process step</td>
+          </tr>
+        </tbody>
+      </table>
+      <div class="callout warn">
+        <strong class="label">Precision Reminder for GTX 1080 (Pascal)</strong>
+        Pascal GPUs have weak native <code>FP64</code> throughput (1:32 ratio vs <code>FP32</code>).
+        Keep GPU compute passes in <code>FP32</code> using tile-relative shifted coordinates and reserve
+        <code>FP64</code> for CPU reference oracles and unit tests.
+      </div>
+    </section>
+
+    <section id="risks">
+      <h2>10. Risks &amp; Open Questions</h2>
+      <ul>
+        <li><strong>Coherence &amp; performance scaling:</strong> Naive Abbe summation scales linearly with source-point count. For large annular/freeform EUV sources, Hopkins TCC SVD eigenmodes (top 8&ndash;16 kernels) will be needed to stay interactive at <code>1024&times;1024</code>.</li>
+        <li><strong>Mask-3D effects at EUV (13.5 nm):</strong> Thin-mask Kirchhoff approximation misses oblique shadowing and phase errors on EUV reflective absorbers. Keep an explicit flag/overlay noting when Thin-Mask is active vs imported FDTD near-fields.</li>
+        <li><strong>Complex polygon rasterization:</strong> Anti-aliased sub-pixel mask rasterization is critical so small CD sweeps (1 nm steps) don't jump in discrete pixel increments. Use analytical 2D coverage (exact polygon-to-pixel area or supersampled MSAA resolve) before the forward FFT.</li>
+        <li><strong>Repo hygiene:</strong> Keep GPL-2.0 tools (<code>meep</code>) strictly outside the build graph and document subprocess CLI boundaries in <code>third_party/notices/manifest.json</code> if ever invoked from scripts.</li>
+      </ul>
+    </section>
+
+    <footer>
+      Destructible Voxel Engine (DVE) &middot; MIT License &middot; Lithography &amp; Photonics Design Document (Draft v0.1) &middot;
+      Saved offline to <code>docs/lithography_workbench_design.html</code>.
+    </footer>
+  </main>
+</div>
+</body>
+</html>

@@ -1,3 +1,4 @@
+#include "dve/beam_lighting.hpp"
 #include "dve/editor_native.hpp"
 #include "editor_native_long_job.hpp"
 #include "dve/editor_exact_cad.hpp"
@@ -2084,7 +2085,11 @@ void NativeEditorController::refresh_menu_state() noexcept {
             enabled("polygon.import", (model || extension == ".dmesh") && !playActive,
                     playActive ? "Stop Play or Simulate before importing."
                                : "Select an OBJ, glTF, GLB or DMESH model in the Assets panel first.");
-            { const auto reason = picture_glass_disabled_reason(); enabled("glass.from_picture", reason.empty(), reason); }
+            { const auto reason = picture_glass_disabled_reason(); enabled("glass.from_picture", reason.empty(), reason); enabled("inverse.mask", reason.empty(), reason);
+              enabled("inverse.lantern", reason.empty(), reason);
+              enabled("inverse.engrave", reason.empty(), reason);
+              enabled("inverse.shadow", reason.empty(), reason);
+              enabled("inverse.litho", reason.empty(), reason); }
             enabled("polygon.import_exact", asset && is_exact_cad_source(asset->relativePath) && !playActive,
                     playActive ? "Stop Play or Simulate before importing."
                                : "Select a STEP, BREP or OpenUSD B-rep (.usda) file in the Assets panel first.");
@@ -2119,8 +2124,15 @@ void NativeEditorController::refresh_menu_state() noexcept {
         enabled("audio.import", false, kAudioImportUnavailable);
         for (std::string_view id : {"create.polygon", "polygon.create_plane",
                                     "create.deformable_ground", "create.carving_stock",
-                                    "create.vfx_emitter", "create.engine_audio"})
+                                    "create.vfx_emitter", "create.engine_audio",
+                                    "create.openpbr_material", "create.material_painter",
+                                    "create.restir_path_tracer", "create.weighted_camera",
+                                    "create.whitewater_emitter", "create.terrain_locomotion",
+                                    "create.gaussian_splat_lod", "create.fireworks_emitter",
+                                    "create.xpbd_cloth"})
             enabled(id, !playActive && workspace_.mode() == EditorMode::Edit, kCreatePolygonBlocked);
+        enabled("material.studio_painter_undo", materialStudio_.can_undo(), "No Material Studio brush stroke to undo.");
+        enabled("material.studio_painter_redo", materialStudio_.can_redo(), "No Material Studio brush stroke to redo.");
         const std::string joinReason = voxel_join_disabled_reason();
         enabled("voxel.join", joinReason.empty(), joinReason);
         const std::string joinBlocked = voxelJoin_.blocked_reason(workspace_.document());
@@ -3567,6 +3579,19 @@ void NativeEditorController::commit_text_edit() {
         (void)commit_exact_tube_text();
         return;
     }
+    if (kind == TextEditKind::BeamLighting) {
+        player::BeamLighting rig;
+        std::error_code ec;
+        if (projectRoot_.empty() || (std::filesystem::exists(rig.file(projectRoot_),ec) && !rig.load(projectRoot_)))
+            textEdit_.error="Cannot read project lighting.";
+        else if (!rig.parse(textEdit_.objectId,textEdit_.buffer))
+            textEdit_.error=textEdit_.objectId ? "Enter XYZ, direction XYZ, power RGB, width, range or off." : "Enter 0 or 1 followed by density (0.0001 to 2).";
+        else if (!rig.save(projectRoot_)) textEdit_.error="Could not save beam_lighting.txt.";
+        else { textEdit_={}; set_status("Lighting saved. Relaunch the Vulkan player to preview.",false); return; }
+        textEdit_.replaceOnNextInput=true;
+        set_status(textEdit_.error,true); return;
+    }
+    if (kind == TextEditKind::InverseMask) { (void)commit_inverse_mask(); return; }
     if (kind == TextEditKind::PictureGlass) {
         (void)commit_picture_glass_text();
         return;
@@ -7353,6 +7378,38 @@ bool NativeEditorController::dispatch_action(std::string_view actionId) {
             if(object && object->is_nurbs()) {set_status("Use NURBS controls or Bake to New Polygon before polygon editing",true);return false;}
         }
     }
+    if (actionId == "inverse.lantern" || actionId == "inverse.engrave") {
+        if (!open_picture_glass(true)) return false;
+        const bool lamp = actionId == "inverse.lantern";
+        textEdit_.buffer = lamp ? "lantern 96 16 80 2" : "engrave 192 12 4 240 6";
+        set_status(lamp ? "Lantern | size 32-128, diameter cm, wall distance cm, two-light separation mm (0 for one)."
+                        : "Engraving | size 32-256, width cm, cut depth mm, light azimuth and elevation in degrees.", false, 0.0F);
+        return true;
+    }
+    if (actionId == "inverse.shadow" || actionId == "inverse.litho") {
+        if (!open_picture_glass(true)) return false;
+        const bool shadow = actionId == "inverse.shadow";
+        textEdit_.buffer = shadow ? "shadow 64 20" : "litho 128 15 0.8 3.2 1.2";
+        set_status(shadow ? "Shadow | size 32-96, width cm, optional second filename from the same folder. Bright pixels cast shadow."
+                          : "Lithophane | size 32-256, width cm, thin mm, thick mm, absorption per mm.", false, 0.0F);
+        return true;
+    }
+    if (actionId.size()==6 && actionId.substr(0,5)=="beam." && actionId[5]>='0' && actionId[5]<='8') {
+        player::BeamLighting rig;
+        std::error_code ec;
+        if (projectRoot_.empty() || !std::filesystem::is_directory(projectRoot_,ec)) {
+            set_status("Open a project before editing caustics.",true); return false;
+        }
+        if (std::filesystem::exists(rig.file(projectRoot_),ec) && !rig.load(projectRoot_)) {
+            set_status("Check beam_lighting.txt before editing.",true); return false;
+        }
+        const unsigned index=actionId[5]-'0';
+        begin_text_edit(TextEditKind::BeamLighting,index,rig.row(index));
+        set_status(index ? "Position XYZ, direction XYZ, power RGB, width and range in metres. Example 0 1 0 1 0 0 8 2 1 0.01 5 or off"
+                         : "Sun caustics (0 or 1) and fog density (0.0001 to 2). Example 1 0.045",false,0.F);
+        return true;
+    }
+    if (actionId == "inverse.mask") return open_picture_glass(true);
     if (actionId == "glass.from_picture") return open_picture_glass();
     if (actionId == "polygon.create_exact_tube") return dispatch_exact_tube_action(actionId);
     if (actionId.starts_with("nurbs.")) return dispatch_nurbs_action(actionId);
@@ -8596,20 +8653,66 @@ camera_menu_dispatch_complete:
         set_status(actionId == "create.empty" ? "Created empty object" : "Created voxel object");
         return true;
     }
+    if (actionId == "material.studio_designer_brick" || actionId == "material.studio_designer_metal" ||
+        actionId == "material.studio_designer_wood" || actionId == "material.studio_designer_fabric") {
+        const MaterialStudioRecipe recipe =
+            actionId == "material.studio_designer_metal"  ? MaterialStudioRecipe::BrushedMetal
+          : actionId == "material.studio_designer_wood"   ? MaterialStudioRecipe::WeatheredWood
+          : actionId == "material.studio_designer_fabric" ? MaterialStudioRecipe::FabricWeave
+                                                          : MaterialStudioRecipe::BrickWall;
+        materialStudio_.load_designer_recipe(recipe);
+        const auto& out = materialStudio_.evaluate_designer(128U);
+        set_status("Material Studio evaluated " + std::to_string(out.width) + "x" +
+                   std::to_string(out.height) + " PBR texture set");
+        return true;
+    }
+    if (actionId == "material.studio_painter_undo") {
+        if (!materialStudio_.undo()) { set_status("Nothing to undo in Material Studio", true); return false; }
+        set_status("Undid Material Studio brush/layer step");
+        return true;
+    }
+    if (actionId == "material.studio_painter_redo") {
+        if (!materialStudio_.redo()) { set_status("Nothing to redo in Material Studio", true); return false; }
+        set_status("Redid Material Studio brush/layer step");
+        return true;
+    }
     if (actionId == "create.deformable_ground" || actionId == "create.carving_stock" ||
-        actionId == "create.vfx_emitter" || actionId == "create.engine_audio") {
+        actionId == "create.vfx_emitter" || actionId == "create.engine_audio" ||
+        actionId == "create.openpbr_material" || actionId == "create.material_painter" ||
+        actionId == "create.restir_path_tracer" || actionId == "create.weighted_camera" ||
+        actionId == "create.whitewater_emitter" || actionId == "create.terrain_locomotion" ||
+        actionId == "create.gaussian_splat_lod" || actionId == "create.fireworks_emitter" ||
+        actionId == "create.xpbd_cloth") {
         if (workspace_.mode() != EditorMode::Edit || playSession_.active()) {
             set_status(std::string(kCreatePolygonBlocked), true);
             return false;
         }
-        const char* name = actionId == "create.deformable_ground" ? "Deformable Ground"
-                         : actionId == "create.carving_stock"     ? "Carving Stock"
-                         : actionId == "create.vfx_emitter"       ? "GPU Particle Emitter"
-                                                                  : "Engine Audio Emitter";
-        const char* compType = actionId == "create.deformable_ground" ? "dve.deformable_ground"
-                             : actionId == "create.carving_stock"     ? "dve.carving_stock"
-                             : actionId == "create.vfx_emitter"       ? "dve.vfx_emitter"
-                                                                      : "dve.engine_audio";
+        const char* name = actionId == "create.deformable_ground"  ? "Deformable Ground"
+                         : actionId == "create.carving_stock"      ? "Carving Stock"
+                         : actionId == "create.vfx_emitter"        ? "GPU Particle Emitter"
+                         : actionId == "create.engine_audio"       ? "Engine Audio Emitter"
+                         : actionId == "create.openpbr_material"   ? "OpenPBR Surface Object"
+                         : actionId == "create.material_painter"   ? "Material Painter Asset"
+                         : actionId == "create.restir_path_tracer" ? "ReSTIR Path Tracer Volume"
+                         : actionId == "create.weighted_camera"    ? "Weighted Cinema Camera"
+                         : actionId == "create.whitewater_emitter" ? "Whitewater & Wake Emitter"
+                         : actionId == "create.terrain_locomotion" ? "Terrain Locomotion Rig"
+                         : actionId == "create.gaussian_splat_lod" ? "Gaussian Splat LOD"
+                         : actionId == "create.fireworks_emitter"  ? "Fireworks Burst Emitter"
+                                                                   : "XPBD Tearable Cloth";
+        const char* compType = actionId == "create.deformable_ground"  ? "dve.deformable_ground"
+                             : actionId == "create.carving_stock"      ? "dve.carving_stock"
+                             : actionId == "create.vfx_emitter"        ? "dve.vfx_emitter"
+                             : actionId == "create.engine_audio"       ? "dve.engine_audio"
+                             : actionId == "create.openpbr_material"   ? "dve.openpbr_material"
+                             : actionId == "create.material_painter"   ? "dve.material_painter"
+                             : actionId == "create.restir_path_tracer" ? "dve.restir_path_tracer"
+                             : actionId == "create.weighted_camera"    ? "dve.camera_rig_weights"
+                             : actionId == "create.whitewater_emitter" ? "dve.whitewater_emitter"
+                             : actionId == "create.terrain_locomotion" ? "dve.terrain_locomotion"
+                             : actionId == "create.gaussian_splat_lod" ? "dve.gaussian_splat_lod"
+                             : actionId == "create.fireworks_emitter"  ? "dve.fireworks_emitter"
+                                                                       : "dve.xpbd_cloth";
         static const ComponentTypeRegistry registry = ComponentTypeRegistry::make_default();
         std::string compError;
         auto component = make_component_from_schema(compType, 1U, registry, &compError);

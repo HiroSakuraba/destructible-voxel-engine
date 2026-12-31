@@ -29,6 +29,7 @@
 #include "dve/editor_diagnostics.hpp"
 #include "dve/editor_component_inspector.hpp"
 #include "dve/editor_control_rig.hpp"
+#include "dve/editor_material_studio.hpp"
 #include "dve/editor_chiptune.hpp"
 #include "dve/editor_cinematic_camera.hpp"
 #include "dve/editor_synth.hpp"
@@ -196,6 +197,8 @@ enum class TextEditKind : std::uint8_t {
     ExactVariableFillet,                    // one exact edge, start/end radius and endpoints
     ExactFaceFillet,                        // two adjacent CAD face indices and radius
     ExactCopeGap,                           // Cope Tube A to B: typed fit-up gap (mm)
+    BeamLighting,
+    InverseMask,
     PictureGlass,                           // Picture Glass: typed "disc 12 distance 20 tilt 20 sun 42"
     ExactMiter                              // Plane Cut / Miter: typed "47.5 [high|low] [u|v] [at mm]"
 };
@@ -654,6 +657,8 @@ public:
     [[nodiscard]] std::vector<std::string> viewport_tool_gestures() const;
     [[nodiscard]] MaterialPanelState& material_panel() noexcept { return materialPanel_; }
     [[nodiscard]] const MaterialPanelState& material_panel() const noexcept { return materialPanel_; }
+    [[nodiscard]] EditorMaterialStudio& material_studio() noexcept { return materialStudio_; }
+    [[nodiscard]] const EditorMaterialStudio& material_studio() const noexcept { return materialStudio_; }
     [[nodiscard]] MaterialPanelLayout material_panel_layout() const;
     [[nodiscard]] std::vector<const MaterialPresetAsset*> material_panel_entries() const;
     [[nodiscard]] std::vector<MaterialPresetControl> material_panel_controls() const;
@@ -1340,7 +1345,8 @@ public:
     bool commit_exact_tube_text();
     // Glass that throws a picture (editor_native_picture_glass.cpp)
     [[nodiscard]] std::string picture_glass_disabled_reason() const;
-    bool open_picture_glass();
+    bool open_picture_glass(bool inverse = false);
+    bool commit_inverse_mask();
     bool commit_picture_glass_text();
     std::filesystem::path pictureGlassSource_;
     bool start_exact_collision(EditorObjectId object);
@@ -1535,6 +1541,7 @@ private:
     PrototypePanelState prototypePanel_;
     EditorMaterialLibrary materials_;
     MaterialPanelState materialPanel_;
+    EditorMaterialStudio materialStudio_;
     EditorAssetDatabase assetDatabase_{};
     bool thumbnailBacklog_{};
     EditorAssetBrowserState assetBrowserState_{};

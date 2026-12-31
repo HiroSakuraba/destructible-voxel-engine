@@ -3,6 +3,9 @@
 // Open http://127.0.0.1:8765 . Only this computer can reach it. "Save" writes into the given folder only, "Export" into its
 // folder "exports". The game and film looks are drawn by dve_render_specimens, found in "render" next to this program.
 // "Open in DVE" needs dve_player and dve_cook_solid_graph next to this program or in the --dve folder.
+#ifdef DVE_HAVE_SNOWFLAKE_GPU
+#include "dve/cryo/snowflake_gpu.hpp"
+#endif
 #include "dve/geology/solid_maps.hpp"
 
 #include <algorithm>
@@ -397,6 +400,9 @@ void send_reply(Socket s, const Reply& a) {
 } // namespace
 
 int main(int argc, char** argv) try {
+#ifdef DVE_HAVE_SNOWFLAKE_GPU
+    (void)dve::cryo::use_snowflake_gpu(); // without a card the processor grows them
+#endif
     std::filesystem::path folder = "graphs", renderer = std::filesystem::absolute(argv[0]).parent_path() / "render", dve = std::filesystem::absolute(argv[0]).parent_path();
     int port = 8765;
     for (int i = 1; i < argc; ++i) {

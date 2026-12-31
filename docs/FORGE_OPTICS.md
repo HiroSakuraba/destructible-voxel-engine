@@ -4,6 +4,8 @@ Choose **Tools → Picture Glass → Forge Optical Bench** or press **Ctrl+K** a
 
 ## Try these experiments
 
+Select **Microscope**, **Camera**, **Telescope** or **Slide projector** from the preset list. Click **Room** for the optional NumPy projection preview. The [instrument guide](FORGE_PHASE4.md) gives settings for each experiment.
+
 1. **Iris / DVE glass** opens a real DVE design file for a 2.56 mm diameter plate. Press **Ray split**. The left side traces rays with the DVE caustic renderer. The right side propagates a complex field to the same plane. Change travel from 12000 to 8000 µm. Return to 12000, switch to monochrome, and compare 450 with 638 nm. The three-band ray comparison uses the 532 nm index.
 2. **Ninth Window** starts with three rows of vertical and horizontal patterns. Select Objective, reduce numerical aperture to 0.25 and watch the finest lines disappear. Try restoring them with focus alone. This preset uses a single coherent plane wave.
 3. **Chromatic focus** shows a lens specified at 587.56 nm. Pin the left half and change the lens material from flint to crown. Compare the center peaks while moving the sensor with Travel.
@@ -38,7 +40,7 @@ ctest --test-dir build -R dve_wave_optics --output-on-failure
 python -B tests/test_forge_optics.py build/dve_optics
 ```
 
-Set DVE_REQUIRE_VULKAN=1 to require hardware tests. The tests compare a 32² direct DFT with the FFT, compare CPU and GPU through 2048², and check inversion, dispersion, pupil cutoff, focus, composition and the iris plate's throughput and contrast. The Python check exercises the nine presets and recovery after invalid input.
+Set DVE_REQUIRE_VULKAN=1 to require hardware tests. The tests compare a 32² direct DFT with the FFT, compare CPU and GPU through 2048², and check inversion, dispersion, pupil cutoff, focus, composition and the iris plate's throughput and contrast. The Python check exercises the twelve presets and recovery after invalid input.
 
 ## Files
 

@@ -31,6 +31,9 @@ PARTS = {
 }
 PRESETS = {
     "Iris  /  DVE glass": "iris.bench",
+    "Microscope": "microscope.bench",
+    "Telescope": "telescope.bench",
+    "Camera": "camera.bench",
     "Slide projector": "projector.bench",
     "Spectral pool": (.5, 0, 0, [("beam", 84), ("relief", 34, 1.65, 1), ("space", 88)]),
     "Chromatic focus": (.85, 0, -4, [("beam", 42), ("lens", 270, 90, 1), ("space", 261)]),
@@ -72,7 +75,7 @@ def decode(path):
 
 def screen_focus(elements):
     """Paraxial focus at the nominal lens wavelength, in micrometres."""
-    u,f=elements[1][1],elements[2][1]
+    u,f=next(e[1] for e in elements if e[0]=="space"), next(e[1] for e in reversed(elements) if e[0]=="lens")
     if not u>f>0:
         return None
     v=f*u/(u-f)
@@ -148,7 +151,10 @@ class BenchUI:
         label(top,"   Optical bench",14).pack(side="left")
         self.presets=combo(top,list(PRESETS),self.preset,19)
         self.presets.pack(side="left",padx=22)
-        for text,fn in (("Export",self.export),("Save bench",self.save),("Open",self.open)):
+        self.room=None
+        self.room_job=None
+        self.room_dirty=False
+        for text,fn in (("Export",self.export),("Save bench",self.save),("Open",self.open),("Room",self.open_room)):
             button(top,text,fn,text=="Export").pack(side="right",padx=4)
         self.status=label(win,"Preparing field",10,GOLD,wraplength=1020,justify="left")
         self.status.pack(side="bottom",fill="x",padx=22,pady=9)
@@ -289,9 +295,23 @@ class BenchUI:
         solver.set(backend);solver.pack(fill="x")
         label(p,"Type a value and press Enter\nto go beyond a slider.",9,SOFT,justify="left").pack(anchor="w",pady=10)
 
+    def instrument(self):
+        return {
+            ("image","space","lens","space"): "projector",
+            ("image","lens","space","lens","aperture","space"): "camera",
+            ("image","objective"): "microscope",
+            ("grating","lens","space"): "telescope",
+        }.get(tuple(e[0] for e in self.elements))
+
     def station(self,i):
-        if self.projector():
-            return ("Slide","Slide to lens","Projection lens","Lens to screen")[i]
+        names={
+            "projector": ("Slide","Slide to lens","Projection lens","Lens to screen"),
+            "camera": ("Subject","Condenser","Subject distance","Camera lens","Iris","Sensor distance"),
+            "microscope": ("Specimen","Objective"),
+            "telescope": ("Test grating","Objective lens","Focal plane"),
+        }
+        if self.instrument():
+            return names[self.instrument()][i]
         return PARTS[self.elements[i][0]][0]
 
     def refresh(self,idx):
@@ -342,15 +362,19 @@ class BenchUI:
             self.refresh(j)
             self.request()
 
-    def projector(self):
-        return [e[0] for e in self.elements]==["image","space","lens","space"]
-
     def focus_screen(self):
-        target=screen_focus(self.elements)
-        if target:
-            self.elements[3][1]=target[0]
-            self.refresh(3)
-            self.request()
+        kind=self.instrument()
+        if kind=="microscope":
+            self.elements[-1][1]=0
+        elif kind=="telescope":
+            self.elements[-1][1]=self.elements[1][1]
+        elif kind in ("camera","projector"):
+            target=screen_focus(self.elements)
+            if not target:return
+            self.elements[-1][1]=target[0]
+        else:return
+        self.refresh(len(self.elements)-1)
+        self.request()
 
     def replace_slide(self):
         path=filedialog.askopenfilename(filetypes=[("Slide","*.png *.ppm *.pgm")])
@@ -368,15 +392,15 @@ class BenchUI:
         item=self.elements[i]
         t=item[0]
         label(p,self.station(i),11,AQUA,True).pack(anchor="w")
-        if self.projector() and i==0:
-            button(p,"Replace slide",self.replace_slide).pack(fill="x",pady=6)
+        if self.instrument() and i==0 and t=="image":
+            button(p,"Replace "+self.station(0).lower(),self.replace_slide).pack(fill="x",pady=6)
         def update(k,v):
             item[k]=v
             self.request()
         for k,spec in enumerate(PARTS[t][1:3],1):
             if spec:
                 name,lo,hi=spec
-                if t=="space":hi=max(500 if self.projector() else hi,item[k]*1.5)
+                if t=="space":hi=max(500 if self.instrument() else hi,item[k]*1.5)
                 self.slider(p,name,lo,hi,item[k],lambda val,j=k:update(j,val))
         if t in ("lens","relief","wedge","plate"):
             mat=combo(p,MATERIALS,lambda name:update(3,MATERIALS.index(name)))
@@ -404,28 +428,104 @@ class BenchUI:
         self.request()
 
     def request(self):
-        if self.projector():
+        kind=self.instrument()
+        if kind in ("camera","projector"):
             target=screen_focus(self.elements)
             if target:
                 v,m=target
                 self.focus.configure(text=f"Set focus {v:.4g} \u00b5m  ({m:.3g}\u00d7)",state="normal")
             else:
-                self.focus.configure(text="Slide must be beyond f",state="disabled")
+                self.focus.configure(text="Object must be beyond f",state="disabled")
+        elif kind=="microscope":
+            self.focus.configure(text="Reset defocus",state="normal")
+        elif kind=="telescope":
+            self.focus.configure(text="Set focal plane",state="normal" if self.elements[1][1]>0 else "disabled")
+        if kind:
             self.focus.pack(before=self.note,padx=15,pady=4,fill="x")
         else:
             self.focus.pack_forget()
+        wave=(self.config[2] or 532)*.001
+        hint="Scalar wave model in air.\nLengths in micrometres.\nField edges repeat periodically."
+        if kind=="microscope" and self.elements[-1][2]>0:
+            limit=wave/self.elements[-1][2]
+            hint=f"Coherent cutoff period\n{limit:.3g} um at {wave*1000:g} nm"
+        if kind=="telescope" and self.elements[0][1]>0 and self.elements[1][2]>0:
+            ratio=wave/self.elements[0][1]
+            angle=f"{1000*math.asin(ratio):.3g} mrad" if ratio<=1 else "evanescent"
+            hint=f"First order  {angle}\nRayleigh  {1220*wave/self.elements[1][2]:.3g} mrad"
+        self.note.configure(text=hint)
         self.version+=1
         self.dirty=True
         self.valid=False
         self.status.configure(text="Calculating new field ...")
 
+    def open_room(self):
+        if self.room:
+            self.room.lift()
+            return
+        try:
+            from forge_room import render
+        except ImportError as exc:
+            messagebox.showerror("Room preview",f"Install NumPy for the room preview. {exc}")
+            return
+        self.render_room=render
+        self.room=tk.Toplevel(self.win,bg=BG)
+        self.room.title("DVE Forge   /   Projection room")
+        def close():
+            self.room.destroy()
+            self.room=None
+        self.room.protocol("WM_DELETE_WINDOW",close)
+        top=panel(self.room)
+        top.pack(fill="x",padx=12,pady=10)
+        label(top,"Projection room",13,AQUA,True).pack(side="left",padx=12)
+        self.room_status=label(top,"Waiting for sensor",10,SOFT)
+        self.room_status.pack(side="right",padx=12)
+        self.room_view=tk.Label(self.room,bg=BG)
+        self.room_view.pack(padx=12)
+        controls=panel(self.room)
+        controls.pack(fill="x",padx=12,pady=10)
+        self.room_params=[0,24,False,True]
+        def set_param(i,value):
+            self.room_params[i]=max(-3,min(3,value)) if i==0 else max(-65,min(65,value)) if i==1 else value
+            self.room_dirty=True
+        for i,(title,lo,hi) in enumerate((("Aim (m)",-3,3),("Panel (degrees)",-65,65))):
+            col=panel(controls)
+            col.pack(side="left",padx=10,fill="x",expand=True)
+            self.slider(col,title,lo,hi,self.room_params[i],lambda v,k=i:set_param(k,v))
+        mode=combo(controls,["Slide","Reveal"],lambda v:set_param(2,v=="Reveal"),9)
+        mode.pack(side="left",padx=6)
+        block=combo(controls,["Blocks on","Blocks off"],lambda v:set_param(3,v=="Blocks on"),11)
+        block.pack(side="left",padx=6)
+        self.room_dirty=True
+
+    def poll_room(self):
+        if self.room_job and self.room_job.done():
+            job,self.room_job=self.room_job,None
+            if self.room and not self.room_dirty:
+                try:
+                    self.room_image=ImageTk.PhotoImage(job.result())
+                    self.room_view.configure(image=self.room_image)
+                    self.room_status.configure(text="Sensor crop   /   CPU preview")
+                    if self.smoke:self.win.after(250,self.capture)
+                except Exception as exc:
+                    self.room_status.configure(text=str(exc))
+                    if self.smoke:
+                        self.failed=str(exc)
+                        self.win.destroy()
+        if self.room and self.valid and self.room_dirty and not self.room_job:
+            self.room_status.configure(text="Updating ...")
+            self.room_dirty=False
+            self.room_job=self.pool.submit(self.render_room,self.result[0][0],*self.room_params)
+
     def poll(self):
+        self.poll_room()
         if self.future and self.future.done():
             f,self.future=self.future,None
             if self.active==self.version:
                 try:
                     self.result=f.result()
                     self.valid=True
+                    self.room_dirty=True
                     available=len(self.result[0])==3
                     self.rays=self.rays and available
                     self.raybutton.configure(state="normal" if available else "disabled",
@@ -434,7 +534,7 @@ class BenchUI:
                     self.stats.configure(text=f"{engine}    /    {float(ms):.1f} ms\nField width    {self.config[0]*self.config[1]:g} µm\nPeak    {float(peak):.4g}    Mean    {float(mean):.4g}")
                     self.status.configure(text="   ".join(warnings) or "Ready    /    Relative intensity, unit incident plane wave. Pin a view to compare changes.")
                     self.draw()
-                    if self.smoke:self.win.after(300,self.capture)
+                    if self.smoke and not self.room:self.win.after(300,self.capture)
                 except Exception as e:
                     self.status.configure(text=f"Previous image retained. {e}")
                     if self.smoke:
@@ -451,12 +551,12 @@ class BenchUI:
         if len(self.result[0])==3:
             self.split()
             self.win.update_idletasks()
-        w=self.win
+        w=self.room or self.win
         try:
             ImageGrab.grab(window=w.winfo_id()).save(self.smoke)
         except Exception as exc:
             self.failed=str(exc)
-        w.destroy()
+        self.win.destroy()
 
     def draw(self):
         if not self.result:return
@@ -565,6 +665,7 @@ def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--engine",required=True,type=Path)
     parser.add_argument("--smoke",type=Path)
+    parser.add_argument("--room",action="store_true")
     parser.add_argument("--projector",action="store_true")
     args=parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="DVE-Forge-") as folder:
@@ -575,6 +676,7 @@ def main():
             if args.projector:
                 app.presets.set("Slide projector")
                 app.preset("Slide projector")
+            if args.room:app.open_room()
             win.mainloop()
             app.pool.shutdown()
             if getattr(app,"failed",None):raise RuntimeError(app.failed)

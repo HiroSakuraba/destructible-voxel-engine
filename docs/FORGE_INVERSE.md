@@ -2,6 +2,8 @@
 
 Open **Tools → Picture Glass → Forge Optical Bench → Inverse**. This launches a companion window. Exports are files you can import into DVE. The active scene stays unchanged.
 
+Choose **Manufacture** after solving to pass a copy of the voxel solid and mask to [Forge Manufacturing](FORGE_MANUFACTURING.md).
+
 ## Try the three-shadow design
 
 1. Let **Day demo** solve the unicorn, dragon and giant together. Use **Follow solar time** and drag **Hour** from 8 to 16. Solar noon is 12. The example uses latitude 40° north and declination 0°.

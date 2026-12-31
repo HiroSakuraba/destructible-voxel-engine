@@ -950,6 +950,7 @@ if(DVE_BUILD_ASSET_COOKER OR DVE_BUILD_BENCHMARK OR DVE_BUILD_EDITOR OR
         src/asset_cooker.cpp
         src/inverse_mask.cpp
         src/inverse_optics.cpp
+        src/manufacturing.cpp
         src/inverse_lantern.cpp
         src/inverse_engraving.cpp
         src/mapsynth.cpp
@@ -2470,6 +2471,11 @@ if(DVE_BUILD_OPTICS)
         add_executable(dve_inverse_export apps/dve_inverse_export.cpp)
         target_include_directories(dve_inverse_export PRIVATE src)
         target_link_libraries(dve_inverse_export PRIVATE dve::asset_pipeline)
+        if(DVE_BUILD_TESTS)
+            add_executable(dve_manufacturing_tests tests/test_manufacturing.cpp)
+            target_link_libraries(dve_manufacturing_tests PRIVATE dve::asset_pipeline)
+            add_test(NAME dve_manufacturing_tests COMMAND dve_manufacturing_tests)
+        endif()
         if(TARGET dve_desktop_editor)
             add_dependencies(dve_desktop_editor dve_inverse_export)
         endif()

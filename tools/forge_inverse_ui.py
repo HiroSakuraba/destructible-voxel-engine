@@ -149,6 +149,7 @@ class Studio:
         self.mode.bind("<<ComboboxSelected>>", self.change_mode)
         self.save = button(top, "Export...", self.save_design)
         self.save.pack(side="right")
+        button(top, "Manufacture", self.manufacture).pack(side="right",padx=4)
         self.go = button(top, "Solve design", self.start, True)
         self.go.pack(side="right", padx=8)
         self.status = label(win, "", 10, GOLD, wraplength=1050)
@@ -499,6 +500,14 @@ class Studio:
             if self.saving and self.current == self.revision:
                 self.save.configure(state="normal")
             self.status.configure(text="Could not finish   /   " + str(exc))
+
+    def manufacture(self):
+        if self.job or not self.result or self.revision != self.current:
+            self.status.configure(text="Solve the current design before handing it to Manufacturing.")
+            return
+        from forge_manufacturing_ui import Works
+        self.manufacturing=Works(tk.Toplevel(self.win), self.exe,
+            self.result["volume"].astype(np.uint8),self.result["mask"].astype(np.uint8)*255,self.params.width)
 
     def save_design(self):
         if self.job or not self.result or self.revision != self.current:

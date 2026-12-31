@@ -72,7 +72,7 @@ bool place_specimen(std::shared_ptr<geo::SpecimenScene> made, float size, float 
     for (int level = 0; level < (crust != nullptr && crust->near_only ? 1 : 4); ++level) {
         geo::SpecimenScene solid = *made; std::erase_if(solid.crystals, [&](const geo::SpecimenCrystal& k) { return clear_kind(made->materials[k.material]) || (level > 0 && std::max({k.hi.x - k.lo.x, k.hi.y - k.lo.y, k.hi.z - k.lo.z}) < longest * std::array<float, 4>{0.0F, 0.012F, 0.03F, 0.07F}[static_cast<std::size_t>(level)]); });
         if (level > 0 && solid.host) geo::set_host(solid, solid.host, solid.host_min, solid.host_max, solid.host_cell * static_cast<float>(1 << level), solid.host_material);
-        const geo::PolygonMesh mesh = geo::specimen_facet_mesh(solid); Builder b{out.materials.size()}; std::map<std::array<std::uint32_t, 3>, std::uint32_t> known;
+        const geo::PolygonMesh mesh = geo::specimen_facet_mesh(solid, nullptr, level == 0); Builder b{out.materials.size()}; std::map<std::array<std::uint32_t, 3>, std::uint32_t> known;
         for (std::size_t t = 0; t + 2U < mesh.triangles.size(); t += 3U) {
             const std::uint32_t to = part[mesh.looks[mesh.triangles[t]].tag - 1U]; auto& p = b.parts[to]; const bool rock = crust != nullptr && mesh.looks[mesh.triangles[t]].tag - 1U == made->host_material;
             const auto turn = [&] { const geo::Vec3 o = mesh.positions[mesh.triangles[t]]; return f(geo::cross3(mesh.positions[mesh.triangles[t + 1U]] - o, mesh.positions[mesh.triangles[t + 2U]] - o)); }; int side = 0; if (rock) { const Float3 lit = f(mesh.normals[mesh.triangles[t]]); Float3 n = turn(); if (dot3(n, lit) < 0.0F) n = n * -1.0F; side = Rock::side_of(n); }

@@ -155,6 +155,7 @@ void crystals() {
         }
         const auto cubes = crystals_to_voxels(*geode.crystals, 0.003F, 2U); check(cubes && cubes->object.occupied_voxel_count() > 1000U && cubes->crystals, "crystals as voxels");
     }
+    for (const char* metal : {"crystal:bismuth", "crystal:gallium", "crystal:aura_quartz"}) both_forms(metal, 0.004F, plain); // grown metals: polygons and voxels
     both_forms("specimen:dogtooth", 0.006F, plain); check(grow("specimen:geode", {{"map", "128"}, {"crystals", "0"}}).crystals == nullptr, "crystals=0 still grew some");
     changes("specimen:seam", plain, {{"size", "0.2"}, {"open", "0.5"}, {"crystal_size", "0.7"}, {"scattered", "0"}, {"rust", "1"}, {"dirt", "0"}, {"crumbly", "0"}, {"holes", "1"}, {"collar", "0"}, {"rind", "2"}, {"crystal_stain", "0"}, {"clarity", "1"}, {"crystal_damage", "0"}, {"quartz", "amethyst"}, {"rock_color", "#3366aa"}, {"rust_color", "#33aa66"}, {"crust_color", "#33aa66"}});
 }
@@ -180,7 +181,7 @@ void ore_dials() {
 // Ore veins in rock faces: metal shows, crystals stand on it, both forms know what is inside, every dial works
 void lodes(bool dials) {
     const std::map<std::string, std::string> plain{{"map", "128"}, {"width", "2"}, {"tall", "1.6"}, {"ore", "galena"}};
-    if (dials) { changes("cliff:limestone", plain, {{"ore", "copper_in_basalt"}, {"ore_width", "0.5"}, {"ore_veins", "2"}, {"ore_dip", "10"}, {"ore_x", "0.2"}, {"ore_y", "0.7"}, {"ore_rich", "0.95"}, {"ore_hollows", "0"}, {"ore_relief", "0"}, {"ore_threads", "0"}, {"ore_scattered", "0"}, {"ore_stain", "0"}, {"ore_gangue_color", "#3366aa"}, {"ore_size", "0.6"}, {"ore_crystals", "0.3"}, {"ore_polish", "0"}, {"ore_rust", "0.9"}, {"ore_metal_color", "#aa8833"}}); return; }
+    if (dials) { changes("cliff:shale", {{"map", "128"}, {"width", "2"}, {"tall", "1.6"}}, {{"follow", "0"}}); changes("cliff:limestone", plain, {{"ore", "copper_in_basalt"}, {"ore_width", "0.5"}, {"ore_veins", "2"}, {"ore_dip", "10"}, {"ore_x", "0.2"}, {"ore_y", "0.7"}, {"ore_rich", "0.95"}, {"ore_hollows", "0"}, {"ore_relief", "0"}, {"ore_threads", "0"}, {"ore_scattered", "0"}, {"ore_stain", "0"}, {"ore_gangue_color", "#3366aa"}, {"ore_size", "0.6"}, {"ore_crystals", "0.3"}, {"ore_polish", "0"}, {"ore_rust", "0.9"}, {"ore_metal_color", "#aa8833"}}); return; }
     const PlantAsset bare = grow("cliff:limestone", {{"map", "128"}, {"width", "2"}, {"tall", "1.6"}}), a = grow("cliff:limestone", plain); check(sound(a, "cliff with galena") && a.materials.size() == bare.materials.size() + 5U, "a vein brings five materials");
     std::size_t metal = 0; for (const auto& m : a.materials) metal += m.metal ? 1U : 0U; check(metal == 3U, "a vein of galena is not metal"); std::string why; const auto cubes = voxelize_plant(a, 0.02F, 3U, &why); check(cubes.has_value(), "cliff with ore as voxels: " + why); if (cubes) { bool shines = false; for (const auto& m : cubes->materials) shines = shines || m.metallic > 0.5F; check(shines, "voxels of the vein are not metal"); }
     auto both = plain; both["ore"] = "mica"; both["pocket"] = "0.5"; both["lining"] = "quartz"; const PlantAsset p = grow("cliff:granite", both); check(sound(p, "vein and pocket in one face") && p.crystals != nullptr, "vein and pocket in one face");
@@ -476,7 +477,7 @@ void burls() {
     const PlantAsset plain = grow("trunk:oak", small);
     for (const char* kind : {"crusty", "brain", "scaly", "cracked", "smooth", "folded", "open", "buds"}) { const PlantAsset a = grow("trunk:oak", with(small, {{"burl", kind}, {"burl_at", "0.6"}})); check(sound(a, std::string("a burl, ") + kind) && far(a) > far(plain) + 0.02F, std::string("a burl does not stand out: ") + kind); }
     changes("trunk:oak", with(small, {{"burls", "3"}}), {{"burls", "6"}, {"burl_size", "1.4"}, {"burl_out", "1.2"}, {"burl_low", "1"}, {"burl_moss", "1"}, {"burl_at", "0.8"}, {"burl_color", "#884422"}, {"burl", "folded"}});
-    changes("trunk:redwood", small, {{"burnt", "0.7"}, {"fluted", "0"}}); changes("trunk:redwood", with(small, {{"burnt", "0.5"}}), {{"burnt_width", "1"}});
+    changes("trunk:redwood", small, {{"burnt", "0.7"}, {"fluted", "0"}}); changes("trunk:pine", small, {{"bark_follow", "0.95"}}); changes("trunk:redwood", with(small, {{"burnt", "0.5"}}), {{"burnt_width", "1"}});
     for (const char* f : {"log:oak", "stump:ash"}) check(sound(grow(f, with({{"map", "128"}}, {{"burls", "3"}})), f), std::string(f) + " with burls");
 }
 // Stone in wood: a trunk split open on opal, and burls of ocean jasper

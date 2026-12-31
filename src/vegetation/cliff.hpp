@@ -25,7 +25,7 @@ public:
     [[nodiscard]] Face face_at(Float3 p, Float3 n) const noexcept;
     [[nodiscard]] float worn() const noexcept { return worn_; }
     struct Dials {
-        float width{7}, height{4}, dip{0}, face{90}, bed{0.35F}, softBed{0.03F}, soft{0.3F}, joint{0.55F}, joint2{0.45F}, loose{0.5F}, skew{0};
+        float width{7}, height{4}, dip{0}, face{90}, bed{0.35F}, softBed{0.03F}, soft{0.3F}, joint{0.55F}, joint2{0.45F}, loose{0.5F}, skew{0}, follow{0.6F};
         float ragged{0.35F}, recess{0.12F}, missing{0.35F}, lean{0.12F}, fold{0}, foldLength{2}, foldSharp{0}, arc{0};
         float edge{0.012F}, rough{0.012F}, gap{0.004F}, rust{0.4F}, tarnish{0}, streaks{0.3F}, white{0.4F}, algae{0.2F}, fresh{0.2F}, rubble{60}, grit{0};
         Float3 hard{}, hard2{}, softer{}, rusty{}, tint{};

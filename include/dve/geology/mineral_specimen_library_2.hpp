@@ -5,6 +5,8 @@
 // come from published mineral tables; Abbe numbers are estimates.
 // ============================================================================
 
+#include "mineral_specimen_metals.hpp"
+
 namespace dve::geo {
 namespace specimen_detail {
 
@@ -906,7 +908,8 @@ struct SpecimenMaker { const char* id; SpecimenScene (*make)(std::uint32_t); };
             {"neptunite", make_neptunite_specimen}, {"pyrrhotite", make_pyrrhotite_specimen}, {"violet_fluorite", make_violet_fluorite_specimen}, {"rose_quartz", make_rose_quartz_specimen},
             {"malachite", make_malachite_specimen}, {"aquamarine", make_aquamarine_specimen}, {"azurite", make_azurite_specimen}, {"grape_chalcedony", make_grape_chalcedony_specimen},
             {"cinnabar", make_cinnabar_specimen}, {"dioptase", make_dioptase_specimen}, {"glitter_calcite", make_glitter_calcite_specimen}, {"dusted_prisms", make_dusted_prisms_specimen},
-            {"goethite_blades", make_goethite_blades_specimen}, {"peridot", make_peridot_specimen}, {"brown_tourmaline", make_brown_tourmaline_specimen}, {"spodumene", make_spodumene_specimen}};
+            {"goethite_blades", make_goethite_blades_specimen}, {"peridot", make_peridot_specimen}, {"brown_tourmaline", make_brown_tourmaline_specimen}, {"spodumene", make_spodumene_specimen},
+            {"bismuth", make_bismuth_specimen}, {"gallium", make_gallium_specimen}, {"aura_quartz", make_aura_quartz_specimen}};
 }
 
 } // namespace dve::geo

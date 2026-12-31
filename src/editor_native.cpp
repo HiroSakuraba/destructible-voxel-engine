@@ -2090,6 +2090,12 @@ void NativeEditorController::refresh_menu_state() noexcept {
               enabled("inverse.engrave", reason.empty(), reason);
               enabled("inverse.shadow", reason.empty(), reason);
               enabled("inverse.litho", reason.empty(), reason); }
+            enabled("optics.forge", static_cast<bool>(opticsLauncher_),
+                    "Forge Optics launcher is unavailable in this editor host.");
+            for (std::string_view id : {"beam.0", "beam.1", "beam.2", "beam.3", "beam.4", "beam.5", "beam.6", "beam.7", "beam.8"})
+                enabled(id, !projectRoot_.empty() && !playActive && workspace_.mode() == EditorMode::Edit,
+                        projectRoot_.empty() ? "Open a project before editing beam lighting."
+                                             : "Stop Play or Simulate before editing beam lighting.");
             enabled("polygon.import_exact", asset && is_exact_cad_source(asset->relativePath) && !playActive,
                     playActive ? "Stop Play or Simulate before importing."
                                : "Select a STEP, BREP or OpenUSD B-rep (.usda) file in the Assets panel first.");

@@ -193,35 +193,53 @@ void picture_snowflake(const SnowflakeField& f, const IcePicture& v, std::vector
     const float toward[3] = {finite_or(v.toward_camera[0], 0.0f), finite_or(v.toward_camera[1], 0.0f), finite_or(v.toward_camera[2], 1.0f)};
     for (int i = 0; i < 3; ++i) q.back[i] = toward[i];
     unit(q.back);
-    // right = world up (y) x back
-    q.right[0] = q.back[2]; q.right[1] = 0.0f; q.right[2] = -q.back[0];
-    unit(q.right);
+    // right = world up (y) x back; fall back to z-axis up when viewing nearly along ±Y (e.g. upright columns).
+    if (std::fabs(q.back[1]) > 0.999f) {
+        q.right[0] = 1.0f; q.right[1] = 0.0f; q.right[2] = 0.0f;
+    } else {
+        q.right[0] = q.back[2]; q.right[1] = 0.0f; q.right[2] = -q.back[0];
+        unit(q.right);
+    }
     q.up[0] = q.back[1] * q.right[2] - q.back[2] * q.right[1];
     q.up[1] = q.back[2] * q.right[0] - q.back[0] * q.right[2];
     q.up[2] = q.back[0] * q.right[1] - q.back[1] * q.right[0];
+    unit(q.up);
     const std::size_t pixels = static_cast<std::size_t>(q.width) * static_cast<std::size_t>(q.height);
+    struct PictureCleanup {
+        dve::rhi::VulkanDevice& dev;
+        BindGroupHandle group{};
+        BufferHandle params{}, phi{}, sum{}, caustic{};
+        ~PictureCleanup() {
+            dev.wait_idle();
+            if (group) dev.destroy_bind_group(group);
+            for (const auto b : {params, phi, sum, caustic})
+                if (b) dev.destroy_buffer(b);
+        }
+    } res{d};
     const auto make = [&](std::size_t bytes) {
         const auto b = d.create_buffer({bytes, BufferUsage::Storage | BufferUsage::CopyDestination | BufferUsage::CopySource, MemoryDomain::DeviceLocal, "snowflake picture", ResourceState::ShaderWrite}, &card.error);
         need(static_cast<bool>(b));
         return b;
     };
-    const BufferHandle params = make(sizeof q), phi = make(f.phi.size() * sizeof(float)), sum = make(pixels * 4U * sizeof(float));
-    need(d.write_buffer(phi, 0U, std::as_bytes(std::span(f.phi)), &card.error));
+    res.params = make(sizeof q);
+    res.phi = make(f.phi.size() * sizeof(float));
+    res.sum = make(pixels * 4U * sizeof(float));
+    need(d.write_buffer(res.phi, 0U, std::as_bytes(std::span(f.phi)), &card.error));
     constexpr std::size_t floor_cells = 512U * 512U * 3U;
-    const BufferHandle caustic = make(floor_cells * sizeof(std::uint32_t));
+    res.caustic = make(floor_cells * sizeof(std::uint32_t));
     const std::vector<std::uint32_t> none(floor_cells, 0U);
-    need(d.write_buffer(caustic, 0U, std::as_bytes(std::span(none)), &card.error));
+    need(d.write_buffer(res.caustic, 0U, std::as_bytes(std::span(none)), &card.error));
     BindGroupDesc g;
     g.layout = card.picture_layout;
-    g.entries = {{0U, params, {}, 0U, sizeof q}, {1U, phi, {}, 0U, f.phi.size() * sizeof(float)}, {2U, sum, {}, 0U, pixels * 4U * sizeof(float)}, {3U, caustic, {}, 0U, floor_cells * sizeof(std::uint32_t)}};
-    const auto group = d.create_bind_group(g, &card.error);
-    need(static_cast<bool>(group));
+    g.entries = {{0U, res.params, {}, 0U, sizeof q}, {1U, res.phi, {}, 0U, f.phi.size() * sizeof(float)}, {2U, res.sum, {}, 0U, pixels * 4U * sizeof(float)}, {3U, res.caustic, {}, 0U, floor_cells * sizeof(std::uint32_t)}};
+    res.group = d.create_bind_group(g, &card.error);
+    need(static_cast<bool>(res.group));
     // a strip at a time, so that the card is never held for long
     const auto strip = [&](ComputePipelineHandle what, std::uint32_t groups_across, BufferHandle written) {
-        need(d.write_buffer(params, 0U, std::as_bytes(std::span(&q, 1U)), &card.error));
+        need(d.write_buffer(res.params, 0U, std::as_bytes(std::span(&q, 1U)), &card.error));
         const auto commands = d.begin_commands(QueueKind::Compute, "snowflake picture", &card.error);
         need(static_cast<bool>(commands));
-        need(d.bind_compute_bind_group(commands, 0U, group, &card.error));
+        need(d.bind_compute_bind_group(commands, 0U, res.group, &card.error));
         need(d.dispatch(commands, what, groups_across, 8U, 1U, &card.error));
         need(d.transition_buffer(commands, written, ResourceState::ShaderWrite, ResourceState::ShaderWrite, &card.error));
         const auto fence = d.submit(commands, &card.error);
@@ -229,14 +247,11 @@ void picture_snowflake(const SnowflakeField& f, const IcePicture& v, std::vector
     };
     if (v.gem) // first the lamp's light on the velvet, one colour after another
         for (q.sample = 0; q.sample < 3; ++q.sample)
-            for (q.row0 = 0; q.row0 < 2048; q.row0 += 64) strip(card.photons, 2048U / 8U, caustic);
+            for (q.row0 = 0; q.row0 < 2048; q.row0 += 64) strip(card.photons, 2048U / 8U, res.caustic);
     for (q.sample = 0; q.sample < q.samples * q.samples; ++q.sample)
-        for (q.row0 = 0; q.row0 < q.height; q.row0 += 64) strip(card.picture, static_cast<std::uint32_t>((q.width + 7) / 8), sum);
+        for (q.row0 = 0; q.row0 < q.height; q.row0 += 64) strip(card.picture, static_cast<std::uint32_t>((q.width + 7) / 8), res.sum);
     std::vector<float> light(pixels * 4U);
-    need(d.read_buffer(sum, 0U, std::as_writable_bytes(std::span(light)), &card.error));
-    d.wait_idle();
-    d.destroy_bind_group(group);
-    for (const auto b : {params, phi, sum, caustic}) d.destroy_buffer(b);
+    need(d.read_buffer(res.sum, 0U, std::as_writable_bytes(std::span(light)), &card.error));
     rgb.resize(pixels * 3U);
     for (std::size_t i = 0; i < pixels; ++i)
         for (std::size_t c = 0; c < 3U; ++c) {

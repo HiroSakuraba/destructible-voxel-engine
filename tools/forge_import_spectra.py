@@ -43,8 +43,17 @@ def build(folder):
         entry={}
         for part in data:
             if part["type"] in ("tabulated k","tabulated n"):
-                entry[part["type"][-1]]=[[float(w)*1000,float(k)] for w,k in
-                            (row.split() for row in part["data"].strip().splitlines())]
+                rows=[]
+                for line in part["data"].strip().splitlines():
+                    tokens=line.split()
+                    if len(tokens)<2:
+                        continue
+                    w_val,k_val=float(tokens[0])*1000,float(tokens[1])
+                    if math.isfinite(w_val) and math.isfinite(k_val):
+                        rows.append([w_val,k_val])
+                rows.sort(key=lambda pair:pair[0])
+                if rows:
+                    entry[part["type"][-1]]=rows
             if part["type"] in ("formula 2","formula 3"):
                 entry["formula"]=int(part["type"][-1])
                 entry["range"]=list(map(float,part["wavelength_range"].split()))

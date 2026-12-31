@@ -34,8 +34,14 @@ int main(int argc, char** argv) try {
         const auto eq = a.find('=');
         if (eq == std::string::npos) throw std::runtime_error("not name=value: " + a);
         const std::string name = a.substr(0, eq);
-        const float x = std::strtof(a.c_str() + eq + 1, nullptr);
-        if (!std::isfinite(x)) throw std::runtime_error("not a finite number: " + a);
+        const char* val = a.c_str() + eq + 1;
+        if (name == "backdrop") {
+            if (std::sscanf(val, "%f,%f,%f", &view.backdrop[0], &view.backdrop[1], &view.backdrop[2]) != 3) throw std::runtime_error("backdrop takes r,g,b");
+            continue;
+        }
+        char* end = nullptr;
+        const float x = std::strtof(val, &end);
+        if (end == val || *end != '\0' || !std::isfinite(x)) throw std::runtime_error("not a finite number: " + a);
         if (name == "humidity") dials.humidity = x;
         else if (name == "temperature") dials.temperature_c = x;
         else if (name == "growth") dials.growth = x;
@@ -55,9 +61,7 @@ int main(int argc, char** argv) try {
         else if (name == "turn") turn = x;
         else if (name == "gem") view.gem = x >= 0.5f;
         else if (name == "fire") view.fire = x;
-        else if (name == "backdrop") {
-            if (std::sscanf(a.c_str() + eq + 1, "%f,%f,%f", &view.backdrop[0], &view.backdrop[1], &view.backdrop[2]) != 3) throw std::runtime_error("backdrop takes r,g,b");
-        } else
+        else
             throw std::runtime_error("no dial called " + name);
     }
     std::string why;

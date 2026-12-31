@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdlib>
+#include <cstring>
 #include <iostream>
 #include <limits>
 #include <numbers>
@@ -160,6 +161,8 @@ void test_growth_and_dials() {
         for (std::size_t i = 0; i < by_card.phi.size(); ++i) differ += (by_card.phi[i] > 0.0f) != (by_processor.phi[i] > 0.0f);
         check(by_card.phi.size() == by_processor.phi.size() && differ <= ice_cells(by_processor) / 20U, "the graphics card must grow the same crystal as the processor");
     } else {
+        if (const char* req = std::getenv("DVE_REQUIRE_VULKAN"); req && *req && std::strcmp(req, "0") != 0)
+            throw std::runtime_error("DVE_REQUIRE_VULKAN set but snowflake GPU unavailable: " + why);
         std::cout << "[skip] no graphics card: " << why << "\n";
     }
 #endif

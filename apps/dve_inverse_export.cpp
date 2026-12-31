@@ -21,7 +21,7 @@ int main() try {
         throw std::runtime_error("Invalid geometry settings");
     const float pitch = widthMm / (1000.F * n);
     optics::Bytes solid;
-    if (voxel || (polygon && !relief)) {
+    if (voxel || ((polygon || printPlate) && !relief)) {
         solid.resize(n*n*n);
         std::ifstream f("solid.raw",std::ios::binary);
         if (!f.read(reinterpret_cast<char*>(solid.data()),solid.size()) || f.peek()!=EOF)

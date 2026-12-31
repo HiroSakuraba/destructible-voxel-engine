@@ -70,11 +70,13 @@ def render(image,aim=0,turn=24,reveal=False,block=True,width=640):
     dist=np.maximum(np.linalg.norm(beam,axis=-1),.01)
     light=lit*np.maximum(0,-dot(normal,beam)/dist)*25/dist**2
     # Use the sensor's centre half as the slide gate. Reveal uses each face's own frame.
+    image=image.convert("RGB")
     st=local if reveal else uv
-    px=np.clip((st*[1,-1]*.25+.5)*image.width-.5,0,image.width-1)
+    dims=np.array([image.width,image.height],dtype=float)
+    px=np.clip((st*[1,-1]*.25+.5)*dims-.5,0,dims-1)
     ix,iy=px.astype(int).transpose(2,0,1)
     dx,dy=(px[...,0]-ix)[...,None],(px[...,1]-iy)[...,None]
-    jx,jy=np.minimum(ix+1,image.width-1),np.minimum(iy+1,image.width-1)
+    jx,jy=np.minimum(ix+1,image.width-1),np.minimum(iy+1,image.height-1)
     source=np.asarray(image,dtype=float)/255
     ink=(1-dy)*((1-dx)*source[iy,ix]+dx*source[iy,jx])+dy*((1-dx)*source[jy,ix]+dx*source[jy,jx])
     if reveal:

@@ -2507,6 +2507,16 @@ if(DVE_BUILD_OPTICS)
             add_test(NAME dve_wave_optics_vulkan_tests COMMAND dve_wave_optics_tests --vulkan)
             set_tests_properties(dve_wave_optics_vulkan_tests PROPERTIES SKIP_RETURN_CODE 77)
         endif()
+        find_package(Python3 COMPONENTS Interpreter QUIET)
+        if(Python3_Interpreter_FOUND)
+            add_test(NAME dve_forge_camera_tests
+                COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_forge_camera.py)
+            add_test(NAME dve_forge_room_tests
+                COMMAND ${Python3_EXECUTABLE} -c
+                    "import importlib.util, runpy, sys; sys.exit(77) if not (importlib.util.find_spec('numpy') and importlib.util.find_spec('PIL')) else runpy.run_path(sys.argv[1], run_name='__main__')"
+                    ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_forge_room.py)
+            set_tests_properties(dve_forge_room_tests PROPERTIES SKIP_RETURN_CODE 77)
+        endif()
     endif()
 endif()
 
@@ -2732,7 +2742,7 @@ if(DVE_BUILD_TESTS)
         target_link_libraries(dve_vulkan_camera_outputs_tests PRIVATE dve::render_bridge dve::rhi_vulkan)
         add_test(NAME dve_vulkan_camera_outputs_tests COMMAND dve_vulkan_camera_outputs_tests)
 
-        find_program(DVE_DXC_EXECUTABLE NAMES dxc)
+        find_program(DVE_DXC_EXECUTABLE NAMES dxc HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin")
         set(_dve_dxc_spirv OFF)
         if(DVE_DXC_EXECUTABLE)
             # Some DXC builds (e.g. the Windows SDK copy) lack SPIR-V codegen; probe before using it.
@@ -3029,7 +3039,7 @@ if(DVE_BUILD_TESTS)
         target_link_libraries(dve_vulkan_bc5_normal_decode_tests PRIVATE dve::rhi_vulkan dve::render_bridge)
         add_test(NAME dve_vulkan_bc5_normal_decode_tests COMMAND dve_vulkan_bc5_normal_decode_tests)
         # Optional GPU decode parity probe: needs a DXC with SPIR-V codegen (not present in CI images).
-        find_program(DVE_DXC_EXECUTABLE NAMES dxc)
+        find_program(DVE_DXC_EXECUTABLE NAMES dxc HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin")
         if(DVE_DXC_EXECUTABLE)
             set(_bc5_probe_dir "${CMAKE_CURRENT_BINARY_DIR}/dxc-bc5-probe")
             file(MAKE_DIRECTORY "${_bc5_probe_dir}")

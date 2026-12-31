@@ -166,7 +166,7 @@ bool pack_beams(const PlayerRenderView& view, std::vector<FogFloat4>& words, flo
         if (!obj.enabled) continue;
         if (obj.kind == GameGeometryKind::Voxel && obj.voxels) {
             const auto s = obj.voxelScale;
-            const float m = obj.voxelSizeMeters;
+            const float m = obj.voxelSizeMeters > 0.0F ? obj.voxelSizeMeters : kDefaultMetersPerVoxel;
             std::span<const VoxelMaterialDefinition> materials = obj.materials;
             if (materials.empty()) materials = palette;
             if (view.sun_caustics() && obj.crystals && obj.crystals->shadow) {
@@ -528,6 +528,10 @@ bool FogPass::record(const PlayerRenderView& view, const FogFrame& frame, BeamFi
             stats.reused=!refresh;
         }
     }
+    if (!frame.atlas) {
+        if (error) *error = "FogPass requires a valid shadow atlas";
+        return false;
+    }
     const auto& words = beams ? combined : packer_.words();
     const std::size_t bytes = words.size() * sizeof(FogFloat4);
     const bool larger = slot.dataBytes < bytes;
@@ -558,7 +562,9 @@ bool FogPass::record(const PlayerRenderView& view, const FogFrame& frame, BeamFi
         if (!slot.group) return false;
         slot.gridCells = gridCells; slot.gridCellBytes = gridCellBytes; slot.atlas = frame.atlas->depthAtlasView;
     }
-    if (beams ? combined!=slot.previousBeams : slot.revision != packer_.revision()) {
+    const bool beamsChanged = beams && (combined.size() != slot.previousBeams.size() ||
+        (!combined.empty() && std::memcmp(combined.data(), slot.previousBeams.data(), combined.size() * sizeof(FogFloat4)) != 0));
+    if (beams ? beamsChanged : slot.revision != packer_.revision()) {
         if (!device_->write_buffer(slot.data, 0U, std::as_bytes(std::span(words)), error)) return false;
         slot.revision = beams ? 0U : packer_.revision();
         if (beams) slot.previousBeams=std::move(combined);

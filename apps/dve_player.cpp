@@ -1578,7 +1578,7 @@ int run(int argc, char** argv) {
                 view.environment.sunDirection = {std::sin(azimuth) * std::cos(elevation), std::sin(elevation), -std::cos(azimuth) * std::cos(elevation)};
             }
             view.environment.sunIntensity *= light.sun;
-            view.environment.exposure *= light.exposure * options.exposure;
+            view.environment.exposure *= light.exposure;
             if (light.physicalSky) view.environment.skyMode = SkyMode::Physical;
             if (light.cave) { view.environment.skyMode = SkyMode::Colors; view.environment.skyColor = {0.060F, 0.054F, 0.048F}; view.environment.groundColor = {0.120F, 0.098F, 0.074F}; view.environment.sunColor = {1.0F, 0.90F, 0.76F}; }
             if (light.haze > 0.0F) { const Float3 c = light.hazeColor; const float most = std::max({c.x, c.y, c.z, 0.001F}); const auto lost = [&](float v) { return light.haze * (1.6F - 1.2F * v / most); }; view.environment.waterExtinction = {lost(c.x), lost(c.y), lost(c.z)}; view.environment.waterGlow = c; }
@@ -1647,7 +1647,7 @@ int run(int argc, char** argv) {
         if (options.look) {
             const Float3 chosen = view.environment.sunDirection;
             apply_scene_look(*options.look, options.lookMake, view.environment);
-            view.environment.exposure *= options.exposure; if (options.sun) view.environment.sunDirection = chosen;
+            if (options.sun) view.environment.sunDirection = chosen;
         }
         if (options.weather) view.environment.weather.sky = *options.weather;
         if (!options.weatherDials.empty()) (void)set_weather_dials(view.environment.weather, options.weatherDials);
@@ -1668,6 +1668,7 @@ int run(int argc, char** argv) {
         if (view.weather == ::rtp::atmo::WeatherPreset::Dusk && !options.sun)
             view.environment.sunDirection = {0.12F, 0.015F, -0.993F};
         if (gallery) gallery->apply(view,effectsSeconds,options.exposure);
+        else view.environment.exposure *= options.exposure;
         LaserEmitter preview;
         view.causticFog=sunSheets;
         if (causticKeys)
@@ -1889,7 +1890,7 @@ int run(int argc, char** argv) {
                 if (key=="r") beamStep=-beamStep;
                 else if (key=="f" && causticKeys) {
                     if (!event.repeat) causticsOn=!causticsOn;
-                    host.set_window_title(causticTitle());
+                    if (host.has_window()) host.set_window_title(causticTitle());
                     continue;
                 }
                 else if (key=="f") sunSheets=!sunSheets;
@@ -1913,15 +1914,21 @@ int run(int argc, char** argv) {
                     else if (key=="y") l.origin.y+=beamStep*.1F;
                     else if (key=="z") l.origin.z+=beamStep*.1F;
                     else if (key=="b") l.width=std::clamp(l.width+beamStep*.001F,.001F,1.F);
-                    else if (key=="p") l.power=multiply(l.power,std::pow(1.2F,beamStep));
-                    else if (key=="j" || key=="k" || key=="l") {
+                    else if (key=="p") {
+                        const float scale = std::pow(1.2F, beamStep);
+                        l.power = {
+                            std::clamp(l.power.x * scale, 1.0e-4F, 1.0e6F),
+                            std::clamp(l.power.y * scale, 1.0e-4F, 1.0e6F),
+                            std::clamp(l.power.z * scale, 1.0e-4F, 1.0e6F),
+                        };
+                    } else if (key=="j" || key=="k" || key=="l") {
                         Float3 d=normalize(l.direction);
                         (key=="j"?d.x:key=="k"?d.y:d.z)+=.05F*beamStep;
-                        l.direction=normalize(d);
+                        if (std::hypot(d.x, d.y, d.z) > 1.0e-4F) l.direction=normalize(d);
                     } else handled=false;
                 } else handled=false;
                 if (handled) {
-                    host.set_window_title("DVE beams  "+std::to_string(emitters.empty()?0:beamIndex+1)+"/"+
+                    if (host.has_window()) host.set_window_title("DVE beams  "+std::to_string(emitters.empty()?0:beamIndex+1)+"/"+
                         std::to_string(emitters.size())+(beamStep>0?"  +":"  -")+
                         (causticKeys ? "  "+causticTitle() : (sunSheets?"  sun on":"  sun off"))+"  |  O prints settings");
                     continue;

@@ -168,8 +168,10 @@ float WaterToAir(float cosine) {
 float2 ProjectWave(float2 q,float z,out float areaScale) {
     const WavePoint w=Waves(q);
     float3 n=cross(w.dx,w.dy);
+    const float len=length(n);
     areaScale=abs(n.z);
-    n=normalize(n);
+    if (len>1.0e-6F) n/=len; else n=float3(0.0F,0.0F,1.0F);
+    if (n.z<0.0F) n=-n;
     const float3 d=refract(-gCoastTime.yzw,n,1.0F/1.333F);
     return w.p.xy+d.xy*(w.p.z-z)/max(-d.z,.05F);
 }

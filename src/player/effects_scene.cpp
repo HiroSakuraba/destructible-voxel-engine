@@ -431,6 +431,11 @@ bool EffectsScene::build(const PlayerRenderView& view, const RenderEnvironment& 
             r[4] = row(m.shadingModel == MaterialShadingModel::ClearCoat ? m.clearCoat : 0.0F, m.clearCoatRoughness, m.transmission, m.indexOfRefraction);
             r[5] = row(m.foliageColor, m.foliageTransmittance);
             r[6] = row(m.foliageWrap, b.alphaCutoff, m.iridescence, m.iridescenceIor);
+            // Negative IOR tags a runtime table only in the GPU record.
+            if (const auto& film=view.structuralFilm; film &&
+                (!film->object || *film->object==in.objectId) &&
+                (!film->material || *film->material==materialIndex))
+                r[6]=row(m.foliageWrap,b.alphaCutoff,1.F,-1.F);
             // Without a grid of the voxels around it, relief is drawn as shading only
             r[7] = {bits(m.iridescenceThicknessNm), bits(m.textureAntiTiling), bits(depth), m.displacementMode != 0U || !gridded ? 1U : 0U};
             r[8] = row(m.sheenColor, m.sheenRoughness);
@@ -676,6 +681,15 @@ bool EffectsScene::build(const PlayerRenderView& view, const RenderEnvironment& 
 
     std::vector<EffectsRow>& f = frame_;
     f.assign(6U, {});
+    if (view.structuralFilm) {
+        for (const auto rgb:view.structuralFilm->reflection) {
+            if (!(rgb.x>=0 && rgb.x<=1 && rgb.y>=0 && rgb.y<=1 && rgb.z>=0 && rgb.z<=1)) {
+                if (error) *error="Invalid structural film reflectance";
+                return false;
+            }
+            f.push_back(row(rgb,0.F));
+        }
+    }
     const auto put = [&](const std::vector<EffectsRow>& rows) { const auto at = static_cast<std::uint32_t>(f.size()); f.insert(f.end(), rows.begin(), rows.end()); return at; };
     // Named offsets first: put() can grow f, and f[0] must not be taken before that
     const std::uint32_t surfacesAt = put(surfaces), objectsAt = put(objects), decalsAt = put(decals);

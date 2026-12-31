@@ -808,6 +808,19 @@ inline void build_tree(std::vector<SpecimenNodeGPU>& nodes, std::vector<std::uin
     return {b.lo, b.hi};
 }
 
+// The film's noise, octave for octave as Fbm() in mineral_crystal.hlsli steps it (p = p * 2.03 + 7.1), so the
+// thickness the voxels and polygons take is the thickness the path tracer sees. fbm_3d() steps differently.
+[[nodiscard]] inline float film_fbm(Vec3 p, int octaves, std::uint32_t seed) noexcept {
+    float sum = 0.0f, amp = 0.5f, norm = 0.0f;
+    for (int i = 0; i < octaves; ++i) {
+        sum += amp * (2.0f * value_noise_3d(p, seed + static_cast<std::uint32_t>(i) * 1013U) - 1.0f);
+        norm += amp;
+        p = p * 2.03f + Vec3{7.1f, 7.1f, 7.1f};
+        amp *= 0.5f;
+    }
+    return norm > 0.0f ? sum / norm : 0.0f;
+}
+
 // Streaks in a film run along the crystal. Its neighbours carry the same ones, moved a little. TarnishNm() in mineral_crystal.hlsli does the same
 [[nodiscard]] inline float film_streaks(const SpecimenMaterial& m, const SpecimenCrystal& c, Vec3 p) noexcept {
     if (m.film_streak[0] == 0.0f && m.film_streak[3] == 0.0f) return 0.0f;
@@ -815,7 +828,12 @@ inline void build_tree(std::vector<SpecimenNodeGPU>& nodes, std::vector<std::uin
     Vec3 g{dot3(p, c.frame.u) * m.film_streak[1] + 0.6f * move, dot3(p, c.frame.axis) * across * 0.5f, dot3(p, c.frame.v) * across + 0.8f * move};
     const float bend = 2.0f * value_noise_3d({g.x * 1.7f, g.y * 0.12f, g.z * 0.12f}, 91U) - 1.0f;
     g.y += bend, g.z += bend;
-    return 1.7f * m.film_streak[0] * fbm_3d(g, 2, 83U) + m.film_streak[3] * std::clamp(dot3(p - c.center, c.frame.v) / c.half_width, -1.0f, 1.0f);
+    return 1.7f * m.film_streak[0] * film_fbm(g, 2, 83U) + m.film_streak[3] * std::clamp(dot3(p - c.center, c.frame.v) / c.half_width, -1.0f, 1.0f);
+}
+
+// Film thickness at a point, as TarnishNm() in mineral_crystal.hlsli works it out
+[[nodiscard]] inline float film_nm_at(const SpecimenMaterial& m, const SpecimenCrystal* c, Vec3 p) noexcept {
+    return std::max(0.0f, m.film_nm + m.film_vary * film_fbm(p * m.film_freq, 3, 77U) + (c != nullptr ? (c->tone - 1.0f) * m.film_vary * 0.5f + film_streaks(m, *c, p) : 0.0f));
 }
 
 // Colour as seen from outside, without tracing light: the crystal's own zones
@@ -823,7 +841,7 @@ inline void build_tree(std::vector<SpecimenNodeGPU>& nodes, std::vector<std::uin
     const float t = mix >= 0.0f ? mix : clamp01(0.5f + 1.1f * fbm_3d(p * m.patch_freq, 4, 5U));
     Vec3 color = lerp3(m.base, m.base2, t);
     if (m.film_look > 0.0f && m.film_nm > 0.0f) { // the film's colour seen head on, for red, green and blue light
-        const float nm = std::max(0.0f, m.film_nm + m.film_vary * 2.0f * fbm_3d(p * m.film_freq, 3, 77U) + (c != nullptr ? (c->tone - 1.0f) * m.film_vary * 0.5f + film_streaks(m, *c, p) : 0.0f));
+        const float nm = film_nm_at(m, c, p);
         const float top = std::pow((1.0f - m.film_ior) / (1.0f + m.film_ior), 2.0f);
         const auto seen = [&](float metal, float wave) { const float k = 2.0f * std::sqrt(top * metal) * std::cos(12.566371f * m.film_ior * nm / wave); return (top + metal + k) / (1.0f + top * metal + k); };
         color = lerp3(color, Vec3{seen(color.x, 630.0f), seen(color.y, 540.0f), seen(color.z, 460.0f)}, m.film_look);

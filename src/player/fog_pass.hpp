@@ -32,8 +32,9 @@ struct alignas(16) FogConstants {
     std::array<float, 72> lamps{};
     std::array<float, 12> blackLight{};
     FogFloat4 cloudShade{}, cloudField{};
+    std::array<FogFloat4,4> projector{};
 };
-static_assert(sizeof(FogConstants) == 64U + 19U * 16U + 24U * 16U + 23U * 16U);
+static_assert(sizeof(FogConstants) == 64U + 19U * 16U + 24U * 16U + 27U * 16U);
 
 // Fog volumes as the shader reads them, in metres.
 class FogVolumePacker {
@@ -74,6 +75,13 @@ struct FogFrame {
     float sunShare{1.0F}, skyShare{1.0F}; // what clouds leave of a physical sky's light
 };
 
+struct SlideCache {
+    std::vector<std::uint64_t> key;
+    std::array<FogFloat4,4> constants{};
+    std::vector<Float3> pixels;
+    std::vector<FogFloat4> map;
+};
+
 class FogPass {
 public:
     explicit FogPass(rhi::IDevice& device) noexcept : device_(&device) {}
@@ -84,7 +92,7 @@ public:
     [[nodiscard]] bool resize(std::uint32_t width, std::uint32_t height, std::string* error);
     void release_targets();
     [[nodiscard]] rhi::TextureViewHandle view() const noexcept { return view_; }  // light, transmittance; rests in ShaderRead
-    [[nodiscard]] bool record(const PlayerRenderView& view, const FogFrame& frame, std::string* error);
+    [[nodiscard]] bool record(const PlayerRenderView& view, const FogFrame& frame, BeamFieldStats& stats, std::string* error);
 
 private:
     static constexpr std::size_t kFrames = 3U;
@@ -104,6 +112,7 @@ private:
     std::array<Slot, kFrames> slots_{};
     std::size_t slot_{};
     FogVolumePacker packer_;
+    SlideCache slideCache_;
     rhi::BufferHandle noGrid_{};   // bound when the scene grid was never built; the shader does not read it then
     rhi::BindGroupLayoutHandle layout_{}, beamLayout_{}, fieldLayout_{};
     rhi::BufferHandle field_;

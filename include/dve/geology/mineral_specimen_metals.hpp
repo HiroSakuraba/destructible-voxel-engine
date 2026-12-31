@@ -8,6 +8,16 @@
 
 #include "dve/geology/bismuth_growth.hpp"
 
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <initializer_list>
+#include <memory>
+#include <utility>
+#include <vector>
+
 namespace dve::geo {
 namespace specimen_detail {
 

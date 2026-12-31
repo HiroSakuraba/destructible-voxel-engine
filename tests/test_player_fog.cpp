@@ -17,6 +17,8 @@
 #include <string>
 #include <vector>
 
+#include "../apps/prism_gallery.hpp"
+#include "dve/crystal_optics.hpp"
 #include "dve/gabor_volume.hpp"
 #include "dve/player/player_renderer.hpp"
 #include "dve/player/vulkan_player_renderer.hpp"
@@ -175,6 +177,10 @@ int run() {
     const int baseline = red();
     laserView.lasers = std::span(&beam, 1);
     require(red() > baseline + 30, "R3V beam missing");
+    laserView.caustics=CausticMode::Off;
+    require(red()==baseline,"disabled laser still scattering");
+    laserView.caustics=CausticMode::Project;
+    require(red()>baseline+30,"laser failed to resume");
     beam.origin.y = 2;
     require(red() > baseline + 30, "R3V moving beam missing");
     beam.power.x = 0;
@@ -189,7 +195,12 @@ int run() {
     }
     laserView.lasers=batch;
     const int cached=red();
+    require(gpu->last_stats().beams.rebuilt,"missing initial field dispatch");
     require(cached>baseline+30 && red()==cached,"cached field mismatch");
+    require(gpu->last_stats().beams.reused,"unchanged beams rebuilt the field");
+    batch[0].power.x=4;
+    (void)red();
+    require(gpu->last_stats().beams.rebuilt,"changed power reused stale field");
     for (auto& l:batch) l.power={};
     require(red()==baseline,"stale cached field after power change");
     laserView.lasers={};
@@ -228,6 +239,53 @@ int run() {
     std::cout<<"Glass beam mean difference "<<glassGap.mean<<'\n';
     require(glassGap.mean>.001 && glassGap.gpu>glassGap.cpu,"missing glass ribbons");
     require(gap(off,capture(false,"glass_reset")).mean==0,"stale glass ribbons");
+    laserView.caustics=CausticMode::Realtime;
+    const auto fast=capture(false,"glass_realtime");
+    require(gap(off,fast).mean>.001,"realtime lost glass ribbons");
+    const auto rgb=gpu->last_stats().beams;
+    require(rgb.sunRibbons>=3,"missing RGB strip");
+    laserView.caustics=CausticMode::VR;
+    const auto vr=capture(false,"glass_vr");
+    require(gpu->last_stats().beams.reused && gap(off,vr).mean>.001,"VR lost cached RGB ribbons");
+    // The eyes straddle a rounding boundary. A monocular cache key would
+    // alternate between x=0 and x=1 on every draw.
+    const auto savedCamera=laserView.camera;
+    laserView.voxelLodOtherEye=savedCamera;
+    laserView.camera.position.x=.468F;
+    laserView.voxelLodOtherEye->position.x=.532F;
+    capture(false,"left_eye");
+    require(gpu->last_stats().beams.rebuilt,"stereo midpoint did not move the field");
+    std::swap(laserView.camera,*laserView.voxelLodOtherEye);
+    capture(false,"right_eye");
+    require(gpu->last_stats().beams.reused,"second eye rebuilt the field");
+    laserView.camera=savedCamera;
+    laserView.voxelLodOtherEye.reset();
+    CrystalOptics crystal;
+    crystal.clear={0,1};
+    pane.crystals=&crystal;
+    clear[1].transmission=0;
+    capture(false,"crystal_vr");
+    require(gpu->last_stats().beams.sunRibbons>=3,"clear crystal proxy lost sunlight");
+    LaserEmitter white{{.03F,2.4F,.02F},{.13F,-1,0},{5,5,5},.025F,4};
+    laserView.lasers=std::span(&white,1);
+    capture(false,"crystal_split");
+    const auto split=gpu->last_stats().beams;
+    std::cout<<"VR sun ribbons "<<split.sunRibbons<<", reflected spectral paths "<<split.reflectedPaths<<'\n';
+    require(split.reflectedPaths>=3 && split.segments>split.sunRibbons+1,"missing reflected white laser paths");
+    laserView.lasers={};
+    pane.crystals=nullptr;
+    clear[1].transmission=1;
+    laserView.caustics=CausticMode::Quality;
+    const auto detailed=capture(false,"glass_quality");
+    require(gpu->last_stats().beams.sunRibbons>rgb.sunRibbons,"missing quality strips");
+    require(gap(off,detailed).mean>.001 && gap(fast,detailed).mean>0,"quality lost extra ribbons");
+    laserView.caustics=CausticMode::Off;
+    laserView.lasers=std::span(&beam,1);
+    require(gap(off,capture(true,"glass_disabled")).mean==0,"off leaked beams");
+    laserView.lasers={};
+    laserView.caustics=CausticMode::Realtime;
+    require(gap(fast,capture(false,"glass_resumed")).mean==0,"mode switch left a stale grid");
+    laserView.caustics=CausticMode::Project;
     // Many segments: eight white emitters angled through a stack of clear slabs split into
     // six spectral traces each, with reflection branches, packing well over 409 segments.
     // The field upload buffer must grow to fit the key instead of refusing the frame.
@@ -264,9 +322,119 @@ int run() {
     const auto wet=capture(true,"water_on");
     std::cout<<"Water beam mean difference "<<gap(dry,wet).mean<<'\n';
     require(gap(dry,wet).mean>.001,"missing underwater ribbons");
+    laserView.caustics=CausticMode::Off;
+    require(gap(dry,capture(true,"water_disabled")).mean==0,"off leaked water focusing");
+    laserView.caustics=CausticMode::Realtime;
+    require(gap(wet,capture(false,"water_resumed")).mean==0,"water focusing did not return");
+    laserView.caustics=CausticMode::VR;
+    const auto wetVR=capture(false,"water_vr");
+    require(gap(dry,wetVR).mean>.001,"VR lost underwater focusing");
+    laserView.caustics=CausticMode::Project;
     laserView.oceanTime=1.25;
     const auto moved=capture(true,"water_moved");
     require(gap(moved,wet).mean>.001,"frozen ocean lighting");
+    // The mixed-material gallery has a broad floor and a prism with a
+    // narrow exit aperture. Check automatic sunlight without a laser.
+    PrismGallery gallery;
+    gallery.apply(laserView,0,.24F);
+    laserView.caustics=CausticMode::VR;
+    capture(false,"gallery_sun");
+    require(gpu->last_stats().beams.sunRibbons>=3,"gallery missed the refractive aperture");
+    // World-space projection without fog, including changes to the same object IDs.
+    laserView=base;
+    laserView.environment.sunIntensity=0;
+    laserView.environment.volumetricFogDensityPerMeter=0;
+    laserView.caustics=CausticMode::Off;
+    laserView.camera.position={0,1.6F,3.6F};
+    laserView.camera.target={0,0,0};
+    auto whiteSurface=black;
+    whiteSurface[1].baseColor={.9F,.9F,.9F,1};
+    VoxelObject shutter{91};
+    for (int x=-6;x<6;++x) for (int z=-6;z<6;++z) (void)shutter.set_voxel({x,0,z},1);
+    std::array<GameRenderObject,2> screens{objects[0],objects[0]};
+    screens[0].materials=whiteSurface;
+    screens[1].id=91; screens[1].voxels=&shutter;
+    screens[1].transform.position={2,1.5F,0};
+    laserView.objects=screens;
+    const int dark=red();
+    std::vector<Float3> slide(32*32);
+    for (int x=9;x<23;++x) for (int y=9;y<23;++y) slide[y*32+x]={1,0,0};
+    laserView.projector=SlideProjector{{0,3,0},{0,-1,0},{0,0,-1},45,60,8,32,slide};
+    require(red()>dark+40,"missing voxel projection");
+    capture(false,"voxel_slide");
+    screens[1].transform.position.x=0;
+    require(red()<=dark+2,"projector shone through moving blocker");
+    for (int x=-4;x<4;++x) for (int z=-4;z<4;++z) (void)shutter.set_voxel({x,0,z},0);
+    require(red()>dark+40,"shadow survived destruction");
+    for (int x=-9;x<9;++x) for (int z=-9;z<9;++z) for (int y=-2;y<0;++y)
+        (void)floor.set_voxel({x,y,z},0);
+    require(red()<=dark+2,"projection remained over missing floor");
+    CookedPolygonAsset screen;
+    screen.materials.resize(1);
+    screen.materials[0].baseColor={1,1,1,1};
+    screen.materialBindings.resize(1);
+    for (auto p:std::array<Float3,4>{{{-3,0,-3},{-3,0,3},{3,0,3},{3,0,-3}}})
+        screen.vertices.push_back({p,{0,1,0}});
+    screen.indices={0,1,2,0,2,3};
+    screen.submeshes.push_back({"screen",0,6,0});
+    screen.bounds={{-3,0,-3},{3,0,3}};
+    screen.contentHash=polygon_asset_content_hash(screen);
+    screens[0].kind=GameGeometryKind::Polygon;
+    screens[0].id=92; screens[0].polygon=&screen; screens[0].voxels=nullptr;
+    require(red()>dark+40,"missing polygon projection");
+    capture(false,"polygon_slide");
+    // A thin raised receiver should still catch light after replacing the opening.
+    screens[1].materials=whiteSurface;
+    screens[1].transform.position={0,.015F,0};
+    for (int x=-4;x<4;++x) for (int z=-4;z<4;++z) (void)shutter.set_voxel({x,0,z},1);
+    require(red()>dark+40,"missing close projector blocker");
+    screens[1].transform.position={2,1.5F,0};
+    laserView.projector->range=2;
+    require(red()<=dark+2,"projector exceeded range");
+    laserView.projector->range=8;
+    laserView.objects=std::span(screens.data(),1);
+    require(red()>dark+40 && red()>dark+40,"static slide disappeared");
+    screens[0].transform.position.x=10;
+    require(red()<=dark+2,"cached slide ignored mesh motion");
+    screens[0].transform.position.x=0;
+    require(red()>dark+40,"cached slide did not follow mesh");
+    for (auto& pixel:slide) pixel={};
+    require(red()<=dark+2,"cached slide ignored pixel edit");
+    laserView.projector->up=laserView.projector->direction;
+    require(!gpu->render(laserView,&error),"parallel projector axes accepted");
+    // The same baked stack should shade polygon and voxel records, without a slide.
+    laserView.projector.reset();
+    // Dark stock leaves room for the colored reflection before tone mapping.
+    screen.materials[0].baseColor={.015F,.015F,.015F,1};
+    screen.materials[0].roughness=.36F;
+    screen.contentHash=polygon_asset_content_hash(screen);
+    laserView.environment.sunDirection={0,1,-.5F};
+    laserView.environment.sunIntensity=8;
+    laserView.environment.skyColor={.5F,.5F,.5F};
+    auto verifyFilm=[&](std::uint64_t id) {
+        laserView.structuralFilm.reset();
+        const auto plain=red();
+        auto& film=laserView.structuralFilm.emplace();
+        film.reflection.fill({1,0,0});
+        film.object=id+10000;
+        require(std::abs(red()-plain)<3,"film escaped object selection");
+        film.object=id;
+        const int coated=red();
+        std::cout<<"Film "<<id<<" red excess "<<plain<<" -> "<<coated<<'\n';
+        require(coated>plain+10,"film missing from selected receiver");
+        film.reflection.fill({0,1,0});
+        require(red()<plain+5,"stale film table");
+        film.reflection[0].x=2;
+        require(!gpu->render(laserView,&error),"invalid film table accepted");
+        laserView.structuralFilm.reset();
+    };
+    verifyFilm(92);
+    screens[0]=objects[0];
+    auto charcoal=black;
+    charcoal[1].baseColor={.015F,.015F,.015F,1};
+    charcoal[1].roughness=.36F;
+    screens[0].materials=charcoal;
+    verifyFilm(screens[0].id);
     // Refused like on the CPU
     std::vector<render::CpuFogVolume> many(33, clouds[1]);
     PlayerRenderView crowded = base;

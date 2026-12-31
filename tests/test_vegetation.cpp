@@ -165,6 +165,19 @@ void pockets() {
     changes("cliff:pegmatite", plain, {{"pocket", "0.4"}, {"vein_width", "0.4"}, {"vein_dip", "60"}, {"quartz_veins", "0"}, {"crystals", "0.3"}, {"crystal_size", "0.6"}, {"feldspar", "0.3"}, {"smoke", "0"}, {"clay", "0"}, {"feldspar_color", "#66aa88"}, {"lining", "quartz"}, {"scattered", "2"}});
 }
 void metals() {
+    { // the film thickness voxels take is the one TarnishNm() in the shader works out: film_vary once, shader octaves
+        geo::SpecimenMaterial m; m.film_nm = 300.0F; m.film_vary = 120.0F; m.film_freq = 3.0F; m.film_streak = {40.0F, 2.0F, 5.0F, 25.0F};
+        geo::SpecimenCrystal c; c.tone = 1.2F; c.id = 7U; c.half_width = 0.1F;
+        const auto shader_fbm = [](geo::Vec3 p, int octaves, std::uint32_t seed) { float sum = 0.0F, amp = 0.5F, norm = 0.0F; for (int i = 0; i < octaves; ++i) { sum += amp * (2.0F * geo::value_noise_3d(p, seed + static_cast<std::uint32_t>(i) * 1013U) - 1.0F); norm += amp; p = p * 2.03F + geo::Vec3{7.1F, 7.1F, 7.1F}; amp *= 0.5F; } return sum / norm; };
+        bool differs = false;
+        for (const geo::Vec3 p : {geo::Vec3{0.13F, 0.29F, 0.07F}, geo::Vec3{0.71F, 0.03F, 0.47F}, geo::Vec3{1.31F, 0.83F, 0.19F}}) {
+            const float want = std::max(0.0F, m.film_nm + m.film_vary * shader_fbm(p * m.film_freq, 3, 77U) + (c.tone - 1.0F) * m.film_vary * 0.5F + geo::film_streaks(m, c, p));
+            check(std::abs(geo::film_nm_at(m, &c, p) - want) < 1e-4F, "film thickness is not the shader's");
+            check(std::abs(geo::film_nm_at(m, nullptr, p) - std::max(0.0F, m.film_nm + m.film_vary * shader_fbm(p * m.film_freq, 3, 77U))) < 1e-4F, "film thickness without a crystal is not the shader's");
+            differs = differs || std::abs(shader_fbm(p * m.film_freq, 3, 77U) - geo::fbm_3d(p * m.film_freq, 3, 77U)) > 0.01F;
+        }
+        check(differs, "film octaves never differ from fbm_3d, so the check above proves nothing");
+    }
     const std::map<std::string, std::string> plain{{"map", "128"}}; both_forms("metal:platinum", 0.002F, plain); both_forms("metal:osmium", 0.003F, plain); both_forms("metal:meteorite", 0.002F, plain); bool bare = false; for (const auto& m : grow("metal:gold", plain).materials) bare = bare || m.metal; check(bare, "gold is not a metal");
     changes("metal:copper", plain, {{"size", "0.3"}, {"hardness", "9"}, {"amount", "0.5"}, {"grain", "2"}, {"polish", "0"}, {"tarnish", "1"}, {"rock", "0"}, {"flat", "1"}, {"metal_color", "#33aa66"}, {"tarnish_color", "#33aa66"}, {"rock_color", "#3366aa"}}); changes("metal:gold_crystals", plain, {{"steps", "0"}}); changes("metal:platinum", plain, {{"pits", "0"}});
 }

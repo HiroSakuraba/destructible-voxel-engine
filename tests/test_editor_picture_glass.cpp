@@ -117,6 +117,10 @@ int main() {
         c.asset_browser_state().selectedId = picture->id; c.refresh_menu_state(); check(entry->enabled, "with a picture the entry is on");
         const std::size_t before = c.workspace().document().objects().size();
 
+        bool launched=false;
+        c.set_optics_launcher([&]{launched=true;return true;});
+        check(c.workspace().menus().find("optics.forge") && c.dispatch_action("optics.forge") && launched,
+              "launch Forge optical bench from editor");
         check(c.dispatch_action("beam.0"),"open caustics");
         c.text_input("1 0.08"); (void)c.key_down("enter",false,false,false);
         check(c.dispatch_action("beam.8"),"open last slot");

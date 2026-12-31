@@ -10,7 +10,7 @@ namespace dve::geology {
 class LayerMemory {
 public:
     LayerMemory(float follow, float low, float high) noexcept
-        : follow_(std::clamp(follow, 0.0f, 0.98f)), rest_(std::sqrt(1.0f - follow_ * follow_)), middle_(0.5f * (low + high)), low_(low), high_(high) {}
+        : follow_(std::clamp(std::isfinite(follow) ? follow : 0.0f, 0.0f, 0.98f)), rest_(std::sqrt(1.0f - follow_ * follow_)), middle_(0.5f * (low + high)), low_(low), high_(high) {}
     [[nodiscard]] float next(float fresh) noexcept {
         if (follow_ <= 0.0f) return fresh;
         last_ = started_ ? follow_ * last_ + rest_ * (fresh - middle_) : fresh - middle_;
@@ -25,7 +25,7 @@ private:
 // For layers looked up by number in any order: `own(i)` gives what layer i would have alone, 0 .. 1.
 template <class Own>
 [[nodiscard]] float layer_memory_at(int i, float follow, Own&& own) noexcept {
-    follow = std::clamp(follow, 0.0f, 0.9f);
+    follow = std::clamp(std::isfinite(follow) ? follow : 0.0f, 0.0f, 0.9f);
     if (follow <= 0.0f) return own(i);
     constexpr int kBack = 8;
     float sum = 0.0f, power = 0.0f, w = 1.0f;

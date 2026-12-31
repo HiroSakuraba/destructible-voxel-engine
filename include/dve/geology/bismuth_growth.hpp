@@ -1,4 +1,10 @@
 #pragma once
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <vector>
 // ============================================================================
 // DVE-ProceduralGeology — Bismuth grown layer by layer (MIT)
 // Included by mineral_specimen_metals.hpp. docs/METAL_CRYSTALS.md

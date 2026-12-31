@@ -950,6 +950,7 @@ if(DVE_BUILD_ASSET_COOKER OR DVE_BUILD_BENCHMARK OR DVE_BUILD_EDITOR OR
         src/asset_cooker.cpp
         src/inverse_mask.cpp
         src/inverse_optics.cpp
+        src/manufacturing.cpp
         src/inverse_lantern.cpp
         src/inverse_engraving.cpp
         src/mapsynth.cpp
@@ -2449,6 +2450,73 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
     else()
         message(STATUS "dve_player: disabled (needs SDL3; dve_player_runtime is still built)")
     endif()
+endif()
+
+option(DVE_BUILD_OPTICS "Build the optics bench and shared FFT" ON)
+if(DVE_BUILD_OPTICS)
+    add_library(dve_wave_optics src/wave_optics.cpp)
+    add_library(dve::wave_optics ALIAS dve_wave_optics)
+    target_link_libraries(dve_wave_optics PUBLIC dve::core)
+    # Some DXC builds (e.g. the Windows SDK copy) lack SPIR-V codegen; probe before using it,
+    # as the player and GPU test blocks do. Without it the bench stays CPU-only.
+    set(_dve_wave_dxc OFF)
+    if(TARGET dve_rhi_vulkan)
+        find_program(DVE_DXC_EXECUTABLE NAMES dxc HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin")
+        if(DVE_DXC_EXECUTABLE)
+            set(_wave_probe "${CMAKE_CURRENT_BINARY_DIR}/wave-dxc-probe")
+            file(MAKE_DIRECTORY "${_wave_probe}")
+            file(WRITE "${_wave_probe}/probe.hlsl" "float4 main() : SV_Target { return 0; }\n")
+            execute_process(COMMAND "${DVE_DXC_EXECUTABLE}" -spirv -T ps_6_0 -E main
+                    -Fo "${_wave_probe}/probe.spv" "${_wave_probe}/probe.hlsl"
+                RESULT_VARIABLE _wave_probe_result OUTPUT_QUIET ERROR_QUIET)
+            if(_wave_probe_result EQUAL 0 AND EXISTS "${_wave_probe}/probe.spv")
+                set(_dve_wave_dxc ON)
+            else()
+                message(STATUS "DXC at ${DVE_DXC_EXECUTABLE} has no SPIR-V codegen; Forge FFT stays CPU-only")
+            endif()
+        endif()
+    endif()
+    if(_dve_wave_dxc)
+        set(_wave_spv "${CMAKE_CURRENT_BINARY_DIR}/wave_fft.spv")
+        add_custom_command(OUTPUT "${_wave_spv}"
+            COMMAND "${DVE_DXC_EXECUTABLE}" -spirv -fspv-target-env=vulkan1.2 -fvk-use-dx-layout
+                -T cs_6_0 -E main -Fo "${_wave_spv}" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/wave_fft_cs.hlsl"
+            DEPENDS shaders/wave_fft_cs.hlsl VERBATIM)
+        target_sources(dve_wave_optics PRIVATE src/wave_fft_vulkan.cpp "${_wave_spv}")
+        target_compile_definitions(dve_wave_optics PUBLIC DVE_WAVE_VULKAN=1 PRIVATE DVE_WAVE_SPV="${_wave_spv}")
+        target_link_libraries(dve_wave_optics PRIVATE dve::rhi_vulkan)
+    endif()
+    if(TARGET dve_asset_pipeline)
+        add_executable(dve_inverse_export apps/dve_inverse_export.cpp)
+        target_include_directories(dve_inverse_export PRIVATE src)
+        target_link_libraries(dve_inverse_export PRIVATE dve::asset_pipeline)
+        if(TARGET dve_desktop_editor)
+            add_dependencies(dve_desktop_editor dve_inverse_export)
+        endif()
+    endif()
+    add_executable(dve_optics apps/dve_optics.cpp)
+    target_link_libraries(dve_optics PRIVATE dve::wave_optics)
+    if(TARGET dve_desktop_editor)
+        add_dependencies(dve_desktop_editor dve_optics)
+    endif()
+    if(DVE_BUILD_TESTS)
+        add_executable(dve_wave_optics_tests tests/test_wave_optics.cpp)
+        target_link_libraries(dve_wave_optics_tests PRIVATE dve::wave_optics)
+        target_compile_definitions(dve_wave_optics_tests PRIVATE DVE_TEST_GLASS="${CMAKE_CURRENT_SOURCE_DIR}/tests/data/forge_optics/iris.dveglass")
+        add_test(NAME dve_wave_optics_tests COMMAND dve_wave_optics_tests)
+        if(_dve_wave_dxc)
+            add_test(NAME dve_wave_optics_vulkan_tests COMMAND dve_wave_optics_tests --vulkan)
+            set_tests_properties(dve_wave_optics_vulkan_tests PROPERTIES SKIP_RETURN_CODE 77)
+        endif()
+    endif()
+endif()
+
+# Manufacturing lives in dve_asset_pipeline, independent of the optics bench;
+# keep its test registered when optics is off.
+if(DVE_BUILD_TESTS AND TARGET dve_asset_pipeline)
+    add_executable(dve_manufacturing_tests tests/test_manufacturing.cpp)
+    target_link_libraries(dve_manufacturing_tests PRIVATE dve::asset_pipeline)
+    add_test(NAME dve_manufacturing_tests COMMAND dve_manufacturing_tests)
 endif()
 
 if(DVE_BUILD_ASSET_COOKER)

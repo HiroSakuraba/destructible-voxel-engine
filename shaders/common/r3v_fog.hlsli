@@ -80,14 +80,32 @@ float3 R3vFog(float3 o, float3 v, float reach, bool surface) {
         // Grid intervals widen away from the eye. Keep near samples dense,
         // then use 75 cm intervals inside the conservative mask padding.
         const float nearEnd=min(4.5,end);
-        const uint closeSteps=max(1u,(uint)ceil(nearEnd/.375));
-        const uint farSteps=(uint)ceil((end-nearEnd)/.75);
+        // VR halves midpoint samples. Half of the widest step (0.75 m)
+        // still fits the 0.8 m conservative mask padding in the field kernel.
+        const float stepScale=gLocalSun.w<-.5 ? 2. : 1.;
+        const uint closeSteps=max(1u,(uint)ceil(nearEnd/(.375*stepScale)));
+        const uint farSteps=(uint)ceil((end-nearEnd)/(.75*stepScale));
         const uint steps=closeSteps+farSteps;
         const float nearStride=nearEnd/closeSteps,farStride=(end-nearEnd)/max(1u,farSteps);
+        // Quality integrates each cached interval with Simpson 3/8. Share the
+        // end sample between intervals, including the near/far stride change.
+        const bool detailed=gLocalSun.w>0.5;
+        const float3 origin=o-gFogData[base].yzw;
+        float3 left=0;
+        if (detailed) left=FieldSample(origin,mask);
         [loop] for(uint j=0;j<steps;j++) {
             float stride=j<closeSteps ? nearStride : farStride;
             float t=j<closeSteps ? (j+.5)*stride : nearEnd+(j-closeSteps+.5)*stride;
-            light+=FieldSample(o+v*t-gFogData[base].yzw,mask)*exp(-sigmaT*t)*stride;
+            [branch] if (detailed) {
+                const float a=t-stride/6, b=t+stride/6, c=t+stride/2;
+                float3 midA=FieldSample(origin+v*a,mask)*exp(-sigmaT*a);
+                float3 midB=FieldSample(origin+v*b,mask)*exp(-sigmaT*b);
+                float3 right=FieldSample(origin+v*c,mask)*exp(-sigmaT*c);
+                light+=(left+3*(midA+midB)+right)*(stride/8);
+                left=right;
+            } else {
+                light+=FieldSample(o+v*t-gFogData[base].yzw,mask)*exp(-sigmaT*t)*stride;
+            }
         }
         light*=gVolumetricAlbedo.rgb*gVolumetricAlbedo.rgb;
         if (reach>24.) mask=0xffffffffu;
@@ -122,8 +140,18 @@ float3 R3vFog(float3 o, float3 v, float reach, bool surface) {
                 light+=g.powerPhase.rgb*(.35*incidence*falloff*exp(-optical)/(2*kR3vPi*kR3vPi*w*w));
             }
         }
+        // Combine the footprint and projected source variance at closest approach.
+        // Only sun ribbons carry angular spread. Keep the smooth halo unchanged.
+        const float angularSigma = gFogData[k+4].w;
+        if (angularSigma > 0) {
+            float along = clamp(dot(o + v*t - g.startWidth.xyz, axis), 0.0F,
+                                length(g.endExtinction.xyz - g.startWidth.xyz));
+            float blur = along * angularSigma;
+            g.startWidth.w = sqrt(g.startWidth.w*g.startWidth.w + blur*blur);
+        }
         light += gVolumetricAlbedo.rgb * R3vBeamTerms(vb,g, tag.w<0 ? float3(0,0,0) : tag.xyz, gFogData[k+4].xyz, o, v, 0, reach, sigmaS, sigmaT, R);
         if (cached) continue;
+        g.startWidth.w = gFogData[k].w;
         // Simpson 3/8 on both sides of the closest point. Quadratic spacing
         // concentrates samples near the beam while bounding work on sky rays.
         float3 field = 0.0F.xxx;

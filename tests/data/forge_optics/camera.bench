@@ -1,0 +1,7 @@
+DVE_WAVE_1 512 1 587.56 -1 auto
+image 0 0 0 harbour.pgm
+lens 600 340 0
+space 600 0 0
+lens 200 106 0
+aperture 96 0 0
+space 300 0 0

@@ -30,7 +30,8 @@ PARTS = {
     "plate": ("DVE glass", None, None, 0, 0)
 }
 PRESETS = {
-    "Iris  /  DVE glass": None,
+    "Iris  /  DVE glass": "iris.bench",
+    "Slide projector": "projector.bench",
     "Spectral pool": (.5, 0, 0, [("beam", 84), ("relief", 34, 1.65, 1), ("space", 88)]),
     "Chromatic focus": (.85, 0, -4, [("beam", 42), ("lens", 270, 90, 1), ("space", 261)]),
     "Twin slits": (.5, 532, 2, [("beam", 24), ("slits", 9, 2), ("space", 110)]),
@@ -68,6 +69,14 @@ def decode(path):
     if len(parts)>32:
         raise ValueError("Maximum of 32 components")
     return config,parts
+
+def screen_focus(elements):
+    """Paraxial focus at the nominal lens wavelength, in micrometres."""
+    u,f=elements[1][1],elements[2][1]
+    if not u>f>0:
+        return None
+    v=f*u/(u-f)
+    return v,-v/u
 
 class Engine:
     def __init__(self, exe, folder):
@@ -186,14 +195,15 @@ class BenchUI:
         self.settings=panel(right);self.settings.pack(padx=15,fill="x")
         self.stats=label(right,"",10,AQUA,justify="left")
         self.stats.pack(padx=15,pady=12,anchor="w")
+        self.focus=button(right,"",self.focus_screen)
         self.note=label(right,"Scalar wave model in air.\nLengths in micrometres.\nField edges repeat periodically.",9,SOFT,justify="left")
         self.note.pack(padx=15,pady=6,anchor="w")
         self.preset(next(iter(PRESETS)))
         win.after(30,self.poll)
 
     def preset(self,name):
-        if PRESETS[name] is None:
-            conf,self.elements=decode(Path(__file__).resolve().parents[1]/"tests/data/forge_optics/iris.bench")
+        if isinstance(PRESETS[name],str):
+            conf,self.elements=decode(Path(__file__).resolve().parents[1]/"tests/data/forge_optics"/PRESETS[name])
             self.reset(conf)
             return
         pitch,nm,ev,items=PRESETS[name]
@@ -279,10 +289,15 @@ class BenchUI:
         solver.set(backend);solver.pack(fill="x")
         label(p,"Type a value and press Enter\nto go beyond a slider.",9,SOFT,justify="left").pack(anchor="w",pady=10)
 
+    def station(self,i):
+        if self.projector():
+            return ("Slide","Slide to lens","Projection lens","Lens to screen")[i]
+        return PARTS[self.elements[i][0]][0]
+
     def refresh(self,idx):
         self.stack.delete(0,"end")
-        for i,(t,*_) in enumerate(self.elements):
-            self.stack.insert("end",f"  {i+1:02}    {PARTS[t][0]}")
+        for i in range(len(self.elements)):
+            self.stack.insert("end",f"  {i+1:02}    {self.station(i)}")
         if self.elements:
             self.stack.selection_set(idx)
             self.stack.see(idx)
@@ -327,6 +342,23 @@ class BenchUI:
             self.refresh(j)
             self.request()
 
+    def projector(self):
+        return [e[0] for e in self.elements]==["image","space","lens","space"]
+
+    def focus_screen(self):
+        target=screen_focus(self.elements)
+        if target:
+            self.elements[3][1]=target[0]
+            self.refresh(3)
+            self.request()
+
+    def replace_slide(self):
+        path=filedialog.askopenfilename(filetypes=[("Slide","*.png *.ppm *.pgm")])
+        if path:
+            self.elements[0][4]=path
+            self.refresh(0)
+            self.request()
+
     def select(self):
         self.diagram()
         p=self.props
@@ -335,14 +367,16 @@ class BenchUI:
         i=self.stack.curselection()[0]
         item=self.elements[i]
         t=item[0]
-        label(p,PARTS[t][0],11,AQUA,True).pack(anchor="w")
+        label(p,self.station(i),11,AQUA,True).pack(anchor="w")
+        if self.projector() and i==0:
+            button(p,"Replace slide",self.replace_slide).pack(fill="x",pady=6)
         def update(k,v):
             item[k]=v
             self.request()
         for k,spec in enumerate(PARTS[t][1:3],1):
             if spec:
                 name,lo,hi=spec
-                if t=="space":hi=max(hi,item[k]*1.5)
+                if t=="space":hi=max(500 if self.projector() else hi,item[k]*1.5)
                 self.slider(p,name,lo,hi,item[k],lambda val,j=k:update(j,val))
         if t in ("lens","relief","wedge","plate"):
             mat=combo(p,MATERIALS,lambda name:update(3,MATERIALS.index(name)))
@@ -370,6 +404,16 @@ class BenchUI:
         self.request()
 
     def request(self):
+        if self.projector():
+            target=screen_focus(self.elements)
+            if target:
+                v,m=target
+                self.focus.configure(text=f"Set focus {v:.4g} \u00b5m  ({m:.3g}\u00d7)",state="normal")
+            else:
+                self.focus.configure(text="Slide must be beyond f",state="disabled")
+            self.focus.pack(before=self.note,padx=15,pady=4,fill="x")
+        else:
+            self.focus.pack_forget()
         self.version+=1
         self.dirty=True
         self.valid=False
@@ -521,12 +565,16 @@ def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--engine",required=True,type=Path)
     parser.add_argument("--smoke",type=Path)
+    parser.add_argument("--projector",action="store_true")
     args=parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="DVE-Forge-") as folder:
         worker=Engine(args.engine.resolve(),folder)
         try:
             win=tk.Tk()
             app=BenchUI(win,worker,args.smoke)
+            if args.projector:
+                app.presets.set("Slide projector")
+                app.preset("Slide projector")
             win.mainloop()
             app.pool.shutdown()
             if getattr(app,"failed",None):raise RuntimeError(app.failed)

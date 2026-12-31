@@ -1,0 +1,5 @@
+DVE_WAVE_1 512 0.75 587.56 3 auto
+image 0 0 0 focus.pgm
+space 150 0 0
+lens 100 52 0
+space 300 0 0

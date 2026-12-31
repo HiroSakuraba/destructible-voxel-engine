@@ -195,6 +195,10 @@ bool build_voxel_surface_mesh(const VoxelObject& object,
     asset.objectId = options.objectId;
     VoxelSurfaceMeshStats counters;
     MeshBuilder builder(asset, cell);
+    if (options.cache) {
+        options.cache->rebuilt=0;
+        std::erase_if(options.cache->entries,[&](const auto& item){return !object.find_brick(item.first);});
+    }
 
     for (const auto& entry : object.bricks()) {
         const Brick& brick = entry.second;
@@ -207,6 +211,33 @@ bool build_voxel_surface_mesh(const VoxelObject& object,
             if (std::all_of(sides.begin(), sides.end(), [&](const Int3& s) { const Brick* next = object.find_brick({key.x + s.x, key.y + s.y, key.z + s.z}); return next != nullptr && next->occupied_count() == kBrickVoxelCount; })) continue;
         }
         const Dense dense = brick.materials();
+        SurfaceBrickCache::Entry* cached=nullptr;
+        if (options.cache) {
+            std::array<Bitset512,6> adjacent{};
+            const auto key=entry.first;
+            for (std::size_t i=0;i<6;++i) {
+                const auto& f=kFaces[i];
+                Int3 delta{};
+                set_component(delta,f.axis,f.sign);
+                if (const auto* b=object.find_brick({key.x+delta.x,key.y+delta.y,key.z+delta.z}))
+                    adjacent[i]=b->occupancy();
+            }
+            auto [it,added]=options.cache->entries.try_emplace(key);
+            cached=&it->second;
+            if (!added && cached->greedy==options.greedy && cached->ids==dense && cached->adjacent==adjacent) {
+                for (const auto& q:cached->quads) {
+                    builder.quad(kFaces[q.face],q.origin,q.width,q.height,q.material);
+                    ++counters.quads;
+                    counters.exposedVoxelFaces+=q.width*q.height;
+                }
+                continue;
+            }
+            ++options.cache->rebuilt;
+            cached->ids=dense;
+            cached->adjacent=adjacent;
+            cached->greedy=options.greedy;
+            cached->quads.clear();
+        }
         BrickNeighborhood neighbourhood{object, entry.first, dense};
         const Int3 brickOrigin{entry.first.x * kBrickDim, entry.first.y * kBrickDim, entry.first.z * kBrickDim};
 
@@ -257,6 +288,7 @@ bool build_voxel_surface_mesh(const VoxelObject& object,
                         set_component(voxel, frame.u, component(brickOrigin, frame.u) + a);
                         set_component(voxel, frame.v, component(brickOrigin, frame.v) + b);
                         builder.quad(frame, voxel, width, height, material);
+                        if (cached) cached->quads.push_back({voxel,int(&frame-kFaces.data()),width,height,material});
                         ++counters.quads;
                         a += width;
                     }

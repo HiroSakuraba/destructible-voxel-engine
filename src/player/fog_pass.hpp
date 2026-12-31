@@ -89,9 +89,12 @@ public:
 private:
     static constexpr std::size_t kFrames = 3U;
     struct Slot {
-        rhi::BufferHandle constants, data;
+        rhi::BufferHandle constants, data, fieldInput;
+        rhi::BindGroupHandle fieldGroup;
+        bool beams{};
+        std::vector<FogFloat4> previousBeams;
         rhi::BindGroupHandle group;
-        std::size_t dataBytes{};
+        std::size_t dataBytes{}, fieldInputBytes{};
         std::uint64_t revision{};
         rhi::BufferHandle gridCells;
         std::size_t gridCellBytes{};
@@ -102,8 +105,11 @@ private:
     std::size_t slot_{};
     FogVolumePacker packer_;
     rhi::BufferHandle noGrid_{};   // bound when the scene grid was never built; the shader does not read it then
-    rhi::BindGroupLayoutHandle layout_{};
-    rhi::GraphicsPipelineHandle pipeline_{};
+    rhi::BindGroupLayoutHandle layout_{}, beamLayout_{}, fieldLayout_{};
+    rhi::BufferHandle field_;
+    rhi::ComputePipelineHandle splat_;
+    std::vector<FogFloat4> fieldKey_;
+    rhi::GraphicsPipelineHandle pipeline_{}, beamPipeline_{};
     rhi::TextureHandle texture_{};
     rhi::TextureViewHandle view_{};
     std::uint32_t width_{}, height_{};

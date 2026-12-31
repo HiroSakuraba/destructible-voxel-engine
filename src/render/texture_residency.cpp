@@ -1,6 +1,7 @@
 #include "dve/render/texture_residency.hpp"
 
 #include "dve/render/polygon_renderer.hpp"
+#include "dve/inverse_lod.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -48,6 +49,15 @@ std::uint8_t average_byte(const PolygonTextureMip& source, std::uint32_t x, std:
 
 PolygonTextureMipChain generate_semantic_texture_mips(const PolygonImage& image,
                                                        TextureSemantic semantic) {
+    if (semantic == TextureSemantic::Opacity) {
+        auto chain=generate_texture_mips(image);
+        // Target the unmodified area-filtered parent, avoiding cumulative sharpening.
+        for (auto level=chain.levels.size(); level>1; --level) {
+            const auto& parent=chain.levels[level-2];
+            fit_lod_alpha(parent.rgba8,parent.width,parent.height,chain.levels[level-1].rgba8);
+        }
+        return chain;
+    }
     PolygonTextureMipChain chain;
     const std::size_t required = static_cast<std::size_t>(image.width) * image.height * 4U;
     if (image.width == 0U || image.height == 0U || image.rgba8.size() != required) return chain;

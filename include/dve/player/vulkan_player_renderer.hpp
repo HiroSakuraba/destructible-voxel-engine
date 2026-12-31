@@ -124,6 +124,8 @@ struct VulkanPlayerRendererOptions {
     // Reference: sunlight grid cells per side of the caustic map; 0 = off. It is followed on the CPU, and only when the
     // scene or the sun moves.
     std::uint32_t causticResolution{256};
+    // Maximum projected source cell size for half-resolution visual proxies. Zero disables.
+    float inverseVoxelPixels{};
 };
 
 // True when this build has the Vulkan backend and its compiled shaders (DXC at build time).

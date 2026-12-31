@@ -134,6 +134,8 @@ add_library(dve_core
     src/xpbd_fracture_cloth.cpp
     src/texture_native_cook.cpp
     src/brick.cpp
+    src/inverse_voxel_lod.cpp
+    src/inverse_lod.cpp
     src/voxel_object.cpp
     src/damage.cpp
     src/resumable_destruction.cpp
@@ -881,6 +883,7 @@ if(DVE_BUILD_RHI)
         src/render/voxel_reference_renderer.cpp
         src/render/radiance_cascades_spwi.cpp
         src/render/optical_scene.cpp
+        src/render/spectral_thin_film.cpp
         src/render/caustic_photons.cpp
         src/render/caustic_map.cpp
         src/render/subsurface.cpp
@@ -895,6 +898,8 @@ if(DVE_BUILD_RHI)
 
     add_executable(dve_bake_material apps/dve_bake_material.cpp)
     target_link_libraries(dve_bake_material PRIVATE dve::render_bridge)
+    add_executable(dve_thin_film_swatches tools/render_thin_film_swatches.cpp)
+    target_link_libraries(dve_thin_film_swatches PRIVATE dve::render_bridge)
     add_executable(dve_cpu_fog_bench apps/cpu_fog_bench.cpp)
     target_link_libraries(dve_cpu_fog_bench PRIVATE dve::render_bridge)
     target_include_directories(dve_render_bridge PUBLIC ${DVE_PUBLIC_INCLUDE_DIRS})
@@ -943,6 +948,10 @@ if(DVE_BUILD_ASSET_COOKER OR DVE_BUILD_BENCHMARK OR DVE_BUILD_EDITOR OR
 
     add_library(dve_asset_pipeline
         src/asset_cooker.cpp
+        src/inverse_mask.cpp
+        src/inverse_optics.cpp
+        src/inverse_lantern.cpp
+        src/inverse_engraving.cpp
         src/mapsynth.cpp
         src/mapsynth_relief.cpp
         src/peel.cpp
@@ -2240,7 +2249,7 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
             set(_dve_player_spv)
             foreach(_shader IN ITEMS live_ibl_material_vs live_ibl_material_ps live_environment_skybox_vs
                                      live_environment_skybox_ps live_csm_caster_vs live_csm_caster_ps
-                                     player_present_vs player_present_ps player_cloud_ps player_wet_map_ps player_lightning_vs player_lightning_ps player_hud_vs player_hud_ps player_rtp_volume_ps player_fog_ps player_screen_shadow_ps player_ray_shadow_ps player_stencil_volume_vs player_stencil_depth_ps player_stencil_mark_ps player_virtual_shadow_pages_cs player_crystal_light_cs player_finish_ps player_effects_ps player_effects_worn_ps player_crystal_vs player_crystal_ps player_stone_ps player_clear_ps player_gem_ps player_opal_ps player_crystal_guide_ps player_crystal_depth_ps player_crystal_copy_ps player_ssao_ps player_traced_ao_ps player_traced_gi_ps player_rc_cascade_ps player_rc_gather_ps player_gi_temporal_ps player_gi_upsample_ps player_split_rc_surface_cs player_split_rc_trace_cs player_split_rc_upsample_cs player_split_rc_clear_cs player_split_rc_prepare_cs player_split_rc_weighted_merge_cs player_scatter_cs split_rc_probe_assign_cs split_rc_intervals_cs split_rc_compact_offsets_cs split_rc_build_queries_cs split_rc_accumulate_cs split_rc_resolve_cs split_rc_spatial_merge_cs split_rc_scatter_cs split_rc_diffuse_gather_cs player_foliage_vs player_foliage_shadow_vs player_foliage_depth_ps player_foliage_ps player_temporal_aa_ps player_motion_vs player_motion_ps)
+                                     player_present_vs player_present_ps player_cloud_ps player_wet_map_ps player_lightning_vs player_lightning_ps player_hud_vs player_hud_ps player_rtp_volume_ps player_fog_ps player_r3v_ps player_r3v_field_cs player_screen_shadow_ps player_ray_shadow_ps player_stencil_volume_vs player_stencil_depth_ps player_stencil_mark_ps player_virtual_shadow_pages_cs player_crystal_light_cs player_finish_ps player_effects_ps player_effects_worn_ps player_crystal_vs player_crystal_ps player_stone_ps player_clear_ps player_gem_ps player_opal_ps player_crystal_guide_ps player_crystal_depth_ps player_crystal_copy_ps player_ssao_ps player_traced_ao_ps player_traced_gi_ps player_rc_cascade_ps player_rc_gather_ps player_gi_temporal_ps player_gi_upsample_ps player_split_rc_surface_cs player_split_rc_trace_cs player_split_rc_upsample_cs player_split_rc_clear_cs player_split_rc_prepare_cs player_split_rc_weighted_merge_cs player_scatter_cs split_rc_probe_assign_cs split_rc_intervals_cs split_rc_compact_offsets_cs split_rc_build_queries_cs split_rc_accumulate_cs split_rc_resolve_cs split_rc_spatial_merge_cs split_rc_scatter_cs split_rc_diffuse_gather_cs player_foliage_vs player_foliage_shadow_vs player_foliage_depth_ps player_foliage_ps player_temporal_aa_ps player_motion_vs player_motion_ps)
                 if(_shader MATCHES "_vs$")
                     set(_profile vs_6_0)
                 elseif(_shader MATCHES "_cs$")
@@ -2262,6 +2271,9 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
                     if(NOT _shader STREQUAL "player_stone_ps") # the only one that has the solid stones
                         list(REMOVE_ITEM _shader_headers "${CMAKE_CURRENT_SOURCE_DIR}/shaders/crystal/player_stone.hlsli")
                     endif()
+                endif()
+                if(_shader STREQUAL "player_r3v_ps")
+                    list(APPEND _shader_headers "${CMAKE_CURRENT_SOURCE_DIR}/shaders/player_fog_ps.hlsl")
                 endif()
                 if(_shader STREQUAL "player_cloud_ps")
                     list(APPEND _shader_headers "${CMAKE_CURRENT_SOURCE_DIR}/shaders/player_present_ps.hlsl")
@@ -2446,6 +2458,22 @@ if(DVE_BUILD_ASSET_COOKER)
     target_link_libraries(dve_cook_mesh PRIVATE dve::asset_pipeline)
     add_executable(dve_cook_mapsynth apps/dve_cook_mapsynth.cpp)
     target_link_libraries(dve_cook_mapsynth PRIVATE dve::asset_pipeline)
+    add_executable(dve_cook_inverse apps/dve_cook_inverse.cpp)
+    target_link_libraries(dve_cook_inverse PRIVATE dve::asset_pipeline PNG::PNG)
+    if(TARGET dve_render_bridge)
+        target_link_libraries(dve_cook_inverse PRIVATE dve::render_bridge)
+        target_compile_definitions(dve_cook_inverse PRIVATE DVE_INVERSE_MIPS=1)
+        if(TARGET dve_rhi_vulkan AND _dve_player_dxc)
+            set(_inverse_spv "${CMAKE_CURRENT_BINARY_DIR}/inverse_alpha.spv")
+            add_custom_command(OUTPUT "${_inverse_spv}"
+                COMMAND "${DVE_DXC_EXECUTABLE}" -spirv -fspv-target-env=vulkan1.2 -fvk-use-dx-layout
+                    -T cs_6_0 -E main -Fo "${_inverse_spv}" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/inverse_alpha_cs.hlsl"
+                DEPENDS shaders/inverse_alpha_cs.hlsl VERBATIM)
+            target_sources(dve_cook_inverse PRIVATE apps/inverse_alpha_gpu.cpp "${_inverse_spv}")
+            target_compile_definitions(dve_cook_inverse PRIVATE DVE_ALPHA_SPV="${_inverse_spv}")
+            target_link_libraries(dve_cook_inverse PRIVATE dve::rhi_vulkan)
+        endif()
+    endif()
     add_executable(dve_cook_caustic apps/dve_cook_caustic.cpp)
     target_link_libraries(dve_cook_caustic PRIVATE dve::asset_pipeline)
     add_executable(dve_cook_scratches apps/dve_cook_scratches.cpp)
@@ -3595,6 +3623,10 @@ if(DVE_BUILD_TESTS)
             add_executable(dve_vulkan_player_renderer_tests tests/test_vulkan_player_renderer.cpp)
             target_link_libraries(dve_vulkan_player_renderer_tests PRIVATE dve::player_runtime)
             add_test(NAME dve_vulkan_player_renderer_tests COMMAND dve_vulkan_player_renderer_tests)
+            add_executable(dve_player_inverse_lod_tests tests/test_player_inverse_lod.cpp)
+            target_link_libraries(dve_player_inverse_lod_tests PRIVATE dve::player_runtime)
+            add_test(NAME dve_player_inverse_lod_tests COMMAND dve_player_inverse_lod_tests)
+            set_tests_properties(dve_player_inverse_lod_tests PROPERTIES FAIL_REGULAR_EXPRESSION "\\[dve vulkan error\\]")
             add_executable(dve_player_fog_tests tests/test_player_fog.cpp)
             target_link_libraries(dve_player_fog_tests PRIVATE dve::player_runtime)
             add_test(NAME dve_player_fog_tests COMMAND dve_player_fog_tests)
@@ -4380,6 +4412,11 @@ if(DVE_BUILD_TESTS AND DVE_BUILD_RHI)
     add_executable(dve_v204_physics2d_tests tests/test_physics2d_v204.cpp)
     target_link_libraries(dve_v204_physics2d_tests PRIVATE dve::core)
     add_test(NAME dve_v204_physics2d_tests COMMAND dve_v204_physics2d_tests)
+    if(TARGET dve_asset_pipeline)
+        add_executable(dve_inverse_lod_tests tests/test_inverse_lod.cpp)
+        target_link_libraries(dve_inverse_lod_tests PRIVATE dve::asset_pipeline dve::render_bridge)
+        add_test(NAME dve_inverse_lod_tests COMMAND dve_inverse_lod_tests)
+    endif()
     add_executable(dve_texture_residency_tests tests/test_texture_residency.cpp)
     target_link_libraries(dve_texture_residency_tests PRIVATE dve::render_bridge)
     add_test(NAME dve_texture_residency_tests COMMAND dve_texture_residency_tests)
@@ -4419,6 +4456,12 @@ if(DVE_BUILD_TESTS AND DVE_BUILD_RHI)
     add_executable(dve_caustic_map_tests tests/test_caustic_map.cpp)
     target_link_libraries(dve_caustic_map_tests PRIVATE dve::render_bridge)
     add_test(NAME dve_caustic_map_tests COMMAND dve_caustic_map_tests)
+    add_executable(dve_r3v_tests tests/test_r3v.cpp)
+    target_link_libraries(dve_r3v_tests PRIVATE dve::render_bridge)
+    add_test(NAME dve_r3v_tests COMMAND dve_r3v_tests)
+    add_executable(dve_spectral_thin_film_tests tests/test_spectral_thin_film.cpp)
+    target_link_libraries(dve_spectral_thin_film_tests PRIVATE dve::render_bridge)
+    add_test(NAME dve_spectral_thin_film_tests COMMAND dve_spectral_thin_film_tests)
     add_executable(dve_caustics_review_tests tests/test_caustics_review.cpp)
     target_link_libraries(dve_caustics_review_tests PRIVATE dve::render_bridge)
     add_test(NAME dve_caustics_review_tests COMMAND dve_caustics_review_tests)

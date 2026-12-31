@@ -1,3 +1,4 @@
+#include "dve/beam_lighting.hpp"
 #include "dve/editor_native.hpp"
 #include "editor_native_long_job.hpp"
 #include "dve/editor_exact_cad.hpp"
@@ -2084,7 +2085,11 @@ void NativeEditorController::refresh_menu_state() noexcept {
             enabled("polygon.import", (model || extension == ".dmesh") && !playActive,
                     playActive ? "Stop Play or Simulate before importing."
                                : "Select an OBJ, glTF, GLB or DMESH model in the Assets panel first.");
-            { const auto reason = picture_glass_disabled_reason(); enabled("glass.from_picture", reason.empty(), reason); }
+            { const auto reason = picture_glass_disabled_reason(); enabled("glass.from_picture", reason.empty(), reason); enabled("inverse.mask", reason.empty(), reason);
+              enabled("inverse.lantern", reason.empty(), reason);
+              enabled("inverse.engrave", reason.empty(), reason);
+              enabled("inverse.shadow", reason.empty(), reason);
+              enabled("inverse.litho", reason.empty(), reason); }
             enabled("polygon.import_exact", asset && is_exact_cad_source(asset->relativePath) && !playActive,
                     playActive ? "Stop Play or Simulate before importing."
                                : "Select a STEP, BREP or OpenUSD B-rep (.usda) file in the Assets panel first.");
@@ -3574,6 +3579,19 @@ void NativeEditorController::commit_text_edit() {
         (void)commit_exact_tube_text();
         return;
     }
+    if (kind == TextEditKind::BeamLighting) {
+        player::BeamLighting rig;
+        std::error_code ec;
+        if (projectRoot_.empty() || (std::filesystem::exists(rig.file(projectRoot_),ec) && !rig.load(projectRoot_)))
+            textEdit_.error="Cannot read project lighting.";
+        else if (!rig.parse(textEdit_.objectId,textEdit_.buffer))
+            textEdit_.error=textEdit_.objectId ? "Enter XYZ, direction XYZ, power RGB, width, range or off." : "Enter 0 or 1 followed by density (0.0001 to 2).";
+        else if (!rig.save(projectRoot_)) textEdit_.error="Could not save beam_lighting.txt.";
+        else { textEdit_={}; set_status("Lighting saved. Relaunch the Vulkan player to preview.",false); return; }
+        textEdit_.replaceOnNextInput=true;
+        set_status(textEdit_.error,true); return;
+    }
+    if (kind == TextEditKind::InverseMask) { (void)commit_inverse_mask(); return; }
     if (kind == TextEditKind::PictureGlass) {
         (void)commit_picture_glass_text();
         return;
@@ -7360,6 +7378,38 @@ bool NativeEditorController::dispatch_action(std::string_view actionId) {
             if(object && object->is_nurbs()) {set_status("Use NURBS controls or Bake to New Polygon before polygon editing",true);return false;}
         }
     }
+    if (actionId == "inverse.lantern" || actionId == "inverse.engrave") {
+        if (!open_picture_glass(true)) return false;
+        const bool lamp = actionId == "inverse.lantern";
+        textEdit_.buffer = lamp ? "lantern 96 16 80 2" : "engrave 192 12 4 240 6";
+        set_status(lamp ? "Lantern | size 32-128, diameter cm, wall distance cm, two-light separation mm (0 for one)."
+                        : "Engraving | size 32-256, width cm, cut depth mm, light azimuth and elevation in degrees.", false, 0.0F);
+        return true;
+    }
+    if (actionId == "inverse.shadow" || actionId == "inverse.litho") {
+        if (!open_picture_glass(true)) return false;
+        const bool shadow = actionId == "inverse.shadow";
+        textEdit_.buffer = shadow ? "shadow 64 20" : "litho 128 15 0.8 3.2 1.2";
+        set_status(shadow ? "Shadow | size 32-96, width cm, optional second filename from the same folder. Bright pixels cast shadow."
+                          : "Lithophane | size 32-256, width cm, thin mm, thick mm, absorption per mm.", false, 0.0F);
+        return true;
+    }
+    if (actionId.size()==6 && actionId.substr(0,5)=="beam." && actionId[5]>='0' && actionId[5]<='8') {
+        player::BeamLighting rig;
+        std::error_code ec;
+        if (projectRoot_.empty() || !std::filesystem::is_directory(projectRoot_,ec)) {
+            set_status("Open a project before editing caustics.",true); return false;
+        }
+        if (std::filesystem::exists(rig.file(projectRoot_),ec) && !rig.load(projectRoot_)) {
+            set_status("Check beam_lighting.txt before editing.",true); return false;
+        }
+        const unsigned index=actionId[5]-'0';
+        begin_text_edit(TextEditKind::BeamLighting,index,rig.row(index));
+        set_status(index ? "Position XYZ, direction XYZ, power RGB, width and range in metres. Example 0 1 0 1 0 0 8 2 1 0.01 5 or off"
+                         : "Sun caustics (0 or 1) and fog density (0.0001 to 2). Example 1 0.045",false,0.F);
+        return true;
+    }
+    if (actionId == "inverse.mask") return open_picture_glass(true);
     if (actionId == "glass.from_picture") return open_picture_glass();
     if (actionId == "polygon.create_exact_tube") return dispatch_exact_tube_action(actionId);
     if (actionId.starts_with("nurbs.")) return dispatch_nurbs_action(actionId);

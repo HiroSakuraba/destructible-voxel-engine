@@ -1,5 +1,6 @@
 // What a grown plant is turned into: far-away pictures, voxels and an ordinary polygon asset.
 #include "plant_common.hpp"
+#include "dve/inverse_lod.hpp"
 #include "dve/geology/shape_builders.hpp"
 
 #include <algorithm>
@@ -35,6 +36,8 @@ Surface sample(const PlantAsset& plant, const PlantDraw& draw, const PlantVertex
 // Halves a picture; empty texels take no part in the colour, and coverage is kept so that crowns do not dissolve.
 std::uint32_t add_levels(PlantMap& map, const PlantMap* coverage, bool srgb) {
     std::uint32_t w = map.width, h = map.height, levels = 1U;
+    struct FitLevel { std::size_t from,to; unsigned width,height; };
+    std::vector<FitLevel> targets;
     std::size_t from = 0U;
     const auto kept = [&](std::size_t at, std::uint32_t lw, std::uint32_t lh, float scale) {
         std::size_t n = 0U; for (std::size_t i = 0; i < static_cast<std::size_t>(lw) * lh; ++i) if (static_cast<float>(map.texels[at + 4U * i + 3U]) * scale >= 127.5F) ++n;
@@ -62,7 +65,15 @@ std::uint32_t add_levels(PlantMap& map, const PlantMap* coverage, bool srgb) {
             for (int i = 0; i < 9; ++i) { const float middle = 0.5F * (low + high); (kept(to, nw, nh, middle) < wanted ? low : high) = middle; }
             for (std::size_t i = to + 3U; i < map.texels.size(); i += 4U) map.texels[i] = static_cast<std::uint8_t>(std::min(255.0F, static_cast<float>(map.texels[i]) * high));
         }
+        if (!coverage) targets.push_back({from,to,w,h});
         from = to; w = nw; h = nh; ++levels;
+    }
+    // Walk back up the atlas so a fitted level never changes the next target.
+    auto bytes=std::span(map.texels);
+    for (auto it=targets.rbegin();it!=targets.rend();++it) {
+        const auto& t=*it;
+        fit_lod_alpha(bytes.subspan(t.from,t.to-t.from),t.width,t.height,
+                      bytes.subspan(t.to,std::size_t(t.width/2)*(t.height/2)*4),map.width/map.height);
     }
     return levels;
 }

@@ -56,6 +56,11 @@ bool pack_water(const PlayerRenderView& view, std::uint32_t width, std::uint32_t
             const RenderEnvironment& e = view.environment;
             const auto entering = [&](float sky) { return std::max(0.0F, sky * 1.3F + e.sunIntensity * 0.09F); };
             c.sky = {entering(e.skyColor.x), entering(e.skyColor.y), entering(e.skyColor.z), 0.0F};
+            if (view.causticFog && e.sunDirection.z>0 && e.sunIntensity>0) {
+                const auto sun=normalize(e.sunDirection);
+                c.coastTime[1]=sun.x; c.coastTime[2]=sun.y; c.coastTime[3]=sun.z;
+                c.sky[3]=e.sunIntensity;
+            }
             std::size_t lamps = 0U;
             for (const UnderwaterLamp& l : view.underwaterLamps) {
                 if (!(l.range > 0.0F) || !finite(l.position) || !finite(l.direction)) continue;

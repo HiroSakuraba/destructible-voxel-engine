@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 
 // Light transport through glass and water for the CPU reference: a scene of voxel instances and
 // polygon meshes that a ray can enter, cross and leave, bending at every surface by Snell's law.
@@ -95,11 +96,31 @@ private:
 
 // Sunlight followed forward from `origin` along `direction` through refractive media until it
 // lands on a receiver (an opaque or diffuse surface).
+struct LightPathSegment {
+    Float3 start, direction, throughput;
+    float distance;
+    bool air;
+};
 struct LightPathSettings {
     std::uint32_t maximumInteractions{12};
     float maximumDistance{1.0e5F};
     float surfaceOffset{1.0e-4F};   // world units, along the new direction after each interface
+    // Optional observer for deterministic beam rendering. Includes the final escape.
+    void (*segment)(void*, const LightPathSegment&){};
+    void* context{};
+    // Optional air-side Fresnel branch at a transmissive interface.
+    void (*reflection)(void*, const LightPathSegment&){};
+    float wavelengthNm{}; // zero keeps the material's reference index
+    float iorOffset{}; // spectral sample, zero for the ordinary broadband path
 };
+// Two-term Cauchy fit anchored to the Fraunhofer d, F and C lines.
+// Estimate glass class when the material supplies only its d-line index.
+inline float spectral_index(float nd,float nm) {
+    if (!(nm>=380 && nm<=780) || nd<=1.F) return nd;
+    const auto inv=[](float x){return 1.F/(x*x);};
+    const float abbe=60.F-30.F*std::clamp((nd-1.52F)/.22F,0.F,1.F);
+    return nd+(nd-1.F)/abbe*(inv(nm)-inv(587.56F))/(inv(486.13F)-inv(656.27F));
+}
 struct LightPathResult {
     bool landed{};                 // reached a receiver
     Float3 position{};

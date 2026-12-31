@@ -1,4 +1,6 @@
 #include "fog_pass.hpp"
+#include "dve/crystal_optics.hpp"
+#include "dve/render/optical_scene.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -16,6 +18,229 @@ namespace {
 constexpr std::size_t kVolumeWords = 8U, kLightWords = 2U;
 bool finite(Float3 v) noexcept { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
 FogFloat4 four(Float3 v, float w = 0.0F) noexcept { return {v.x, v.y, v.z, w}; }
+// The fog storage buffer ends with a count and five float4s per segment.
+// Rebuilding from the current object spans also handles destructive edits.
+struct BeamWriter {
+    std::vector<FogFloat4>& data;
+    const LaserEmitter& laser;
+    float remaining, extinction, phase, transmission{1.0F};
+
+    std::array<LaserEmitter,2> reflected{};
+    unsigned count{};
+
+    void mark_hit(const render::LightPathResult& hit,size_t before) {
+        if (!hit.landed || data.size()==before) return;
+        const auto& end=data[data.size()-4];
+        if (length_squared(subtract(hit.position,{end[0],end[1],end[2]}))>1.e-8F) return;
+        // A negative tag distinguishes a receiver normal from a ribbon span.
+        data[data.size()-2]=four(hit.normal,-1);
+    }
+
+    static void reflect(void* context,const render::LightPathSegment& leg) {
+        auto& w=*static_cast<BeamWriter*>(context);
+        if (w.remaining<.001F || w.count>=w.reflected.size()) return;
+        const auto p=w.laser.power, f=leg.throughput;
+        const auto power=multiply({p.x*f.x,p.y*f.y,p.z*f.z},w.transmission);
+        if (length_squared(power)<1.e-6F*length_squared(p)) return;
+        w.reflected[w.count++]={leg.start,leg.direction,power,w.laser.width,w.remaining};
+    }
+
+    static void append(void* context, const render::LightPathSegment& segment) {
+        auto& w = *static_cast<BeamWriter*>(context);
+        const float d = std::min(w.remaining, segment.distance);
+        w.remaining -= d;
+        if (!segment.air || d < 1.e-5F) return;
+        const auto a = segment.start, v = segment.direction, p = segment.throughput, rgb = w.laser.power;
+        w.data.push_back(four(a, w.laser.width));
+        w.data.push_back({a.x + d*v.x, a.y + d*v.y, a.z + d*v.z, w.extinction});
+        w.data.push_back({rgb.x*p.x*w.transmission, rgb.y*p.y*w.transmission, rgb.z*p.z*w.transmission, w.phase});
+        w.data.push_back({}); w.data.push_back({});
+        w.transmission *= std::exp(-d*w.extinction);
+    }
+};
+
+struct SunExit {
+    Float3 a{}, b{}, power{};
+    unsigned interfaces{};
+    bool valid{};
+};
+
+void ribbon(std::vector<FogFloat4>& words,const SunExit& l,const SunExit& r,float width,float sigma,float phase) {
+    if (!l.valid || !r.valid || l.interfaces!=r.interfaces) return;
+    const auto a=multiply(add(l.a,r.a),.5F),b=multiply(add(l.b,r.b),.5F);
+    if (length_squared(subtract(a,b))<1.e-6F) return;
+    words.push_back(four(a,width));
+    words.push_back(four(b,sigma));
+    words.push_back(four(multiply(add(l.power,r.power),.5F),phase));
+    words.push_back(four(multiply(subtract(r.a,l.a),.5F),1));
+    words.push_back(four(multiply(subtract(r.b,l.b),.5F)));
+}
+
+// Trace a narrow sheet through the refractive bounds. Pair only consecutive
+// exits of the same branch depth, never across gaps in the silhouette.
+void sun_ribbons(const PlayerRenderView& view,const render::OpticalScene& scene,
+                 std::vector<FogFloat4>& words,float sunShare) {
+    const auto& e=view.environment;
+    const auto toward=normalize(e.sunDirection);
+    const auto sun=multiply(render::sun_irradiance(e),sunShare);
+    if (length_squared(sun)<=1.e-10F || length_squared(toward)<.9F) return;
+    const float sigma=e.volumetricFogDensityPerMeter;
+    const float phase=std::clamp(e.volumetricFogAnisotropy,-.98F,.98F);
+    const float reach=std::min(16.F,e.volumetricFogMaxDistanceMeters);
+    Float3 lo{},hi{};
+    if (scene.refractive_bounds(lo,hi)) {
+        const auto center=multiply(add(lo,hi),.5F);
+        const float radius=.5F*length(subtract(hi,lo));
+        const auto side=std::abs(toward.x)>.95F ? normalize(Float3{-toward.y,toward.x,0})
+                                                : normalize(Float3{0,-toward.z,toward.y});
+        const float step=radius*.2F;
+        constexpr float wavelengths[]={660,610,575,535,495,445};
+        constexpr Float3 weights[]={{.50F,0,0},{.35F,.1F,0},{.15F,.25F,0},
+                                     {0,.45F,.05F},{0,.2F,.35F},{0,0,.60F}};
+        for (int color=0;color<6;++color) {
+            SunExit previous;
+            for (int i=-4;i<=4;++i) {
+                const auto origin=add(add(center,multiply(side,float(i)*step)),multiply(toward,radius+.01F));
+                SunExit edge;
+                render::LightPathSettings path;
+                path.context=&edge;
+                path.maximumDistance=2*radius+reach+.02F;
+                path.wavelengthNm=wavelengths[color];
+                path.segment=[](void* ctx,const render::LightPathSegment& leg) {
+                    auto& exit=*static_cast<SunExit*>(ctx);
+                    if (!leg.air) { ++exit.interfaces; exit.valid=false; return; }
+                    if (!exit.interfaces || leg.distance<=.001F) return;
+                    exit.a=leg.start;
+                    exit.b=add(leg.start,multiply(leg.direction,leg.distance));
+                    exit.power=leg.throughput;
+                    exit.valid=true;
+                };
+                (void)render::follow_light_transmitted(scene,origin,multiply(toward,-1),path);
+                if (edge.valid) {
+                    const auto d=subtract(edge.b,edge.a);
+                    if (length(d)>reach) edge.b=add(edge.a,multiply(normalize(d),reach));
+                    const auto p=edge.power;
+                    const auto w=weights[color];
+                    edge.power=multiply({w.x*p.x*sun.x,w.y*p.y*sun.y,w.z*p.z*sun.z},step*step);
+                }
+                if (length(subtract(previous.a,edge.a))<3*step)
+                    ribbon(words,previous,edge,std::clamp(.1F*step,.002F,.06F),sigma,phase);
+                previous=edge;
+            }
+        }
+    }
+
+}
+
+bool pack_beams(const PlayerRenderView& view, std::vector<FogFloat4>& words, float sunShare, std::string* error) {
+    const auto fail = [&](const char* text) { if (error) *error = text; return false; };
+    if (view.lasers.size() > 8) return fail("R3V supports up to eight emitters");
+    std::vector<std::vector<VoxelMaterialDefinition>> crystalMaterials;
+    std::vector<render::VoxelReferenceInstance> voxels;
+    std::vector<render::OpticalPolygonInstance> polygons;
+    static const auto palette = [] {
+        std::array<VoxelMaterialDefinition, 256> result{};
+        for (std::size_t id = 0; id < result.size(); ++id)
+            result[id] = default_voxel_material(static_cast<MaterialId>(id));
+        return result;
+    }();
+    for (const auto& obj : view.objects) {
+        if (!obj.enabled) continue;
+        if (obj.kind == GameGeometryKind::Voxel && obj.voxels) {
+            const auto s = obj.voxelScale;
+            const float m = obj.voxelSizeMeters;
+            std::span<const VoxelMaterialDefinition> materials = obj.materials;
+            if (materials.empty()) materials = palette;
+            if (view.causticFog && obj.crystals && obj.crystals->shadow) {
+                auto& copy=crystalMaterials.emplace_back(materials.begin(),materials.end());
+                for (std::size_t i=0;i<copy.size();++i)
+                    if (obj.crystals->is_clear(i) && copy[i].transmission==0) copy[i].transmission=.98F;
+                materials=copy;
+            }
+            voxels.push_back({obj.id, obj.voxels, obj.transform, materials, true, {s.x*m, s.y*m, s.z*m}});
+        } else if (obj.kind == GameGeometryKind::Polygon && obj.polygon) {
+            polygons.push_back({obj.id, obj.polygon, obj.transform, true});
+        }
+    }
+    const render::OpticalScene scene(voxels, polygons, 1.0F);
+    const auto base = words.size();
+    words.push_back({});
+    for (const auto& laser : view.lasers) {
+        const auto v = laser.direction, p = laser.power;
+        const float len = std::hypot(v.x, v.y, v.z);
+        if (!finite(laser.origin) || !finite(v) || !finite(p) || !(len > 1.e-6F && len < 1.e6F) ||
+            !(laser.width >= 0.001F && laser.width <= 1.0F && laser.range > 0 && laser.range <= 10000.0F) ||
+            std::min({p.x,p.y,p.z}) < 0) return fail("Invalid R3V emitter");
+        const auto trace=[&](const LaserEmitter& source,float wavelength) {
+            const auto start=words.size();
+            BeamWriter writer{words,source,source.range,view.environment.volumetricFogDensityPerMeter,
+                              std::clamp(view.environment.volumetricFogAnisotropy,-.98F,.98F)};
+            render::LightPathSettings settings;
+            settings.maximumDistance=source.range;
+            settings.wavelengthNm=wavelength;
+            settings.segment=BeamWriter::append;
+            settings.context=&writer;
+            settings.reflection=BeamWriter::reflect;
+            const auto hit=render::follow_light_transmitted(scene,source.origin,v,settings);
+            writer.mark_hit(hit,start);
+            settings.reflection=nullptr;
+            for (unsigned i=0;i<writer.count;++i) {
+                const auto& bounce=writer.reflected[i];
+                BeamWriter branch{words,bounce,bounce.range,writer.extinction,writer.phase};
+                settings.maximumDistance=bounce.range;
+                settings.context=&branch;
+                const auto first=words.size();
+                branch.mark_hit(render::follow_light_transmitted(scene,bounce.origin,bounce.direction,settings),first);
+            }
+            return hit.refractions;
+        };
+        if (p.x==0 && p.y==0 && p.z==0) continue;
+        const auto start=words.size();
+        const float wavelength=p.x>0 ? 638.F : (p.y>0 ? 532.F : 450.F);
+        // Split a mixed source only when it actually traverses a dielectric.
+        if (trace(laser,wavelength) && (int(p.x>0)+int(p.y>0)+int(p.z>0)>1)) {
+            words.resize(start);
+            auto line=laser;
+            if (view.causticFog && p.x==p.y && p.y==p.z) {
+                // A neutral source in caustic mode approximates a continuous spectrum.
+                // Preserve the input integral in each channel.
+                line.power={.5F*p.x,0,0}; trace(line,660);
+                line.power={.35F*p.x,.1F*p.y,0}; trace(line,610);
+                line.power={.15F*p.x,.25F*p.y,0}; trace(line,575);
+                line.power={0,.45F*p.y,.05F*p.z}; trace(line,535);
+                line.power={0,.2F*p.y,.35F*p.z}; trace(line,495);
+                line.power={0,0,.6F*p.z}; trace(line,445);
+                continue;
+            }
+            if (p.x>0) { line.power={p.x,0,0}; trace(line,638); }
+            if (p.y>0) { line.power={0,p.y,0}; trace(line,532); }
+            if (p.z>0) { line.power={0,0,p.z}; trace(line,450); }
+        }
+    }
+    // Spectral samples share the incoming leg and often the first reflection.
+    // Their scattering and impact contributions are linear in RGB power.
+    // Compare all other words exactly so nearby refracted legs remain separate.
+    const auto end=words.size();
+    size_t next=base+1;
+    for (size_t k=next;k<end;k+=5) {
+        size_t j=base+1;
+        for (;j<next;j+=5) {
+            if (words[j]==words[k] && words[j+1]==words[k+1] && words[j+2][3]==words[k+2][3] &&
+                words[j+3]==words[k+3] && words[j+4]==words[k+4]) break;
+        }
+        if (j<next) {
+            for (unsigned c=0;c<3;++c) words[j+2][c]+=words[k+2][c];
+        } else {
+            if (next!=k) std::copy_n(words.begin()+k,5,words.begin()+next);
+            next+=5;
+        }
+    }
+    words.resize(next);
+    if (view.causticFog) sun_ribbons(view,scene,words,sunShare);
+    words[base][0] = static_cast<float>((words.size() - base - 1) / 5);
+    return true;
+}
+
 float component(Float3 v, int axis) noexcept { return axis == 0 ? v.x : axis == 1 ? v.y : v.z; }
 
 // Rows that take a world point into the space of a transform and its scale.
@@ -160,11 +385,18 @@ FogPass::~FogPass() {
     release_targets();
     for (Slot& s : slots_) {
         if (s.group) (void)device_->destroy_bind_group(s.group, &ignored);
+        if (s.fieldGroup) (void)device_->destroy_bind_group(s.fieldGroup,&ignored);
+        if (s.fieldInput) (void)device_->destroy_buffer(s.fieldInput,&ignored);
         if (s.constants) (void)device_->destroy_buffer(s.constants, &ignored);
         if (s.data) (void)device_->destroy_buffer(s.data, &ignored);
     }
     if (noGrid_) (void)device_->destroy_buffer(noGrid_, &ignored);
+    if (beamPipeline_) (void)device_->destroy_graphics_pipeline(beamPipeline_, &ignored);
     if (pipeline_) (void)device_->destroy_graphics_pipeline(pipeline_, &ignored);
+    if (field_) (void)device_->destroy_buffer(field_,&ignored);
+    if (splat_) (void)device_->destroy_compute_pipeline(splat_,&ignored);
+    if (fieldLayout_) (void)device_->destroy_bind_group_layout(fieldLayout_,&ignored);
+    if (beamLayout_) (void)device_->destroy_bind_group_layout(beamLayout_,&ignored);
     if (layout_) (void)device_->destroy_bind_group_layout(layout_, &ignored);
 }
 
@@ -193,7 +425,12 @@ bool FogPass::resize(std::uint32_t width, std::uint32_t height, std::string* err
 
 bool FogPass::record(const PlayerRenderView& view, const FogFrame& frame, std::string* error) {
     const RenderEnvironment& e = view.environment;
-    if (!pipeline_) {
+    const bool beams = (view.causticFog || !view.lasers.empty()) && e.volumetricFogDensityPerMeter > 0.0F;
+    constexpr std::size_t fieldBytes=48*48*48*sizeof(FogFloat4);
+    constexpr std::size_t inputBytes=2048*sizeof(FogFloat4);
+    auto& selectedLayout=beams ? beamLayout_ : layout_;
+    auto& selected = beams ? beamPipeline_ : pipeline_;
+    if (!selected) {
         rhi::BindGroupLayoutDesc layout;
         layout.debugName = "player fog layout";
         constexpr auto fragment = rhi::ShaderStage::Fragment;
@@ -201,21 +438,22 @@ bool FogPass::record(const PlayerRenderView& view, const FogFrame& frame, std::s
                            {2U, rhi::BindingType::StorageBufferReadOnly, fragment}, {3U, rhi::BindingType::StorageBufferReadOnly, fragment},
                            {4U, rhi::BindingType::StorageBufferReadOnly, fragment}, {5U, rhi::BindingType::SampledTexture, fragment},
                            {6U, rhi::BindingType::SampledTexture, fragment}};
-        if (!layout_) layout_ = device_->create_bind_group_layout(layout, error);
-        if (!layout_) return false;
+        if (beams) layout.bindings.push_back({7U,rhi::BindingType::StorageBufferReadOnly,fragment});
+        if (!selectedLayout) selectedLayout=device_->create_bind_group_layout(layout,error);
+        if (!selectedLayout) return false;
         const auto bytes = [](std::span<const std::byte> from) { return std::vector<std::byte>(from.begin(), from.end()); };
         rhi::GraphicsPipelineDesc desc;
         desc.debugName = "player fog";
         desc.vertexBytecode = bytes(shader_blobs::player_present_vs());
-        desc.fragmentBytecode = bytes(shader_blobs::player_fog_ps());
-        desc.bindGroupLayouts = {layout_};
+        desc.fragmentBytecode = bytes(beams ? shader_blobs::player_r3v_ps() : shader_blobs::player_fog_ps());
+        desc.bindGroupLayouts = {selectedLayout};
         desc.colorFormat = rhi::TextureFormat::RGBA16Float;
         desc.depthFormat = std::nullopt;
         desc.cullMode = rhi::CullMode::Disabled;
         desc.depthTest = false;
         desc.depthWrite = false;
-        pipeline_ = device_->create_graphics_pipeline(desc, error);
-        if (!pipeline_) return false;
+        selected = device_->create_graphics_pipeline(desc, error);
+        if (!selected) return false;
     }
     const bool volumes = !view.fogVolumes.empty() && view.fogSettings.enabled;
     if (!packer_.pack(volumes ? view.fogVolumes : std::span<const render::CpuFogVolume>{}, view.fogSettings, error)) return false;
@@ -234,9 +472,32 @@ bool FogPass::record(const PlayerRenderView& view, const FogFrame& frame, std::s
         slot.constants = device_->create_buffer({sizeof(FogConstants), rhi::BufferUsage::Constant, rhi::MemoryDomain::Upload, "player fog constants", rhi::ResourceState::ShaderRead}, error);
         if (!slot.constants) return false;
     }
-    const std::size_t bytes = packer_.words().size() * sizeof(FogFloat4);
+    std::vector<FogFloat4> combined,key;
+    bool refresh=false;
+    if (beams) {
+        combined = packer_.words();
+        if (!pack_beams(view, combined, frame.sunShare, error)) return false;
+        const auto base=packer_.words().size();
+        auto& header=combined[base];
+        header[1]=std::round(frame.cameraPosition.x);
+        header[2]=std::round(frame.cameraPosition.y);
+        header[3]=std::round(frame.cameraPosition.z);
+        if (!field_) {
+            field_=device_->create_buffer({fieldBytes,rhi::BufferUsage::Storage,rhi::MemoryDomain::DeviceLocal,
+                "R3V halo and bins",rhi::ResourceState::ShaderRead},error);
+            if (!field_) return false;
+        }
+        if (header[0]>=4.F) {
+            key.push_back(header);
+            key.push_back({e.volumetricFogDensityPerMeter,e.volumetricFogHeightFalloffPerMeter,e.volumetricFogBaseHeightMeters,0});
+            key.insert(key.end(),combined.begin()+base+1,combined.end());
+            refresh=key!=fieldKey_;
+        }
+    }
+    const auto& words = beams ? combined : packer_.words();
+    const std::size_t bytes = words.size() * sizeof(FogFloat4);
     const bool larger = slot.dataBytes < bytes;
-    if (slot.group && (larger || !(slot.gridCells == gridCells) || slot.gridCellBytes != gridCellBytes || !(slot.atlas == frame.atlas->depthAtlasView))) {
+    if (slot.group && (slot.beams!=beams || larger || !(slot.gridCells == gridCells) || slot.gridCellBytes != gridCellBytes || !(slot.atlas == frame.atlas->depthAtlasView))) {
         device_->before_reuse();
         (void)device_->destroy_bind_group(slot.group, &ignored);
         slot.group = {};
@@ -246,24 +507,28 @@ bool FogPass::record(const PlayerRenderView& view, const FogFrame& frame, std::s
         const std::size_t capacity = std::max<std::size_t>(bytes + bytes / 2U, 1024U);
         slot.data = device_->create_buffer({capacity, rhi::BufferUsage::Storage, rhi::MemoryDomain::Upload, "player fog volumes", rhi::ResourceState::ShaderRead}, error);
         if (!slot.data) return false;
-        slot.dataBytes = capacity; slot.revision = 0U;
+        slot.dataBytes = capacity; slot.revision = 0U; slot.previousBeams.clear();
     }
     if (!slot.group) {
         rhi::BindGroupDesc group;
-        group.layout = layout_;
+        group.layout = selectedLayout;
         group.debugName = "player fog group";
         group.entries = {{0U, {}, frame.depthView, 0U, 0U, frame.depthSampler}, {1U, slot.constants, {}, 0U, sizeof(FogConstants), {}},
                          {2U, gridCells, {}, 0U, gridCellBytes, {}}, {3U, frame.gridPalette, {}, 0U, frame.gridPaletteBytes, {}},
                          {4U, slot.data, {}, 0U, slot.dataBytes, {}},
                          {5U, {}, frame.atlas->depthAtlasView, 0U, 0U, frame.atlas->comparisonSampler},
                          {6U, {}, frame.atlas->dynamicDepthAtlasView, 0U, 0U, frame.atlas->comparisonSampler}};
+        if (beams) group.entries.push_back({7U,field_,{},0U,fieldBytes,{}});
+        slot.beams=beams;
         slot.group = device_->create_bind_group(group, error);
         if (!slot.group) return false;
         slot.gridCells = gridCells; slot.gridCellBytes = gridCellBytes; slot.atlas = frame.atlas->depthAtlasView;
     }
-    if (slot.revision != packer_.revision()) {
-        if (!device_->write_buffer(slot.data, 0U, std::as_bytes(std::span(packer_.words())), error)) return false;
-        slot.revision = packer_.revision();
+    if (beams ? combined!=slot.previousBeams : slot.revision != packer_.revision()) {
+        if (!device_->write_buffer(slot.data, 0U, std::as_bytes(std::span(words)), error)) return false;
+        slot.revision = beams ? 0U : packer_.revision();
+        if (beams) slot.previousBeams=std::move(combined);
+        else slot.previousBeams.clear();
     }
 
     FogConstants c;
@@ -286,7 +551,7 @@ bool FogPass::record(const PlayerRenderView& view, const FogFrame& frame, std::s
     }
     // Fog volumes that are switched off take the distance fog with them, as on the CPU
     if (view.fogVolumes.empty() ? view.ocean == nullptr || view.waterVolume == nullptr : volumes) c.distance = {e.fogDensityPerMeter, e.fogStartMeters, e.fogHeightFalloffPerMeter, e.fogBaseHeightMeters};
-    c.distanceColor = four(e.fogColor);
+    c.distanceColor = four(e.fogColor, beams ? static_cast<float>(packer_.words().size()) : 0.0F);
     const render::CpuFogSettings& s = view.fogSettings;
     c.local = {static_cast<float>(packer_.volumes()), static_cast<float>(s.maximumSteps), s.stepMeters, s.minimumTransmittance};
     c.localOptions = {static_cast<float>((s.scattering ? 1U : 0U) | (s.volumeShadows ? 2U : 0U) | (s.jitter ? 4U : 0U)), static_cast<float>(s.shadowSteps),
@@ -304,8 +569,52 @@ bool FogPass::record(const PlayerRenderView& view, const FogFrame& frame, std::s
     if (!device_->write_buffer(slot.constants, 0U, std::as_bytes(std::span(&c, 1U)), error)) return false;
 
     using rhi::ResourceState;
+    if (refresh) {
+        if (!fieldLayout_) {
+            rhi::BindGroupLayoutDesc desc;
+            desc.bindings={{0U,rhi::BindingType::StorageBufferReadOnly,rhi::ShaderStage::Compute},
+                           {1U,rhi::BindingType::StorageBufferReadWrite,rhi::ShaderStage::Compute}};
+            fieldLayout_=device_->create_bind_group_layout(desc,error);
+            if (!fieldLayout_) return false;
+        }
+        if (!splat_) {
+            rhi::ComputePipelineDesc desc;
+            const auto code=shader_blobs::player_r3v_field_cs();
+            desc.bytecode.assign(code.begin(),code.end());
+            desc.threadsX=desc.threadsY=desc.threadsZ=4;
+            desc.bindGroupLayouts={fieldLayout_};
+            splat_=device_->create_compute_pipeline(desc,error);
+            if (!splat_) return false;
+        }
+        // The key is two header words plus five per segment, and the segment count is not
+        // bounded by the emitter count (spectral splits and reflection branches multiply it),
+        // so the upload buffer grows to fit like slot.data does.
+        const std::size_t keyBytes=key.size()*sizeof(FogFloat4);
+        if (slot.fieldInputBytes<keyBytes) {
+            device_->before_reuse();
+            if (slot.fieldGroup) { (void)device_->destroy_bind_group(slot.fieldGroup,&ignored); slot.fieldGroup={}; }
+            if (slot.fieldInput) { (void)device_->destroy_buffer(slot.fieldInput,&ignored); slot.fieldInput={}; slot.fieldInputBytes=0U; }
+            const std::size_t capacity=std::max({keyBytes+keyBytes/2U,inputBytes});
+            slot.fieldInput=device_->create_buffer({capacity,rhi::BufferUsage::Storage,rhi::MemoryDomain::Upload,
+                "R3V segments",ResourceState::ShaderRead},error);
+            if (!slot.fieldInput) return false;
+            slot.fieldInputBytes=capacity;
+        }
+        if (!slot.fieldGroup) {
+            rhi::BindGroupDesc desc;
+            desc.layout=fieldLayout_;
+            desc.entries={{0U,slot.fieldInput,{},0U,slot.fieldInputBytes,{}},{1U,field_,{},0U,fieldBytes,{}}};
+            slot.fieldGroup=device_->create_bind_group(desc,error);
+            if (!slot.fieldGroup) return false;
+        }
+        if (!device_->write_buffer(slot.fieldInput,0U,std::as_bytes(std::span(key)),error)) return false;
+    }
     const rhi::CommandListHandle commands = device_->begin_commands(rhi::QueueKind::Graphics, "player fog", error);
     if (!commands) return false;
+    if (refresh && (!device_->transition_buffer(commands,field_,ResourceState::ShaderRead,ResourceState::ShaderWrite,error) ||
+        !device_->bind_compute_bind_group(commands,0U,slot.fieldGroup,error) ||
+        !device_->dispatch(commands,splat_,12,12,12,error) ||
+        !device_->transition_buffer(commands,field_,ResourceState::ShaderWrite,ResourceState::ShaderRead,error))) return false;
     const auto reading = [&](bool begin) {
         const ResourceState from = begin ? ResourceState::DepthWrite : ResourceState::ShaderRead, to = begin ? ResourceState::ShaderRead : ResourceState::DepthWrite;
         for (const rhi::TextureHandle texture : {frame.depth, frame.atlas->depthAtlas, frame.atlas->dynamicDepthAtlas})
@@ -315,8 +624,8 @@ bool FogPass::record(const PlayerRenderView& view, const FogFrame& frame, std::s
     rhi::RenderPassDesc pass;
     pass.debugName = "player fog";
     pass.colors.push_back({texture_, true, 0.0F, 0.0F, 0.0F, 1.0F});
-    return reading(true) && device_->transition_texture(commands, texture_, ResourceState::ShaderRead, ResourceState::RenderTarget, error) &&
-           device_->begin_render_pass(commands, pass, error) && device_->bind_graphics_pipeline(commands, pipeline_, error) &&
+    const bool ok=reading(true) && device_->transition_texture(commands, texture_, ResourceState::ShaderRead, ResourceState::RenderTarget, error) &&
+           device_->begin_render_pass(commands, pass, error) && device_->bind_graphics_pipeline(commands, selected, error) &&
            device_->bind_graphics_bind_group(commands, 0U, slot.group, error) &&
            device_->set_viewport(commands, {0.0F, 0.0F, static_cast<float>(width_), static_cast<float>(height_), 0.0F, 1.0F}, error) &&
            device_->set_scissor(commands, {0, 0, width_, height_}, error) &&
@@ -324,6 +633,8 @@ bool FogPass::record(const PlayerRenderView& view, const FogFrame& frame, std::s
            device_->draw_indexed(commands, 3U, 1U, 0U, 0, 0U, error) && device_->end_render_pass(commands, error) &&
            device_->transition_texture(commands, texture_, ResourceState::RenderTarget, ResourceState::ShaderRead, error) && reading(false) &&
            static_cast<bool>(device_->submit(commands, error));
+    if (ok && refresh) fieldKey_=std::move(key);
+    return ok;
 }
 
 } // namespace dve::player

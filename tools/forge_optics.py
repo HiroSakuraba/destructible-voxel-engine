@@ -752,6 +752,7 @@ def main():
     parser.add_argument("--holograms",action="store_true")
     parser.add_argument("--photonics",action="store_true")
     parser.add_argument("--fronts",action="store_true")
+    parser.add_argument("--gel",action="store_true")
     args=parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="DVE-Forge-") as folder:
         worker=Engine(args.engine.resolve(),folder)
@@ -762,6 +763,9 @@ def main():
                 app.presets.set("Slide projector")
                 app.preset("Slide projector")
             if args.photonics:app.open_photonics()
+            if args.gel:
+                from forge_gel_ui import Gel
+                app.gel_ui=Gel(tk.Toplevel(win),args.engine.resolve().with_name("dve_inverse_export"+args.engine.suffix))
             if args.fronts:
                 from forge_fronts_ui import Fronts
                 app.front_ui=Fronts(win,args.engine.resolve().with_name("dve_inverse_export"+args.engine.suffix))

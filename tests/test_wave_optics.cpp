@@ -1,6 +1,8 @@
 #include "dve/wave_optics.hpp"
 #include "dve/caustic_lens.hpp"
 #include <cmath>
+#include <cstddef>
+#include <memory>
 #include <iostream>
 #include <numbers>
 #include <random>

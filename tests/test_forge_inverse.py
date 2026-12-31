@@ -29,7 +29,44 @@ def check_stl(path):
     return np.ptp(v, axis=0)
 
 
+
+def check_resolve_clears_stale_result():
+    """A failed re-solve must not leave the old geometry exportable."""
+    from dataclasses import fields
+
+    from forge_inverse_ui import Studio
+
+    class Stub:
+        def __init__(self, value=None):
+            self.value = value
+
+        def get(self):
+            return self.value
+
+        def configure(self, **kw):
+            pass
+
+        def after(self, *args):
+            pass
+
+        def submit(self, *args):
+            return Stub()
+
+    studio = Studio.__new__(Studio)
+    studio.autostart = studio.job = None
+    studio.closed = studio.saving = False
+    studio.revision = studio.current = 0
+    studio.result = {"stale": True}
+    studio.names = []
+    studio.files = []
+    studio.values = {f.name: Stub(getattr(Settings(), f.name)) for f in fields(Settings)}
+    studio.angles = [[Stub(0.0), Stub(0.0)]]
+    studio.go = studio.save = studio.status = studio.win = studio.work = Stub()
+    studio.start()
+    assert studio.result is None
+
 def main(exe):
+    check_resolve_clears_stale_result()
     pictures = examples()
     views = [sun(h, 40, 0) for h in (8, 12, 16)]
     s = Settings()

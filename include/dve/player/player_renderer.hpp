@@ -47,6 +47,22 @@ namespace dve::player {
 // Project preserves authored sun/laser settings and the reference renderer's surface map.
 enum class CausticMode { Project, Off, Realtime, Quality, VR };
 
+// Square, top-down linear RGB slide. Pixel storage must outlive the draw.
+struct SlideProjector {
+    Float3 position{}, direction{0,0,-1}, up{0,1,0};
+    float fovDegrees{45}, power{40}, range{30};
+    unsigned side{};
+    std::span<const Float3> linearRGB;
+};
+
+// Linear unpolarized reflectance at 64 uniformly spaced angles, normal to grazing.
+// Optional selectors bind the table to a particular scene object or material slot.
+struct StructuralFilm {
+    std::array<Float3,64> reflection{};
+    std::optional<std::uint64_t> object;
+    std::optional<std::uint32_t> material;
+};
+
 struct PlayerRenderView {
     std::span<const GameRenderObject> objects;   // GameWorld::render_objects()
     render::PolygonCamera camera;                // world space, metres
@@ -108,6 +124,8 @@ struct PlayerRenderView {
     [[nodiscard]] bool sun_caustics() const noexcept {
         return caustics == CausticMode::Project ? causticFog : caustics != CausticMode::Off;
     }
+    std::optional<SlideProjector> projector;
+    std::optional<StructuralFilm> structuralFilm;
     std::array<float,3> cameraResponse{1,1,1}; // Linear RGB gains before Vulkan tonemapping.
 };
 

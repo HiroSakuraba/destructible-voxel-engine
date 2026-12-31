@@ -3,6 +3,7 @@ import argparse
 import array
 import concurrent.futures
 import math
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -27,7 +28,11 @@ PARTS = {
     "target": ("Resolution plate", ("Finest pitch", .5, 5), None, 1, 0),
     "objective": ("Objective", ("Defocus", -12, 12), ("Numerical aperture", .02, .95), 0, .42),
     "image": ("Image mask", None, None, 0, 0),
-    "plate": ("DVE glass", None, None, 0, 0)
+    "plate": ("DVE glass", None, None, 0, 0),
+    "fresnel": ("Fresnel lens", ("Focal length",25,2000), ("Diameter",1,400),220,90),
+    "zones": ("Zone plate", ("Focal length",25,2000), ("Diameter",1,400),220,90),
+    "blaze": ("Blazed grating", ("Period",.3,32), ("Angle · degrees",-180,180),6,0),
+    "phasegrating": ("Phase grating", ("Period",.3,32), ("Angle · degrees",-180,180),6,0)
 }
 PRESETS = {
     "Iris  /  DVE glass": "iris.bench",
@@ -41,6 +46,10 @@ PRESETS = {
     "Ninth Window": (.1, 450, 1, [("target", 1), ("objective", 0, .54)]),
     "Prism split": (1.4, 0, 2, [("beam", 10), ("wedge", 172, 0, 1), ("space", 720)]),
     "Annular focus": (.9, 532, -3, [("aperture", 92, 56), ("lens", 310, 100), ("space", 304)]),
+    "Fresnel focus": (.5,532,-5,[("fresnel",220,90),("space",220)]),
+    "Zone plate": (.5,532,-3,[("zones",220,90),("space",220)]),
+    "Blazed spectrum": (.625,0,-3,[("beam",34),("blaze",5,0),("lens",290,98),("space",290)]),
+    "Phase orders": (.625,532,-3,[("beam",34),("phasegrating",6,20),("lens",270,98),("space",270)]),
     "Self imaging": (.625, 532, 1, [("grating", 5), ("space", 93.98)])
 }
 
@@ -52,6 +61,11 @@ def encode(config, elements):
     for t, a, b, g, path in elements:
         rows.append(f"{t} {a} {b} {g} {path}".rstrip())
     return "\n".join(rows) + "\n"
+
+def preset_config(pitch,nm,ev,items):
+    side=512 if any(e[0] in ("fresnel","zones","blaze","phasegrating") for e in items) else 256
+    return side,pitch,nm,ev,"auto"
+
 
 def decode(path):
     rows = path.read_text(encoding="utf8").splitlines()
@@ -154,7 +168,7 @@ class BenchUI:
         self.room=None
         self.room_job=None
         self.room_dirty=False
-        for text,fn in (("Export",self.export),("Save bench",self.save),("Open",self.open),("Room",self.open_room),("Cameras",self.open_cameras),("Inverse",self.open_inverse)):
+        for text,fn in (("Export",self.export),("Save bench",self.save),("Open",self.open),("Room",self.open_room),("Cameras",self.open_cameras),("Inverse",self.open_inverse),("Make",self.open_manufacturing)):
             button(top,text,fn,text=="Export").pack(side="right",padx=4)
         self.status=label(win,"Preparing field",10,GOLD,wraplength=1020,justify="left")
         self.status.pack(side="bottom",fill="x",padx=22,pady=9)
@@ -204,6 +218,8 @@ class BenchUI:
         self.focus=button(right,"",self.focus_screen)
         self.note=label(right,"Scalar wave model in air.\nLengths in micrometres.\nField edges repeat periodically.",9,SOFT,justify="left")
         self.note.pack(padx=15,pady=6,anchor="w")
+        button(right,"Holograms + projection",self.open_holograms,True).pack(side="bottom",fill="x",padx=14,pady=10)
+        button(right,"Optical manufacturing",self.open_photonics).pack(side="bottom",fill="x",padx=14)
         self.preset(next(iter(PRESETS)))
         win.after(30,self.poll)
 
@@ -214,7 +230,7 @@ class BenchUI:
             return
         pitch,nm,ev,items=PRESETS[name]
         self.elements=[part(*entry) for entry in items]
-        self.reset((256,pitch,nm,ev,"auto"))
+        self.reset(preset_config(pitch,nm,ev,items))
 
     def reset(self,conf):
         self.config=list(conf)
@@ -402,7 +418,7 @@ class BenchUI:
                 name,lo,hi=spec
                 if t=="space":hi=max(500 if self.instrument() else hi,item[k]*1.5)
                 self.slider(p,name,lo,hi,item[k],lambda val,j=k:update(j,val))
-        if t in ("lens","relief","wedge","plate"):
+        if t in ("lens","relief","wedge","plate","fresnel","blaze","phasegrating"):
             mat=combo(p,MATERIALS,lambda name:update(3,MATERIALS.index(name)))
             mat.current(item[3]);mat.pack(fill="x",pady=7)
         if item[4]:label(p,Path(item[4]).name,9,SOFT,wraplength=205).pack(anchor="w")
@@ -458,6 +474,39 @@ class BenchUI:
         self.dirty=True
         self.valid=False
         self.status.configure(text="Calculating new field ...")
+
+    def open_photonics(self):
+        try:
+            from forge_photonics_ui import Photonics
+        except ImportError as exc:
+            messagebox.showerror("Optical manufacturing",str(exc),parent=self.win)
+            return
+        exe=Path(self.engine.process.args[0])
+        self.photonics=Photonics(self.win,exe.with_name("dve_player"+exe.suffix))
+
+    def open_holograms(self):
+        try:
+            import numpy as np
+            from forge_hologram_ui import Holograms
+        except ImportError as error:
+            messagebox.showerror("Holograms", str(error), parent=self.win)
+            return
+        player=Path(self.engine.process.args[0]).with_name("dve_player.exe" if os.name=="nt" else "dve_player")
+        sensor=None
+        if self.valid and self.result:
+            side=self.result[0][0].width
+            sensor=np.asarray(self.result[1]).reshape(side,side,3)
+        self.holograms=Holograms(self.win,player,sensor)
+
+    def open_manufacturing(self):
+        try:
+            from forge_manufacturing_ui import Works, sensor_mask
+        except ImportError as exc:
+            messagebox.showerror("Manufacturing",f"Requires NumPy, SciPy and scikit-image. {exc}")
+            return
+        exe=Path(self.engine.process.args[0])
+        mask=sensor_mask(self.result[1],self.result[0][0].width) if self.valid and self.result else None
+        self.factory=Works(tk.Toplevel(self.win),exe.with_name("dve_inverse_export"+exe.suffix),mask=mask)
 
     def open_inverse(self):
         try:
@@ -681,6 +730,9 @@ def main():
     parser.add_argument("--cameras",action="store_true")
     parser.add_argument("--room",action="store_true")
     parser.add_argument("--projector",action="store_true")
+    parser.add_argument("--holograms",action="store_true")
+    parser.add_argument("--photonics",action="store_true")
+    parser.add_argument("--fronts",action="store_true")
     args=parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="DVE-Forge-") as folder:
         worker=Engine(args.engine.resolve(),folder)
@@ -690,6 +742,17 @@ def main():
             if args.projector:
                 app.presets.set("Slide projector")
                 app.preset("Slide projector")
+            if args.photonics:app.open_photonics()
+            if args.fronts:
+                from forge_fronts_ui import Fronts
+                app.front_ui=Fronts(win,args.engine.resolve().with_name("dve_inverse_export"+args.engine.suffix))
+            if args.holograms:
+                def open_when_ready():
+                    if app.valid:
+                        app.open_holograms()
+                    elif not getattr(app,"failed",None):
+                        win.after(100,open_when_ready)
+                win.after(100,open_when_ready)
             if args.room:app.open_room()
             if args.cameras:app.open_cameras()
             win.mainloop()

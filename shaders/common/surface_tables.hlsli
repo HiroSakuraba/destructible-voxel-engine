@@ -87,11 +87,18 @@ float4 ColorUntiled(uint row, uint packedSize, float2 uv, float band, int projec
     [loop] for (uint k = 0u; k < 4u; ++k) if (t.weight[k] > 0.0F) sum += t.weight[k] * ColorPicture(row, packedSize, uv + t.shift[k], srgb);
     return sum;
 }
+// The optional 64-entry table follows the six fixed frame rows.
+float3 StackReflection(float cosine) {
+    const float t = acos(saturate(cosine)) * (126.0F / kPi);
+    const uint i = min((uint)t, 62u);
+    return lerp(FrameFloat(6u+i).rgb, FrameFloat(7u+i).rgb, saturate(t-i));
+}
 SurfaceLayers LoadSurfaceLayers(uint surface) {
     const uint at = SurfaceRow(surface);
     const float4 coat = FrameFloat(at + 4u), film = FrameFloat(at + 6u), sheen = FrameFloat(at + 8u);
     SurfaceLayers l;
     l.clearCoat = coat.x; l.clearCoatRoughness = coat.y; l.baseIor = coat.w;
+    l.stack = film.w < 0 && gEffectsFrame[0].x == 70u;
     l.iridescence = film.z; l.iridescenceIor = film.w; l.iridescenceThicknessNm = asfloat(gEffectsFrame[at + 7u].x);
     l.sheenColor = sheen.rgb; l.sheenRoughness = sheen.w;
     return l;

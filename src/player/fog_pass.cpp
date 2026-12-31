@@ -150,9 +150,56 @@ void sun_ribbons(const PlayerRenderView& view,const render::OpticalScene& scene,
 
 }
 
-bool pack_beams(const PlayerRenderView& view, std::vector<FogFloat4>& words, float sunShare, BeamFieldStats& stats, std::string* error) {
+// Build a projector-view first-hit map from the current optical geometry.
+// Each texel stores linear reflected radiance, axial depth and a receiver
+// plane relative to the projector. Test the plane across the texel footprint
+// so grazing surfaces stay lit without a large depth bias on thin blockers.
+bool pack_slide(const SlideProjector& p,const render::OpticalScene& scene,
+                std::vector<FogFloat4>& words,FogConstants& c) {
+    const auto dot=[](Float3 a,Float3 b){return a.x*b.x+a.y*b.y+a.z*b.z;};
+    const auto n=p.side;
+    if (n<2 || n>256 || p.linearRGB.size()!=n*n || !(p.fovDegrees>=1 && p.fovDegrees<=150) ||
+        !(p.power>=0 && p.power<=10000) || !(p.range>.01F && p.range<=10000) ||
+        !finite(p.position) || !finite(p.direction) || !finite(p.up)) return false;
+    const auto cross=[](Float3 a,Float3 b) {
+        return Float3{a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x};
+    };
+    if (!(length_squared(p.direction)>1.e-10F && length_squared(p.direction)<1.e12F)) return false;
+    const auto f=normalize(p.direction);
+    auto r=cross(f,p.up);
+    if (!(length_squared(r)>1.e-10F && length_squared(r)<1.e12F)) return false;
+    r=normalize(r);
+    const auto down=cross(f,r);
+    const float scale=2.F*std::tan(p.fovDegrees*.00872664626F);
+    c.projector[0]=four(p.position,static_cast<float>(n));
+    c.projector[1]=four(f,static_cast<float>(words.size()));
+    c.projector[2]=four(r,scale);
+    c.projector[3]=four(down,p.range);
+    words.reserve(words.size()+2*n*n);
+    for (unsigned y=0;y<n;++y) for (unsigned x=0;x<n;++x) {
+        const auto rgb=p.linearRGB[y*n+x];
+        if (!finite(rgb) || std::min({rgb.x,rgb.y,rgb.z})<0 || std::max({rgb.x,rgb.y,rgb.z})>1) return false;
+        FogFloat4 value{}, plane{};
+        if (p.power>0 && length_squared(rgb)>0) {
+            const auto ray=normalize(add(f,add(multiply(r,scale*((x+.5F)/n-.5F)),
+                                             multiply(down,scale*((y+.5F)/n-.5F)))));
+            if (const auto hit=scene.trace(p.position,ray,p.range)) {
+                const auto tint=hit->material ? hit->material->baseColor : Float4{1,1,1,1};
+                const float gain=p.power*std::abs(dot(ray,hit->geometricNormal))/
+                                 (3.14159265F*std::max(.01F,hit->distance*hit->distance));
+                plane=four(hit->geometricNormal,hit->distance*dot(ray,hit->geometricNormal));
+                value={rgb.x*tint.x*gain,rgb.y*tint.y*gain,rgb.z*tint.z*gain,hit->distance*dot(ray,f)};
+            }
+        }
+        words.push_back(value);
+        words.push_back(plane);
+    }
+    return true;
+}
+
+bool pack_beams(const PlayerRenderView& view, FogConstants& c, SlideCache& cache, bool beams, std::vector<FogFloat4>& words, float sunShare, BeamFieldStats& stats, std::string* error) {
     const auto fail = [&](const char* text) { if (error) *error = text; return false; };
-    if (view.lasers.size() > 8) return fail("R3V supports up to eight emitters");
+    if (beams && view.lasers.size() > 8) return fail("R3V supports up to eight emitters");
     std::vector<std::vector<VoxelMaterialDefinition>> crystalMaterials;
     std::vector<render::VoxelReferenceInstance> voxels;
     std::vector<render::OpticalPolygonInstance> polygons;
@@ -180,8 +227,48 @@ bool pack_beams(const PlayerRenderView& view, std::vector<FogFloat4>& words, flo
             polygons.push_back({obj.id, obj.polygon, obj.transform, true});
         }
     }
+    // Reuse a projector map across camera moves and stereo eyes only when
+    // all geometry is cooked and rigid. Editable voxels and poses always trace.
+    bool cacheable=view.projector && voxels.empty() && !polygons.empty();
+    std::vector<std::uint64_t> key;
+    if (cacheable) {
+        for (const auto& poly:polygons) {
+            if (!poly.asset->contentHash || poly.asset->deformation) { cacheable=false; break; }
+            key.push_back(poly.asset->contentHash);
+            const auto& [pos,rot]=poly.transform;
+            for (float v:{pos.x,pos.y,pos.z,rot.x,rot.y,rot.z,rot.w})
+                key.push_back(std::bit_cast<std::uint32_t>(v));
+        }
+    }
+    if (cacheable) {
+        const auto& p=*view.projector;
+        key.push_back(p.side);
+        for (float v:{p.position.x,p.position.y,p.position.z,p.direction.x,p.direction.y,p.direction.z,
+                      p.up.x,p.up.y,p.up.z,p.fovDegrees,p.power,p.range})
+            key.push_back(std::bit_cast<std::uint32_t>(v));
+        if (cache.key==key && cache.pixels.size()==p.linearRGB.size() &&
+            std::memcmp(p.linearRGB.data(),cache.pixels.data(),p.linearRGB.size_bytes())==0) {
+            c.projector=cache.constants;
+            c.projector[1][3]=static_cast<float>(words.size());
+            words.insert(words.end(),cache.map.begin(),cache.map.end());
+            if (!beams) return true;
+        }
+    }
     const render::OpticalScene scene(voxels, polygons, 1.0F);
+    if (view.projector && c.projector[0][3]==0) {
+        const auto start=words.size();
+        if (!pack_slide(*view.projector,scene,words,c)) return fail("Invalid slide projector");
+        if (cacheable) {
+            cache.key=std::move(key);
+            cache.constants=c.projector;
+            const auto pixels=view.projector->linearRGB;
+            cache.pixels.assign(pixels.begin(),pixels.end());
+            cache.map.assign(words.begin()+start,words.end());
+        }
+    }
+    if (!beams) return true;
     const auto base = words.size();
+    c.distanceColor[3]=static_cast<float>(base);
     words.push_back({});
     for (const auto& laser : view.lasers) {
         const auto v = laser.direction, p = laser.power;
@@ -250,7 +337,7 @@ bool pack_beams(const PlayerRenderView& view, std::vector<FogFloat4>& words, flo
                 words[j+3]==words[k+3] && words[j+4]==words[k+4]) break;
         }
         if (j<next) {
-            for (unsigned c=0;c<3;++c) words[j+2][c]+=words[k+2][c];
+            for (unsigned channel=0;channel<3;++channel) words[j+2][channel]+=words[k+2][channel];
         } else {
             if (next!=k) std::copy_n(words.begin()+k,5,words.begin()+next);
             next+=5;
@@ -397,7 +484,7 @@ bool FogVolumePacker::pack(std::span<const render::CpuFogVolume> volumes, const 
 
 bool fog_wanted(const PlayerRenderView& view) noexcept {
     const bool distance = view.environment.fogDensityPerMeter > 0.0F && !(view.ocean != nullptr && view.waterVolume != nullptr);   // the water dims what lies in it by itself
-    return view.environment.volumetricFogDensityPerMeter > 0.0F || distance || !view.fogVolumes.empty();
+    return view.projector.has_value() || view.environment.volumetricFogDensityPerMeter > 0.0F || distance || !view.fogVolumes.empty();
 }
 bool fog_needs_scene_grid(const PlayerRenderView& view) noexcept {
     return view.environment.volumetricFogDensityPerMeter > 0.0F || (!view.fogVolumes.empty() && view.fogSettings.enabled && view.fogSettings.scattering);
@@ -498,10 +585,14 @@ bool FogPass::record(const PlayerRenderView& view, const FogFrame& frame, BeamFi
     }
     std::vector<FogFloat4> combined,key;
     bool refresh=false;
-    if (beams) {
+    FogConstants c{};
+    const bool dynamicData=beams || view.projector.has_value();
+    if (dynamicData) {
         combined = packer_.words();
-        if (!pack_beams(view, combined, frame.sunShare, stats, error)) return false;
-        const auto base=packer_.words().size();
+        if (!pack_beams(view, c, slideCache_, beams, combined, frame.sunShare, stats, error)) return false;
+    }
+    if (beams) {
+        const auto base=static_cast<std::size_t>(c.distanceColor[3]);
         auto& header=combined[base];
         // Snapping each eye independently thrashes the field near half-metre
         // boundaries. Only share the field center, never the eye ray or depth.
@@ -532,7 +623,7 @@ bool FogPass::record(const PlayerRenderView& view, const FogFrame& frame, BeamFi
         if (error) *error = "FogPass requires a valid shadow atlas";
         return false;
     }
-    const auto& words = beams ? combined : packer_.words();
+    const auto& words = dynamicData ? combined : packer_.words();
     const std::size_t bytes = words.size() * sizeof(FogFloat4);
     const bool larger = slot.dataBytes < bytes;
     if (slot.group && (slot.beams!=beams || larger || !(slot.gridCells == gridCells) || slot.gridCellBytes != gridCellBytes || !(slot.atlas == frame.atlas->depthAtlasView))) {
@@ -562,16 +653,15 @@ bool FogPass::record(const PlayerRenderView& view, const FogFrame& frame, BeamFi
         if (!slot.group) return false;
         slot.gridCells = gridCells; slot.gridCellBytes = gridCellBytes; slot.atlas = frame.atlas->depthAtlasView;
     }
-    const bool beamsChanged = beams && (combined.size() != slot.previousBeams.size() ||
+    const bool dynamicChanged = dynamicData && (combined.size() != slot.previousBeams.size() ||
         (!combined.empty() && std::memcmp(combined.data(), slot.previousBeams.data(), combined.size() * sizeof(FogFloat4)) != 0));
-    if (beams ? beamsChanged : slot.revision != packer_.revision()) {
+    if (dynamicData ? dynamicChanged : slot.revision != packer_.revision()) {
         if (!device_->write_buffer(slot.data, 0U, std::as_bytes(std::span(words)), error)) return false;
-        slot.revision = beams ? 0U : packer_.revision();
-        if (beams) slot.previousBeams=std::move(combined);
+        slot.revision = dynamicData ? 0U : packer_.revision();
+        if (dynamicData) slot.previousBeams=std::move(combined);
         else slot.previousBeams.clear();
     }
 
-    FogConstants c;
     c.inverseViewProjection = frame.inverseViewProjection;
     c.cameraPosition = four(frame.cameraPosition, std::bit_cast<float>(frame.seed));
     c.cameraForwardFar = four(frame.cameraForward, view.camera.farPlane);
@@ -591,7 +681,7 @@ bool FogPass::record(const PlayerRenderView& view, const FogFrame& frame, BeamFi
     }
     // Fog volumes that are switched off take the distance fog with them, as on the CPU
     if (view.fogVolumes.empty() ? view.ocean == nullptr || view.waterVolume == nullptr : volumes) c.distance = {e.fogDensityPerMeter, e.fogStartMeters, e.fogHeightFalloffPerMeter, e.fogBaseHeightMeters};
-    c.distanceColor = four(e.fogColor, beams ? static_cast<float>(packer_.words().size()) : 0.0F);
+    c.distanceColor = four(e.fogColor, c.distanceColor[3]);
     const render::CpuFogSettings& s = view.fogSettings;
     c.local = {static_cast<float>(packer_.volumes()), static_cast<float>(s.maximumSteps), s.stepMeters, s.minimumTransmittance};
     c.localOptions = {static_cast<float>((s.scattering ? 1U : 0U) | (s.volumeShadows ? 2U : 0U) | (s.jitter ? 4U : 0U)), static_cast<float>(s.shadowSteps),

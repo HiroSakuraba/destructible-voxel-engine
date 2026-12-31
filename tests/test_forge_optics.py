@@ -5,7 +5,7 @@ import sys
 import tempfile
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"tools"))
-from forge_optics import Engine, PRESETS, part, encode, decode, screen_focus
+from forge_optics import Engine, PRESETS, part, encode, decode, screen_focus, preset_config
 
 with tempfile.TemporaryDirectory() as folder:
     worker=Engine(Path(sys.argv[1]).resolve(),folder)
@@ -15,7 +15,7 @@ with tempfile.TemporaryDirectory() as folder:
                 config,parts=decode(Path(__file__).parent/"data/forge_optics"/preset)
             else:
                 pitch,nm,ev,items=preset
-                config=(256,pitch,nm,ev,"auto")
+                config=preset_config(pitch,nm,ev,items)
                 parts=[part(*item) for item in items]
             path=Path(folder)/"saved.bench"
             path.write_text(encode(config,parts),encoding="utf8")

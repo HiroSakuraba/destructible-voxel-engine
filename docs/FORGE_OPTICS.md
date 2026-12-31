@@ -6,6 +6,8 @@ Open **Cameras** for the [virtual camera library](FORGE_CAMERA.md), Vulkan playe
 
 Open **Inverse** for the [multi-view shadow designer, stencils, light patterns and inverse relief](FORGE_INVERSE.md).
 
+Choose **Make** to open [Forge Manufacturing](FORGE_MANUFACTURING.md) and use the current sensor intensity as a process mask.
+
 ## Try these experiments
 
 Select **Microscope**, **Camera**, **Telescope** or **Slide projector** from the preset list. Click **Room** for the optional NumPy projection preview. The [instrument guide](FORGE_PHASE4.md) gives settings for each experiment.

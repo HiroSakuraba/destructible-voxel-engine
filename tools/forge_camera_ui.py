@@ -23,6 +23,7 @@ class Library:
         self.win,self.root,self.player=win,root,player
         self.data=d=load(root)
         self.vars={}
+        self.films=[]
         win.title("DVE Forge   /   Virtual camera library")
         win.configure(bg=BG)
         top=tk.Frame(win,bg=BG)
@@ -116,8 +117,24 @@ class Library:
         button(bar,"Run DVE project",self.launch).pack(side="left")
         if (root/"PrismGallery").is_dir():
             button(bar,"Prism Gallery",lambda:self.launch(root/"PrismGallery")).pack(side="left",padx=8)
+        button(top,"Design coating",self.design_coating).pack(side="right",padx=4)
         self.lab(tab("Microscopy & EUV"))
         self.draw()
+
+    def design_coating(self):
+        try:
+            from forge_photonics_ui import Photonics
+        except ImportError as exc:
+            messagebox.showerror("Optical manufacturing",str(exc),parent=self.win)
+            return
+        self.designer=Photonics(self.win,self.player,library=self)
+
+    def apply_films(self,layers):
+        self.films=[pair[:] for pair in layers]
+        self.vars["coat"].set(COATS[3])
+        self.boxes["coat"].set(COATS[3])
+        self.draw()
+        self.win.lift()
 
     def reset_search(self,event=None):
         self.search.set("")
@@ -158,8 +175,10 @@ class Library:
         self.result=None
         try:
             kwargs={k:v.get() if k in self.boxes else float(v.get()) for k,v in self.vars.items()}
+            if kwargs["coat"]==COATS[3]:
+                kwargs["films"]=self.films
             r=self.result=bake(self.data,**kwargs)
-        except (ValueError,KeyError,ArithmeticError) as exc:
+        except (ValueError,KeyError,ArithmeticError,ImportError) as exc:
             self.note.configure(text=f"Check selection or values. {exc}")
             self.info.configure(text="")
             self.summary.configure(text="")
@@ -191,9 +210,14 @@ class Library:
         if not path:return
         try:
             settings=json.loads(Path(path).read_text("utf8").split("\n",1)[1])
+            films=settings.pop("films",None)
+            if settings.get("coat")==COATS[3]:
+                from forge_coatings import validate
+                films=validate(films)
             self.reset_search()
             if set(settings)!=set(self.vars):raise ValueError("Unexpected fields")
             for k in self.boxes:self.choices[k][settings[k]]
+            self.films=films or []
             for k,v in settings.items():
                 self.vars[k].set(str(v))
                 if k in self.boxes:self.boxes[k].set(self.choices[k][v])

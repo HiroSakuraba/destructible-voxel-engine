@@ -40,6 +40,11 @@ float4 LobeShares(SurfacePoint m) {   // diffuse, specular, coat, sheen
 float3 InterfaceReflectance(SurfacePoint m, float cosine, float ni, float nt) {
     const float plain = ClearDielectricFresnel(cosine, ni, nt);
     if (m.layers.iridescence <= 0.0F || plain >= 1.0F) return plain.xxx;
+    if (m.layers.stack) {
+        // Map an internal incidence to the reciprocal external angle.
+        const float sin2 = (ni/nt)*(ni/nt)*max(0.0F,1.0F-cosine*cosine);
+        return StackReflection(ni>nt ? sqrt(saturate(1.0F-sin2)) : cosine);
+    }
     return lerp(plain.xxx, ThinFilmFresnel(cosine, m.layers.iridescenceThicknessNm, m.layers.iridescenceIor, nt, ni), saturate(m.layers.iridescence));
 }
 
@@ -110,7 +115,7 @@ DVE_NOINLINE Bounce SampleSurface(SurfacePoint m, float3 n, float3 v, float ni, 
         }
     } else if (Polished(m) && m.metallic >= 1.0F) {
         o.direction = reflect(-v, n);
-        o.weight = FresnelSchlick(dot(n, v), lerp((0.08F * m.specular).xxx, m.baseColor, m.metallic)) * FilmTint(m.layers, dot(n, v), m.layers.baseIor);
+        o.weight = m.layers.stack ? StackReflection(dot(n, v)) : FresnelSchlick(dot(n, v), lerp((0.08F * m.specular).xxx, m.baseColor, m.metallic)) * FilmTint(m.layers, dot(n, v), m.layers.baseIor);
         o.density = 1.0F - t; o.delta = o.valid = true;
         return o;
     } else {

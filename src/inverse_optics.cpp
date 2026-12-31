@@ -51,7 +51,7 @@ void png(const fs::path& path, unsigned n, const Grid& values) {
     if (!write_rgba8_png(path,n,n,rgba,&error)) throw std::runtime_error(error);
 }
 
-void meshFile(const fs::path& path, ImportedMesh mesh, bool resin) {
+void meshFile(const fs::path& path, ImportedMesh mesh, bool resin, std::vector<ImportedMaterial> palette) {
     ImportedScene scene;
     scene.name=mesh.name;
     ImportedMaterial mat;
@@ -59,7 +59,8 @@ void meshFile(const fs::path& path, ImportedMesh mesh, bool resin) {
     mat.baseColorFactor=resin?Float4{.95F,.87F,.74F,1}:Float4{.24F,.12F,.06F,1};
     mat.metallicFactor=resin?0.F:.8F;
     mat.roughnessFactor=.45F;
-    scene.materials.push_back(mat);
+    scene.materials=std::move(palette);
+    if (scene.materials.empty()) scene.materials.push_back(mat);
     scene.meshes.push_back(std::move(mesh));
     ImportedNode node;
     node.name=scene.name;
@@ -262,7 +263,7 @@ ImportedMesh shell(const Bytes& solid,unsigned n,float pitch,const Progress& pro
     ImportedMesh mesh;
     mesh.name="Shadow sculpture";
     using Point=std::array<unsigned,3>;
-    auto filled=[&](Point a){return solid[(a[1]*n+a[2])*n+a[0]]!=0;};
+    auto material=[&](Point a){return solid[(a[1]*n+a[2])*n+a[0]];};
     std::vector<int> faces(n*n);
     for (unsigned axis=0;axis<3;++axis) {
         const unsigned u=(axis+1)%3,v=(axis+2)%3;
@@ -272,9 +273,11 @@ ImportedMesh shell(const Bytes& solid,unsigned n,float pitch,const Progress& pro
             for (unsigned y=0;y<n;++y) for (unsigned x=0;x<n;++x) {
                 p[u]=x; p[v]=y;
                 p[axis]=plane?plane-1:0;
-                const bool left=plane && filled(p);
+                const int left=plane ? material(p) : 0;
                 p[axis]=plane;
-                faces[y*n+x]=int(left)-int(plane<n && filled(p));
+                const int right=plane<n ? material(p) : 0;
+                // Hide interfaces and merge exposed faces only within one finish.
+                faces[y*n+x]=(left && right) ? 0 : left-right;
             }
             for (unsigned y=0;y<n;++y) for (unsigned x=0;x<n;++x) {
                 const int sign=faces[y*n+x];
@@ -295,12 +298,15 @@ ImportedMesh shell(const Bytes& solid,unsigned n,float pitch,const Progress& pro
                     const float half=float(n/2);
                     const Float3 pos{(p[0]-half)*pitch,p[1]*pitch,(p[2]-half)*pitch};
                     std::array<float,3> normal{};
-                    normal[axis]=float(sign);
+                    normal[axis]=sign>0 ? 1.F : -1.F;
                     mesh.vertices.push_back({pos,{normal[0],normal[1],normal[2]},{s,t}});
                 };
                 add(x,y,0,0); add(hi,y,1,0); add(hi,end,1,1); add(x,end,0,1);
                 if (sign>0) quad(mesh,i,i+1,i+2,i+3);
                 else quad(mesh,i,i+3,i+2,i+1);
+                const auto slot=static_cast<unsigned>(std::abs(sign)-1);
+                mesh.triangles.back().materialIndex=slot;
+                mesh.triangles[mesh.triangles.size()-2].materialIndex=slot;
             }
         }
     }

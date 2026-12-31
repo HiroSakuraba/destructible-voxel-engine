@@ -4,17 +4,18 @@
 #include "dve/polygon_asset.hpp"
 #include "inverse_optics_internal.hpp"
 #include <cmath>
+#include <cstdio>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <string>
+#include <utility>
 
 #include "dve/manufacturing.hpp"
 #include <algorithm>
 #include <array>
 #include <iterator>
-#include <string>
 #include <string_view>
-#include <utility>
 #include <vector>
 
 namespace {

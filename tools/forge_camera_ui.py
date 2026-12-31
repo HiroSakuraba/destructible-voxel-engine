@@ -100,7 +100,7 @@ class Library:
         controls.pack(anchor="w",pady=(0,8))
         label(controls,"Game caustics").pack(side="left")
         self.caustics=ttk.Combobox(controls,state="readonly",width=13,
-                                   values=["Project","Off","Realtime","Quality"])
+                                   values=["Project","Off","Realtime","VR","Quality"])
         self.caustics.current(0)
         self.caustics.pack(side="left",padx=8)
         hint=label(controls,"Project keeps game keys",9,MUTED)

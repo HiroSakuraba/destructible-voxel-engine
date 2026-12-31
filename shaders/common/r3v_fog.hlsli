@@ -80,8 +80,11 @@ float3 R3vFog(float3 o, float3 v, float reach, bool surface) {
         // Grid intervals widen away from the eye. Keep near samples dense,
         // then use 75 cm intervals inside the conservative mask padding.
         const float nearEnd=min(4.5,end);
-        const uint closeSteps=max(1u,(uint)ceil(nearEnd/.375));
-        const uint farSteps=(uint)ceil((end-nearEnd)/.75);
+        // VR halves midpoint samples. Half of the widest step (0.75 m)
+        // still fits the 0.8 m conservative mask padding in the field kernel.
+        const float stepScale=gLocalSun.w<-.5 ? 2. : 1.;
+        const uint closeSteps=max(1u,(uint)ceil(nearEnd/(.375*stepScale)));
+        const uint farSteps=(uint)ceil((end-nearEnd)/(.75*stepScale));
         const uint steps=closeSteps+farSteps;
         const float nearStride=nearEnd/closeSteps,farStride=(end-nearEnd)/max(1u,farSteps);
         // Quality integrates each cached interval with Simpson 3/8. Share the

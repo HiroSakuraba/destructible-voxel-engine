@@ -84,7 +84,7 @@ public:
     [[nodiscard]] bool resize(std::uint32_t width, std::uint32_t height, std::string* error);
     void release_targets();
     [[nodiscard]] rhi::TextureViewHandle view() const noexcept { return view_; }  // light, transmittance; rests in ShaderRead
-    [[nodiscard]] bool record(const PlayerRenderView& view, const FogFrame& frame, std::string* error);
+    [[nodiscard]] bool record(const PlayerRenderView& view, const FogFrame& frame, BeamFieldStats& stats, std::string* error);
 
 private:
     static constexpr std::size_t kFrames = 3U;

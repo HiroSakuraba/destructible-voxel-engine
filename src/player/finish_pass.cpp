@@ -52,7 +52,7 @@ bool pack_water(const PlayerRenderView& view, std::uint32_t width, std::uint32_t
             const WaterVolumeSample water = sample_water_volume(sea, *view.waterVolume, view.camera.position, view.oceanTime);
             c.absorption = four(water.absorptionRGB, 1.0F);
             c.scattering = four(water.scatteringRGB, c.scattering[3]);
-            c.daylight = four(water.diffuseKdRGB, 1.0F);
+            c.daylight = four(water.diffuseKdRGB, view.caustics==CausticMode::VR ? 2.F : 1.F);
             const RenderEnvironment& e = view.environment;
             const auto entering = [&](float sky) { return std::max(0.0F, sky * 1.3F + e.sunIntensity * 0.09F); };
             c.sky = {entering(e.skyColor.x), entering(e.skyColor.y), entering(e.skyColor.z), 0.0F};

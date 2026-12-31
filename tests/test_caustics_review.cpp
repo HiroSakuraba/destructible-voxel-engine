@@ -112,6 +112,13 @@ void test_mixed_material_exit_and_submesh_order() {
     Floor floor;
     const std::vector<VoxelReferenceInstance> voxels{{1U, &floor.object, {}, floor.materials, true, {1, 1, 1}}};
     const CookedPolygonAsset box = two_glass_box({-4, 4, -4}, {4, 6, 4});
+    auto mixed = box;
+    mixed.materials[0] = floor_material();
+    const std::vector<OpticalPolygonInstance> faces{{70U, &mixed, {}, true}};
+    const OpticalScene aperture({}, faces);
+    Float3 lo{}, hi{};
+    check(aperture.refractive_bounds(lo, hi) && lo.y == 4.F && hi.y == 4.F,
+          "opaque submesh expanded the photon aperture beyond the glass face");
     const std::vector<OpticalPolygonInstance> polygons{{70U, &box, {}, true}};
     const OpticalScene scene(voxels, polygons);
     const LightPathResult path = follow_light_transmitted(scene, {0.3F, 20.0F, -0.2F}, {0, -1, 0});

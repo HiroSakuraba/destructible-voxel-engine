@@ -18,7 +18,7 @@ DVE_LIVE_BIND(0,0) cbuffer PlayerFinishConstants : register(b0) {
     float4 gCounts;          // waves, wakes, lamps, drops
     float4 gAbsorption;      // rgb per metre, w 1: the water has a body, 0: only a surface
     float4 gScattering;      // rgb per metre, w 1: there is a coast
-    float4 gDaylight;        // rgb loss of daylight per metre of depth, w 1: there is an ocean
+    float4 gDaylight;        // rgb loss of daylight per metre of depth, w 1: ocean, 2: VR ocean
     float4 gSky;             // rgb light that enters the water
     float4 gBloom;           // x radius in pixels, y spread, z threshold, w strength
     float4 gCoastPlace;      // xy shoreline, z half width, w offshore length
@@ -231,8 +231,9 @@ float3 UnderWater(float3 light, float3 direction, float depthAhead, bool hit) {
     float3 seen = clamp(thing * Kept(wet) + gSky.rgb * 0.20F * gScattering.rgb * Glow(sigma, gDaylight.rgb, eyeDepth, direction.z, wet), 0.0F, 64.0F);
     [branch] if (gSky.w>0) {
         if (hit && endsInWater) seen+=thing*Kept(wet)*WaveLight(end)*.16F;
-        const float stride=min(wet,18.F)/6;
-        [loop] for (uint i=0;i<6;++i) {
+        const uint samples=gDaylight.w>1.5F ? 3u : 6u;
+        const float stride=min(wet,18.F)/samples;
+        [loop] for (uint i=0;i<samples;++i) {
             const float t=(i+.5F)*stride;
             seen+=WaveLight(enters+direction*t)*gScattering.rgb*Kept(t)*(.08F*stride);
         }

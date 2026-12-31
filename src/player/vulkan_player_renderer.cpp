@@ -1598,7 +1598,7 @@ public:
                 fog.gridSize = {static_cast<float>(dims[0]), static_cast<float>(dims[1]), static_cast<float>(dims[2]), static_cast<float>(coarseOffsetWords_)};
             }
             fog.lamps = lamps_; if (!environment.vision.infrared()) fog.blackLight = uvRows;   // infrared does not see violet
-            if (!fog_->record(view, fog, error)) return stage_failed("fog", error);
+            if (!fog_->record(view, fog, stats_.beams, error)) return stage_failed("fog", error);
             fogActive_ = true;
         }
         rtpActive_ = false;

@@ -7932,6 +7932,38 @@
       ]
     },
     {
+      "name": "test_thin_film_compile_cs",
+      "source": "test_thin_film_compile_cs.hlsl",
+      "stage": "compute",
+      "entry": "main",
+      "profile": "cs_6_0",
+      "bindings": [
+        {
+          "name": "gThinFilmSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s0"
+        },
+        {
+          "name": "gThinFilmLut",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t0"
+        },
+        {
+          "name": "gOut",
+          "kind": "storage_buffer",
+          "access": "read_write",
+          "register": "u0"
+        }
+      ],
+      "threads": [
+        64,
+        1,
+        1
+      ]
+    },
+    {
       "name": "texture_preview",
       "source": "texture_preview.hlsl",
       "stage": "compute",

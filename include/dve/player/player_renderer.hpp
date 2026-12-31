@@ -1,6 +1,6 @@
-#include "dve/beam_lighting.hpp"
 #pragma once
 #include <array>
+#include "dve/beam_lighting.hpp"
 #include "dve/player/stream_placements.hpp"
 // Rendering seam of dve_player. The frame loop, content and GameWorld code only see
 // IPlayerRenderer; a backend turns a PlayerRenderView (backend-neutral: GameWorld's

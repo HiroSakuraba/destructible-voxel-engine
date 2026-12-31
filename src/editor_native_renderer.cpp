@@ -5738,7 +5738,7 @@ void render_native_editor(const IEditorCanvas& painter, NativeEditorController& 
     // Naming a selection set: a small field at the top of the viewport.
     if (controller.text_edit().kind == TextEditKind::SelectionSetName || controller.text_edit().kind == TextEditKind::CadDetail ||
         controller.text_edit().kind == TextEditKind::ExactTube || controller.text_edit().kind == TextEditKind::ExactTubeResize || controller.text_edit().kind == TextEditKind::ExactEdgeFillet || controller.text_edit().kind == TextEditKind::ExactVariableFillet || controller.text_edit().kind == TextEditKind::ExactFaceFillet || controller.text_edit().kind == TextEditKind::ExactCopeGap ||
-        controller.text_edit().kind == TextEditKind::ExactMiter || controller.text_edit().kind == TextEditKind::BeamLighting || controller.text_edit().kind == TextEditKind::PictureGlass) {
+        controller.text_edit().kind == TextEditKind::ExactMiter || controller.text_edit().kind == TextEditKind::BeamLighting || controller.text_edit().kind == TextEditKind::InverseMask || controller.text_edit().kind == TextEditKind::PictureGlass) {
         const UiRect viewport = controller.layout().viewport;
         const bool beamField=controller.text_edit().kind==TextEditKind::BeamLighting;
         const int fieldWidth = std::min(beamField ? 820 : 420, std::max(160, viewport.width - 32));
@@ -5754,6 +5754,7 @@ void render_native_editor(const IEditorCanvas& painter, NativeEditorController& 
                                   controller.text_edit().kind == TextEditKind::ExactCopeGap ? "Cope gap (mm): " :
                                   controller.text_edit().kind == TextEditKind::ExactMiter ? "Plane cut (deg): " :
                                   beamField ? (controller.text_edit().objectId ? "Laser "+std::to_string(controller.text_edit().objectId)+": " : "Sun / fog: ") :
+                                  controller.text_edit().kind == TextEditKind::InverseMask ? "Inverse: " :
                                   controller.text_edit().kind == TextEditKind::PictureGlass ? "Glass (cm): " : "Set name: ";
         painter.text(field.x + 10, field.y + 20, label, muted);
         const int labelWidth = painter.text_width(label);

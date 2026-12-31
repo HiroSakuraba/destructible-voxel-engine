@@ -7,6 +7,10 @@
 #include <vector>
 
 #include "dve/render/r3v_math.hpp"
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <utility>
 
 namespace dve::r3v {
 

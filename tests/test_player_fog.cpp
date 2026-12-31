@@ -286,6 +286,29 @@ int run() {
     laserView.caustics=CausticMode::Realtime;
     require(gap(fast,capture(false,"glass_resumed")).mean==0,"mode switch left a stale grid");
     laserView.caustics=CausticMode::Project;
+    // Many segments: eight white emitters angled through a stack of clear slabs split into
+    // six spectral traces each, with reflection branches, packing well over 409 segments.
+    // The field upload buffer must grow to fit the key instead of refusing the frame.
+    {
+        VoxelObject slabs{5};
+        for (int sx=-45;sx<=45;sx+=3)
+            for (int y=-80;y<=80;++y) for (int z=-6;z<=6;++z) (void)slabs.set_voxel({sx,y,z},1);
+        GameRenderObject slabObject=objects[0];
+        slabObject.id=5; slabObject.voxels=&slabs; slabObject.materials=clear;
+        laserView.objects=std::span(&slabObject,1);
+        std::array<LaserEmitter,8> many{};
+        for (unsigned i=0;i<many.size();++i)
+            many[i]={{-1.05F,-1.0F+0.25F*float(i),0},{1,0.35F,0},{2,2,2},0.04F,12};
+        laserView.lasers=many;
+        laserView.causticFog=true;
+        laserView.environment.sunIntensity=0;
+        for (int frame=0;frame<4;++frame)
+            require(gpu->render(laserView,&error) && gpu->present(&error),
+                    "many-segment R3V frame "+std::to_string(frame)+": "+error);
+        laserView.lasers={};
+        laserView.causticFog=false;
+        laserView.environment.sunIntensity=6;
+    }
     laserView.objects={};
     OceanField sea;
     require(sea.set_preset(OceanPreset::Breeze),"ocean preset");

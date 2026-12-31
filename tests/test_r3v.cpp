@@ -8,6 +8,10 @@
 
 #include "dve/render/r3v_beams.hpp"
 #include "dve/render/r3v_math.hpp"
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <span>
 
 using namespace dve::r3v;
 static int failures = 0;

@@ -2,6 +2,10 @@
 #include "dve/inverse_mask.hpp"
 #include "dve/asset_cooker.hpp"
 #include <iosfwd>
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <vector>
 
 namespace dve::optics {
 namespace fs = std::filesystem;

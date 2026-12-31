@@ -621,15 +621,24 @@ bool FogPass::record(const PlayerRenderView& view, const FogFrame& frame, BeamFi
             splat_=device_->create_compute_pipeline(desc,error);
             if (!splat_) return false;
         }
-        if (!slot.fieldInput) {
-            slot.fieldInput=device_->create_buffer({inputBytes,rhi::BufferUsage::Storage,rhi::MemoryDomain::Upload,
+        // The key is two header words plus five per segment, and the segment count is not
+        // bounded by the emitter count (spectral splits and reflection branches multiply it),
+        // so the upload buffer grows to fit like slot.data does.
+        const std::size_t keyBytes=key.size()*sizeof(FogFloat4);
+        if (slot.fieldInputBytes<keyBytes) {
+            device_->before_reuse();
+            if (slot.fieldGroup) { (void)device_->destroy_bind_group(slot.fieldGroup,&ignored); slot.fieldGroup={}; }
+            if (slot.fieldInput) { (void)device_->destroy_buffer(slot.fieldInput,&ignored); slot.fieldInput={}; slot.fieldInputBytes=0U; }
+            const std::size_t capacity=std::max({keyBytes+keyBytes/2U,inputBytes});
+            slot.fieldInput=device_->create_buffer({capacity,rhi::BufferUsage::Storage,rhi::MemoryDomain::Upload,
                 "R3V segments",ResourceState::ShaderRead},error);
             if (!slot.fieldInput) return false;
+            slot.fieldInputBytes=capacity;
         }
         if (!slot.fieldGroup) {
             rhi::BindGroupDesc desc;
             desc.layout=fieldLayout_;
-            desc.entries={{0U,slot.fieldInput,{},0U,inputBytes,{}},{1U,field_,{},0U,fieldBytes,{}}};
+            desc.entries={{0U,slot.fieldInput,{},0U,slot.fieldInputBytes,{}},{1U,field_,{},0U,fieldBytes,{}}};
             slot.fieldGroup=device_->create_bind_group(desc,error);
             if (!slot.fieldGroup) return false;
         }

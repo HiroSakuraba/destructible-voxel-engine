@@ -4,6 +4,8 @@
 #include <cstdlib>
 #include <iostream>
 #include <stdexcept>
+#include <span>
+#include <string>
 
 int main() try {
     using namespace dve;

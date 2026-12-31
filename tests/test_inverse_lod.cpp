@@ -7,6 +7,8 @@
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
+#include <cstddef>
+#include <string>
 
 int main() try {
     using namespace dve;

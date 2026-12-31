@@ -7,11 +7,13 @@
 #include <iostream>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 #include "dve/caustic_lens.hpp"
 #include "dve/editor_native.hpp"
+#include "dve/editor_native_renderer.hpp"
 #include "dve/inverse_mask.hpp"
 #include "dve/dvox.hpp"
 #include "dve/polygon_asset.hpp"
@@ -132,6 +134,23 @@ int main() {
         c.text_input("off"); (void)c.key_down("enter",false,false,false);
         check(restored.load(root) && !restored.slots[7] && restored.sun,"remove one laser");
         check(c.dispatch_action("inverse.mask") && c.text_edit().kind==TextEditKind::InverseMask, "inverse field opens");
+        {   // The field is drawn, not just open: label and typed value reach the canvas.
+            struct Canvas final : IEditorCanvas {
+                void fill(UiRect, EditorColor) const override {}
+                void outline(UiRect, EditorColor) const override {}
+                void line(int, int, int, int, EditorColor, int) const override {}
+                void text(int, int, std::string_view value, EditorColor) const override { texts.emplace_back(value); }
+                [[nodiscard]] int text_width(std::string_view value) const override { return static_cast<int>(value.size()) * 7; }
+                mutable std::vector<std::string> texts;
+            } canvas;
+            render_native_editor(canvas, c, 1600, 900);
+            bool label=false, value=false;
+            for (const std::string& drawn : canvas.texts) {
+                label = label || drawn == "Inverse: ";
+                value = value || drawn.rfind(c.text_edit().buffer, 0) == 0;
+            }
+            check(label && value, "inverse field is rendered with its value");
+        }
         c.text_input("65 2 .04 20");
         (void)c.key_down("enter", false, false, false);
         check(c.status().error && !c.long_job_active(), "invalid stencil size rejected");

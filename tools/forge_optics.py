@@ -154,7 +154,7 @@ class BenchUI:
         self.room=None
         self.room_job=None
         self.room_dirty=False
-        for text,fn in (("Export",self.export),("Save bench",self.save),("Open",self.open),("Room",self.open_room),("Cameras",self.open_cameras)):
+        for text,fn in (("Export",self.export),("Save bench",self.save),("Open",self.open),("Room",self.open_room),("Cameras",self.open_cameras),("Inverse",self.open_inverse)):
             button(top,text,fn,text=="Export").pack(side="right",padx=4)
         self.status=label(win,"Preparing field",10,GOLD,wraplength=1020,justify="left")
         self.status.pack(side="bottom",fill="x",padx=22,pady=9)
@@ -458,6 +458,15 @@ class BenchUI:
         self.dirty=True
         self.valid=False
         self.status.configure(text="Calculating new field ...")
+
+    def open_inverse(self):
+        try:
+            from forge_inverse_ui import Studio
+        except ImportError as exc:
+            messagebox.showerror("Inverse designer",f"Requires NumPy, SciPy and scikit-image. {exc}")
+            return
+        exe=Path(self.engine.process.args[0])
+        self.inverse=Studio(tk.Toplevel(self.win),exe.with_name("dve_inverse_export"+exe.suffix))
 
     def open_cameras(self):
         from forge_camera_ui import open_library

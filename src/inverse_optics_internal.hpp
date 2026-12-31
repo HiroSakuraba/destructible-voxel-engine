@@ -14,6 +14,7 @@ void meshFile(const fs::path&,ImportedMesh,bool);
 void quad(ImportedMesh&,unsigned,unsigned,unsigned,unsigned);
 void stl(const fs::path&,const ImportedMesh&);
 void viewer(std::ostream&,const ImportedMesh&,double,bool);
+ImportedMesh shell(const Bytes&,unsigned,float,const Progress&);
 ImportedMesh plate(const Grid& mm,unsigned n,float width,const char* name);
 void lantern(const Grid&,const InverseMaskSettings&,InverseMaskResult&,std::ostream&,const Progress&);
 void engrave(const Grid&,const InverseMaskSettings&,InverseMaskResult&,std::ostream&,const Progress&);

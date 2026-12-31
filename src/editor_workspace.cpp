@@ -811,6 +811,7 @@ EditorMenuRegistry EditorMenuRegistry::make_default() {
         {"polygon.create_exact_tube","Polygon","Create Exact Tube (CAD)...",""},
         {"polygon.lod","Polygon","LOD Settings",""},
         {"polygon.collision","Polygon","Collision Settings",""}, {"polygon.streaming","Polygon","Streaming Settings",""},
+        {"optics.forge","Picture Glass","Forge Optical Bench...",""},
         {"glass.from_picture","Picture Glass","Make Glass from Picture...",""},
         {"beam.0","Picture Glass","Caustics / Sun and Fog...",""},
         {"beam.1","Picture Glass","Caustics / Laser 1...",""},

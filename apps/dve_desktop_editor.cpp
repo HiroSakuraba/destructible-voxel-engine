@@ -122,6 +122,23 @@ int main(int argc, char** argv) {
             std::ofstream(session/"revision.txt")<<snapshot;
             previousScene=pendingScene=key;
         };
+        controller.set_optics_launcher([bin=fs::absolute(argv[0]).parent_path()] {
+            const auto tool=fs::path(__FILE__).parent_path().parent_path()/"tools"/"forge_optics.py";
+#ifdef _WIN32
+            const auto engine=bin/"dve_optics.exe";
+            const char* interpreter="pythonw";
+#else
+            const auto engine=bin/"dve_optics";
+            const char* interpreter="python3";
+#endif
+            if (!fs::is_regular_file(tool) || !fs::is_regular_file(engine)) return false;
+            const auto script=tool.string(), executable=engine.string();
+            const char* args[]{interpreter,script.c_str(),"--engine",executable.c_str(),nullptr};
+            auto* child=SDL_CreateProcess(args,false);
+            if (!child) return false;
+            SDL_DestroyProcess(child);
+            return true;
+        });
         controller.set_ground_launcher([&, bin=std::filesystem::absolute(argv[0]).parent_path()] {
             const auto tool = fs::path(__FILE__).parent_path().parent_path() / "tools" / "ground_studio.py";
             if (!fs::is_regular_file(tool)) return false;

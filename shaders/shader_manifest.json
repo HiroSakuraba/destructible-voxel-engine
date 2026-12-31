@@ -8249,6 +8249,32 @@
           "register": "u0"
         }
       ]
+    },
+    {
+      "name": "wave_fft_cs",
+      "source": "wave_fft_cs.hlsl",
+      "stage": "compute",
+      "entry": "main",
+      "profile": "cs_6_0",
+      "bindings": [
+        {
+          "name": "inputField",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t0"
+        },
+        {
+          "name": "outputField",
+          "kind": "storage_buffer",
+          "access": "read_write",
+          "register": "u1"
+        }
+      ],
+      "threads": [
+        256,
+        1,
+        1
+      ]
     }
   ]
 }

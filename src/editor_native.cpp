@@ -7720,6 +7720,12 @@ bool NativeEditorController::dispatch_action(std::string_view actionId) {
         materialPanel_.scratchMode=false;
         return materialPanel_.open && material_panel_scratch_finish();
     }
+    if (actionId == "optics.forge") {
+        const bool opened=opticsLauncher_ && opticsLauncher_();
+        set_status(opened ? "Opened Forge Optical Bench" :
+            "Forge needs dve_optics, Python 3, Tk and Pillow. See docs/FORGE_OPTICS.md.", !opened);
+        return opened;
+    }
     if (actionId == "material.ground") {
         const bool opened = groundLauncher_ && groundLauncher_();
         set_status(opened ? "Opened Ground Studio" : "Ground Studio needs Python 3 with Tk and tools/ground_studio.py");

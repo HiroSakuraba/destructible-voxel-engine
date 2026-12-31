@@ -1668,7 +1668,7 @@ int run(int argc, char** argv) {
         if (view.weather == ::rtp::atmo::WeatherPreset::Dusk && !options.sun)
             view.environment.sunDirection = {0.12F, 0.015F, -0.993F};
         if (gallery) gallery->apply(view,effectsSeconds,options.exposure);
-        else view.environment.exposure *= options.exposure;
+        else if (options.exposure != 1.0F) view.environment.exposure = (view.environment.exposure > 0.0F ? view.environment.exposure : 1.0F) * options.exposure;
         LaserEmitter preview;
         view.causticFog=sunSheets;
         if (causticKeys)

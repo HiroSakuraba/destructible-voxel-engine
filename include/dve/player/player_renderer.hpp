@@ -1,5 +1,6 @@
 #include "dve/beam_lighting.hpp"
 #pragma once
+#include <array>
 #include "dve/player/stream_placements.hpp"
 // Rendering seam of dve_player. The frame loop, content and GameWorld code only see
 // IPlayerRenderer; a backend turns a PlayerRenderView (backend-neutral: GameWorld's
@@ -96,6 +97,7 @@ struct PlayerRenderView {
     // Supply the opposite camera on each stereo draw (same viewport dimensions).
     // Both eyes select the finer inverse voxel level requested by either camera.
     std::optional<render::PolygonCamera> voxelLodOtherEye;
+    std::array<float,3> cameraResponse{1,1,1}; // Linear RGB gains before Vulkan tonemapping.
 };
 
 struct GpuPassTimings {

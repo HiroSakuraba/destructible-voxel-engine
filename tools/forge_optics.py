@@ -154,7 +154,7 @@ class BenchUI:
         self.room=None
         self.room_job=None
         self.room_dirty=False
-        for text,fn in (("Export",self.export),("Save bench",self.save),("Open",self.open),("Room",self.open_room)):
+        for text,fn in (("Export",self.export),("Save bench",self.save),("Open",self.open),("Room",self.open_room),("Cameras",self.open_cameras)):
             button(top,text,fn,text=="Export").pack(side="right",padx=4)
         self.status=label(win,"Preparing field",10,GOLD,wraplength=1020,justify="left")
         self.status.pack(side="bottom",fill="x",padx=22,pady=9)
@@ -459,6 +459,10 @@ class BenchUI:
         self.valid=False
         self.status.configure(text="Calculating new field ...")
 
+    def open_cameras(self):
+        from forge_camera_ui import open_library
+        self.library=open_library(self.win,self.engine.process.args[0])
+
     def open_room(self):
         if self.room:
             self.room.lift()
@@ -665,6 +669,7 @@ def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--engine",required=True,type=Path)
     parser.add_argument("--smoke",type=Path)
+    parser.add_argument("--cameras",action="store_true")
     parser.add_argument("--room",action="store_true")
     parser.add_argument("--projector",action="store_true")
     args=parser.parse_args()
@@ -677,6 +682,7 @@ def main():
                 app.presets.set("Slide projector")
                 app.preset("Slide projector")
             if args.room:app.open_room()
+            if args.cameras:app.open_cameras()
             win.mainloop()
             app.pool.shutdown()
             if getattr(app,"failed",None):raise RuntimeError(app.failed)

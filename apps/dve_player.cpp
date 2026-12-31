@@ -264,6 +264,7 @@ window / rendering
   --light KIND              vulkan: scene|sunlight|moonlight|starlight|led|limelight|incandescent|candle|uv|infrared
   --see HOW                 vulkan: eye|infrared|aerochrome|false-color|night|night-white|heat|heat-black|heat-iron|heat-rainbow
                             (keys with --free-camera or --vegetation: L next light, V next way of seeing)
+  --camera-profile FILE     Forge vertical field of view and RGB response (Vulkan)
   --exposure x              with --vegetation: brightness of the picture (default 1)
   --denoise simple|intel|vulkan|off  vulkan: what clears grain and jagged edges: DVE's own mixing of frames,
                             Open Image Denoise 3 via SYCL (intel) or Vulkan (vulkan; docs/IMAGE_DENOISER.md), or nothing
@@ -369,6 +370,8 @@ struct Options {
     std::string denoise;
     bool still{}; double at{1.7}; // the moment a still picture shows, seconds
     float shadowDistance{};
+    float cameraFov{}, cameraDiffusion{};
+    std::array<float,3> cameraResponse{1,1,1};
     float exposure{1.0F};
     std::uint32_t shadowResolution{};
     float scatterRange{};
@@ -696,6 +699,17 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
             options.still = true;
         } else if (argument == "--at") {
             if (!(v = value()) || !((options.at = std::strtod(v->c_str(), nullptr)) >= 0.0 && options.at <= 3600.0)) return bad("--at must be 0 to 3600 seconds");
+        } else if (argument == "--camera-profile") {
+            if (!(v = value())) return bad("--camera-profile needs a Forge .dvecam path");
+            std::ifstream file{std::filesystem::path(*v)};
+            std::string tag;
+            auto& rgb = options.cameraResponse;
+            if (!(file >> tag >> options.cameraFov >> rgb[0] >> rgb[1] >> rgb[2] >> options.cameraDiffusion) ||
+                !(options.cameraDiffusion >= 0 && options.cameraDiffusion <= 1) ||
+                tag != "DVE_CAMERA_1" || !(options.cameraFov >= 0.001F && options.cameraFov <= 3.1F))
+                return bad("Invalid Forge camera header or vertical FOV");
+            for (float gain : rgb)
+                if (!(gain >= 0 && gain <= 64)) return bad("Camera gain outside [0,64]");
         } else if (argument == "--exposure") {
             if (!(v = value()) || !((options.exposure = std::strtof(v->c_str(), nullptr)) > 0.0F && options.exposure <= 64.0F)) return bad("--exposure must be above 0, at most 64");
         } else if (argument == "--shadow-distance") {
@@ -808,6 +822,7 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
         if (!options.qualityGiven) options.quality = CpuRenderQuality::Balanced;
         if (!options.antiAliasing && options.vulkan) options.antiAliasing = true;
     }
+    if (options.cameraFov && !options.vulkan) return bad("--camera-profile needs --renderer vulkan");
     if (options.inverseVoxelPixels>0 && !options.vulkan) return bad("--voxel-lod needs --renderer vulkan");
     if ((options.r3v || options.causticFog || options.gallery) && !options.vulkan) return bad("--r3v needs --renderer vulkan");
     if (options.halfResolutionClouds && !options.vulkan) return bad("--cloud-resolution half needs --renderer vulkan");
@@ -1698,6 +1713,16 @@ int run(int argc, char** argv) {
             view.rtpVolume = &rtpPlugin->volumeView();
         }
 #endif
+        if (options.cameraFov) {
+            view.camera.verticalFieldOfViewRadians = options.cameraFov;
+            view.cameraResponse = options.cameraResponse;
+            if (options.cameraDiffusion > 0) {
+                // Approximate highlight scatter with the existing scene bloom pass.
+                view.environment.bloomThreshold = 0.8F;
+                view.environment.bloomRadius = 4.0F + 20.0F * options.cameraDiffusion;
+                view.environment.bloomIntensity = 0.6F * options.cameraDiffusion;
+            }
+        }
         if (!renderer->render(view, &error)) return false;
         for (const LightningFlash& f : renderer->lightning()) {
             if (std::find(flashesShown.begin(), flashesShown.end(), f.id) != flashesShown.end()) continue;

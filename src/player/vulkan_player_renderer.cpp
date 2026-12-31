@@ -1098,6 +1098,7 @@ public:
         if (!environment.validate(error)) return false;
         if (!ensure_environment(environment, error)) return false;
         // Same display transform as the CPU resolve (resolve_polygon_render_rgba8).
+        cameraResponse_ = view.cameraResponse;
         exposure_ = options_.exposure * (environment.exposure > 0.0F ? environment.exposure : 1.0F);
         tonemapOperator_ = static_cast<std::uint32_t>(environment.tonemapOperator);
         const bool skies = !environment.vision.heat() && (view.weather || turning());
@@ -3723,7 +3724,7 @@ private:
     }
     [[nodiscard]] PresentConstants present_constants() const {
         static_assert(sizeof(PresentConstants) <= kPresentBytes);
-        return {{1.0F, 1.0F, 1.0F, exposure_},
+        return {{cameraResponse_[0], cameraResponse_[1], cameraResponse_[2], exposure_},
                 {tonemapOperator_, presentSky_.background != 0U ? presentSky_.background : (options_.skyGradient ? 2U : 1U), rtpActive_ ? 1U : 0U, fogActive_ ? 1U : 0U},
                 {skyColor_.x, skyColor_.y, skyColor_.z, cloudsReady_ ? 1.0F : 0.0F},
                 presentSky_.inverseViewProjection, presentSky_.cameraPosition, presentSky_.sunDirection,
@@ -4436,6 +4437,7 @@ private:
     std::unordered_map<GameObjectId, LodHistory> polygonLods_;
     std::vector<render::LivePolygonDraw> draws_;
     std::uint64_t frameIndex_{};
+    std::array<float,3> cameraResponse_{1,1,1};
     float exposure_{1.0F};
     RenderEnvironment::Vision vision_{};
     std::array<float, 4> night_{};

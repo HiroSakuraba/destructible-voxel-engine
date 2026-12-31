@@ -2,6 +2,8 @@
 
 Choose **Tools → Picture Glass → Forge Optical Bench** or press **Ctrl+K** and search for **Forge** in the DVE desktop editor. The editor opens a separate Tk window with its own C++ worker. The bench has its own documents and leaves the active scene unchanged.
 
+Open **Cameras** for the [virtual camera library](FORGE_CAMERA.md), Vulkan player profiles, microscope targets and EUV mirror study.
+
 ## Try these experiments
 
 Select **Microscope**, **Camera**, **Telescope** or **Slide projector** from the preset list. Click **Room** for the optional NumPy projection preview. The [instrument guide](FORGE_PHASE4.md) gives settings for each experiment.

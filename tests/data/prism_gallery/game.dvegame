@@ -1,0 +1,7 @@
+DVE_GAME 1
+name=Prism Gallery
+version=1.0.0
+entryScene=gallery.dvoxscene.json
+startupScript=gallery.lua
+settings=game_settings.txt
+camera=0,1.5,6.2 -> 0,1.45,0

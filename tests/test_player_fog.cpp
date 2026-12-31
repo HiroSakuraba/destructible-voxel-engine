@@ -21,6 +21,7 @@
 #include "dve/player/player_renderer.hpp"
 #include "dve/player/vulkan_player_renderer.hpp"
 #include "dve/voxel_object.hpp"
+#include "dve/water_volume.hpp"
 
 namespace {
 using namespace dve;
@@ -156,6 +157,116 @@ int run() {
         if (!lit) { std::cout << "FAIL: " << c.name << ": the scene is not lit as the test needs it\n"; good = false; }
         if (g.mean > c.mean || g.worst > c.worst) { std::cout << "FAIL: " << c.name << ": allowed " << c.mean << " and " << c.worst << "\n"; good = false; }
     }
+    // Exercise pipeline switching and reuse of the same three upload slots.
+    PlayerRenderView laserView = base;
+    laserView.environment.sunIntensity = 0;
+    laserView.environment.volumetricFogDensityPerMeter = 0.08F;
+    laserView.environment.volumetricFogMaxDistanceMeters = 12;
+    laserView.environment.volumetricFogAlbedo = {1, 1, 1};
+    LaserEmitter beam{{-1,1,1}, {1,0,0}, {8,0,0}, 0.04F, 3};
+    auto red = [&]() {
+        require(gpu->render(laserView, &error) && gpu->present(&error), "R3V frame failed " + error);
+        const auto image = *gpu->readback();
+        int peak = 0;
+        for (std::size_t i = 0; i < image.pixels.size(); i += 4)
+            peak = std::max(peak, int(image.pixels[i]) - int(image.pixels[i+1]));
+        return peak;
+    };
+    const int baseline = red();
+    laserView.lasers = std::span(&beam, 1);
+    require(red() > baseline + 30, "R3V beam missing");
+    beam.origin.y = 2;
+    require(red() > baseline + 30, "R3V moving beam missing");
+    beam.power.x = 0;
+    require(red() == baseline, "R3V zero power leaked");
+    laserView.lasers = {};
+    require(red() == baseline, "stale R3V after disabling");
+    std::array<LaserEmitter,4> batch{};
+    for (unsigned i=0;i<batch.size();++i) {
+        batch[i]=beam;
+        batch[i].origin.y=.6F+.25F*float(i);
+        batch[i].power={3,0,0};
+    }
+    laserView.lasers=batch;
+    const int cached=red();
+    require(cached>baseline+30 && red()==cached,"cached field mismatch");
+    for (auto& l:batch) l.power={};
+    require(red()==baseline,"stale cached field after power change");
+    laserView.lasers={};
+    LaserEmitter point{{0,1,0},{0,-1,0},{.08F,0,0},.06F,.99F};
+    laserView.lasers=std::span(&point,1);
+    const int shortRay=red();
+    point.range=2;
+    require(red()>shortRay+15,"laser receiver missing");
+    point.range=.99F;
+    require(red()==shortRay,"stale laser impact");
+    laserView.lasers={};
+    // A clear block casts a sheet of sunlight into the fog below it.
+    VoxelObject prism{4};
+    for (int x=-6;x<6;++x) for (int z=-6;z<6;++z) for (int y=12;y<16;++y)
+        (void)prism.set_voxel({x,y,z},1);
+    auto clear=black;
+    clear[1].transmission=1;
+    clear[1].indexOfRefraction=1.52F;
+    GameRenderObject pane=objects[0];
+    pane.id=4; pane.voxels=&prism; pane.materials=clear;
+    laserView.objects=std::span(&pane,1);
+    laserView.environment.sunIntensity=6;
+    laserView.environment.sunDirection={.25F,1,.15F};
+    laserView.camera.position={0,1,4};
+    laserView.camera.target={0,.7F,0};
+    auto capture=[&](bool enabled,const char* name) {
+        laserView.causticFog=enabled;
+        require(gpu->render(laserView,&error) && gpu->present(&error),"caustic fog "+error);
+        const auto frame=*gpu->readback();
+        save(name,frame);
+        return frame;
+    };
+    const auto off=capture(false,"glass_off");
+    const auto on=capture(true,"glass_on");
+    const auto glassGap=gap(off,on);
+    std::cout<<"Glass beam mean difference "<<glassGap.mean<<'\n';
+    require(glassGap.mean>.001 && glassGap.gpu>glassGap.cpu,"missing glass ribbons");
+    require(gap(off,capture(false,"glass_reset")).mean==0,"stale glass ribbons");
+    // Many segments: eight white emitters angled through a stack of clear slabs split into
+    // six spectral traces each, with reflection branches, packing well over 409 segments.
+    // The field upload buffer must grow to fit the key instead of refusing the frame.
+    {
+        VoxelObject slabs{5};
+        for (int sx=-45;sx<=45;sx+=3)
+            for (int y=-80;y<=80;++y) for (int z=-6;z<=6;++z) (void)slabs.set_voxel({sx,y,z},1);
+        GameRenderObject slabObject=objects[0];
+        slabObject.id=5; slabObject.voxels=&slabs; slabObject.materials=clear;
+        laserView.objects=std::span(&slabObject,1);
+        std::array<LaserEmitter,8> many{};
+        for (unsigned i=0;i<many.size();++i)
+            many[i]={{-1.05F,-1.0F+0.25F*float(i),0},{1,0.35F,0},{2,2,2},0.04F,12};
+        laserView.lasers=many;
+        laserView.causticFog=true;
+        laserView.environment.sunIntensity=0;
+        for (int frame=0;frame<4;++frame)
+            require(gpu->render(laserView,&error) && gpu->present(&error),
+                    "many-segment R3V frame "+std::to_string(frame)+": "+error);
+        laserView.lasers={};
+        laserView.causticFog=false;
+        laserView.environment.sunIntensity=6;
+    }
+    laserView.objects={};
+    OceanField sea;
+    require(sea.set_preset(OceanPreset::Breeze),"ocean preset");
+    WaterVolumeSettings water;
+    laserView.waterVolume=&water; laserView.ocean=&sea;
+    laserView.environment.sunDirection={0,.5F,1};
+    laserView.camera.position={0,-1,-2};
+    laserView.camera.target={0,-3,-3};
+    laserView.camera.up={0,0,1};
+    const auto dry=capture(false,"water_off");
+    const auto wet=capture(true,"water_on");
+    std::cout<<"Water beam mean difference "<<gap(dry,wet).mean<<'\n';
+    require(gap(dry,wet).mean>.001,"missing underwater ribbons");
+    laserView.oceanTime=1.25;
+    const auto moved=capture(true,"water_moved");
+    require(gap(moved,wet).mean>.001,"frozen ocean lighting");
     // Refused like on the CPU
     std::vector<render::CpuFogVolume> many(33, clouds[1]);
     PlayerRenderView crowded = base;

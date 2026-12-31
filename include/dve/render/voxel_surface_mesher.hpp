@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <map>
 #include <string>
 
 #include "dve/polygon_asset.hpp"
@@ -22,11 +23,24 @@ namespace dve::render {
 // into rectangles inside each 8^3 brick, per material and per slice, so flat walls cost a few
 // quads per brick instead of one per voxel. There is one submesh per material actually used;
 // `materials` is indexed by MaterialId (ids past its end use default_voxel_material).
+struct SurfaceBrickCache {
+    struct Quad { Int3 origin; int face,width,height; MaterialId material; };
+    struct Entry {
+        std::array<MaterialId,kBrickVoxelCount> ids;
+        std::array<Bitset512,6> adjacent;
+        std::vector<Quad> quads;
+        bool greedy{};
+    };
+    std::map<BrickKey,Entry> entries;
+    std::size_t rebuilt{};
+};
+
 struct VoxelSurfaceMeshOptions {
     Float3 cellSizeMeters{0.1F, 0.1F, 0.1F};
     std::uint64_t objectId{1};
     // Merge coplanar same-material faces within a brick (off = one quad per voxel face; tests).
     bool greedy{true};
+    SurfaceBrickCache* cache{};
 };
 
 struct VoxelSurfaceMeshStats {

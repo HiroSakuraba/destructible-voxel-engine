@@ -1,6 +1,7 @@
 // Picture Glass > Make Glass from Picture: the picture chosen in Assets becomes a clear plate that throws it in sunlight
 // (dve/caustic_lens.hpp, docs/CAUSTIC_GLASS.md). The files go into `Picture Glass` of the project; the mesh also into the scene.
 #include "dve/editor_native.hpp"
+#include "dve/inverse_mask.hpp"
 
 #include <algorithm>
 #include <array>
@@ -68,12 +69,55 @@ std::string NativeEditorController::picture_glass_disabled_reason() const {
     return asset && is_picture(asset->relativePath) ? std::string() : "Select a PNG or JPG picture in the Assets panel first.";
 }
 
-bool NativeEditorController::open_picture_glass() {
+bool NativeEditorController::open_picture_glass(bool inverse) {
     if (const std::string reason = picture_glass_disabled_reason(); !reason.empty()) { set_status(reason, true); return false; }
     pictureGlassSource_ = std::as_const(assetDatabase_).find(*assetBrowserState_.selectedId)->relativePath;
+    if (inverse) {
+        begin_text_edit(TextEditKind::InverseMask, 0, "256 96 0.04 20");
+        set_status("Inverse Designer | resolution (64/128/256/512), steps (1-288), cutoff (0.01-0.45), width in cm (1-500). Add negative to invert.", false, 0.0F);
+        return true;
+    }
     begin_text_edit(TextEditKind::PictureGlass, 0, "disc 12 distance 20 tilt 20 sun 42");
     set_status("Glass from " + pictureGlassSource_.filename().string() + ": disc or pane, width in cm, then distance, picture, tilt, sun, azimuth, turn, contrast, detail, level, negative. Enter makes it", false, 0.0F);
     return true;
+}
+
+bool NativeEditorController::commit_inverse_mask() {
+    InverseMaskSettings settings;
+    std::string error;
+    if (!parse_inverse_mask(textEdit_.buffer, settings, error)) {
+        textEdit_.error = error;
+        textEdit_.replaceOnNextInput = false;
+        set_status(error, true, 8.0F);
+        return false;
+    }
+    textEdit_ = {};
+    const auto image = projectRoot_ / pictureGlassSource_, root = projectRoot_;
+    const auto result = std::make_shared<InverseMaskResult>();
+    return start_long_job(LongJobKind::ImportModel, "Inverse Designer / " + image.filename().string(),
+        longJobThreshold_ + 1U, [=](LongJob& job) {
+            std::string failure;
+            if (!bake_inverse_mask(image, root / "Inverse Designer", settings, *result, failure,
+                [&job](float p) {
+                    job.report(p, p < .9F ? "Solving optical design" : "Writing geometry and preview");
+                    return !job.cancelled();
+                }) && !job.cancelled()) {
+                std::lock_guard lock(job.mutex);
+                job.error = failure;
+            }
+        }, [this, result, root](LongJob&) {
+            if (result->folder.empty()) return false;
+            const auto relative = result->folder.lexically_relative(root);
+            (void)refresh_asset_database(false);
+            if (!import_polygon_model(relative / result->mesh)) return false;
+            std::ostringstream message;
+            if (!result->summary.empty()) message << result->summary;
+            else message << "Pixel errors " << result->before << " -> " << result->best;
+            if (result->summary.empty() && !result->iteration) message << " (original mask retained)";
+            message << ". Compare in " << (relative / "review.html").string();
+            set_status(message.str(), false, 15.0F);
+            return true;
+        });
 }
 
 bool NativeEditorController::commit_picture_glass_text() {

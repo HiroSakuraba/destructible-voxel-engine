@@ -1,6 +1,12 @@
 #include "dve/wave_optics.hpp"
 #include "dve/rhi/vulkan_device.hpp"
+#include <complex>
+#include <cstddef>
 #include <fstream>
+#include <memory>
+#include <span>
+#include <string>
+#include <vector>
 #include <numbers>
 #include <stdexcept>
 

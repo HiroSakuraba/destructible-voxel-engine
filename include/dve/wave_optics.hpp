@@ -1,5 +1,6 @@
 #pragma once
 #include <complex>
+#include <cstddef>
 #include <filesystem>
 #include <memory>
 #include <span>

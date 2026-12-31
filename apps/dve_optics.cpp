@@ -3,6 +3,12 @@
 #include "dve/rgba8_png.hpp"
 #include "dve/caustic_lens.hpp"
 #include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <string>
+#include <vector>
 #include "dve/job_system.hpp"
 #include <algorithm>
 #include <chrono>
@@ -11,6 +17,7 @@
 #include <sstream>
 #include <iomanip>
 #include <numbers>
+#include <stdexcept>
 using namespace dve::optics;
 namespace fs=std::filesystem;
 namespace {
@@ -99,7 +106,7 @@ struct Engine {
         jobs.parallel_for(n,[&](size_t row) {
             for (size_t i=row*n;i<(row+1)*n;++i) for (int c=0;c<3;++c) {
                 const double x=intensity[i][c]*gain;
-                pixels[i*4+c]=uint8_t(255*std::pow(x/(1+x),1./2.2)+.5);
+                pixels[i*4+c]=uint8_t(255*std::pow(std::isfinite(x)?x/(1+x):1.,1./2.2)+.5);
             }
         });
         const double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
@@ -123,7 +130,7 @@ struct Engine {
             jobs.parallel_for(n,[&](size_t row) {
               for (size_t i=row*n;i<(row+1)*n;++i) {
                 const double x=rays.light[i]*gain;
-                const auto v=uint8_t(255*std::pow(x/(1+x),1./2.2)+.5);
+                const auto v=uint8_t(255*std::pow(std::isfinite(x)?x/(1+x):(x>0?1.:0.),1./2.2)+.5);
                 pixels[4*i]=pixels[4*i+1]=pixels[4*i+2]=v;
             }
             });

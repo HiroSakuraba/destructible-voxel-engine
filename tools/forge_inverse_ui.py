@@ -462,6 +462,7 @@ class Studio:
             return
         self.params = s
         self.current = self.revision
+        self.result = None  # a failed re-solve must not export the previous geometry
         self.labels = self.names.copy()
         self.fraction = 0
 

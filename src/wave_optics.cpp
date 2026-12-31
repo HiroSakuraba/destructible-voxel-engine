@@ -7,6 +7,7 @@
 #include <cmath>
 #include <numbers>
 #include <stdexcept>
+#include <utility>
 
 namespace dve::optics {
 // Independent rows share a bounded worker pool. Keep small previews serial.

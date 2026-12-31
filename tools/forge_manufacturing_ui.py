@@ -153,6 +153,7 @@ class Works:
         r = row(mid)
         label(r, "WORKPIECE", 11, TEAL).pack(side="left")
         button(r, "Turn 90°", self.rotate).pack(side="right")
+        button(r, "Gel printing", self.gel).pack(side="right")
         button(r, "Material fronts", self.fronts).pack(side="right", padx=6)
         self.view = label(mid, "")
         self.view.pack(pady=3)
@@ -219,6 +220,10 @@ class Works:
             self.recipe()
         else:
             self.reset_source()
+
+    def gel(self):
+        from forge_gel_ui import Gel
+        self.gel_ui = Gel(tk.Toplevel(self.win), self.exe)
 
     def fronts(self):
         if self.busy or self.part is None:

@@ -8,7 +8,7 @@ import re
 AIR="No stack"
 BARE="No extra plate"
 CLEAR="No external filter"
-COATS=("Ideal","Uncoated","MgF2 at 550 nm")
+COATS=("Ideal","Uncoated","MgF2 at 550 nm","Custom film stack")
 GLASS={"N-BK7":"schott/N-BK7","S-BSL7":"ohara/S-BSL7","J-BK7A":"hikari/J-BK7A","BSC7":"hoya/BSC7"}
 WAVES=range(400,701,5)
 
@@ -77,9 +77,35 @@ def lens_path(item,glasses):
         path.append((max(1,e["nd"]),g,max(0,s.get("d",0))))
     return path
 
-def bake(data,lens,stack,glass,external,coat,focal,aperture,height,mm,ev,diffusion,response=GENERIC):
+def bake(data,lens,stack,glass,external,coat,focal,aperture,height,mm,ev,diffusion,response=GENERIC,films=None):
     settings=dict(lens=lens,stack=stack,glass=glass,external=external,coat=coat,
                   focal=focal,aperture=aperture,height=height,mm=mm,ev=ev,diffusion=diffusion,response=response)
+    if coat not in COATS:
+        raise ValueError("Unknown coating")
+    if coat==COATS[3]:
+        from forge_coatings import validate
+        films=settings["films"]=validate(films)
+        # Cache the air-side film reflection amplitude and round-trip phase
+        # per wavelength. Lens surfaces can have different substrate indices.
+        import numpy as np
+        wave=np.asarray(WAVES)
+        A=np.ones(len(wave),complex)
+        B=np.zeros_like(A)
+        C,D=B.copy(),A.copy()
+        last=1.
+        for n,d in films:
+            r=(last-n)/(last+n)
+            phase=np.exp(4j*np.pi*n*d/wave)
+            A,B,C,D=(A+B*r)*phase,A*r+B,(C+D*r)*phase,C*r+D
+            last=n
+        def surface(n,w):
+            if n==1:return 0.
+            i=(w-400)//5
+            r=(last-n)/(last+n)
+            return float(abs((A[i]*r+B[i])/(C[i]*r+D[i]))**2)
+    else:
+        def surface(n,w):
+            return reflection(n,w,coat)
     if not (.01<=focal<=1e5 and .1<=aperture<=512 and .01<=height<=1000 and
             0<=mm<=100 and -24<=ev<=24 and 0<=diffusion<=1):
         raise ValueError("Check focal length, aperture, sensor, plate, EV or diffusion.")
@@ -118,7 +144,7 @@ def bake(data,lens,stack,glass,external,coat,focal,aperture,height,mm,ev,diffusi
         for nd,g,thick in path:
             n=index(g,w) or nd
             if min(prev,n)==1:
-                t*=1-reflection(max(prev,n),w,coat)
+                t*=1-surface(max(prev,n),w)
             elif coat!=COATS[0]:
                 t*=1-((prev-n)/(prev+n))**2
             if thick:
@@ -129,7 +155,7 @@ def bake(data,lens,stack,glass,external,coat,focal,aperture,height,mm,ev,diffusi
             n=index(g,w) or nd
             if n is None:
                 warnings.add("Missing index. Surface loss omitted.")
-            else:t*=(1-reflection(n,w,coat))**2
+            else:t*=(1-surface(n,w))**2
             k=sample(g.get("k",[]),w)
             if k is None:
                 warnings.add("Missing absorption omitted.")

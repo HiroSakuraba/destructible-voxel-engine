@@ -10,9 +10,10 @@ struct SurfaceLayers {
     float iridescence, iridescenceIor, iridescenceThicknessNm, baseIor;
     float3 sheenColor;
     float sheenRoughness;
+    bool stack;
 };
 SurfaceLayers NoSurfaceLayers() {
-    SurfaceLayers l;
+    SurfaceLayers l; l.stack = false;
     l.clearCoat = 0.0F; l.clearCoatRoughness = 0.1F; l.iridescence = 0.0F; l.iridescenceIor = 1.3F; l.iridescenceThicknessNm = 100.0F; l.baseIor = 1.5F;
     l.sheenColor = 0.0F.xxx; l.sheenRoughness = 0.0F;
     return l;
@@ -55,7 +56,9 @@ DVE_NOINLINE float3 ThinFilmFresnel(float cosTheta, float thicknessNm, float fil
                            dot(xyz, float3(0.0557F, -0.204F, 1.057F)) / 0.32695F));
 }
 
+float3 StackReflection(float cosine);
 float3 FilmTint(SurfaceLayers l, float cosine, float baseIor) {
+    if (l.stack) return 1.0F.xxx; // Already included in the base lobe.
     return l.iridescence > 0.0F ? lerp(1.0F.xxx, ThinFilmFresnel(cosine, l.iridescenceThicknessNm, l.iridescenceIor, baseIor, 1.0F), saturate(l.iridescence)) : 1.0F.xxx;
 }
 
@@ -82,7 +85,8 @@ DVE_NOINLINE DirectLobes ShadeLayeredDirect(float3 N, float3 V, float3 L, float3
     if (NdotL <= 0.0F) return o;
     const float3 H = normalize(V + L);
     const float NdotV = saturate(dot(N, V)) + 1.0e-4F, NdotH = saturate(dot(N, H)), VdotH = saturate(dot(V, H));
-    const float3 F = FresnelSchlick(VdotH, lerp((0.08F * specular).xxx, baseColor, metallic));
+    float3 F = FresnelSchlick(VdotH, lerp((0.08F * specular).xxx, baseColor, metallic));
+    [branch] if (l.stack) F = StackReflection(VdotH);
     o.diffuse = baseColor * ((1.0F - metallic) / kPi) * (1.0F.xxx - F) * radiance * NdotL;
     o.specular = F * FilmTint(l, VdotH, l.baseIor) * (DistributionGGX(NdotH, roughness) * VisibilitySmithGGXCorrelated(NdotV, NdotL, roughness)) * radiance * NdotL;
     const float coat = saturate(l.clearCoat);

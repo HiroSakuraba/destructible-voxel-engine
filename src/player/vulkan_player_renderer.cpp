@@ -1765,7 +1765,7 @@ public:
     // Packs what the material tables lack and gives every draw its records. Without any such surface nothing is bound
     // and the frame is drawn as it always was.
     bool update_surface_records(const PlayerRenderView& view, const RenderEnvironment& environment, const CameraFrame& camera, std::string* error) {
-        surfaceRecords_ = view.ground || !view.decals.empty() || !view.surfaceMarks.empty();
+        surfaceRecords_ = view.structuralFilm.has_value() || view.ground || !view.decals.empty() || !view.surfaceMarks.empty();
         surfaceRecords_ = surfaceRecords_ || traced_.on;
         for (const EffectsInstance& in : sceneInstances_) {
             if (surfaceRecords_) break;

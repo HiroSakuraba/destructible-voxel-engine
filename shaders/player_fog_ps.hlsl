@@ -39,6 +39,7 @@ DVE_LIVE_BIND(1,0) cbuffer PlayerFogConstants : register(b0) {
     float4 gLamp[16], gUvShadow, gShadowGrid; // four lamps of four rows (place and strength, way and cone, colour and reach, shadow maps); the black light's maps; common/lamp_maps.hlsli
     float4 gUvPlace, gUvWay, gUvMore;                     // the black light: common/black_light.hlsli
     float4 gCloudShade, gCloudField;                      // shadows of the clouds: common/cloud_shade.hlsli
+    float4 gProjector[4];
 };
 #include "common/cloud_shade.hlsli"
 #include "common/black_light.hlsli"
@@ -366,5 +367,24 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0 {
 #ifdef DVE_R3V
     fog.rgb += R3vFog(origin, direction, min(reach, gVolumetric.w), surface && reach<=gVolumetric.w);
 #endif
+    if (surface && gProjector[0].w>0) {
+        const float3 delta=WorldAt(uv,depth)-gProjector[0].xyz;
+        const float z=dot(delta,gProjector[1].xyz);
+        const uint side=(uint)gProjector[0].w;
+        const float width=z*gProjector[2].w;
+        const float2 xy=float2(dot(delta,gProjector[2].xyz),dot(delta,gProjector[3].xyz));
+        if (z>0 && all(abs(xy)<width*.5) && length(delta)<=gProjector[3].w) {
+            const float2 texel=(xy/width+.5)*side-.5;
+            const float2 weight=frac(texel);
+            // Filter each tap after the visibility test to keep shadows intact.
+            [unroll] for (int j=0;j<2;++j) [unroll] for (int i=0;i<2;++i) {
+                const int2 p=clamp((int2)floor(texel)+int2(i,j),0,(int)side-1);
+                const uint slot=(uint)gProjector[1].w+2*(p.y*side+p.x);
+                const float4 hit=gFogData[slot], plane=gFogData[slot+1];
+                if (hit.w>0 && abs(dot(delta,plane.xyz)-plane.w)<.001+.00025*z)
+                    fog.rgb+=hit.rgb*fog.a*(i?weight.x:1-weight.x)*(j?weight.y:1-weight.y);
+            }
+        }
+    }
     return fog;
 }

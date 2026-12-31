@@ -950,6 +950,7 @@ if(DVE_BUILD_ASSET_COOKER OR DVE_BUILD_BENCHMARK OR DVE_BUILD_EDITOR OR
         src/asset_cooker.cpp
         src/inverse_mask.cpp
         src/inverse_optics.cpp
+        src/manufacturing.cpp
         src/inverse_lantern.cpp
         src/inverse_engraving.cpp
         src/mapsynth.cpp
@@ -2508,6 +2509,14 @@ if(DVE_BUILD_OPTICS)
             set_tests_properties(dve_wave_optics_vulkan_tests PROPERTIES SKIP_RETURN_CODE 77)
         endif()
     endif()
+endif()
+
+# Manufacturing lives in dve_asset_pipeline, independent of the optics bench;
+# keep its test registered when optics is off.
+if(DVE_BUILD_TESTS AND TARGET dve_asset_pipeline)
+    add_executable(dve_manufacturing_tests tests/test_manufacturing.cpp)
+    target_link_libraries(dve_manufacturing_tests PRIVATE dve::asset_pipeline)
+    add_test(NAME dve_manufacturing_tests COMMAND dve_manufacturing_tests)
 endif()
 
 if(DVE_BUILD_ASSET_COOKER)

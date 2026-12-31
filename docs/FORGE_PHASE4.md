@@ -1,6 +1,6 @@
 # Forge Phase 4 | Optical instruments
 
-Forge now has bench presets for a microscope for resolving small details, a telescope for angular separation, a camera for capturing a focused image and a projector for casting one. The optical path is editable. Player interactions remain future work.
+Forge now has bench presets for a microscope for resolving small details, a telescope for angular separation, a camera for capturing a focused image and a projector for casting one. The optical path is editable. The [live Vulkan projector](FORGE_PHASE5.md) can use an intensity image from any of these instruments.
 
 ## Available in Forge
 
@@ -20,9 +20,12 @@ Click Room or launch Forge with `--projector --room`. The optional preview needs
 
 The CPU preview casts rays against a fixed set of rectangles with distance and incidence falloff. The boxes illustrate block geometry. It does not load player meshes or voxel chunks, reproduce depth-dependent defocus, or simulate calibrated brightness. Room settings last until the window closes. Run `python -B tests/test_forge_room.py` to check occlusion and registration.
 
-## Proposed player scene component
+## Live projection
 
-- **Slide mode.** Transform each receiver position by a perspective projector matrix, reject points behind the lens or outside its frustum, then sample the slide. Use the projector depth map for occlusion, with incidence and distance falloff. Check registration across tilted walls and moving objects.
+Choose **Holograms + projection**, then **Bench sensor** and **Target**. **Open in Prism Gallery** projects the current image directly. The Vulkan player resolves visibility against polygon and voxel geometry on each frame. The standalone Room preview above remains available for its adjustable walls and Reveal mode.
+
+## Remaining player work
+
 - **Reveal mode.** Keep the same visibility test but read hidden artwork from mesh UVs or voxel-local coordinates. Preserve that frame on fracture so a marking travels with its fragment. A moving beam should uncover different portions of a stationary marking.
 - **Focus and cost.** Bake point responses at several screen distances when the optics change. Filter the slide with those responses and interpolate by receiver depth. Share the cache and shadow map between VR eyes. Validate against the bench before relying on this approximation. Update occlusion after terrain edits.
 - **First puzzle.** Project an alignment grid across a broken arch. Rotate the fragments until their hidden markings form a single figure, then focus the slide to resolve the final symbol. Check alignment and focus in scene coordinates so the result is independent of headset resolution.

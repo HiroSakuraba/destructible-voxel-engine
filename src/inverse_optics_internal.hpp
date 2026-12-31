@@ -14,7 +14,7 @@ using Grid = std::vector<double>;
 using Progress = std::function<bool(float)>;
 void tick(const Progress&,float);
 void png(const fs::path&,unsigned,const Grid&);
-void meshFile(const fs::path&,ImportedMesh,bool);
+void meshFile(const fs::path&,ImportedMesh,bool,std::vector<ImportedMaterial> palette={});
 void quad(ImportedMesh&,unsigned,unsigned,unsigned,unsigned);
 void stl(const fs::path&,const ImportedMesh&);
 void viewer(std::ostream&,const ImportedMesh&,double,bool);

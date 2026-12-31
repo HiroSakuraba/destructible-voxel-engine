@@ -568,7 +568,10 @@ float4 main(float4 position : SV_Position, float3 worldPosition : TEXCOORD0,
         const float2 split = gEnvironmentBrdfLut.SampleLevel(gBrdfSampler, float2(facing, saturate(roughness)), 0.0F);
         const float3 mirrored = gSpecularPrefilter.SampleLevel(gSpecularSampler, RotateEnvironmentDirectionY(reflect(-V, shadingNormal), gEnvironmentParameters.x), saturate(roughness) * gEnvironmentParameters.w).rgb;
         const float open = saturate(pow(facing + ambientOcclusion, exp2(-16.0F * saturate(roughness) - 1.0F)) - 1.0F + ambientOcclusion);
-        ibl = max(0.0F.xxx, ibl + mirrored * (f0 * split.x + split.y * saturate(50.0F * f0.g)) * open * (FilmTint(layers, facing, layers.baseIor) - 1.0F));
+        const float3 baseSpec = f0 * split.x + split.y * saturate(50.0F * f0.g);
+        float3 coated = baseSpec * FilmTint(layers, facing, layers.baseIor);
+        [branch] if (layers.stack) coated = StackReflection(facing) * (split.x + split.y);
+        ibl = max(0.0F.xxx, ibl + mirrored * open * (coated - baseSpec));
     }
     if(coat>0){
         float fresnel=.04F+.96F*pow(1-saturate(dot(shadingNormal,V)),5);

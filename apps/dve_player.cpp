@@ -255,6 +255,7 @@ window / rendering
                             J/K/L aim, P power, B width, R reverse increments, F sun sheets,
                             N adds a copy, M removes, O prints reusable launch arguments
   --prism-gallery           underwater glass and spectrum demonstration (Vulkan)
+  --caustics MODE           Vulkan off, realtime or quality. F8 toggles, F7 changes fidelity
   --caustic-fog             trace sunlight through glass and ocean waves in Vulkan fog
   --r3v                     Vulkan fog beam preview (camera-relative if no --laser)
   --laser X,Y,Z,DX,DY,DZ,R,G,B,WIDTH,RANGE
@@ -355,6 +356,7 @@ struct Options {
     std::uint32_t threads{0};
     CpuRenderQuality quality{CpuRenderQuality::Fast};
     bool vulkan{};
+    CausticMode caustics{CausticMode::Project};
     bool r3v{}, causticFog{}, beamEdit{}, gallery{};
     float inverseVoxelPixels{};
     std::vector<LaserEmitter> lasers;
@@ -666,6 +668,12 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
         } else if (argument == "--beam-edit") {
             options.beamEdit=true;
             options.r3v=true;
+        } else if (argument == "--caustics") {
+            if (!(v=value())) return bad("--caustics requires off, realtime or quality");
+            if (*v=="off") options.caustics=CausticMode::Off;
+            else if (*v=="realtime") options.caustics=CausticMode::Realtime;
+            else if (*v=="quality") options.caustics=CausticMode::Quality;
+            else return bad("--caustics requires off, realtime or quality");
         } else if (argument == "--caustic-fog") {
             options.causticFog = true;
         } else if (argument == "--r3v") {
@@ -822,6 +830,7 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
         if (!options.qualityGiven) options.quality = CpuRenderQuality::Balanced;
         if (!options.antiAliasing && options.vulkan) options.antiAliasing = true;
     }
+    if (options.caustics!=CausticMode::Project && !options.vulkan) return bad("--caustics needs --renderer vulkan");
     if (options.cameraFov && !options.vulkan) return bad("--camera-profile needs --renderer vulkan");
     if (options.inverseVoxelPixels>0 && !options.vulkan) return bad("--voxel-lod needs --renderer vulkan");
     if ((options.r3v || options.causticFog || options.gallery) && !options.vulkan) return bad("--r3v needs --renderer vulkan");
@@ -1430,6 +1439,25 @@ int run(int argc, char** argv) {
     // Opt-in fly camera, independent of gameplay and the saved scene camera.
     auto emitters=options.lasers;
     bool sunSheets=options.causticFog;
+    const bool causticKeys=options.caustics!=CausticMode::Project;
+    bool causticsOn=options.caustics!=CausticMode::Off;
+    bool detailed=options.caustics==CausticMode::Quality;
+    const auto causticTitle=[&] {
+        const std::string mode=causticsOn ? (detailed?"Quality":"Real time") : "Off";
+        return "DVE  |  Caustics "+mode+"  |  F8 on/off   F7 real time/quality";
+    };
+    if (causticKeys && host.has_window()) host.set_window_title(causticTitle());
+    const auto causticShortcut=[&](const platform::PlatformEvent& event) {
+        if (!causticKeys || (event.key!="f8" && event.key!="f7") ||
+            (event.type!=platform::EventType::KeyDown && event.type!=platform::EventType::KeyUp)) return false;
+        if (event.type==platform::EventType::KeyDown && !event.repeat) {
+            if (event.key=="f8") causticsOn=!causticsOn;
+            else { detailed=!detailed; causticsOn=true; }
+            if (host.has_window()) host.set_window_title(causticTitle());
+            std::cout<<causticTitle()<<'\n';
+        }
+        return true;
+    };
     BeamLighting rig;
     const bool savedLighting=options.vulkan && (!options.r3v || options.beamEdit) && options.lasers.empty() && !options.causticFog &&
         std::filesystem::is_directory(location,statError) && rig.load(location);
@@ -1639,7 +1667,9 @@ int run(int argc, char** argv) {
         if (gallery) gallery->apply(view,effectsSeconds,options.exposure);
         LaserEmitter preview;
         view.causticFog=sunSheets;
-        if (gallery || options.r3v || options.causticFog || (savedLighting && (sunSheets || !emitters.empty()))) {
+        if (causticKeys)
+            view.caustics=!causticsOn ? CausticMode::Off : detailed ? CausticMode::Quality : CausticMode::Realtime;
+        if (gallery || options.r3v || options.causticFog || view.sun_caustics() || (savedLighting && (sunSheets || !emitters.empty()))) {
             if (savedLighting) {
                 view.environment.volumetricFogDensityPerMeter=rig.density;
                 view.environment.volumetricFogMaxDistanceMeters=24;
@@ -1847,16 +1877,24 @@ int run(int argc, char** argv) {
                     else if (event.key == "space") upKey = held; else if (event.key == "c") downKey = held;
                 }
             }
+            if (causticShortcut(event)) continue;
             if (options.beamEdit && event.type==platform::EventType::KeyDown) {
                 const auto& key=event.key;
                 bool handled=true;
                 if (key=="r") beamStep=-beamStep;
+                else if (key=="f" && causticKeys) {
+                    if (!event.repeat) causticsOn=!causticsOn;
+                    host.set_window_title(causticTitle());
+                    continue;
+                }
                 else if (key=="f") sunSheets=!sunSheets;
                 else if (key=="n" && emitters.size()<8) {
                     const LaserEmitter copy=emitters.empty()?LaserEmitter{}:emitters[beamIndex];
                     emitters.push_back(copy); beamIndex=emitters.size()-1;
                 } else if (key=="o") {
-                    std::cout<<"Beam arguments "<<(sunSheets?"--caustic-fog ":"");
+                    std::cout<<"Beam arguments ";
+                    if (causticKeys) std::cout<<"--caustics "<<(!causticsOn?"off":detailed?"quality":"realtime");
+                    else if (sunSheets) std::cout<<"--caustic-fog ";
                     for (const auto& l:emitters)
                         std::cout<<" --laser "<<l.origin.x<<','<<l.origin.y<<','<<l.origin.z<<','
                             <<l.direction.x<<','<<l.direction.y<<','<<l.direction.z<<','
@@ -1880,7 +1918,7 @@ int run(int argc, char** argv) {
                 if (handled) {
                     host.set_window_title("DVE beams  "+std::to_string(emitters.empty()?0:beamIndex+1)+"/"+
                         std::to_string(emitters.size())+(beamStep>0?"  +":"  -")+
-                        (sunSheets?"  sun on":"  sun off")+"  |  O prints settings");
+                        (causticKeys ? "  "+causticTitle() : (sunSheets?"  sun on":"  sun off"))+"  |  O prints settings");
                     continue;
                 }
             }
@@ -1954,7 +1992,7 @@ int run(int argc, char** argv) {
                 if (frame == hold.from) event.type = platform::EventType::KeyDown;
                 else if (frame == hold.to) event.type = platform::EventType::KeyUp;
                 else continue;
-                app->handle_event(event);
+                if (!causticShortcut(event)) app->handle_event(event);
             }
             for (const PointerHold& click : options.clicks) {
                 if (frame != click.from && frame != click.to) continue;

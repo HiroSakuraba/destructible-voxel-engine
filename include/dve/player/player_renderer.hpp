@@ -44,6 +44,9 @@ namespace dve::vegetation { struct VegetationField; }
 
 namespace dve::player {
 
+// Project preserves authored sun/laser settings and the reference renderer's surface map.
+enum class CausticMode { Project, Off, Realtime, Quality };
+
 struct PlayerRenderView {
     std::span<const GameRenderObject> objects;   // GameWorld::render_objects()
     render::PolygonCamera camera;                // world space, metres
@@ -97,6 +100,10 @@ struct PlayerRenderView {
     // Supply the opposite camera on each stereo draw (same viewport dimensions).
     // Both eyes select the finer inverse voxel level requested by either camera.
     std::optional<render::PolygonCamera> voxelLodOtherEye;
+    CausticMode caustics{CausticMode::Project};
+    [[nodiscard]] bool sun_caustics() const noexcept {
+        return caustics == CausticMode::Project ? causticFog : caustics != CausticMode::Off;
+    }
     std::array<float,3> cameraResponse{1,1,1}; // Linear RGB gains before Vulkan tonemapping.
 };
 

@@ -65,7 +65,7 @@ struct SunExit {
     bool valid{};
 };
 
-void ribbon(std::vector<FogFloat4>& words,const SunExit& l,const SunExit& r,float width,float sigma,float phase) {
+void ribbon(std::vector<FogFloat4>& words,const SunExit& l,const SunExit& r,float width,float sigma,float phase,float angularSigma) {
     if (!l.valid || !r.valid || l.interfaces!=r.interfaces) return;
     const auto a=multiply(add(l.a,r.a),.5F),b=multiply(add(l.b,r.b),.5F);
     if (length_squared(subtract(a,b))<1.e-6F) return;
@@ -73,7 +73,7 @@ void ribbon(std::vector<FogFloat4>& words,const SunExit& l,const SunExit& r,floa
     words.push_back(four(b,sigma));
     words.push_back(four(multiply(add(l.power,r.power),.5F),phase));
     words.push_back(four(multiply(subtract(r.a,l.a),.5F),1));
-    words.push_back(four(multiply(subtract(r.b,l.b),.5F)));
+    words.push_back(four(multiply(subtract(r.b,l.b),.5F),angularSigma));
 }
 
 // Trace a narrow sheet through the refractive bounds. Pair only consecutive
@@ -97,15 +97,26 @@ void sun_ribbons(const PlayerRenderView& view,const render::OpticalScene& scene,
         constexpr float wavelengths[]={660,610,575,535,495,445};
         constexpr Float3 weights[]={{.50F,0,0},{.35F,.1F,0},{.15F,.25F,0},
                                      {0,.45F,.05F},{0,.2F,.35F},{0,0,.60F}};
-        for (int color=0;color<6;++color) {
+        const bool fast=view.caustics==CausticMode::Realtime;
+        const int halfRows=view.caustics==CausticMode::Quality ? 2 : 0;
+        const auto across=normalize(Float3{toward.y*side.z-toward.z*side.y,
+                                          toward.z*side.x-toward.x*side.z,
+                                          toward.x*side.y-toward.y*side.x});
+        constexpr float rgbNm[]={638,532,450};
+        constexpr Float3 rgbWeights[]={{1,0,0},{0,1,0},{0,0,1}};
+        // A uniform solar disk has per-axis standard deviation equal to half its radius.
+        const float angularSigma=view.caustics==CausticMode::Project ? 0.F : .5F*render::kSunAngularRadius;
+        for (int row=-halfRows;row<=halfRows;++row) {
+          const auto rowCenter=add(center,multiply(across,float(row)*step));
+          for (int color=0;color<(fast?3:6);++color) {
             SunExit previous;
             for (int i=-4;i<=4;++i) {
-                const auto origin=add(add(center,multiply(side,float(i)*step)),multiply(toward,radius+.01F));
+                const auto origin=add(add(rowCenter,multiply(side,float(i)*step)),multiply(toward,radius+.01F));
                 SunExit edge;
                 render::LightPathSettings path;
                 path.context=&edge;
                 path.maximumDistance=2*radius+reach+.02F;
-                path.wavelengthNm=wavelengths[color];
+                path.wavelengthNm=fast ? rgbNm[color] : wavelengths[color];
                 path.segment=[](void* ctx,const render::LightPathSegment& leg) {
                     auto& exit=*static_cast<SunExit*>(ctx);
                     if (!leg.air) { ++exit.interfaces; exit.valid=false; return; }
@@ -120,13 +131,14 @@ void sun_ribbons(const PlayerRenderView& view,const render::OpticalScene& scene,
                     const auto d=subtract(edge.b,edge.a);
                     if (length(d)>reach) edge.b=add(edge.a,multiply(normalize(d),reach));
                     const auto p=edge.power;
-                    const auto w=weights[color];
-                    edge.power=multiply({w.x*p.x*sun.x,w.y*p.y*sun.y,w.z*p.z*sun.z},step*step);
+                    const auto w=fast ? rgbWeights[color] : weights[color];
+                    edge.power=multiply({w.x*p.x*sun.x,w.y*p.y*sun.y,w.z*p.z*sun.z},step*step/float(2*halfRows+1));
                 }
                 if (length(subtract(previous.a,edge.a))<3*step)
-                    ribbon(words,previous,edge,std::clamp(.1F*step,.002F,.06F),sigma,phase);
+                    ribbon(words,previous,edge,std::clamp(.1F*step,.002F,.06F),sigma,phase,angularSigma);
                 previous=edge;
             }
+          }
         }
     }
 
@@ -151,7 +163,7 @@ bool pack_beams(const PlayerRenderView& view, std::vector<FogFloat4>& words, flo
             const float m = obj.voxelSizeMeters;
             std::span<const VoxelMaterialDefinition> materials = obj.materials;
             if (materials.empty()) materials = palette;
-            if (view.causticFog && obj.crystals && obj.crystals->shadow) {
+            if (view.sun_caustics() && obj.crystals && obj.crystals->shadow) {
                 auto& copy=crystalMaterials.emplace_back(materials.begin(),materials.end());
                 for (std::size_t i=0;i<copy.size();++i)
                     if (obj.crystals->is_clear(i) && copy[i].transmission==0) copy[i].transmission=.98F;
@@ -201,7 +213,7 @@ bool pack_beams(const PlayerRenderView& view, std::vector<FogFloat4>& words, flo
         if (trace(laser,wavelength) && (int(p.x>0)+int(p.y>0)+int(p.z>0)>1)) {
             words.resize(start);
             auto line=laser;
-            if (view.causticFog && p.x==p.y && p.y==p.z) {
+            if (view.sun_caustics() && view.caustics!=CausticMode::Realtime && p.x==p.y && p.y==p.z) {
                 // A neutral source in caustic mode approximates a continuous spectrum.
                 // Preserve the input integral in each channel.
                 line.power={.5F*p.x,0,0}; trace(line,660);
@@ -236,7 +248,7 @@ bool pack_beams(const PlayerRenderView& view, std::vector<FogFloat4>& words, flo
         }
     }
     words.resize(next);
-    if (view.causticFog) sun_ribbons(view,scene,words,sunShare);
+    if (view.sun_caustics()) sun_ribbons(view,scene,words,sunShare);
     words[base][0] = static_cast<float>((words.size() - base - 1) / 5);
     return true;
 }
@@ -425,7 +437,7 @@ bool FogPass::resize(std::uint32_t width, std::uint32_t height, std::string* err
 
 bool FogPass::record(const PlayerRenderView& view, const FogFrame& frame, std::string* error) {
     const RenderEnvironment& e = view.environment;
-    const bool beams = (view.causticFog || !view.lasers.empty()) && e.volumetricFogDensityPerMeter > 0.0F;
+    const bool beams = view.caustics != CausticMode::Off && (view.sun_caustics() || !view.lasers.empty()) && e.volumetricFogDensityPerMeter > 0.0F;
     constexpr std::size_t fieldBytes=48*48*48*sizeof(FogFloat4);
     constexpr std::size_t inputBytes=2048*sizeof(FogFloat4);
     auto& selectedLayout=beams ? beamLayout_ : layout_;
@@ -557,7 +569,8 @@ bool FogPass::record(const PlayerRenderView& view, const FogFrame& frame, std::s
     c.localOptions = {static_cast<float>((s.scattering ? 1U : 0U) | (s.volumeShadows ? 2U : 0U) | (s.jitter ? 4U : 0U)), static_cast<float>(s.shadowSteps),
                       s.shadowDistanceMeters, static_cast<float>(s.lights.size())};
     c.localSky = four(multiply(e.skyColor, frame.skyShare));
-    c.localSun = four(multiply(e.sunColor, e.sunIntensity * frame.sunShare));
+    c.localSun = four(multiply(e.sunColor, e.sunIntensity * frame.sunShare),
+                      view.caustics==CausticMode::Quality ? 1.F : 0.F);
     c.lamps = frame.lamps; c.blackLight = frame.blackLight; c.cloudShade = frame.cloudShade; c.cloudField = frame.cloudField;
     c.gridOrigin = frame.gridOrigin; c.gridSize = frame.gridSize;
     if (shadows) {

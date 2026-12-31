@@ -1685,7 +1685,8 @@ public:
         traced_.bounces = e.globalIlluminationMode != GlobalIlluminationMode::Off && e.globalIlluminationIntensity > 0.0F ? e.pathTraceBounces : 0U;
         const std::size_t flames = view.rtpVolume != nullptr ? view.rtpVolume->lights.size() : 0U;
         const bool soft = reference && shadows && e.shadowMode != ShadowMode::Hard;
-        traced_.caustics = reference && clear && shadows && options_.causticResolution > 0U;
+        traced_.caustics = reference && clear && shadows && options_.causticResolution > 0U &&
+            (view.caustics == CausticMode::Project || view.caustics == CausticMode::Quality);
         traced_.lamps = !e.lights.empty() || e.pathTraceBounces > 0U || flames > render::GpuLivePointLights{}.intensity.size();
         traced_.on = traced_.lamps || soft || traced_.caustics || ((reference || glass) && followed) || (under && sun && e.subsurfaceMaxDistanceMeters > 0.0F);
         if (!traced_.on) return;

@@ -96,6 +96,17 @@ class Library:
         self.note=label(right,"",10,MUTED)
         self.note.configure(wraplength=450)
         self.note.pack(anchor="w",pady=10)
+        controls=tk.Frame(right,bg=CARD)
+        controls.pack(anchor="w",pady=(0,8))
+        label(controls,"Game caustics").pack(side="left")
+        self.caustics=ttk.Combobox(controls,state="readonly",width=13,
+                                   values=["Project","Off","Realtime","Quality"])
+        self.caustics.current(0)
+        self.caustics.pack(side="left",padx=8)
+        hint=label(controls,"Project keeps game keys",9,MUTED)
+        hint.pack(side="left")
+        self.caustics.bind("<<ComboboxSelected>>",lambda _:hint.configure(
+            text="Project keeps game keys" if self.caustics.current()==0 else "F8 toggle   /   F7 quality"))
         bar=tk.Frame(right,bg=CARD)
         bar.pack(anchor="w")
         button(bar,"Run DVE project",self.launch).pack(side="left")
@@ -195,6 +206,8 @@ class Library:
             path=Path(f.name)
         save_profile(path,self.result)
         args=[str(self.player),"--renderer","vulkan","--project",str(folder),"--camera-profile",str(path)]
+        mode=self.caustics.get().lower()
+        if mode!="project":args+=["--caustics",mode]
         if project:args+=["--prism-gallery","--quality","fast","--ao","off","--exposure","0.24"]
         try:subprocess.Popen(args,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
         except OSError as exc:messagebox.showerror("DVE player",str(exc),parent=self.win)

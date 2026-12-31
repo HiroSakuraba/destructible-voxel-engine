@@ -360,3 +360,21 @@ about Quartz half buried all over a rusty rock
 tags rust orange matrix
 make specimen:scattered
 voxel 0.005
+
+preset rainbow-bismuth
+about A cluster of hopper bismuth with square spiral steps in rainbow colours
+tags metal bismuth rainbow iridescent hopper
+make crystal:bismuth
+voxel 0.002
+
+preset silver-gallium
+about Mirror-bright gallium blocks with sunken terraces, joined by frozen melt
+tags metal gallium silver mirror
+make crystal:gallium
+voxel 0.003
+
+preset titanium-aura-quartz
+about Quartz points coated with titanium, flashing blue, violet and gold
+tags quartz titanium aura rainbow iridescent
+make crystal:aura_quartz
+voxel 0.003

@@ -25,7 +25,7 @@ public:
         float straws{}, icicles{}, stalactites{}, draperies{}, stalagmites{}, columns{}, flowstone{}, popcorn{}, shelves{}, blades{};
         float pools{}, poolSize{1}, poolDepth{0.35F}, murk{0.1F}, ripples{0.2F}; Float3 water{};
         float wall{0}, length{1}, thick{1}, tiers{1}, flutes{1}, knobs{0.3F}, rough{1}, wet{0.6F}, stain{0.4F}, white{0.3F}, glow{0.6F};
-        float clouds{}, fringe{}, ridges{}, grapes{}, grapeSize{1}, coat{}, coatLevel{1}, crust{}, pearls{}, rafts{}, cracks{}, scallops{1}, layers{}, pits{}, mud{}, joints{}, scallopSize{0.133F}, curtains{}; Float3 silt{};
+        float clouds{}, fringe{}, ridges{}, grapes{}, grapeSize{1}, coat{}, coatLevel{1}, crust{}, pearls{}, rafts{}, cracks{}, scallops{1}, layers{}, pits{}, mud{}, joints{}, scallopSize{0.133F}, curtains{}, follow{0.6F}; Float3 silt{};
         Float3 calcite{}, calcite2{}, rust{}, rock{}, rock2{};
     };
     // Dripstone for a cave that another maker has cut: it says where water drips, and how much light there is.

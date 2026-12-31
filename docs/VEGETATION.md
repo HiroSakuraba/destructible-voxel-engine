@@ -125,6 +125,7 @@ bend it, some blocks have fallen, and what is left hangs together with the groun
 
 - Size in metres: `width`, `tall`.
 - Beds: `dip` (-90..90 degrees), `dip_face` (90: the tilt is seen from the side, 0: it leans towards the viewer), `bed`,
+  `follow` (0 to 0.95, usually 0.75: how much each bed takes after the one below in thickness, colour and how far it sticks out; 0: every bed on its own),
   `thin_bed` (thickness), `thin_share` (how much of the rock is thin shale), `fold` (height of the waves), `fold_length`,
   `fold_sharp` (0 round, 1 chevron), `fan` (columns or beds that spread).
 - Joints: `blocks` (size, 1 is normal), `loose` (how unlike the blocks are), `skew` (degrees between joints and wall).
@@ -248,7 +249,7 @@ are voxels too, finer than those of the rock.
 - Grown under water: `clouds`, `fringe` (rows), `ridges` (banks in a pool or on the floor), `grapes`, `grape_size`, `coat` (0 to 1) and `coat_level` (the old
   water line, metres above the floor), `crust` (0 to 1), `pearls`, `rafts` (thin plates that float; they need a pool).
 - Floor and rock: `silt` (0 to 1, how much of the floor it covers), `silt_color`, `cracks` (how much of it is cracked), `scallops` (-3 to 3; below 0 round lumps, above it small hollows in the
-  rock), `scallop_size` (their width, 0.03 to 0.3 m), `joints` (0 to 1, long cracks worn round, with lichen between them), `pits` (large ones in the roof), `layers` (0 to 1, the rock in beds).
+  rock), `scallop_size` (their width, 0.03 to 0.3 m), `joints` (0 to 1, long cracks worn round, with lichen between them), `pits` (large ones in the roof), `layers` (0 to 1, the rock in beds), `follow` (0 to 0.9, usually 0.6: how much each bed takes after the one below).
 - Place: `width`, `tall`, `deep`, `hill` (rise of the floor), `rough`, `size`; `wall=1` puts a piece in a room that is open towards +z.
 - Shape: `stretch` (how long things hang and stand), `thick`, `tiers`, `flutes`, `knobs`.
 - Water: `pools` (how many; the chamber has 2, `grapes` and `bottlebrush` 1, others none), `pool_size`, `pool_depth`, `water_color` (what a metre of water leaves of white light), `murk`,
@@ -602,7 +603,7 @@ oak, willow, ash, fir, cork-oak, honey-locust, red-maple, silver-maple, sugar-ma
 Splits open where the skin is pulled hardest and ease the pull beside them, which spaces them. The grain runs round knots.
 Plates fall off layer by layer and show the fresh colour. Loose pieces are real sheets that hold along one edge and curl.
 
-- `bark_depth`, `bark_spacing`, `bark_blocks`, `bark_weave`, `bark_twist`, `bark_age`, `bark_layers`, `bark_shed`
+- `bark_depth`, `bark_spacing`, `bark_blocks`, `bark_weave`, `bark_twist`, `bark_age`, `bark_layers`, `bark_shed`, `bark_follow` (0 to 0.95, usually 0.6: how much each layer of plates copies the one below; 0: every layer breaks up on its own)
 - `bark_loose`, `bark_curl`, `bark_reach` (pieces that peel), `knots`, `thorns`, `thorn_size`
 - `bark_weather`, `bark_algae`, `bark_color`, `bark_tint`, `bark_inner`, `bark_crack`
 

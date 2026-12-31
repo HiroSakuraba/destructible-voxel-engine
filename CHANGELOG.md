@@ -1,3 +1,10 @@
+# Unreleased — Metal crystals
+
+- Three new specimens: `crystal:bismuth` (thin L-shaped layers grown one after another, with streaks of oxide colour), `crystal:gallium` (mirror blocks joined by frozen melt) and `crystal:aura_quartz` (titanium-coated quartz), with presets. Film and game pictures, polygons and voxels. `docs/METAL_CRYSTALS.md`
+- `film_streak`: streaks in the oxide film along a crystal, for every kind of picture.
+- Layers take after the layer below them: beds of cliffs and cave walls (`follow`) and plates of flaking bark (`bark_follow`). This changes how these presets look; 0 gives the old look back.
+- Game pictures keep long thin crystals; only grains that are small in every direction become eight-sided stand-ins.
+
 # Unreleased — Glass that throws a picture
 
 - `glass:picture-disc` and `glass:picture-pane` are clear glass whose lower face bends sunlight into a picture on the table. Any picture works: `picture=FILE`. Polygons and voxels, game and film. `docs/CAUSTIC_GLASS.md`

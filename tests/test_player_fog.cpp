@@ -402,6 +402,39 @@ int run() {
     require(red()<=dark+2,"cached slide ignored pixel edit");
     laserView.projector->up=laserView.projector->direction;
     require(!gpu->render(laserView,&error),"parallel projector axes accepted");
+    // The same baked stack should shade polygon and voxel records, without a slide.
+    laserView.projector.reset();
+    // Dark stock leaves room for the colored reflection before tone mapping.
+    screen.materials[0].baseColor={.015F,.015F,.015F,1};
+    screen.materials[0].roughness=.36F;
+    screen.contentHash=polygon_asset_content_hash(screen);
+    laserView.environment.sunDirection={0,1,-.5F};
+    laserView.environment.sunIntensity=8;
+    laserView.environment.skyColor={.5F,.5F,.5F};
+    auto verifyFilm=[&](std::uint64_t id) {
+        laserView.structuralFilm.reset();
+        const auto plain=red();
+        auto& film=laserView.structuralFilm.emplace();
+        film.reflection.fill({1,0,0});
+        film.object=id+10000;
+        require(std::abs(red()-plain)<3,"film escaped object selection");
+        film.object=id;
+        const int coated=red();
+        std::cout<<"Film "<<id<<" red excess "<<plain<<" -> "<<coated<<'\n';
+        require(coated>plain+10,"film missing from selected receiver");
+        film.reflection.fill({0,1,0});
+        require(red()<plain+5,"stale film table");
+        film.reflection[0].x=2;
+        require(!gpu->render(laserView,&error),"invalid film table accepted");
+        laserView.structuralFilm.reset();
+    };
+    verifyFilm(92);
+    screens[0]=objects[0];
+    auto charcoal=black;
+    charcoal[1].baseColor={.015F,.015F,.015F,1};
+    charcoal[1].roughness=.36F;
+    screens[0].materials=charcoal;
+    verifyFilm(screens[0].id);
     // Refused like on the CPU
     std::vector<render::CpuFogVolume> many(33, clouds[1]);
     PlayerRenderView crowded = base;

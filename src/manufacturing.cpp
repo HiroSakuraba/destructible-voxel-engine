@@ -2,6 +2,10 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
+#include <functional>
+#include <limits>
+#include <queue>
 #include <stdexcept>
 #include <utility>
 
@@ -165,6 +169,67 @@ Grid cutter(std::span<const Cell> mask, int n, int radius) {
     return swept;
 }
 } // namespace
+
+// First-order upwind Eikonal solve. Accept the least time on the trial
+// boundary, then reconsider only the six cells that can use it as a parent.
+std::vector<float> arrival_times(unsigned side, std::span<const float> speed,
+                                 std::span<const Cell> sources, float pitch) {
+    if (!side || side>256 || speed.size()!=side*side*side || sources.size()!=speed.size() ||
+        !std::isfinite(pitch) || pitch<=0)
+        throw std::invalid_argument("Invalid front grid or pitch");
+    constexpr float inf=std::numeric_limits<float>::infinity();
+    const int n=int(side);
+    std::vector<float> time(speed.size(),inf);
+    Grid accepted(speed.size());
+    using Trial=std::pair<float,int>;
+    std::priority_queue<Trial,std::vector<Trial>,std::greater<Trial>> trial;
+    for (int i=0;i<int(speed.size());++i) {
+        if (!std::isfinite(speed[i]) || speed[i]<0 || (sources[i] && speed[i]==0))
+            throw std::invalid_argument("Invalid propagation speed or blocked source");
+        if (sources[i]) {
+            time[i]=0;
+            trial.emplace(0,i);
+        }
+    }
+    auto update=[&](int i) {
+        if (accepted[i] || speed[i]==0 || time[i]==0) return;
+        float t[3]{inf,inf,inf};
+        int count=0;
+        for (int stride:{1,n,n*n}) {
+            const int v=(i/stride)%n;
+            float best=inf;
+            if (v && accepted[i-stride]) best=time[i-stride];
+            if (v+1<n && accepted[i+stride]) best=std::min(best,time[i+stride]);
+            if (best<inf) t[count++]=best;
+        }
+        if (!count) return;
+        std::sort(t,t+3);
+        // Shift by the earliest arrival to avoid cancellation for slow regions.
+        const double cost=double(pitch)/speed[i];
+        double delta=cost,sum=0,squares=0;
+        for (int j=1;j<count;++j) {
+            const double diff=double(t[j])-t[0];
+            if (delta<=diff) break;
+            sum+=diff;
+            squares+=diff*diff;
+            delta=(sum+std::sqrt(std::max(0.,sum*sum+(j+1)*(cost*cost-squares))))/(j+1);
+        }
+        const float next=float(t[0]+delta);
+        if (!std::isfinite(next)) throw std::overflow_error("Front time overflow");
+        if (next<time[i]) {
+            time[i]=next;
+            trial.emplace(next,i);
+        }
+    };
+    while (!trial.empty()) {
+        const auto [arrival,i]=trial.top();
+        trial.pop();
+        if (accepted[i] || arrival!=time[i]) continue;
+        accepted[i]=1;
+        neighbors(i,n,update);
+    }
+    return time;
+}
 
 Change apply(Grid &volume, unsigned side, std::span<const Cell> mask, const Step &s) {
     if (side < 8 || side > 256 || volume.size() != side * side * side || mask.size() != side * side || !s.layers ||

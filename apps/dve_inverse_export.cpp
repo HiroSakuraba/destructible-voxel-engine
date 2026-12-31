@@ -26,6 +26,26 @@ void read_cells(const char *path, optics::Bytes &bytes) {
         throw std::runtime_error("Invalid workpiece or mask size");
 }
 
+int solve_front() {
+    unsigned n{};
+    float pitch{};
+    if (!(std::ifstream("front.txt") >> n >> pitch) || !n || n>256)
+        throw std::runtime_error("Invalid front job");
+    const unsigned count=n*n*n;
+    optics::Bytes sources(count);
+    read_cells("sources.raw",sources);
+    std::vector<float> speed(count);
+    std::ifstream file("speed.f32",std::ios::binary);
+    if (!file.read(reinterpret_cast<char*>(speed.data()),count*sizeof(float)) || file.peek()!=EOF)
+        throw std::runtime_error("Invalid front speed grid");
+    const auto result=manufacturing::arrival_times(n,speed,sources,pitch);
+    std::ofstream out("arrival.f32",std::ios::binary);
+    out.write(reinterpret_cast<const char*>(result.data()),count*sizeof(float));
+    out.close();
+    if (!out) throw std::runtime_error("Could not save arrival map");
+    return 0;
+}
+
 // One transaction per temporary directory, with an immutable input.
 int process_step() {
     std::ifstream job("step.txt");
@@ -129,6 +149,8 @@ int import_stock() {
 } // namespace
 
 int main(int argc, char **argv) try {
+    if (argc == 2 && std::string_view(argv[1]) == "--arrival")
+        return solve_front();
     if (argc == 2 && std::string_view(argv[1]) == "--process")
         return process_step();
     if (argc == 2 && std::string_view(argv[1]) == "--stock")

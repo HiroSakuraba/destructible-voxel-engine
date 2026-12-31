@@ -1,6 +1,7 @@
 #include "dve/manufacturing.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <iostream>
 #include <stdexcept>
 #include <vector>
@@ -76,6 +77,29 @@ int main() try {
         const auto delta = apply(a, n, all, step);
         apply(b, n, all, step);
         check(delta.removed && delta.refinished && a == b, "seeded surface change");
+    }
+    {
+        std::vector<float> speeds(n*area,1.F);
+        Grid sources(n*area);
+        sources[at(3,3,3)]=1;
+        auto t=arrival_times(n,speeds,sources);
+        check(t[at(4,3,3)]==1 && t[at(3,3,8)]==5,"constant speed");
+        check(std::abs(t[at(4,4,3)]-1.70710678F)<1e-5F,"upwind diagonal");
+        for (int y=0;y<n;++y) for (int z=0;z<n;++z) {
+            speeds[at(5,y,z)]=.25F;
+            speeds[at(8,y,z)]=0;
+        }
+        t=arrival_times(n,speeds,sources,.5F);
+        check(t[at(6,3,3)]==3 && std::isinf(t[at(9,3,3)]),"layer delay and sealed barrier");
+        speeds[at(8,7,7)]=1;
+        t=arrival_times(n,speeds,sources);
+        check(std::isfinite(t[at(9,3,3)]) && t[at(9,3,3)]>9,"detour through opening");
+        sources[at(10,3,3)]=1;
+        check(arrival_times(n,speeds,sources)[at(9,3,3)]==1,"multiple fronts");
+        sources[at(8,0,0)]=1;
+        bool refused=false;
+        try { arrival_times(n,speeds,sources); } catch (const std::invalid_argument&) { refused=true; }
+        check(refused,"blocked source accepted");
     }
     std::cout << "Manufacturing transactions passed\n";
     return 0;

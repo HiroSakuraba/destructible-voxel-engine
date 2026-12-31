@@ -16,6 +16,12 @@ constexpr Cell base(Cell id) {
     return id ? Cell(1 + (id - 1) % materials) : 0;
 }
 
+// Y,Z,X grid. Speed is distance per time unit, pitch is distance per cell.
+// Nonzero source cells start at time 0. Zero speed blocks propagation.
+// Unreachable cells (including blocked cells) retain positive infinity.
+std::vector<float> arrival_times(unsigned side, std::span<const float> speed,
+                                 std::span<const Cell> sources, float pitch=1.F);
+
 struct Step {
     std::string_view process;
     unsigned layers{1};

@@ -161,3 +161,63 @@ def range_args(player, folder, high):
             "--ao","off","--light","starlight","--render-size","960x540","--free-camera",
             "--projector",str(folder/("high.dveproj" if high else "low.dveproj")),
             "--save-dir",str(folder/"save")]
+
+
+def film_project(folder, player, table):
+    """A polished sphere and diffuse pedestal lit by DVE's environment."""
+    import forge_coatings
+    forge_coatings.save_table(folder/"surface.dvefilm",table)
+    n = 80
+    phi, theta = np.meshgrid(np.arange(2*n)*np.pi/n,np.arange(n+1)*np.pi/n)
+    points = np.stack([np.sin(theta)*np.cos(phi),np.cos(theta),
+                       np.sin(theta)*np.sin(phi)],-1).reshape(-1,3)
+    faces = []
+    for row in range(n):
+        for col in range(n*2):
+            a = row*2*n+col
+            b = row*2*n+(col+1)%(n*2)
+            if row:
+                faces.extend([a,b,a+2*n])
+            if row<n-1:
+                faces.extend([a+2*n,b,b+2*n])
+    # A flat, uncoated second material provides a fixed color reference.
+    offset = len(points)
+    positions = np.vstack((points,[[-7,-1,-7],[-7,-1,7],[7,-1,7],[7,-1,-7]]))
+    normals = np.vstack((points,np.tile([0,1,0],(4,1))))
+    indices = faces+[offset+i for i in [0,1,2,0,2,3]]
+    raw = bytearray()
+    views,accessors = [],[]
+    for i, array in enumerate([positions,normals,indices[:len(faces)],indices[len(faces):]]):
+        data = np.array(array,dtype="<f4" if i<2 else "<u4")
+        views.append(dict(buffer=0,byteOffset=len(raw),byteLength=data.nbytes))
+        raw.extend(data.tobytes())
+        acc = dict(bufferView=i,componentType=5126 if i<2 else 5125,
+                   count=len(data),type="VEC3" if i<2 else "SCALAR")
+        if i==0:
+            acc.update(min=data.min(0).tolist(),max=data.max(0).tolist())
+        accessors.append(acc)
+    uri = "data:application/octet-stream;base64,"+base64.b64encode(raw).decode("ascii")
+    materials = [dict(pbrMetallicRoughness=dict(baseColorFactor=color,metallicFactor=0,roughnessFactor=r))
+                 for color,r in [([.018,.018,.022,1],.21),([.12,.14,.17,1],.78)]]
+    primitives = [dict(attributes=dict(POSITION=0,NORMAL=1),material=i,indices=i+2) for i in range(2)]
+    gltf = dict(asset=dict(version="2.0"),scene=0,scenes=[dict(nodes=[0])],nodes=[dict(mesh=0)],
+                meshes=[dict(primitives=primitives)],materials=materials,accessors=accessors,
+                bufferViews=views,buffers=[dict(byteLength=len(raw),uri=uri)])
+    (folder/"film.gltf").write_text(json.dumps(gltf),encoding="ascii")
+    cooker = player.with_name("dve_cook_mesh"+player.suffix)
+    run = subprocess.run([str(cooker),"film.gltf","--output","film.dmesh","--object-id","622"],
+                         cwd=folder,capture_output=True,text=True,timeout=30,
+                         creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+    if run.returncode:
+        raise RuntimeError(run.stderr or run.stdout)
+    obj = dict(index=0,id=622,name="Film",nodePath="/Film",file="film.dmesh",parent=None,
+               extensions=dict(version=1,geometry="polygon"),anchored=True,structural=False,
+               generateCollision=False,worldMatrix=np.eye(4).ravel().tolist())
+    scene = dict(format="DVOXSCENE",version=1,name="Film study",objects=[obj])
+    (folder/"film.dvoxscene.json").write_text(json.dumps(scene),encoding="ascii")
+    (folder/"game.dvegame").write_text("DVE_GAME 1\nname=Structural color\nversion=1.0.0\n"
+        "entryScene=film.dvoxscene.json\nstartupScript=film.lua\ncamera=0,0.45,2.55 -> 0,0,0\n",encoding="ascii")
+    (folder/"film.lua").write_text("function update(dt) end\n",encoding="ascii")
+    return [str(player),"--project",str(folder),"--renderer","vulkan","--quality","fast",
+            "--film-lut",str(folder/"surface.dvefilm"),"--film-material","0",
+            "--free-camera","--render-size","960x540","--save-dir",str(folder/"save")]

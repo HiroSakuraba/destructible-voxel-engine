@@ -69,7 +69,7 @@ def picture(widget, img):
 
 
 class Works:
-    def __init__(self, win, exe, source=None, mask=None, width=64, mask_title=None):
+    def __init__(self, win, exe, source=None, mask=None, width=64, mask_title=None, source_title=None):
         self.win, self.exe = win, Path(exe)
         self.busy = False
         self.pool = ThreadPoolExecutor(1)
@@ -89,7 +89,7 @@ class Works:
         self.demo = combo(top, PRESETS, PRESETS[0], 20)
         button(top, "Load recipe", self.recipe).pack(side="left", padx=4)
         if source is not None:
-            button(top, "Artwork plate" if mask_title else "Inverse part", self.reset_source).pack(side="left")
+            button(top, source_title or ("Artwork plate" if mask_title else "Inverse part"), self.reset_source).pack(side="left")
         for name, fn in [
             ("Export", self.export),
             ("Save job", self.save),
@@ -153,6 +153,7 @@ class Works:
         r = row(mid)
         label(r, "WORKPIECE", 11, TEAL).pack(side="left")
         button(r, "Turn 90°", self.rotate).pack(side="right")
+        button(r, "Material fronts", self.fronts).pack(side="right", padx=6)
         self.view = label(mid, "")
         self.view.pack(pady=3)
         self.summary = label(mid, "", 10, INK)
@@ -218,6 +219,12 @@ class Works:
             self.recipe()
         else:
             self.reset_source()
+
+    def fronts(self):
+        if self.busy or self.part is None:
+            return
+        from forge_fronts_ui import Fronts
+        self.front_ui = Fronts(self.win, self.exe, self.part)
 
     def close(self):
         self.pool.shutdown(wait=False, cancel_futures=True)

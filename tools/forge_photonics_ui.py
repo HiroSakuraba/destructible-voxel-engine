@@ -125,7 +125,7 @@ class Photonics:
         self.error = control(left, "Thickness ± %", 4, 0, 30, .5, self.defer)
         r = line(left)
         action(r, "Open", lambda: self.report(self.open_stack))
-        action(r, "Save + CSV", lambda: self.report(self.save_stack))
+        action(r, "Save + LUT", lambda: self.report(self.save_stack))
         action(r, "Use on camera", lambda: self.report(self.camera), True)
         note(left, "Use Set to commit an edit. Reset uses the target wavelength except for the 460 nm blue mirror. Camera profiles use normal incidence and each glass surface’s own index.", 328)
         label(right, "02    Reflectance    /    400–700 nm", 12, AQUA, True).pack(anchor="w")
@@ -139,6 +139,12 @@ class Photonics:
         self.map = tk.Canvas(right, width=576, height=152, bg=BG, highlightthickness=0)
         self.map.pack(pady=5)
         note(right, "Shaded band above    /    128 stacks with independent layer errors.\nHeat map    /    All layers shift together. Brighter pixels reflect more light.", 555)
+        r = line(right)
+        action(r,"Run DVE sphere",lambda:self.report(self.film_preview),True)
+        self.strip = label(r,"")
+        self.strip.pack(side="left",padx=7)
+        label(r,"0° → 90°",9,SOFT).pack(side="left")
+        self.table_key = None
         self.layers = films.preset(films.PRESETS[0])
         if self.library and self.library.vars["coat"].get()==films.CUSTOM:
             self.layers = films.validate(self.library.films)
@@ -212,6 +218,11 @@ class Photonics:
             self.pending = None
         out = self.analysis = films.analyze(self.layers, self.ns.get(), self.angle.get(),
                                            self.error.get(), self.target.get())
+        key = (self.ns.get(),tuple(map(tuple,self.layers)))
+        if self.table_key != key:
+            self.table = films.bake_table(self.layers,self.ns.get())
+            self.table_key = key
+            picture(self.strip,films.swatch(self.table,330,24))
         g = self.plot
         g.delete("all")
         top = min(1, max(.01, np.ceil(max(out[k].max() for k in ("s","p","high"))*100)/100))
@@ -247,6 +258,15 @@ class Photonics:
         g.create_text(300,139,text=f"Reflectance    0 – {scale:.2%}",fill=SOFT)
         g.create_text(552,139,text="700 nm",anchor="e",fill=SOFT)
 
+    def film_preview(self):
+        self.draw_films()
+        folder = Path(tempfile.mkdtemp(prefix="forge-film-"))
+        args = optics.film_project(folder,self.player,self.table)
+        with (folder/"player.log").open("w") as log:
+            subprocess.Popen(args,stdout=log,stderr=subprocess.STDOUT,
+                             creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+        self.status.configure(text=f"Vulkan material preview    /    {folder}")
+
     def camera(self):
         if not self.library or not self.library.win.winfo_exists():
             from forge_camera_ui import open_library
@@ -259,6 +279,8 @@ class Photonics:
         if folder is None:
             return
         self.draw_films()
+        films.save_table(folder/"surface.dvefilm",self.table)
+        films.swatch(self.table).save(folder/"angles.png")
         obj = dict(layers=self.layers, substrate=self.ns.get(), angle=self.angle.get(),
                    target=self.target.get(), tolerance=self.error.get())
         (folder/"stack.json").write_text(json.dumps(obj,indent=2),encoding="utf8")

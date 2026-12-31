@@ -22,6 +22,7 @@
 #include <iomanip>
 #include <cctype>
 #include <fstream>
+#include <charconv>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -57,6 +58,7 @@
 #endif
 #include "dve/player/player_renderer.hpp"
 #include "prism_gallery.hpp"
+#include "forge_front.hpp"
 #include "dve/player/stream_placements.hpp"
 #if defined(DVE_PLAYER_HAVE_RAYSYNAPSE)
 #include "../src/player/raysynapse_renderer.hpp"
@@ -266,6 +268,10 @@ window / rendering
   --see HOW                 vulkan: eye|infrared|aerochrome|false-color|night|night-white|heat|heat-black|heat-iron|heat-rainbow
                             (keys with --free-camera or --vegetation: L next light, V next way of seeing)
   --projector FILE          Forge .dveproj slide and world-space light pose (Vulkan)
+  --front FILE              animated Forge voxel workpiece (.dvefront), overrides scene geometry
+  --film-lut FILE           visible multilayer reflectance table (.dvefilm, Vulkan)
+  --film-object ID          restrict film to this object (default all)
+  --film-material SLOT      restrict film to this material index (default all)
   --camera-profile FILE     Forge vertical field of view and RGB response (Vulkan)
   --exposure x              with --vegetation: brightness of the picture (default 1)
   --denoise simple|intel|vulkan|off  vulkan: what clears grain and jagged edges: DVE's own mixing of frames,
@@ -373,6 +379,9 @@ struct Options {
     std::string denoise;
     bool still{}; double at{1.7}; // the moment a still picture shows, seconds
     float shadowDistance{};
+    std::filesystem::path front;
+    StructuralFilm film;
+    bool hasFilm{};
     SlideProjector projector;
     std::vector<Float3> slide;
     float cameraFov{}, cameraDiffusion{};
@@ -723,6 +732,32 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
             options.slide.resize(p.side*p.side);
             for (auto& rgb:options.slide)
                 if (!(file>>rgb.x>>rgb.y>>rgb.z)) return bad("Incomplete slide");
+        } else if (argument == "--front") {
+            if (!(v=value()) || v->empty()) return bad("--front needs a .dvefront path");
+            options.front=*v;
+        } else if (argument == "--film-lut") {
+            if (!(v=value())) return bad("--film-lut needs a .dvefilm file");
+            std::ifstream file(std::filesystem::path(*v),std::ios::binary);
+            std::array<char,8> tag{};
+            if (!file.read(tag.data(),tag.size()) || std::string_view(tag.data(),8)!="DVEFILM1")
+                return bad("Invalid film header");
+            for (auto& c:options.film.reflection) {
+                unsigned char rgb[6];
+                if (!file.read(reinterpret_cast<char*>(rgb),6)) return bad("Truncated film table");
+                const auto at=[&](int i){ return (rgb[i]+256U*rgb[i+1])/65535.F; };
+                c={at(0),at(2),at(4)};
+            }
+            if (file.peek()!=std::char_traits<char>::eof()) return bad("Oversized film table");
+            options.hasFilm=true;
+        } else if (argument=="--film-object" || argument=="--film-material") {
+            if (!(v=value())) return bad("Missing film selector");
+            std::uint64_t id{};
+            const auto end=v->data()+v->size();
+            const auto parsed=std::from_chars(v->data(),end,id);
+            if (parsed.ec!=std::errc{} || parsed.ptr!=end) return bad("Expected unsigned film selector");
+            if (argument=="--film-object") options.film.object=id;
+            else if (id<=0xffffffffU) options.film.material=static_cast<std::uint32_t>(id);
+            else return bad("Invalid film material slot");
         } else if (argument == "--camera-profile") {
             if (!(v = value())) return bad("--camera-profile needs a Forge .dvecam path");
             std::ifstream file{std::filesystem::path(*v)};
@@ -847,6 +882,9 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
         if (!options.antiAliasing && options.vulkan) options.antiAliasing = true;
     }
     if (options.caustics!=CausticMode::Project && !options.vulkan) return bad("--caustics needs --renderer vulkan");
+    if (!options.front.empty() && (options.gallery || !options.vegetation.empty())) return bad("Choose only one preview scene");
+    if (options.hasFilm && !options.vulkan) return bad("--film-lut needs --renderer vulkan");
+    if (!options.hasFilm && (options.film.material || options.film.object)) return bad("Film selectors need --film-lut");
     if (!options.slide.empty() && !options.vulkan) return bad("--projector needs --renderer vulkan");
     if (options.cameraFov && !options.vulkan) return bad("--camera-profile needs --renderer vulkan");
     if (options.inverseVoxelPixels>0 && !options.vulkan) return bad("--voxel-lod needs --renderer vulkan");
@@ -1485,6 +1523,8 @@ int run(int argc, char** argv) {
         for (const auto& slot:rig.slots) if (slot) emitters.push_back(*slot);
         std::cout<<"Project lighting: "<<emitters.size()<<" lasers, sun "<<sunSheets<<'\n';
     }
+    std::unique_ptr<FrontPreview> front;
+    if (!options.front.empty()) front=std::make_unique<FrontPreview>(options.front);
     std::unique_ptr<PrismGallery> gallery;
     if (options.gallery) {
         gallery=std::make_unique<PrismGallery>();
@@ -1551,6 +1591,7 @@ int run(int argc, char** argv) {
         if (!options.bakedShadows.empty()) view.bakedShadowFolder = &options.bakedShadows;
         const double effectsSeconds = options.still ? options.at : deterministic ? static_cast<double>(framesRendered) * options.fixedDt
                                                                          : std::chrono::duration<double>(frameStart - effectsStart).count();
+        if (front) front->apply(view,effectsSeconds);
         if (options.freeCamera && !options.headless) {
             if (!cameraReady) {
                 cameraPosition = view.camera.position;
@@ -1762,6 +1803,7 @@ int run(int argc, char** argv) {
             view.rtpVolume = &rtpPlugin->volumeView();
         }
 #endif
+        if (options.hasFilm) view.structuralFilm=options.film;
         if (!options.slide.empty()) {
             view.projector=options.projector;
             view.projector->linearRGB=options.slide;

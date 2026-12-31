@@ -55,6 +55,7 @@ enum class PlayerGlobalIlluminationMode : std::uint8_t {
     Ambient,
     VoxelOneBounce,
     RadianceCascades,
+    ReSTIRPathTrace,
 };
 
 struct VulkanPlayerRendererOptions {

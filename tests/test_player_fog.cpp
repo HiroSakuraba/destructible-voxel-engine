@@ -340,6 +340,60 @@ int run() {
     laserView.caustics=CausticMode::VR;
     capture(false,"gallery_sun");
     require(gpu->last_stats().beams.sunRibbons>=3,"gallery missed the refractive aperture");
+    // World-space projection without fog, including changes to the same object IDs.
+    laserView=base;
+    laserView.environment.sunIntensity=0;
+    laserView.environment.volumetricFogDensityPerMeter=0;
+    laserView.caustics=CausticMode::Off;
+    laserView.camera.position={0,1.6F,3.6F};
+    laserView.camera.target={0,0,0};
+    auto whiteSurface=black;
+    whiteSurface[1].baseColor={.9F,.9F,.9F,1};
+    VoxelObject shutter{91};
+    for (int x=-6;x<6;++x) for (int z=-6;z<6;++z) (void)shutter.set_voxel({x,0,z},1);
+    std::array<GameRenderObject,2> screens{objects[0],objects[0]};
+    screens[0].materials=whiteSurface;
+    screens[1].id=91; screens[1].voxels=&shutter;
+    screens[1].transform.position={2,1.5F,0};
+    laserView.objects=screens;
+    const int dark=red();
+    std::vector<Float3> slide(32*32);
+    for (int x=9;x<23;++x) for (int y=9;y<23;++y) slide[y*32+x]={1,0,0};
+    laserView.projector=SlideProjector{{0,3,0},{0,-1,0},{0,0,-1},45,60,8,32,slide};
+    require(red()>dark+40,"missing voxel projection");
+    capture(false,"voxel_slide");
+    screens[1].transform.position.x=0;
+    require(red()<=dark+2,"projector shone through moving blocker");
+    for (int x=-4;x<4;++x) for (int z=-4;z<4;++z) (void)shutter.set_voxel({x,0,z},0);
+    require(red()>dark+40,"shadow survived destruction");
+    for (int x=-9;x<9;++x) for (int z=-9;z<9;++z) for (int y=-2;y<0;++y)
+        (void)floor.set_voxel({x,y,z},0);
+    require(red()<=dark+2,"projection remained over missing floor");
+    CookedPolygonAsset screen;
+    screen.materials.resize(1);
+    screen.materials[0].baseColor={1,1,1,1};
+    screen.materialBindings.resize(1);
+    for (auto p:std::array<Float3,4>{{{-3,0,-3},{-3,0,3},{3,0,3},{3,0,-3}}})
+        screen.vertices.push_back({p,{0,1,0}});
+    screen.indices={0,1,2,0,2,3};
+    screen.submeshes.push_back({"screen",0,6,0});
+    screen.bounds={{-3,0,-3},{3,0,3}};
+    screen.contentHash=polygon_asset_content_hash(screen);
+    screens[0].kind=GameGeometryKind::Polygon;
+    screens[0].id=92; screens[0].polygon=&screen; screens[0].voxels=nullptr;
+    require(red()>dark+40,"missing polygon projection");
+    capture(false,"polygon_slide");
+    // A thin raised receiver should still catch light after replacing the opening.
+    screens[1].materials=whiteSurface;
+    screens[1].transform.position={0,.015F,0};
+    for (int x=-4;x<4;++x) for (int z=-4;z<4;++z) (void)shutter.set_voxel({x,0,z},1);
+    require(red()>dark+40,"missing close projector blocker");
+    screens[1].transform.position={2,1.5F,0};
+    laserView.projector->range=2;
+    require(red()<=dark+2,"projector exceeded range");
+    laserView.projector->range=8;
+    laserView.projector->up=laserView.projector->direction;
+    require(!gpu->render(laserView,&error),"parallel projector axes accepted");
     // Refused like on the CPU
     std::vector<render::CpuFogVolume> many(33, clouds[1]);
     PlayerRenderView crowded = base;

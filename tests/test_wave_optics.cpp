@@ -54,6 +54,23 @@ int main(int argc,char**) try {
     require(std::abs(index_at(Glass::Crown,587.56)-1.5168)<.0001,"crown index");
     require(std::abs(index_at(Glass::Flint,587.56)-1.78472)<.0001,"flint index");
     require(std::abs(index_at(Glass::Silica,587.56)-1.45846)<.0001,"silica index");
+    for (const auto type:{"fresnel","zones"}) {
+        Bench focus{256,.5,{{type,220,90},{"space",220}}};
+        auto target=simulate(focus,532,fft);
+        require(std::norm(target.field[128*256+128])>40,"diffractive focus");
+        focus.elements.back().a=175;
+        auto missed=simulate(focus,532,fft);
+        require(std::norm(target.field[128*256+128])>8*std::norm(missed.field[128*256+128]),"diffractive defocus");
+    }
+    for (const auto type:{"blaze","phasegrating"}) {
+        Bench gr{128,.5,{{type,8,0}}};
+        auto result=simulate(gr,532,fft);
+        for (auto v:result.field) require(std::abs(std::norm(v)-1)<1.e-5,"phase mask lost energy");
+        fft.transform(result.field,128,false);
+        const auto power=[&](unsigned x){ return std::norm(result.field[x])/(16384.*16384.); };
+        if (gr.elements[0].type=="blaze") require(power(8)>.99,"blaze first order");
+        else require(power(8)>.25 && std::abs(power(8)-power(120))<1.e-4,"symmetric phase orders");
+    }
     Bench bench{256,.1,{{"grating",1.6,0},{"objective",0,.25}}};
     auto low=simulate(bench,532,fft);
     for (auto v:low.field) require(std::abs(v-Complex(.5))<1.e-5,"objective cutoff");

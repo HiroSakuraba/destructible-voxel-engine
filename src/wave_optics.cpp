@@ -118,7 +118,7 @@ Result simulate(const Bench& bench,double nm,Fourier& fft) {
             if (plate.settings.widthMeters*1.e6>span) warn("Plate cropped to field. Increase pitch or grid.");
             warn("Imported plate uses normal incidence and selected glass.");
         }
-        if (t=="slits" || t=="grating" || t=="target" || t=="relief") {
+        if (t=="slits" || t=="blaze" || t=="phasegrating" || t=="grating" || t=="target" || t=="relief") {
             need(a>0,"Spacing must be positive.");
             if (a<2*dx) warn("Pattern undersampled. Reduce pitch.");
         }
@@ -126,7 +126,14 @@ Result simulate(const Bench& bench,double nm,Fourier& fft) {
         if (t=="aperture") need(a>0 && b>=0 && b<a,"Invalid aperture diameters.");
         if (t=="beam") need(a>0,"Beam radius must be positive.");
         if (t=="lens") need(a!=0 && b>0,"Set nonzero focal length and positive diameter.");
+        const bool rings=t=="fresnel" || t=="zones";
+        if (rings) {
+            need(a>0 && b>0,"Set positive focal length and diameter.");
+            if (dx*std::min(span,b)*2>.532*a) warn("Outer zones undersampled. Reduce pitch.");
+        }
         const double eta=index_at(e.glass,nm)-1;
+        // Physical relief depth for a 2 pi phase change at the design wavelength.
+        const double cycles=.532*eta/(lambda*(index_at(e.glass,532)-1));
         const double power=t=="lens"?eta/(index_at(e.glass,587.56)-1)/a:0;
         if ((t=="lens" && std::abs(power)*std::min(span,b)*dx>lambda) ||
             (t=="wedge" && std::abs(eta*a*.001)*dx>lambda*.5))
@@ -143,6 +150,20 @@ Result simulate(const Bench& bench,double nm,Fourier& fft) {
             else if (t=="aperture") { if (4*r2>a*a || 4*r2<b*b) v=0; }
             else if (t=="slits") { if (std::abs(std::abs(x)-a*.5)>b*.5) v=0; }
             else if (t=="grating") v*=.5+.5*std::cos(tau*(x*cs+y*sn)/a);
+            else if (rings) {
+                // Stable spherical path difference. Half-wave zones block
+                // alternate rings. A kinoform wraps the OPD at one wavelength.
+                const double path=r2/(std::sqrt(a*a+r2)+a);
+                const double zone=path/.532;
+                if (4*r2>b*b) v=0;
+                else if (t=="zones") {
+                    if (zone-std::floor(zone)>=.5) v=0;
+                } else v*=std::polar(1.,tau*cycles*(std::ceil(zone)-zone));
+            } else if (t=="blaze" || t=="phasegrating") {
+                const double u=(x*cs+y*sn)/a;
+                const double height=t=="blaze"?u-std::floor(u):.25*(1.+std::cos(tau*u));
+                v*=std::polar(1.,tau*cycles*height);
+            }
             else if (t=="relief") {
                 const double u=tau*x/a,w=tau*y/a;
                 v*=std::polar(1.,tau*eta*b/lambda*.5*(std::cos(u)+std::cos(w+.7*std::sin(u))));

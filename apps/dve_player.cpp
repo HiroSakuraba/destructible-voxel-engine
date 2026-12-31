@@ -265,6 +265,7 @@ window / rendering
   --light KIND              vulkan: scene|sunlight|moonlight|starlight|led|limelight|incandescent|candle|uv|infrared
   --see HOW                 vulkan: eye|infrared|aerochrome|false-color|night|night-white|heat|heat-black|heat-iron|heat-rainbow
                             (keys with --free-camera or --vegetation: L next light, V next way of seeing)
+  --projector FILE          Forge .dveproj slide and world-space light pose (Vulkan)
   --camera-profile FILE     Forge vertical field of view and RGB response (Vulkan)
   --exposure x              with --vegetation: brightness of the picture (default 1)
   --denoise simple|intel|vulkan|off  vulkan: what clears grain and jagged edges: DVE's own mixing of frames,
@@ -372,6 +373,8 @@ struct Options {
     std::string denoise;
     bool still{}; double at{1.7}; // the moment a still picture shows, seconds
     float shadowDistance{};
+    SlideProjector projector;
+    std::vector<Float3> slide;
     float cameraFov{}, cameraDiffusion{};
     std::array<float,3> cameraResponse{1,1,1};
     float exposure{1.0F};
@@ -708,6 +711,18 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
             options.still = true;
         } else if (argument == "--at") {
             if (!(v = value()) || !((options.at = std::strtod(v->c_str(), nullptr)) >= 0.0 && options.at <= 3600.0)) return bad("--at must be 0 to 3600 seconds");
+        } else if (argument == "--projector") {
+            if (!(v=value())) return bad("--projector needs a .dveproj path");
+            std::ifstream file{std::filesystem::path(*v)};
+            std::string tag;
+            auto& p=options.projector;
+            if (!(file>>tag>>p.side>>p.position.x>>p.position.y>>p.position.z
+                    >>p.direction.x>>p.direction.y>>p.direction.z>>p.up.x>>p.up.y>>p.up.z
+                    >>p.fovDegrees>>p.power>>p.range) || tag!="DVE_PROJECTOR_1" || p.side<2 || p.side>256)
+                return bad("Invalid Forge projector header");
+            options.slide.resize(p.side*p.side);
+            for (auto& rgb:options.slide)
+                if (!(file>>rgb.x>>rgb.y>>rgb.z)) return bad("Incomplete slide");
         } else if (argument == "--camera-profile") {
             if (!(v = value())) return bad("--camera-profile needs a Forge .dvecam path");
             std::ifstream file{std::filesystem::path(*v)};
@@ -832,6 +847,7 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
         if (!options.antiAliasing && options.vulkan) options.antiAliasing = true;
     }
     if (options.caustics!=CausticMode::Project && !options.vulkan) return bad("--caustics needs --renderer vulkan");
+    if (!options.slide.empty() && !options.vulkan) return bad("--projector needs --renderer vulkan");
     if (options.cameraFov && !options.vulkan) return bad("--camera-profile needs --renderer vulkan");
     if (options.inverseVoxelPixels>0 && !options.vulkan) return bad("--voxel-lod needs --renderer vulkan");
     if ((options.r3v || options.causticFog || options.gallery) && !options.vulkan) return bad("--r3v needs --renderer vulkan");
@@ -1746,6 +1762,10 @@ int run(int argc, char** argv) {
             view.rtpVolume = &rtpPlugin->volumeView();
         }
 #endif
+        if (!options.slide.empty()) {
+            view.projector=options.projector;
+            view.projector->linearRGB=options.slide;
+        }
         if (options.cameraFov) {
             view.camera.verticalFieldOfViewRadians = options.cameraFov;
             view.cameraResponse = options.cameraResponse;

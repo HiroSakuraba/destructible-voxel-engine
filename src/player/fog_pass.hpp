@@ -32,8 +32,9 @@ struct alignas(16) FogConstants {
     std::array<float, 72> lamps{};
     std::array<float, 12> blackLight{};
     FogFloat4 cloudShade{}, cloudField{};
+    std::array<FogFloat4,4> projector{};
 };
-static_assert(sizeof(FogConstants) == 64U + 19U * 16U + 24U * 16U + 23U * 16U);
+static_assert(sizeof(FogConstants) == 64U + 19U * 16U + 24U * 16U + 27U * 16U);
 
 // Fog volumes as the shader reads them, in metres.
 class FogVolumePacker {

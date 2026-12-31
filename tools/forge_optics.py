@@ -219,6 +219,7 @@ class BenchUI:
         self.note=label(right,"Scalar wave model in air.\nLengths in micrometres.\nField edges repeat periodically.",9,SOFT,justify="left")
         self.note.pack(padx=15,pady=6,anchor="w")
         button(right,"Holograms + projection",self.open_holograms,True).pack(side="bottom",fill="x",padx=14,pady=10)
+        button(right,"Optical manufacturing",self.open_photonics).pack(side="bottom",fill="x",padx=14)
         self.preset(next(iter(PRESETS)))
         win.after(30,self.poll)
 
@@ -474,6 +475,15 @@ class BenchUI:
         self.valid=False
         self.status.configure(text="Calculating new field ...")
 
+    def open_photonics(self):
+        try:
+            from forge_photonics_ui import Photonics
+        except ImportError as exc:
+            messagebox.showerror("Optical manufacturing",str(exc),parent=self.win)
+            return
+        exe=Path(self.engine.process.args[0])
+        self.photonics=Photonics(self.win,exe.with_name("dve_player"+exe.suffix))
+
     def open_holograms(self):
         try:
             import numpy as np
@@ -721,6 +731,7 @@ def main():
     parser.add_argument("--room",action="store_true")
     parser.add_argument("--projector",action="store_true")
     parser.add_argument("--holograms",action="store_true")
+    parser.add_argument("--photonics",action="store_true")
     args=parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="DVE-Forge-") as folder:
         worker=Engine(args.engine.resolve(),folder)
@@ -730,6 +741,7 @@ def main():
             if args.projector:
                 app.presets.set("Slide projector")
                 app.preset("Slide projector")
+            if args.photonics:app.open_photonics()
             if args.holograms:
                 def open_when_ready():
                     if app.valid:

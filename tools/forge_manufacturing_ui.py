@@ -69,7 +69,7 @@ def picture(widget, img):
 
 
 class Works:
-    def __init__(self, win, exe, source=None, mask=None, width=64):
+    def __init__(self, win, exe, source=None, mask=None, width=64, mask_title=None):
         self.win, self.exe = win, Path(exe)
         self.busy = False
         self.pool = ThreadPoolExecutor(1)
@@ -89,7 +89,7 @@ class Works:
         self.demo = combo(top, PRESETS, PRESETS[0], 20)
         button(top, "Load recipe", self.recipe).pack(side="left", padx=4)
         if source is not None:
-            button(top, "Inverse part", self.reset_source).pack(side="left")
+            button(top, "Artwork plate" if mask_title else "Inverse part", self.reset_source).pack(side="left")
         for name, fn in [
             ("Export", self.export),
             ("Save job", self.save),
@@ -192,7 +192,7 @@ class Works:
         if mask is not None:
             button(
                 right,
-                "Use inverse mask" if source is not None else "Use sensor intensity",
+                mask_title or ("Use inverse mask" if source is not None else "Use sensor intensity"),
                 self.original_mask,
             ).pack(fill="x", padx=10, pady=2)
         section(right, "04    PROCESS HISTORY")

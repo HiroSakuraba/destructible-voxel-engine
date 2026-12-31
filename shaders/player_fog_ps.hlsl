@@ -374,11 +374,16 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0 {
         const float width=z*gProjector[2].w;
         const float2 xy=float2(dot(delta,gProjector[2].xyz),dot(delta,gProjector[3].xyz));
         if (z>0 && all(abs(xy)<width*.5) && length(delta)<=gProjector[3].w) {
-            const uint2 p=min((uint2)((xy/width+.5)*side),side-1);
-            const uint slot=(uint)gProjector[1].w+2*(p.y*side+p.x);
-            const float4 hit=gFogData[slot], plane=gFogData[slot+1];
-            if (hit.w>0 && abs(dot(delta,plane.xyz)-plane.w)<.001+.00025*z)
-                fog.rgb+=hit.rgb*fog.a;
+            const float2 texel=(xy/width+.5)*side-.5;
+            const float2 weight=frac(texel);
+            // Filter each tap after the visibility test to keep shadows intact.
+            [unroll] for (int j=0;j<2;++j) [unroll] for (int i=0;i<2;++i) {
+                const int2 p=clamp((int2)floor(texel)+int2(i,j),0,(int)side-1);
+                const uint slot=(uint)gProjector[1].w+2*(p.y*side+p.x);
+                const float4 hit=gFogData[slot], plane=gFogData[slot+1];
+                if (hit.w>0 && abs(dot(delta,plane.xyz)-plane.w)<.001+.00025*z)
+                    fog.rgb+=hit.rgb*fog.a*(i?weight.x:1-weight.x)*(j?weight.y:1-weight.y);
+            }
         }
     }
     return fog;

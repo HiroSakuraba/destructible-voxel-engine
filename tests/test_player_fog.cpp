@@ -392,6 +392,14 @@ int run() {
     laserView.projector->range=2;
     require(red()<=dark+2,"projector exceeded range");
     laserView.projector->range=8;
+    laserView.objects=std::span(screens.data(),1);
+    require(red()>dark+40 && red()>dark+40,"static slide disappeared");
+    screens[0].transform.position.x=10;
+    require(red()<=dark+2,"cached slide ignored mesh motion");
+    screens[0].transform.position.x=0;
+    require(red()>dark+40,"cached slide did not follow mesh");
+    for (auto& pixel:slide) pixel={};
+    require(red()<=dark+2,"cached slide ignored pixel edit");
     laserView.projector->up=laserView.projector->direction;
     require(!gpu->render(laserView,&error),"parallel projector axes accepted");
     // Refused like on the CPU

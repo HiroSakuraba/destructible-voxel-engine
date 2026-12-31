@@ -197,7 +197,7 @@ bool pack_slide(const SlideProjector& p,const render::OpticalScene& scene,
     return true;
 }
 
-bool pack_beams(const PlayerRenderView& view, FogConstants& c, bool beams, std::vector<FogFloat4>& words, float sunShare, BeamFieldStats& stats, std::string* error) {
+bool pack_beams(const PlayerRenderView& view, FogConstants& c, SlideCache& cache, bool beams, std::vector<FogFloat4>& words, float sunShare, BeamFieldStats& stats, std::string* error) {
     const auto fail = [&](const char* text) { if (error) *error = text; return false; };
     if (beams && view.lasers.size() > 8) return fail("R3V supports up to eight emitters");
     std::vector<std::vector<VoxelMaterialDefinition>> crystalMaterials;
@@ -227,8 +227,45 @@ bool pack_beams(const PlayerRenderView& view, FogConstants& c, bool beams, std::
             polygons.push_back({obj.id, obj.polygon, obj.transform, true});
         }
     }
+    // Reuse a projector map across camera moves and stereo eyes only when
+    // all geometry is cooked and rigid. Editable voxels and poses always trace.
+    bool cacheable=view.projector && voxels.empty() && !polygons.empty();
+    std::vector<std::uint64_t> key;
+    if (cacheable) {
+        for (const auto& poly:polygons) {
+            if (!poly.asset->contentHash || poly.asset->deformation) { cacheable=false; break; }
+            key.push_back(poly.asset->contentHash);
+            const auto& [pos,rot]=poly.transform;
+            for (float v:{pos.x,pos.y,pos.z,rot.x,rot.y,rot.z,rot.w})
+                key.push_back(std::bit_cast<std::uint32_t>(v));
+        }
+    }
+    if (cacheable) {
+        const auto& p=*view.projector;
+        key.push_back(p.side);
+        for (float v:{p.position.x,p.position.y,p.position.z,p.direction.x,p.direction.y,p.direction.z,
+                      p.up.x,p.up.y,p.up.z,p.fovDegrees,p.power,p.range})
+            key.push_back(std::bit_cast<std::uint32_t>(v));
+        if (cache.key==key && cache.pixels.size()==p.linearRGB.size() &&
+            std::memcmp(p.linearRGB.data(),cache.pixels.data(),p.linearRGB.size_bytes())==0) {
+            c.projector=cache.constants;
+            c.projector[1][3]=static_cast<float>(words.size());
+            words.insert(words.end(),cache.map.begin(),cache.map.end());
+            if (!beams) return true;
+        }
+    }
     const render::OpticalScene scene(voxels, polygons, 1.0F);
-    if (view.projector && !pack_slide(*view.projector,scene,words,c)) return fail("Invalid slide projector");
+    if (view.projector && c.projector[0][3]==0) {
+        const auto start=words.size();
+        if (!pack_slide(*view.projector,scene,words,c)) return fail("Invalid slide projector");
+        if (cacheable) {
+            cache.key=std::move(key);
+            cache.constants=c.projector;
+            const auto pixels=view.projector->linearRGB;
+            cache.pixels.assign(pixels.begin(),pixels.end());
+            cache.map.assign(words.begin()+start,words.end());
+        }
+    }
     if (!beams) return true;
     const auto base = words.size();
     c.distanceColor[3]=static_cast<float>(base);
@@ -552,7 +589,7 @@ bool FogPass::record(const PlayerRenderView& view, const FogFrame& frame, BeamFi
     const bool dynamicData=beams || view.projector.has_value();
     if (dynamicData) {
         combined = packer_.words();
-        if (!pack_beams(view, c, beams, combined, frame.sunShare, stats, error)) return false;
+        if (!pack_beams(view, c, slideCache_, beams, combined, frame.sunShare, stats, error)) return false;
     }
     if (beams) {
         const auto base=static_cast<std::size_t>(c.distanceColor[3]);

@@ -17,6 +17,8 @@
 #include <string>
 #include <vector>
 
+#include "../apps/prism_gallery.hpp"
+#include "dve/crystal_optics.hpp"
 #include "dve/gabor_volume.hpp"
 #include "dve/player/player_renderer.hpp"
 #include "dve/player/vulkan_player_renderer.hpp"
@@ -175,6 +177,10 @@ int run() {
     const int baseline = red();
     laserView.lasers = std::span(&beam, 1);
     require(red() > baseline + 30, "R3V beam missing");
+    laserView.caustics=CausticMode::Off;
+    require(red()==baseline,"disabled laser still scattering");
+    laserView.caustics=CausticMode::Project;
+    require(red()>baseline+30,"laser failed to resume");
     beam.origin.y = 2;
     require(red() > baseline + 30, "R3V moving beam missing");
     beam.power.x = 0;
@@ -189,7 +195,12 @@ int run() {
     }
     laserView.lasers=batch;
     const int cached=red();
+    require(gpu->last_stats().beams.rebuilt,"missing initial field dispatch");
     require(cached>baseline+30 && red()==cached,"cached field mismatch");
+    require(gpu->last_stats().beams.reused,"unchanged beams rebuilt the field");
+    batch[0].power.x=4;
+    (void)red();
+    require(gpu->last_stats().beams.rebuilt,"changed power reused stale field");
     for (auto& l:batch) l.power={};
     require(red()==baseline,"stale cached field after power change");
     laserView.lasers={};
@@ -228,6 +239,53 @@ int run() {
     std::cout<<"Glass beam mean difference "<<glassGap.mean<<'\n';
     require(glassGap.mean>.001 && glassGap.gpu>glassGap.cpu,"missing glass ribbons");
     require(gap(off,capture(false,"glass_reset")).mean==0,"stale glass ribbons");
+    laserView.caustics=CausticMode::Realtime;
+    const auto fast=capture(false,"glass_realtime");
+    require(gap(off,fast).mean>.001,"realtime lost glass ribbons");
+    const auto rgb=gpu->last_stats().beams;
+    require(rgb.sunRibbons>=3,"missing RGB strip");
+    laserView.caustics=CausticMode::VR;
+    const auto vr=capture(false,"glass_vr");
+    require(gpu->last_stats().beams.reused && gap(off,vr).mean>.001,"VR lost cached RGB ribbons");
+    // The eyes straddle a rounding boundary. A monocular cache key would
+    // alternate between x=0 and x=1 on every draw.
+    const auto savedCamera=laserView.camera;
+    laserView.voxelLodOtherEye=savedCamera;
+    laserView.camera.position.x=.468F;
+    laserView.voxelLodOtherEye->position.x=.532F;
+    capture(false,"left_eye");
+    require(gpu->last_stats().beams.rebuilt,"stereo midpoint did not move the field");
+    std::swap(laserView.camera,*laserView.voxelLodOtherEye);
+    capture(false,"right_eye");
+    require(gpu->last_stats().beams.reused,"second eye rebuilt the field");
+    laserView.camera=savedCamera;
+    laserView.voxelLodOtherEye.reset();
+    CrystalOptics crystal;
+    crystal.clear={0,1};
+    pane.crystals=&crystal;
+    clear[1].transmission=0;
+    capture(false,"crystal_vr");
+    require(gpu->last_stats().beams.sunRibbons>=3,"clear crystal proxy lost sunlight");
+    LaserEmitter white{{.03F,2.4F,.02F},{.13F,-1,0},{5,5,5},.025F,4};
+    laserView.lasers=std::span(&white,1);
+    capture(false,"crystal_split");
+    const auto split=gpu->last_stats().beams;
+    std::cout<<"VR sun ribbons "<<split.sunRibbons<<", reflected spectral paths "<<split.reflectedPaths<<'\n';
+    require(split.reflectedPaths>=3 && split.segments>split.sunRibbons+1,"missing reflected white laser paths");
+    laserView.lasers={};
+    pane.crystals=nullptr;
+    clear[1].transmission=1;
+    laserView.caustics=CausticMode::Quality;
+    const auto detailed=capture(false,"glass_quality");
+    require(gpu->last_stats().beams.sunRibbons>rgb.sunRibbons,"missing quality strips");
+    require(gap(off,detailed).mean>.001 && gap(fast,detailed).mean>0,"quality lost extra ribbons");
+    laserView.caustics=CausticMode::Off;
+    laserView.lasers=std::span(&beam,1);
+    require(gap(off,capture(true,"glass_disabled")).mean==0,"off leaked beams");
+    laserView.lasers={};
+    laserView.caustics=CausticMode::Realtime;
+    require(gap(fast,capture(false,"glass_resumed")).mean==0,"mode switch left a stale grid");
+    laserView.caustics=CausticMode::Project;
     // Many segments: eight white emitters angled through a stack of clear slabs split into
     // six spectral traces each, with reflection branches, packing well over 409 segments.
     // The field upload buffer must grow to fit the key instead of refusing the frame.
@@ -264,9 +322,24 @@ int run() {
     const auto wet=capture(true,"water_on");
     std::cout<<"Water beam mean difference "<<gap(dry,wet).mean<<'\n';
     require(gap(dry,wet).mean>.001,"missing underwater ribbons");
+    laserView.caustics=CausticMode::Off;
+    require(gap(dry,capture(true,"water_disabled")).mean==0,"off leaked water focusing");
+    laserView.caustics=CausticMode::Realtime;
+    require(gap(wet,capture(false,"water_resumed")).mean==0,"water focusing did not return");
+    laserView.caustics=CausticMode::VR;
+    const auto wetVR=capture(false,"water_vr");
+    require(gap(dry,wetVR).mean>.001,"VR lost underwater focusing");
+    laserView.caustics=CausticMode::Project;
     laserView.oceanTime=1.25;
     const auto moved=capture(true,"water_moved");
     require(gap(moved,wet).mean>.001,"frozen ocean lighting");
+    // The mixed-material gallery has a broad floor and a prism with a
+    // narrow exit aperture. Check automatic sunlight without a laser.
+    PrismGallery gallery;
+    gallery.apply(laserView,0,.24F);
+    laserView.caustics=CausticMode::VR;
+    capture(false,"gallery_sun");
+    require(gpu->last_stats().beams.sunRibbons>=3,"gallery missed the refractive aperture");
     // Refused like on the CPU
     std::vector<render::CpuFogVolume> many(33, clouds[1]);
     PlayerRenderView crowded = base;

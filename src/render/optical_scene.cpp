@@ -328,8 +328,22 @@ bool OpticalScene::refractive_bounds(Float3& minimum, Float3& maximum) const {
             });
         }
     }
-    for (const PolygonData& p : polygons_)
-        if (p.refractive) { grow(minimum, maximum, p.minimum); grow(minimum, maximum, p.maximum); any = true; }
+    // A small prism and its opaque surroundings may share one asset. Aim
+    // the finite photon aperture at the glass, keeping full bounds for occlusion.
+    for (const PolygonData& p : polygons_) {
+        if (!p.refractive) continue;
+        const auto& asset = *p.instance->asset;
+        for (const auto& part : asset.submeshes) {
+            if (part.materialIndex >= asset.materials.size() ||
+                !material_is_refractive(asset.materials[part.materialIndex])) continue;
+            // PolygonBvh::build already verified the index and vertex ranges.
+            for (std::size_t i = 0; i < part.indexCount; ++i) {
+                const auto index = asset.indices[part.firstIndex + i];
+                grow(minimum, maximum, transform_point(p.instance->transform, asset.vertices[index].position));
+                any = true;
+            }
+        }
+    }
     return any;
 }
 

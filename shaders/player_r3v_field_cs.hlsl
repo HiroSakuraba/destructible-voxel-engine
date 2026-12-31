@@ -27,7 +27,9 @@ void main(uint3 id : SV_DispatchThreadID) {
         const float3 ap=p-g.startWidth.xyz;
         const float dist=length(ap-ab*saturate(dot(ap,ab)/max(dot(ab,ab),1.e-12)));
         const float spread=beams[k+3].w<0 ? 0 : max(length(beams[k+3].xyz),length(beams[k+4].xyz));
-        if (i<32 && dist<=padding+spread+5*g.startWidth.w) mask|=1u<<(i&31);
+        // Use the widest possible end footprint so the grid never rejects a soft edge.
+        const float blur = beams[k+4].w * length(ab);
+        if (i<32 && dist<=padding+spread+5*sqrt(g.startWidth.w*g.startWidth.w+blur*blur)) mask|=1u<<(i&31);
     }
     field[(id.z*48+id.y)*48+id.x]=float4(light*sigma/(4*kR3vPi),asfloat(mask));
 }

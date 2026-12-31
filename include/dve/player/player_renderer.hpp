@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include "dve/beam_lighting.hpp"
 #include "dve/player/stream_placements.hpp"
 // Rendering seam of dve_player. The frame loop, content and GameWorld code only see
@@ -42,6 +43,9 @@ namespace dve { struct LightningFlash; }
 namespace dve::vegetation { struct VegetationField; }
 
 namespace dve::player {
+
+// Project preserves authored sun/laser settings and the reference renderer's surface map.
+enum class CausticMode { Project, Off, Realtime, Quality, VR };
 
 struct PlayerRenderView {
     std::span<const GameRenderObject> objects;   // GameWorld::render_objects()
@@ -96,6 +100,15 @@ struct PlayerRenderView {
     // Supply the opposite camera on each stereo draw (same viewport dimensions).
     // Both eyes select the finer inverse voxel level requested by either camera.
     std::optional<render::PolygonCamera> voxelLodOtherEye;
+    // The beam field also uses voxelLodOtherEye to share a snapped stereo origin.
+    CausticMode caustics{CausticMode::Project};
+    [[nodiscard]] bool rgb_caustics() const noexcept {
+        return caustics == CausticMode::Realtime || caustics == CausticMode::VR;
+    }
+    [[nodiscard]] bool sun_caustics() const noexcept {
+        return caustics == CausticMode::Project ? causticFog : caustics != CausticMode::Off;
+    }
+    std::array<float,3> cameraResponse{1,1,1}; // Linear RGB gains before Vulkan tonemapping.
 };
 
 struct GpuPassTimings {
@@ -124,6 +137,11 @@ struct GpuPassTimings {
     double totalGpuMs{};
 };
 
+struct BeamFieldStats {
+    std::uint32_t segments{}, sunRibbons{}, reflectedPaths{};
+    bool rebuilt{}, reused{}; // both false on the analytic path
+};
+
 struct PlayerRenderStats {
     double renderMilliseconds{};   // scene trace/raster
     double resolveMilliseconds{};  // HDR -> RGBA8
@@ -138,6 +156,7 @@ struct PlayerRenderStats {
     std::uint64_t hitRays{};
     render::PolygonRenderStats polygons;
     render::CpuFogStats fog;
+    BeamFieldStats beams;
     std::uint64_t vegetationCopies{};
     std::uint64_t vegetationTriangles{};
     std::uint64_t vegetationShadowTriangles{};

@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "dve/types.hpp"
+#include <cstddef>
 
 namespace dve::render {
 

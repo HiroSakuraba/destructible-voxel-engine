@@ -94,7 +94,7 @@ private:
         bool beams{};
         std::vector<FogFloat4> previousBeams;
         rhi::BindGroupHandle group;
-        std::size_t dataBytes{};
+        std::size_t dataBytes{}, fieldInputBytes{};
         std::uint64_t revision{};
         rhi::BufferHandle gridCells;
         std::size_t gridCellBytes{};

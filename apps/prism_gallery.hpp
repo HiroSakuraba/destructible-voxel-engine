@@ -3,6 +3,10 @@
 #include "dve/polygon_asset.hpp"
 #include "dve/water_volume.hpp"
 #include <cmath>
+#include <array>
+#include <span>
+#include <utility>
+#include <vector>
 
 namespace dve::player {
 // Procedural, Z-up optical bench. The optical tracer uses the same faces as the camera.

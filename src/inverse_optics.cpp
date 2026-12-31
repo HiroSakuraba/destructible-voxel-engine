@@ -13,6 +13,11 @@
 #include <sstream>
 #include <stdexcept>
 #include <vector>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <system_error>
+#include <utility>
 
 namespace dve {
 namespace optics {

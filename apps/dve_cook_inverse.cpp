@@ -10,6 +10,11 @@
 void gpu_fit_levels(dve::render::PolygonTextureMipChain&);
 #endif
 #include <fstream>
+#include <cstdint>
+#include <filesystem>
+#include <stdexcept>
+#include <string>
+#include <vector>
 #endif
 
 namespace {

@@ -7,6 +7,8 @@
 #include <iomanip>
 #include <optional>
 #include <sstream>
+#include <string>
+#include <system_error>
 
 namespace dve::player {
 // A world-space beam in metres. The caller owns the emitters for the draw.

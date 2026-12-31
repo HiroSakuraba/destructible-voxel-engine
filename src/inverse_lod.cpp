@@ -3,6 +3,9 @@
 #include <array>
 #include <cmath>
 #include <vector>
+#include <cstddef>
+#include <cstdint>
+#include <span>
 
 namespace dve {
 namespace {

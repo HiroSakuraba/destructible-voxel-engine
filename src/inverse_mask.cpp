@@ -16,6 +16,12 @@
 #include <sstream>
 #include <stdexcept>
 #include <vector>
+#include <cstddef>
+#include <filesystem>
+#include <functional>
+#include <string>
+#include <system_error>
+#include <utility>
 
 namespace dve {
 bool bake_inverse_optics(const std::filesystem::path&, const std::filesystem::path&,

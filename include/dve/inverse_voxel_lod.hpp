@@ -1,6 +1,9 @@
 #pragma once
 #include "dve/asset_cooker.hpp"
 #include <map>
+#include <array>
+#include <cstddef>
+#include <cstdint>
 
 namespace dve {
 struct VoxelLodFit {

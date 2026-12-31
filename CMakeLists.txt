@@ -883,6 +883,7 @@ if(DVE_BUILD_RHI)
         src/render/voxel_reference_renderer.cpp
         src/render/radiance_cascades_spwi.cpp
         src/render/optical_scene.cpp
+        src/render/spectral_thin_film.cpp
         src/render/caustic_photons.cpp
         src/render/caustic_map.cpp
         src/render/subsurface.cpp
@@ -897,6 +898,8 @@ if(DVE_BUILD_RHI)
 
     add_executable(dve_bake_material apps/dve_bake_material.cpp)
     target_link_libraries(dve_bake_material PRIVATE dve::render_bridge)
+    add_executable(dve_thin_film_swatches tools/render_thin_film_swatches.cpp)
+    target_link_libraries(dve_thin_film_swatches PRIVATE dve::render_bridge)
     add_executable(dve_cpu_fog_bench apps/cpu_fog_bench.cpp)
     target_link_libraries(dve_cpu_fog_bench PRIVATE dve::render_bridge)
     target_include_directories(dve_render_bridge PUBLIC ${DVE_PUBLIC_INCLUDE_DIRS})
@@ -4456,6 +4459,9 @@ if(DVE_BUILD_TESTS AND DVE_BUILD_RHI)
     add_executable(dve_r3v_tests tests/test_r3v.cpp)
     target_link_libraries(dve_r3v_tests PRIVATE dve::render_bridge)
     add_test(NAME dve_r3v_tests COMMAND dve_r3v_tests)
+    add_executable(dve_spectral_thin_film_tests tests/test_spectral_thin_film.cpp)
+    target_link_libraries(dve_spectral_thin_film_tests PRIVATE dve::render_bridge)
+    add_test(NAME dve_spectral_thin_film_tests COMMAND dve_spectral_thin_film_tests)
     add_executable(dve_caustics_review_tests tests/test_caustics_review.cpp)
     target_link_libraries(dve_caustics_review_tests PRIVATE dve::render_bridge)
     add_test(NAME dve_caustics_review_tests COMMAND dve_caustics_review_tests)

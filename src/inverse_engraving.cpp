@@ -3,6 +3,7 @@
 #include <cmath>
 #include <numbers>
 #include <sstream>
+#include <utility>
 
 namespace dve::optics {
 // Heights are in pixel pitches during optimization. The normalized normal

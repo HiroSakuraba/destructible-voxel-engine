@@ -4,6 +4,8 @@
 #include <map>
 #include <set>
 #include <limits>
+#include <cstddef>
+#include <cstdint>
 
 namespace dve {
 namespace {

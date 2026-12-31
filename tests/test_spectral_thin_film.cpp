@@ -3,6 +3,8 @@
 #include <cmath>
 #include <cstdio>
 #include <numbers>
+#include <algorithm>
+#include <complex>
 
 namespace {
 

@@ -6,6 +6,12 @@
 #include <iostream>
 #include <stdexcept>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace {
 using namespace dve::rhi;

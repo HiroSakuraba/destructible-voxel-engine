@@ -1,7 +1,7 @@
 name: CI
 
 # Full CTest coverage for the Linux presets, packaging artifacts, and the Windows (MSVC) build,
-# tests and sample game ZIP. The focused-contracts, repository-build and dashr-null-rhi jobs stay in
+# tests (except dve_vegetation_*, see below) and sample game ZIP. The focused-contracts, repository-build and dashr-null-rhi jobs stay in
 # v235-foundations.yml unchanged, so existing branch-protection check names keep working.
 
 on:
@@ -43,9 +43,9 @@ env:
   SDL_AUDIO_DRIVER: dummy
   CCACHE_COMPRESS: "true"
   # Each Linux ccache directory is saved as its own Actions cache entry. At 400M the release-type
-  # presets were full and thrashed. Budget against GitHub's 10 GB repo quota: 3 release-type
-  # presets x 1.2G + ASan 2.5G (overridden in the ctest job) + Windows (~0.6G) ~= 6.7G, with
-  # prune-caches keeping only the newest main entry per prefix.
+  # presets were full and thrashed. Budget against GitHub's 10 GB repo quota: 2 release-type
+  # presets x 1.2G + Windows (~0.6G) ~= 3.0G, with prune-caches keeping only the newest main
+  # entry per prefix.
   CCACHE_MAXSIZE: 1200M
   CCACHE_SLOPPINESS: pch_defines,time_macros,include_file_mtime,include_file_ctime
 
@@ -59,33 +59,14 @@ jobs:
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
-      # The job runs inside the container, so the preinstalled host toolchains (Android SDK, .NET,
-      # GHC, Swift) are out of reach. Bind-mount them so the ASan leg can delete them ("Free
-      # runner disk" below); nothing else reads these directories. The host tool cache is
-      # already mounted at /__t by the runner.
-      volumes:
-        - /usr/local/lib/android:/host-free/android
-        - /usr/share/dotnet:/host-free/dotnet
-        - /opt/ghc:/host-free/ghc
-        - /usr/local/.ghcup:/host-free/ghcup
-        - /usr/share/swift:/host-free/swift
-    # linux-gcc-asan builds and runs the same suite under AddressSanitizer and UBSan, which is
-    # roughly two to three times slower than a plain Release run.
-    timeout-minutes: ${{ matrix.preset == 'linux-gcc-asan' && 300 || 180 }}
-    # Only the ASan leg on main serializes (one running + one pending, never cancelled); every other
-    # leg gets a unique group, i.e. no job-level limit.
-    concurrency:
-      group: ${{ matrix.preset == 'linux-gcc-asan' && github.event_name != 'pull_request' && format('ci-asan-{0}', github.ref) || format('ci-{0}-{1}-{2}', github.run_id, github.run_attempt, matrix.preset) }}
-      cancel-in-progress: false
+    timeout-minutes: 180
     # ASan leg dropped 29 Dec 2026 (Ben's call): the linux-gcc-asan preset remains in
     # CMakePresets.json for manual local runs, but CI no longer builds it.
     strategy:
       fail-fast: false
       matrix:
-        preset: ["linux-gcc-release", "linux-gcc-lua-release", "linux-gcc-player-release"]
+        preset: ["linux-gcc-release", "linux-gcc-player-release"]
     env:
-      # ASan objects are ~22x larger than Release ones; 400M made ccache evict nearly everything.
-      CCACHE_MAXSIZE: ${{ matrix.preset == 'linux-gcc-asan' && '2500M' || '1200M' }}
       # Test groups (cmake/DveTestCoverage.cmake, docs/honest-test-coverage-2026-10-27.md) this leg
       # MUST build: configuration fails when one is SKIPPED, so a missing package or an edited
       # preset cannot turn a group into a silent "Skipped" in the ctest summary. Not listed on
@@ -93,13 +74,7 @@ jobs:
       # where the preset does not enable them. The hosted runners have no Vulkan device, so the
       # Vulkan tests still skip at run time (DVE_REQUIRE_COMPLETE_TESTS stays unset here).
       DVE_EXPECTED_TEST_GROUPS: >-
-        ${{ fromJSON('{"linux-gcc-release":"Vulkan,Editor,Player,AssetPipeline,MeshAuthoring,AudioSynth","linux-gcc-asan":"Vulkan,Editor,Player,AssetPipeline,MeshAuthoring,AudioSynth","linux-gcc-lua-release":"Lua,Vulkan,Editor,Player,AssetPipeline,MeshAuthoring,AudioSynth","linux-gcc-player-release":"Lua,Jolt,Vulkan,Editor,Player,AssetPipeline,MeshAuthoring,AudioSynth"}')[matrix.preset] }}
-      # Only sanitizer builds read these. Any UBSan finding fails its test instead of only being
-      # printed, and a leak at exit fails it too. LSAN_OPTIONS (set below, it needs the
-      # in-container workspace path) points LeakSanitizer at tests/sanitizers/lsan.supp,
-      # which ignores one-time allocations inside system libraries (X11, fontconfig, audio).
-      ASAN_OPTIONS: detect_leaks=1
-      UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        ${{ fromJSON('{"linux-gcc-release":"Vulkan,Editor,Player,AssetPipeline,MeshAuthoring,AudioSynth","linux-gcc-player-release":"Lua,Jolt,Vulkan,Editor,Player,AssetPipeline,MeshAuthoring,AudioSynth"}')[matrix.preset] }}
     steps:
       - name: Install build and test dependencies
         run: |
@@ -108,21 +83,6 @@ jobs:
           if dpkg -s $DVE_APT_PACKAGES >/dev/null 2>&1; then echo "all packages preinstalled"; exit 0; fi
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $DVE_APT_PACKAGES
-      # linux-gcc-asan links ~380 test executables of 0.2-0.65 GB each (ASan + -g1 + static libraries)
-      # into one build tree and ran the runner out of disk ("mold: failed to write to an output
-      # file. Disk full?"; the previous green runs ended with 0.9-3 GB free of 145 GB). Delete the
-      # preinstalled toolchains this project never uses before building. The other legs have
-      # plenty of room and keep them. Best effort: a missing directory is not an error.
-      - name: Free runner disk (ASan leg)
-        if: matrix.preset == 'linux-gcc-asan'
-        run: |
-          echo "== before"; df -h /__w
-          for d in /host-free/* /__t; do
-            [ -d "$d" ] || continue
-            echo "removing $(du -sh "$d" 2>/dev/null | cut -f1)  $d"
-            find "$d" -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true
-          done
-          echo "== after"; df -h /__w
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -132,7 +92,6 @@ jobs:
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
           echo "CCACHE_DIR=$GITHUB_WORKSPACE/.cache/ccache" >> "$GITHUB_ENV"
-          echo "LSAN_OPTIONS=suppressions=$GITHUB_WORKSPACE/tests/sanitizers/lsan.supp:print_suppressions=0" >> "$GITHUB_ENV"
       - name: Restore ccache and fetched content
         id: cache
         uses: actions/cache/restore@v4
@@ -155,7 +114,6 @@ jobs:
             -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DCMAKE_LINKER_TYPE=MOLD \
-            ${{ matrix.preset == 'linux-gcc-asan' && '-DCMAKE_EXE_LINKER_FLAGS=-Wl,-z,pack-relative-relocs' || '' }} \
             "-DDVE_REQUIRE_TEST_GROUPS=$DVE_EXPECTED_TEST_GROUPS" \
             -DFETCHCONTENT_BASE_DIR=$GITHUB_WORKSPACE/.cache/fetchcontent/${{ matrix.preset }}
       - name: Build
@@ -164,12 +122,6 @@ jobs:
           cmake --build out/build/${{ matrix.preset }} --parallel 4
           ccache --show-stats
           df -h "$GITHUB_WORKSPACE"
-      - name: Disk usage (ASan leg)
-        if: always() && matrix.preset == 'linux-gcc-asan'
-        run: |
-          df -h /__w
-          du -sh out/build/${{ matrix.preset }} .cache/ccache 2>/dev/null || true
-          find out/build/${{ matrix.preset }} -maxdepth 1 -type f -size +100M -printf '%s\n' 2>/dev/null | awk '{n++; t+=$1} END {printf "%d executables over 100 MB, %.1f GB\n", n, t/1e9}'
       # Only pushes to main save the cache: pull requests (and other branches) restore main's
       # entries, so PR runs no longer add a large per-run cache entry each.
       - name: Trim ccache to CCACHE_MAXSIZE before saving
@@ -186,12 +138,12 @@ jobs:
             .cache/fetchcontent/${{ matrix.preset }}
           key: ${{ steps.cache.outputs.cache-primary-key }}
       # The plant, rock and cave tests (dve_vegetation_*) take longer than all the others together and
-      # test the same code in every preset. They run in the player leg, the ASan leg and on Windows;
-      # these two legs run everything else.
-      - name: CTest (full suite; plant, rock and cave tests only in the player and ASan legs)
+      # test the same code in every preset. They run only in the player leg; the release leg and
+      # Windows run everything else.
+      - name: CTest (full suite; plant, rock and cave tests only in the player leg)
         run: >-
           xvfb-run -a ctest --test-dir out/build/${{ matrix.preset }}
-          ${{ (matrix.preset == 'linux-gcc-release' || matrix.preset == 'linux-gcc-lua-release') && '-E "^dve_vegetation_"' || '' }}
+          ${{ matrix.preset == 'linux-gcc-release' && '-E "^dve_vegetation_"' || '' }}
           --output-on-failure --no-tests=error -j4 --timeout 1800
           --output-junit ctest-junit.xml
       # Packaging (formerly its own job; same preset and ccache key as this leg).
@@ -365,12 +317,14 @@ jobs:
         with:
           path: .cache/fetchcontent/${{ env.PRESET }}-ninja
           key: ${{ steps.cache.outputs.cache-primary-key }}
-      - name: CTest (full suite; skipped tests are listed with their reason)
+      # dve_vegetation_* excluded on Windows (Ben, 31 Dec 2026): the plant, rock and cave tests
+      # still run in full in the Linux player leg.
+      - name: CTest (full suite except dve_vegetation_*; skipped tests are listed with their reason)
         env:
           SDL_VIDEO_DRIVER: offscreen
           SDL_AUDIO_DRIVER: dummy
         run: >-
-          ctest --test-dir $BUILD_DIR -C Release
+          ctest --test-dir $BUILD_DIR -C Release -E "^dve_vegetation_"
           --output-on-failure --no-tests=error -j4 --timeout 1800
           --output-junit ctest-junit.xml
       - name: Build the sample game package (zip, verified)

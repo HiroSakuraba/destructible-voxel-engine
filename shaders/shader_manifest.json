@@ -8509,6 +8509,38 @@
       ]
     },
     {
+      "name": "player_bubble_film_cs",
+      "source": "player_bubble_film_cs.hlsl",
+      "stage": "compute",
+      "entry": "main",
+      "profile": "cs_6_0",
+      "bindings": [
+        {
+          "name": "BubbleFilmSimCB",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b0"
+        },
+        {
+          "name": "gFilmIn",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t0"
+        },
+        {
+          "name": "gFilmOut",
+          "kind": "storage_buffer",
+          "access": "read_write",
+          "register": "u1"
+        }
+      ],
+      "threads": [
+        8,
+        8,
+        1
+      ]
+    },
+    {
       "name": "player_bubble_ps",
       "source": "player_bubble_ps.hlsl",
       "stage": "pixel",
@@ -8522,7 +8554,7 @@
           "register": "b0"
         },
         {
-          "name": "gThinFilmSampler",
+          "name": "gInterferenceSampler",
           "kind": "sampler",
           "access": "read",
           "register": "s2"
@@ -8540,7 +8572,7 @@
           "register": "t1"
         },
         {
-          "name": "gThinFilmLut",
+          "name": "gInterferenceLut",
           "kind": "sampled_texture",
           "access": "read",
           "register": "t2"
@@ -8550,6 +8582,12 @@
           "kind": "sampled_texture",
           "access": "read",
           "register": "t3"
+        },
+        {
+          "name": "gFilmAtlas",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t4"
         }
       ]
     },

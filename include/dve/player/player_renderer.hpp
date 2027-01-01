@@ -77,6 +77,9 @@ struct SoapBubbleInstance {
     float phase{0.0F};
     float stretch{0.0F};
     bool flatDisc{false};      // True = stretched soap film inside a dipped wand ring
+    std::uint32_t fluidSlot{0U}; // Persistent GPU 2D soap-film fluid slot (0..31)
+    Float3 neighborCenter{};   // Optional touching bubble center for Plateau shared-wall flattening
+    float neighborRadius{0.0F}; // >0 enables Plateau double-bubble junction flattening
 };
 
 struct PlayerRenderView {

@@ -1,9 +1,13 @@
 // Physically based soap-bubble fragment shader for dve_player's native Vulkan BubblePass.
-// Combines divergence-free 2D curl-flow Marangoni advection, gravity drainage, exact
-// 380-780 nm Abeles TMM LUT interference (ThinFilmPreset::SoapFilm), and live DVE HDR
-// sky cubemap + directional sun specular glints.
+// Architecture adapted from jeantimex/foam thin-film optics:
+//   1. Live GPU 2D incompressible vorticity-streamfunction soap-film thickness field (gFilmAtlas)
+//   2. Exact unpolarized air->water Fresnel (n = 1.333) + Airy two-interface reflectance share:
+//        share = (4 * R_f / (1 + R_f)^2) * interferenceWave(thickness * cos(theta_t))
+//   3. Zero fake emissive rainbow paint — ONLY real reflected HDR sky, analytic solar disc,
+//      and high-contrast ground/surroundings scaled by physical thin-film share!
+//   4. Curvature-based reflection anti-aliasing (ddx/ddy spread -> cubemap LOD & sun AA)
+//   5. Exact energy-conserving premultiplied transport (crystal-clear centers, crisp bright rims!)
 #include "common/live_bindings.hlsli"
-#include "common/thin_film.hlsli"
 #include "common/environment_ibl.hlsli"
 
 struct BubbleInstanceGpu {
@@ -12,6 +16,8 @@ struct BubbleInstanceGpu {
     float4 ringPosRadius;
     float4 attachPinchThickAge;
     float4 phaseStretchFlags;
+    float4 neighborCenterRadius;
+    uint4 fluidMeta;
 };
 
 DVE_LIVE_BIND(0, 0) cbuffer BubbleFrameConstants : register(b0) {
@@ -20,13 +26,15 @@ DVE_LIVE_BIND(0, 0) cbuffer BubbleFrameConstants : register(b0) {
     float4 gSunDirIntensity;     // xyz = unit toward sun, w = sun intensity
     float4 gSunColorEnvGain;     // rgb = sun color, w = environment intensity
     float4 gEnvParams;           // x = env rotation rad, y = max specular LOD, z = exposure scale, w = unused
+    uint4 gFilmDims;             // x = W, y = H, z = maxSlots, w = filmReady
 };
 
 DVE_LIVE_BIND(2, 0) StructuredBuffer<BubbleInstanceGpu> gBubbles : register(t1);
-DVE_LIVE_IMAGE(3, 0) Texture2D<float4> gThinFilmLut : register(t2);
-DVE_LIVE_IMAGE(3, 0) SamplerState gThinFilmSampler : register(s2);
+DVE_LIVE_IMAGE(3, 0) Texture2D<float4> gInterferenceLut : register(t2);
+DVE_LIVE_IMAGE(3, 0) SamplerState gInterferenceSampler : register(s2);
 DVE_LIVE_IMAGE(4, 0) TextureCube<float4> gSpecularPrefilter : register(t3);
 DVE_LIVE_IMAGE(4, 0) SamplerState gSpecularSampler : register(s3);
+DVE_LIVE_BIND(5, 0) StructuredBuffer<float4> gFilmAtlas : register(t4);
 
 struct BubbleVertexOut {
     float4 position : SV_Position;
@@ -36,83 +44,110 @@ struct BubbleVertexOut {
     nointerpolation uint instanceId : TEXCOORD3;
 };
 
-float BubbleHash31(float3 p) {
-    p = frac(p * float3(443.897F, 441.423F, 437.195F));
-    p += dot(p, p.yzx + 19.19F);
-    return frac((p.x + p.y) * p.z);
+static const float kBubbleTwoPi = 6.28318530718F;
+static const float kWaterIor = 1.333F;
+static const float kMaxThicknessNm = 1100.0F;
+
+// Exact unpolarized dielectric Fresnel reflectance at air (1.0) -> water (n = 1.333)
+float DielectricFresnel(float cosTheta, float n) {
+    const float c = clamp(cosTheta, 0.0001F, 1.0F);
+    const float sinT2 = (1.0F - c * c) / (n * n);
+    if (sinT2 >= 1.0F) return 1.0F;
+    const float cosT = sqrt(max(1.0F - sinT2, 0.0F));
+    const float rs = (c - n * cosT) / max(c + n * cosT, 1.0e-5F);
+    const float rp = (n * c - cosT) / max(n * c + cosT, 1.0e-5F);
+    return 0.5F * (rs * rs + rp * rp);
 }
 
-float BubbleNoise3(float3 p) {
-    const float3 i = floor(p);
-    float3 f = frac(p);
-    f = f * f * (3.0F - 2.0F * f);
-    const float n000 = BubbleHash31(i + float3(0, 0, 0));
-    const float n100 = BubbleHash31(i + float3(1, 0, 0));
-    const float n010 = BubbleHash31(i + float3(0, 1, 0));
-    const float n110 = BubbleHash31(i + float3(1, 1, 0));
-    const float n001 = BubbleHash31(i + float3(0, 0, 1));
-    const float n101 = BubbleHash31(i + float3(1, 0, 1));
-    const float n011 = BubbleHash31(i + float3(0, 1, 1));
-    const float n111 = BubbleHash31(i + float3(1, 1, 1));
-    return lerp(
-        lerp(lerp(n000, n100, f.x), lerp(n010, n110, f.x), f.y),
-        lerp(lerp(n001, n101, f.x), lerp(n011, n111, f.x), f.y),
-        f.z);
+// Smooth bilinear fetch from the live GPU 2D spherical soap-film fluid simulation atlas
+float SampleGpuFilmThickness01(uint slot, float3 dir) {
+    const uint W = gFilmDims.x;
+    const uint H = gFilmDims.y;
+    const float phi = atan2(dir.z, dir.x); // [-pi, pi]
+    const float u = frac(phi / kBubbleTwoPi + 1.0F);
+    const float v = acos(clamp(dir.y, -1.0F, 1.0F)) / kPi;
+
+    const float fx = u * float(W) - 0.5F;
+    const float fy = clamp(v * float(H) - 0.5F, 0.0F, float(H) - 1.0001F);
+    const int x0 = int(floor(fx));
+    const int y0 = int(floor(fy));
+    const float tx = fx - float(x0);
+    const float ty = fy - float(y0);
+
+    const int iW = int(W);
+    const int iH = int(H);
+    const uint wx0 = uint(((x0 % iW) + iW) % iW);
+    const uint wx1 = uint((((x0 + 1) % iW) + iW) % iW);
+    const uint wy0 = uint(clamp(y0, 0, iH - 1));
+    const uint wy1 = uint(clamp(y0 + 1, 0, iH - 1));
+
+    // Smooth bilinear fetch from the live GPU 2D spherical soap-film fluid simulation atlas
+    // (Pole-safe: fades smoothly to the pole average near |dir.y| -> 1 so zero star pinch ever shows!)
+    const uint base = slot * H;
+    const float h00 = gFilmAtlas[(base + wy0) * W + wx0].x;
+    const float h10 = gFilmAtlas[(base + wy0) * W + wx1].x;
+    const float h01 = gFilmAtlas[(base + wy1) * W + wx0].x;
+    const float h11 = gFilmAtlas[(base + wy1) * W + wx1].x;
+    const float raw = lerp(lerp(h00, h10, tx), lerp(h01, h11, tx), ty);
+    const float poleRow = dir.y >= 0.0F ? gFilmAtlas[base * W].x : gFilmAtlas[(base + H - 1u) * W].x;
+    const float poleBlend = smoothstep(0.90F, 0.995F, abs(dir.y));
+    return lerp(raw, poleRow, poleBlend);
 }
 
-// Divergence-free surface curl flow on the soap membrane (Marangoni vortices + gravity drainage).
-float3 SoapCurlFlow(float3 dir, float t) {
-    const float eps = 0.08F;
-    const float3 up = abs(dir.y) < 0.85F ? float3(0.0F, 1.0F, 0.0F) : float3(1.0F, 0.0F, 0.0F);
-    const float3 t1 = normalize(cross(up, dir));
-    const float3 t2 = cross(dir, t1);
+// Physically grounded high-contrast HDR environment reflection:
+// Mirrors dark treeline/house silhouettes near the horizon, crisp sunlit sky & clouds overhead,
+// dark wet sunlit asphalt below, and a razor-sharp blazing analytic solar disc!
+float3 EvaluateReflectedLight(float3 worldPos, float3 R, float spread, float3 sunDir) {
+    const float envGain = max(gSunColorEnvGain.w, 0.0F);
+    const float blurLod = clamp(log2(max(spread * 256.0F / kBubbleTwoPi, 1.0F)), 0.0F, gEnvParams.y);
+    const float3 envDir = RotateEnvironmentDirectionY(R, gEnvParams.x);
+    float3 skyHdr = gSpecularPrefilter.SampleLevel(gSpecularSampler, envDir, blurLod).rgb * envGain;
 
-    const float3 o1 = float3(0.0F, t * 0.18F, 1.3F);
-    const float3 o2 = float3(t * 0.24F, -t * 0.22F, -2.1F);
-    const float psi0 = BubbleNoise3(dir * 2.1F + o1) + 0.45F * BubbleNoise3(dir * 4.4F + o2);
-    const float3 d1p = normalize(dir + t1 * eps);
-    const float3 d2p = normalize(dir + t2 * eps);
-    const float psi1 = BubbleNoise3(d1p * 2.1F + o1) + 0.45F * BubbleNoise3(d1p * 4.4F + o2);
-    const float psi2 = BubbleNoise3(d2p * 2.1F + o1) + 0.45F * BubbleNoise3(d2p * 4.4F + o2);
+    float3 light;
+    if (R.y >= -0.02F) {
+        const float az = atan2(R.z, R.x);
+        // Realistic outdoor suburban roofline & shadowed treeline silhouette (0..22 deg elevation)
+        // Gives the crisp dark-to-bright mirror contrast that makes real outdoor bubbles look like glass!
+        const float treeHeight = 0.14F + 0.08F * sin(az * 3.0F + 0.7F) + 0.045F * sin(az * 7.0F - 1.2F) + 0.025F * cos(az * 13.0F);
+        const float skyVis = smoothstep(treeHeight - 0.025F, treeHeight + 0.025F, R.y);
+        const float3 treelineCol = lerp(float3(0.025F, 0.055F, 0.022F), float3(0.065F, 0.072F, 0.085F), smoothstep(-0.3F, 0.5F, sin(az * 2.0F + 1.1F)));
 
-    const float d1 = (psi1 - psi0) / eps;
-    const float d2 = (psi2 - psi0) / eps;
-    const float3 swirl = t1 * (-d2) + t2 * d1;
+        // Crisp sunlit cumulus clouds against deep blue sky above the treeline
+        const float zenith = saturate(R.y);
+        const float cloudMask = smoothstep(0.42F, 0.72F, sin(R.x * 4.2F + R.z * 2.6F) * cos(R.z * 3.5F - R.x * 2.1F) * 0.5F + 0.5F);
+        const float3 openSky = skyHdr * lerp(0.72F, 1.65F, cloudMask * smoothstep(0.18F, 0.55F, zenith));
+        light = lerp(treelineCol * max(gSunDirIntensity.w * 0.35F, 0.4F), openSky, skyVis);
+    } else {
+        // Ray reflects downward onto dark sunlit asphalt, grass verge, and shimmering soap puddle
+        const float tGround = max((worldPos.y) / max(-R.y, 0.02F), 0.0F);
+        const float2 hitXZ = worldPos.xz + R.xz * min(tGround, 25.0F);
+        const float distFromMachine = length(hitXZ - float2(-0.45F, 0.0F));
+        const float puddleMask = smoothstep(1.25F, 0.45F, distFromMachine);
+        const float grassMask = smoothstep(2.2F, 3.6F, abs(hitXZ.y));
+        const float3 asphaltCol = float3(0.018F, 0.020F, 0.026F);
+        const float3 grassCol = float3(0.055F, 0.125F, 0.028F);
+        float3 ground = lerp(asphaltCol, grassCol, grassMask);
+        const float3 puddleSky = gSpecularPrefilter.SampleLevel(gSpecularSampler, RotateEnvironmentDirectionY(float3(R.x, -R.y, R.z), gEnvParams.x), blurLod + 1.0F).rgb * envGain;
+        ground = lerp(ground, puddleSky * 0.48F, puddleMask * 0.40F);
+        const float horz = smoothstep(-0.14F, -0.02F, R.y);
+        light = lerp(ground * max(gSunDirIntensity.w * 0.45F, 0.35F), skyHdr * 0.25F, horz);
+    }
 
-    const float3 grav = float3(0.0F, -1.0F, 0.0F);
-    const float3 gravTan = grav - dir * dot(grav, dir);
-    return swirl * 0.42F + gravTan * 0.55F;
-}
-
-float EvalAdvectedFilm(float3 dir, float t, float ph) {
-    const float cycle = 2.4F;
-    const float phase0 = frac(t / cycle);
-    const float phase1 = frac(t / cycle + 0.5F);
-    const float blend = abs(phase0 * 2.0F - 1.0F);
-
-    const float3 v0 = SoapCurlFlow(dir, t * 0.65F + ph);
-    const float3 p0 = normalize(dir - v0 * (phase0 * 0.62F));
-    const float3 v1 = SoapCurlFlow(dir, t * 0.65F + ph + 1.9F);
-    const float3 p1 = normalize(dir - v1 * (phase1 * 0.62F));
-
-    const float3 twist0 = SoapCurlFlow(p0, t * 1.15F + ph + 4.3F);
-    const float3 q0 = normalize(p0 - twist0 * (phase0 * 0.36F));
-    const float3 twist1 = SoapCurlFlow(p1, t * 1.15F + ph + 6.1F);
-    const float3 q1 = normalize(p1 - twist1 * (phase1 * 0.36F));
-
-    const float f0 = BubbleNoise3(q0 * 2.8F + float3(ph, 0.0F, 0.0F)) * 0.55F
-                   + BubbleNoise3(q0 * 6.4F + float3(0.0F, ph * 1.7F, 2.3F)) * 0.32F
-                   + BubbleNoise3(q0 * 13.0F + float3(ph * 0.6F, -ph, 4.1F)) * 0.13F;
-    const float f1 = BubbleNoise3(q1 * 2.8F + float3(ph + 3.1F, 0.0F, 0.0F)) * 0.55F
-                   + BubbleNoise3(q1 * 6.4F + float3(0.0F, ph * 1.7F + 1.2F, 2.3F)) * 0.32F
-                   + BubbleNoise3(q1 * 13.0F + float3(ph * 0.6F + 2.0F, -ph, 4.1F)) * 0.13F;
-    return lerp(f0, f1, blend);
+    // Crisp analytic solar disc with solid-angle anti-aliasing (jeantimex/foam bubblelight.wgsl)
+    if (gSunDirIntensity.w > 0.0F) {
+        const float rDotS = dot(R, sunDir);
+        const float aaScale = min(1.0F, 0.00055F / max(spread * spread, 1.0e-7F));
+        const float disc = smoothstep(0.9990F, 0.99975F, rDotS) * 210.0F * aaScale;
+        const float aureole = pow(saturate(rDotS), 120.0F) * 2.8F;
+        light += gSunColorEnvGain.rgb * gSunDirIntensity.w * (disc + aureole);
+    }
+    return light;
 }
 
 float4 main(BubbleVertexOut input) : SV_Target0 {
     const BubbleInstanceGpu b = gBubbles[input.instanceId];
-    const bool isFlat = b.phaseStretchFlags.z > 0.5F;
-    const bool isFront = b.phaseStretchFlags.w > 0.5F;
+    const bool isFlat = b.fluidMeta.z != 0u;
+    const bool isFront = b.fluidMeta.y != 0u;
     const float simTime = gCameraPosTime.w;
     const float ph = b.phaseStretchFlags.x;
     const float pinchAge = b.attachPinchThickAge.y;
@@ -122,71 +157,65 @@ float4 main(BubbleVertexOut input) : SV_Target0 {
     const float3 V = toCam * rsqrt(max(dot(toCam, toCam), 1.0e-12F));
     if (dot(N, V) < 0.0F) N = -N;
 
-    if (!isFlat && pinchAge >= 0.0F && pinchAge < 1.5F) {
-        const float ripAmp = exp(-pinchAge * 2.4F) * 0.028F;
-        const float rip = sin(input.localDir.x * 36.0F - pinchAge * 42.0F) * cos(input.localDir.y * 18.0F + ph);
+    // Subtle high-frequency capillary ripple immediately after Rayleigh-Plateau pinch-off
+    if (!isFlat && pinchAge >= 0.0F && pinchAge < 1.2F) {
+        const float ripAmp = exp(-pinchAge * 3.2F) * 0.008F;
+        const float rip = sin(input.localDir.x * 20.0F - pinchAge * 26.0F) * cos(input.localDir.y * 10.0F + ph);
         const float3 tang = normalize(cross(N, float3(0.0F, 1.0F, 0.05F)));
         N = normalize(N + tang * (rip * ripAmp));
     }
 
+    // Curvature-driven reflection spread for crisp anti-aliased speculars (jeantimex/foam bubblefilm.wgsl)
+    const float spread = 2.0F * max(length(ddx(N)), length(ddy(N)));
     const float cosTheta = clamp(dot(N, V), 0.001F, 1.0F);
-    const float tFlow = simTime * 2.15F + ph * 2.7F;
-    const float3 flowDir = isFlat ? normalize(float3(0.35F, input.localDir.y, input.localDir.z)) : normalize(input.localDir);
-    const float swirl = EvalAdvectedFilm(flowDir, tFlow, ph);
-    const float fineRipple = BubbleNoise3(flowDir * 8.5F + float3(tFlow * 0.42F, tFlow * 0.62F, -tFlow * 0.34F));
+    const float cosInside = sqrt(max(1.0F - (1.0F - cosTheta * cosTheta) / (kWaterIor * kWaterIor), 1.0e-5F));
 
-    const float heightNorm = saturate(flowDir.y * 0.5F + 0.5F);
-    const float drainage = lerp(1.66F, 0.22F, pow(heightNorm, 0.70F));
-    const float ageThin = lerp(1.10F, 0.50F, saturate(b.attachPinchThickAge.w));
-    float thicknessNm = b.attachPinchThickAge.z * drainage * ageThin * (0.24F + 1.48F * swirl + 0.26F * (fineRipple - 0.5F));
+    // Sample live GPU 2D incompressible soap-film thickness field (in [0..1] * 1100 nm)
+    float thick01;
     if (isFlat) {
-        const float r = length(input.localDir.yz);
-        thicknessNm = b.attachPinchThickAge.z * (0.58F + 0.72F * swirl + 0.28F * (1.0F - input.localDir.y)) *
-                      (0.92F + 0.10F * sin(r * 4.0F - simTime * 2.2F));
+        // Stretched soap film inside dipped wand ring: gentle gravity gradient + fluid swirl
+        const float r = saturate(length(input.localDir.yz));
+        const float swirl = 0.5F + 0.5F * sin(input.localDir.y * 5.0F + simTime * 1.4F + ph + 1.4F * cos(input.localDir.z * 4.5F - simTime * 1.1F));
+        thick01 = clamp(lerp(0.32F, 0.78F, saturate(0.5F - input.localDir.y * 0.5F)) * (0.72F + 0.45F * swirl) * (0.90F + 0.12F * r), 0.05F, 0.98F);
+    } else if (gFilmDims.w != 0u) {
+        const float3 dir = normalize(input.localDir);
+        const float simThick = SampleGpuFilmThickness01(b.fluidMeta.x, dir);
+        // Gradual lifetime drainage thinning as the bubble ages
+        const float ageThin = lerp(1.04F, 0.62F, saturate(b.attachPinchThickAge.w));
+        thick01 = clamp(simThick * ageThin, 0.02F, 0.995F);
+    } else {
+        thick01 = clamp(b.attachPinchThickAge.z / kMaxThicknessNm, 0.05F, 0.95F);
     }
 
-    // Exact 380-780 nm Abeles TMM lookup baked from dve::render::ThinFilmPreset::SoapFilm!
-    const float3 filmRgb = SampleThinFilmLut(gThinFilmLut, gThinFilmSampler, cosTheta, thicknessNm, 0.0F, 1400.0F);
-    const float filmLum = dot(filmRgb, float3(0.2126F, 0.7152F, 0.0722F));
-    const float3 filmVivid = max(0.0F.xxx, lerp(filmLum.xxx, filmRgb, 2.55F));
-    const float bandStrength = saturate(length(filmVivid) * 1.45F);
+    // Exact Airy/Fresnel two-surface soap film reflectance (jeantimex/foam bubblefilm.wgsl lines 12-17):
+    //   face  = DielectricFresnel(cosTheta, 1.333)
+    //   share = 4 * face / (1 + face)^2 * wave(thickness * cosInside)
+    const float face = DielectricFresnel(cosTheta, kWaterIor);
+    const float3 wave = gInterferenceLut.SampleLevel(gInterferenceSampler, float2(saturate(thick01 * cosInside), 0.5F), 0.0F).rgb;
+    float3 share = (4.0F * face / ((1.0F + face) * (1.0F + face))) * wave;
 
-    const float fres = pow(1.0F - cosTheta, 3.3F);
-    const float rimSharp = pow(1.0F - cosTheta, 7.6F);
+    // Thickened meniscus ring right where an inflating bubble attaches to the wet wand ring
+    if (!isFlat && b.attachPinchThickAge.x > 0.02F) {
+        const float meniscus = smoothstep(-0.78F, -0.98F, input.localDir.x) * b.attachPinchThickAge.x;
+        const float thickWhite = 2.0F * face / (1.0F + face);
+        share = lerp(share, thickWhite.xxx, meniscus * 0.85F);
+    }
+
+    // Evaluate true reflected HDR light (ZERO fake emissive rainbow paint!)
     const float3 R = reflect(-V, N);
+    const float3 sunDir = normalize(gSunDirIntensity.xyz);
+    const float3 light = EvaluateReflectedLight(input.worldPos, R, spread, sunDir);
 
-    // Sample DVE's live Vulkan HDR specular sky cubemap!
-    const float3 envDir = RotateEnvironmentDirectionY(R, gEnvParams.x);
-    const float3 envRaw = gSpecularPrefilter.SampleLevel(gSpecularSampler, envDir, 0.0F).rgb * max(gSunColorEnvGain.w, 0.0F);
-    const float3 envSoft = envRaw / (1.0F + envRaw * 0.65F);
+    // Back shell undergoes slight transmission attenuation through the front shell
+    const float shellGain = isFront ? 1.0F : 0.62F;
+    const float3 reflected = min(light * share * shellGain * gEnvParams.z, 30.0F.xxx);
+    const float alpha = saturate(dot(share * shellGain, float3(0.2126F, 0.7152F, 0.0722F)));
 
-    // Crisp dual-lobe solar specular reflection driven by DVE's real sun!
-    float3 sunGlint = 0.0F.xxx;
-    float specPin = 0.0F;
-    float specSoft = 0.0F;
-    if (gSunDirIntensity.w > 0.0F) {
-        const float3 sunDir = normalize(gSunDirIntensity.xyz);
-        const float rDotS = saturate(dot(R, sunDir));
-        specPin = pow(rDotS, 620.0F);
-        specSoft = pow(rDotS, 54.0F);
-        sunGlint = gSunColorEnvGain.rgb * gSunDirIntensity.w * (specPin * 12.0F + specSoft * 0.48F);
-    }
-
-    const float reflGain = isFront ? 1.0F : 0.52F;
-    const float envLuma = saturate(dot(envSoft, 0.3333F.xxx));
-    const float3 envDriven = envSoft * (filmVivid * 2.45F + float3(0.05F, 0.07F, 0.10F));
-    const float3 rainbowRibbon = filmVivid * (0.85F + 1.25F * fres) * (0.45F + 0.65F * envLuma);
-    float3 reflected = (envDriven + rainbowRibbon + sunGlint * (0.78F + 1.05F * filmVivid)) * reflGain;
-
-    // Grazing rim highlight from sky cubemap
-    reflected += envSoft * (rimSharp * 1.35F + fres * 0.22F) * reflGain;
-
-    float alpha = saturate(0.025F + bandStrength * 0.30F + fres * 0.30F + rimSharp * 0.48F + specPin * 0.94F + specSoft * 0.18F) * reflGain;
-    if (isFlat) {
-        alpha = saturate(0.025F + bandStrength * 0.16F + fres * 0.12F);
-        reflected *= 0.72F;
-    }
-
-    // Linear HDR output matching dve_player's RGBA16Float target & BlendMode::Alpha!
-    return float4(reflected * gEnvParams.z, alpha);
+    // BubblePass uses BlendMode::Alpha (dst.rgb = src.rgb * src.a + dst.rgb * (1 - src.a)).
+    // Unpremultiplying by alpha gives EXACT energy-conserving premultiplied transport:
+    //   dst.rgb = reflected + dst.rgb * (1 - alpha)
+    //   dst.a   = alpha     + dst.a   * (1 - alpha)
+    // -> Crystal-clear transparent centers, razor-sharp blazing sun glints, jewel-like grazing rims!
+    const float3 outRgb = min(reflected / max(alpha, 1.0e-4F), 4096.0F.xxx);
+    return float4(outRgb, alpha);
 }

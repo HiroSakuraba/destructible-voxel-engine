@@ -75,5 +75,6 @@ std::span<const std::byte> water_whitewater_fx_cs() noexcept { return {}; }
 std::span<const std::byte> atmosphere_sky_irradiance() noexcept { return {}; }
 std::span<const std::byte> player_bubble_vs() noexcept { return {}; }
 std::span<const std::byte> player_bubble_ps() noexcept { return {}; }
+std::span<const std::byte> player_bubble_film_cs() noexcept { return {}; }
 std::span<const std::byte> player_restir_gi_ps() noexcept { return {}; }
 } // namespace dve::player::shader_blobs

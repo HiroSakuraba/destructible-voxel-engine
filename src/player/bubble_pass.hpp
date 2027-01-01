@@ -1,8 +1,9 @@
 #pragma once
 // Native Vulkan soap-bubble thin-shell pass for dve_player (shaders/player_bubble_vs.hlsl,
-// shaders/player_bubble_ps.hlsl). Bakes the exact 380-780 nm Air/Water-film/Air Abeles TMM
-// LUT via dve::render::bake_thin_film_lut(ThinFilmPreset::SoapFilm) into a GPU Texture2D and
-// renders deformable swirling soap bubbles directly into dve_player's linear HDR framebuffer.
+// shaders/player_bubble_ps.hlsl, shaders/player_bubble_film_cs.hlsl).
+// Runs a live GPU compute 2D incompressible vorticity-streamfunction soap-film fluid solver
+// per bubble slot, bakes a full-precision RGBA16Float CIE 1931 380-780 nm spectral
+// interference table, and shades bubbles with exact energy-conserving Airy/Fresnel transport.
 #include <array>
 #include <cstdint>
 #include <span>
@@ -51,6 +52,10 @@ public:
 
 private:
     static constexpr std::size_t kFrames = 3U;
+    static constexpr std::uint32_t kFilmW = 128U;
+    static constexpr std::uint32_t kFilmH = 64U;
+    static constexpr std::uint32_t kMaxFilmSlots = 32U;
+
     struct Slot {
         rhi::BufferHandle constants;
         rhi::BufferHandle instances;
@@ -58,9 +63,13 @@ private:
         rhi::BindGroupHandle sphereGroup;
         rhi::BindGroupHandle discGroup;
         rhi::TextureViewHandle boundSkyCube;
+        int boundFilmIndex{-1};
     };
 
     [[nodiscard]] bool ensure_ready(std::string* error);
+    [[nodiscard]] bool step_film_fluid(const Frame& frame,
+                                       std::span<const SoapBubbleInstance> bubbles,
+                                       std::string* error);
     void release_slot_groups(Slot& slot) noexcept;
 
     rhi::IDevice* device_{};
@@ -68,6 +77,18 @@ private:
     rhi::GraphicsPipelineHandle backPipeline_;
     rhi::GraphicsPipelineHandle frontPipeline_;
     rhi::GraphicsPipelineHandle discPipeline_;
+
+    // GPU compute 2D incompressible soap-film fluid simulation resources
+    rhi::BindGroupLayoutHandle filmSimLayout_;
+    rhi::ComputePipelineHandle filmSimPipeline_;
+    rhi::BufferHandle filmSimConstants_[3]{};
+    rhi::BufferHandle filmBuf_[2]{};
+    rhi::BindGroupHandle filmSimGroups_[3][2]{};
+    int curFilm_{0};
+    float lastSimTime_{-1.0F};
+    std::array<Float3, kMaxFilmSlots> prevSlotVel_{};
+    std::array<float, kMaxFilmSlots> prevSlotSeed_{};
+
     rhi::BufferHandle sphereVertices_;
     rhi::BufferHandle sphereIndices_;
     std::uint32_t sphereIndexCount_{};

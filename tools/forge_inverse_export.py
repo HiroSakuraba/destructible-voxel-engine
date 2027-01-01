@@ -93,6 +93,8 @@ def geometry(folder, s, r, exe, choices):
             None if s.mode in SHADOWS else s.depth,
         )
     if polygon or voxel or (stl and relief):
+        if not exe.is_file() and exe.suffix == "" and exe.with_suffix(".exe").is_file():
+            exe = exe.with_suffix(".exe")
         if not exe.is_file():
             raise ValueError(
                 "Build dve_inverse_export beside dve_optics for native geometry."

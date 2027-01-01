@@ -171,7 +171,7 @@ int main(int argc, char **argv) try {
     optics::Bytes solid;
     if (part && (relief || printPlate))
         throw std::runtime_error("Invalid workpiece flags");
-    if (voxel || (polygon && !relief)) {
+    if (voxel || ((polygon || printPlate) && !relief)) {
         solid.resize(n * n * n);
         read_cells("solid.raw", solid);
         if (*std::max_element(solid.begin(), solid.end()) > (part ? 3 * manufacturing::materials : 1))

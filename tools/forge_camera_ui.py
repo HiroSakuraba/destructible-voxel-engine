@@ -74,8 +74,13 @@ class Library:
                 w=tk.Entry(self.left,textvariable=v,bg=BG,fg=INK,insertbackground=INK,font=("Segoe UI",11))
                 w.bind("<KeyRelease>",lambda _:self.draw())
             w.grid(row=row,column=1,sticky="ew",pady=5)
-        field("lens","Lens","nikon-z-58f095-noct",dict(self.lensnames))
-        field("stack","Sensor stack","nikon-z6-teardown-v1",{AIR:AIR,REAR:REAR,**{k:s["name"]+" / "+s["kind"] for k,s in d["stacks"].items()}})
+        lens_dict=dict(self.lensnames)
+        default_lens="nikon-z-58f095-noct" if "nikon-z-58f095-noct" in lens_dict else next(iter(lens_dict),"")
+        if not lens_dict:lens_dict={"":"No lenses in catalog"}
+        stack_dict={AIR:AIR,REAR:REAR,**{k:s["name"]+" / "+s["kind"] for k,s in d["stacks"].items()}}
+        default_stack="nikon-z6-teardown-v1" if "nikon-z6-teardown-v1" in stack_dict else AIR
+        field("lens","Lens",default_lens,lens_dict)
+        field("stack","Sensor stack",default_stack,stack_dict)
         field("response","RGB sensitivity",GENERIC,{x:x for x in [GENERIC,*d["responses"]]})
         photo=sorted(d["spectra"],key=lambda k:(not d["spectra"][k]["photo"],k))
         field("external","External filter",CLEAR,{CLEAR:CLEAR,**{x:x for x in photo}})
@@ -226,8 +231,9 @@ class Library:
         folder=project or filedialog.askdirectory(parent=self.win,title="Select a DVE project")
         if not folder:return
         import tempfile
-        with tempfile.NamedTemporaryFile(dir=self.root/"CameraData",suffix=".dvecam",delete=False) as f:
-            path=Path(f.name)
+        temp_dir=Path(tempfile.gettempdir())/"dve_forge_camera"
+        temp_dir.mkdir(parents=True,exist_ok=True)
+        path=temp_dir/"active_profile.dvecam"
         save_profile(path,self.result)
         args=[str(self.player),"--renderer","vulkan","--project",str(folder),"--camera-profile",str(path)]
         mode=self.caustics.get().lower()
@@ -253,8 +259,8 @@ class Library:
         fields=[]
         for name,values in [
                 ("Instrument",["Microscope","EUV mirror study / NA 0.33","EUV mirror study / NA 0.55"]),
-                ("Objective",[x["manufacturer"]+" / "+x["name"] for x in self.data["objectives"]]),
-                ("Filter reference",[x["manufacturer"]+" / "+x["name"] for x in self.data["microscopyFilters"]]),
+                ("Objective",[x["manufacturer"]+" / "+x["name"] for x in self.data.get("objectives",[])] or ["None"]),
+                ("Filter reference",[x["manufacturer"]+" / "+x["name"] for x in self.data.get("microscopyFilters",[])] or ["None"]),
                 ("Microscope wavelength (nm)",["532","405","450","488","561","638"]),
                 ("EUV reflections",[str(x) for x in range(1,13)])]:
             label(left,name).pack(anchor="w")
@@ -275,11 +281,13 @@ class Library:
                 nm,na,span=13.5,(.33,.55)[euv-1],600
                 info.configure(text=f"13.5 nm   /   reflective optics in vacuum\nAssumed 70% reflectance per mirror.\n{int(count.get())} reflections transmit up to {100*.7**int(count.get()):.2f}% in this model.\n\nIllustrative circular pupil. No production scanner prescription or mask process model.")
             else:
-                spec=self.data["objectives"][obj.current()]["specs"]
-                filt=self.data["microscopyFilters"][fil.current()]["specs"]
+                objectives=self.data.get("objectives",[])
+                filters=self.data.get("microscopyFilters",[])
+                spec=objectives[obj.current()]["specs"] if 0<=obj.current()<len(objectives) else {}
+                filt=filters[fil.current()]["specs"] if 0<=fil.current()<len(filters) else {}
                 info.configure(text="  /  ".join(str(spec.get(k,"unknown")) for k in ("Magnification","NA","Immersion","Working distance"))+"\n\n"+"\n".join(f"{k}   {v}" for k,v in list(filt.items())[:4])+"\nFilter specifications are for reference only.")
-                match=re.search(r"[0-9]+(?:[.][0-9]+)?",spec.get("NA",""))
-                if not match:
+                match=re.search(r"[0-9]+(?:[.][0-9]+)?",str(spec.get("NA") or ""))
+                if not match or float(match.group(0))<=0:
                     self.lab_image.configure(image="",text="NA unavailable for this objective")
                     self.lab_text.configure(text="")
                     return

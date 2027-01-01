@@ -85,8 +85,11 @@ void gpu_fit_levels(dve::render::PolygonTextureMipChain& chain) {
         const auto group=device.create_bind_group(gd,&error);
         require(bool(group));
         const auto cmd=device.begin_commands(QueueKind::Compute,"inverse alpha",&error);
-        require(cmd && device.bind_compute_bind_group(cmd,0,group,&error) &&
-                device.dispatch(cmd,pipe,(mip.width+7)/8,(mip.height+7)/8,1,&error));
+        require(cmd &&
+                device.transition_buffer(cmd,b,ResourceState::ShaderRead,ResourceState::ShaderWrite,&error) &&
+                device.bind_compute_bind_group(cmd,0,group,&error) &&
+                device.dispatch(cmd,pipe,(mip.width+7)/8,(mip.height+7)/8,1,&error) &&
+                device.transition_buffer(cmd,b,ResourceState::ShaderWrite,ResourceState::ShaderRead,&error));
         const auto fence=device.submit(cmd,&error);
         require(fence && device.wait(fence,&error));
         require(device.read_buffer(b,0,std::as_writable_bytes(std::span(out)),&error));

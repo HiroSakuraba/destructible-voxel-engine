@@ -179,10 +179,16 @@ bool FinishPass::record(const PlayerRenderView& view, const FinishFrame& frame, 
     if (slot.rowBytes < bytes || !slot.rows) {
         device_->before_reuse();
         for (auto& g : slot.groups) if (g) { (void)device_->destroy_bind_group(g, &ignored); g = {}; }
+        slot.boundVolumeView = {};
         if (slot.rows) (void)device_->destroy_buffer(slot.rows, &ignored);
         slot.rowBytes = std::max<std::size_t>(bytes + bytes / 2U, 4096U);
         if (!(slot.rows = device_->create_buffer({slot.rowBytes, rhi::BufferUsage::Storage, rhi::MemoryDomain::Upload, "player water rows", rhi::ResourceState::ShaderRead}, error))) return false;
+    } else if (!(slot.boundVolumeView == frame.volumeView)) {
+        // RTP volume view can be lazily created or recreated after FinishPass already bound rcDummyView_.
+        device_->before_reuse();
+        for (auto& g : slot.groups) if (g) { (void)device_->destroy_bind_group(g, &ignored); g = {}; }
     }
+    slot.boundVolumeView = frame.volumeView;
     if (bytes > 0U && !device_->write_buffer(slot.rows, 0U, std::as_bytes(std::span(rows_)), error)) return false;
 
     using rhi::ResourceState;

@@ -52,12 +52,18 @@ def reflection(n,w,coat):
     return (a*a+b*b+cross)/(1+(a*b)**2+cross)
 
 def defaults(lens):
-    c=lens["catalog"]
+    c=lens.get("catalog",{})
     def values(key):
-        item=c.get(key,{})
+        item=c.get(key) or {}
         v=item.get("marketing") or item.get("design")
-        return v[0] if isinstance(v,list) else v
-    return abs(values("focalLengthMm")),values("fNumber") or 2.8
+        if isinstance(v,list):
+            v=v[0] if v else None
+        return v
+    focal=values("focalLengthMm")
+    if focal is None:
+        focal=50.0
+    fnum=values("fNumber") or 2.8
+    return abs(float(focal)),float(fnum)
 
 GENERIC="Generic RGB"
 REAR="Lens rear plates"
@@ -72,9 +78,9 @@ def lens_path(item,glasses):
             path.append((1.,{},0))
             continue
         code=re.match(r"([A-Za-z0-9.-]+) \((OHARA|HOYA|HIKARI|SCHOTT|SUMITA|CDGM)\b",
-                      e.get("glass",""),re.I)
+                      e.get("glass") or "",re.I)
         g=glasses.get(code[2].lower()+"/"+code[1],{}) if code else {}
-        path.append((max(1,e["nd"]),g,max(0,s.get("d",0))))
+        path.append((max(1,e.get("nd") or 1.0),g,max(0,s.get("d") or 0)))
     return path
 
 def bake(data,lens,stack,glass,external,coat,focal,aperture,height,mm,ev,diffusion,response=GENERIC,films=None):
@@ -143,10 +149,11 @@ def bake(data,lens,stack,glass,external,coat,focal,aperture,height,mm,ev,diffusi
         prev=1.
         for nd,g,thick in path:
             n=index(g,w) or nd
-            if min(prev,n)==1:
-                t*=1-surface(max(prev,n),w)
-            elif coat!=COATS[0]:
-                t*=1-((prev-n)/(prev+n))**2
+            if abs(prev-n)>1e-9:
+                if min(prev,n)==1:
+                    t*=1-surface(max(prev,n),w)
+                elif coat!=COATS[0]:
+                    t*=1-((prev-n)/(prev+n))**2
             if thick:
                 k=sample(g.get("k",[]),w)
                 if k is not None:t*=math.exp(-4*math.pi*max(0,k)*thick*1e6/w)
@@ -165,6 +172,8 @@ def bake(data,lens,stack,glass,external,coat,focal,aperture,height,mm,ev,diffusi
             weight=max(0,sample(channels[i],w) or 0) if channels else math.exp(-.5*((w-centre)/sigma)**2)
             rgb[i]+=t*weight
             weights[i]+=weight
+    if any(z<=0 for z in weights):
+        raise ValueError("Selected RGB sensitivity has zero weight across 400 to 700 nm.")
     gains=[v/z*(2.8/aperture)**2*2**ev for v,z in zip(rgb,weights)]
     if max(gains)>64:raise ValueError("Gain above 64. Reduce EV or stop down.")
     return dict(settings=settings,verticalRadians=fov,gains=gains,transmission=curve,warnings=sorted(warnings))

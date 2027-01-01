@@ -27,6 +27,10 @@ assert check(external="ND")["gains"]==[.25]*3
 assert check(aperture=5.6)["gains"]==[.25]*3
 assert check(focal=100)["verticalRadians"]<check()["verticalRadians"]
 assert math.isclose(check(coat=COATS[1])["gains"][0],.96**2)
+# Air-to-air dummy stops (prev == n == 1.0) must not lose ~9.7% under MgF2 coating.
+air_data=dict(lenses={"stop":{"catalog":{},"elements":[],"surfaces":[{},{}]}},spectra={},glasses={})
+air_res=bake(air_data,**{**args,"lens":"stop","coat":COATS[2]})
+assert all(math.isclose(v,1.0,rel_tol=1e-9) for v in air_res["transmission"])
 for value in [0,float("nan"),float("inf")]:
     try:check(focal=value)
     except ValueError:pass

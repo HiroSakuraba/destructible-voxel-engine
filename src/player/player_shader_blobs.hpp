@@ -79,5 +79,6 @@ namespace dve::player::shader_blobs {
 [[nodiscard]] std::span<const std::byte> atmosphere_sky_irradiance() noexcept;
 [[nodiscard]] std::span<const std::byte> player_bubble_vs() noexcept;
 [[nodiscard]] std::span<const std::byte> player_bubble_ps() noexcept;
+[[nodiscard]] std::span<const std::byte> player_bubble_film_cs() noexcept;
 [[nodiscard]] std::span<const std::byte> player_restir_gi_ps() noexcept;
 } // namespace dve::player::shader_blobs

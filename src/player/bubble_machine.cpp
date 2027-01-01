@@ -287,7 +287,20 @@ void BubbleMachineScene::clear_bubbles() {
     rebuild_render_lists();
 }
 
+std::optional<std::uint32_t> BubbleMachineScene::alloc_fluid_slot() const noexcept {
+    bool used[kMaxFluidSlots]{};
+    for (const SimBubble& b : simBubbles_) {
+        if (b.fluidSlot < kMaxFluidSlots) used[b.fluidSlot] = true;
+    }
+    for (std::uint32_t slot = 0U; slot < kMaxFluidSlots; ++slot) {
+        if (!used[slot]) return slot;
+    }
+    return std::nullopt;
+}
+
 void BubbleMachineScene::spawn_hero_bubble(const HeroSpawn& s) {
+    const std::optional<std::uint32_t> slot = alloc_fluid_slot();
+    if (!slot) return; // all 32 film slots live; a hero must not steal one
     SimBubble b;
     b.ringPos = s.ringPos;
     b.pos = {s.ringPos.x + 0.025F, s.ringPos.y, s.ringPos.z};
@@ -301,12 +314,15 @@ void BubbleMachineScene::spawn_hero_bubble(const HeroSpawn& s) {
     b.thickMul = s.thicknessScale;
     b.wobble = 1.65F;
     b.maxAge = 8.0F;
+    b.fluidSlot = *slot;
+    b.fluidGeneration = nextFluidGeneration_++;
     simBubbles_.push_back(b);
     rebuild_render_lists();
 }
 
 void BubbleMachineScene::spawn_random_bubble() {
-    if (simBubbles_.size() >= 48U) return;
+    const std::optional<std::uint32_t> slot = alloc_fluid_slot();
+    if (!slot) return;
     const float r = (0.105F + std::pow(next_rand01(), 1.25F) * 0.20F) * config_.bubbleSize;
     const float speed = (1.10F + next_rand01() * 0.85F) * config_.blowerSpeed;
     SimBubble b;
@@ -322,6 +338,8 @@ void BubbleMachineScene::spawn_random_bubble() {
     b.phase = next_rand01() * kTwoPi;
     b.wobble = 1.55F + next_rand01() * 0.45F;
     b.thickMul = 0.76F + next_rand01() * 0.58F;
+    b.fluidSlot = *slot;
+    b.fluidGeneration = nextFluidGeneration_++;
     simBubbles_.push_back(b);
 }
 
@@ -348,6 +366,10 @@ void BubbleMachineScene::seed_stream() {
         b.phase = next_rand01() * kTwoPi;
         b.wobble = 0.60F + (1.0F - f) * 0.65F;
         b.thickMul = 0.72F + next_rand01() * 0.64F;
+        const std::optional<std::uint32_t> slot = alloc_fluid_slot();
+        if (!slot) break;
+        b.fluidSlot = *slot;
+        b.fluidGeneration = nextFluidGeneration_++;
         simBubbles_.push_back(b);
     }
     rebuild_render_lists();
@@ -509,7 +531,8 @@ void BubbleMachineScene::rebuild_render_lists() {
         }
     }
 
-    for (const SimBubble& b : simBubbles_) {
+    for (std::size_t idx = 0U; idx < simBubbles_.size(); ++idx) {
+        const SimBubble& b = simBubbles_[idx];
         SoapBubbleInstance g;
         g.center = b.pos;
         g.radius = b.radius;
@@ -526,6 +549,23 @@ void BubbleMachineScene::rebuild_render_lists() {
             ? std::max(0.0F, 0.36F - b.pinchAge * 0.45F) * 0.55F
             : 0.25F + 0.45F * std::min(1.0F, b.age / std::max(0.08F, b.pinchDur));
         g.flatDisc = false;
+        g.fluidSlot = b.fluidSlot;
+        g.fluidGeneration = b.fluidGeneration;
+
+        // Detect closest touching bubble for Plateau double-bubble shared contact wall flattening
+        float bestOverlap = 0.0F;
+        for (std::size_t j = 0U; j < simBubbles_.size(); ++j) {
+            if (j == idx) continue;
+            const SimBubble& o = simBubbles_[j];
+            const float dx = o.pos.x - b.pos.x, dy = o.pos.y - b.pos.y, dz = o.pos.z - b.pos.z;
+            const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+            const float overlap = (b.radius + o.radius) - dist;
+            if (overlap > bestOverlap) {
+                bestOverlap = overlap;
+                g.neighborCenter = o.pos;
+                g.neighborRadius = o.radius;
+            }
+        }
         gpuBubbles_.push_back(g);
     }
 

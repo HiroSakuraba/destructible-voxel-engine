@@ -5,6 +5,7 @@
 // thin-shell soap bubbles), and WaterSprayEffects (pinch-off & pop micro-droplets) for
 // VulkanPlayerRenderer's native GPU BubblePass.
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 #include "dve/player/player_renderer.hpp"
@@ -63,6 +64,8 @@ private:
         float wobble{1.5F};
         float thickMul{1.0F};
         bool pinched{false};
+        std::uint32_t fluidSlot{0U};
+        std::uint32_t fluidGeneration{0U};
     };
 
     struct Droplet {
@@ -75,6 +78,10 @@ private:
 
     void build_meshes();
     void rebuild_render_lists();
+    // Lowest fluid slot no live bubble holds, or nothing when all kMaxFluidSlots are taken.
+    // Bubbles expire out of order, so a round-robin counter would hand a living bubble's
+    // slot to a new spawn and the two would overwrite each other's film state.
+    [[nodiscard]] std::optional<std::uint32_t> alloc_fluid_slot() const noexcept;
     void spawn_random_bubble();
     void emit_pinch_droplets(Float3 at, Float3 baseVel);
     void emit_pop_droplets(const SimBubble& b);
@@ -86,6 +93,7 @@ private:
     float wheelAngle_{1.47F};
     float fanAngle_{0.0F};
     float spawnAccum_{0.0F};
+    std::uint32_t nextFluidGeneration_{1U};
 
     // Static & moving procedural CookedPolygonAssets owned by the scene.
     CookedPolygonAsset groundAsphalt_;
@@ -108,6 +116,7 @@ private:
     // Indices into renderObjects_ for animated parts (fan blades + rotating wheel/wands)
     std::size_t fanStartIndex_{};
     std::size_t wheelStartIndex_{};
+    static constexpr std::uint32_t kMaxFluidSlots = 32U;
     static constexpr std::size_t kFanBlades = 6U;
     static constexpr std::size_t kWandCount = 10U;
     static constexpr float kMachineX = -0.82F;

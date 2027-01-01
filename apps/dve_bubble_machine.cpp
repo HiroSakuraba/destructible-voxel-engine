@@ -83,17 +83,17 @@ int main(int argc, char** argv) {
 
     RenderEnvironment& env = view.environment;
     env.skyMode = SkyMode::Physical;
-    const float sunEl = 22.0F * std::numbers::pi_v<float> / 180.0F;
-    const float sunAz = -0.68F;
+    const float sunEl = 40.0F * std::numbers::pi_v<float> / 180.0F;
+    const float sunAz = 0.52F;
     env.sunDirection = {std::sin(sunAz) * std::cos(sunEl), std::sin(sunEl), std::cos(sunAz) * std::cos(sunEl)};
-    env.sunColor = {1.0F, 0.91F, 0.78F};
-    env.sunIntensity = 5.2F;
-    env.exposure = 1.0F;
+    env.sunColor = {1.0F, 0.95F, 0.88F};
+    env.sunIntensity = 6.5F;
+    env.exposure = 1.05F;
     env.shadowMode = ShadowMode::Soft;
-    env.shadowStrength = 0.85F;
-    env.bloomIntensity = 0.22F;
-    env.bloomRadius = 10.0F;
-    env.bloomThreshold = 1.25F;
+    env.shadowStrength = 0.88F;
+    env.bloomIntensity = 0.30F;
+    env.bloomRadius = 12.0F;
+    env.bloomThreshold = 1.10F;
 
     const float dt = (1.0F / static_cast<float>(std::max(fps, 1U))) * slowmo;
     double totalMs = 0.0;
@@ -129,25 +129,27 @@ int main(int argc, char** argv) {
         const float u = frames > 1U ? static_cast<float>(f) / static_cast<float>(frames - 1U) : 0.0F;
         const float ease = u * u * (3.0F - 2.0F * u);
         if (macroMode) {
-            const float yaw = 0.28F - ease * 0.22F;
-            const float pitch = 0.06F + std::sin(u * std::numbers::pi_v<float>) * 0.03F;
-            const float dist = 0.88F + ease * 0.48F;
-            const Float3 target{-0.14F + ease * 0.44F, 0.90F + ease * 0.08F, 0.0F};
+            // Look slightly downward (~22 deg) so the transparent bubbles sit against dark
+            // sunlit asphalt & shadowed foliage while mirroring bright blue sky + solar disc!
+            const float yaw = 0.34F - ease * 0.26F;
+            const float pitch = 0.38F - std::sin(u * std::numbers::pi_v<float>) * 0.04F;
+            const float dist = 0.82F + ease * 0.44F;
+            const Float3 target{-0.10F + ease * 0.44F, 0.88F + ease * 0.08F, 0.0F};
             view.camera.target = target;
             view.camera.position = {
                 target.x + dist * std::cos(pitch) * std::sin(yaw),
-                std::max(0.22F, target.y + dist * std::sin(pitch)),
+                std::max(0.32F, target.y + dist * std::sin(pitch)),
                 target.z + dist * std::cos(pitch) * std::cos(yaw),
             };
         } else {
             const float yaw = 0.52F - ease * 0.24F;
-            const float pitch = 0.16F;
-            const float dist = 3.65F + ease * 0.65F;
-            const Float3 target{0.35F + ease * 0.55F, 0.95F, 0.0F};
+            const float pitch = 0.32F;
+            const float dist = 3.40F + ease * 0.55F;
+            const Float3 target{0.35F + ease * 0.55F, 0.90F, 0.0F};
             view.camera.target = target;
             view.camera.position = {
                 target.x + dist * std::cos(pitch) * std::sin(yaw),
-                std::max(0.25F, target.y + dist * std::sin(pitch)),
+                std::max(0.35F, target.y + dist * std::sin(pitch)),
                 target.z + dist * std::cos(pitch) * std::cos(yaw),
             };
         }

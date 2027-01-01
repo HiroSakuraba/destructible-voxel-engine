@@ -1,0 +1,22 @@
+DVE_GAME 1
+# Wave 5 Showcase: OpenPBR Surface gallery, live ReSTIR GI, and Deformable Ground weather.
+name=Wave 5 OpenPBR + ReSTIR Showcase
+version=0.1.0
+entryScene=scenes/main.dvoxscene.json
+startupScript=scripts/main.lua
+settings=game_settings.txt
+camera=0.4,2.1,5.6 -> 0.0,0.9,0.0
+bind.sun_left=key:q
+bind.sun_right=key:e
+bind.sun_up=key:x
+bind.sun_down=key:z
+bind.sun_reset=key:r
+bind.ao_view=key:t
+bind.ground_dry=key:1
+bind.ground_rain=key:2
+bind.ground_storm=key:3
+bind.ground_snow=key:4
+bind.ground_thaw=key:5
+bind.camera_mount=key:c
+bind.fireworks_burst=key:f
+bind.cloth_gust=key:k

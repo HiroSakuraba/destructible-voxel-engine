@@ -52,6 +52,8 @@
 #include "dve/render/environment_lighting_gpu.hpp"
 #include "dve/render/local_light_probes_gpu.hpp"
 #include "dve/render/live_environment_renderer.hpp"
+#include "dve/render/openpbr_restir_gpu_executor.hpp"
+#include "dve/render/water_whitewater_gpu_executor.hpp"
 #include "dve/render/mesh_rhi_mirror.hpp"
 #include "dve/render/scene_voxel_grid.hpp"
 #include "dve/render/voxel_surface_mesher.hpp"
@@ -489,6 +491,8 @@ public:
         voxelMeshes_.clear(); sharedVoxelMeshes_.clear(); visualLods_.clear();
         polygonMeshes_.clear();
         foliage_.reset();
+        restirExecutor_.reset();
+        whitewaterExecutor_.reset();
         fog_.reset(); wetMap_.reset(); lightning_.reset(); hudPass_.reset(); screenShadows_.reset(); virtualShadows_.reset(); bakedShadows_.reset(); stencilShadows_.reset(); rayShadows_.reset(); effects_.reset(); finish_.reset();
         destroy_targets();
         for (auto p : {aaPipeline_, aaCopyOffscreen_, aaCopySwapchain_}) if (p) (void)device_->destroy_graphics_pipeline(p, &ignored);
@@ -1438,6 +1442,20 @@ public:
         if ((aoOn || giTraced || contactOn || screenShadowsOn) &&
             !record_screen_passes(environment, camera, constants, plan, aoOn, aoTraced, giTraced, giCascades, error))
             return stage_failed("ambient occlusion / indirect light", error);
+        // ReSTIR is an opt-in synthetic-probe boost layered on traced GI; it must still honor
+        // the environment GI switch/intensity (NaN intensity fails the > 0 test, so no dispatch).
+        if (options_.globalIllumination == PlayerGlobalIlluminationMode::ReSTIRPathTrace &&
+            environment.globalIlluminationMode != GlobalIlluminationMode::Off &&
+            environment.globalIlluminationIntensity > 0.0F &&
+            !record_restir_pass(view, environment, camera, constants, error))
+            return stage_failed("ReSTIR path trace GI", error);
+        // Whitewater output is not composited into the frame yet and the executor fence-waits,
+        // so it stays off unless explicitly enabled as a diagnostic dispatch.
+        const char* whitewaterFx = std::getenv("DVE_WHITEWATER_FX");
+        if (whitewaterFx && std::strcmp(whitewaterFx, "0") != 0 &&
+            (view.ocean != nullptr || view.ground != nullptr) &&
+            !record_whitewater_pass(view, environment, camera, error))
+            return stage_failed("Water/snow whitewater FX", error);
         const bool fieldFresh = screenShadowsOn && environment.fieldShadowMeters > 0.0F;
         if (screenShadowsOn) {
             if (!screenShadows_) { screenShadows_ = std::make_unique<ScreenShadowPass>(*device_); }
@@ -2463,6 +2481,211 @@ public:
         device_->before_reuse();
         render::LiveEnvironmentFrameStats unused; const bool drawn = render::record_live_environment_frame(*device_, lighting_, plan, atlas_, live_, pass, unused, nullptr, error);
         device_->before_reuse(); return drawn;
+    }
+
+    bool record_restir_pass(const PlayerRenderView& view, const RenderEnvironment& environment,
+                            const CameraFrame& camera, std::span<std::byte> frameConstants, std::string* error) {
+        const auto spirv = shader_blobs::openpbr_restir_shade_cs();
+        if (spirv.empty() || draws_.empty()) return true;
+        constexpr std::uint32_t kMaxRestirProbes = 256U;
+        if (!restirExecutor_) {
+            restirExecutor_ = std::make_unique<render::OpenPbrRestirGpuExecutor>(*device_);
+            if (!restirExecutor_->initialize(kMaxRestirProbes, spirv, error)) {
+                restirExecutor_.reset();
+                return false;
+            }
+            restirSeeded_ = false;
+        }
+        const auto t0 = Clock::now();
+        restirInputs_.clear();
+        const std::size_t maxDraws = std::min<std::size_t>(draws_.size(), static_cast<std::size_t>(kMaxRestirProbes));
+        restirInputs_.reserve(maxDraws);
+        const Float3 sunDir = unit(environment.sunDirection, {0.4F, 0.85F, 0.34F});
+        for (std::size_t i = 0U; i < maxDraws; ++i) {
+            const render::LivePolygonDraw& d = draws_[i];
+            const auto& m = d.objectToWorld;
+            Float3 localCenter{0.0F, 0.0F, 0.0F};
+            if (d.asset != nullptr) {
+                localCenter = {
+                    0.5F * (d.asset->bounds.minimum.x + d.asset->bounds.maximum.x),
+                    0.5F * (d.asset->bounds.minimum.y + d.asset->bounds.maximum.y),
+                    0.5F * (d.asset->bounds.minimum.z + d.asset->bounds.maximum.z),
+                };
+            }
+            const Float3 wp{
+                m[0] * localCenter.x + m[4] * localCenter.y + m[8] * localCenter.z + m[12],
+                m[1] * localCenter.x + m[5] * localCenter.y + m[9] * localCenter.z + m[13],
+                m[2] * localCenter.x + m[6] * localCenter.y + m[10] * localCenter.z + m[14],
+            };
+            const Float3 viewVec = unit({camera.position.x - wp.x, camera.position.y - wp.y, camera.position.z - wp.z},
+                                        {0.0F, 0.0F, 1.0F});
+            const Float3 nrm = viewVec.y >= 0.0F ? Float3{0.0F, 1.0F, 0.0F} : unit({viewVec.x, 0.5F, viewVec.z}, {0.0F, 1.0F, 0.0F});
+            const Float3 tan = unit({1.0F - nrm.x * nrm.x, -nrm.x * nrm.y, -nrm.x * nrm.z}, {1.0F, 0.0F, 0.0F});
+            render::OpenPbrShadeInputGpu in{};
+            in.worldPosRoughness[0] = wp.x;
+            in.worldPosRoughness[1] = wp.y;
+            in.worldPosRoughness[2] = wp.z;
+            in.worldPosRoughness[3] = 0.35F;
+            in.normalMetalness[0] = nrm.x;
+            in.normalMetalness[1] = nrm.y;
+            in.normalMetalness[2] = nrm.z;
+            in.normalMetalness[3] = 0.10F;
+            in.tangentCoat[0] = tan.x;
+            in.tangentCoat[1] = tan.y;
+            in.tangentCoat[2] = tan.z;
+            in.tangentCoat[3] = 0.15F;
+            in.viewFuzz[0] = viewVec.x;
+            in.viewFuzz[1] = viewVec.y;
+            in.viewFuzz[2] = viewVec.z;
+            in.viewFuzz[3] = 0.05F;
+            in.baseColorThinFilm[0] = std::clamp(environment.groundColor.x * 1.4F + 0.25F, 0.08F, 0.95F);
+            in.baseColorThinFilm[1] = std::clamp(environment.groundColor.y * 1.4F + 0.25F, 0.08F, 0.95F);
+            in.baseColorThinFilm[2] = std::clamp(environment.groundColor.z * 1.4F + 0.25F, 0.08F, 0.95F);
+            in.baseColorThinFilm[3] = 0.0F;
+            in.uvFootprint[0] = static_cast<float>(i % 16U) / 16.0F;
+            in.uvFootprint[1] = static_cast<float>(i / 16U) / 16.0F;
+            in.uvFootprint[2] = 0.02F;
+            restirInputs_.push_back(in);
+        }
+        if (!restirSeeded_) {
+            std::vector<render::ReSTIRReservoirGpu> seeds(restirInputs_.size());
+            const float sunLum = std::max(0.25F, environment.sunIntensity);
+            for (std::size_t i = 0U; i < seeds.size(); ++i) {
+                auto& s = seeds[i];
+                s.samplePosition[0] = restirInputs_[i].worldPosRoughness[0] + sunDir.x * 10.0F;
+                s.samplePosition[1] = restirInputs_[i].worldPosRoughness[1] + sunDir.y * 10.0F;
+                s.samplePosition[2] = restirInputs_[i].worldPosRoughness[2] + sunDir.z * 10.0F;
+                s.sampleSourcePdf = 1.0F;
+                s.sampleNormal[0] = -sunDir.x;
+                s.sampleNormal[1] = -sunDir.y;
+                s.sampleNormal[2] = -sunDir.z;
+                s.samplePrimitiveId = static_cast<std::uint32_t>(i + 1U);
+                s.sampleRadiance[0] = environment.sunColor.x * sunLum + environment.skyColor.x * 0.35F;
+                s.sampleRadiance[1] = environment.sunColor.y * sunLum + environment.skyColor.y * 0.35F;
+                s.sampleRadiance[2] = environment.sunColor.z * sunLum + environment.skyColor.z * 0.35F;
+                s.targetPdf = std::max(0.1F, 0.2126F * s.sampleRadiance[0] + 0.7152F * s.sampleRadiance[1] + 0.0722F * s.sampleRadiance[2]);
+                s.weightSum = s.targetPdf;
+                s.W = 1.0F;
+                s.M = 1U;
+            }
+            if (!restirExecutor_->seed_reservoirs(seeds, error)) return false;
+            restirSeeded_ = true;
+        }
+        render::OpenPbrRestirGpuParams params{};
+        params.cameraPosition = camera.position;
+        params.radianceCacheCellSize = 0.25F;
+        params.sunDirection = sunDir;
+        params.sunIntensity = std::max(0.0F, environment.sunIntensity);
+        params.enableFractalDither = false;
+        params.minSpp = 1U;
+        params.maxSpp = std::clamp(options_.globalIlluminationRays / 8U, 1U, 8U);
+        render::OpenPbrRestirGpuReadback readback{};
+        if (!restirExecutor_->execute(restirInputs_, params, &readback, error)) return false;
+        // Feed live GPU ReSTIR bounced irradiance back into the scene's indirect lighting constants
+        // and virtual bounce point lights (when no volumetric plume lamps occupy that slot).
+        if (!readback.radianceAndDither.empty() &&
+            frameConstants.size() >= render::kLivePointLightsOffset + sizeof(render::GpuLivePointLights)) {
+            float avgLum = 0.0F;
+            std::size_t validCount = 0U;
+            for (const auto& r : readback.radianceAndDither) {
+                if (std::isfinite(r[0]) && std::isfinite(r[1]) && std::isfinite(r[2])) {
+                    avgLum += 0.2126F * std::max(0.0F, r[0]) + 0.7152F * std::max(0.0F, r[1]) +
+                              0.0722F * std::max(0.0F, r[2]);
+                    ++validCount;
+                }
+            }
+            if (validCount > 0U) {
+                avgLum /= static_cast<float>(validCount);
+                const float boost = std::clamp(1.0F + avgLum * 0.22F, 1.0F, 1.45F);
+                float iblStrength = 0.0F;
+                std::memcpy(&iblStrength, frameConstants.data() + 17U * sizeof(float), sizeof(float));
+                iblStrength *= boost;
+                std::memcpy(frameConstants.data() + 17U * sizeof(float), &iblStrength, sizeof(float));
+            }
+            if (view.rtpVolume == nullptr && !traced_.lamps) {
+                render::GpuLivePointLights bounceLamps{};
+                const std::size_t maxBounce = std::min<std::size_t>(
+                    4U, std::min(readback.radianceAndDither.size(), restirInputs_.size()));
+                std::size_t emitted = 0U;
+                for (std::size_t i = 0U; i < maxBounce; ++i) {
+                    const auto& rad = readback.radianceAndDither[i];
+                    if (!std::isfinite(rad[0]) || !std::isfinite(rad[1]) || !std::isfinite(rad[2])) continue;
+                    const float giScale = std::min(environment.globalIlluminationIntensity, 1.0F);
+                    const float r = std::clamp(rad[0] * 0.30F * giScale, 0.0F, 2.5F);
+                    const float g = std::clamp(rad[1] * 0.30F * giScale, 0.0F, 2.5F);
+                    const float b = std::clamp(rad[2] * 0.30F * giScale, 0.0F, 2.5F);
+                    if (r + g + b <= 1.0e-4F) continue;
+                    const auto& wp = restirInputs_[i].worldPosRoughness;
+                    bounceLamps.positionRadius[emitted] = {wp[0], wp[1] + 0.45F, wp[2], 6.0F};
+                    bounceLamps.intensity[emitted] = {r, g, b, 0.0F};
+                    ++emitted;
+                }
+                if (emitted > 0U) {
+                    bounceLamps.count[0] = static_cast<float>(emitted);
+                    std::memcpy(frameConstants.data() + render::kLivePointLightsOffset, &bounceLamps, sizeof(bounceLamps));
+                }
+            }
+        }
+        stats_.restirSamplesDispatched = restirInputs_.size();
+        stats_.restirMilliseconds = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+        return true;
+    }
+
+    bool record_whitewater_pass(const PlayerRenderView& view, const RenderEnvironment& environment,
+                                const CameraFrame& camera, std::string* error) {
+        const auto spirv = shader_blobs::water_whitewater_fx_cs();
+        if (spirv.empty()) return true;
+        constexpr std::uint32_t kMaxWaterSamples = 256U;
+        if (!whitewaterExecutor_) {
+            whitewaterExecutor_ = std::make_unique<render::WaterWhitewaterGpuExecutor>(*device_);
+            if (!whitewaterExecutor_->initialize(kMaxWaterSamples, spirv, error)) {
+                whitewaterExecutor_.reset();
+                return false;
+            }
+        }
+        const auto t0 = Clock::now();
+        whitewaterSamples_.clear();
+        const bool oceanMode = view.ocean != nullptr;
+        constexpr std::uint32_t kGridSide = 8U;
+        whitewaterSamples_.reserve(kGridSide * kGridSide);
+        const float originX = camera.position.x;
+        const float originZ = camera.position.z;
+        for (std::uint32_t gz = 0U; gz < kGridSide; ++gz) {
+            for (std::uint32_t gx = 0U; gx < kGridSide; ++gx) {
+                const float ox = (static_cast<float>(gx) - 3.5F) * 0.75F;
+                const float oz = (static_cast<float>(gz) - 3.5F) * 0.75F;
+                render::WaterFxSampleGpu s{};
+                s.worldPosDepth[0] = originX + ox;
+                s.worldPosDepth[1] = 0.0F;
+                s.worldPosDepth[2] = originZ + oz;
+                s.worldPosDepth[3] = oceanMode ? 0.45F : (static_cast<float>((gx + gz) % 4U) * 0.25F);
+                s.flowFoamBubble[0] = 0.8F;
+                s.flowFoamBubble[1] = 0.25F;
+                s.flowFoamBubble[2] = oceanMode ? 0.55F : 0.15F;
+                s.flowFoamBubble[3] = oceanMode ? 0.40F : 0.0F;
+                s.baseColorWetness[0] = oceanMode ? 0.22F : 0.92F;
+                s.baseColorWetness[1] = oceanMode ? 0.46F : 0.94F;
+                s.baseColorWetness[2] = oceanMode ? 0.58F : 0.98F;
+                s.baseColorWetness[3] = oceanMode ? 0.75F : 0.20F;
+                whitewaterSamples_.push_back(s);
+            }
+        }
+        render::WaterWhitewaterGpuParams params{};
+        params.sunIrradiance = {
+            environment.sunColor.x * std::max(0.2F, environment.sunIntensity),
+            environment.sunColor.y * std::max(0.2F, environment.sunIntensity),
+            environment.sunColor.z * std::max(0.2F, environment.sunIntensity),
+        };
+        params.timeSeconds = static_cast<float>(oceanMode ? view.oceanTime : view.weatherSeconds);
+        params.viewDirection = unit(camera.forward, {0.0F, -0.35F, -0.93F});
+        params.lightDirection = unit(environment.sunDirection, {0.4F, 0.85F, 0.34F});
+        params.mode = oceanMode ? render::WaterWhitewaterGpuMode::WhitewaterAndWetRock
+                                : render::WaterWhitewaterGpuMode::SnowSparkleGlints;
+        params.snowCrystalDensity = 56.0F;
+        if (!whitewaterExecutor_->execute(whitewaterSamples_, params, nullptr, error)) return false;
+        stats_.whitewaterSamplesDispatched = whitewaterSamples_.size();
+        stats_.whitewaterMilliseconds = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+        return true;
     }
 
     // Depth pre-pass, then the screen-sized passes that read it: ambient occlusion (aoTexture_)
@@ -4365,6 +4588,11 @@ private:
     rhi::BufferHandle gridBuffer_{};
     std::unique_ptr<CrystalLightPass> crystalLight_;
     std::unique_ptr<CrystalPass> crystals_; // made when the first see-through crystal appears
+    std::unique_ptr<render::OpenPbrRestirGpuExecutor> restirExecutor_;
+    std::vector<render::OpenPbrShadeInputGpu> restirInputs_;
+    bool restirSeeded_{};
+    std::unique_ptr<render::WaterWhitewaterGpuExecutor> whitewaterExecutor_;
+    std::vector<render::WaterFxSampleGpu> whitewaterSamples_;
     bool crystalsFailed_{};
     std::size_t gridCapacity_{};
     bool gridUploaded_{};

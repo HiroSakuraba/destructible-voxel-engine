@@ -2175,6 +2175,12 @@ int run(int argc, char** argv) {
     if (lastStats.scatterTotal)
         std::cout << "scatter_resident=" << lastStats.scatterResident << " of " << lastStats.scatterTotal
                   << " gpu_mask=" << lastStats.scatterGpu << '\n';
+    if (lastStats.restirSamplesDispatched)
+        std::cout << "restir_samples=" << lastStats.restirSamplesDispatched
+                  << " restir_ms=" << format_ms(lastStats.restirMilliseconds) << '\n';
+    if (lastStats.whitewaterSamplesDispatched)
+        std::cout << "whitewater_samples=" << lastStats.whitewaterSamplesDispatched
+                  << " whitewater_ms=" << format_ms(lastStats.whitewaterMilliseconds) << '\n';
 
     if (plants)
         std::cout << "vegetation_copies=" << lastStats.vegetationCopies << " of " << plants->instance_count() << '\n'

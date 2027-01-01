@@ -1,5 +1,6 @@
 #include "dve/beam_lighting.hpp"
 #include "dve/editor_native.hpp"
+#include "dve/rgba8_png.hpp"
 #include "editor_native_long_job.hpp"
 #include "dve/editor_exact_cad.hpp"
 #include "dve/collision_convex_set.hpp"
@@ -2139,6 +2140,32 @@ void NativeEditorController::refresh_menu_state() noexcept {
             enabled(id, !playActive && workspace_.mode() == EditorMode::Edit, kCreatePolygonBlocked);
         enabled("material.studio_painter_undo", materialStudio_.can_undo(), "No Material Studio brush stroke to undo.");
         enabled("material.studio_painter_redo", materialStudio_.can_redo(), "No Material Studio brush stroke to redo.");
+        enabled("material.studio_painter_mode", !playActive && workspace_.mode() == EditorMode::Edit, kCreatePolygonBlocked);
+        const EditorObject* painterSelection = [&]() -> const EditorObject* {
+            const auto selected = workspace_.selected_object();
+            return selected ? workspace_.document().find_object(*selected) : nullptr;
+        }();
+        const bool painterSelectionIsMesh = painterSelection && painterSelection->polygon.has_value();
+        enabled("material.studio_painter_bake_selected",
+                !playActive && workspace_.mode() == EditorMode::Edit && painterSelectionIsMesh,
+                hasSelection ? "Material Studio painter needs a polygon mesh object; voxel, text and "
+                               "volume objects are not supported yet."
+                             : "Select a polygon mesh object to bake Material Studio mesh maps.");
+        enabled("material.studio_painter_mirror_x", true, "");
+        enabled("material.studio_painter_pack_maps", materialStudio_.has_painter_document(),
+                "Bake or paint an object in Material Studio first.");
+        enabled("material.studio_painter_export_apply", !playActive && workspace_.mode() == EditorMode::Edit,
+                kCreatePolygonBlocked);
+        enabled("material.studio_brush_erase", true, "");
+        enabled("material.studio_brush_larger", true, "");
+        enabled("material.studio_brush_smaller", true, "");
+        enabled("material.studio_brush_color_next", true, "");
+        for (std::string_view maskId : {"material.studio_mask_edge_wear", "material.studio_mask_cavity_dirt",
+                                        "material.studio_mask_top_moss", "material.studio_mask_ground_grime"}) {
+            enabled(maskId, materialStudio_.has_painter_document() ||
+                                (!playActive && painterSelectionIsMesh),
+                    "Bake or select a polygon mesh object to add a Material Studio Smart Mask.");
+        }
         const std::string joinReason = voxel_join_disabled_reason();
         enabled("voxel.join", joinReason.empty(), joinReason);
         const std::string joinBlocked = voxelJoin_.blocked_reason(workspace_.document());
@@ -4428,6 +4455,8 @@ void NativeEditorController::pointer_move(int x, int y, std::uint32_t modifiers)
         update_brush_cursor(x, y);
         if (brushCursor_ && (!brushLastDab_ || length(subtract(*brushCursor_, *brushLastDab_)) >= scatterSettings_.brushRadiusMeters * 0.35F))
             brush_dab();
+    } else if (materialPainterStroking_ && layout_.viewport.contains(x, y)) {
+        (void)paint_material_studio_at(x, y);
     } else {
         update_hover(x, y);
         if (activeTool_ == EditorToolId::ScatterBrush) update_brush_cursor(x, y);
@@ -5308,6 +5337,11 @@ void NativeEditorController::pointer_down(PointerButton button, int x, int y, st
             return;
         }
         if (measureActive_) { (void)measure_at(x, y); return; }
+        if (materialPainterMode_) {
+            materialPainterStroking_ = true;
+            (void)paint_material_studio_at(x, y);
+            return;
+        }
         update_hover(x, y);
         // Collision shading selects solver proxy boxes rather than visible art
         // surfaces. Clicking the same pixel again cycles overlapping and hidden
@@ -5690,6 +5724,7 @@ void NativeEditorController::pointer_up(PointerButton button, int x, int y, std:
         finish_voxel_stroke();
         brushResizing_ = false;
         if (brushStroking_) finish_brush_stroke(false);
+        if (materialPainterStroking_) materialPainterStroking_ = false;
     }
     if (dragButton_ == button && orbitPress_ && activePointerCommand_ == "viewport.orbit") {
         // Alt+click without dragging (an orbit that never moved) opens the depth-sorted pick list
@@ -5914,6 +5949,12 @@ std::vector<std::string> NativeEditorController::viewport_tool_gestures() const 
         const std::string key = binding(actionId);
         return key.empty() ? std::string{} : key + " " + std::string(what);
     };
+    if (materialPainterMode_) {
+        add("3D Brush: click/drag on visible objects");
+        add(materialPainterBrush_.mirrorX ? "Mirror X: ON" : "Mirror X: OFF");
+        add("Materials > Toggle 3D Brush Paint Mode to exit");
+        return gestures;
+    }
     if (camera_mode() == camera::CameraRigMode::FreeFly) {
         add("RMB free look");
         add("WASDQE fly");
@@ -8680,14 +8721,87 @@ camera_menu_dispatch_complete:
     }
     if (actionId == "material.studio_painter_undo") {
         if (!materialStudio_.undo()) { set_status("Nothing to undo in Material Studio", true); return false; }
+        materialPainterLastPack_ = materialStudio_.pack_painter_rgba8();
+        refresh_menu_state();
         set_status("Undid Material Studio brush/layer step");
         return true;
     }
     if (actionId == "material.studio_painter_redo") {
         if (!materialStudio_.redo()) { set_status("Nothing to redo in Material Studio", true); return false; }
+        materialPainterLastPack_ = materialStudio_.pack_painter_rgba8();
+        refresh_menu_state();
         set_status("Redid Material Studio brush/layer step");
         return true;
     }
+    if (actionId == "material.studio_painter_mode") {
+        materialPainterMode_ = !materialPainterMode_;
+        materialPainterStroking_ = false;
+        if (materialPainterMode_ && !materialStudio_.has_painter_document() && workspace_.selected_object()) {
+            if (!bake_material_studio_for_selection(64U)) {
+                materialPainterMode_ = false;
+                refresh_menu_state();
+                return false;
+            }
+        }
+        refresh_menu_state();
+        set_status(materialPainterMode_ ? "Material Studio 3D Brush Paint Mode ON (click/drag on object)"
+                                        : "Material Studio 3D Brush Paint Mode OFF");
+        return true;
+    }
+    if (actionId == "material.studio_painter_bake_selected") {
+        return bake_material_studio_for_selection(64U);
+    }
+    if (actionId == "material.studio_painter_mirror_x") {
+        materialPainterBrush_.mirrorX = !materialPainterBrush_.mirrorX;
+        set_status(materialPainterBrush_.mirrorX ? "Material Studio 3D Brush Mirror X ON"
+                                                 : "Material Studio 3D Brush Mirror X OFF");
+        return true;
+    }
+    if (actionId == "material.studio_painter_pack_maps") {
+        materialPainterLastPack_ = materialStudio_.pack_painter_rgba8();
+        if (!materialPainterLastPack_) {
+            set_status("Bake or paint a Material Studio object first", true);
+            return false;
+        }
+        set_status("Packed " + std::to_string(materialPainterLastPack_->width) + "x" +
+                   std::to_string(materialPainterLastPack_->height) + " Albedo/Normal/ORM RGBA8 maps");
+        return true;
+    }
+    if (actionId == "material.studio_painter_export_apply") {
+        return export_and_apply_material_studio_maps();
+    }
+    if (actionId == "material.studio_brush_erase") {
+        materialPainterBrush_.erase = !materialPainterBrush_.erase;
+        set_status(materialPainterBrush_.erase ? "Material Studio 3D Brush Erase ON"
+                                               : "Material Studio 3D Brush Erase OFF");
+        return true;
+    }
+    if (actionId == "material.studio_brush_larger" || actionId == "material.studio_brush_smaller") {
+        const float factor = actionId == "material.studio_brush_larger" ? 1.25F : 0.8F;
+        const float base = materialPainterBrush_.radius > 1.0e-4F ? materialPainterBrush_.radius : 0.35F;
+        materialPainterBrush_.radius = std::clamp(base * factor, 0.04F, 4.0F);
+        set_status("Material Studio 3D Brush Radius = " + std::to_string(materialPainterBrush_.radius));
+        return true;
+    }
+    if (actionId == "material.studio_brush_color_next") {
+        static constexpr std::array<std::pair<const char*, Float3>, 6> kBrushColors{{
+            {"Crimson", {0.88F, 0.14F, 0.12F}},
+            {"Cobalt",  {0.14F, 0.36F, 0.86F}},
+            {"Gold",    {0.92F, 0.72F, 0.20F}},
+            {"Moss",    {0.20F, 0.56F, 0.24F}},
+            {"Rust",    {0.62F, 0.26F, 0.12F}},
+            {"Chalk",   {0.94F, 0.94F, 0.92F}},
+        }};
+        materialPainterColorPreset_ = (materialPainterColorPreset_ + 1U) % static_cast<std::uint32_t>(kBrushColors.size());
+        const auto& preset = kBrushColors[materialPainterColorPreset_];
+        materialPainterBrush_.albedo = preset.second;
+        set_status(std::string("Material Studio 3D Brush Color: ") + preset.first);
+        return true;
+    }
+    if (actionId == "material.studio_mask_edge_wear") return add_material_studio_smart_mask(SmartMaskPreset::MetalEdgeWear);
+    if (actionId == "material.studio_mask_cavity_dirt") return add_material_studio_smart_mask(SmartMaskPreset::CavityDirt);
+    if (actionId == "material.studio_mask_top_moss") return add_material_studio_smart_mask(SmartMaskPreset::TopDownDustOrMoss);
+    if (actionId == "material.studio_mask_ground_grime") return add_material_studio_smart_mask(SmartMaskPreset::GroundGrime);
     if (actionId == "create.deformable_ground" || actionId == "create.carving_stock" ||
         actionId == "create.vfx_emitter" || actionId == "create.engine_audio" ||
         actionId == "create.openpbr_material" || actionId == "create.material_painter" ||
@@ -15389,6 +15503,187 @@ void NativeEditorController::draw_voxel_authoring(const IEditorCanvas& canvas,Ui
     painter.text(ui.panel.x+12,ui.panel.y+240,elide_text_to_width(painter,s.error.empty() ? s.note : s.error,ui.panel.width-24),
         s.error.empty() ? ink : 0xffae83);
     painter.text(ui.panel.x+12,ui.panel.y+260,"Display capped at 20k cells / triangles",ink);
+}
+
+bool NativeEditorController::bake_material_studio_for_selection(std::uint32_t resolution) {
+    const std::optional<EditorObjectId> selected = workspace_.selected_object();
+    if (!selected) {
+        set_status("Select an object to bake Material Studio mesh maps", true);
+        return false;
+    }
+    const EditorObject* object = workspace_.document().find_object(*selected);
+    if (!object) {
+        set_status("Selected object no longer exists", true);
+        return false;
+    }
+    // Bake the object's actual surface (the same evaluated mesh the viewport picks), never
+    // its bounding box: brush stamps test distance/normal against these baked positions.
+    // Painting binds through UV0, so the mesh needs usable, preferably non-overlapping UVs.
+    const CookedPolygonAsset* surface = object->polygon ? editor_surface_mesh(*object) : nullptr;
+    if (!surface || surface->vertices.empty() || surface->indices.size() < 3U) {
+        set_status("Material Studio painter needs a polygon mesh object; voxel, text and volume "
+                   "objects are not supported yet", true);
+        return false;
+    }
+    std::vector<Float3> positions;
+    std::vector<Float3> normals;
+    std::vector<Float2> uvs;
+    positions.reserve(surface->vertices.size());
+    normals.reserve(surface->vertices.size());
+    uvs.reserve(surface->vertices.size());
+    for (const PolygonVertex& vertex : surface->vertices) {
+        positions.push_back(voxel_to_world(object->transform, object->voxelScale, vertex.position));
+        normals.push_back(normalize(rotate(object->transform.rotation,
+                                           divide_components(vertex.normal, object->voxelScale))));
+        uvs.push_back(vertex.texcoord);
+    }
+    const std::vector<std::uint32_t>& indices = surface->indices;
+
+    PainterMeshView mesh{};
+    mesh.positions = positions;
+    mesh.normals = normals;
+    mesh.uvs = uvs;
+    mesh.indices = indices;
+    MeshBakeConfig cfg{};
+    cfg.width = std::clamp(resolution, 16U, 512U);
+    cfg.height = cfg.width;
+    cfg.aoRays = 8U;
+    cfg.thicknessRays = 6U;
+    cfg.gutterDilationPixels = 2U;
+    if (!materialStudio_.bake_painter_mesh(mesh, cfg)) {
+        set_status("Material Studio failed to bake mesh maps", true);
+        return false;
+    }
+    (void)materialStudio_.add_fill_layer_undoable("Base OpenPBR", {0.72F, 0.72F, 0.74F}, 0.45F, 0.08F, 0.5F);
+    materialPainterActiveLayer_ = materialStudio_.add_paint_layer_undoable("3D Brush Paint", PainterLayerBlend::Normal);
+    materialPainterTarget_ = *selected;
+    materialPainterLastPack_ = materialStudio_.pack_painter_rgba8();
+    refresh_menu_state();
+    set_status("Material Studio baked " + std::to_string(cfg.width) + "x" + std::to_string(cfg.height) +
+               " maps for " + object->name);
+    return true;
+}
+
+bool NativeEditorController::paint_material_studio_at(int viewportX, int viewportY) {
+    if (!layout_.viewport.contains(viewportX, viewportY)) return false;
+    const ViewportRay ray = make_viewport_ray(
+        camera_, layout_.viewport, static_cast<float>(viewportX), static_cast<float>(viewportY));
+    const auto hit = pick_editor_document(
+        workspace_.document(), ray, 10000.0F, &viewportSettings_.isolatedObjects);
+    if (!hit) {
+        set_status("3D Brush: click on a visible object surface", false, 2.0F);
+        return false;
+    }
+    if (!materialStudio_.has_painter_document() || materialPainterTarget_ != hit->objectId) {
+        workspace_.select_object(hit->objectId);
+        if (!bake_material_studio_for_selection(64U)) {
+            materialPainterStroking_ = false;
+            return false;
+        }
+    }
+    PainterBrushStroke stroke = materialPainterBrush_;
+    stroke.worldCenter = hit->worldPosition;
+    stroke.worldNormal = hit->worldNormal;
+    if (stroke.radius <= 1.0e-4F) stroke.radius = 0.35F;
+    const std::uint32_t painted = materialStudio_.stamp_brush_3d_undoable(materialPainterActiveLayer_, stroke);
+    materialPainterLastPack_ = materialStudio_.pack_painter_rgba8();
+    refresh_menu_state();
+    set_status("3D Brush painted " + std::to_string(painted) + " texel(s) on object " +
+               std::to_string(hit->objectId) + (stroke.mirrorX ? " [Mirror X]" : ""));
+    return painted > 0U;
+}
+
+bool NativeEditorController::add_material_studio_smart_mask(SmartMaskPreset preset) {
+    if (!materialStudio_.has_painter_document()) {
+        if (!bake_material_studio_for_selection(64U)) return false;
+    }
+    SmartMaskConfig mask{};
+    mask.preset = preset;
+    mask.balance = 0.52F;
+    mask.contrast = 0.65F;
+    mask.grungeAmount = 0.35F;
+    const char* name = "Smart Mask";
+    Float3 albedo{0.65F, 0.65F, 0.65F};
+    float roughness = 0.45F;
+    float metallic = 0.0F;
+    float height = 0.55F;
+    switch (preset) {
+        case SmartMaskPreset::MetalEdgeWear:
+            name = "Metal Edge Wear";
+            albedo = {0.86F, 0.87F, 0.89F};
+            roughness = 0.22F;
+            metallic = 0.92F;
+            height = 0.62F;
+            break;
+        case SmartMaskPreset::CavityDirt:
+            name = "Cavity Dirt";
+            albedo = {0.22F, 0.17F, 0.13F};
+            roughness = 0.88F;
+            metallic = 0.0F;
+            height = 0.35F;
+            break;
+        case SmartMaskPreset::TopDownDustOrMoss:
+            name = "Top-Down Moss";
+            albedo = {0.22F, 0.42F, 0.18F};
+            roughness = 0.82F;
+            metallic = 0.0F;
+            height = 0.68F;
+            break;
+        case SmartMaskPreset::GroundGrime:
+            name = "Ground Grime";
+            albedo = {0.26F, 0.22F, 0.17F};
+            roughness = 0.86F;
+            metallic = 0.0F;
+            height = 0.40F;
+            break;
+        default:
+            break;
+    }
+    (void)materialStudio_.add_fill_layer_undoable(name, albedo, roughness, metallic, height, mask);
+    materialPainterLastPack_ = materialStudio_.pack_painter_rgba8();
+    refresh_menu_state();
+    set_status(std::string("Added Material Studio Smart Mask layer: ") + name);
+    return true;
+}
+
+bool NativeEditorController::export_and_apply_material_studio_maps(const std::filesystem::path& outputDir) {
+    MaterialStudioExportPack pack{};
+    if (const auto painted = materialStudio_.pack_painter_rgba8()) {
+        pack = *painted;
+    } else {
+        pack = materialStudio_.pack_designer_rgba8(128U);
+    }
+    if (pack.width == 0U || pack.height == 0U) {
+        set_status("Material Studio has no texture maps to export", true);
+        return false;
+    }
+    std::filesystem::path dir = outputDir;
+    if (dir.empty()) {
+        dir = projectRoot_.empty() ? (std::filesystem::temp_directory_path() / "dve_material_studio")
+                                   : (projectRoot_ / "materials");
+    }
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    const std::filesystem::path albedoPath = dir / "material_studio_albedo.png";
+    const std::filesystem::path normalPath = dir / "material_studio_normal.png";
+    const std::filesystem::path ormPath = dir / "material_studio_orm.png";
+    std::string error;
+    if (!write_rgba8_png(albedoPath, pack.width, pack.height, pack.albedoRgba8, &error) ||
+        !write_rgba8_png(normalPath, pack.width, pack.height, pack.normalRgba8, &error) ||
+        !write_rgba8_png(ormPath, pack.width, pack.height, pack.ormRgba8, &error)) {
+        set_status("Material Studio PNG export failed: " + error, true);
+        return false;
+    }
+    materialPainterExportedPaths_ = {albedoPath, normalPath, ormPath};
+    materialPainterLastPack_ = std::move(pack);
+    const bool loadedBase = material_panel_import_map(0U, albedoPath);
+    const bool loadedOrm = material_panel_import_map(1U, ormPath);
+    if (!loadedBase || !loadedOrm) {
+        set_status("Exported Material Studio PNGs to " + dir.string() + " (draft import warning)", false);
+        return true;
+    }
+    set_status("Exported & bound Material Studio Albedo/Normal/ORM PNGs in " + dir.string());
+    return true;
 }
 
 } // namespace dve::editor

@@ -60,7 +60,7 @@ The two modes are alternatives.
 
 ## Additional Vulkan player options
 
-- `--gi ambient|bounce|cascades|restir` — selects indirect diffuse GI mode (`ambient` hemisphere IBL, `bounce` single-bounce voxel GI, `cascades` radiance cascades, or `restir` ReSTIR path tracing).
+- `--gi ambient|bounce|cascades|restir` — selects indirect diffuse GI mode (`ambient` hemisphere IBL, `bounce` single-bounce voxel GI, `cascades` radiance cascades, or `restir` synthetic-probe ReSTIR boost layered on traced GI, honoring environment GI off/intensity). Whitewater/snow FX dispatch is a default-off diagnostic (`DVE_WHITEWATER_FX=1`); its output is not composited yet.
 - `--caustics off|realtime|vr|quality` — live Vulkan R3V volumetric caustics mode (stereo-shared field for `vr`, multispectral quality ribbons for `quality`).
 - `--camera-profile <file.dvecam>` — applies an offline-baked Forge spectral camera profile (FOV, RGB channel gains, and bloom diffusion).
 - `--voxel-lod <pixels>` — sets adaptive voxel LOD target screen-space pixel size.

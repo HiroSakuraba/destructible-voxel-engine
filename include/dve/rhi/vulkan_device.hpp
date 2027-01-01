@@ -163,6 +163,8 @@ public:
                                   std::string* = nullptr) override;
     bool draw_indexed(CommandListHandle, std::uint32_t, std::uint32_t, std::uint32_t,
                       std::int32_t, std::uint32_t, std::string* = nullptr) override;
+    bool draw_indexed_indirect_count(CommandListHandle, BufferHandle, std::size_t,
+        BufferHandle, std::size_t, std::uint32_t, std::uint32_t, std::string* = nullptr) override;
     bool begin_debug_label(CommandListHandle, std::string_view, std::string* = nullptr) override;
     bool end_debug_label(CommandListHandle, std::string* = nullptr) override;
 

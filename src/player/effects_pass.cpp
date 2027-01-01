@@ -1,6 +1,7 @@
 #include "effects_pass.hpp"
 
 #include <algorithm>
+#include <cstdlib>
 #include <span>
 #include <vector>
 
@@ -18,6 +19,7 @@ EffectsPass::~EffectsPass() {
 }
 
 void EffectsPass::release_targets() {
+    transport_.reset();
     std::string ignored;
     if (group_) (void)device_->destroy_bind_group(group_, &ignored);
     group_ = {};
@@ -51,7 +53,13 @@ bool EffectsPass::resize(std::uint32_t width, std::uint32_t height, std::string*
 
 bool EffectsPass::record(const EffectsFrame& frame, std::string* error) {
     using rhi::ResourceState;
-    auto& pipeline = pipelines_[frame.worn ? 1U : 0U];
+    const char* mode = std::getenv("DVE_TRANSPORT");
+    if (frame.scene && (frame.directPaths || (mode && *mode && frame.constants.viewport[2] > 0))) {
+        unsigned flags=mode && *mode ? static_cast<unsigned>(std::strtoul(mode,nullptr,0)) : 0U;
+        if (frame.directPaths) flags=(flags & (1U|2U|4U|8U|2048U)) | 8192U;
+        return transport_.record(frame, flags, views_, pictures_, error);
+    }
+    auto& pipeline = pipelines_[(frame.hybrid ? 2U : 0U) + (frame.worn ? 1U : 0U)];
     if (!pipeline) {
         constexpr auto fragment = rhi::ShaderStage::Fragment;
         rhi::BindGroupLayoutDesc layout;
@@ -66,7 +74,9 @@ bool EffectsPass::record(const EffectsFrame& frame, std::string* error) {
         rhi::GraphicsPipelineDesc desc;
         desc.debugName = "player effects";
         desc.vertexBytecode = bytes(shader_blobs::player_present_vs());
-        desc.fragmentBytecode = bytes(frame.worn ? shader_blobs::player_effects_worn_ps() : shader_blobs::player_effects_ps());
+        desc.fragmentBytecode = frame.hybrid
+            ? bytes(frame.worn ? shader_blobs::player_effects_hybrid_worn_ps() : shader_blobs::player_effects_hybrid_ps())
+            : bytes(frame.worn ? shader_blobs::player_effects_worn_ps() : shader_blobs::player_effects_ps());
         desc.bindGroupLayouts = {layout_};
         desc.colorFormat = rhi::TextureFormat::RGBA16Float;
         desc.depthFormat = std::nullopt;
@@ -109,6 +119,7 @@ bool EffectsPass::record(const EffectsFrame& frame, std::string* error) {
         const bool first = tile == firstTile, last = tile == lastTile;
         const rhi::CommandListHandle commands = device_->begin_commands(rhi::QueueKind::Graphics, "player effects", error);
         if (!commands) return false;
+        if (frame.timing && first && !device_->write_timestamp(commands, frame.timing, 0U, error)) return false;
         const auto pictures = [&](bool begin) {
             const ResourceState drawn = ResourceState::RenderTarget, read = ResourceState::ShaderRead;
             for (const rhi::TextureHandle t : pictures_) if (!device_->transition_texture(commands, t, begin ? drawn : read, begin ? read : drawn, error)) return false;
@@ -122,8 +133,10 @@ bool EffectsPass::record(const EffectsFrame& frame, std::string* error) {
             !device_->set_viewport(commands, {0.0F, 0.0F, static_cast<float>(width_), static_cast<float>(height_), 0.0F, 1.0F}, error) ||
             !device_->set_scissor(commands, {static_cast<std::int32_t>(x0), static_cast<std::int32_t>(y0), x1 - x0, y1 - y0}, error) ||
             !device_->bind_index_buffer(commands, frame.triangleIndices, 0U, rhi::IndexFormat::Uint32, error) ||
-            !device_->draw_indexed(commands, 3U, 1U, 0U, 0, 0U, error) || !device_->end_render_pass(commands, error) || (last && !pictures(false)) ||
-            !device_->submit(commands, error)) return false;
+            !device_->draw_indexed(commands, 3U, 1U, 0U, 0, 0U, error) || !device_->end_render_pass(commands, error) || (last && !pictures(false))) return false;
+        if (frame.timing && last && !device_->write_timestamp(commands, frame.timing, 1U, error)) return false;
+        const auto fence = device_->submit(commands, error);
+        if (!fence || (frame.timing && last && !device_->wait(fence, error))) return false;
         if (!last) device_->before_reuse();
     }
     return true;

@@ -25,6 +25,26 @@ bool CoarseBlockEmpty(int3 c) {
     return ((gGridCells[(uint)gGridSize.w + (index >> 2u)] >> ((index & 3u) * 8u)) & 0xFFu) == 0u;
 }
 
+// Negative gridSize.w selects the packed light grid. -1 preserves the
+// dense path's 8-cell stepping, -2 also jumps empty parents and children.
+// Returns a skip extent (zero for fine stepping) and the current material.
+uint SparseStep(int3 c, out uint value) {
+    value = 0;
+    uint3 size = ((uint3)gGridSize.xyz + 7u) >> 3u;
+    uint3 p = (uint3)c;
+    uint3 brick = p >> 3u;
+    uint header = gGridCells[(brick.z * size.y + brick.y) * size.x + brick.x];
+    uint mask = header >> 24u;
+    if (mask == 0) return gGridSize.w < -1.5 ? header : 8u;
+    uint child = ((p.x >> 2u) & 1u) | ((p.y >> 1u) & 2u) | (p.z & 4u);
+    uint bit = 1u << child;
+    if ((mask & bit) == 0) return gGridSize.w < -1.5 ? 4u : 0u;
+    uint page = (header & 0xFFFFFFu) + countbits(mask & (bit - 1u));
+    uint row = size.x * size.y * size.z + page * 16u + (p.z & 3u) * 4u + (p.y & 3u);
+    value = (gGridCells[row] >> (8u * (p.x & 3u))) & 255u;
+    return 0;
+}
+
 struct GridHit {
     float t;        // distance to the cell entered
     uint cell;      // palette slot + 1
@@ -61,12 +81,21 @@ bool TraceSceneGrid(float3 origin, float3 dir, float maxDistance, out GridHit hi
     float tEntry = tEnter;
     int axisCrossed = entryAxis;
     [loop] for (int i = 0; i < 384; ++i) {
-        if (gGridSize.w > 0.0F && CoarseBlockEmpty(c)) {
+        if (any(c < 0) || any(c >= (int3)gGridSize.xyz)) break;
+        uint value = 0u;
+        int blockSize = 0;
+        [branch] if (gGridSize.w < 0.0F) {
+            blockSize = (int)SparseStep(c, value);
+        } else {
+            if (gGridSize.w > 0.0F && CoarseBlockEmpty(c)) blockSize = kCoarseBlock;
+            else value = GridCell(c);
+        }
+        if (blockSize > 0) {
             // Empty block: advance cleanly to the exact neighbouring integer cell
             // across the exited block face so grazing rays never stall on FP32 rounding.
-            const int3 blockLow = c & ~(kCoarseBlock - 1);
-            const float3 edge = gmin + (float3(blockLow) + float3(stepDir.x > 0 ? kCoarseBlock : 0, stepDir.y > 0 ? kCoarseBlock : 0,
-                                                                  stepDir.z > 0 ? kCoarseBlock : 0)) * cell;
+            const int3 blockLow = c & ~(blockSize - 1);
+            const float3 edge = gmin + (float3(blockLow) + float3(stepDir.x > 0 ? blockSize : 0, stepDir.y > 0 ? blockSize : 0,
+                                                                  stepDir.z > 0 ? blockSize : 0)) * cell;
             const float3 tBlock = (edge - origin) * inv;
             float tOut = tBlock.x;
             int axis = 0;
@@ -77,10 +106,10 @@ bool TraceSceneGrid(float3 origin, float3 dir, float maxDistance, out GridHit hi
             axisCrossed = axis;
             const int3 limit = (int3)gGridSize.xyz - 1;
             int3 nextCell = clamp((int3)floor((origin + dir * tOut - gmin) / cell),
-                                  blockLow, min(blockLow + (kCoarseBlock - 1), limit));
-            if (axis == 0) nextCell.x = blockLow.x + (stepDir.x > 0 ? kCoarseBlock : -1);
-            else if (axis == 1) nextCell.y = blockLow.y + (stepDir.y > 0 ? kCoarseBlock : -1);
-            else nextCell.z = blockLow.z + (stepDir.z > 0 ? kCoarseBlock : -1);
+                                  blockLow, min(blockLow + (blockSize - 1), limit));
+            if (axis == 0) nextCell.x = blockLow.x + (stepDir.x > 0 ? blockSize : -1);
+            else if (axis == 1) nextCell.y = blockLow.y + (stepDir.y > 0 ? blockSize : -1);
+            else nextCell.z = blockLow.z + (stepDir.z > 0 ? blockSize : -1);
             if (any(nextCell < 0) || any(nextCell > limit)) break;
             c = nextCell;
             const float3 nextBoundary = gmin + (float3(c) + float3(stepDir.x > 0 ? 1.0F : 0.0F, stepDir.y > 0 ? 1.0F : 0.0F,
@@ -88,7 +117,6 @@ bool TraceSceneGrid(float3 origin, float3 dir, float maxDistance, out GridHit hi
             tMax = (nextBoundary - origin) * inv;
             continue;
         }
-        const uint value = GridCell(c);
         if (value != 0u) {
             hit.t = tEntry;
             hit.cell = value;

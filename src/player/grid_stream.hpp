@@ -17,7 +17,7 @@ namespace dve::player {
 struct GridImage {
     render::SceneVoxelGrid grid;
     std::vector<std::uint8_t> bytes;
-    std::uint32_t coarseOffsetWords{};
+    float gridLayout{}; // positive coarse word offset, negative sparse mode
     std::size_t paletteOffset{};
     std::vector<std::size_t> order;
     std::size_t page{}, within{};
@@ -25,6 +25,12 @@ struct GridImage {
     static constexpr std::size_t pageSize = 4096;
 
     void prioritize(Float3 focus) {
+        // Sparse pages are in Morton child order within each brick, not world rows.
+        // Publish only after the entire table, payload and palette are resident.
+        if (gridLayout < 0) {
+            for (std::size_t start=0; start<bytes.size(); start+=pageSize) order.push_back(start);
+            return;
+        }
         const auto dims = grid.dimensions();
         const auto origin = grid.origin();
         const float cell = grid.cell_meters();

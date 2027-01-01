@@ -2232,8 +2232,15 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
     # a SPIR-V-capable DXC the backend still links but reports itself unavailable.
     if(TARGET dve_rhi_vulkan)
         target_sources(dve_player_runtime PRIVATE src/player/vulkan_player_renderer.cpp src/player/crystal_pass.cpp src/player/crystal_light_pass.cpp src/player/foliage_pass.cpp src/player/cloud_shapes.cpp src/player/wet_map_pass.cpp src/player/lightning_pass.cpp src/player/hud_pass.cpp
-        src/player/fog_pass.cpp src/player/screen_shadow_pass.cpp src/player/shadow_scene.cpp src/player/stencil_shadow_pass.cpp src/player/ray_shadow_pass.cpp src/player/baked_shadow_pass.cpp src/player/virtual_shadow_pass.cpp src/player/effects_scene.cpp src/player/effects_pass.cpp src/player/finish_pass.cpp src/player/bubble_pass.cpp src/player/bubble_machine.cpp)
-        target_sources(dve_player_runtime PRIVATE src/player/motion_pass.cpp)
+        src/player/fog_pass.cpp src/player/screen_shadow_pass.cpp src/player/shadow_scene.cpp src/player/stencil_shadow_pass.cpp src/player/ray_shadow_pass.cpp src/player/baked_shadow_pass.cpp src/player/virtual_shadow_pass.cpp src/player/effects_scene.cpp src/player/effects_pass.cpp src/player/transport_pass.cpp src/player/finish_pass.cpp src/player/bubble_pass.cpp src/player/bubble_machine.cpp)
+        target_sources(dve_player_runtime PRIVATE src/player/motion_pass.cpp src/player/polygon_clusters.cpp)
+        if(WIN32 AND MSVC)
+            add_library(dve_directxmesh STATIC
+                third_party/directxmesh_may2026/DirectXMeshletGenerator.cpp
+                third_party/directxmesh_may2026/DirectXMeshAdjacency.cpp)
+            target_compile_features(dve_directxmesh PRIVATE cxx_std_17)
+            target_link_libraries(dve_player_runtime PRIVATE dve_directxmesh)
+        endif()
         if(DVE_BUILD_TESTS)
             add_executable(dve_bubble_machine_slots_tests tests/test_bubble_machine_slots.cpp)
             target_link_libraries(dve_bubble_machine_slots_tests PRIVATE dve_player_runtime)
@@ -2262,13 +2269,16 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
             set(_dve_player_spv)
             foreach(_shader IN ITEMS live_ibl_material_vs live_ibl_material_ps live_environment_skybox_vs
                                      live_environment_skybox_ps live_csm_caster_vs live_csm_caster_ps
-                                     player_present_vs player_present_ps player_cloud_ps player_wet_map_ps player_lightning_vs player_lightning_ps player_hud_vs player_hud_ps player_rtp_volume_ps player_fog_ps player_r3v_ps player_r3v_field_cs player_screen_shadow_ps player_ray_shadow_ps player_stencil_volume_vs player_stencil_depth_ps player_stencil_mark_ps player_virtual_shadow_pages_cs player_crystal_light_cs player_finish_ps player_effects_ps player_effects_worn_ps player_crystal_vs player_crystal_ps player_stone_ps player_clear_ps player_gem_ps player_opal_ps player_crystal_guide_ps player_crystal_depth_ps player_crystal_copy_ps player_ssao_ps player_traced_ao_ps player_traced_gi_ps player_rc_cascade_ps player_rc_gather_ps player_gi_temporal_ps player_gi_upsample_ps player_split_rc_surface_cs player_split_rc_trace_cs player_split_rc_upsample_cs player_split_rc_clear_cs player_split_rc_prepare_cs player_split_rc_weighted_merge_cs player_scatter_cs split_rc_probe_assign_cs split_rc_intervals_cs split_rc_compact_offsets_cs split_rc_build_queries_cs split_rc_accumulate_cs split_rc_resolve_cs split_rc_spatial_merge_cs split_rc_scatter_cs split_rc_diffuse_gather_cs player_foliage_vs player_foliage_shadow_vs player_foliage_depth_ps player_foliage_ps player_temporal_aa_ps player_motion_vs player_motion_ps openpbr_restir_shade_cs water_whitewater_fx_cs atmosphere_sky_irradiance player_bubble_vs player_bubble_ps player_bubble_film_cs player_restir_gi_ps)
+                                     player_present_vs player_present_ps player_cloud_ps player_wet_map_ps player_lightning_vs player_lightning_ps player_hud_vs player_hud_ps player_rtp_volume_ps player_fog_ps player_r3v_ps player_r3v_field_cs player_screen_shadow_ps player_ray_shadow_ps player_stencil_volume_vs player_stencil_depth_ps player_stencil_mark_ps player_virtual_shadow_pages_cs player_crystal_light_cs player_finish_ps player_effects_ps player_effects_worn_ps player_effects_hybrid_ps player_effects_hybrid_worn_ps player_transport_cs player_transport_hw_cs player_transport_ps player_crystal_vs player_crystal_ps player_stone_ps player_clear_ps player_gem_ps player_opal_ps player_crystal_guide_ps player_crystal_depth_ps player_crystal_copy_ps player_ssao_ps player_traced_ao_ps player_traced_gi_ps player_rc_cascade_ps player_rc_gather_ps player_gi_temporal_ps player_gi_upsample_ps player_split_rc_surface_cs player_split_rc_trace_cs player_split_rc_upsample_cs player_split_rc_clear_cs player_split_rc_prepare_cs player_split_rc_weighted_merge_cs player_scatter_cs split_rc_probe_assign_cs split_rc_intervals_cs split_rc_compact_offsets_cs split_rc_build_queries_cs split_rc_accumulate_cs split_rc_resolve_cs split_rc_spatial_merge_cs split_rc_scatter_cs split_rc_diffuse_gather_cs player_foliage_vs player_foliage_shadow_vs player_foliage_depth_ps player_foliage_ps player_temporal_aa_ps player_motion_vs player_motion_ps openpbr_restir_shade_cs water_whitewater_fx_cs atmosphere_sky_irradiance player_bubble_vs player_bubble_ps player_bubble_film_cs player_hiz_build_cs player_cull_indirect_cs player_restir_gi_ps)
                 if(_shader MATCHES "_vs$")
                     set(_profile vs_6_0)
                 elseif(_shader MATCHES "_cs$" OR _shader STREQUAL "atmosphere_sky_irradiance")
                     set(_profile cs_6_0)
                 else()
                     set(_profile ps_6_0)
+                endif()
+                if(_shader STREQUAL "player_transport_hw_cs")
+                    set(_profile cs_6_5)
                 endif()
                 if(_shader STREQUAL "player_ray_shadow_ps")
                     set(_profile ps_6_5) # ray queries
@@ -2291,10 +2301,14 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
                 if(_shader STREQUAL "player_cloud_ps")
                     list(APPEND _shader_headers "${CMAKE_CURRENT_SOURCE_DIR}/shaders/player_present_ps.hlsl")
                 endif()
-                if(_shader STREQUAL "player_effects_worn_ps")
+                if(_shader MATCHES "^player_effects_(worn|hybrid|hybrid_worn)_ps$")
                     list(APPEND _shader_headers "${CMAKE_CURRENT_SOURCE_DIR}/shaders/player_effects_ps.hlsl")
                 endif()
-                if(_shader MATCHES "^player_effects_")
+                if(_shader MATCHES "^player_transport.*_cs$")
+                    list(APPEND _shader_headers "${CMAKE_CURRENT_SOURCE_DIR}/shaders/player_effects_ps.hlsl" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/player_transport_cs.hlsl")
+                endif()
+                if(_shader MATCHES "^player_(effects|transport)_")
+                    list(APPEND _shader_headers "${CMAKE_CURRENT_SOURCE_DIR}/shaders/effects/path_step.hlsli")
                     list(APPEND _shader_headers "${CMAKE_CURRENT_SOURCE_DIR}/shaders/effects/scene_rays.hlsli" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/effects/scene_bsdf.hlsli")
                 endif()
                 add_custom_command(OUTPUT "${_spv}"
@@ -2417,6 +2431,7 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
             engine_stage_pipeline(dve_player)
             engine_stage_photometric(dve_player)
             engine_stage_sky(dve_player)
+            engine_stage_ray_shadows(dve_player)
             add_custom_command(TARGET dve_player POST_BUILD
                 COMMAND ${CMAKE_COMMAND} -E copy_if_different "${RAYSYNAPSE_ROOT}/LICENSE"
                         "$<TARGET_FILE_DIR:dve_player>/RaySynapse-LICENSE.txt")
@@ -3715,6 +3730,18 @@ if(DVE_BUILD_TESTS)
             add_executable(dve_vulkan_player_renderer_tests tests/test_vulkan_player_renderer.cpp)
             target_link_libraries(dve_vulkan_player_renderer_tests PRIVATE dve::player_runtime)
             add_test(NAME dve_vulkan_player_renderer_tests COMMAND dve_vulkan_player_renderer_tests)
+            add_test(NAME dve_vulkan_hiz_reveal COMMAND dve_vulkan_player_renderer_tests)
+            set_tests_properties(dve_vulkan_hiz_reveal PROPERTIES
+                ENVIRONMENT "DVE_TEST_HIZ_REVEAL=1;DVE_GPU_CULL=1;DVE_GPU_CULL_STATS=1;DVE_MESHLETS=1"
+                SKIP_RETURN_CODE 77
+                FAIL_REGULAR_EXPRESSION "\\[dve vulkan error\\]")
+            if(WIN32 AND MSVC)
+                add_test(NAME dve_vulkan_meshlet_cones COMMAND dve_vulkan_player_renderer_tests)
+                set_tests_properties(dve_vulkan_meshlet_cones PROPERTIES
+                    ENVIRONMENT "DVE_TEST_HIZ_REVEAL=1;DVE_GPU_CULL=1;DVE_GPU_CULL_STATS=1;DVE_MESHLETS=dx;DVE_MESHLET_CONES=1;DVE_TEST_CONES=1"
+                    SKIP_RETURN_CODE 77
+                    FAIL_REGULAR_EXPRESSION "\\[dve vulkan error\\]")
+            endif()
             add_executable(dve_player_inverse_lod_tests tests/test_player_inverse_lod.cpp)
             target_link_libraries(dve_player_inverse_lod_tests PRIVATE dve::player_runtime)
             add_test(NAME dve_player_inverse_lod_tests COMMAND dve_player_inverse_lod_tests)

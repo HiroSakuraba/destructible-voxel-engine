@@ -11,6 +11,7 @@
 //
 // No Vulkan device, no presentation or no compiled shaders -> honest skip (77).
 #include "dve_test_skip.hpp"
+#include "dve/render/voxel_surface_mesher.hpp"
 
 #include <algorithm>
 #include <array>
@@ -469,7 +470,136 @@ void check_restir_whitewater_gates() {
             "whitewater dispatched without DVE_WHITEWATER_FX opt-in");
 }
 
+// One draw contains both visible and occluded instances. The occluder
+// disappears without camera motion, then the camera cuts and the target resizes.
+int check_hiz_reveal() {
+    if (!vulkan_player_renderer_available()) return 77;
+    std::string error;
+    VulkanPlayerRendererOptions options;
+    options.temporalAntiAliasing = false;
+    auto fast = make_vulkan_player_renderer(options,&error);
+    if (!fast) { std::cerr << error << '\n'; return 77; }
+    options.skipHidden = false;
+    auto reference = make_vulkan_player_renderer(options,&error);
+    require(reference != nullptr,error);
+    Scene scene;
+    VoxelObject wall{70};
+    for (int x=-8; x<8; ++x)
+        for (int y=-5; y<21; ++y)
+            (void)wall.set_voxel({x,y,0},3);
+    GameRenderObject cover;
+    cover.id = 70;
+    cover.kind = GameGeometryKind::Voxel;
+    cover.voxels = &wall;
+    cover.voxelSizeMeters = 0.1F;
+    cover.transform.position = {0,0,2};
+    const auto post = bent_post(0);
+    std::vector<GameRenderObject> objects;
+    for (unsigned i=0; i<17; ++i) {
+        GameRenderObject o;
+        o.id = i + 10;
+        o.kind = GameGeometryKind::Polygon;
+        o.polygon = &post;
+        o.transform.position = {(float(i)-8)*0.45F,0,-1.5F};
+        objects.push_back(o);
+    }
+    // One large indexed draw in addition to the instanced posts. It spans
+    // multiple 64-command batches with both visible and off-screen clusters.
+    auto fence = post;
+    fence.vertices.clear();
+    fence.indices.clear();
+    for (unsigned i = 0; i < 32; ++i) {
+        const auto start = static_cast<std::uint32_t>(fence.vertices.size());
+        for (auto v : post.vertices) {
+            v.position.x += (static_cast<float>(i) - 15.5F) * 0.45F;
+            fence.vertices.push_back(v);
+        }
+        for (auto id : post.indices) fence.indices.push_back(start + id);
+    }
+    fence.bounds.minimum.x -= 7.0F;
+    fence.bounds.maximum.x += 7.0F;
+    fence.submeshes[0].indexCount = static_cast<std::uint32_t>(fence.indices.size());
+    fence.contentHash = polygon_asset_content_hash(fence);
+    require(static_cast<bool>(validate_polygon_asset(fence)), "cluster fence geometry");
+    auto row = objects.front();
+    row.id = 80;
+    row.polygon = &fence;
+    row.transform.position = {0,0,-2.25F};
+    objects.push_back(row);
+    objects.push_back(cover);
+    auto view = scene.view(1.66F);
+    view.camera.position = {0,0.75F,4};
+    view.camera.target = {0,0.75F,0};
+    view.environment.shadowMaps = true;
+    std::vector<std::uint8_t> prior;
+    for (unsigned frame=0; frame<7; ++frame) {
+        if (frame == 0 || frame == 5) {
+            const unsigned w = frame ? 271 : 321, h = frame ? 177 : 193;
+            require(fast->resize(w,h,&error) && reference->resize(w,h,&error),error);
+        }
+        if (frame == 2) objects.pop_back();
+        if (frame == 3) objects.push_back(cover);
+        if (frame == 4) view.camera.position = {3,1,1};
+        if (frame == 6) view.camera.position = {0,0.75F,2.025F};
+        view.objects = objects;
+        auto render = [&](auto& gpu) {
+            require(gpu->render(view,&error) && gpu->present(&error) && gpu->readback(),error);
+            return gpu->readback()->pixels;
+        };
+        auto a = render(fast), b = render(reference);
+        require(a == b, "Hi-Z differs from direct rendering on frame " + std::to_string(frame));
+        if (frame == 2) require(a != prior,"removing the wall must change the image");
+        prior = std::move(a);
+    }
+    std::cout << "Hi-Z reveal: all seven frames match direct rendering\n";
+    if (std::getenv("DVE_TEST_CONES")) {
+        // Two opposite grids. Viewed head-on, the near sheet covers the far
+        // one on both camera cuts. Only the back-facing sheet can be culled.
+        auto panels = post;
+        panels.vertices.clear();
+        panels.indices.clear();
+        panels.materialBindings[0].doubleSided = false;
+        for (unsigned side=0; side<2; ++side) {
+            const auto base = static_cast<std::uint32_t>(panels.vertices.size());
+            const float sign = side ? -1.0F : 1.0F;
+            for (unsigned y=0; y<=24; ++y) for (unsigned x=0; x<=24; ++x) {
+                auto v = post.vertices[0];
+                v.position = {float(x)/12-1, float(y)/12-1, sign*0.1F};
+                v.normal = {0,0,sign};
+                v.texcoord = {float(x)/24,float(y)/24};
+                panels.vertices.push_back(v);
+                if (x && y) {
+                    const auto i = base+y*25+x;
+                    std::array<unsigned,6> ids{i-26,i-25,i,i,i-1,i-26};
+                    if (side) std::reverse(ids.begin(),ids.end());
+                    panels.indices.insert(panels.indices.end(),ids.begin(),ids.end());
+                }
+            }
+        }
+        panels.bounds = {{-1,-1,-0.1F},{1,1,0.1F}};
+        panels.submeshes[0].indexCount = static_cast<std::uint32_t>(panels.indices.size());
+        panels.contentHash = polygon_asset_content_hash(panels);
+        require(static_cast<bool>(validate_polygon_asset(panels)), "cone test geometry");
+        row.polygon = &panels;
+        row.transform.position = {};
+        objects = {row};
+        view.objects = objects;
+        view.camera.target = {};
+        for (float z : {4.0F,-4.0F}) {
+            view.camera.position = {0,0,z};
+            const auto renderPanels = [&](auto& gpu) {
+                require(gpu->render(view,&error) && gpu->present(&error) && gpu->readback(),error);
+                return gpu->readback()->pixels;
+            };
+            require(renderPanels(fast)==renderPanels(reference),"normal cone changed the visible panel");
+        }
+        std::cout << "Opposite panel views match direct rendering\n";
+    }
+    return 0;
+}
+
 int run() {
+    if (std::getenv("DVE_TEST_HIZ_REVEAL")) return check_hiz_reveal();
     if (!vulkan_player_renderer_available())
         return dve::testing::skip("Vulkan player renderer: built without SPIR-V shaders");
     constexpr std::uint32_t kWidth = 192U, kHeight = 128U;
@@ -1214,8 +1344,288 @@ int run() {
 
 } // namespace
 
+// Optional repeatable, headless benchmark. Run each traversal in its own process to
+// include the real pipeline and cache setup, but exclude those frames from timing.
+int benchmark_transport(const std::filesystem::path& out) {
+    std::filesystem::create_directories(out);
+    std::ofstream csv(out/"frames.csv");
+    require(csv.good(),"benchmark output unavailable");
+    csv<<"geometry,variant,mask,round,frame,gpu_ms,wall_ms\n";
+    const bool paired=std::getenv("DVE_TRANSPORT_PAIRED")!=nullptr;
+    const unsigned scale=std::getenv("DVE_TRANSPORT_DOUBLE")?2U:1U;
+    const bool smoke=std::getenv("DVE_TRANSPORT_SMOKE")!=nullptr;
+    const bool profile=std::getenv("DVE_TRANSPORT_PROFILE")!=nullptr;
+    const auto setMode=[](std::string value) {
+#ifdef _WIN32
+        _putenv_s("DVE_TRANSPORT",value.c_str());
+#else
+        if(value.empty()) unsetenv("DVE_TRANSPORT");
+        else setenv("DVE_TRANSPORT",value.c_str(),1);
+#endif
+    };
+    struct Trial { const char* name; int mask; };
+    std::vector<Trial> tests={{"player",-1},{"control",0},{"profile",1},{"material",2},{"lights",4},
+        {"hardware",8},{"temporal",16},{"spatial",32},{"reservoir",48},{"cache",64},
+        {"compaction",128},{"sort",1024},{"queue",1152},{"adaptive",256},{"roulette",512},{"all",2046},{"hardware_lights",12},{"hardware_temporal",28},{"hardware_reservoir",60}};
+    if(paired) std::erase_if(tests,[](Trial t){return t.mask==1 || t.mask==0;});
+    std::string error;
+    for(bool triangles:{true,false}) {
+        const std::string kind=triangles?"polygon":"voxel";
+        Scene scene;
+        VoxelObject field{3};
+        for(int x=-32;x<=32;x+=5) for(int z=-32;z<=32;z+=5) {
+            if(x*x+z*z<120 || (x>0 && z>0)) continue;
+            int height=2+((x+32)*31+(z+32)*17)%8;
+            for(int y=0;y<height;++y) for(int k=0;k<4;++k)
+                (void)field.set_voxel({x+k%2,2*y,z+k/2},5);
+        }
+        for(int x=-36;x<36;++x) for(int z=-36;z<36;++z)
+            (void)scene.ground.set_voxel({x,-1,z},3);
+        auto blocks=scene.objects[1];
+        blocks.id=3; blocks.voxels=&field; blocks.transform.position={};
+        scene.objects.push_back(blocks);
+        std::vector<VoxelMaterialDefinition> palette(10);
+        for(unsigned i=0;i<10;++i) {
+            palette[i]=default_voxel_material(static_cast<MaterialId>(i));
+            palette[i].roughness=0.8F;
+            palette[i].metallic=0;
+        }
+        palette[3].baseColor={0.55F,0.5F,0.45F,1};
+        palette[5].baseColor={0.28F,0.52F,0.68F,1};
+        palette[9].transmission=0.95F;
+        palette[9].baseColor={0.92F,0.96F,1,1};
+        palette[9].roughness=0.04F;
+        std::array<CookedPolygonAsset,3> assets;
+        for(unsigned i=0;i<3;++i) {
+            auto& o=scene.objects[i];
+            if(!triangles) { o.materials=palette; continue; }
+            render::VoxelSurfaceMeshOptions mesh;
+            mesh.cellSizeMeters={0.1F,0.1F,0.1F}; mesh.objectId=o.id;
+            require(render::build_voxel_surface_mesh(*o.voxels,palette,mesh,assets[i],nullptr,&error),error);
+            assets[i].contentHash=polygon_asset_content_hash(assets[i]);
+            o.kind=GameGeometryKind::Polygon; o.polygon=&assets[i]; o.voxels=nullptr;
+        }
+        auto view=scene.view(16.F/9.F);
+        view.camera.position={3.7F,2.8F,4.2F};
+        auto& env=view.environment;
+        env.pathTraceBounces=3; env.pathTraceSamples=2; env.pathTraceRoulette=false;
+        env.globalIlluminationIntensity=1; env.globalIlluminationMaxDistanceMeters=40;
+        env.shadowMode=ShadowMode::Hard;
+        env.localLightSamples=1;
+        for(int i=0;i<24;++i) {
+            SceneLight l;
+            l.kind=i%2?SceneLightKind::Disc:SceneLightKind::Quad;
+            l.positionMeters={float(i%6)-2.5F,3.2F,float(i/6)-1.5F};
+            l.edgeU={0.3F,0,0}; l.edgeV={0,0,0.3F};
+            l.intensity=1.25F;
+            env.lights.push_back(l);
+        }
+        VulkanPlayerRendererOptions options;
+        options.quality=CpuRenderQuality::Reference;
+        options.temporalAntiAliasing=false;
+        auto gpu=make_vulkan_player_renderer(options,&error);
+        require(gpu && gpu->resize(320*scale,180*scale,&error),error);
+        if (std::getenv("DVE_TRANSPORT_MOTION")) {
+            // A translated camera, then a moving orbit, a cut, a stationary
+            // frame and independent edits. Keep the same seeds in every trial.
+            const auto initial=view.camera;
+            const auto pose=scene.objects[1].transform.position;
+            const auto motion=[&](int i) {
+                view.camera=initial;
+                const float slide=0.055F*(std::min(i,15)-8);
+                view.camera.position.x+=slide;
+                view.camera.position.z-=slide;
+                view.camera.target.x+=slide;
+                view.camera.target.z-=slide;
+                if(i>=16) {
+                    const float t=0.018F*(i-15);
+                    view.camera.position.x=slide+3.7F*std::cos(t)-4.2F*std::sin(t);
+                    view.camera.position.z=-slide+4.2F*std::cos(t)+3.7F*std::sin(t);
+                    view.camera.position.y-=0.35F*std::sin(t);
+                }
+                if(i>=32) {
+                    view.camera.position={-3.2F,2.8F,4.2F};
+                    view.camera.target=initial.target;
+                    if(i>=35) view.camera.position.x+=0.035F*(i-34);
+                }
+                env.lights[0].intensity=i>=34 ? 4.5F : 1.25F;
+                scene.objects[1].transform.position=pose;
+                if(i>=36) scene.objects[1].transform.position.x+=0.3F;
+            };
+            std::vector<Trial> modes={{"off",12},{"temporal",28},{"spatial",44},{"both",60}};
+            if(smoke) modes={{"off",12},{"both",60},{"software",48}};
+            const bool timing=std::getenv("DVE_TRANSPORT_MOTION_TIMING")!=nullptr;
+            const bool savings=std::getenv("DVE_TRANSPORT_SAVINGS")!=nullptr;
+            if (savings) modes={{"both",60},{"shared",2108},{"reuse",4156},{"temporalReuse",4124}};
+            std::array<Rgba8Image,4> controls;
+            const auto trial=[&](Trial test,int round,bool reference) {
+                const int mask=profile?(test.mask|1):test.mask;
+                setMode(std::to_string(mask));
+                env.pathTraceSamples=reference?64U:2U;
+                std::cout<<"motion "<<kind<<" "<<test.name<<" "<<round<<std::endl;
+                for(int i=0;i<(timing?32:38);++i) {
+                    motion(i);
+                    auto start=std::chrono::steady_clock::now();
+                    require(gpu->render(view,&error) && gpu->present(&error) && gpu->readback(),error);
+                    const double wall=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+                    const double ms=gpu->last_stats().gpu.effectsMs;
+                    require(ms>0,"Missing transport timestamp");
+                    csv<<kind<<','<<test.name<<','<<mask<<','<<round<<','<<i<<','<<ms<<','<<wall<<std::endl;
+                    if(!round && !profile && !timing && !reference && (i==0 || i==15 || i==32 || i==34)) {
+                        auto& base=controls[i==0?0:i==15?1:i==32?2:3];
+                        if(savings) {
+                            if(test.mask==60) base=*gpu->readback();
+                            else if(test.mask==2108 || i!=15)
+                                require(base.pixels==gpu->readback()->pixels,"shared visibility or history reset changed image");
+                        } else if(test.mask==12) base=*gpu->readback();
+                        else if(test.mask==60) {
+                            const bool same=base.pixels==gpu->readback()->pixels;
+                            require(i==15?!same:same, i==15?"no moving reuse":"history survived a reset");
+                        }
+                    }
+                    if(!round && !profile && !timing && (i>=6 || i==0))
+                        save_ppm(out/(kind+"_"+test.name+"_"+std::to_string(i)+".ppm"),*gpu->readback());
+                }
+            };
+            if(timing) {
+                // Bracket each measured run with identical moving-camera
+                // controls so shifts in GPU clock do not favor a variant.
+                const auto control=modes.front();
+                modes.erase(modes.begin());
+                int index=0;
+                trial(control,index,false);
+                for(int round=0;round<6;++round) {
+                    for(auto test:modes) {
+                        trial(test,index,false);
+                        trial(control,++index,false);
+                    }
+                    std::rotate(modes.begin(),modes.begin()+1,modes.end());
+                }
+                continue;
+            }
+            for(int round=0;round<(profile||smoke||savings?1:3);++round) {
+                for(auto test:modes) trial(test,round,false);
+                std::rotate(modes.begin(),modes.begin()+1,modes.end());
+            }
+            if(!smoke && !profile) trial({"reference",12},0,true);
+            continue;
+        }
+        auto order=tests;
+        for(int r=0;r<(smoke||profile?1:3);++r) {
+            for(auto candidate:order) for(int pair=0;pair<(paired?2:1);++pair) {
+                auto test=candidate;
+                if(paired && pair==0) test={"control",0};
+                if(profile && test.mask<0) continue;
+                const int mask=profile?(test.mask|1):test.mask;
+                if(profile && test.mask==1) continue;
+                setMode(mask<0?"":std::to_string(mask));
+                std::cout<<kind<<" "<<test.name<<" "<<r<<std::endl;
+                for(int i=0;i<(smoke?4:profile?7:22);++i) {
+                    auto start=std::chrono::steady_clock::now();
+                    require(gpu->render(view,&error) && gpu->present(&error) && gpu->readback(),error);
+                    double wall=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+                    double ms=gpu->last_stats().gpu.effectsMs;
+                    require(ms>0,"Missing GPU timestamp");
+                    csv<<kind<<','<<test.name<<','<<mask<<','<<r<<','<<i<<','<<ms<<','<<wall<<std::endl;
+                }
+                if(!r) save_ppm(out/(kind+"_"+test.name+".ppm"),*gpu->readback());
+            }
+            if(!r) { std::reverse(order.begin(),order.end()); std::rotate(order.begin(),order.begin()+1,order.end()); }
+            else std::rotate(order.begin(),order.begin()+5,order.end());
+        }
+        if (profile) {
+            // Reproject across a viewpoint change and reset after a light edit.
+            setMode("113");
+            for(int frame=0;frame<6;++frame) {
+                if(frame==3) view.camera.position.x+=0.2F;
+                if(frame==5) env.lights[0].intensity*=2;
+                require(gpu->render(view,&error) && gpu->present(&error) && gpu->readback(),error);
+            }
+        }
+        if(!smoke && !profile) {
+            setMode("0"); env.pathTraceSamples=64;
+            require(gpu->render(view,&error) && gpu->present(&error) && gpu->readback(),error);
+            save_ppm(out/(kind+"_reference.ppm"),*gpu->readback());
+        }
+    }
+    setMode("");
+    return 0;
+}
+
+int benchmark_paths(const std::filesystem::path& out) {
+    std::filesystem::create_directories(out);
+    std::ofstream csv(out / "frames.csv");
+    require(csv.good(), "cannot write benchmark CSV");
+    csv << "scene,frame,effects_ms,wall_ms\n";
+    std::string error;
+    VulkanPlayerRendererOptions options;
+    options.quality = CpuRenderQuality::Reference;
+    options.temporalAntiAliasing = false;
+    auto gpu = make_vulkan_player_renderer(options, &error);
+    require(gpu && gpu->resize(640U, 360U, &error), error);
+    Scene scene;
+    auto view = scene.view(16.0F / 9.0F);
+    auto& env = view.environment;
+    env.pathTraceBounces = 3U;
+    env.pathTraceSamples = 2U;
+    env.pathTraceRoulette = false;
+    env.globalIlluminationIntensity = 1.0F;
+    env.globalIlluminationMaxDistanceMeters = 40.0F;
+    env.shadowMode = ShadowMode::Hard;
+    const auto measure = [&](const char* name) {
+        view.objects = scene.objects;
+        std::cout << "640x360 reference 3 bounces 2 paths " << name << std::endl;
+        for (int i = -12; i < 48; ++i) {
+            const auto start = std::chrono::steady_clock::now();
+            require(gpu->render(view, &error) && gpu->present(&error) && gpu->readback(), error);
+            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+            const auto g = gpu->last_stats().gpu;
+            require(g.effectsMs > 0.0, "need DVE_GPU_TIMESTAMPS=1 and traced lighting");
+            csv << name << ',' << i << ',' << g.effectsMs << ',' << ms << std::endl;
+        }
+        save_ppm(out / (std::string(name) + ".ppm"), *gpu->readback());
+    };
+    measure("solid");
+    // One destructible object with distant clusters of small blocks and broad voids.
+    VoxelObject field{3};
+    for (int x = -42; x <= 42; x += 6)
+        for (int z = -42; z <= 42; z += 6) {
+            if ((x * x + z * z) < 300 || (x > 0 && z > 0)) continue;
+            const int h = 3 + ((x + 45) * 31 + (z + 45) * 17) % 11;
+            for (int y = 0; y < h; ++y)
+                for (int k = 0; k < 4; ++k)
+                    (void)field.set_voxel({x + k % 2, 3 * y, z + k / 2}, 9);
+        }
+    GameRenderObject blocks = scene.objects[1];
+    blocks.id = 3; blocks.voxels = &field; blocks.transform.position = {};
+    scene.objects.push_back(blocks);
+    for (int x = -50; x <= 50; ++x)
+        for (int z = -50; z <= 50; ++z) (void)scene.ground.set_voxel({x, -1, z}, 3);
+    view.camera.position = {4.8F, 2.9F, 5.4F};
+    measure("sparse");
+    const auto post = bent_post(0.25F);
+    GameRenderObject mesh;
+    mesh.id = 4; mesh.kind = GameGeometryKind::Polygon; mesh.polygon = &post;
+    mesh.transform.position = {0.9F, 0.0F, 0.8F};
+    scene.objects.push_back(mesh);
+    std::vector<VoxelMaterialDefinition> palette(10);
+    palette[9].transmission = 0.95F;
+    palette[9].roughness = 0.05F;
+    palette[9].baseColor = {0.9F, 0.98F, 1.0F, 1.0F};
+    scene.objects[1].materials = palette;
+    scene.objects[2].transform.position.x = 0.2F;
+    for (int x = -20; x < 20; ++x)
+        for (int z = -42; z <= 0; ++z)
+            for (int y = 0; y < 40; y += 3) (void)field.set_voxel({x, y, z}, kAirMaterial);
+    view.camera.position = {2.0F, 1.5F, 2.8F};
+    measure("carved_glass");
+    return 0;
+}
+
 int main() {
     try {
+        if(const char* dir=std::getenv("DVE_TRANSPORT_BENCH_DIR"); dir && *dir) return benchmark_transport(dir);
+        if (const char* dir = std::getenv("DVE_PATH_BENCH_DIR"); dir && *dir) return benchmark_paths(dir);
         return run();
     } catch (const std::exception& exception) {
         std::cerr << "dve_vulkan_player_renderer_tests: " << exception.what() << '\n';

@@ -6,6 +6,7 @@
 #include "dve/rhi/null_device.hpp"
 
 #include <array>
+#include "../src/render/live_bounds.hpp"
 #include <cstring>
 #include <limits>
 #include <iostream>
@@ -14,6 +15,45 @@
 
 namespace {
 #define CHECK(x) do { if (!(x)) throw std::runtime_error(std::string("CHECK failed: ") + #x + " at " + std::to_string(__LINE__)); } while(false)
+
+void check_bounds() {
+    using namespace dve;
+    namespace vis = dve::render::visibility;
+    std::uint32_t seed=42;
+    const auto sample=[&] {
+        seed=1664525U*seed+1013904223U;
+        return static_cast<float>(seed>>8)/8388608.0F - 1;
+    };
+    // Compare with the eight-corner oracle, including reflected/sheared boxes.
+    unsigned extra=0;
+    for (int t=0;t<40000;++t) {
+        std::array<float,16> eye{},m{};
+        for (auto& f:eye) f=sample();
+        for (auto& f:m) f=sample();
+        m[12]*=6; m[13]*=6; m[14]*=6;
+        const PolygonBounds bounds{{-1,-.4F,-.1F},{2,1,3}};
+        const vis::Box box(bounds,m);
+        const auto planes=vis::view_planes(eye);
+        unsigned sides=31,shadow=15;
+        const Float3 origin{1,2,0},right{.6F,0,.8F},up{0,1,0};
+        for (unsigned k=0;k<8;++k) {
+            const float x=(k&1)?2.F:-1.F, y=(k&2)?1.F:-.4F, z=(k&4)?3.F:-.1F;
+            const auto axis=[&](unsigned i){return m[i]*x+m[4+i]*y+m[8+i]*z+m[12+i];};
+            const Float3 p{axis(0),axis(1),axis(2)};
+            const auto clip=[&](unsigned i){return eye[i]*p.x+eye[4+i]*p.y+eye[8+i]*p.z+eye[12+i];};
+            const float a=clip(0), b=clip(1), w=clip(3);
+            sides&=(a < -w ? 1:0)|(a > w ? 2:0)|(b < -w ? 4:0)|(b > w ? 8:0)|(w<=0 ? 16:0);
+            const float u=(p.x-1)*.6F+p.z*.8F, v=p.y-2;
+            shadow&=(u < -2 ? 1:0)|(u > 2 ? 2:0)|(v < -2 ? 4:0)|(v > 2 ? 8:0);
+        }
+        const bool camera=box.visible(planes),caster=box.casts(origin,right,up,2.F);
+        CHECK(sides || camera);
+        CHECK(shadow || caster);
+        extra += (camera && sides) + (caster && shadow);
+    }
+    CHECK(extra<32);
+    std::cout<<"40000 affine bounds vs corner oracle, conservative extras "<<extra<<"\n";
+}
 
 dve::CookedPolygonAsset make_triangle() {
     dve::CookedPolygonAsset asset; asset.objectId = 66U;
@@ -37,6 +77,7 @@ dve::CookedPolygonAsset make_triangle() {
 
 int main() {
     try {
+        check_bounds();
         dve::rhi::NullDevice device; std::string error;
         dve::IblBakeSettings bake; bake.irradianceResolution=4U; bake.specularResolution=8U; bake.specularMipLevels=4U; bake.sampleCount=16U; bake.brdfResolution=8U;
         const auto assetLighting = dve::make_default_environment_lighting_asset(bake);

@@ -243,6 +243,14 @@ int main() {
         require(device.write_buffer(indices, 0U,
             std::as_bytes(std::span<const std::uint32_t>(indexData)), &error), error.c_str());
 
+        // Count and commands may share a buffer. Limit=1 must allow exactly 24 bytes.
+        const std::array<std::uint32_t,6> indirectData{1,3,1,0,0,0};
+        const BufferHandle indirect = device.create_buffer({
+            sizeof(indirectData),BufferUsage::Indirect,MemoryDomain::Upload,
+            "indexed count and command",ResourceState::ShaderRead}, &error);
+        require(indirect && device.write_buffer(indirect,0,
+                std::as_bytes(std::span(indirectData)),&error),error.c_str());
+
         const CommandListHandle commands = device.begin_commands(QueueKind::Graphics,
                                                                   "offscreen indexed triangle", &error);
         require(static_cast<bool>(commands), error.c_str());
@@ -259,7 +267,20 @@ int main() {
         require(device.bind_vertex_buffer(commands, 0U, vertices, 0U, 4U, &error), error.c_str());
         require(device.bind_index_buffer(commands, indices, 0U, IndexFormat::Uint32, &error),
                 error.c_str());
-        require(device.draw_indexed(commands, 3U, 1U, 0U, 0, 0U, &error), error.c_str());
+        const auto tryDraw = [&](BufferHandle args, unsigned offset, unsigned count, unsigned stride) {
+            std::string expected;
+            return device.draw_indexed_indirect_count(commands,args,offset,indirect,count,1,stride,&expected);
+        };
+        require(!tryDraw(vertices,4,0,20) && !tryDraw(indirect,2,0,20) &&
+                !tryDraw(indirect,8,0,20) && !tryDraw(indirect,4,24,20) &&
+                !tryDraw(indirect,4,0,16) && !tryDraw(indirect,4,0,22),
+                "invalid indexed indirect arguments were accepted");
+        if (device.capabilities().maxIndexedIndirectCount)
+            require(tryDraw(indirect,4,0,20),"valid indexed indirect count draw rejected");
+        else {
+            require(!tryDraw(indirect,4,0,20),"unsupported indexed indirect draw accepted");
+            require(device.draw_indexed(commands,3U,1U,0U,0,0U,&error),error.c_str());
+        }
         require(device.end_render_pass(commands, &error), error.c_str());
         const FenceHandle fence = device.submit(commands, &error);
         require(fence && device.fence_complete(fence), error.c_str());
@@ -321,6 +342,7 @@ int main() {
             require(ppm.good(), "could not write Vulkan reference image output");
         }
 
+        require(device.destroy_buffer(indirect, &error), error.c_str());
         require(device.destroy_buffer(vertices, &error), error.c_str());
         require(device.destroy_buffer(indices, &error), error.c_str());
         require(device.destroy_graphics_pipeline(pipeline, &error), error.c_str());

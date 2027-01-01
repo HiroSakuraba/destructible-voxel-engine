@@ -11,6 +11,8 @@
 #include <png.h>
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <map>
 #include <stdexcept>
 #include <unordered_map>
@@ -112,17 +114,22 @@ class RaySynapseRenderer final : public IPlayerRenderer {
     std::unique_ptr<gpu::Pipeline> pipeline_;
     engine::materials::Environment environment_;
     engine::materials::SkyPicture sky_;
-    std::map<std::uint64_t, Object> objects_;
+    // An entity may submit several rigid parts and a posed mesh under
+    // one id. Give each occurrence its own persistent draw and pose.
+    using Part = std::pair<std::uint64_t, std::uint32_t>;
+    std::map<Part, Object> objects_;
+    std::unordered_map<std::uint64_t, std::uint32_t> occurrences_;
     std::map<std::uint64_t, Object> shared_;
     struct VoxelCache {
         CookedPolygonAsset mesh;
         const VoxelObject* source{};
         std::uint64_t revision{};
     };
-    std::unordered_map<std::uint64_t, VoxelCache> voxels_;
+    std::map<Part, VoxelCache> voxels_;
     std::vector<Range> editedVertices_, editedDraws_;
     std::span<const StreamPlacement> placements_;
-    bool aa_{}, capture_{}, rendered_{};
+    bool aa_{}, capture_{}, rendered_{}, dxr_{}, rayShadows_{}, directOnly_{};
+    unsigned reported_{};
     rs::ViewInput lastView_{};
     gpu::Lighting lastLight_{};
     gpu::Effects lastEffects_{};
@@ -130,7 +137,7 @@ class RaySynapseRenderer final : public IPlayerRenderer {
     mutable Rgba8Image frame_;
     mutable std::filesystem::path captureDir_;
 
-    void add(std::uint64_t id, const CookedPolygonAsset& mesh, const glm::mat4& matrix, Float3 tint) {
+    void add(Part id, const CookedPolygonAsset& mesh, const glm::mat4& matrix, Float3 tint) {
         if (mesh.indices.empty()) return;
         const auto hash = mesh.contentHash ? mesh.contentHash : polygon_asset_content_hash(mesh);
         auto& object = objects_[id];
@@ -219,23 +226,42 @@ class RaySynapseRenderer final : public IPlayerRenderer {
         gpu::Quality result;
         result.photometric = true;
         result.environment = &environment_;
-        result.sky = &sky_;
+        if (dxr_) result.tracing=gpu::Tracing::required;
+        else {
+            // With IBL disabled the sky texture would also be multiplied
+            // by zero. Use the same scene clear color as the DXR path.
+            if (!directOnly_) result.sky=&sky_;
+            result.rayShadows=rayShadows_;
+            if (rayShadows_) {
+                result.sunCascades=4;
+                result.sunDistance=80.0F;
+            }
+        }
         return result;
     }
 
     void update(const PlayerRenderView& view) {
+        const bool rays=view.environment.rayTracedShadows;
+        const bool dxr=rays && view.environment.pathTraceBounces>0;
+        const bool directOnly=view.environment.globalIlluminationMode==GlobalIlluminationMode::Off;
+        if (rays!=rayShadows_ || dxr!=dxr_ || directOnly!=directOnly_) pipeline_.reset();
+        directOnly_=directOnly;
+        rayShadows_=rays;
+        dxr_=dxr;
         const auto oldDraws = scene_.draws.size();
         const auto oldVertices = static_cast<std::uint32_t>(scene_.vertices.size());
         const auto oldIndices = static_cast<std::uint32_t>(scene_.indices.size());
         const auto oldTextures = static_cast<std::uint32_t>(scene_.textures.size());
         editedVertices_.clear();
         editedDraws_.clear();
+        occurrences_.clear();
         for (auto& node : scene_.nodes) node.visible = false;
         for (const auto& object : view.objects) {
             if (!object.enabled) continue;
+            const Part part{object.id, occurrences_[object.id]++};
             const CookedPolygonAsset* mesh = object.polygon;
             if (object.kind == GameGeometryKind::Voxel && object.voxels) {
-                auto& cache = voxels_[object.id];
+                auto& cache = voxels_[part];
                 if (cache.source != object.voxels || cache.revision != object.voxels->revision()) {
                     const float size = object.voxelSizeMeters > 0 ? object.voxelSizeMeters : kDefaultMetersPerVoxel;
                     render::VoxelSurfaceMeshOptions settings;
@@ -253,10 +279,10 @@ class RaySynapseRenderer final : public IPlayerRenderer {
             } else if (object.kind == GameGeometryKind::Polygon && mesh) {
                 ++stats_.polygonInstances;
             } else continue;
-            add(object.id,*mesh,model(object.transform,{1,1,1}),{1,1,1});
+            add(part,*mesh,model(object.transform,{1,1,1}),{1,1,1});
         }
         for (const auto& placement : placements_) {
-            add(placement.id | (1ULL<<63U), *placement.prototype, model(placement.transform, placement.scale), placement.tint);
+            add({placement.id | (1ULL<<63U),0}, *placement.prototype, model(placement.transform, placement.scale), placement.tint);
             ++stats_.polygonInstances;
         }
         scene_.updateWorld();
@@ -288,6 +314,11 @@ class RaySynapseRenderer final : public IPlayerRenderer {
             indices.push_back({oldIndices,static_cast<std::uint32_t>(scene_.indices.size()-oldIndices)});
         for (std::uint32_t i = oldTextures; i < scene_.textures.size(); ++i) textures.push_back(i);
         if (oldDraws != scene_.draws.size() || !editedVertices_.empty() || !editedDraws_.empty()) {
+            if (!pipeline_->editable()) {
+                pipeline_.reset();
+                pipeline_=std::make_unique<gpu::Pipeline>(scene_,config_,quality());
+                return;
+            }
             const auto result = pipeline_->edit({editedVertices_,indices,textures,editedDraws_});
             stats_.uploadedBytes = result.uploaded;
         }
@@ -324,6 +355,7 @@ public:
         rendered_ = false;
         try {
             update(view);
+            const auto updated=Clock::now();
             const auto& camera = view.camera;
             const auto direction = glm::normalize(vec(camera.target)-vec(camera.position));
             rs::ViewInput input{};
@@ -343,10 +375,32 @@ public:
             light.fogColor = vec(env.skyColor);
             light.fogDensity = env.volumetricFogDensityPerMeter;
             gpu::Effects effects;
-            effects.shadows = env.shadowMaps;
+            effects.shadows=env.shadowMaps || rayShadows_;
+            if (directOnly_) {
+                effects.indirect=0;
+                light.ambient={0,0,0};
+            }
+            if (rayShadows_) {
+                effects.rayShadows.enabled=!dxr_;
+                effects.rayShadows.rays=std::max(1U,env.shadowRays);
+                effects.samples=std::max(1U,env.pathTraceSamples);
+                effects.penumbra=0;
+            }
             effects.finish.bloom = 0.12F;
-            effects.environmentScale = 1.0F;
+            effects.environmentScale = directOnly_ ? 0.0F : 1.0F;
             pipeline_->draw(input, light, effects);
+            if (rayShadows_ && pipeline_->shadowTechnique()!=gpu::ShadowTechnique::rayTraced)
+                throw std::runtime_error("RaySynapse shadow fallback: "+std::string(pipeline_->rayShadows().reason));
+            if (std::getenv("DVE_RENDER_AUDIT") && (++reported_==1 || reported_==5 || reported_%60==0)) {
+                std::fprintf(stderr,"RaySynapse draws=%zu vertices=%zu update_ms=%.3f total_ms=%.3f technique=%s\n",
+                    scene_.draws.size(),scene_.vertices.size(),std::chrono::duration<double,std::milli>(updated-start).count(),
+                    std::chrono::duration<double,std::milli>(Clock::now()-start).count(),
+                    pipeline_->shadowTechnique()==gpu::ShadowTechnique::rayTraced?"rays":"maps");
+                const auto c=pipeline_->occlusionCulling();
+                std::fprintf(stderr,"RaySynapse adapter=%s tracing=%u rayShadows=%u indirect=%.1f reflections=%.1f occlusion=%u tested=%u hidden=%u reason=%s\n",
+                    pipeline_->adapter().c_str(),unsigned(pipeline_->tracing()),unsigned(pipeline_->rayShadows().drawn),
+                    effects.indirect,effects.reflections,unsigned(c.technique==gpu::CullingTechnique::occlusion),c.tested,c.hidden,c.reason.c_str());
+            }
             if (capture_ && config_.window) {
                 lastView_ = input;
                 lastLight_ = light;

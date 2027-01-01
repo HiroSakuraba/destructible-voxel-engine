@@ -150,6 +150,7 @@ bool SceneVoxelGrid::update(std::span<const SceneGridObject> objects, const Scen
     }
     if (!all.valid()) {
         const bool changed = !cells_.empty();
+        written_.clear(); childMasks_.clear();
         cells_.clear(); dimensions_ = {}; contentKey_ = 0U; placementKey_ = 0U;
         cache_.clear(); palette_.clear(); paletteIndex_.clear();
         return changed;
@@ -242,9 +243,31 @@ bool SceneVoxelGrid::update(std::span<const SceneGridObject> objects, const Scen
     dimensions_ = dims;
     origin_ = origin;
     cellMeters_ = cell;
-    cells_.assign(static_cast<std::size_t>(dims[0]) * dims[1] * dims[2], 0U);
-    for (const CachedObject* cached : ordered)
-        for (const auto& [index, slot] : cached->cells) cells_[index] = slot;
+    const std::size_t volume = static_cast<std::size_t>(dims[0]) * dims[1] * dims[2];
+    std::size_t writes = 0;
+    for (const auto* cached : ordered) writes += cached->cells.size();
+    // Clear only previously written cells on sparse frames. Replaying cached
+    // objects in original order preserves overlaps, including after removal.
+    if (!childMasks_.empty() && cells_.size() == volume) {
+        for (const auto index : written_) cells_[index] = 0;
+    } else cells_.assign(volume,0);
+    written_.clear();
+    childMasks_.clear();
+    if (writes <= volume / 16 && volume >= 4096) {
+        const auto nx = (dims[0]+7)/8, ny = (dims[1]+7)/8;
+        childMasks_.assign(std::size_t(nx)*ny*((dims[2]+7)/8),0);
+        written_.reserve(writes);
+        for (const auto* cached : ordered) for (const auto& [index,slot] : cached->cells) {
+            cells_[index] = slot;
+            written_.push_back(index);
+            const auto x=index%dims[0], yz=index/dims[0], y=yz%dims[1], z=yz/dims[1];
+            const auto child=(x/4%2)+2*(y/4%2)+4*(z/4%2);
+            childMasks_[(z/8*ny+y/8)*nx+x/8] |= static_cast<std::uint8_t>(1U<<child);
+        }
+    } else {
+        for (const auto* cached : ordered)
+            for (const auto& [index, slot] : cached->cells) cells_[index] = slot;
+    }
     return true;
 }
 

@@ -279,6 +279,8 @@ struct DeviceCapabilities {
     bool depthClamp{};
     // Shaders may shoot rays through triangles on hardware made for it
     bool rayQueries{};
+    // Zero when indexed multi-draw with a GPU count and base instance is unavailable.
+    std::uint32_t maxIndexedIndirectCount{};
 };
 
 struct RayShapeDesc { std::span<const float> corners; std::span<const std::uint32_t> indices; bool holes{}; std::string debugName; }; // three floats a corner; holes: the shader is asked about every hit
@@ -663,6 +665,10 @@ public:
                               std::uint32_t instanceCount, std::uint32_t firstIndex,
                               std::int32_t vertexOffset, std::uint32_t firstInstance,
                               std::string* error = nullptr);
+    // Both offsets are byte offsets. Each record is a 20-byte indexed draw command.
+    virtual bool draw_indexed_indirect_count(CommandListHandle commands, BufferHandle args,
+        std::size_t argOffset, BufferHandle count, std::size_t countOffset,
+        std::uint32_t maxDrawCount, std::uint32_t stride, std::string* error = nullptr);
     virtual bool begin_debug_label(CommandListHandle commands, std::string_view label,
                                    std::string* error = nullptr) = 0;
     virtual bool end_debug_label(CommandListHandle commands, std::string* error = nullptr) = 0;

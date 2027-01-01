@@ -44,6 +44,27 @@ float3 SafeInverse(float3 d) {
                          abs(d.z) < 1.0e-12F ? (d.z < 0.0F ? -1.0e-12F : 1.0e-12F) : d.z);
 }
 
+#ifdef DVE_PATH_HYBRID
+// Conservative segment vs. occupied cells. The clipped segment's coordinate
+// ranges overestimate its coverage, even for diagonal rays. Widen for roundoff
+// and the same grazing tolerance as BoxEntry. Never treat a cell as a hit.
+bool OverlapsSurfaceGrid(float3 low, float3 high, float3 o, float3 d, float3 inv,
+                         float enter, float limit, uint4 grid) {
+    const float3 farPlane = max((low - o) * inv, (high - o) * inv);
+    const float leave = min(limit, min(farPlane.x, min(farPlane.y, farPlane.z)));
+    const float3 scale = 4.0F / (high - low);
+    const float3 a = d * enter, b = d * leave;
+    const float3 pad = (abs(o) + abs(low) + abs(high) + abs(b)) * 0.000004F + 0.000001F;
+    const uint3 first = (uint3)clamp(((o - low) + min(a, b) - pad) * scale, 0.0F, 3.0F);
+    const uint3 last  = (uint3)clamp(((o - low) + max(a, b) + pad) * scale, 0.0F, 3.0F);
+    const uint columns = ((15u << first.x) & (15u >> (3u - last.x))) * 0x1111u;
+    const uint rows = (65535u << (first.y * 4u)) & (65535u >> ((3u - last.y) * 4u));
+    const uint4 z = uint4(0, 1, 2, 3);
+    return any((grid & (rows & columns)) * uint4(z >= first.z) * uint4(z <= last.z));
+}
+
+#endif
+
 // Where the skin of what a path is inside of lies on something else (glass on a floor), the skin comes first.
 static uint sLeaving = kNoInstance;
 
@@ -51,6 +72,37 @@ static uint sLeaving = kNoInstance;
 DVE_NOINLINE SceneHit TraceScene(float3 origin, float3 direction, float limit, uint only, bool anyHit) {
     SceneHit best;
     best.t = limit; best.instance = kNoInstance; best.face = 0u; best.u = best.v = 0.0F;
+#ifdef DVE_TRANSPORT
+    Count(0);
+#ifdef DVE_HW
+    // Keep software tie-breaking for coincident dielectric boundaries.
+    if (only == kNoInstance && sLeaving == kNoInstance && limit > 0.0F) {
+        RayDesc ray;
+        ray.Origin = origin; ray.Direction = direction; ray.TMin = 1e-8F; ray.TMax = limit;
+        RayQuery<RAY_FLAG_NONE> query;
+        uint flags = anyHit ? RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH : RAY_FLAG_NONE;
+        if (opaqueOnly) flags |= RAY_FLAG_FORCE_NON_OPAQUE;
+        query.TraceRayInline(gTop, flags, 255u, ray);
+        while (query.Proceed()) {
+            if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
+                uint id = query.CandidateInstanceID();
+                uint face = query.CandidatePrimitiveIndex() >> (id >> 23);
+                uint at = InstanceTrees(id & 0x7fffffu).y + 3u * face;
+                if ((gEffectsBulk[at].w & 2u) == 0) query.CommitNonOpaqueTriangleHit();
+            }
+        }
+        Count(4);
+        if (query.CommittedStatus() == COMMITTED_TRIANGLE_HIT && query.CommittedRayT() < limit) {
+            uint id = query.CommittedInstanceID(), prim = query.CommittedPrimitiveIndex();
+            float2 uv = query.CommittedTriangleBarycentrics();
+            if ((id >> 23) && (prim & 1u)) uv = 1.0F - uv;
+            best.t = query.CommittedRayT(); best.instance = id & 0x7fffffu;
+            best.face = prim >> (id >> 23); best.u = uv.x; best.v = uv.y;
+        }
+        return best;
+    }
+#endif
+#endif
     uint stack[48];
     uint depth = 0u, floorDepth = 0u, instance = kNoInstance, node = 0u, triangles = 0u, nodes = FrameRow(2u).z;
     float3 o = origin, d = direction;
@@ -61,11 +113,25 @@ DVE_NOINLINE SceneHit TraceScene(float3 origin, float3 direction, float limit, u
     const float slack = sLeaving != kNoInstance ? 1.0e-4F : 0.0F;
     float3 inverse = SafeInverse(d);
     [loop] for (uint guard = 0u; guard < 4096u; ++guard) {
+#ifdef DVE_TRANSPORT
+        Count(1);
+#endif
         uint4 low, high;
         if (instance == kNoInstance) { low = gEffectsFrame[nodes + node * 2u]; high = gEffectsFrame[nodes + node * 2u + 1u]; }
         else { low = gEffectsBulk[nodes + node * 2u]; high = gEffectsBulk[nodes + node * 2u + 1u]; }
         bool descend = false;
+#ifdef DVE_PATH_HYBRID
+        const float entry = BoxEntry(asfloat(low.xyz), asfloat(high.xyz), o, inverse, best.t + slack);
+        bool visit = entry < 1.0e30F;
+        [branch] if (visit && (low.w & high.w & 0x80000000u) != 0u) {
+            const uint4 grid = gEffectsBulk[triangles - (low.w & 0x7FFFFFFFu)];
+            visit = OverlapsSurfaceGrid(asfloat(low.xyz), asfloat(high.xyz), o, d, inverse, entry, best.t + slack, grid);
+            low.w = node + 1u;
+        }
+        if (visit) {
+#else
         if (BoxEntry(asfloat(low.xyz), asfloat(high.xyz), o, inverse, best.t + slack) < 1.0e30F) {
+#endif
             if ((high.w & 0x80000000u) != 0u) {
                 const uint left = low.w, right = high.w & 0x7FFFFFFFu;
                 uint4 l0, l1, r0, r1;
@@ -86,6 +152,10 @@ DVE_NOINLINE SceneHit TraceScene(float3 origin, float3 direction, float limit, u
                 [loop] for (uint k = 0u; k < high.w; ++k) {
                     const uint at = triangles + (low.w + k) * 3u;
                     const uint4 r0 = gEffectsBulk[at];
+#ifdef DVE_TRANSPORT
+                    if (opaqueOnly && (r0.w & 2u)) continue;
+                    Count(2);
+#endif
                     const float3 a = asfloat(gEffectsBulk[at + 1u].xyz), b = asfloat(gEffectsBulk[at + 2u].xyz);
                     const float3 p = cross(d, b);
                     const float det = dot(a, p);
@@ -96,6 +166,16 @@ DVE_NOINLINE SceneHit TraceScene(float3 origin, float3 direction, float limit, u
                     const float v = dot(d, q) / det, t = dot(b, q) / det;
                     const bool inside = (r0.w & 1u) != 0u ? (u >= 0.0F && u <= 1.0F && v >= 0.0F && v <= 1.0F) : (u >= 0.0F && v >= 0.0F && u + v <= 1.0F);
                     const float room = instance == best.instance ? 0.0F : instance == sLeaving ? slack : best.instance == sLeaving ? -slack : 0.0F;
+#ifdef DVE_TRANSPORT
+                    // An opaque hit anywhere on a shadow segment makes the
+                    // accumulated transmittance zero, even behind glass.
+                    if (shadowSegment && inside && t>0 && t<limit && !(r0.w & 2u)) {
+                        Count(5);
+                        best.instance=instance; best.face=low.w+k;
+                        best.t=t; best.u=u; best.v=v;
+                        return best;
+                    }
+#endif
                     if (inside && t > 0.0F && t < best.t + room) { best.t = t; best.instance = instance; best.face = low.w + k; best.u = u; best.v = v; }
                 }
                 if (anyHit && best.instance != kNoInstance) return best;
@@ -112,6 +192,14 @@ DVE_NOINLINE SceneHit TraceScene(float3 origin, float3 direction, float limit, u
     return best;
 }
 
+#ifdef DVE_TRANSPORT
+SceneHit ProfileTrace(float3 o, float3 d, float reach, uint only, bool anyHit) {
+    SceneHit h = TraceScene(o, d, reach, only, anyHit);
+    if (h.instance == kNoInstance) Count(3);
+    return h;
+}
+#define TraceScene ProfileTrace
+#endif
 struct SurfacePoint {
     float3 baseColor; float opacity;
     float3 emissive; float metallic;
@@ -163,7 +251,8 @@ DVE_NOINLINE ScenePoint LoadScenePoint(SceneHit h, float3 origin, float3 directi
     const uint4 trees = InstanceTrees(h.instance);
     const uint at = trees.y + h.face * 3u;
     const uint4 r0 = gEffectsBulk[at], r1 = gEffectsBulk[at + 1u];
-    const float3 a = asfloat(r1.xyz), b = asfloat(gEffectsBulk[at + 2u].xyz);
+    const uint4 r2 = gEffectsBulk[at + 2u];
+    const float3 a = asfloat(r1.xyz), b = asfloat(r2.xyz);
     p.rectangle = (r0.w & 1u) != 0u;
     p.surface = trees.w + (r0.w >> 2u);
     p.position = origin + direction * h.t;
@@ -173,7 +262,11 @@ DVE_NOINLINE ScenePoint LoadScenePoint(SceneHit h, float3 origin, float3 directi
     float2 uv = 0.0F.xx;
     if (!p.rectangle) {
         const uint c = trees.z + r1.w;
-        const uint4 c0 = gEffectsBulk[c], c1 = gEffectsBulk[c + 1u], c2 = gEffectsBulk[c + 2u];
+        // Meshlet-local indices share attributes across adjacent faces.
+        // Unclustered triangles encode the consecutive triple 0,1,2.
+        const uint4 c0 = gEffectsBulk[c + (r2.w & 255u)];
+        const uint4 c1 = gEffectsBulk[c + ((r2.w >> 8u) & 255u)];
+        const uint4 c2 = gEffectsBulk[c + ((r2.w >> 16u) & 255u)];
         const float w = 1.0F - h.u - h.v;
         const float3 smooth3 = UnpackNormal(c0.x) * w + UnpackNormal(c1.x) * h.u + UnpackNormal(c2.x) * h.v;
         if (dot(smooth3, smooth3) > 1.0e-12F) {

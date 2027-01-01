@@ -173,6 +173,7 @@ struct GpuPassTimings {
     double splitRcTotalGpuMs{};
     double mainSceneMs{};       // sun shadows included
     double cloudMs{};           // separate sky pass when half-resolution clouds are active
+    double effectsMs{};         // traced lighting, including all path tracing tiles
     double tonemapMs{};
     double totalGpuMs{};
 };

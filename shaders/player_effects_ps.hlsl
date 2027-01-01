@@ -21,6 +21,11 @@ DVE_LIVE_BIND(0,0) cbuffer PlayerEffectsConstants : register(b0) {
     float4 gGround;           // rgb, w far plane
     float4 gUnder;            // x farthest light travels under a surface, y samples, z 1: caustics, w how far contact shadows reach, on top of soft ones (0: none)
     float4 gCloudShade, gCloudField; // shadows of the clouds: common/cloud_shade.hlsli
+#ifdef DVE_TRANSPORT
+    uint4 gRun; // bits, frame, history (0 reset, 1 stationary, 2 camera, 3 rigid motion), lamp tree footer
+    float4x4 gPreviousView;
+    float4 gPreviousEye;
+#endif
 };
 #include "common/cloud_shade.hlsli"
 float CloudsLeave(float3 p) { return lerp(1.0F, CloudShade(p, gCloudShade, gCloudField), saturate(gSunLight.w)); }
@@ -40,6 +45,11 @@ DVE_LIVE_BIND(7,0) StructuredBuffer<uint4> gEffectsFrame : register(t7);
 DVE_LIVE_BIND(8,0) StructuredBuffer<uint4> gEffectsBulk : register(t8);
 
 #include "common/surface_tables.hlsli"
+#ifdef DVE_TRANSPORT
+static bool opaqueOnly = false, shadowSegment = false;
+bool Enabled(uint bit) { return (gRun.x & bit) != 0; }
+void Count(uint i) { if (Enabled(1)) InterlockedAdd(gData[i].x, 1u); }
+#endif
 #include "effects/scene_rays.hlsli"
 #include "effects/scene_bsdf.hlsli"
 #ifdef DVE_EFFECTS_WEAR   // player_effects_worn_ps: for scenes with worn surfaces only, since it is slow to translate
@@ -100,10 +110,26 @@ float MeetLamp(Lamp l, float3 origin, float3 direction) {
 // Straight through glass and thin surfaces: what is left of light over a stretch of `reach`
 DVE_NOINLINE float3 LightThrough(float3 origin, float3 direction, float reach) {
     if (FrameRow(2u).w == 0u) return TraceScene(origin, direction, reach, kNoInstance, true).instance == kNoInstance ? 1.0F.xxx : 0.0F.xxx;
+#ifdef DVE_TRANSPORT
+#ifdef DVE_HW
+    if (Enabled(2)) {
+        opaqueOnly = true;
+        const SceneHit blocker = TraceScene(origin, direction, reach, kNoInstance, true);
+        opaqueOnly = false;
+        if (blocker.instance != kNoInstance) { Count(5); return 0.0F.xxx; }
+    }
+#endif
+#endif
     float3 left = 1.0F.xxx;
     uint inside[2] = {kNoRow, kNoRow};
     [loop] for (uint layer = 0u; layer < 48u; ++layer) {
+#ifdef DVE_TRANSPORT
+        shadowSegment=Enabled(2);
+#endif
         const SceneHit hit = TraceScene(origin, direction, reach, kNoInstance, false);
+#ifdef DVE_TRANSPORT
+        shadowSegment=false;
+#endif
         if (hit.instance == kNoInstance) return inside[0] != kNoRow ? left * Absorbed(LoadSurface(inside[0]), reach) : left;
         const ScenePoint p = LoadScenePoint(hit, origin, direction);
         const SurfacePoint m = p.material;
@@ -177,6 +203,12 @@ DVE_NOINLINE DirectLobes LampLight(float3 p, float3 n, float3 geometric, float3 
             light = Emitted(LoadScenePoint(h, q, d).material);
         }
         const float3 li = light * seen * (factor / density / float(count));
+#ifdef DVE_TRANSPORT
+        // There is no competing BSDF technique for diffuse light in direct-only mode.
+        if (Enabled(8192) && weigh && l.area>0)
+            sum.diffuse+=s.diffuse*light*seen/(density*float(count));
+        else
+#endif
         sum.diffuse += s.diffuse * li;
 #ifdef DVE_EFFECTS_WEAR
         if (gKeepLamps && i < kKeptLamps) { gLampWay[i] = d; gLampShare[i] = li; }
@@ -312,6 +344,9 @@ float3 GatheredSun(float3 p, float3 n, uint receiver) {
 // ---- Paths -----------------------------------------------------------------------------------------------------
 struct Start { bool primary; float3 baseColor, normal; float metallic, roughness, distance; };   // what the pictures know of the first surface
 
+float3 WorldAt(float2 uv, float depth) { const float4 w = mul(gInverseViewProjection, float4(uv * 2.0F - 1.0F, depth, 1.0F)); return w.xyz / w.w; }
+
+#ifndef DVE_TRANSPORT
 DVE_NOINLINE float3 FollowPath(float3 origin, float3 direction, float reach, uint bounces, float density, bool delta, bool noFirstLamp, Start start, inout Rng rng) {
     float3 sum = 0.0F.xxx, carried = 1.0F.xxx, before = origin;
     uint inside[2] = {kNoRow, kNoRow}, within[2] = {kNoInstance, kNoInstance};
@@ -319,94 +354,10 @@ DVE_NOINLINE float3 FollowPath(float3 origin, float3 direction, float reach, uin
     uint depth = 0u;
     bool first = start.primary;
     [loop] for (uint step = 0u; step < 96u && depth <= bounces; ++step) {
-        sLeaving = within[0];
-        const SceneHit hit = TraceScene(origin, direction, reach, kNoInstance, false);
-        sLeaving = kNoInstance;
-        float nearest = hit.t;
-        uint met = kNoRow;
-        [loop] for (uint k = 0u; k < FrameRow(3u).w; ++k) { const float t = MeetLamp(LoadLamp(k), origin, direction); if (t < nearest) { nearest = t; met = k; } }
-        if (met != kNoRow) {
-            const Lamp l = LoadLamp(met);
-            const float c = -dot(l.normal, direction);
-            if (l.both || c > 0.0F) {
-                float share = 1.0F;
-                if (!delta) {
-                    const float3 way = origin + direction * nearest - before;
-                    share = depth == 0u && noFirstLamp ? 0.0F : Balanced(density, gBudget.x * l.chance * dot(way, way) / (l.area * max(abs(c), 1.0e-7F)));
-                }
-                sum += carried * l.light * share;
-            }
-            break;
-        }
-        if (hit.instance == kNoInstance) { sum += carried * SkyLight(direction); break; }
-        ScenePoint p = LoadScenePoint(hit, origin, direction);
-        if (first) {
-            if (abs(hit.t - start.distance) <= max(2.0e-3F, start.distance * 2.0e-3F)) {
-                p.material.baseColor = start.baseColor; p.material.metallic = start.metallic; p.material.roughness = start.roughness;
-                p.normal = start.normal;
-            }
-            first = false;
-        }
-        const SurfacePoint m = p.material;
-        if (inside[0] != kNoRow) carried *= Absorbed(LoadSurface(inside[0]), hit.t);
-        const float opacity = saturate(m.opacity);
-        const float facing = dot(p.geometric, direction);
-        if ((m.blend == kBlendMasked && opacity < m.cutoff) || (m.blend == kBlendTranslucent && !Refracts(m) && ((p.rectangle && facing > 0.0F) || rng.Next() >= opacity))) {
-            origin = Leave(p.position, p.geometric, direction);
-            continue;
-        }
-        const float3 n = dot(p.normal, direction) > 0.0F ? -p.normal : p.normal, view = -direction;
-        const bool leaving = Refracts(m) && facing > 0.0F;
-        const float before0 = inside[0] != kNoRow ? LoadSurface(inside[0]).layers.baseIor : 1.0F;
-        const float ni = leaving ? m.layers.baseIor : before0;
-        const float nt = leaving ? (inside[1] != kNoRow ? LoadSurface(inside[1]).layers.baseIor : 1.0F) : m.layers.baseIor;
-        if (leaving && inside[0] == kNoRow) carried *= Absorbed(m, hit.t);
-        float3 glow = m.model == kModelUnlit ? m.baseColor : Emitted(m);
-        if (any(glow > 0.0F) && !delta && m.model != kModelUnlit && m.blend == kBlendOpaque) {
-            // The chance that the lamp sampler would have picked this very point
-            const uint at = SurfaceRow(p.surface);
-            const float3 flat3 = FrameFloat(at + 1u).rgb + (m.model == kModelEmissive ? FrameFloat(at).rgb : 0.0F.xxx);
-            const float3 way = p.position - before;
-            const float c = abs(facing), chance = Luminance3(flat3) * kPi * (p.rectangle ? 1.0F : 2.0F) / max(FrameFloat(5u).y, 1.0e-20F) * dot(way, way) / max(c, 1.0e-7F);
-            glow *= depth == 0u && noFirstLamp ? 0.0F : Balanced(density, gBudget.x * chance);
-        }
-        sum += carried * glow;
-        if (m.model == kModelEmissive || m.model == kModelUnlit) break;
-        const bool goesOn = depth < bounces;
-        const DirectLobes lamps = LampLight(p.position, n, p.geometric, view, m, rng, goesOn, ni, nt);
-        float3 lit = lamps.diffuse + lamps.specular;
-        if (gSun.w > 0.5F) {
-            const Scattered s = EvaluateSurface(m, n, view, gSun.xyz, ni, nt);
-            if (any(s.diffuse + s.specular > 0.0F)) lit += (s.diffuse + s.specular) * gSunLight.rgb * kPi * LightThrough(Leave(p.position, p.geometric, gSun.xyz), gSun.xyz, gIndirect.w) * CloudsLeave(p.position);
-        }
-        sum += carried * lit;
-        if (!goesOn) break;
-        const float r0 = rng.Next(), r1 = rng.Next(), r2 = rng.Next(), r3 = rng.Next();
-        const Bounce b = SampleSurface(m, n, view, ni, nt, r0, r1, r2, r3);
-        if (!b.valid) break;
-        const float sides = dot(p.geometric, view) * dot(p.geometric, b.direction);
-        if (b.transmitted ? sides >= 0.0F : sides <= 0.0F) break;
-        carried *= b.weight;
-        if (b.transmitted) {
-            if (leaving) { inside[0] = inside[1]; inside[1] = kNoRow; within[0] = within[1]; within[1] = kNoInstance; }
-            else { inside[1] = inside[0]; inside[0] = p.surface; within[1] = within[0]; within[0] = hit.instance; }
-            scale *= nt * nt / (ni * ni);
-        }
-        before = p.position; density = b.density; delta = b.delta; direction = b.direction;
-        origin = Leave(p.position, p.geometric, direction);
-        reach = gIndirect.y;
-        ++depth;
-        if (gBudget.w > 0.5F && depth >= 3u) {
-            const float stays = clamp(Highest(carried) * scale, 0.05F, 0.95F);
-            if (rng.Next() >= stays) break;
-            carried /= stays;
-        }
-        if (Highest(carried) <= 0.0F) break;
+#include "effects/path_step.hlsli"
     }
     return sum;
 }
-
-float3 WorldAt(float2 uv, float depth) { const float4 w = mul(gInverseViewProjection, float4(uv * 2.0F - 1.0F, depth, 1.0F)); return w.xyz / w.w; }
 
 float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0 {
     const int3 pixel = int3(int2(position.xy), 0);
@@ -519,3 +470,5 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0 {
     }
     return float4(light, 1.0F);
 }
+
+#endif

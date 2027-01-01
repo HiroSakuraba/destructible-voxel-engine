@@ -4,6 +4,8 @@
 //  * update() is incremental: an unchanged scene is a no-op, moving one object rasterizes only it,
 //    editing voxels invalidates that object;
 //  * the greedy mesher merges a solid cube to 6 quads and covers exactly the exposed faces.
+#include <bit>
+#include "../src/player/sparse_light_grid.hpp"
 #include <cmath>
 #include <cstring>
 #include <iostream>
@@ -197,6 +199,79 @@ void grid_tests() {
     require(grid.cell_at_world({0.05F, 0.05F, 0.05F}) == 0U, "carved voxel must be air in the grid");
 }
 
+void sparse_update_tests() {
+    VoxelObject a(1), b(2);
+    fill_box(a,3,3,3,3); fill_box(b,3,3,3,5);
+    SceneVoxelGrid grid;
+    std::vector<SceneGridObject> objects{make_object(1,a,{}),make_object(2,b,{})};
+    SceneVoxelGridSettings settings;
+    settings.alignmentCells=16;
+    const auto verify=[&]() {
+        require(grid.update(objects,settings,{}),"sparse change");
+        require(!grid.child_masks().empty(),"expected sparse hints");
+        SceneVoxelGrid fresh;
+        require(fresh.update(objects,settings,{}),"fresh generation");
+        const auto raw=player::sparse_grid_bytes(grid.cells(),grid.dimensions());
+        const auto hinted=player::sparse_grid_bytes(grid.cells(),grid.dimensions(),grid.child_masks());
+        require(!raw.empty() && raw==hinted,"hinted encoding must match full scan");
+        require(std::equal(grid.cells().begin(),grid.cells().end(),fresh.cells().begin(),fresh.cells().end(),
+            [](auto x,auto y){return bool(x)==bool(y);}),"no stale voxels after motion");
+    };
+    verify();
+    const auto overlap=grid.cell_at_world({.05F,.05F,.05F});
+    objects[1].transform.position.x=.7F;
+    verify();
+    require(grid.cell_at_world({.05F,.05F,.05F})!=overlap,"overlap reveals previous material");
+    objects.pop_back(); verify();
+    require(!grid.cell_at_world({.75F,.05F,.05F}),"removed object disappeared");
+    objects[0].transform.position.x=12; verify();
+    objects.clear();
+    require(grid.update(objects,settings,{}) && grid.empty() && grid.child_masks().empty(),"empty sparse scene");
+}
+
+void sparse_layout_tests() {
+    // Odd dimensions exercise partial bricks and children on all three axes.
+    constexpr unsigned w=131,h=69,d=41;
+    constexpr unsigned nx=(w+7)/8,ny=(h+7)/8,nz=(d+7)/8;
+    std::vector<std::uint8_t> cells(w*h*d);
+    const auto at=[](unsigned x,unsigned y,unsigned z){ return (z*h+y)*w+x; };
+    cells.front()=1; cells.back()=255;
+    for (unsigned z=0; z<d; ++z)
+        for (unsigned y=0; y<h; ++y)
+            for (unsigned x=0; x<w; ++x)
+                if ((x<8 && y<8 && z<8) || ((x+7*y+13*z)%73 == 0 && x<32))
+                    cells[at(x,y,z)]=static_cast<std::uint8_t>(1+(x+13*y+17*z)%255);
+    const auto packed=player::sparse_grid_bytes(cells,{w,h,d});
+    require(!packed.empty() && packed.size()<cells.size(),"sparse byte budget");
+    unsigned largest=0;
+    for (unsigned z=0; z<d; ++z)
+        for (unsigned y=0; y<h; ++y)
+            for (unsigned x=0; x<w; ++x) {
+                std::uint32_t entry;
+                std::memcpy(&entry,packed.data()+4*((z/8*ny+y/8)*nx+x/8),4);
+                const auto mask=entry>>24;
+                if (!mask && !(x%8 || y%8 || z%8)) {
+                    require(entry>=8 && entry<=256 && std::has_single_bit(entry),"empty parent size");
+                    largest=std::max(largest,entry);
+                    const unsigned x0=x&~(entry-1),y0=y&~(entry-1),z0=z&~(entry-1);
+                    for (unsigned k=z0;k<std::min(z0+entry,d);++k)
+                        for (unsigned j=y0;j<std::min(y0+entry,h);++j)
+                            for (unsigned i=x0;i<std::min(x0+entry,w);++i)
+                                if (cells[at(i,j,k)]) throw std::runtime_error("empty parent skipped a live voxel");
+                }
+                const auto bit=1U<<((x%8)/4+2*((y%8)/4)+4*((z%8)/4));
+                const auto page=(entry&0xffffff)+std::popcount(mask&(bit-1));
+                const auto offset=4*nx*ny*nz+64*page+16*(z%4)+4*(y%4)+x%4;
+                require(!(mask&bit) || offset<packed.size(),"child payload offset");
+                require(cells[at(x,y,z)]==((mask&bit)?packed[offset]:0),"sparse voxel mismatch");
+            }
+    require(largest>=64,"coalesced empty siblings");
+    std::cout << "Sparse layout " << cells.size() << " to " << packed.size()
+              << " bytes, max skip " << largest << " cells\n";
+    std::fill(cells.begin(),cells.end(),1);
+    require(player::sparse_grid_bytes(cells,{w,h,d}).empty(),"solid grid uses dense fallback");
+}
+
 void grid_stream_tests() {
     player::GridStream stream;
     VoxelObject object(1);
@@ -287,6 +362,8 @@ int main() {
     try {
         mesher_tests();
         grid_tests();
+        sparse_layout_tests();
+        sparse_update_tests();
         polygon_light_tests();
         grid_stream_tests();
     } catch (const std::exception& e) {

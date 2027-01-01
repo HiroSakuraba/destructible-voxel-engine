@@ -1,6 +1,7 @@
 #pragma once
 // Vulkan/RHI GPU compute executor for deformable ground heightfield stamping,
 // weather recovery, and surface normal reconstruction (shaders/deformable_ground_cs.hlsl).
+// Executor + tests only for now: no engine/player consumer is wired to this yet.
 #include <array>
 #include <cstddef>
 #include <cstdint>

@@ -3164,6 +3164,12 @@
           "register": "s14"
         },
         {
+          "name": "gBubblesSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s15"
+        },
+        {
           "name": "gSceneColor",
           "kind": "sampled_texture",
           "access": "read",
@@ -3246,6 +3252,12 @@
           "kind": "sampled_texture",
           "access": "read",
           "register": "t14"
+        },
+        {
+          "name": "gBubbles",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t15"
         }
       ]
     },
@@ -5214,6 +5226,12 @@
           "register": "s14"
         },
         {
+          "name": "gBubblesSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s15"
+        },
+        {
           "name": "gSceneColor",
           "kind": "sampled_texture",
           "access": "read",
@@ -5296,6 +5314,12 @@
           "kind": "sampled_texture",
           "access": "read",
           "register": "t14"
+        },
+        {
+          "name": "gBubbles",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t15"
         }
       ]
     },
@@ -8305,6 +8329,449 @@
       "threads": [
         256,
         1,
+        1
+      ]
+    },
+    {
+      "name": "bspline_cloth_eval_cs",
+      "source": "bspline_cloth_eval_cs.hlsl",
+      "stage": "compute",
+      "entry": "main",
+      "profile": "cs_6_0",
+      "bindings": [
+        {
+          "name": "BSplineClothEvalCB",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b0"
+        },
+        {
+          "name": "gControlPoints",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t1"
+        },
+        {
+          "name": "gOutPositions",
+          "kind": "storage_buffer",
+          "access": "read_write",
+          "register": "u2"
+        },
+        {
+          "name": "gOutNormals",
+          "kind": "storage_buffer",
+          "access": "read_write",
+          "register": "u3"
+        }
+      ],
+      "threads": [
+        8,
+        8,
+        1
+      ]
+    },
+    {
+      "name": "deformable_ground_cs",
+      "source": "deformable_ground_cs.hlsl",
+      "stage": "compute",
+      "entry": "main",
+      "profile": "cs_6_0",
+      "bindings": [
+        {
+          "name": "DeformableGroundGpuCB",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b0"
+        },
+        {
+          "name": "gStamps",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t3"
+        },
+        {
+          "name": "gStateA",
+          "kind": "storage_buffer",
+          "access": "read_write",
+          "register": "u1"
+        },
+        {
+          "name": "gStateB",
+          "kind": "storage_buffer",
+          "access": "read_write",
+          "register": "u2"
+        },
+        {
+          "name": "gNormalsImprint",
+          "kind": "storage_buffer",
+          "access": "read_write",
+          "register": "u4"
+        }
+      ],
+      "threads": [
+        8,
+        8,
+        1
+      ]
+    },
+    {
+      "name": "grid_fluid_step_cs",
+      "source": "grid_fluid_step_cs.hlsl",
+      "stage": "compute",
+      "entry": "main",
+      "profile": "cs_6_0",
+      "bindings": [
+        {
+          "name": "GridFluidGpuCB",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b0"
+        },
+        {
+          "name": "gVelIn",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t1"
+        },
+        {
+          "name": "gScalarsIn",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t3"
+        },
+        {
+          "name": "gPressureIn",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t5"
+        },
+        {
+          "name": "gVelOut",
+          "kind": "storage_buffer",
+          "access": "read_write",
+          "register": "u2"
+        },
+        {
+          "name": "gScalarsOut",
+          "kind": "storage_buffer",
+          "access": "read_write",
+          "register": "u4"
+        },
+        {
+          "name": "gPressureOut",
+          "kind": "storage_buffer",
+          "access": "read_write",
+          "register": "u6"
+        }
+      ],
+      "threads": [
+        4,
+        4,
+        4
+      ]
+    },
+    {
+      "name": "hair_strand_step_cs",
+      "source": "hair_strand_step_cs.hlsl",
+      "stage": "compute",
+      "entry": "main",
+      "profile": "cs_6_0",
+      "bindings": [
+        {
+          "name": "HairStrandGpuCB",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b0"
+        },
+        {
+          "name": "gSpheres",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t3"
+        },
+        {
+          "name": "gPosInvMass",
+          "kind": "storage_buffer",
+          "access": "read_write",
+          "register": "u1"
+        },
+        {
+          "name": "gVelRest",
+          "kind": "storage_buffer",
+          "access": "read_write",
+          "register": "u2"
+        }
+      ],
+      "threads": [
+        64,
+        1,
+        1
+      ]
+    },
+    {
+      "name": "player_bubble_ps",
+      "source": "player_bubble_ps.hlsl",
+      "stage": "pixel",
+      "entry": "main",
+      "profile": "ps_6_0",
+      "bindings": [
+        {
+          "name": "BubbleFrameConstants",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b0"
+        },
+        {
+          "name": "gThinFilmSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s2"
+        },
+        {
+          "name": "gSpecularSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s3"
+        },
+        {
+          "name": "gBubbles",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t1"
+        },
+        {
+          "name": "gThinFilmLut",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t2"
+        },
+        {
+          "name": "gSpecularPrefilter",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t3"
+        }
+      ]
+    },
+    {
+      "name": "player_bubble_vs",
+      "source": "player_bubble_vs.hlsl",
+      "stage": "vertex",
+      "entry": "main",
+      "profile": "vs_6_0",
+      "bindings": [
+        {
+          "name": "BubbleFrameConstants",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b0"
+        },
+        {
+          "name": "gUnitVertices",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t0"
+        },
+        {
+          "name": "gBubbles",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t1"
+        }
+      ]
+    },
+    {
+      "name": "player_restir_gi_ps",
+      "source": "player_restir_gi_ps.hlsl",
+      "stage": "pixel",
+      "entry": "main",
+      "profile": "ps_6_0",
+      "bindings": [
+        {
+          "name": "PlayerSsaoConstants",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b0"
+        },
+        {
+          "name": "gDepthSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s0"
+        },
+        {
+          "name": "gSkyRadianceSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s5"
+        },
+        {
+          "name": "gSkyIrradianceSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s6"
+        },
+        {
+          "name": "gGiRawSampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s7"
+        },
+        {
+          "name": "gGiHistorySampler",
+          "kind": "sampler",
+          "access": "read",
+          "register": "s8"
+        },
+        {
+          "name": "gDepth",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t0"
+        },
+        {
+          "name": "gGridCells",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t2"
+        },
+        {
+          "name": "gGridPalette",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t3"
+        },
+        {
+          "name": "gSkyRadiance",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t5"
+        },
+        {
+          "name": "gSkyIrradiance",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t6"
+        },
+        {
+          "name": "gGiRaw",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t7"
+        },
+        {
+          "name": "gGiHistory",
+          "kind": "sampled_texture",
+          "access": "read",
+          "register": "t8"
+        }
+      ]
+    },
+    {
+      "name": "rigid_debris_step_cs",
+      "source": "rigid_debris_step_cs.hlsl",
+      "stage": "compute",
+      "entry": "main",
+      "profile": "cs_6_0",
+      "bindings": [
+        {
+          "name": "RigidDebrisGpuCB",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b0"
+        },
+        {
+          "name": "gBodiesIn",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t1"
+        },
+        {
+          "name": "gBodiesOut",
+          "kind": "storage_buffer",
+          "access": "read_write",
+          "register": "u2"
+        }
+      ],
+      "threads": [
+        64,
+        1,
+        1
+      ]
+    },
+    {
+      "name": "terrain_erosion_cs",
+      "source": "terrain_erosion_cs.hlsl",
+      "stage": "compute",
+      "entry": "main",
+      "profile": "cs_6_0",
+      "bindings": [
+        {
+          "name": "TerrainErosionConstants",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b0"
+        },
+        {
+          "name": "gCellsIn",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t0"
+        },
+        {
+          "name": "gCellsOut",
+          "kind": "storage_buffer",
+          "access": "read_write",
+          "register": "u0"
+        }
+      ],
+      "threads": [
+        8,
+        8,
+        1
+      ]
+    },
+    {
+      "name": "xpbd_cloth_step_cs",
+      "source": "xpbd_cloth_step_cs.hlsl",
+      "stage": "compute",
+      "entry": "main",
+      "profile": "cs_6_0",
+      "bindings": [
+        {
+          "name": "XpbdClothConstants",
+          "kind": "constant_buffer",
+          "access": "read",
+          "register": "b0"
+        },
+        {
+          "name": "gPosIn",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t0"
+        },
+        {
+          "name": "gPosOut",
+          "kind": "storage_buffer",
+          "access": "read_write",
+          "register": "u0"
+        },
+        {
+          "name": "gPrevPos",
+          "kind": "storage_buffer",
+          "access": "read_write",
+          "register": "u1"
+        },
+        {
+          "name": "gVelocity",
+          "kind": "storage_buffer",
+          "access": "read_write",
+          "register": "u2"
+        }
+      ],
+      "threads": [
+        8,
+        8,
         1
       ]
     }

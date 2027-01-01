@@ -1,6 +1,7 @@
 #pragma once
 // Vulkan/RHI GPU compute executor for parallel XPBD strand hair simulation
 // (shaders/hair_strand_step_cs.hlsl).
+// Executor + tests only for now: no engine/player consumer is wired to this yet.
 #include <array>
 #include <cstddef>
 #include <cstdint>

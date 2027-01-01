@@ -1460,11 +1460,12 @@ public:
             environment.globalIlluminationIntensity > 0.0F &&
             !record_restir_pass(view, environment, camera, constants, error))
             return stage_failed("ReSTIR path trace GI", error);
-        // Live GPU whitewater foam & snow-sparkle compute pass -> feeds FinishPass compositing.
+        // Whitewater stays opt-in: the executor fence-waits every frame and its
+        // output is only averaged into a global finish-pass tint, not composited
+        // per-pixel. DVE_WHITEWATER_FX enables that diagnostic path.
         whitewaterFx_ = {};
         const char* whitewaterFx = std::getenv("DVE_WHITEWATER_FX");
-        const bool whitewaterDisabled = whitewaterFx != nullptr && std::strcmp(whitewaterFx, "0") == 0;
-        const bool whitewaterEnabled = !whitewaterDisabled &&
+        const bool whitewaterEnabled = whitewaterFx != nullptr && std::strcmp(whitewaterFx, "0") != 0 &&
             ((view.ocean != nullptr) || (view.ground != nullptr));
         if (whitewaterEnabled &&
             !shader_blobs::water_whitewater_fx_cs().empty() &&
@@ -1824,6 +1825,9 @@ public:
     bool update_surface_records(const PlayerRenderView& view, const RenderEnvironment& environment, const CameraFrame& camera, std::string* error) {
         surfaceRecords_ = view.structuralFilm.has_value() || view.ground || !view.decals.empty() || !view.surfaceMarks.empty();
         surfaceRecords_ = surfaceRecords_ || traced_.on;
+        // Authored emitters are shaded from the surface-record frame in fast raster
+        // mode, so their presence alone must build it (see live_ibl_material_ps).
+        surfaceRecords_ = surfaceRecords_ || !(traced_.on ? traced_.environment.lights : environment.lights).empty();
         for (const EffectsInstance& in : sceneInstances_) {
             if (surfaceRecords_) break;
             for (const PolygonSubmesh& s : in.asset->submeshes) surfaceRecords_ = surfaceRecords_ || material_needs_surface_record(in.asset->materials[s.materialIndex]);

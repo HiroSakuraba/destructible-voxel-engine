@@ -1,6 +1,7 @@
 #pragma once
 // Vulkan/RHI GPU compute executor for parallel hydraulic & thermal terrain erosion
 // (shaders/terrain_erosion_cs.hlsl).
+// Executor + tests only for now: no engine/player consumer is wired to this yet.
 #include <array>
 #include <cstddef>
 #include <cstdint>

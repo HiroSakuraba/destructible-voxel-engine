@@ -146,10 +146,15 @@ bool XpbdClothGpuExecutor::step(const XpbdClothGpuParams& params,
 
     const auto dispatch_pass = [&](int passKind) {
         const int next = 1 - curPos_;
+        // prevPos_/velocity_ are read and written by every pass, so they need
+        // their own write-to-write barriers between dispatches; a barrier on
+        // the position ping-pong buffer does not make their writes visible.
         if (!device_.transition_buffer(cmd, pos_[next], rhi::ResourceState::ShaderRead, rhi::ResourceState::ShaderWrite, error) ||
             !device_.bind_compute_bind_group(cmd, 0U, groups_[passKind][curPos_], error) ||
             !device_.dispatch(cmd, pipeline_, gx, gy, 1U, error) ||
-            !device_.transition_buffer(cmd, pos_[next], rhi::ResourceState::ShaderWrite, rhi::ResourceState::ShaderRead, error)) {
+            !device_.transition_buffer(cmd, pos_[next], rhi::ResourceState::ShaderWrite, rhi::ResourceState::ShaderRead, error) ||
+            !device_.transition_buffer(cmd, prevPos_, rhi::ResourceState::ShaderWrite, rhi::ResourceState::ShaderWrite, error) ||
+            !device_.transition_buffer(cmd, velocity_, rhi::ResourceState::ShaderWrite, rhi::ResourceState::ShaderWrite, error)) {
             return false;
         }
         curPos_ = next;

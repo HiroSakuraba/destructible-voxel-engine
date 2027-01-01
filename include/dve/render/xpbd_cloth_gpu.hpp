@@ -1,6 +1,7 @@
 #pragma once
 // Vulkan/RHI GPU compute executor for parallel XPBD fracture cloth simulation
 // (shaders/xpbd_cloth_step_cs.hlsl).
+// Executor + tests only for now: no engine/player consumer is wired to this yet.
 #include <array>
 #include <cstddef>
 #include <cstdint>

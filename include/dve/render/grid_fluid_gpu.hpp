@@ -1,6 +1,7 @@
 #pragma once
 // Vulkan/RHI GPU compute executor for 3D Navier-Stokes smoke/fire grid fluid simulation
 // (shaders/grid_fluid_step_cs.hlsl).
+// Executor + tests only for now: no engine/player consumer is wired to this yet.
 #include <array>
 #include <cstddef>
 #include <cstdint>

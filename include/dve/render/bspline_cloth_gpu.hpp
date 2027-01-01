@@ -1,6 +1,7 @@
 #pragma once
 // Vulkan/RHI GPU compute executor for open-uniform quadratic B-spline cloth tessellation
 // (shaders/bspline_cloth_eval_cs.hlsl).
+// Executor + tests only for now: no engine/player consumer is wired to this yet.
 #include <array>
 #include <cstddef>
 #include <cstdint>

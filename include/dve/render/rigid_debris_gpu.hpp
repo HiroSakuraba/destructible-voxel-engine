@@ -1,6 +1,7 @@
 #pragma once
 // Vulkan/RHI GPU compute executor for parallel 3D rigid-body & voxel debris simulation
 // (shaders/rigid_debris_step_cs.hlsl).
+// Executor + tests only for now: no engine/player consumer is wired to this yet.
 #include <array>
 #include <cstddef>
 #include <cstdint>

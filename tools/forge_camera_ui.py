@@ -75,7 +75,8 @@ class Library:
                 w.bind("<KeyRelease>",lambda _:self.draw())
             w.grid(row=row,column=1,sticky="ew",pady=5)
         lens_dict=dict(self.lensnames)
-        default_lens="nikon-z-58f095-noct" if "nikon-z-58f095-noct" in lens_dict else next(iter(lens_dict))
+        default_lens="nikon-z-58f095-noct" if "nikon-z-58f095-noct" in lens_dict else next(iter(lens_dict),"")
+        if not lens_dict:lens_dict={"":"No lenses in catalog"}
         stack_dict={AIR:AIR,REAR:REAR,**{k:s["name"]+" / "+s["kind"] for k,s in d["stacks"].items()}}
         default_stack="nikon-z6-teardown-v1" if "nikon-z6-teardown-v1" in stack_dict else AIR
         field("lens","Lens",default_lens,lens_dict)

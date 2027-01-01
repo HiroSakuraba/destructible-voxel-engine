@@ -1979,9 +1979,9 @@ int run(int argc, char** argv) {
                     else if (key=="p") {
                         const float scale = std::pow(1.2F, beamStep);
                         l.power = {
-                            std::clamp(l.power.x * scale, 1.0e-4F, 1.0e6F),
-                            std::clamp(l.power.y * scale, 1.0e-4F, 1.0e6F),
-                            std::clamp(l.power.z * scale, 1.0e-4F, 1.0e6F),
+                            std::clamp(l.power.x * scale, 0.0F, 1.0e6F),
+                            std::clamp(l.power.y * scale, 0.0F, 1.0e6F),
+                            std::clamp(l.power.z * scale, 0.0F, 1.0e6F),
                         };
                     } else if (key=="j" || key=="k" || key=="l") {
                         Float3 d=normalize(l.direction);

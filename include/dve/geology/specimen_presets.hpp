@@ -143,7 +143,7 @@ namespace preset_detail {
                 }
             continue;
         }
-        if (c.half_width < tiny && s.materials[c.material].kind != OpticKind::Clear) {
+        if (c.half_width < tiny && c.half_length < 3.0f * tiny && s.materials[c.material].kind != OpticKind::Clear) {
             specimen_detail::Bounds b{};
             for (const Vec3 p : specimen_detail::corners(c.form)) b.add(p, p);
             const Vec3 mid = (b.lo + b.hi) * 0.5f, h = (b.hi - b.lo) * 0.62f;

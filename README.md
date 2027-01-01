@@ -1,4 +1,4 @@
-# Destructible Voxel Engine
+# Destructible Voxel Engine v2.35.3
 
 A C++23 game engine built around worlds you can break. Scenes mix destructible
 voxels with ordinary polygon meshes, grown plants, water, weather, and light —

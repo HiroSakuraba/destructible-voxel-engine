@@ -143,12 +143,23 @@ endfunction()
 
 # Runtime: the game player (never links dve_editor, see dve_player_no_editor_link).
 dve_install_program(dve_player Runtime)
+if(TARGET dve_player AND DVE_ENABLE_LUA)
+    install(DIRECTORY "${PROJECT_SOURCE_DIR}/assets/rainbow"
+        DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT Runtime)
+    if(RAYSYNAPSE_ROOT)
+        install(DIRECTORY "$<TARGET_FILE_DIR:dve_player>/shaders"
+            DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT Runtime)
+        install(FILES "$<TARGET_FILE_DIR:dve_player>/RaySynapse-LICENSE.txt"
+            DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT Runtime)
+    endif()
+endif()
 
 # Editor.
 dve_install_program(dve_desktop_editor Editor)
 dve_install_program(dve_native_editor_x11 Editor)
 if(TARGET dve_desktop_editor OR TARGET dve_native_editor_x11)
     set(_dve_asset_excludes REGEX "/\\.autosave(/|$)" EXCLUDE)
+    list(APPEND _dve_asset_excludes REGEX "/rainbow(/|$)" EXCLUDE)
     if(NOT DVE_INSTALL_SAMPLE_MAPS)
         # D8: sample-map provenance is undocumented, so never package them by default.
         list(APPEND _dve_asset_excludes REGEX "/audio/sample_maps(/|$)" EXCLUDE)

@@ -49,6 +49,7 @@
 #include "dve/platform/sdl_application_host.hpp"
 #include "dve/player/frame_image.hpp"
 #include "dve/player/lapidary_bench.hpp"
+#include "rainbow_benchmark.hpp"
 #include "dve/player/player_app.hpp"
 #include "dve/render/light_kinds.hpp"
 #include "dve/render/image_denoiser.hpp"
@@ -190,6 +191,8 @@ private:
 #endif
 
 constexpr const char* kUsage = R"(usage: dve_player [<game.dvepak> | <project-dir>] [options]
+       dve_player --benchmark rainbow [--list | --preset NAME[,NAME...]] [--quick] [--headless]
+                  [--resolution 360p|720p|1080p|1440p] [--repeat 1..9] [--output DIR]
 
 content (first match wins; default: <exe>.dvepak, game.dvepak, content/game.dvepak next to the exe)
   --pak <file>              mount a .dvepak
@@ -1052,7 +1055,7 @@ std::pair<std::uint32_t, std::uint32_t> internal_size(const Options& options, co
             std::max(9U, static_cast<std::uint32_t>(270.0F * scale))};
 }
 
-int run(int argc, char** argv) {
+int run(int argc, char** argv, rainbow::Trial* trial = nullptr) {
     int exitCode = kExitOk;
     const std::optional<Options> parsed = parse_arguments(argc, argv, &exitCode);
     if (!parsed) return exitCode;
@@ -1157,10 +1160,10 @@ int run(int argc, char** argv) {
 #endif
     if (!options.headless) {
         platform::WindowDesc window;
-        window.title = app->manifest().name;
+        window.title = trial ? trial->title : app->manifest().name;
         window.width = windowWidth;
         window.height = windowHeight;
-        window.resizable = true;
+        window.resizable = trial == nullptr;
         window.highDpi = settings.highDpi;
         window.fullscreen = options.fullscreen || settings.displayMode != "windowed";
         window.initializeAudio = !options.noAudio;
@@ -1939,6 +1942,15 @@ int run(int argc, char** argv) {
             app->set_pointer_area(metrics.logicalWidth, metrics.logicalHeight);
         }
         while (host.has_window() && host.poll_event(event)) {
+            // Only the recorded actions should steer a benchmark flight.
+            if (trial) {
+                if (event.type == platform::EventType::QuitRequested ||
+                    (event.type == platform::EventType::KeyDown && event.key == "escape")) {
+                    trial->cancelled = true;
+                    app->request_quit();
+                }
+                if (event.type != platform::EventType::WindowResized) continue;
+            }
             if (options.freeCamera) {
                 if (event.type == platform::EventType::WindowFocusLost) {
                     forwardKey = backKey = leftKey = rightKey = upKey = downKey = false;
@@ -2100,8 +2112,17 @@ int run(int argc, char** argv) {
     // --- Loop -------------------------------------------------------------------------------
     if (deterministic) {
         // Exactly N fixed steps at fixedDt, one render per step, no wall clock involved.
+        if (trial && !app->script_loaded()) {
+            std::cerr << "Rainbow Run requires the Lua player and the bundled game script.\n";
+            return kExitContentError;
+        }
         for (std::uint64_t frame = 0; frame < *options.frames; ++frame) {
             poll();
+            if (trial && trial->cancelled) return kExitRuntimeError;
+            if (trial && host.has_window() && frame % 30 == 0)
+                host.set_window_title(trial->title + (frame < trial->warmup ? " | Warming up" :
+                    " | " + std::to_string(100 * frame / *options.frames) + "%"));
+            const auto sampleStart = trial ? Clock::now() : Clock::time_point{};
             for (const KeyHold& hold : options.holds) {
                 platform::PlatformEvent event;
                 event.key = hold.key;
@@ -2127,6 +2148,11 @@ int run(int argc, char** argv) {
             if (!render_frame(frame + 1 == *options.frames)) {
                 std::cerr << "dve_player: render failed: " << error << '\n';
                 return kExitRuntimeError;
+            }
+            if (trial && frame >= trial->warmup) {
+                trial->frames.push_back(std::chrono::duration<double, std::milli>(Clock::now() - sampleStart).count());
+                if (lastStats.gpu.valid && lastStats.gpu.totalGpuMs > 0)
+                    trial->gpu.push_back(lastStats.gpu.totalGpuMs);
             }
             report_save_events();
             if (app->quit_requested()) break;
@@ -2188,6 +2214,16 @@ int run(int argc, char** argv) {
 
     // --- Report -----------------------------------------------------------------------------
     const Rgba8Image* frame = renderer->readback();
+    if (trial) {
+        trial->info = renderer->benchmark_info();
+        trial->phase = static_cast<int>(app->script_global("rainbow_phase").value_or(-1.0));
+        frameTimesFile.flush();
+        if (!frameTimesFile || !frame || !options.screenshot || !write_png(*options.screenshot, *frame, &error)) {
+            std::cerr << "Unable to export Rainbow Run results. " << error << '\n';
+            return kExitRuntimeError;
+        }
+        return kExitOk;
+    }
     std::cout << "content=" << app->content().describe() << '\n'
               << "game=" << app->manifest().name << ' ' << app->manifest().version << '\n'
               << "scene=" << app->scene_path() << " (" << app->scene_name() << ")\n"
@@ -2371,6 +2407,9 @@ int main(int argc, char** argv) {
     (void)dve::cryo::use_snowflake_gpu(); // without a card the processor grows them
 #endif
     try {
+        if (argc > 1 && std::string_view(argv[1]) == "--benchmark")
+            return rainbow::benchmark(argc, argv, executable_directory(true),
+                                      std::string(DVE_VERSION_STRING) + " " + DVE_GIT_DESCRIBE, run);
         return run(argc, argv);
     } catch (const std::exception& exception) {
         std::cerr << "dve_player: fatal: " << exception.what() << '\n';

@@ -338,6 +338,10 @@ public:
         std::filesystem::remove(captureDir_, ignored);
     }
     std::string_view name() const noexcept override { return "raysynapse"; }
+    PlayerBenchmarkInfo benchmark_info() const override {
+        return {pipeline_->adapter(), bool(pipeline_->tracing()),
+                pipeline_->shadowTechnique()==gpu::ShadowTechnique::rayTraced};
+    }
     bool resize(std::uint32_t width, std::uint32_t height, std::string* error) override {
         try {
             config_.width = width;

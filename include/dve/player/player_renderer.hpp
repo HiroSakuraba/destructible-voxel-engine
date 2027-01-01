@@ -233,10 +233,16 @@ public:
     [[nodiscard]] virtual bool blit(const Rgba8Image& frame, std::string* error) = 0;
 };
 
+struct PlayerBenchmarkInfo {
+    std::string adapter;
+    bool paths{}, rayShadows{}, hiz{}, directXMesh{};
+};
+
 class IPlayerRenderer {
 public:
     virtual ~IPlayerRenderer() = default;
     [[nodiscard]] virtual std::string_view name() const noexcept = 0;
+    [[nodiscard]] virtual PlayerBenchmarkInfo benchmark_info() const { return {}; }
     // Ask for PlayerRenderStats::trace (uploads, waits, mesh rebuilds) to be filled in.
     virtual void set_trace(bool) {}
     // Internal render resolution (the presenter scales it to the window).

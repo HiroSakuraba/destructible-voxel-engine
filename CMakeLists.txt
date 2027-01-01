@@ -2409,7 +2409,31 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
     if(TARGET dve_platform_sdl3)
         add_executable(dve_render_finishes apps/dve_render_finishes.cpp)
         target_link_libraries(dve_render_finishes PRIVATE dve::player_runtime)
-        add_executable(dve_player apps/dve_player.cpp)
+        add_executable(dve_player apps/dve_player.cpp apps/rainbow_benchmark.cpp)
+        if(DVE_BUILD_TESTS)
+            add_test(NAME dve_rainbow_list COMMAND dve_player --benchmark rainbow --list)
+            set_tests_properties(dve_rainbow_list PROPERTIES PASS_REGULAR_EXPRESSION "rs-dxr")
+            add_test(NAME dve_rainbow_invalid COMMAND dve_player --benchmark rainbow --preset raster,raster)
+            set_tests_properties(dve_rainbow_invalid PROPERTIES WILL_FAIL TRUE)
+            if(DVE_ENABLE_LUA)
+                add_test(NAME dve_rainbow_scene COMMAND dve_player
+                    --project "$<TARGET_FILE_DIR:dve_player>/rainbow" --headless --no-audio
+                    --renderer cpu --quality fast --render-size 32x18 --frames 3
+                    --fixed-dt 0.033333 --save-dir "${CMAKE_CURRENT_BINARY_DIR}/rainbow_test_saves")
+                set_tests_properties(dve_rainbow_scene PROPERTIES
+                    PASS_REGULAR_EXPRESSION "CIRCUIT 1" TIMEOUT 120)
+            endif()
+        endif()
+        # Ship the deterministic flight with the Lua player. Keep it separate from
+        # game packages so the ordinary player still boots the user's content.
+        if(DVE_ENABLE_LUA)
+            file(GLOB_RECURSE _rainbow_files CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/rainbow/*")
+            set_property(TARGET dve_player APPEND PROPERTY LINK_DEPENDS "${_rainbow_files}")
+            add_custom_command(TARGET dve_player POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/assets/rainbow"
+                        "$<TARGET_FILE_DIR:dve_player>/rainbow"
+                VERBATIM)
+        endif()
         target_link_libraries(dve_player PRIVATE dve::player_runtime dve::platform_sdl3)
         if(TARGET dve_cryo_gpu) # snow presets grow on the card
             target_link_libraries(dve_player PRIVATE dve::cryo_gpu)

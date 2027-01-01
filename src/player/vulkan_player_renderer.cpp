@@ -781,6 +781,9 @@ public:
     }
 
     [[nodiscard]] std::string_view name() const noexcept override { return "vulkan"; }
+    PlayerBenchmarkInfo benchmark_info() const override {
+        return {device_->capabilities().adapterName, traced_.on, bool(rayShadows_), usedHiZ_, usedDirectXMesh_};
+    }
     void set_trace(bool on) override { traceFrames_ = traceFrames_ || on; }
 
     bool resize(std::uint32_t width, std::uint32_t height, std::string* error) override {
@@ -1587,6 +1590,7 @@ public:
             frame.hizBuildShader = shader_blobs::player_hiz_build_cs();
             frame.cullShader = shader_blobs::player_cull_indirect_cs();
             frame.hizSampler = depthSampler_;
+            usedHiZ_ = true;
         }
         render::LiveEnvironmentFrameStats liveStats;
         rhi::FenceHandle fence;
@@ -3795,6 +3799,7 @@ private:
             if (directx_clusters(asset,budget,flag && !std::strcmp(flag,"1"),mesh.meshlets,indices)) {
                 if (!mesh.mirror->upload_clusters(indices,error)) { mesh.mirror.reset(); return nullptr; }
                 mesh.reordered = true;
+                usedDirectXMesh_ = true;
                 if (std::getenv("DVE_GPU_CULL_STATS"))
                     std::fprintf(stderr,"[DirectXMesh] %ux%u triangles=%zu\n",budget.vertices,budget.triangles,indices.size()/3);
             }
@@ -4634,6 +4639,7 @@ private:
     std::unique_ptr<VirtualShadowPass> virtualShadows_;
     std::unique_ptr<BakedShadowPass> bakedShadows_;
     std::unique_ptr<StencilShadowPass> stencilShadows_;
+    bool usedHiZ_{}, usedDirectXMesh_{};
     std::unique_ptr<RayShadowPass> rayShadows_;
     std::vector<render::LivePolygonDraw> movingDraws_;
     rhi::TextureHandle planarDepth_; rhi::TextureViewHandle planarView_;

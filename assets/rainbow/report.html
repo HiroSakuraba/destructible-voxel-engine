@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Rainbow Run · DVE benchmark</title>
+<style>
+:root{color-scheme:dark;--line:#30384c;--dim:#b4bfd5;--ink:#f5f7ff;--sea:#71ebd3}
+*{box-sizing:border-box}body{margin:auto;padding:3vw 4vw 5rem;max-width:1260px;background:#0d1120;color:var(--ink);font:15px/1.55 system-ui}
+header{border-top:5px solid transparent;border-image:linear-gradient(90deg,#fc7787,#ffdd89,#73e7b8,#57cbff,#b084ff) 1;padding-top:2rem}
+h1{font-size:clamp(2.2rem,6vw,4.4rem);letter-spacing:-.055em;margin:0;line-height:1.2}h2{font-size:1.3rem;margin:2rem 0 .7rem}
+small{letter-spacing:.16em;text-transform:uppercase;font-weight:700;color:var(--sea)}
+p,summary{color:var(--dim);max-width:95ch}a{color:var(--sea)}
+#metrics{display:flex;flex-wrap:wrap;gap:12px;margin:1.5rem 0}
+#metrics div{flex:1 0 130px;background:#1a2134;border:1px solid var(--line);padding:14px 18px;border-radius:12px;color:var(--dim)}
+strong{display:block;font-size:1.7rem;color:var(--ink);font-variant-numeric:tabular-nums}#metrics div:first-child strong{color:var(--sea)}
+section{overflow-x:auto}table{font-variant-numeric:tabular-nums;text-align:right;border-collapse:collapse;width:100%;white-space:nowrap}
+td,th{padding:.55em .8em;border-bottom:1px solid var(--line)}th{color:var(--dim);font-size:.88rem}
+td:first-child,th:first-child{text-align:left}tr[data-active=true]{background:#193336}
+button,select{font:inherit;padding:.45rem .85rem;border:1px solid #47536e;background:#1a2134;border-radius:8px;color:var(--ink);cursor:pointer}
+button:hover,select:hover{border-color:var(--sea)}select{max-width:48%}
+#labels{display:flex;justify-content:space-between;margin:.8rem 0}
+#stage{position:relative;aspect-ratio:16/9}img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+#after{clip-path:inset(0 0 0 50%)}input{width:100%;accent-color:var(--sea)}svg{display:block;width:100%;background:#161c2d;border-radius:10px}
+#fail{color:#ffc080}summary{cursor:pointer}details{margin:1.5rem 0}
+</style>
+</head>
+<body>
+<header><small>Destructible Voxel Engine · Benchmark</small>
+<h1>Rainbow Run</h1><small>Prism Circuit</small><p id="spec"></p></header>
+<div id="fail"></div>
+<main hidden id="main">
+<h2 id="label"></h2><div id="metrics"></div>
+<label>Compare a previous results.json <input type="file" accept=".json" id="compare" style="width:auto"></label><p role="status" id="message"></p>
+<section><table><thead><tr><th>Preset / run</th><th>Score</th><th>Change</th><th>FPS</th><th>Median ms</th><th>P95 ms</th><th>P99 ms</th><th>GPU ms</th><th>Export</th></tr></thead><tbody id="runs"></tbody></table></section>
+<p id="aggregate"></p>
+<h2>Frame time</h2><p id="range"></p>
+<svg viewBox="0 0 980 142" role="img" aria-label="Measured frame duration in milliseconds, in order">
+<polyline id="line" fill="none" stroke="#71ebd3" stroke-width="2" stroke-linejoin="round"></polyline></svg>
+<h2>Compare final frames</h2>
+<div id="labels"><select id="left" aria-label="Left image"></select><select id="right" aria-label="Right image"></select></div>
+<div id="stage"><img id="before" alt="Left capture"><img id="after" alt="Right capture"></div>
+<input type="range" min="0" max="100" value="50" id="slider" aria-label="Image divider">
+</main>
+<details open><summary>How to read the results</summary>
+<p>1,000 points equals 60 measured frames per second. FPS uses the total sampled time for simulation, rendering and presentation inside the player. The fixed simulation timestep controls the course, not the reported speed. Higher scores are faster. Lower frame times are better. The 99th percentile helps reveal stalls.</p>
+<p>Compare the same course, presentation mode, resolution and renderer settings across machines. Different presets can do different amounts of work and produce different images. RaySynapse uses its own shading and asynchronous submission. Its DXR preset renders a single reflection bounce. GPU time is the median of available timestamps. A dash means unavailable.</p>
+<p>Raw CSV exports include warm-up frames. Their frame_ms column excludes simulation. The scored samples in <a href="results.json">results.json</a> include it. Keep this folder together to share captures and data.</p></details>
+<script>
+function render(data) {
+    const el=id=>document.getElementById(id);
+    const ms=v=>v==null?'—':v.toFixed(2);
+    const ok=data.results.filter(r=>r.status==='OK');
+    el('spec').textContent=['v'+data.version,data.engine,data.logicalCpus+' logical CPUs',data.resolution,data.course,data.presentation,data.warmup+' warm-up frames'].join('   /   ');
+    el('fail').textContent=data.results.filter(r=>r.status!=='OK').map(r=>r.name+' · '+r.status).join('   /   ');
+    if(!ok.length) return;
+    el('main').hidden=false;
+    const groups=new Map();
+    for(const [i,r] of ok.entries()) {
+        const name=r.name+' / '+r.round;
+        if(!groups.has(r.name)) groups.set(r.name,[]);
+        groups.get(r.name).push(r.score);
+        const tr=el('runs').insertRow();
+        const button=document.createElement('button');
+        button.textContent=name;
+        button.onclick=()=>focusRun(i);
+        tr.insertCell().append(button);
+        for(const v of [r.score,'—',ms(r.fps),ms(r.medianMs),ms(r.p95Ms),ms(r.p99Ms),ms(r.gpuMedianMs)])
+            tr.insertCell().textContent=v;
+        const a=document.createElement('a');
+        a.href=r.prefix+'.csv';
+        a.textContent='CSV';
+        tr.insertCell().append(a);
+        for(const k of ['left','right']) el(k).add(new Option(name,r.prefix+'.png'));
+    }
+    const medianOf=scores=>{
+        scores.sort((a,b)=>a-b);
+        return (scores[Math.floor(scores.length/2)]+scores[Math.floor((scores.length-1)/2)])/2;
+    };
+    el('compare').onchange=async event=>{
+        for(const row of el('runs').rows) row.cells[2].textContent='—';
+        try {
+            const file=event.target.files[0];
+            if(!file) return;
+            if(file.size>10*1024*1024) throw Error('Result file too large.');
+            const base=JSON.parse(await file.text());
+            for(const field of ['version','course','resolution','presentation','warmup']) {
+                if(base[field]!==data[field]) throw Error('Cannot compare different '+field+' settings.');
+            }
+            if(!Array.isArray(base.results)) throw Error('Expected Rainbow Run results.json.');
+            let matches=0;
+            const adapters=new Set();
+            for(const [i,r] of ok.entries()) {
+                const previous=base.results.filter(v=>v?.status==='OK' && v.name===r.name &&
+                    v.backend===r.backend && v.meshlets===r.meshlets && v.transport===r.transport &&
+                    v.bounces===r.bounces && v.hiz===r.hiz && v.gi===r.gi &&
+                    Number.isFinite(v.fps) && v.fps>0 && v.frameMs?.length===r.frameMs.length);
+                if(!previous.length) continue;
+                const change=100*(r.fps/medianOf(previous.map(v=>v.fps))-1);
+                el('runs').rows[i].cells[2].textContent=(change>0?'+':'')+change.toFixed(1)+'%';
+                for(const v of previous) adapters.add(String(v.adapter));
+                matches++;
+            }
+            el('message').textContent=matches?'FPS change from the previous median · '+[...adapters].join(', ')+' · '+base.engine:
+                'No matching presets and meshlet settings.';
+        } catch(error) {
+            el('message').textContent='Unable to load comparison. '+error.message;
+        }
+    };
+    const summaries=[];
+    for(const [name,scores] of groups) {
+        if(scores.length<2) continue;
+        const median=medianOf(scores);
+        summaries.push(name+' '+median+' pts ('+scores.length+' runs)');
+    }
+    if(summaries.length) el('aggregate').textContent='Median scores · '+summaries.join('   /   ');
+    function show(){el('before').src=el('left').value;el('after').src=el('right').value}
+    el('left').onchange=el('right').onchange=show;
+    el('right').selectedIndex=Math.min(1,ok.length-1);
+    el('slider').oninput=e=>el('after').style.clipPath='inset(0 0 0 '+e.target.value+'%)';
+    function focusRun(i) {
+        const r=ok[i];
+        el('label').textContent=r.name+' / '+r.round+' · '+r.adapter+' · Meshlets '+r.meshlets;
+        el('metrics').replaceChildren();
+        for(const [label,value] of [['Score',r.score],['Average FPS',ms(r.fps)],['P99 ms',ms(r.p99Ms)],['GPU ms',ms(r.gpuMedianMs)]]) {
+            const box=document.createElement('div'),number=document.createElement('strong');
+            box.textContent=label;number.textContent=value;
+            box.append(number);el('metrics').append(box);
+        }
+        Array.from(el('runs').rows).forEach((row,j)=>row.dataset.active=String(i===j));
+        const values=r.frameMs,peak=Math.max(...values);
+        el('range').textContent=values.length+' frames · 0 to '+ms(peak)+' ms · peak at sample '+(values.indexOf(peak)+1);
+        el('line').setAttribute('points',values.map((v,j)=>(8+964*j/(values.length-1))+','+(134-126*v/peak)).join(' '));
+        el('left').selectedIndex=i;
+        show();
+    }
+    focusRun(0);
+}
+</script>

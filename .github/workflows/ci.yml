@@ -1,7 +1,8 @@
 name: CI
 
 # Full CTest coverage for the Linux presets, packaging artifacts, and the Windows (MSVC) build,
-# tests (except dve_vegetation_*, see below) and sample game ZIP. The focused-contracts, repository-build and dashr-null-rhi jobs stay in
+# tests (except dve_vegetation_*, see below) and sample game ZIP. The dve_vegetation_* tests
+# run in the four parallel vegetation shard jobs below, not in any preset leg. The focused-contracts, repository-build and dashr-null-rhi jobs stay in
 # v235-foundations.yml unchanged, so existing branch-protection check names keep working.
 
 on:
@@ -138,12 +139,12 @@ jobs:
             .cache/fetchcontent/${{ matrix.preset }}
           key: ${{ steps.cache.outputs.cache-primary-key }}
       # The plant, rock and cave tests (dve_vegetation_*) take longer than all the others together and
-      # test the same code in every preset. They run only in the player leg; the release leg and
-      # Windows run everything else.
-      - name: CTest (full suite; plant, rock and cave tests only in the player leg)
+      # test the same code in every preset. They run in the four parallel vegetation shard jobs
+      # below; both preset legs and Windows run everything else.
+      - name: CTest (full suite except dve_vegetation_*, which runs in the vegetation shards)
         run: >-
           xvfb-run -a ctest --test-dir out/build/${{ matrix.preset }}
-          ${{ matrix.preset == 'linux-gcc-release' && '-E "^dve_vegetation_"' || '' }}
+          -E "^dve_vegetation_"
           --output-on-failure --no-tests=error -j4 --timeout 1800
           --output-junit ctest-junit.xml
       # Packaging (formerly its own job; same preset and ccache key as this leg).
@@ -196,6 +197,102 @@ jobs:
           path: |
             out/build/${{ matrix.preset }}/ctest-junit.xml
             out/build/${{ matrix.preset }}/Testing/Temporary/LastTest*.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # The dve_vegetation_* tests (102 at last count) dominate the player leg's wall time, so they
+  # run here in four parallel shards (Ben, 31 Dec 2026) and nowhere else. Each shard enumerates
+  # the registered dve_vegetation_* tests in ctest's listing order and runs every fourth one
+  # starting at its shard index, so the four shards partition the set exactly: every test runs
+  # once, none twice, none dropped, and a newly registered test joins a shard automatically.
+  # Only the dve_vegetation_tests target is built, restoring the player preset's ccache and
+  # fetched content read-only (the player leg owns saving that cache; four shard saves would
+  # just evict each other against the repo cache quota).
+  vegetation:
+    name: vegetation (shard ${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/hirosakuraba/dve-ci-debian:trixie-build
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    env:
+      DVE_EXPECTED_TEST_GROUPS: "Lua,Jolt,Vulkan,Editor,Player,AssetPipeline,MeshAuthoring,AudioSynth"
+    steps:
+      - name: Install build and test dependencies
+        run: |
+          if dpkg -s $DVE_APT_PACKAGES >/dev/null 2>&1; then echo "all packages preinstalled"; exit 0; fi
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $DVE_APT_PACKAGES
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Mark workspace safe for git and point ccache at it
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+          echo "CCACHE_DIR=$GITHUB_WORKSPACE/.cache/ccache" >> "$GITHUB_ENV"
+      - name: Restore ccache and fetched content (player preset, read-only)
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            .cache/ccache
+            .cache/fetchcontent/linux-gcc-player-release
+          key: dve-linux-gcc-player-release-${{ hashFiles('CMakeLists.txt', 'cmake/**', 'CMakePresets.json') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            dve-linux-gcc-player-release-${{ hashFiles('CMakeLists.txt', 'cmake/**', 'CMakePresets.json') }}-
+            dve-linux-gcc-player-release-
+      - name: Configure (player preset)
+        run: |
+          cmake --preset linux-gcc-player-release \
+            -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_LINKER_TYPE=MOLD \
+            "-DDVE_REQUIRE_TEST_GROUPS=$DVE_EXPECTED_TEST_GROUPS" \
+            -DFETCHCONTENT_BASE_DIR=$GITHUB_WORKSPACE/.cache/fetchcontent/linux-gcc-player-release
+      - name: Build dve_vegetation_tests only
+        run: |
+          ccache --zero-stats
+          cmake --build out/build/linux-gcc-player-release --target dve_vegetation_tests --parallel 4
+          ccache --show-stats
+      - name: CTest (vegetation shard ${{ matrix.shard }} of 4)
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          xvfb-run -a python3 - <<'PYEOF'
+          import os, re, subprocess, sys
+          build = "out/build/linux-gcc-player-release"
+          listing = subprocess.run(
+              ["ctest", "--test-dir", build, "-N", "-R", "^dve_vegetation_"],
+              capture_output=True, text=True, check=True).stdout
+          names = re.findall(r"Test +#\d+: (\S+)", listing)
+          assert names, "no dve_vegetation_* tests registered"
+          assert len(names) == len(set(names)), "duplicate vegetation test names"
+          shard = int(os.environ["SHARD"])
+          mine = [n for i, n in enumerate(names) if i % 4 == shard]
+          assert mine, f"shard {shard} selected no tests"
+          print(f"vegetation shard {shard}/4: {len(mine)} of {len(names)} tests")
+          for n in mine:
+              print(f"  {n}")
+          pattern = "^(" + "|".join(re.escape(n) for n in mine) + ")$"
+          sys.exit(subprocess.run(
+              ["ctest", "--test-dir", build, "-R", pattern,
+               "--output-on-failure", "--no-tests=error", "-j4", "--timeout", "1800",
+               "--output-junit", "ctest-junit.xml"]).returncode)
+          PYEOF
+      - name: Upload test logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ctest-logs-vegetation-shard-${{ matrix.shard }}
+          path: |
+            out/build/linux-gcc-player-release/ctest-junit.xml
+            out/build/linux-gcc-player-release/Testing/Temporary/LastTest*.log
           if-no-files-found: ignore
           retention-days: 14
 
@@ -318,7 +415,7 @@ jobs:
           path: .cache/fetchcontent/${{ env.PRESET }}-ninja
           key: ${{ steps.cache.outputs.cache-primary-key }}
       # dve_vegetation_* excluded on Windows (Ben, 31 Dec 2026): the plant, rock and cave tests
-      # still run in full in the Linux player leg.
+      # still run in full in the Linux vegetation shard jobs.
       - name: CTest (full suite except dve_vegetation_*; skipped tests are listed with their reason)
         env:
           SDL_VIDEO_DRIVER: offscreen
@@ -391,7 +488,7 @@ jobs:
   # GitHub evict entries least-recently-used first. Keep only the newest main entry per prefix.
   prune-caches:
     if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    needs: [ctest, windows-msvc]
+    needs: [ctest, vegetation, windows-msvc]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

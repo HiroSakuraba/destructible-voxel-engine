@@ -52,7 +52,7 @@ void persistence(const std::filesystem::path& root){
     for(const auto& a:catalog.entries()){
         if(a.family!="Wax"&&a.family!="Skin"&&a.family!="Bubble"&&a.family!="Foam")continue;
         ++count;check(validate_material_preset(a,&error),error.c_str());
-        check(material_preset_capability(a,MaterialPresetBackend::Gpu).support==MaterialPresetSupport::Unavailable,"unsupported GPU paths must be declared");
+        check(material_preset_capability(a,MaterialPresetBackend::Gpu).support!=MaterialPresetSupport::Unavailable,"GPU soft-material paths must be reported as supported/approximate");
         const auto path=root/(a.id+".dvepreset");check(write_material_preset(path,a,&error),error.c_str());auto loaded=read_material_preset(path,&error);check(bool(loaded),error.c_str());
         check(loaded->defaults.iridescenceThicknessNm==a.defaults.iridescenceThicknessNm&&loaded->defaults.subsurfaceScatterDistanceMeters==a.defaults.subsurfaceScatterDistanceMeters,"preset optical and metric scattering fields survive");
         auto mesh=make_editor_polygon_cube(1);mesh.materials[0]=a.defaults;mesh.contentHash=polygon_asset_content_hash(mesh);

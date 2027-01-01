@@ -98,9 +98,8 @@ bool build_live_optical_scene(std::span<const LiveOpticalInstance> instances,Liv
                 return fail(error,"GPU optical secondary hits require full opaque coverage; alpha masks/translucency are not supported");
             if(m.transmission>0 && (m.transmission!=1||m.roughness!=0||m.metallic!=0||m.clearCoat!=0||m.emissive.x!=0||m.emissive.y!=0||m.emissive.z!=0))
                 return fail(error,"GPU clear glass requires transmission=1, roughness=0, metallic=0, clearCoat=0 and no interface emission");
-            if(m.transmission<=0 && m.shadingModel!=MaterialShadingModel::StandardPBR)
-                return fail(error,"GPU optical receivers currently require standard PBR with constant/vertex color and optional emission");
-            if(m.transmission<=0 && m.clearCoat!=0)return fail(error,"GPU optical receiver clear coat is not implemented");
+            if(m.transmission<=0 && m.shadingModel!=MaterialShadingModel::StandardPBR && m.shadingModel!=MaterialShadingModel::ClearCoat)
+                return fail(error,"GPU optical receivers currently require standard PBR or clear-coat with constant/vertex color and optional emission");
             const auto first=scene.triangles.size();
             for(const auto& s:a.submeshes)if(s.materialIndex==mi)for(std::uint32_t i=0;i<s.indexCount;i+=3){
                 if(scene.triangles.size()>=1048576)return fail(error,"GPU optical scene exceeds 1048576 triangles");

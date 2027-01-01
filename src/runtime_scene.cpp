@@ -1618,6 +1618,9 @@ bool RuntimeSceneWorld::load_object_asset(
             fail(RuntimeSceneErrorCode::DvoxReadFailed,
                  "DVOX load failed: " + read.error, object.resolvedAssetPath_, object.metadata_.id);
         }
+        // Derived collision/mass still use only the scalar voxelSizeMeters, so an
+        // axis-scaled asset would get wrong physics here; keep rejecting it on this
+        // path until build_derived_data honors the per-axis metric.
         if (!unit_voxel_scale(read.asset.voxelScale)) {
             fail(RuntimeSceneErrorCode::DvoxReadFailed,
                  "Axis-scaled DVOX requires the GameWorld CPU path; streaming GPU metrics are not implemented",

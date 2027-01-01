@@ -432,7 +432,8 @@ void check_mesh_gi() {
 }
 
 // ReSTIR must honor environment GI off/intensity, and whitewater must stay off
-// without its DVE_WHITEWATER_FX opt-in (its output is not composited yet).
+// without its DVE_WHITEWATER_FX opt-in (sync executor wait; output is only an
+// averaged global tint, not a per-pixel composite).
 void check_restir_whitewater_gates() {
     Scene scene;
     PlayerRenderView view = scene.view(1.5F);
@@ -442,8 +443,6 @@ void check_restir_whitewater_gates() {
     std::unique_ptr<IPlayerRenderer> gpu = make_vulkan_player_renderer(options, &error);
     require(gpu != nullptr, "ReSTIR renderer creation failed: " + error);
     require(gpu->resize(160U, 106U, &error), error);
-    OceanField sea;
-    view.ocean = &sea;
 
     view.environment.globalIlluminationMode = GlobalIlluminationMode::Off;
     require(gpu->render(view, &error) && gpu->present(&error), error);
@@ -452,11 +451,15 @@ void check_restir_whitewater_gates() {
     require(gpu->last_stats().whitewaterSamplesDispatched == 0U,
             "whitewater dispatched without DVE_WHITEWATER_FX opt-in");
 
+    OceanField sea;
+    view.ocean = &sea;
     view.environment.globalIlluminationMode = GlobalIlluminationMode::AmbientHemisphere;
     view.environment.globalIlluminationIntensity = 0.0F;
     require(gpu->render(view, &error) && gpu->present(&error), error);
     require(gpu->last_stats().restirSamplesDispatched == 0U,
             "ReSTIR dispatched at zero GI intensity");
+    require(gpu->last_stats().whitewaterSamplesDispatched == 0U,
+            "whitewater dispatched without DVE_WHITEWATER_FX opt-in");
 
     view.environment.globalIlluminationIntensity = 1.0F;
     require(gpu->render(view, &error) && gpu->present(&error), error);

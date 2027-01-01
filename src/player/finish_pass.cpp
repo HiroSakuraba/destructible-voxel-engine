@@ -165,6 +165,7 @@ bool FinishPass::record(const PlayerRenderView& view, const FinishFrame& frame, 
     c.inverseViewProjection = frame.inverseViewProjection;
     c.eye = four(frame.eye, view.camera.nearPlane);
     c.forward = four(frame.forward, view.camera.farPlane);
+    c.whitewaterFx = frame.whitewaterFx;
     const bool over = pack_water(view, width_, height_, c, rows_), under = c.absorption[3] > 0.5F;
     const bool bloom = frame.light != nullptr && bloom_wanted(*frame.light);
     if (bloom) {

@@ -54,6 +54,7 @@
 #include "dve/render/live_environment_renderer.hpp"
 #include "dve/render/openpbr_restir_gpu_executor.hpp"
 #include "dve/render/water_whitewater_gpu_executor.hpp"
+#include "bubble_pass.hpp"
 #include "dve/render/mesh_rhi_mirror.hpp"
 #include "dve/render/scene_voxel_grid.hpp"
 #include "dve/render/voxel_surface_mesher.hpp"
@@ -493,6 +494,7 @@ public:
         foliage_.reset();
         restirExecutor_.reset();
         whitewaterExecutor_.reset();
+        bubbles_.reset();
         fog_.reset(); wetMap_.reset(); lightning_.reset(); hudPass_.reset(); screenShadows_.reset(); virtualShadows_.reset(); bakedShadows_.reset(); stencilShadows_.reset(); rayShadows_.reset(); effects_.reset(); finish_.reset();
         destroy_targets();
         for (auto p : {aaPipeline_, aaCopyOffscreen_, aaCopySwapchain_}) if (p) (void)device_->destroy_graphics_pipeline(p, &ignored);
@@ -516,6 +518,7 @@ public:
         if (splitSurfacePipeline_) (void)device_->destroy_compute_pipeline(splitSurfacePipeline_, &ignored);
         if (splitSurfaceLayout_) (void)device_->destroy_bind_group_layout(splitSurfaceLayout_, &ignored);
         if (giPipeline_) (void)device_->destroy_graphics_pipeline(giPipeline_, &ignored);
+        if (restirGiPipeline_) (void)device_->destroy_graphics_pipeline(restirGiPipeline_, &ignored);
         if (giTemporalPipeline_) (void)device_->destroy_graphics_pipeline(giTemporalPipeline_, &ignored);
         if (giUpsamplePipeline_) (void)device_->destroy_graphics_pipeline(giUpsamplePipeline_, &ignored);
         if (rcCascadePipeline_) (void)device_->destroy_graphics_pipeline(rcCascadePipeline_, &ignored);
@@ -671,7 +674,8 @@ public:
                            {11U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment},
                            {12U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment},
                            {13U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment},
-                           {14U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment}};
+                           {14U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment},
+                           {15U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment}};
         presentLayout_ = device_->create_bind_group_layout(layout, error);
         if (!presentLayout_) return false;
         aoConstants_ = device_->create_buffer({512U, rhi::BufferUsage::Constant, rhi::MemoryDomain::Upload,
@@ -735,6 +739,12 @@ public:
             desc.colorFormat = rhi::TextureFormat::RGBA16Float;
             giPipeline_ = device_->create_graphics_pipeline(desc, error);
             if (!giPipeline_) return false;
+            if (!shader_blobs::player_restir_gi_ps().empty()) {
+                desc.debugName = "player screen-space ReSTIR GI";
+                desc.fragmentBytecode = copy_bytes(shader_blobs::player_restir_gi_ps());
+                restirGiPipeline_ = device_->create_graphics_pipeline(desc, error);
+                if (!restirGiPipeline_) return false;
+            }
             if (shader_blobs::player_gi_temporal_ps().size() > 0U && shader_blobs::player_gi_upsample_ps().size() > 0U) {
                 desc.debugName = "player GI temporal";
                 desc.fragmentBytecode = copy_bytes(shader_blobs::player_gi_temporal_ps());
@@ -1442,18 +1452,23 @@ public:
         if ((aoOn || giTraced || contactOn || screenShadowsOn) &&
             !record_screen_passes(environment, camera, constants, plan, aoOn, aoTraced, giTraced, giCascades, error))
             return stage_failed("ambient occlusion / indirect light", error);
-        // ReSTIR is an opt-in synthetic-probe boost layered on traced GI; it must still honor
-        // the environment GI switch/intensity (NaN intensity fails the > 0 test, so no dispatch).
+        // Full screen-space zero-readback GPU ReSTIR GI runs inside record_screen_passes via restirGiPipeline_.
+        // Keep the legacy probe fallback only if player_restir_gi_ps was unavailable.
         if (options_.globalIllumination == PlayerGlobalIlluminationMode::ReSTIRPathTrace &&
+            !restirGiPipeline_ &&
             environment.globalIlluminationMode != GlobalIlluminationMode::Off &&
             environment.globalIlluminationIntensity > 0.0F &&
             !record_restir_pass(view, environment, camera, constants, error))
             return stage_failed("ReSTIR path trace GI", error);
-        // Whitewater output is not composited into the frame yet and the executor fence-waits,
-        // so it stays off unless explicitly enabled as a diagnostic dispatch.
+        // Whitewater stays opt-in: the executor fence-waits every frame and its
+        // output is only averaged into a global finish-pass tint, not composited
+        // per-pixel. DVE_WHITEWATER_FX enables that diagnostic path.
+        whitewaterFx_ = {};
         const char* whitewaterFx = std::getenv("DVE_WHITEWATER_FX");
-        if (whitewaterFx && std::strcmp(whitewaterFx, "0") != 0 &&
-            (view.ocean != nullptr || view.ground != nullptr) &&
+        const bool whitewaterEnabled = whitewaterFx != nullptr && std::strcmp(whitewaterFx, "0") != 0 &&
+            ((view.ocean != nullptr) || (view.ground != nullptr));
+        if (whitewaterEnabled &&
+            !shader_blobs::water_whitewater_fx_cs().empty() &&
             !record_whitewater_pass(view, environment, camera, error))
             return stage_failed("Water/snow whitewater FX", error);
         const bool fieldFresh = screenShadowsOn && environment.fieldShadowMeters > 0.0F;
@@ -1576,6 +1591,31 @@ public:
         // Before the smoke, which may drift in front of the crystals
         if (crystals_ && crystals_->anything_to_draw() && !draw_crystals(view, camera, constants, error))
             return stage_failed("clear crystals", error);
+        if (bubbles_) bubbles_->clear_drawn();
+        if (!view.soapBubbles.empty() && BubblePass::supported()) {
+            if (!bubbles_) bubbles_ = std::make_unique<BubblePass>(*device_);
+            BubblePass::Frame bf{};
+            bf.viewProjection = camera.viewProjection;
+            bf.cameraPosition = camera.position;
+            bf.simTimeSeconds = static_cast<float>(view.soapBubbleSeconds);
+            bf.sunDirection = environment.sunDirection;
+            bf.sunIntensity = environment.sunIntensity;
+            bf.sunColor = environment.sunColor;
+            bf.environmentIntensity = 1.0F;
+            bf.environmentRotationRadians = 0.0F;
+            bf.maxSpecularLod = static_cast<float>(lighting_.specularMipLevels > 0U ? lighting_.specularMipLevels - 1U : 0U);
+            bf.exposureScale = std::max(environment.exposure, 0.01F);
+            bf.width = width_;
+            bf.height = height_;
+            bf.hdr = hdr_;
+            bf.depth = depth_;
+            bf.skyCube = lighting_.specularPrefilterView;
+            bf.skySampler = lighting_.sampler;
+            const auto beforeView = bubbles_->view();
+            const bool okBub = bubbles_->record(bf, view.soapBubbles, error);
+            if (!(bubbles_->view() == beforeView) && !make_present_groups(error)) return false;
+            if (!okBub) return stage_failed("soap bubbles", error);
+        }
         if (options_.denoiser != nullptr && options_.temporalAntiAliasing) {
             // The scene once more as plain colours and once more as directions
             const auto drawn = constants;
@@ -1785,6 +1825,9 @@ public:
     bool update_surface_records(const PlayerRenderView& view, const RenderEnvironment& environment, const CameraFrame& camera, std::string* error) {
         surfaceRecords_ = view.structuralFilm.has_value() || view.ground || !view.decals.empty() || !view.surfaceMarks.empty();
         surfaceRecords_ = surfaceRecords_ || traced_.on;
+        // Authored emitters are shaded from the surface-record frame in fast raster
+        // mode, so their presence alone must build it (see live_ibl_material_ps).
+        surfaceRecords_ = surfaceRecords_ || !(traced_.on ? traced_.environment.lights : environment.lights).empty();
         for (const EffectsInstance& in : sceneInstances_) {
             if (surfaceRecords_) break;
             for (const PolygonSubmesh& s : in.asset->submeshes) surfaceRecords_ = surfaceRecords_ || material_needs_surface_record(in.asset->materials[s.materialIndex]);
@@ -2682,7 +2725,20 @@ public:
         params.mode = oceanMode ? render::WaterWhitewaterGpuMode::WhitewaterAndWetRock
                                 : render::WaterWhitewaterGpuMode::SnowSparkleGlints;
         params.snowCrystalDensity = 56.0F;
-        if (!whitewaterExecutor_->execute(whitewaterSamples_, params, nullptr, error)) return false;
+        std::vector<std::array<float, 4>> shadedOut;
+        if (!whitewaterExecutor_->execute(whitewaterSamples_, params, &shadedOut, error)) return false;
+        if (!shadedOut.empty()) {
+            double r = 0.0, g = 0.0, b = 0.0, w = 0.0;
+            for (const auto& v : shadedOut) {
+                r += std::clamp(v[0], 0.0F, 4.0F);
+                g += std::clamp(v[1], 0.0F, 4.0F);
+                b += std::clamp(v[2], 0.0F, 4.0F);
+                w += std::clamp(v[3], 0.0F, 1.0F);
+            }
+            const float inv = 1.0F / static_cast<float>(shadedOut.size());
+            whitewaterFx_ = {static_cast<float>(r) * inv, static_cast<float>(g) * inv, static_cast<float>(b) * inv,
+                             std::clamp(static_cast<float>(w) * inv, 0.0F, 1.0F)};
+        }
         stats_.whitewaterSamplesDispatched = whitewaterSamples_.size();
         stats_.whitewaterMilliseconds = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
         return true;
@@ -2943,12 +2999,21 @@ public:
             const std::size_t current = 1U - giHistoryIndex_;
             const std::size_t previous = giHistoryIndex_;
             if (giTemporalPipeline_ && giUpsamplePipeline_ && giRaw_) {
-                if (!fullscreen_pass(giRaw_, giPipeline_, "player GI rays", 0.0F, aoGroup_, halfWidth(), halfHeight(), &stats_.gpu.giRaysMs) ||
+                const bool useRestirGi =
+                    options_.globalIllumination == PlayerGlobalIlluminationMode::ReSTIRPathTrace &&
+                    static_cast<bool>(restirGiPipeline_);
+                const rhi::GraphicsPipelineHandle activeGi = useRestirGi ? restirGiPipeline_ : giPipeline_;
+                const char* giPassName = useRestirGi ? "player screen-space ReSTIR GI" : "player GI rays";
+                if (!fullscreen_pass(giRaw_, activeGi, giPassName, 0.0F, aoGroup_, halfWidth(), halfHeight(), &stats_.gpu.giRaysMs) ||
                     !fullscreen_pass(giHistory_[current], giTemporalPipeline_, "player GI temporal", 0.0F,
                                      giTemporalGroups_[previous], halfWidth(), halfHeight(), &stats_.gpu.giTemporalMs) ||
                     !fullscreen_pass(giTexture_, giUpsamplePipeline_, "player GI upsample", 0.0F,
                                      giUpsampleGroups_[current], width_, height_, &stats_.gpu.giUpsampleMs))
                     return false;
+                if (useRestirGi) {
+                    stats_.restirSamplesDispatched = static_cast<std::size_t>(halfWidth()) * halfHeight();
+                    stats_.restirMilliseconds = stats_.gpu.giRaysMs;
+                }
                 giHistoryIndex_ = current;
                 historyValid_ = true;
                 previousViewProjection_ = camera.viewProjection;
@@ -3913,7 +3978,8 @@ private:
                          {9U, {}, atlas_.valid() ? atlas_.depthAtlasView : depthView_, 0U, 0U, depthSampler_},
                          {10U, {}, atlas_.valid() ? atlas_.dynamicDepthAtlasView : depthView_, 0U, 0U, depthSampler_},
                          {11U, {}, shapes_[0].view, 0U, 0U, shapesSampler_}, {12U, {}, shapes_[1].view, 0U, 0U, shapesSampler_}, {13U, {}, shapes_[2].view, 0U, 0U, shapesSampler_},
-                         {14U, {}, lightning_ && lightning_->view() ? lightning_->view() : over, 0U, 0U, presentSampler_}};
+                         {14U, {}, lightning_ && lightning_->view() ? lightning_->view() : over, 0U, 0U, presentSampler_},
+                         {15U, {}, bubbles_ && bubbles_->view() ? bubbles_->view() : over, 0U, 0U, presentSampler_}};
         return device_->create_bind_group(group, error);
     }
 
@@ -3954,7 +4020,7 @@ private:
                 presentSky_.inverseViewProjection, presentSky_.cameraPosition, presentSky_.sunDirection,
                 presentSky_.sunDisc, presentSky_.aerial, presentSky_.aerialSun, presentSky_.waterLoss, presentSky_.waterGlow,
                 presentSky_.weather, presentSky_.rain, night_, seen_as(), presentSky_.clouds, presentSky_.cloudPlace, presentSky_.high,
-                rainPlace_, rainFall_, {rainGrid_[0], rainGrid_[1], presentSky_.shapes[0], presentSky_.shapes[1]}, {lightning_ && bolts_ && lightning_->drawn() ? 1.0F : 0.0F, 0.0F, 0.0F, strike_.wide}, {}, presentSky_.grow, presentSky_.storms, presentSky_.above, {strike_.from.x, strike_.from.y, strike_.from.z, strike_.glow}};
+                rainPlace_, rainFall_, {rainGrid_[0], rainGrid_[1], presentSky_.shapes[0], presentSky_.shapes[1]}, {lightning_ && bolts_ && lightning_->drawn() ? 1.0F : 0.0F, bubbles_ && bubbles_->drawn() ? 1.0F : 0.0F, 0.0F, strike_.wide}, {}, presentSky_.grow, presentSky_.storms, presentSky_.above, {strike_.from.x, strike_.from.y, strike_.from.z, strike_.glow}};
     }
     // Atlas that the present shader looks for shelter in
     bool read_shadow_maps(rhi::CommandListHandle commands, bool begin, std::string* error) {
@@ -4065,6 +4131,7 @@ private:
         frame.inverseViewProjection = invert(camera.viewProjection);
         frame.eye = camera.position; frame.forward = camera.forward;
         frame.light = light; frame.volume = rtpActive_;
+        frame.whitewaterFx = whitewaterFx_;
         frame.hdr = hdr_; frame.depth = depth_; frame.depthView = depthView_; frame.volumeView = rtpView_ ? rtpView_ : rcDummyView_;
         if (atlas_.valid()) frame.shadowMaps = {atlas_.depthAtlas, atlas_.dynamicDepthAtlas};
         frame.colorSampler = presentSampler_; frame.depthSampler = depthSampler_; frame.triangleIndices = triangleIndices_;
@@ -4413,6 +4480,7 @@ private:
         finished_ = false;
         cloudsReady_ = false;
         if (lightning_) lightning_->release_targets();
+        if (bubbles_) bubbles_->release_targets();
         for (auto* v : {&cloudView_, &cloudWorkView_}) { if (*v) (void)device_->destroy_texture_view(*v, &ignored); *v = {}; }
         for (auto* t : {&cloudTexture_, &cloudWork_}) { if (*t) (void)device_->destroy_texture(*t, &ignored); *t = {}; }
         cloudKey_.clear();
@@ -4551,6 +4619,7 @@ private:
     rhi::GraphicsPipelineHandle aoPipeline_{};
     rhi::GraphicsPipelineHandle tracedAoPipeline_{};
     rhi::GraphicsPipelineHandle giPipeline_{};
+    rhi::GraphicsPipelineHandle restirGiPipeline_{};
     rhi::GraphicsPipelineHandle giTemporalPipeline_{};
     rhi::GraphicsPipelineHandle giUpsamplePipeline_{};
     // One-bounce GI at half resolution: raw rays, then an accumulated history (two, alternating).
@@ -4699,6 +4768,8 @@ private:
     bool rtpPresentGroupsReady_{};
     std::vector<std::uint32_t> rtpWords_;
     bool rtpActive_{};
+    std::unique_ptr<BubblePass> bubbles_;
+    FinishFloat4 whitewaterFx_{};
     PlayerRenderStats stats_{};
     bool traceFrames_ = options_.liveGpuTimings || [] {
         const auto* flag = std::getenv("DVE_FRAME_TRACE");

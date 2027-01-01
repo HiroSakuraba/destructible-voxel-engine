@@ -69,9 +69,18 @@ float3 OpticalEnvironment(float3 direction){
     return gSpecularPrefilter.SampleLevel(gSpecularSampler,RotateEnvironmentDirectionY(direction,gEnvironmentParameters.x),0).rgb*max(0,gEnvironmentParameters.y);
 }
 float3 OpticalReceiver(MaterialRecord material,float3 N,float3 V,float3 color){
-    const float3 light=EvaluateImageBasedLightingSeparateSamplers(gDiffuseIrradiance,gSpecularPrefilter,gEnvironmentBrdfLut,
+    float3 light=EvaluateImageBasedLightingSeparateSamplers(gDiffuseIrradiance,gSpecularPrefilter,gEnvironmentBrdfLut,
         gEnvironmentSampler,gSpecularSampler,gBrdfSampler,N,V,MaterialBaseColorRGB(material)*color,
         material.metallic,material.roughness,material.specular,1,gEnvironmentParameters.w,gEnvironmentParameters.x)*max(0,gEnvironmentParameters.y);
+    if(material.clearCoat>0.0F){
+        const float coat=saturate(material.clearCoat);
+        const float coatRough=clamp(material.clearCoatRoughness,0.02F,1.0F);
+        const float fresnel=0.04F+0.96F*pow(1.0F-saturate(dot(N,V)),5.0F);
+        const float3 coatRefl=EvaluateImageBasedLightingSeparateSamplers(gDiffuseIrradiance,gSpecularPrefilter,gEnvironmentBrdfLut,
+            gEnvironmentSampler,gSpecularSampler,gBrdfSampler,N,V,0.0F.xxx,0.0F,coatRough,0.5F,1,
+            gEnvironmentParameters.w,gEnvironmentParameters.x)*max(0,gEnvironmentParameters.y);
+        light=light*(1.0F-coat*fresnel)+coatRefl*coat;
+    }
     return light+MaterialEmissiveRGB(material);
 }
 float3 EvaluateLiveClearGlass(float3 origin,float3 direction) {

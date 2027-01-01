@@ -32,6 +32,8 @@ DVE_LIVE_IMAGE(13,0) Texture3D<float4> gCloudSun : register(t13);
 DVE_LIVE_IMAGE(13,0) SamplerState gCloudSunSampler : register(s13);
 DVE_LIVE_IMAGE(14,0) Texture2D<float4> gLightning : register(t14); // player_lightning_ps.hlsl
 DVE_LIVE_IMAGE(14,0) SamplerState gLightningSampler : register(s14);
+DVE_LIVE_IMAGE(15,0) Texture2D<float4> gBubbles : register(t15);   // player_bubble_ps.hlsl
+DVE_LIVE_IMAGE(15,0) SamplerState gBubblesSampler : register(s15);
 DVE_LIVE_BIND(1,0) cbuffer PlayerPresentConstants : register(b0) {
     float4 gTintExposure;   // rgb global tint, w linear exposure multiplier
     uint4 gPresentOptions;  // x tonemap operator (255: none, write the light itself), y background: 0 none, 1 flat sky, 2 sky gradient, 3 physical sky,
@@ -212,6 +214,11 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0 {
         }
     }
     radiance += bolt; // without weather, called by a script
+    // Soap bubbles: depth-tested against solid geometry, composited cleanly in front of sky & clouds!
+    [branch] if (gReuse.y > 0.5F && gPresentOptions.y != 0u) {
+        const float4 bub = gBubbles.SampleLevel(gBubblesSampler, uv, 0.0F);
+        radiance = radiance * (1.0F - saturate(bub.a)) + bub.rgb;
+    }
     if (gPresentOptions.w != 0u) {
         const float4 fog = gFog.SampleLevel(gFogSampler, uv, 0.0F);   // light, transmittance
         radiance = radiance * fog.a + fog.rgb;

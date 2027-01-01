@@ -63,6 +63,22 @@ struct StructuralFilm {
     std::optional<std::uint32_t> material;
 };
 
+struct SoapBubbleInstance {
+    Float3 center{};
+    float radius{0.15F};
+    Float3 velDir{1.0F, 0.0F, 0.0F};
+    float wobble{0.6F};
+    Float3 ringPos{};          // World-space wand ring center while inflating/necking
+    float ringRadius{0.068F};
+    float attach{0.0F};        // 1 = anchored to wand ring, 0 = detached free bubble
+    float pinchAge{-1.0F};     // >= 0: seconds since Rayleigh-Plateau pinch-off
+    float baseThicknessNm{480.0F};
+    float age01{0.0F};         // Normalized lifetime [0..1] for gravity drainage thinning
+    float phase{0.0F};
+    float stretch{0.0F};
+    bool flatDisc{false};      // True = stretched soap film inside a dipped wand ring
+};
+
 struct PlayerRenderView {
     std::span<const GameRenderObject> objects;   // GameWorld::render_objects()
     render::PolygonCamera camera;                // world space, metres
@@ -126,6 +142,8 @@ struct PlayerRenderView {
     }
     std::optional<SlideProjector> projector;
     std::optional<StructuralFilm> structuralFilm;
+    std::span<const SoapBubbleInstance> soapBubbles{};
+    double soapBubbleSeconds{};
     std::array<float,3> cameraResponse{1,1,1}; // Linear RGB gains before Vulkan tonemapping.
 };
 

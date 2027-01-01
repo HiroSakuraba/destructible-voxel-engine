@@ -22,14 +22,16 @@ struct alignas(16) FinishConstants {
     FinishFloat4 absorption{}, scattering{}, daylight{}, sky{};
     FinishFloat4 bloom{};
     FinishFloat4 coastPlace{}, coastWaves{}, coastTime{};
+    FinishFloat4 whitewaterFx{}; // rgb = live GPU whitewater foam/glint tint, w = foam/glint boost
 };
-static_assert(sizeof(FinishConstants) == 64U + 12U * 16U);
+static_assert(sizeof(FinishConstants) == 64U + 13U * 16U);
 
 struct FinishFrame {
     std::array<float, 16> inverseViewProjection{};   // of this frame's drawing, sub-pixel shift included
     Float3 eye{}, forward{0, 0, -1};
     const RenderEnvironment* light{};   // bloom's settings; null: no bloom
     bool volume{};                      // the RealTimeParticle volume was drawn
+    FinishFloat4 whitewaterFx{};        // live GPU water_whitewater_fx_cs output tint & strength
     rhi::TextureHandle hdr, depth;      // rest in RenderTarget and DepthWrite
     std::array<rhi::TextureHandle, 2> shadowMaps{};  // that the composing shader looks for shelter in; rest in DepthWrite
     rhi::TextureViewHandle depthView, volumeView;
@@ -64,7 +66,7 @@ public:
     [[nodiscard]] bool has_overlay() const noexcept { return overlayDrawn_; }
 
 private:
-    static constexpr std::size_t kFrames = 3U, kSteps = 4U, kConstantStride = 256U;
+    static constexpr std::size_t kFrames = 3U, kSteps = 4U, kConstantStride = 512U;
     struct Slot {
         rhi::BufferHandle constants, rows;
         std::size_t rowBytes{};

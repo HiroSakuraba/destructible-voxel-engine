@@ -40,9 +40,9 @@ struct Material {
     float4 edge;      // rgb metal colour at grazing view, w = edge rounding radius in crystal widths
     float4 extra;     // x = diffuse roughness, y = sparkle strength, z = share of sparkling facets, w = facets per unit
     float4 veinColor; // w = amount of veins in solids
-    float4 vein;      // x = veins per unit, y = width, z = 1: the host rock brings its own colours
-    float4 emit;      // rgb light given off
-    float4 scratch;   // x = share of the faces with scratches, y = scratches per unit
+    float4 vein;      // x = veins per unit, y = width, z = 1: the host rock brings its own colours, w = film streaks per unit across
+    float4 emit;      // rgb light given off, w = nm by which the film grows from the middle to the +v side
+    float4 scratch;   // x = share of the faces with scratches, y = scratches per unit, z = streaks in the film in nm, w = their number per unit along u
     float4 guest;     // rgb needles and specks inside
     float4 gem;       // cut stones: x = reflections followed (0 = not a gem), y = effect: 1 opal, 2 star, 3 cat's-eye, 4 moonstone, 5 labradorite, 6 colour change, z = its strength, w = its scale
     float4 gemTint;   // rgb effect colour, w = rays of a star, share of warm light, dead patches
@@ -356,7 +356,13 @@ void GrainFrame(uint i, float3 n, out float3 across, out float3 along) {
     float3 a = i == kNoPrim ? float3(0, 1, 0) : prims[i].axis; across = cross(a, n);
     if (dot(across, across) < 1e-3F) across = cross(i == kNoPrim ? float3(1, 0, 0) : prims[i].u, n); across = normalize(across); along = cross(n, across);
 }
-float TarnishNm(Material m, float3 x, uint prim) { return max(0.0F, m.film.x + m.film.z * Fbm(x * m.film.w, 3, 77u) + (prim == kNoPrim ? 0.0F : (prims[prim].tone - 1.0F) * m.film.z * .5F)); }
+// Streaks in a film run along the crystal; its neighbours carry the same ones, moved a little: film_streaks() in mineral_specimens.hpp
+float FilmStreaks(Material m, float3 x, Prim p) {
+    float move = Unit(p.id) - .5F; float3 g = float3(dot(x, p.u) * m.scratch.w + .6F * move, dot(x, p.axis) * m.vein.w * .5F, dot(x, p.v) * m.vein.w + .8F * move);
+    g.yz += Noise(float3(g.x * 1.7F, g.y * .12F, g.z * .12F), 91u);
+    return 1.7F * m.scratch.z * Fbm(g, 2, 83u) + m.emit.w * clamp(dot(x - p.center, p.v) / p.halfW, -1.0F, 1.0F);
+}
+float TarnishNm(Material m, float3 x, uint prim) { return max(0.0F, m.film.x + m.film.z * Fbm(x * m.film.w, 3, 77u) + (prim == kNoPrim ? 0.0F : (prims[prim].tone - 1.0F) * m.film.z * .5F + (m.scratch.z != 0 || m.emit.w != 0 ? FilmStreaks(m, x, prims[prim]) : 0.0F))); }
 // Tiny facets that flash when they mirror a light. Returns true with their direction.
 bool SparkleFacet(Material m, float3 l, float3 n, out float3 s) { s = n; if (m.extra.z <= 0) return false; float3 q = l * m.extra.w; int3 i = int3(floor(q)); uint h = Hash3(i, 41u); if (Unit(h) > m.extra.z) return false; s = normalize(n + HashDir(h ^ 9u) * .75F); return true; }
 #endif

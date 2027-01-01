@@ -36,6 +36,16 @@ int main() {
         EditorDocument document("Material Studio 3D Viewport Paint Test");
         EditorObject cube(1, "PaintedCube");
         cube.polygon = make_editor_polygon_cube(1.0F);
+        // Painting binds through UV0: give each face its own atlas tile instead of the
+        // cube's overlapping 0..1 UVs, which would paint shared texels across faces.
+        for (std::size_t face = 0; face < 6U; ++face) {
+            const float u0 = static_cast<float>(face % 3U) / 3.0F + 0.02F;
+            const float v0 = static_cast<float>(face / 3U) / 2.0F + 0.02F;
+            for (std::size_t j = 0; j < 4U; ++j) {
+                auto& uv = cube.polygon->vertices[face * 4U + j].texcoord;
+                uv = {u0 + uv.x * (1.0F / 3.0F - 0.04F), v0 + uv.y * (0.5F - 0.04F)};
+            }
+        }
         document.add_object(std::move(cube));
 
         auto owner = std::make_unique<NativeEditorController>(EditorWorkspace(std::move(document)));
@@ -126,6 +136,69 @@ int main() {
         check(c.material_panel().draft.ormMap != nullptr, "ORM PNG bound to material panel draft");
         std::error_code cleanupEc;
         std::filesystem::remove_all(exportDir, cleanupEc);
+
+        // Non-box regression: a tetrahedron's slanted face (x+y+z=1) must be what gets
+        // baked, with no covered texel near the empty AABB corner (1,1,1) that a
+        // bounding-box bake would produce.
+        {
+            EditorDocument tetraDoc("Painter Tetrahedron");
+            EditorObject tetra(1, "Tetra");
+            CookedPolygonAsset mesh;
+            mesh.objectId = 1;
+            mesh.materials.resize(1);
+            mesh.materialBindings.resize(1);
+            const Float3 corners[4] = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+            const int faces[4][3] = {{0, 2, 1}, {0, 1, 3}, {0, 3, 2}, {1, 2, 3}};
+            const Float3 normals[4] = {{0, 0, -1}, {0, -1, 0}, {-1, 0, 0}, {0.577F, 0.577F, 0.577F}};
+            for (int face = 0; face < 4; ++face) {
+                const auto base = static_cast<std::uint32_t>(mesh.vertices.size());
+                const float u0 = static_cast<float>(face % 2) * 0.5F + 0.02F;
+                const float v0 = static_cast<float>(face / 2) * 0.5F + 0.02F;
+                const Float2 uvs[3] = {{u0, v0}, {u0 + 0.46F, v0}, {u0, v0 + 0.46F}};
+                for (int j = 0; j < 3; ++j) {
+                    PolygonVertex vertex;
+                    vertex.position = corners[faces[face][j]];
+                    vertex.normal = normals[face];
+                    vertex.texcoord = uvs[j];
+                    mesh.vertices.push_back(vertex);
+                }
+                mesh.indices.insert(mesh.indices.end(), {base, base + 1U, base + 2U});
+            }
+            mesh.submeshes = {{"Tetra", 0, 12, 0}};
+            refresh_editor_polygon(mesh, true);
+            tetra.polygon = std::move(mesh);
+            tetraDoc.add_object(std::move(tetra));
+            NativeEditorController tetraController(EditorWorkspace(std::move(tetraDoc)));
+            tetraController.workspace().select_object(1);
+            check(tetraController.dispatch_action("material.studio_painter_bake_selected"),
+                  "tetrahedron bake succeeds");
+            const auto& maps = tetraController.material_studio().painter_document()->baked_maps();
+            std::size_t slanted = 0U;
+            for (std::size_t i = 0; i < maps.coverage.size(); ++i) {
+                if (!maps.coverage[i]) continue;
+                const Float3 p = maps.worldPosition[i];
+                check(p.x + p.y + p.z < 1.05F, "no baked texel outside the tetrahedron surface");
+                if (p.x + p.y + p.z > 0.95F) ++slanted;
+            }
+            check(slanted > 20U, "slanted tetrahedron face was baked");
+        }
+
+        // Voxel objects have no UV surface to paint: bake must refuse honestly and
+        // painter mode must not stay on after the refused auto-bake.
+        {
+            EditorDocument voxelDoc("Painter Voxel Refusal");
+            EditorObject voxels(1, "Voxels");
+            voxelDoc.add_object(std::move(voxels));
+            NativeEditorController voxelController(EditorWorkspace(std::move(voxelDoc)));
+            voxelController.workspace().select_object(1);
+            check(!voxelController.dispatch_action("material.studio_painter_bake_selected"),
+                  "voxel bake refused");
+            check(!voxelController.material_studio().has_painter_document(),
+                  "no painter document after voxel refusal");
+            check(!voxelController.dispatch_action("material.studio_painter_mode"),
+                  "painter mode refused for voxel selection");
+            check(!voxelController.material_painter_mode(), "painter mode stays off after refusal");
+        }
 
         std::cout << "PASS: dve_editor_material_studio_viewport_tests (painted_texels=" << paintedRed << ")\n";
         return 0;

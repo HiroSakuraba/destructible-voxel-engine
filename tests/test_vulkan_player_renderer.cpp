@@ -431,6 +431,41 @@ void check_mesh_gi() {
     require(r > b + 1.0, "white floor must pick up the wall colour");
 }
 
+// ReSTIR must honor environment GI off/intensity, and whitewater must stay off
+// without its DVE_WHITEWATER_FX opt-in (its output is not composited yet).
+void check_restir_whitewater_gates() {
+    Scene scene;
+    PlayerRenderView view = scene.view(1.5F);
+    std::string error;
+    VulkanPlayerRendererOptions options;
+    options.globalIllumination = PlayerGlobalIlluminationMode::ReSTIRPathTrace;
+    std::unique_ptr<IPlayerRenderer> gpu = make_vulkan_player_renderer(options, &error);
+    require(gpu != nullptr, "ReSTIR renderer creation failed: " + error);
+    require(gpu->resize(160U, 106U, &error), error);
+    OceanField sea;
+    view.ocean = &sea;
+
+    view.environment.globalIlluminationMode = GlobalIlluminationMode::Off;
+    require(gpu->render(view, &error) && gpu->present(&error), error);
+    require(gpu->last_stats().restirSamplesDispatched == 0U,
+            "ReSTIR dispatched while environment GI is Off");
+    require(gpu->last_stats().whitewaterSamplesDispatched == 0U,
+            "whitewater dispatched without DVE_WHITEWATER_FX opt-in");
+
+    view.environment.globalIlluminationMode = GlobalIlluminationMode::AmbientHemisphere;
+    view.environment.globalIlluminationIntensity = 0.0F;
+    require(gpu->render(view, &error) && gpu->present(&error), error);
+    require(gpu->last_stats().restirSamplesDispatched == 0U,
+            "ReSTIR dispatched at zero GI intensity");
+
+    view.environment.globalIlluminationIntensity = 1.0F;
+    require(gpu->render(view, &error) && gpu->present(&error), error);
+    require(gpu->last_stats().restirSamplesDispatched > 0U,
+            "ReSTIR did not dispatch with GI enabled");
+    require(gpu->last_stats().whitewaterSamplesDispatched == 0U,
+            "whitewater dispatched without DVE_WHITEWATER_FX opt-in");
+}
+
 int run() {
     if (!vulkan_player_renderer_available())
         return dve::testing::skip("Vulkan player renderer: built without SPIR-V shaders");
@@ -464,6 +499,7 @@ int run() {
     check_instances();
     check_live_timing();
     check_mesh_gi();
+    check_restir_whitewater_gates();
 
     // Look above the horizon and freeze time independently of the frame count.
     {

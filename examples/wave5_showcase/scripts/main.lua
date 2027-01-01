@@ -1,4 +1,4 @@
--- Wave 5 Showcase: OpenPBR material gallery + live ReSTIR GI + Deformable Ground +
+-- Wave 5 Showcase: OpenPBR material gallery + opt-in ReSTIR GI boost (--gi restir) + Deformable Ground +
 -- Weighted Cinema Camera Rig + Fireworks VFX + XPBD Cloth simulation.
 -- Controls:
 --   Q/E       : Rotate sun azimuth

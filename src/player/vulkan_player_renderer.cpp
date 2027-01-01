@@ -1442,10 +1442,18 @@ public:
         if ((aoOn || giTraced || contactOn || screenShadowsOn) &&
             !record_screen_passes(environment, camera, constants, plan, aoOn, aoTraced, giTraced, giCascades, error))
             return stage_failed("ambient occlusion / indirect light", error);
+        // ReSTIR is an opt-in synthetic-probe boost layered on traced GI; it must still honor
+        // the environment GI switch/intensity (NaN intensity fails the > 0 test, so no dispatch).
         if (options_.globalIllumination == PlayerGlobalIlluminationMode::ReSTIRPathTrace &&
+            environment.globalIlluminationMode != GlobalIlluminationMode::Off &&
+            environment.globalIlluminationIntensity > 0.0F &&
             !record_restir_pass(view, environment, camera, constants, error))
             return stage_failed("ReSTIR path trace GI", error);
-        if ((view.ocean != nullptr || view.ground != nullptr) &&
+        // Whitewater output is not composited into the frame yet and the executor fence-waits,
+        // so it stays off unless explicitly enabled as a diagnostic dispatch.
+        const char* whitewaterFx = std::getenv("DVE_WHITEWATER_FX");
+        if (whitewaterFx && std::strcmp(whitewaterFx, "0") != 0 &&
+            (view.ocean != nullptr || view.ground != nullptr) &&
             !record_whitewater_pass(view, environment, camera, error))
             return stage_failed("Water/snow whitewater FX", error);
         const bool fieldFresh = screenShadowsOn && environment.fieldShadowMeters > 0.0F;
@@ -2602,9 +2610,10 @@ public:
                 for (std::size_t i = 0U; i < maxBounce; ++i) {
                     const auto& rad = readback.radianceAndDither[i];
                     if (!std::isfinite(rad[0]) || !std::isfinite(rad[1]) || !std::isfinite(rad[2])) continue;
-                    const float r = std::clamp(rad[0] * 0.30F, 0.0F, 2.5F);
-                    const float g = std::clamp(rad[1] * 0.30F, 0.0F, 2.5F);
-                    const float b = std::clamp(rad[2] * 0.30F, 0.0F, 2.5F);
+                    const float giScale = std::min(environment.globalIlluminationIntensity, 1.0F);
+                    const float r = std::clamp(rad[0] * 0.30F * giScale, 0.0F, 2.5F);
+                    const float g = std::clamp(rad[1] * 0.30F * giScale, 0.0F, 2.5F);
+                    const float b = std::clamp(rad[2] * 0.30F * giScale, 0.0F, 2.5F);
                     if (r + g + b <= 1.0e-4F) continue;
                     const auto& wp = restirInputs_[i].worldPosRoughness;
                     bounceLamps.positionRadius[emitted] = {wp[0], wp[1] + 0.45F, wp[2], 6.0F};

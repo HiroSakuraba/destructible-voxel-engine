@@ -510,14 +510,16 @@ void photo_table(SpecimenScene& s, float zoom) {
 #ifdef DVE_HAVE_SNOWFLAKE_GPU
 // The film look of a single snow crystal is a macro photograph of clear ice. `view_height`: metres top to bottom.
 void ice_picture(const Solid& solid, int width, int height, float view_height, Vec3 eye, const std::filesystem::path& out) {
-    dve::cryo::IcePicture v{width, height, 3, (solid.ice_gem ? 1.22f : 1.0f) * view_height / (solid.ice_unit * solid.ice->dx), {eye.x, eye.y, eye.z}};
+    const int clampedWidth = std::clamp(width, 16, 2048);
+    const int clampedHeight = std::clamp(height, 16, 2048);
+    dve::cryo::IcePicture v{clampedWidth, clampedHeight, 3, (solid.ice_gem ? 1.22f : 1.0f) * view_height / (solid.ice_unit * solid.ice->dx), {eye.x, eye.y, eye.z}};
     if (solid.ice_upright) { v.toward_camera[1] = eye.z; v.toward_camera[2] = eye.y; }
     v.backdrop[0] = solid.ice_backdrop.x; v.backdrop[1] = solid.ice_backdrop.y; v.backdrop[2] = solid.ice_backdrop.z;
     v.gem = solid.ice_gem; v.fire = solid.ice_fire;
     std::vector<std::uint8_t> rgb;
     dve::cryo::picture_snowflake(*solid.ice, v, rgb);
     std::ofstream f(out, std::ios::binary | std::ios::trunc);
-    f << "P6\n" << width << ' ' << height << "\n255\n";
+    f << "P6\n" << clampedWidth << ' ' << clampedHeight << "\n255\n";
     f.write(reinterpret_cast<const char*>(rgb.data()), static_cast<std::streamsize>(rgb.size()));
     if (!f) throw std::runtime_error("could not write " + out.string());
 }

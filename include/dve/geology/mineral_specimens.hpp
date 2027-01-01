@@ -131,6 +131,8 @@ struct SpecimenMaterial {
     float grain{0.0f};                                    // -1..1: polish streaks across (+) or along (-) the long axis
     float forward_scatter{0.0f};                          // -1..1: which way clouds send light on
     float film_nm{0.0f}, film_ior{2.0f}, film_vary{0.0f}, film_freq{3.0f}; // tarnish on metal: thickness, index, variation
+    std::array<float, 4> film_streak{};                   // streaks of other thickness along a crystal's x axis: nm, number per unit along and across, and nm from the middle to its +z side
+    float film_look{0.0f};                                // how far voxels and polygons take the film's colour (the path tracer works it out itself)
     Vec3  pleochroism{1.0f, 1.0f, 1.0f};                  // absorption factor for light swinging along the long axis
     Vec3  edge_color{1.0f, 1.0f, 1.0f};                   // metal colour at a grazing view
     float edge_round{0.012f};                             // worn edges, in crystal widths
@@ -608,9 +610,9 @@ struct SpecimenBuffers {
     put3(m.edge_color, m.edge_round);
     put(m.diffuse_rough, m.sparkle, m.sparkle_share, m.sparkle_freq);
     put3(m.vein_color, m.vein[0]);
-    put(m.vein[1], m.vein[2], m.own_colors ? 1.0f : 0.0f, 0.0f);
-    put3(m.emission, 0.0f);
-    put(m.scratches, m.scratch_freq, 0.0f, 0.0f);
+    put(m.vein[1], m.vein[2], m.own_colors ? 1.0f : 0.0f, m.film_streak[2]);
+    put3(m.emission, m.film_streak[3]);
+    put(m.scratches, m.scratch_freq, m.film_streak[0], m.film_streak[1]);
     put3(m.inclusion_color, 0.0f);
     put(m.reflections, static_cast<float>(m.effect), m.effect_strength, m.effect_scale);
     put3(m.effect_color, m.effect_more);
@@ -806,10 +808,44 @@ inline void build_tree(std::vector<SpecimenNodeGPU>& nodes, std::vector<std::uin
     return {b.lo, b.hi};
 }
 
+// The film's noise, octave for octave as Fbm() in mineral_crystal.hlsli steps it (p = p * 2.03 + 7.1), so the
+// thickness the voxels and polygons take is the thickness the path tracer sees. fbm_3d() steps differently.
+[[nodiscard]] inline float film_fbm(Vec3 p, int octaves, std::uint32_t seed) noexcept {
+    float sum = 0.0f, amp = 0.5f, norm = 0.0f;
+    for (int i = 0; i < octaves; ++i) {
+        sum += amp * (2.0f * value_noise_3d(p, seed + static_cast<std::uint32_t>(i) * 1013U) - 1.0f);
+        norm += amp;
+        p = p * 2.03f + Vec3{7.1f, 7.1f, 7.1f};
+        amp *= 0.5f;
+    }
+    return norm > 0.0f ? sum / norm : 0.0f;
+}
+
+// Streaks in a film run along the crystal. Its neighbours carry the same ones, moved a little. TarnishNm() in mineral_crystal.hlsli does the same
+[[nodiscard]] inline float film_streaks(const SpecimenMaterial& m, const SpecimenCrystal& c, Vec3 p) noexcept {
+    if (m.film_streak[0] == 0.0f && m.film_streak[3] == 0.0f) return 0.0f;
+    const float move = u32_to_unit(c.id) - 0.5f, across = m.film_streak[2];
+    Vec3 g{dot3(p, c.frame.u) * m.film_streak[1] + 0.6f * move, dot3(p, c.frame.axis) * across * 0.5f, dot3(p, c.frame.v) * across + 0.8f * move};
+    const float bend = 2.0f * value_noise_3d({g.x * 1.7f, g.y * 0.12f, g.z * 0.12f}, 91U) - 1.0f;
+    g.y += bend, g.z += bend;
+    return 1.7f * m.film_streak[0] * film_fbm(g, 2, 83U) + m.film_streak[3] * std::clamp(dot3(p - c.center, c.frame.v) / c.half_width, -1.0f, 1.0f);
+}
+
+// Film thickness at a point, as TarnishNm() in mineral_crystal.hlsli works it out
+[[nodiscard]] inline float film_nm_at(const SpecimenMaterial& m, const SpecimenCrystal* c, Vec3 p) noexcept {
+    return std::max(0.0f, m.film_nm + m.film_vary * film_fbm(p * m.film_freq, 3, 77U) + (c != nullptr ? (c->tone - 1.0f) * m.film_vary * 0.5f + film_streaks(m, *c, p) : 0.0f));
+}
+
 // Colour as seen from outside, without tracing light: the crystal's own zones
 [[nodiscard]] inline Vec3 specimen_color(const SpecimenMaterial& m, const SpecimenCrystal* c, Vec3 p, float mix = -1.0f) noexcept {
     const float t = mix >= 0.0f ? mix : clamp01(0.5f + 1.1f * fbm_3d(p * m.patch_freq, 4, 5U));
     Vec3 color = lerp3(m.base, m.base2, t);
+    if (m.film_look > 0.0f && m.film_nm > 0.0f) { // the film's colour seen head on, for red, green and blue light
+        const float nm = film_nm_at(m, c, p);
+        const float top = std::pow((1.0f - m.film_ior) / (1.0f + m.film_ior), 2.0f);
+        const auto seen = [&](float metal, float wave) { const float k = 2.0f * std::sqrt(top * metal) * std::cos(12.566371f * m.film_ior * nm / wave); return (top + metal + k) / (1.0f + top * metal + k); };
+        color = lerp3(color, Vec3{seen(color.x, 630.0f), seen(color.y, 540.0f), seen(color.z, 460.0f)}, m.film_look);
+    }
     if (m.kind == OpticKind::Clear && c != nullptr && m.zone == ZoneMode::AlongAxis) {
         const float k = dot3(p - c->center, c->frame.axis) / c->half_length;
         const auto seen = [](Vec3 a) { return Vec3{std::exp(-0.25f * a.x), std::exp(-0.25f * a.y), std::exp(-0.25f * a.z)}; };
@@ -998,7 +1034,7 @@ inline void carve_chips(PolygonMesh& m, const SpecimenCrystal& c, ChipDetail det
 }
 
 // Every crystal as its exact flat faces, plus the host rock: the sharpest polygon version. looks[i].tag is the material + 1.
-[[nodiscard]] inline PolygonMesh specimen_facet_mesh(const SpecimenScene& s, std::vector<std::uint32_t>* crystal_of = nullptr) {
+[[nodiscard]] inline PolygonMesh specimen_facet_mesh(const SpecimenScene& s, std::vector<std::uint32_t>* crystal_of = nullptr, bool streaks = false) {
     PolygonMesh m = s.host_mesh;
     const ChipDetail chips = chip_detail(s);
     const auto look = [&](std::uint32_t k, const SpecimenCrystal* c, Vec3 p, float mix = -1.0f) {
@@ -1102,6 +1138,26 @@ inline void carve_chips(PolygonMesh& m, const SpecimenCrystal& c, ChipDetail det
             face(ring, f.to_world(q.n));
         }
         if (!c.skin && !c.relief) carve_chips(one, c, chips);
+        if (streaks && s.materials[c.material].film_look > 0.0f && s.materials[c.material].film_streak[0] > 0.0f) { // corners carry the colour: enough of them for the streaks
+            const auto& w = s.materials[c.material].film_streak;
+            const auto size = [&](std::uint32_t i, std::uint32_t j) { const Vec3 e = one.positions[i] - one.positions[j]; const float u = dot3(e, c.frame.u) * w[1] * 5.0f, a = dot3(e, c.frame.axis) * w[2] * 0.7f, b = dot3(e, c.frame.v) * w[2] * 1.4f; return u * u + a * a + b * b; };
+            std::vector<std::array<std::uint32_t, 3>> todo;
+            for (std::size_t i = 0; i + 2U < one.triangles.size(); i += 3U) todo.push_back({one.triangles[i], one.triangles[i + 1U], one.triangles[i + 2U]});
+            one.triangles.clear();
+            std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t> middle;
+            while (!todo.empty()) { // an edge is cut because of its own length, so both sides of it agree
+                const auto t = todo.back();
+                todo.pop_back();
+                std::size_t k = 0;
+                for (std::size_t e = 1; e < 3U; ++e) if (size(t[e], t[(e + 1U) % 3U]) > size(t[k], t[(k + 1U) % 3U])) k = e;
+                const std::uint32_t a = t[k], b = t[(k + 1U) % 3U], o = t[(k + 2U) % 3U];
+                if (size(a, b) <= 1.0f) { one.triangles.insert(one.triangles.end(), t.begin(), t.end()); continue; }
+                const auto [at, fresh] = middle.try_emplace({std::min(a, b), std::max(a, b)}, static_cast<std::uint32_t>(one.positions.size()));
+                if (fresh) { const Vec3 p = (one.positions[a] + one.positions[b]) * 0.5f, n = one.normals[a]; one.positions.push_back(p); one.normals.push_back(n); }
+                todo.push_back({a, at->second, o});
+                todo.push_back({at->second, b, o});
+            }
+        }
         const auto first = static_cast<std::uint32_t>(m.positions.size());
         m.positions.insert(m.positions.end(), one.positions.begin(), one.positions.end());
         m.normals.insert(m.normals.end(), one.normals.begin(), one.normals.end());

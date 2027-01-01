@@ -71,7 +71,7 @@ def decode(path):
     rows = path.read_text(encoding="utf8").splitlines()
     tag, n, pitch, nm, ev, mode = rows[0].split()
     config = int(n), float(pitch), float(nm), float(ev), mode
-    if (tag != "DVE_WAVE_1" or int(n) not in (64,128,256,512,1024,2048)
+    if (tag != "DVE_WAVE_1" or int(n) not in (32,64,128,256,512,1024,2048)
             or not .01 <= float(pitch) <= 10000 or not -24 <= float(ev) <= 24
             or not (float(nm)==0 or 380 <= float(nm) <= 780) or mode not in ("cpu","vulkan","auto")):
         raise ValueError("Invalid bench header")
@@ -116,11 +116,30 @@ class Engine:
         if "Geometric comparison available." in info:
             names.append("rays.png")
             info.remove("Geometric comparison available.")
-        return [Image.open(f/name).convert("RGB") for name in names],raw,info
+        images=[]
+        for name in names:
+            with Image.open(f/name) as im:
+                images.append(im.convert("RGB"))
+        return images,raw,info
 
     def close(self):
-        self.process.stdin.close()
-        self.process.wait(timeout=10)
+        try:
+            if self.process.stdin:
+                self.process.stdin.close()
+        except OSError:
+            pass
+        try:
+            self.process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            self.process.terminate()
+            try:
+                self.process.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait(timeout=3)
+        finally:
+            if self.process.stdout:
+                self.process.stdout.close()
 
 def panel(parent, bg=CARD):
     return tk.Frame(parent,bg=bg)

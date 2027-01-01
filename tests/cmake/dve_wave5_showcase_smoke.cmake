@@ -2,7 +2,9 @@
 #   1. Always verifies scene loading, .dmesh props, deformable ground, and Wave 5 Lua APIs
 #      (camera_rig_*, fireworks_*, cloth_*) using the deterministic CPU backend.
 #   2. Also exercises --renderer vulkan --gi restir when a Vulkan adapter is available on the host,
-#      asserting live ReSTIR GI and Whitewater/Snow GPU dispatches.
+#      asserting the ReSTIR dispatch stats. Whitewater is a default-off diagnostic
+#      (DVE_WHITEWATER_FX=1), so its stats must be absent here. A nonzero Vulkan exit is
+#      skipped only for an explicitly unavailable adapter/backend, never for render failures.
 
 if(NOT PLAYER OR NOT PROJECT)
     message(FATAL_ERROR "dve_wave5_showcase_smoke.cmake requires -DPLAYER and -DPROJECT")
@@ -36,14 +38,25 @@ execute_process(
 
 if(vk_rc EQUAL 0)
     set(vk_all "${vk_out}\n${vk_err}")
-    foreach(expected IN ITEMS "dve_player: PASS" "restir_samples=" "whitewater_samples=" "framebuffer_fnv=")
+    foreach(expected IN ITEMS "dve_player: PASS" "restir_samples=" "framebuffer_fnv=")
         string(FIND "${vk_all}" "${expected}" pos)
         if(pos EQUAL -1)
             message(FATAL_ERROR
                 "Wave 5 showcase Vulkan ReSTIR smoke missing '${expected}'.\nSTDOUT:\n${vk_out}\nSTDERR:\n${vk_err}")
         endif()
     endforeach()
-    message(STATUS "Wave 5 showcase smoke: CPU + Vulkan (--gi restir + whitewater) PASS")
+    string(FIND "${vk_all}" "whitewater_samples=" ww_pos)
+    if(NOT ww_pos EQUAL -1)
+        message(FATAL_ERROR
+            "Wave 5 showcase Vulkan smoke: whitewater dispatched without DVE_WHITEWATER_FX opt-in.\nSTDOUT:\n${vk_out}\nSTDERR:\n${vk_err}")
+    endif()
+    message(STATUS "Wave 5 showcase smoke: CPU + Vulkan (--gi restir) PASS")
 else()
-    message(STATUS "Wave 5 showcase smoke: CPU PASS (Vulkan skipped on this runner, rc=${vk_rc})")
+    set(vk_all "${vk_out}\n${vk_err}")
+    if(vk_all MATCHES "renderer vulkan unavailable|this build has no Vulkan backend|no compiled Vulkan player shaders")
+        message(STATUS "Wave 5 showcase smoke: CPU PASS (Vulkan adapter unavailable on this runner, rc=${vk_rc})")
+    else()
+        message(FATAL_ERROR
+            "Wave 5 showcase Vulkan smoke failed (rc=${vk_rc}):\nSTDOUT:\n${vk_out}\nSTDERR:\n${vk_err}")
+    endif()
 endif()

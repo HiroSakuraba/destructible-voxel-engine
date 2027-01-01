@@ -68,6 +68,7 @@ private:
     struct Slot {
         rhi::BufferHandle constants, rows;
         std::size_t rowBytes{};
+        rhi::TextureViewHandle boundVolumeView{};
         std::array<rhi::BindGroupHandle, 8> groups{};   // step x the picture it reads
     };
     rhi::IDevice* device_{};

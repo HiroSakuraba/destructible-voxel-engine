@@ -147,9 +147,10 @@ def build_shader(shader: Shader, out: Path, backends: Iterable[str], args: argpa
     spirv: Path | None = None
     if "spirv" in requested or "metal" in requested:
         spirv = shader_out / f"{shader.name}.spv"
+        extra_defines = ["-DDVE_SPLIT_RC_DXC=1"] if shader.name == "player_split_rc_upsample_cs" else []
         run([
             dxc_command, "-spirv", "-fspv-target-env=vulkan1.2", "-fvk-use-dx-layout",
-            "-T", shader.profile, "-E", shader.entry, "-Fo", str(spirv), str(shader.source)
+            "-T", shader.profile, "-E", shader.entry, *extra_defines, "-Fo", str(spirv), str(shader.source)
         ], args.dry_run)
         outputs["spirv"] = str(spirv)
 

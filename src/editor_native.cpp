@@ -2091,6 +2091,12 @@ void NativeEditorController::refresh_menu_state() noexcept {
               enabled("inverse.engrave", reason.empty(), reason);
               enabled("inverse.shadow", reason.empty(), reason);
               enabled("inverse.litho", reason.empty(), reason); }
+            enabled("optics.forge", static_cast<bool>(opticsLauncher_),
+                    "Forge Optics launcher is unavailable in this editor host.");
+            for (std::string_view id : {"beam.0", "beam.1", "beam.2", "beam.3", "beam.4", "beam.5", "beam.6", "beam.7", "beam.8"})
+                enabled(id, !projectRoot_.empty() && !playActive && workspace_.mode() == EditorMode::Edit,
+                        projectRoot_.empty() ? "Open a project before editing beam lighting."
+                                             : "Stop Play or Simulate before editing beam lighting.");
             enabled("polygon.import_exact", asset && is_exact_cad_source(asset->relativePath) && !playActive,
                     playActive ? "Stop Play or Simulate before importing."
                                : "Select a STEP, BREP or OpenUSD B-rep (.usda) file in the Assets panel first.");
@@ -2135,8 +2141,16 @@ void NativeEditorController::refresh_menu_state() noexcept {
         enabled("material.studio_painter_undo", materialStudio_.can_undo(), "No Material Studio brush stroke to undo.");
         enabled("material.studio_painter_redo", materialStudio_.can_redo(), "No Material Studio brush stroke to redo.");
         enabled("material.studio_painter_mode", !playActive && workspace_.mode() == EditorMode::Edit, kCreatePolygonBlocked);
-        enabled("material.studio_painter_bake_selected", !playActive && workspace_.mode() == EditorMode::Edit && hasSelection,
-                "Select an object to bake Material Studio mesh maps.");
+        const EditorObject* painterSelection = [&]() -> const EditorObject* {
+            const auto selected = workspace_.selected_object();
+            return selected ? workspace_.document().find_object(*selected) : nullptr;
+        }();
+        const bool painterSelectionIsMesh = painterSelection && painterSelection->polygon.has_value();
+        enabled("material.studio_painter_bake_selected",
+                !playActive && workspace_.mode() == EditorMode::Edit && painterSelectionIsMesh,
+                hasSelection ? "Material Studio painter needs a polygon mesh object; voxel, text and "
+                               "volume objects are not supported yet."
+                             : "Select a polygon mesh object to bake Material Studio mesh maps.");
         enabled("material.studio_painter_mirror_x", true, "");
         enabled("material.studio_painter_pack_maps", materialStudio_.has_painter_document(),
                 "Bake or paint an object in Material Studio first.");
@@ -2148,8 +2162,9 @@ void NativeEditorController::refresh_menu_state() noexcept {
         enabled("material.studio_brush_color_next", true, "");
         for (std::string_view maskId : {"material.studio_mask_edge_wear", "material.studio_mask_cavity_dirt",
                                         "material.studio_mask_top_moss", "material.studio_mask_ground_grime"}) {
-            enabled(maskId, materialStudio_.has_painter_document() || (!playActive && hasSelection),
-                    "Bake or select an object to add a Material Studio Smart Mask.");
+            enabled(maskId, materialStudio_.has_painter_document() ||
+                                (!playActive && painterSelectionIsMesh),
+                    "Bake or select a polygon mesh object to add a Material Studio Smart Mask.");
         }
         const std::string joinReason = voxel_join_disabled_reason();
         enabled("voxel.join", joinReason.empty(), joinReason);
@@ -8722,7 +8737,11 @@ camera_menu_dispatch_complete:
         materialPainterMode_ = !materialPainterMode_;
         materialPainterStroking_ = false;
         if (materialPainterMode_ && !materialStudio_.has_painter_document() && workspace_.selected_object()) {
-            (void)bake_material_studio_for_selection(64U);
+            if (!bake_material_studio_for_selection(64U)) {
+                materialPainterMode_ = false;
+                refresh_menu_state();
+                return false;
+            }
         }
         refresh_menu_state();
         set_status(materialPainterMode_ ? "Material Studio 3D Brush Paint Mode ON (click/drag on object)"
@@ -15497,39 +15516,28 @@ bool NativeEditorController::bake_material_studio_for_selection(std::uint32_t re
         set_status("Selected object no longer exists", true);
         return false;
     }
-    const EditorObjectBounds bounds = object_world_bounds(*object);
-    const Float3 lo = bounds.minimum;
-    const Float3 hi{
-        std::max(bounds.maximum.x, bounds.minimum.x + 0.1F),
-        std::max(bounds.maximum.y, bounds.minimum.y + 0.1F),
-        std::max(bounds.maximum.z, bounds.minimum.z + 0.1F),
-    };
+    // Bake the object's actual surface (the same evaluated mesh the viewport picks), never
+    // its bounding box: brush stamps test distance/normal against these baked positions.
+    // Painting binds through UV0, so the mesh needs usable, preferably non-overlapping UVs.
+    const CookedPolygonAsset* surface = object->polygon ? editor_surface_mesh(*object) : nullptr;
+    if (!surface || surface->vertices.empty() || surface->indices.size() < 3U) {
+        set_status("Material Studio painter needs a polygon mesh object; voxel, text and volume "
+                   "objects are not supported yet", true);
+        return false;
+    }
     std::vector<Float3> positions;
     std::vector<Float3> normals;
     std::vector<Float2> uvs;
-    std::vector<std::uint32_t> indices;
-    positions.reserve(24U);
-    normals.reserve(24U);
-    uvs.reserve(24U);
-    indices.reserve(36U);
-    const auto addFace = [&](Float3 p0, Float3 p1, Float3 p2, Float3 p3, Float3 n, std::uint32_t tile) {
-        const std::uint32_t base = static_cast<std::uint32_t>(positions.size());
-        const float u0 = static_cast<float>(tile % 3U) / 3.0F + 0.02F;
-        const float u1 = static_cast<float>((tile % 3U) + 1U) / 3.0F - 0.02F;
-        const float v0 = static_cast<float>(tile / 3U) / 2.0F + 0.02F;
-        const float v1 = static_cast<float>((tile / 3U) + 1U) / 2.0F - 0.02F;
-        positions.push_back(p0); positions.push_back(p1); positions.push_back(p2); positions.push_back(p3);
-        normals.push_back(n); normals.push_back(n); normals.push_back(n); normals.push_back(n);
-        uvs.push_back({u0, v0}); uvs.push_back({u1, v0}); uvs.push_back({u1, v1}); uvs.push_back({u0, v1});
-        indices.push_back(base + 0U); indices.push_back(base + 1U); indices.push_back(base + 2U);
-        indices.push_back(base + 0U); indices.push_back(base + 2U); indices.push_back(base + 3U);
-    };
-    addFace({lo.x, lo.y, hi.z}, {hi.x, lo.y, hi.z}, {hi.x, hi.y, hi.z}, {lo.x, hi.y, hi.z}, {0.0F, 0.0F, 1.0F}, 0U);
-    addFace({hi.x, lo.y, lo.z}, {lo.x, lo.y, lo.z}, {lo.x, hi.y, lo.z}, {hi.x, hi.y, lo.z}, {0.0F, 0.0F, -1.0F}, 1U);
-    addFace({hi.x, lo.y, hi.z}, {hi.x, lo.y, lo.z}, {hi.x, hi.y, lo.z}, {hi.x, hi.y, hi.z}, {1.0F, 0.0F, 0.0F}, 2U);
-    addFace({lo.x, lo.y, lo.z}, {lo.x, lo.y, hi.z}, {lo.x, hi.y, hi.z}, {lo.x, hi.y, lo.z}, {-1.0F, 0.0F, 0.0F}, 3U);
-    addFace({lo.x, hi.y, hi.z}, {hi.x, hi.y, hi.z}, {hi.x, hi.y, lo.z}, {lo.x, hi.y, lo.z}, {0.0F, 1.0F, 0.0F}, 4U);
-    addFace({lo.x, lo.y, lo.z}, {hi.x, lo.y, lo.z}, {hi.x, lo.y, hi.z}, {lo.x, lo.y, hi.z}, {0.0F, -1.0F, 0.0F}, 5U);
+    positions.reserve(surface->vertices.size());
+    normals.reserve(surface->vertices.size());
+    uvs.reserve(surface->vertices.size());
+    for (const PolygonVertex& vertex : surface->vertices) {
+        positions.push_back(voxel_to_world(object->transform, object->voxelScale, vertex.position));
+        normals.push_back(normalize(rotate(object->transform.rotation,
+                                           divide_components(vertex.normal, object->voxelScale))));
+        uvs.push_back(vertex.texcoord);
+    }
+    const std::vector<std::uint32_t>& indices = surface->indices;
 
     PainterMeshView mesh{};
     mesh.positions = positions;
@@ -15568,7 +15576,10 @@ bool NativeEditorController::paint_material_studio_at(int viewportX, int viewpor
     }
     if (!materialStudio_.has_painter_document() || materialPainterTarget_ != hit->objectId) {
         workspace_.select_object(hit->objectId);
-        if (!bake_material_studio_for_selection(64U)) return false;
+        if (!bake_material_studio_for_selection(64U)) {
+            materialPainterStroking_ = false;
+            return false;
+        }
     }
     PainterBrushStroke stroke = materialPainterBrush_;
     stroke.worldCenter = hit->worldPosition;

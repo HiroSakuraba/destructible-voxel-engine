@@ -1060,6 +1060,17 @@ CinemaLensPreset parse_cinema_lens(std::string_view name) noexcept {
     return CinemaLensPreset::Standard50mm;
 }
 
+// std::clamp(NaN, lo, hi) returns NaN, so Wave 5 dials sanitize non-finite input first.
+double finite_or(double value, double fallback) noexcept {
+    return std::isfinite(value) ? value : fallback;
+}
+float finite_float(double value, float fallback = 0.0F) noexcept {
+    return std::isfinite(value) ? static_cast<float>(value) : fallback;
+}
+Float3 finite_vec3(double x, double y, double z, Float3 fallback = {}) noexcept {
+    return {finite_float(x, fallback.x), finite_float(y, fallback.y), finite_float(z, fallback.z)};
+}
+
 int l_camera_rig_init(lua_State* L) {
     const std::string_view mountStr = luaL_optstring(L, 1, "shoulder");
     const std::string_view lensStr = luaL_optstring(L, 2, "35mm");
@@ -1074,7 +1085,7 @@ int l_camera_rig_set_mount(lua_State* L) {
     auto* rig = impl_from_state(L)->weightedCameraRig.get();
     if (!rig) return luaL_error(L, "camera_rig_set_mount: call world.camera_rig_init first");
     const std::string_view mountStr = luaL_checkstring(L, 1);
-    const float handoff = static_cast<float>(std::max(0.0, luaL_optnumber(L, 2, 0.75)));
+    const float handoff = static_cast<float>(std::max(0.0, finite_or(luaL_optnumber(L, 2, 0.75), 0.75)));
     rig->set_mount(parse_camera_mount(mountStr), handoff);
     return 0;
 }
@@ -1082,14 +1093,10 @@ int l_camera_rig_set_mount(lua_State* L) {
 int l_camera_rig_update(lua_State* L) {
     auto* rig = impl_from_state(L)->weightedCameraRig.get();
     if (!rig) return luaL_error(L, "camera_rig_update: call world.camera_rig_init first");
-    const float dt = static_cast<float>(std::clamp(luaL_checknumber(L, 1), 1.0e-5, 0.25));
-    const Float3 pos{static_cast<float>(luaL_checknumber(L, 2)),
-                     static_cast<float>(luaL_checknumber(L, 3)),
-                     static_cast<float>(luaL_checknumber(L, 4))};
-    const Float3 look{static_cast<float>(luaL_checknumber(L, 5)),
-                      static_cast<float>(luaL_checknumber(L, 6)),
-                      static_cast<float>(luaL_checknumber(L, 7))};
-    const float roll = static_cast<float>(luaL_optnumber(L, 8, 0.0));
+    const float dt = static_cast<float>(std::clamp(finite_or(luaL_checknumber(L, 1), 1.0 / 60.0), 1.0e-5, 0.25));
+    const Float3 pos = finite_vec3(luaL_checknumber(L, 2), luaL_checknumber(L, 3), luaL_checknumber(L, 4));
+    const Float3 look = finite_vec3(luaL_checknumber(L, 5), luaL_checknumber(L, 6), luaL_checknumber(L, 7));
+    const float roll = finite_float(luaL_optnumber(L, 8, 0.0));
     const CameraRigFrame f = rig->update(dt, pos, look, roll);
     lua_newtable(L);
     lua_pushnumber(L, f.position.x); lua_setfield(L, -2, "x");
@@ -1108,16 +1115,12 @@ int l_camera_rig_update(lua_State* L) {
 int l_fireworks_launch(lua_State* L) {
     auto* impl = impl_from_state(L);
     if (!impl->fireworks) impl->fireworks = std::make_unique<FireworksEffectSystem>(4242U);
-    const Float3 origin{static_cast<float>(luaL_checknumber(L, 1)),
-                        static_cast<float>(luaL_checknumber(L, 2)),
-                        static_cast<float>(luaL_checknumber(L, 3))};
-    const Float3 vel{static_cast<float>(luaL_optnumber(L, 4, 0.0)),
-                     static_cast<float>(luaL_optnumber(L, 5, 7.5)),
-                     static_cast<float>(luaL_optnumber(L, 6, 0.0))};
-    const Float3 col{static_cast<float>(luaL_optnumber(L, 7, 1.0)),
-                     static_cast<float>(luaL_optnumber(L, 8, 0.72)),
-                     static_cast<float>(luaL_optnumber(L, 9, 0.25))};
-    const float fuse = static_cast<float>(std::clamp(luaL_optnumber(L, 10, 0.8), 0.05, 5.0));
+    const Float3 origin = finite_vec3(luaL_checknumber(L, 1), luaL_checknumber(L, 2), luaL_checknumber(L, 3));
+    const Float3 vel = finite_vec3(luaL_optnumber(L, 4, 0.0), luaL_optnumber(L, 5, 7.5),
+                                   luaL_optnumber(L, 6, 0.0), {0.0F, 7.5F, 0.0F});
+    const Float3 col = finite_vec3(luaL_optnumber(L, 7, 1.0), luaL_optnumber(L, 8, 0.72),
+                                   luaL_optnumber(L, 9, 0.25), {1.0F, 0.72F, 0.25F});
+    const float fuse = static_cast<float>(std::clamp(finite_or(luaL_optnumber(L, 10, 0.8), 0.8), 0.05, 5.0));
     const std::string_view styleStr = luaL_optstring(L, 11, "peony");
     FireworkBurstStyle style = FireworkBurstStyle::PeonySphere;
     if (styleStr == "willow") style = FireworkBurstStyle::WillowTrails;
@@ -1131,7 +1134,7 @@ int l_fireworks_launch(lua_State* L) {
 int l_fireworks_step(lua_State* L) {
     auto* impl = impl_from_state(L);
     if (!impl->fireworks) impl->fireworks = std::make_unique<FireworksEffectSystem>(4242U);
-    const float dt = static_cast<float>(std::clamp(luaL_checknumber(L, 1), 1.0e-5, 0.25));
+    const float dt = static_cast<float>(std::clamp(finite_or(luaL_checknumber(L, 1), 1.0 / 60.0), 1.0e-5, 0.25));
     impl->fireworks->step(dt);
     lua_newtable(L);
     lua_pushinteger(L, static_cast<lua_Integer>(impl->fireworks->particles().size()));
@@ -1144,11 +1147,10 @@ int l_fireworks_step(lua_State* L) {
 int l_cloth_init(lua_State* L) {
     const auto cols = static_cast<std::uint32_t>(std::clamp<lua_Integer>(luaL_optinteger(L, 1, 8), 2, 48));
     const auto rows = static_cast<std::uint32_t>(std::clamp<lua_Integer>(luaL_optinteger(L, 2, 8), 2, 48));
-    const float w = static_cast<float>(std::clamp(luaL_optnumber(L, 3, 1.4), 0.1, 20.0));
-    const float h = static_cast<float>(std::clamp(luaL_optnumber(L, 4, 1.8), 0.1, 20.0));
-    const Float3 origin{static_cast<float>(luaL_optnumber(L, 5, 0.0)),
-                        static_cast<float>(luaL_optnumber(L, 6, 2.2)),
-                        static_cast<float>(luaL_optnumber(L, 7, -1.0))};
+    const float w = static_cast<float>(std::clamp(finite_or(luaL_optnumber(L, 3, 1.4), 1.4), 0.1, 20.0));
+    const float h = static_cast<float>(std::clamp(finite_or(luaL_optnumber(L, 4, 1.8), 1.8), 0.1, 20.0));
+    const Float3 origin = finite_vec3(luaL_optnumber(L, 5, 0.0), luaL_optnumber(L, 6, 2.2),
+                                      luaL_optnumber(L, 7, -1.0), {0.0F, 2.2F, -1.0F});
     const std::string_view fabricStr = luaL_optstring(L, 8, "silk");
     ClothFabricPreset fabric = ClothFabricPreset::Silk;
     if (fabricStr == "cotton") fabric = ClothFabricPreset::Cotton;
@@ -1168,11 +1170,10 @@ int l_cloth_init(lua_State* L) {
 int l_cloth_step(lua_State* L) {
     auto* cloth = impl_from_state(L)->xpbdCloth.get();
     if (!cloth) return luaL_error(L, "cloth_step: call world.cloth_init first");
-    const float dt = static_cast<float>(std::clamp(luaL_checknumber(L, 1), 1.0e-5, 0.1));
-    const Float3 wind{static_cast<float>(luaL_optnumber(L, 2, 1.2)),
-                      static_cast<float>(luaL_optnumber(L, 3, 0.0)),
-                      static_cast<float>(luaL_optnumber(L, 4, 0.6))};
-    const float groundY = static_cast<float>(luaL_optnumber(L, 5, 0.0));
+    const float dt = static_cast<float>(std::clamp(finite_or(luaL_checknumber(L, 1), 1.0 / 60.0), 1.0e-5, 0.1));
+    const Float3 wind = finite_vec3(luaL_optnumber(L, 2, 1.2), luaL_optnumber(L, 3, 0.0),
+                                    luaL_optnumber(L, 4, 0.6), {1.2F, 0.0F, 0.6F});
+    const float groundY = finite_float(luaL_optnumber(L, 5, 0.0));
     const ClothStepStats stats = cloth->step(dt, {0.0F, -9.81F, 0.0F}, wind, {}, groundY, 3U);
     lua_newtable(L);
     lua_pushinteger(L, static_cast<lua_Integer>(cloth->positions().size())); lua_setfield(L, -2, "vertices");

@@ -35,15 +35,18 @@ Job parse(std::istream& in,const fs::path& root) {
         throw std::runtime_error("Invalid bench header");
     std::getline(in,line);
     while (std::getline(in,line)) {
-        if (line.empty() || line[0]=='#') continue;
+        if (!line.empty() && line.back()=='\r') line.pop_back();
+        const auto first=line.find_first_not_of(" \t");
+        if (first==std::string::npos || line[first]=='#') continue;
         Element e;
         int glass;
-        std::istringstream row(line);
+        std::istringstream row(line.substr(first));
         std::string path;
         if (!(row>>e.type>>e.a>>e.b>>glass) || glass<0 || glass>2 || job.bench.elements.size()>=32)
             throw std::runtime_error("Invalid component or more than 32 elements");
         row>>std::ws;
         std::getline(row,path);
+        while (!path.empty() && (path.back()=='\r' || path.back()==' ' || path.back()=='\t')) path.pop_back();
         if (!path.empty()) e.file=root/fs::u8path(path);
         e.glass=static_cast<Glass>(glass);
         job.bench.elements.push_back(e);

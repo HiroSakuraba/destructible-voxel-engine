@@ -33,4 +33,9 @@ for reveal in (False,True):
     else:
         assert change>5,change
     assert abs(a-preview(slide,aim=-.2,turn=-40,reveal=reveal,block=False)).mean()>1
+# Non-square landscape and non-RGB inputs must not index out of bounds.
+landscape=Image.new("L",(160,80),200)
+assert preview(landscape).shape==(180,320,3)
+rgba=Image.new("RGBA",(120,60),(255,128,64,255))
+assert preview(rgba).shape==(180,320,3)
 print("Room occlusion, aim, rotation and registration passed")

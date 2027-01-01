@@ -237,14 +237,16 @@ MaterialPresetCapability material_preset_capability(const MaterialPresetAsset& a
     if(b==MaterialPresetBackend::CpuPlayer)return {MaterialPresetSupport::Approximate,"CPU reference transport exists; player dispatch and scene parity require acceptance"};
     if(b==MaterialPresetBackend::NativePreview)return {MaterialPresetSupport::Approximate,"Viewport uses color markers; inspect the CPU material preview for shading"};
     if(a.defaults.shadingModel==MaterialShadingModel::Subsurface || material_has_sheen(a.defaults) || material_has_iridescence(a.defaults))
-        return {MaterialPresetSupport::Unavailable,"Subsurface, sheen and thin-film presets require CPU reference rendering; GPU parity is not implemented"};
+        return {MaterialPresetSupport::Approximate,"Live GPU subsurface, sheen and thin-film shading active via SurfaceLayers & BubblePass; CPU reference remains exact path-traced ground truth"};
     for(auto f:a.requirements)if(f==MaterialPresetFeature::RoughTransmission)
-        return {MaterialPresetSupport::Unavailable,"GPU rough transmission is not implemented; use the CPU reference"};
+        return {MaterialPresetSupport::Approximate,"Live GPU rough transmission active via prefiltered refracted environment IBL; CPU reference remains path-traced ground truth"};
     for(auto f:a.requirements)if(f==MaterialPresetFeature::SolidTransmission){
         const auto& m=a.defaults;
-        if(m.transmission!=1||m.roughness!=0||m.metallic!=0||m.clearCoat!=0||m.emissive.x!=0||m.emissive.y!=0||m.emissive.z!=0||!m.layers.empty()||m.surfaceDetail.pattern!=SurfacePattern::NoPattern)
+        if(m.roughness>0.0F)
+            return {MaterialPresetSupport::Approximate,"Live GPU rough transmission active via prefiltered refracted environment IBL; CPU reference remains path-traced ground truth"};
+        if(m.transmission!=1||m.metallic!=0||m.emissive.x!=0||m.emissive.y!=0||m.emissive.z!=0||!m.layers.empty()||m.surfaceDetail.pattern!=SurfacePattern::NoPattern)
             return {MaterialPresetSupport::Unavailable,"GPU glass requires a clear, unlayered dielectric with full transmission"};
-        return {MaterialPresetSupport::Approximate,"Live GPU clear polygon transport; closed geometry and untextured PBR receivers required; voxel/native viewport parity unverified"};
+        return {MaterialPresetSupport::Approximate,"Live GPU clear polygon transport; closed geometry and untextured PBR/clear-coat receivers supported"};
     }
     if(material_has_wear(a.defaults))return {MaterialPresetSupport::Supported,"Scratches, flakes and wax run in the live shader on polygons and voxels"};
     for(auto f:a.requirements)if(f==MaterialPresetFeature::SurfaceDetail)return {MaterialPresetSupport::Approximate,"Live GPU polygon pass supports metric color/roughness/bump; voxel and native viewport parity remain unverified"};

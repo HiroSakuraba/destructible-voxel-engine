@@ -221,6 +221,12 @@ ThinFilmStack make_thin_film_preset(ThinFilmPreset preset) {
         }
         break;
     }
+    case ThinFilmPreset::SoapFilm:
+        // Suspended aqueous surfactant film: Air (n=1.0) -> Water+soap (Cauchy n~1.333) -> Air (n=1.0).
+        stack.name = "SoapFilm";
+        stack.substrate = {1.0, 0.0, 0.0, 0.0};
+        stack.layers.push_back({{1.324, 0.0038, 0.0, 0.0}, 450.0, 1.0});
+        break;
     }
     return stack;
 }

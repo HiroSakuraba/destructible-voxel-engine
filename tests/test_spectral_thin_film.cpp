@@ -77,9 +77,10 @@ int main() {
         check(near(rBiZero, rBiBare, 1.0e-10), "zero-thickness Bi2O3 equals bare complex Bi Fresnel");
     }
 
-    // 3. Energy conservation and finiteness across all 4 physical presets.
+    // 3. Energy conservation and finiteness across all 5 physical presets.
     for (auto preset : {ThinFilmPreset::BismuthOxide, ThinFilmPreset::AnodizedTitanium,
-                        ThinFilmPreset::PearlNacre, ThinFilmPreset::PeacockFeather}) {
+                        ThinFilmPreset::PearlNacre, ThinFilmPreset::PeacockFeather,
+                        ThinFilmPreset::SoapFilm}) {
         const auto stack = make_thin_film_preset(preset);
         for (double cosI : {0.05, 0.25, 0.5, 0.75, 1.0}) {
             for (double wl : {380.0, 460.0, 550.0, 650.0, 780.0}) {
@@ -89,6 +90,15 @@ int main() {
             const auto rgb = spectral_thin_film_rgb(stack, cosI);
             check(rgb_in_unit_range(rgb), "integrated spectral RGB is finite and in [0, 1]");
         }
+    }
+    // 3b. SoapFilm Newton black limit (d -> 0 vanishes by destructive Air/Film/Air phase cancellation).
+    {
+        const auto soap = make_thin_film_preset(ThinFilmPreset::SoapFilm);
+        check(tmm_reflectance(soap, 1.0, 550.0, 0.0) < 1.0e-10, "SoapFilm zero thickness cancels out (Newton black)");
+        const auto c350 = spectral_thin_film_rgb(soap, 1.0, 350.0);
+        const auto c550 = spectral_thin_film_rgb(soap, 1.0, 550.0);
+        check((std::abs(c350.x - c550.x) + std::abs(c350.y - c550.y) + std::abs(c350.z - c550.z)) > 0.02,
+              "SoapFilm shifts interference hue across thickness");
     }
 
     // 4. Anodized titanium voltage sweep produces distinct real hue shifts (~28V blue vs ~55V gold).

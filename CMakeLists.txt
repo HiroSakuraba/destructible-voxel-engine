@@ -910,7 +910,14 @@ if(DVE_BUILD_RHI)
     endif()
     target_sources(dve_render_bridge PRIVATE
         src/render/openpbr_restir_gpu_executor.cpp
-        src/render/water_whitewater_gpu_executor.cpp)
+        src/render/water_whitewater_gpu_executor.cpp
+        src/render/terrain_erosion_gpu.cpp
+        src/render/xpbd_cloth_gpu.cpp
+        src/render/grid_fluid_gpu.cpp
+        src/render/hair_strand_gpu.cpp
+        src/render/bspline_cloth_gpu.cpp
+        src/render/rigid_debris_gpu.cpp
+        src/render/deformable_ground_gpu.cpp)
     if(MSVC)
         target_compile_options(dve_render_bridge PRIVATE /W4 /permissive-)
     else()
@@ -2225,7 +2232,7 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
     # a SPIR-V-capable DXC the backend still links but reports itself unavailable.
     if(TARGET dve_rhi_vulkan)
         target_sources(dve_player_runtime PRIVATE src/player/vulkan_player_renderer.cpp src/player/crystal_pass.cpp src/player/crystal_light_pass.cpp src/player/foliage_pass.cpp src/player/cloud_shapes.cpp src/player/wet_map_pass.cpp src/player/lightning_pass.cpp src/player/hud_pass.cpp
-        src/player/fog_pass.cpp src/player/screen_shadow_pass.cpp src/player/shadow_scene.cpp src/player/stencil_shadow_pass.cpp src/player/ray_shadow_pass.cpp src/player/baked_shadow_pass.cpp src/player/virtual_shadow_pass.cpp src/player/effects_scene.cpp src/player/effects_pass.cpp src/player/finish_pass.cpp)
+        src/player/fog_pass.cpp src/player/screen_shadow_pass.cpp src/player/shadow_scene.cpp src/player/stencil_shadow_pass.cpp src/player/ray_shadow_pass.cpp src/player/baked_shadow_pass.cpp src/player/virtual_shadow_pass.cpp src/player/effects_scene.cpp src/player/effects_pass.cpp src/player/finish_pass.cpp src/player/bubble_pass.cpp src/player/bubble_machine.cpp)
         target_sources(dve_player_runtime PRIVATE src/player/motion_pass.cpp)
         target_link_libraries(dve_player_runtime PUBLIC dve::rhi_vulkan)
         target_compile_definitions(dve_player_runtime PUBLIC DVE_PLAYER_HAVE_VULKAN=1)
@@ -2250,10 +2257,10 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
             set(_dve_player_spv)
             foreach(_shader IN ITEMS live_ibl_material_vs live_ibl_material_ps live_environment_skybox_vs
                                      live_environment_skybox_ps live_csm_caster_vs live_csm_caster_ps
-                                     player_present_vs player_present_ps player_cloud_ps player_wet_map_ps player_lightning_vs player_lightning_ps player_hud_vs player_hud_ps player_rtp_volume_ps player_fog_ps player_r3v_ps player_r3v_field_cs player_screen_shadow_ps player_ray_shadow_ps player_stencil_volume_vs player_stencil_depth_ps player_stencil_mark_ps player_virtual_shadow_pages_cs player_crystal_light_cs player_finish_ps player_effects_ps player_effects_worn_ps player_crystal_vs player_crystal_ps player_stone_ps player_clear_ps player_gem_ps player_opal_ps player_crystal_guide_ps player_crystal_depth_ps player_crystal_copy_ps player_ssao_ps player_traced_ao_ps player_traced_gi_ps player_rc_cascade_ps player_rc_gather_ps player_gi_temporal_ps player_gi_upsample_ps player_split_rc_surface_cs player_split_rc_trace_cs player_split_rc_upsample_cs player_split_rc_clear_cs player_split_rc_prepare_cs player_split_rc_weighted_merge_cs player_scatter_cs split_rc_probe_assign_cs split_rc_intervals_cs split_rc_compact_offsets_cs split_rc_build_queries_cs split_rc_accumulate_cs split_rc_resolve_cs split_rc_spatial_merge_cs split_rc_scatter_cs split_rc_diffuse_gather_cs player_foliage_vs player_foliage_shadow_vs player_foliage_depth_ps player_foliage_ps player_temporal_aa_ps player_motion_vs player_motion_ps openpbr_restir_shade_cs water_whitewater_fx_cs)
+                                     player_present_vs player_present_ps player_cloud_ps player_wet_map_ps player_lightning_vs player_lightning_ps player_hud_vs player_hud_ps player_rtp_volume_ps player_fog_ps player_r3v_ps player_r3v_field_cs player_screen_shadow_ps player_ray_shadow_ps player_stencil_volume_vs player_stencil_depth_ps player_stencil_mark_ps player_virtual_shadow_pages_cs player_crystal_light_cs player_finish_ps player_effects_ps player_effects_worn_ps player_crystal_vs player_crystal_ps player_stone_ps player_clear_ps player_gem_ps player_opal_ps player_crystal_guide_ps player_crystal_depth_ps player_crystal_copy_ps player_ssao_ps player_traced_ao_ps player_traced_gi_ps player_rc_cascade_ps player_rc_gather_ps player_gi_temporal_ps player_gi_upsample_ps player_split_rc_surface_cs player_split_rc_trace_cs player_split_rc_upsample_cs player_split_rc_clear_cs player_split_rc_prepare_cs player_split_rc_weighted_merge_cs player_scatter_cs split_rc_probe_assign_cs split_rc_intervals_cs split_rc_compact_offsets_cs split_rc_build_queries_cs split_rc_accumulate_cs split_rc_resolve_cs split_rc_spatial_merge_cs split_rc_scatter_cs split_rc_diffuse_gather_cs player_foliage_vs player_foliage_shadow_vs player_foliage_depth_ps player_foliage_ps player_temporal_aa_ps player_motion_vs player_motion_ps openpbr_restir_shade_cs water_whitewater_fx_cs atmosphere_sky_irradiance player_bubble_vs player_bubble_ps player_restir_gi_ps)
                 if(_shader MATCHES "_vs$")
                     set(_profile vs_6_0)
-                elseif(_shader MATCHES "_cs$")
+                elseif(_shader MATCHES "_cs$" OR _shader STREQUAL "atmosphere_sky_irradiance")
                     set(_profile cs_6_0)
                 else()
                     set(_profile ps_6_0)
@@ -2346,8 +2353,10 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
                 endif()
             endforeach()
 
-        add_executable(dve_snowflake_timelapse apps/dve_snowflake_timelapse.cpp)
+            add_executable(dve_snowflake_timelapse apps/dve_snowflake_timelapse.cpp)
         target_link_libraries(dve_snowflake_timelapse PRIVATE dve::core dve::cryo_gpu)
+        add_executable(dve_bubble_machine apps/dve_bubble_machine.cpp)
+        target_link_libraries(dve_bubble_machine PRIVATE dve_player_runtime)
             # Game and film pictures for the solid graph editor, which looks for them in render/
             if(WIN32 AND TARGET dve_solid_graph_editor AND TARGET dve_rhi_vulkan)
                 set(_crystal_dir "${CMAKE_CURRENT_SOURCE_DIR}/shaders/crystal")
@@ -4600,6 +4609,34 @@ if(DVE_BUILD_TESTS AND DVE_BUILD_RHI)
         target_link_libraries(dve_water_whitewater_gpu_executor_tests PRIVATE dve::render_bridge dve::rhi_vulkan)
         target_compile_definitions(dve_water_whitewater_gpu_executor_tests PRIVATE
             DVE_WHITEWATER_FX_SPV_PATH="${CMAKE_CURRENT_BINARY_DIR}/water_whitewater_fx_cs.spv")
+        add_executable(dve_terrain_erosion_gpu_tests tests/test_terrain_erosion_gpu.cpp)
+        target_link_libraries(dve_terrain_erosion_gpu_tests PRIVATE dve::render_bridge dve::rhi_vulkan)
+        target_compile_definitions(dve_terrain_erosion_gpu_tests PRIVATE
+            DVE_TERRAIN_EROSION_SPV_PATH="${CMAKE_CURRENT_BINARY_DIR}/terrain_erosion_cs.spv")
+        add_executable(dve_xpbd_cloth_gpu_tests tests/test_xpbd_cloth_gpu.cpp)
+        target_link_libraries(dve_xpbd_cloth_gpu_tests PRIVATE dve::render_bridge dve::rhi_vulkan)
+        target_compile_definitions(dve_xpbd_cloth_gpu_tests PRIVATE
+            DVE_XPBD_CLOTH_SPV_PATH="${CMAKE_CURRENT_BINARY_DIR}/xpbd_cloth_step_cs.spv")
+        add_executable(dve_grid_fluid_gpu_tests tests/test_grid_fluid_gpu.cpp)
+        target_link_libraries(dve_grid_fluid_gpu_tests PRIVATE dve::render_bridge dve::rhi_vulkan)
+        target_compile_definitions(dve_grid_fluid_gpu_tests PRIVATE
+            DVE_GRID_FLUID_SPV_PATH="${CMAKE_CURRENT_BINARY_DIR}/grid_fluid_step_cs.spv")
+        add_executable(dve_hair_strand_gpu_tests tests/test_hair_strand_gpu.cpp)
+        target_link_libraries(dve_hair_strand_gpu_tests PRIVATE dve::render_bridge dve::rhi_vulkan)
+        target_compile_definitions(dve_hair_strand_gpu_tests PRIVATE
+            DVE_HAIR_STRAND_SPV_PATH="${CMAKE_CURRENT_BINARY_DIR}/hair_strand_step_cs.spv")
+        add_executable(dve_bspline_cloth_gpu_tests tests/test_bspline_cloth_gpu.cpp)
+        target_link_libraries(dve_bspline_cloth_gpu_tests PRIVATE dve::render_bridge dve::rhi_vulkan)
+        target_compile_definitions(dve_bspline_cloth_gpu_tests PRIVATE
+            DVE_BSPLINE_CLOTH_SPV_PATH="${CMAKE_CURRENT_BINARY_DIR}/bspline_cloth_eval_cs.spv")
+        add_executable(dve_rigid_debris_gpu_tests tests/test_rigid_debris_gpu.cpp)
+        target_link_libraries(dve_rigid_debris_gpu_tests PRIVATE dve::render_bridge dve::rhi_vulkan)
+        target_compile_definitions(dve_rigid_debris_gpu_tests PRIVATE
+            DVE_RIGID_DEBRIS_SPV_PATH="${CMAKE_CURRENT_BINARY_DIR}/rigid_debris_step_cs.spv")
+        add_executable(dve_deformable_ground_gpu_tests tests/test_deformable_ground_gpu.cpp)
+        target_link_libraries(dve_deformable_ground_gpu_tests PRIVATE dve::render_bridge dve::rhi_vulkan)
+        target_compile_definitions(dve_deformable_ground_gpu_tests PRIVATE
+            DVE_DEFORMABLE_GROUND_SPV_PATH="${CMAKE_CURRENT_BINARY_DIR}/deformable_ground_cs.spv")
         if(_dve_dxc_spirv)
             add_custom_command(
                 OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/openpbr_restir_shade_cs.spv"
@@ -4626,14 +4663,98 @@ if(DVE_BUILD_TESTS AND DVE_BUILD_RHI)
                         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common/water_whitewater.hlsli"
                         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common/stylized_fx_recipes.hlsli"
                 VERBATIM)
+            add_custom_command(
+                OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/terrain_erosion_cs.spv"
+                COMMAND "${DVE_DXC_EXECUTABLE}" -spirv -fspv-target-env=vulkan1.2 -fvk-use-dx-layout -T cs_6_0 -E main
+                    -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
+                    -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/shaders/terrain_erosion_cs.hlsl"
+                    -Fo "${CMAKE_CURRENT_BINARY_DIR}/terrain_erosion_cs.spv"
+                DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/terrain_erosion_cs.hlsl"
+                VERBATIM)
+            add_custom_command(
+                OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/xpbd_cloth_step_cs.spv"
+                COMMAND "${DVE_DXC_EXECUTABLE}" -spirv -fspv-target-env=vulkan1.2 -fvk-use-dx-layout -T cs_6_0 -E main
+                    -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
+                    -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/shaders/xpbd_cloth_step_cs.hlsl"
+                    -Fo "${CMAKE_CURRENT_BINARY_DIR}/xpbd_cloth_step_cs.spv"
+                DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/xpbd_cloth_step_cs.hlsl"
+                VERBATIM)
+            add_custom_command(
+                OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/grid_fluid_step_cs.spv"
+                COMMAND "${DVE_DXC_EXECUTABLE}" -spirv -fspv-target-env=vulkan1.2 -fvk-use-dx-layout -T cs_6_0 -E main
+                    -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
+                    -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/shaders/grid_fluid_step_cs.hlsl"
+                    -Fo "${CMAKE_CURRENT_BINARY_DIR}/grid_fluid_step_cs.spv"
+                DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/grid_fluid_step_cs.hlsl"
+                VERBATIM)
+            add_custom_command(
+                OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/hair_strand_step_cs.spv"
+                COMMAND "${DVE_DXC_EXECUTABLE}" -spirv -fspv-target-env=vulkan1.2 -fvk-use-dx-layout -T cs_6_0 -E main
+                    -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
+                    -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/shaders/hair_strand_step_cs.hlsl"
+                    -Fo "${CMAKE_CURRENT_BINARY_DIR}/hair_strand_step_cs.spv"
+                DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/hair_strand_step_cs.hlsl"
+                VERBATIM)
+            add_custom_command(
+                OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/bspline_cloth_eval_cs.spv"
+                COMMAND "${DVE_DXC_EXECUTABLE}" -spirv -fspv-target-env=vulkan1.2 -fvk-use-dx-layout -T cs_6_0 -E main
+                    -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
+                    -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/shaders/bspline_cloth_eval_cs.hlsl"
+                    -Fo "${CMAKE_CURRENT_BINARY_DIR}/bspline_cloth_eval_cs.spv"
+                DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/bspline_cloth_eval_cs.hlsl"
+                VERBATIM)
+            add_custom_command(
+                OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/rigid_debris_step_cs.spv"
+                COMMAND "${DVE_DXC_EXECUTABLE}" -spirv -fspv-target-env=vulkan1.2 -fvk-use-dx-layout -T cs_6_0 -E main
+                    -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
+                    -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/shaders/rigid_debris_step_cs.hlsl"
+                    -Fo "${CMAKE_CURRENT_BINARY_DIR}/rigid_debris_step_cs.spv"
+                DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/rigid_debris_step_cs.hlsl"
+                VERBATIM)
+            add_custom_command(
+                OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/deformable_ground_cs.spv"
+                COMMAND "${DVE_DXC_EXECUTABLE}" -spirv -fspv-target-env=vulkan1.2 -fvk-use-dx-layout -T cs_6_0 -E main
+                    -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
+                    -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/shaders/deformable_ground_cs.hlsl"
+                    -Fo "${CMAKE_CURRENT_BINARY_DIR}/deformable_ground_cs.spv"
+                DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/deformable_ground_cs.hlsl"
+                VERBATIM)
             add_custom_target(dve_wave5_gpu_shaders DEPENDS
                 "${CMAKE_CURRENT_BINARY_DIR}/openpbr_restir_shade_cs.spv"
-                "${CMAKE_CURRENT_BINARY_DIR}/water_whitewater_fx_cs.spv")
+                "${CMAKE_CURRENT_BINARY_DIR}/water_whitewater_fx_cs.spv"
+                "${CMAKE_CURRENT_BINARY_DIR}/terrain_erosion_cs.spv"
+                "${CMAKE_CURRENT_BINARY_DIR}/xpbd_cloth_step_cs.spv"
+                "${CMAKE_CURRENT_BINARY_DIR}/grid_fluid_step_cs.spv"
+                "${CMAKE_CURRENT_BINARY_DIR}/hair_strand_step_cs.spv"
+                "${CMAKE_CURRENT_BINARY_DIR}/bspline_cloth_eval_cs.spv"
+                "${CMAKE_CURRENT_BINARY_DIR}/rigid_debris_step_cs.spv"
+                "${CMAKE_CURRENT_BINARY_DIR}/deformable_ground_cs.spv")
             add_dependencies(dve_openpbr_restir_gpu_executor_tests dve_wave5_gpu_shaders)
             add_dependencies(dve_water_whitewater_gpu_executor_tests dve_wave5_gpu_shaders)
+            add_dependencies(dve_terrain_erosion_gpu_tests dve_wave5_gpu_shaders)
+            add_dependencies(dve_xpbd_cloth_gpu_tests dve_wave5_gpu_shaders)
+            add_dependencies(dve_grid_fluid_gpu_tests dve_wave5_gpu_shaders)
+            add_dependencies(dve_hair_strand_gpu_tests dve_wave5_gpu_shaders)
+            add_dependencies(dve_bspline_cloth_gpu_tests dve_wave5_gpu_shaders)
+            add_dependencies(dve_rigid_debris_gpu_tests dve_wave5_gpu_shaders)
+            add_dependencies(dve_deformable_ground_gpu_tests dve_wave5_gpu_shaders)
         endif()
         add_test(NAME dve_openpbr_restir_gpu_executor_tests COMMAND dve_openpbr_restir_gpu_executor_tests)
         add_test(NAME dve_water_whitewater_gpu_executor_tests COMMAND dve_water_whitewater_gpu_executor_tests)
+        add_test(NAME dve_terrain_erosion_gpu_tests COMMAND dve_terrain_erosion_gpu_tests)
+        add_test(NAME dve_xpbd_cloth_gpu_tests COMMAND dve_xpbd_cloth_gpu_tests)
+        add_test(NAME dve_grid_fluid_gpu_tests COMMAND dve_grid_fluid_gpu_tests)
+        add_test(NAME dve_hair_strand_gpu_tests COMMAND dve_hair_strand_gpu_tests)
+        add_test(NAME dve_bspline_cloth_gpu_tests COMMAND dve_bspline_cloth_gpu_tests)
+        add_test(NAME dve_rigid_debris_gpu_tests COMMAND dve_rigid_debris_gpu_tests)
+        add_test(NAME dve_deformable_ground_gpu_tests COMMAND dve_deformable_ground_gpu_tests)
         if(DVE_ENABLE_VFX_PARTICLES)
             add_executable(dve_wave5_soak_validation_tests tests/test_wave5_soak_validation.cpp)
             target_link_libraries(dve_wave5_soak_validation_tests PRIVATE dve::render_bridge dve::rhi_vulkan)

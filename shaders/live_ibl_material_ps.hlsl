@@ -580,6 +580,37 @@ float4 main(float4 position : SV_Position, float3 worldPosition : TEXCOORD0,
             0.5F,1.0F,float4(0.0F,0.0F,0.0F,0.0F),worldPosition);
         ibl=ibl*(1-saturate(coat)*fresnel)+mirrored*saturate(coat);
     }
+    [branch] if (any(layers.sheenColor > 0.0F)) {
+        // Grazing Charlie/velvet sheen IBL contribution using prefiltered sky irradiance.
+        const float facing = saturate(dot(shadingNormal, V));
+        const float sheenRough = clamp(layers.sheenRoughness, 0.05F, 1.0F);
+        const float grazing = pow(1.0F - facing, lerp(1.5F, 4.5F, 1.0F - sheenRough));
+        const float3 sheenEnv = gDiffuseIrradiance.SampleLevel(gEnvironmentSampler,
+            RotateEnvironmentDirectionY(shadingNormal, gEnvironmentParameters.x), 0.0F).rgb;
+        ibl += layers.sheenColor * sheenEnv * (grazing * ambientOcclusion * 0.45F);
+    }
+    [branch] if (material.shadingModel == kShadingModelSubsurface && material.subsurfaceScatterDistanceMeters > 0.0F) {
+        // Subsurface diffuse back-scatter ambient lift in the GPU live pass.
+        const float scatter = saturate(material.subsurfaceScatterDistanceMeters * 40.0F);
+        const float3 backSky = gDiffuseIrradiance.SampleLevel(gEnvironmentSampler,
+            RotateEnvironmentDirectionY(-shadingNormal, gEnvironmentParameters.x), 0.0F).rgb;
+        ibl += MaterialSubsurfaceColorRGB(material) * backSky * (0.28F * scatter * ambientOcclusion);
+    }
+    [branch] if (material.transmission > 0.0F && roughness > 0.01F) {
+        // GPU rough transmission: prefiltered environment lookup along the refracted ray direction.
+        const float tr = saturate(material.transmission);
+        const float eta = 1.0F / max(material.indexOfRefraction, 1.001F);
+        float3 refracted = refract(-V, shadingNormal, eta);
+        if (dot(refracted, refracted) < 1.0e-6F) refracted = -V;
+        const float3 through = gSpecularPrefilter.SampleLevel(gSpecularSampler,
+            RotateEnvironmentDirectionY(normalize(refracted), gEnvironmentParameters.x),
+            saturate(roughness) * gEnvironmentParameters.w).rgb;
+        const float facing = saturate(dot(shadingNormal, V));
+        const float f0 = pow((material.indexOfRefraction - 1.0F) / (material.indexOfRefraction + 1.0F), 2.0F);
+        const float fres = f0 + (1.0F - f0) * pow(1.0F - facing, 5.0F);
+        const float3 tint = lerp(1.0F.xxx, max(baseColor, 0.0F.xxx), 0.85F);
+        ibl = lerp(ibl, ibl * fres + through * tint * (1.0F - fres), tr);
+    }
     ibl*=ambientGain;
     // Directional shadow maps attenuate direct sunlight only, never the environment integral.
     float3 sun = 0.0F.xxx, local = 0.0F.xxx;
@@ -610,6 +641,41 @@ float4 main(float4 position : SV_Position, float3 worldPosition : TEXCOORD0,
         float3 all = lit.diffuse + lit.specular;
         [branch] if (gWorn) all = (traced && i == 0u ? 0.0F.xxx : lit.diffuse + lit.specular * WearKeeps(gWear)) + shine * WornLight(N, V, L, baseColor, metallic, coat);
         if (i == 0u && !traced) sun = all; else local += all;
+    }
+    // Arbitrary authored GPU scene emitters packed in gEffectsFrame (Point, Spot, Quad, Disc, Candle)
+    // when running live GPU raster shading (non-traced mode).
+    const uint gpuEmitterCount = (!traced && surface != 0u) ? min(FrameRow(3u).w, 64u) : 0u;
+    [branch] if (gpuEmitterCount > 0u) {
+        const uint emittersAt = FrameRow(1u).z;
+        [loop] for (uint eIdx = 0u; eIdx < gpuEmitterCount; ++eIdx) {
+            const uint baseRow = emittersAt + eIdx * 7u;
+            const uint4 r0 = FrameRow(baseRow);
+            const float3 lightPos = asfloat(r0.xyz);
+            const uint kind = r0.w & 15u;
+            const bool twoSided = (r0.w & 16u) != 0u;
+            const float4 r1 = FrameFloat(baseRow + 1u); // u, area
+            const float4 r3 = FrameFloat(baseRow + 3u); // normal/dir, weight
+            const float3 lightPower = FrameFloat(baseRow + 4u).rgb;
+            const float4 r5 = FrameFloat(baseRow + 5u); // cosInner, cosOuter
+            const float3 toLight = lightPos - worldPosition;
+            const float dist2 = dot(toLight, toLight);
+            if (!(dist2 > 1.0e-8F)) continue;
+            const float invDist = rsqrt(dist2);
+            const float3 Le = toLight * invDist;
+            if (dot(facing, Le) <= 0.0F) continue;
+            float atten = 1.0F / max(dist2, 0.01F);
+            if (kind == 1u) {
+                const float c = dot(-Le, normalize(r3.xyz));
+                atten *= saturate((c - r5.y) / max(r5.x - r5.y, 1.0e-4F));
+            } else if (kind >= 2u) {
+                const float emitterCos = twoSided ? abs(dot(-Le, r3.xyz)) : max(0.0F, dot(-Le, r3.xyz));
+                atten *= max(r1.w, 1.0e-4F) * emitterCos;
+            }
+            const float3 shineE = lightPower * atten;
+            if (!any(shineE > 1.0e-6F)) continue;
+            const DirectLobes litE = ShadeLayeredDirect(N, V, Le, shineE, baseColor, metallic, roughness, specular, layers);
+            local += litE.diffuse + litE.specular;
+        }
     }
     if (material.shadingModel == kShadingModelTwoSidedFoliage && gSunDirectionIntensity.w > 0.0F && !traced) {
         const float3 L = normalize(gSunDirectionIntensity.xyz);

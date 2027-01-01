@@ -183,12 +183,48 @@ bool pack_slide(const SlideProjector& p,const render::OpticalScene& scene,
         if (p.power>0 && length_squared(rgb)>0) {
             const auto ray=normalize(add(f,add(multiply(r,scale*((x+.5F)/n-.5F)),
                                              multiply(down,scale*((y+.5F)/n-.5F)))));
-            if (const auto hit=scene.trace(p.position,ray,p.range)) {
-                const auto tint=hit->material ? hit->material->baseColor : Float4{1,1,1,1};
-                const float gain=p.power*std::abs(dot(ray,hit->geometricNormal))/
-                                 (3.14159265F*std::max(.01F,hit->distance*hit->distance));
-                plane=four(hit->geometricNormal,hit->distance*dot(ray,hit->geometricNormal));
-                value={rgb.x*tint.x*gain,rgb.y*tint.y*gain,rgb.z*tint.z*gain,hit->distance*dot(ray,f)};
+            // Step through up to 4 transmissive interfaces (glass lenses / soap bubbles) with Fresnel
+            // transmission & Beer-Lambert tint until landing on the opaque receiver behind them.
+            Float3 curOrigin = p.position;
+            Float3 throughput{1.0F, 1.0F, 1.0F};
+            float remaining = p.range;
+            float totalDist = 0.0F;
+            for (unsigned bounce = 0U; bounce < 4U && remaining > 1.0e-4F; ++bounce) {
+                const auto hit = scene.trace(curOrigin, ray, remaining);
+                if (!hit) break;
+                totalDist += hit->distance;
+                const VoxelMaterialDefinition* m = hit->material;
+                if (m != nullptr && m->transmission > 0.01F && bounce < 3U) {
+                    const float cosI = std::clamp(std::abs(dot(ray, hit->geometricNormal)), 0.0F, 1.0F);
+                    const float ior = std::max(m->indexOfRefraction, 1.001F);
+                    const float f0 = ((ior - 1.0F) / (ior + 1.0F)) * ((ior - 1.0F) / (ior + 1.0F));
+                    const float fres = f0 + (1.0F - f0) * std::pow(1.0F - cosI, 5.0F);
+                    const float passFrac = std::clamp(m->transmission * (1.0F - fres), 0.0F, 1.0F);
+                    Float3 absorb{1.0F, 1.0F, 1.0F};
+                    if (m->attenuationDistanceMeters > 1.0e-4F) {
+                        const float k = std::min(hit->distance, 0.25F) / m->attenuationDistanceMeters;
+                        absorb = {
+                            std::pow(std::clamp(m->attenuationColor.x, 1.0e-3F, 1.0F), k),
+                            std::pow(std::clamp(m->attenuationColor.y, 1.0e-3F, 1.0F), k),
+                            std::pow(std::clamp(m->attenuationColor.z, 1.0e-3F, 1.0F), k),
+                        };
+                    }
+                    throughput = {throughput.x * passFrac * absorb.x, throughput.y * passFrac * absorb.y, throughput.z * passFrac * absorb.z};
+                    curOrigin = add(curOrigin, multiply(ray, hit->distance + 1.0e-3F));
+                    remaining -= hit->distance + 1.0e-3F;
+                    continue;
+                }
+                const auto tint = m ? m->baseColor : Float4{1, 1, 1, 1};
+                const float gain = p.power * std::abs(dot(ray, hit->geometricNormal)) /
+                                   (3.14159265F * std::max(.01F, totalDist * totalDist));
+                plane = four(hit->geometricNormal, totalDist * dot(ray, hit->geometricNormal));
+                value = {
+                    rgb.x * throughput.x * tint.x * gain,
+                    rgb.y * throughput.y * tint.y * gain,
+                    rgb.z * throughput.z * tint.z * gain,
+                    totalDist * dot(ray, f),
+                };
+                break;
             }
         }
         words.push_back(value);

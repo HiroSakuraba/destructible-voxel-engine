@@ -431,8 +431,9 @@ void check_mesh_gi() {
     require(r > b + 1.0, "white floor must pick up the wall colour");
 }
 
-// ReSTIR must honor environment GI off/intensity, and whitewater must stay off
-// without its DVE_WHITEWATER_FX opt-in (its output is not composited yet).
+// ReSTIR must honor environment GI off/intensity (via full screen-space GPU pass
+// without CPU readback), and live-composited whitewater must dispatch for ocean
+// views and stay idle when no ocean/ground is present.
 void check_restir_whitewater_gates() {
     Scene scene;
     PlayerRenderView view = scene.view(1.5F);
@@ -442,28 +443,30 @@ void check_restir_whitewater_gates() {
     std::unique_ptr<IPlayerRenderer> gpu = make_vulkan_player_renderer(options, &error);
     require(gpu != nullptr, "ReSTIR renderer creation failed: " + error);
     require(gpu->resize(160U, 106U, &error), error);
-    OceanField sea;
-    view.ocean = &sea;
 
     view.environment.globalIlluminationMode = GlobalIlluminationMode::Off;
     require(gpu->render(view, &error) && gpu->present(&error), error);
     require(gpu->last_stats().restirSamplesDispatched == 0U,
             "ReSTIR dispatched while environment GI is Off");
     require(gpu->last_stats().whitewaterSamplesDispatched == 0U,
-            "whitewater dispatched without DVE_WHITEWATER_FX opt-in");
+            "whitewater dispatched without ocean or deformable ground");
 
+    OceanField sea;
+    view.ocean = &sea;
     view.environment.globalIlluminationMode = GlobalIlluminationMode::AmbientHemisphere;
     view.environment.globalIlluminationIntensity = 0.0F;
     require(gpu->render(view, &error) && gpu->present(&error), error);
     require(gpu->last_stats().restirSamplesDispatched == 0U,
             "ReSTIR dispatched at zero GI intensity");
+    require(gpu->last_stats().whitewaterSamplesDispatched > 0U,
+            "live-composited whitewater did not dispatch for ocean view");
 
     view.environment.globalIlluminationIntensity = 1.0F;
     require(gpu->render(view, &error) && gpu->present(&error), error);
     require(gpu->last_stats().restirSamplesDispatched > 0U,
             "ReSTIR did not dispatch with GI enabled");
-    require(gpu->last_stats().whitewaterSamplesDispatched == 0U,
-            "whitewater dispatched without DVE_WHITEWATER_FX opt-in");
+    require(gpu->last_stats().whitewaterSamplesDispatched > 0U,
+            "live-composited whitewater did not dispatch for ocean view");
 }
 
 int run() {

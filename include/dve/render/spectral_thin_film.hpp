@@ -46,6 +46,7 @@ enum class ThinFilmPreset : std::uint32_t {
     AnodizedTitanium = 1, // TiO2 over metallic Ti (voltage-controlled oxide thickness)
     PearlNacre = 2,       // Alternating aragonite / conchiolin Bragg stack
     PeacockFeather = 3,   // Melanin-rod effective-medium Bragg stack under keratin
+    SoapFilm = 4,         // Air / water+surfactant film (n~1.333) / Air suspended bubble membrane
 };
 
 struct ThinFilmLutSettings {

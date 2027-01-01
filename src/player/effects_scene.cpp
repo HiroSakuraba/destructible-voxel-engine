@@ -613,17 +613,19 @@ bool EffectsScene::build(const PlayerRenderView& view, const RenderEnvironment& 
         ++lightCount_;
     };
     std::uint32_t authored = 0U;
+    // Always pack authored SceneLights so live_ibl_material_ps can shade arbitrary GPU emitters
+    // even in fast raster mode (not only when options.rays is active).
+    for (const SceneLight& l : environment.lights) {
+        Lamp a;
+        a.kind = l.kind == SceneLightKind::Quad ? 2U : l.kind == SceneLightKind::Disc ? 3U : l.kind == SceneLightKind::Spot ? 1U : 0U;
+        a.p = l.positionMeters; a.u = l.edgeU; a.v = l.edgeV; a.n = normalize(l.direction);
+        a.light = multiply(l.color, l.intensity * render::candle_light_multiplier(l, environment.lightingTimeSeconds));
+        a.inner = std::cos(l.innerConeRadians); a.outer = std::cos(l.outerConeRadians); a.both = l.twoSided;
+        if (l.iesProfile) { a.profile = static_cast<std::uint32_t>(profiles.size()); profiles.push_back(l.iesProfile->samples); }
+        lamp(a);
+    }
+    authored = lightCount_;
     if (options.rays) {
-        for (const SceneLight& l : environment.lights) {
-            Lamp a;
-            a.kind = l.kind == SceneLightKind::Quad ? 2U : l.kind == SceneLightKind::Disc ? 3U : l.kind == SceneLightKind::Spot ? 1U : 0U;
-            a.p = l.positionMeters; a.u = l.edgeU; a.v = l.edgeV; a.n = normalize(l.direction);
-            a.light = multiply(l.color, l.intensity * render::candle_light_multiplier(l, environment.lightingTimeSeconds));
-            a.inner = std::cos(l.innerConeRadians); a.outer = std::cos(l.outerConeRadians); a.both = l.twoSided;
-            if (l.iesProfile) { a.profile = static_cast<std::uint32_t>(profiles.size()); profiles.push_back(l.iesProfile->samples); }
-            lamp(a);
-        }
-        authored = lightCount_;
         for (std::size_t i = 0; i < instances.size(); ++i) {
             const EffectsInstance& in = instances[i];
             if (!in.visible) continue;

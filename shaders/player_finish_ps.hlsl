@@ -24,6 +24,7 @@ DVE_LIVE_BIND(0,0) cbuffer PlayerFinishConstants : register(b0) {
     float4 gCoastPlace;      // xy shoreline, z half width, w offshore length
     float4 gCoastWaves;      // x slope, y swell height, z period, w peel
     float4 gCoastTime;       // x phase of this moment
+    float4 gWhitewaterFx;    // rgb = live GPU whitewater foam/glint tint, w = boost strength
 };
 DVE_LIVE_IMAGE(1,0) Texture2D<float4> gPicture : register(t1);
 DVE_LIVE_IMAGE(1,0) SamplerState gPictureSampler : register(s1);
@@ -274,8 +275,10 @@ float4 Surface(float3 direction, float shown, float2 pixel) {   // shown: how de
                 const float3 sun = normalize(float3(-0.32F, -0.27F, 0.91F));
                 const float diffuse = saturate(dot(sea.normal, sun)), glint = pow(saturate(dot(sea.normal, normalize(sun - direction))), 36.0F);
                 const float fresnel = pow(1.0F - saturate(-dot(direction, sea.normal)), 5.0F);
-                const float3 color = saturate((float3(12.0F, 65.0F, 100.0F) + float3(48.0F, 55.0F, 55.0F) * diffuse + float3(180.0F, 150.0F, 130.0F) * glint + float3(115.0F, 120.0F, 112.0F) * sea.foam) / 255.0F);
-                const float cover = gAbsorption.w > 0.5F ? clamp(0.0204F + 0.9796F * fresnel + sea.foam * 0.20F, 0.02F, 0.97F) : saturate(0.90F - 0.20F * fresnel);
+                const float3 foamColor = lerp(float3(115.0F, 120.0F, 112.0F) / 255.0F, saturate(gWhitewaterFx.rgb), saturate(gWhitewaterFx.w));
+                const float foamAmount = saturate(sea.foam * (1.0F + 0.35F * saturate(gWhitewaterFx.w)));
+                const float3 color = saturate((float3(12.0F, 65.0F, 100.0F) + float3(48.0F, 55.0F, 55.0F) * diffuse + float3(180.0F, 150.0F, 130.0F) * glint) / 255.0F + foamColor * foamAmount);
+                const float cover = gAbsorption.w > 0.5F ? clamp(0.0204F + 0.9796F * fresnel + foamAmount * 0.22F, 0.02F, 0.97F) : saturate(0.90F - 0.20F * fresnel);
                 over = float4(color * cover, 1.0F - cover);
             }
         }

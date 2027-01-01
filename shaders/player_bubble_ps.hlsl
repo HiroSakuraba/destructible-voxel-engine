@@ -1,10 +1,11 @@
 // Physically based soap-bubble fragment shader for dve_player's native Vulkan BubblePass.
 // Architecture adapted from jeantimex/foam thin-film optics:
 //   1. Live GPU 2D incompressible vorticity-streamfunction soap-film thickness field (gFilmAtlas)
-//   2. Exact unpolarized air->water Fresnel (n = 1.333) + Airy two-interface reflectance share:
-//        share = (4 * R_f / (1 + R_f)^2) * interferenceWave(thickness * cos(theta_t))
-//   3. Zero fake emissive rainbow paint — ONLY real reflected HDR sky, analytic solar disc,
-//      and high-contrast ground/surroundings scaled by physical thin-film share!
+//   2. Per-polarization air->water Fresnel (n = 1.333) + phase-dependent Airy two-interface
+//      reflectance from a baked (opd x reflectance) table, averaged over s and p:
+//        Airy = 4R sin^2(pi * opd / lambda) / ((1 - R)^2 + 4R sin^2(pi * opd / lambda))
+//   3. No emissive rainbow paint: reflected HDR sky, an analytic solar disc, and analytic
+//      treeline/asphalt surroundings, all scaled by the thin-film reflectance.
 //   4. Curvature-based reflection anti-aliasing (ddx/ddy spread -> cubemap LOD & sun AA)
 //   5. Exact energy-conserving premultiplied transport (crystal-clear centers, crisp bright rims!)
 #include "common/live_bindings.hlsli"
@@ -48,15 +49,24 @@ static const float kBubbleTwoPi = 6.28318530718F;
 static const float kWaterIor = 1.333F;
 static const float kMaxThicknessNm = 1100.0F;
 
-// Exact unpolarized dielectric Fresnel reflectance at air (1.0) -> water (n = 1.333)
-float DielectricFresnel(float cosTheta, float n) {
+// Dielectric Fresnel reflectance at air (1.0) -> water (n = 1.333), per polarization.
+// Airy interference is nonlinear in R, so s and p are carried separately and averaged
+// after the table lookup, not before.
+float2 DielectricFresnelSP(float cosTheta, float n) {
     const float c = clamp(cosTheta, 0.0001F, 1.0F);
     const float sinT2 = (1.0F - c * c) / (n * n);
-    if (sinT2 >= 1.0F) return 1.0F;
+    if (sinT2 >= 1.0F) return float2(1.0F, 1.0F);
     const float cosT = sqrt(max(1.0F - sinT2, 0.0F));
     const float rs = (c - n * cosT) / max(c + n * cosT, 1.0e-5F);
     const float rp = (n * c - cosT) / max(n * c + cosT, 1.0e-5F);
-    return 0.5F * (rs * rs + rp * rp);
+    return float2(rs * rs, rp * rp);
+}
+
+// Baked Airy table: x = opd fraction (thick01 * cosInside), y = sqrt(R) (rows are
+// sqrt-mapped in R so they concentrate near normal-incidence reflectances).
+float3 SampleAiry(float opd01, float reflectance) {
+    return gInterferenceLut.SampleLevel(gInterferenceSampler,
+        float2(saturate(opd01), sqrt(saturate(reflectance))), 0.0F).rgb;
 }
 
 // Smooth bilinear fetch from the live GPU 2D spherical soap-film fluid simulation atlas
@@ -187,12 +197,13 @@ float4 main(BubbleVertexOut input) : SV_Target0 {
         thick01 = clamp(b.attachPinchThickAge.z / kMaxThicknessNm, 0.05F, 0.95F);
     }
 
-    // Exact Airy/Fresnel two-surface soap film reflectance (jeantimex/foam bubblefilm.wgsl lines 12-17):
-    //   face  = DielectricFresnel(cosTheta, 1.333)
-    //   share = 4 * face / (1 + face)^2 * wave(thickness * cosInside)
-    const float face = DielectricFresnel(cosTheta, kWaterIor);
-    const float3 wave = gInterferenceLut.SampleLevel(gInterferenceSampler, float2(saturate(thick01 * cosInside), 0.5F), 0.0F).rgb;
-    float3 share = (4.0F * face / ((1.0F + face) * (1.0F + face))) * wave;
+    // Phase-dependent Airy two-surface soap film reflectance, per polarization.
+    // The table carries the (1 - R)^2 + 4R sin^2 denominator, so grazing rims tend to
+    // full reflectance instead of the far-too-transparent phase-independent share.
+    const float2 faceSP = DielectricFresnelSP(cosTheta, kWaterIor);
+    const float face = 0.5F * (faceSP.x + faceSP.y);
+    const float opd01 = thick01 * cosInside;
+    float3 share = 0.5F * (SampleAiry(opd01, faceSP.x) + SampleAiry(opd01, faceSP.y));
 
     // Thickened meniscus ring right where an inflating bubble attaches to the wet wand ring
     if (!isFlat && b.attachPinchThickAge.x > 0.02F) {
@@ -201,7 +212,7 @@ float4 main(BubbleVertexOut input) : SV_Target0 {
         share = lerp(share, thickWhite.xxx, meniscus * 0.85F);
     }
 
-    // Evaluate true reflected HDR light (ZERO fake emissive rainbow paint!)
+    // Reflected HDR sky plus analytic surroundings and solar disc.
     const float3 R = reflect(-V, N);
     const float3 sunDir = normalize(gSunDirIntensity.xyz);
     const float3 light = EvaluateReflectedLight(input.worldPos, R, spread, sunDir);

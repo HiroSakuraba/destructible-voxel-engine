@@ -8532,6 +8532,12 @@
           "kind": "storage_buffer",
           "access": "read_write",
           "register": "u1"
+        },
+        {
+          "name": "gFilmPrev",
+          "kind": "storage_buffer",
+          "access": "read",
+          "register": "t2"
         }
       ],
       "threads": [

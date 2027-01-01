@@ -73,10 +73,17 @@ double gauss_cmf(double x, double mean, double below, double above) noexcept {
     return std::exp(-0.5 * t * t);
 }
 
-// Exact white-normalized soap-film interference wave:
-// R_wave(opd) = Integral[ M(lambda) * sin^2(pi * opd / lambda) d_lambda ] / Integral[ M(lambda) d_lambda ]
+// White-normalized phase-dependent Airy reflectance of a soap film for one polarization
+// whose single-interface Fresnel reflectance is R:
+//   Airy(lambda) = 4R sin^2(pi * opd / lambda) / ((1 - R)^2 + 4R sin^2(pi * opd / lambda))
+// integrated against the CIE matching functions. The denominator is what makes grazing
+// rims bright: as R -> 1 the reflectance tends to 1 at almost every wavelength, where a
+// phase-independent 4R/(1+R)^2 * sin^2 share stays far too transparent. The shader
+// averages this over the s and p polarizations.
 // Covers optical path difference opd = 2 * n_water * thickness * cos(theta_t) in [0 .. 2 * 1.333 * 1100 nm].
-std::array<float, 3> soap_interference_wave_linear(double opdNm) noexcept {
+std::array<float, 3> soap_airy_reflectance_linear(double opdNm, double reflectance) noexcept {
+    const double r = std::clamp(reflectance, 0.0, 0.995);
+    const double denomBase = (1.0 - r) * (1.0 - r);
     double sumX = 0.0, sumY = 0.0, sumZ = 0.0;
     double wX = 0.0, wY = 0.0, wZ = 0.0;
     for (double wl = 380.0; wl <= 780.0; wl += 5.0) {
@@ -88,8 +95,9 @@ std::array<float, 3> soap_interference_wave_linear(double opdNm) noexcept {
         const double mz = 1.217 * gauss_cmf(wl, 437.0, 0.0845, 0.0278)
                         + 0.681 * gauss_cmf(wl, 459.0, 0.0385, 0.0725);
         const double s = std::sin(std::numbers::pi_v<double> * opdNm / wl);
-        const double r = s * s;
-        sumX += mx * r; sumY += my * r; sumZ += mz * r;
+        const double sin2 = s * s;
+        const double airy = (4.0 * r * sin2) / std::max(denomBase + 4.0 * r * sin2, 1.0e-12);
+        sumX += mx * airy; sumY += my * airy; sumZ += mz * airy;
         wX += mx; wY += my; wZ += mz;
     }
     const auto xyz_to_rgb = [](double x, double y, double z) -> std::array<double, 3> {
@@ -116,12 +124,11 @@ bool BubblePass::supported() noexcept {
 
 void BubblePass::release_slot_groups(Slot& slot) noexcept {
     std::string ignored;
-    if (slot.sphereGroup) (void)device_->destroy_bind_group(slot.sphereGroup, &ignored);
-    if (slot.discGroup) (void)device_->destroy_bind_group(slot.discGroup, &ignored);
-    slot.sphereGroup = {};
-    slot.discGroup = {};
+    for (auto& g : slot.sphereGroups) if (g) (void)device_->destroy_bind_group(g, &ignored);
+    for (auto& g : slot.discGroups) if (g) (void)device_->destroy_bind_group(g, &ignored);
+    slot.sphereGroups = {};
+    slot.discGroups = {};
     slot.boundSkyCube = {};
-    slot.boundFilmIndex = -1;
 }
 
 void BubblePass::release_targets() noexcept {
@@ -206,10 +213,17 @@ bool BubblePass::ensure_ready(std::string* error) {
     // 2. GPU compute 2D incompressible soap-film fluid simulation buffers & pipeline.
     const std::size_t filmBytes = static_cast<std::size_t>(kMaxFilmSlots) * kFilmW * kFilmH * 16U;
     const auto filmUsage = rhi::BufferUsage::Storage | rhi::BufferUsage::CopyDestination;
-    for (int i = 0; i < 2; ++i) {
+    // Clear every film buffer up front: pass 0 decides initialisation from the stored
+    // seed, and uninitialised device memory (NaNs included) must never reach that test.
+    const std::vector<std::byte> filmZeros(filmBytes);
+    prevSlotGeneration_.fill(0xFFFFFFFFU);
+    for (int i = 0; i < 3; ++i) {
+        static constexpr const char* kFilmNames[3] = {
+            "bubble film fluid A", "bubble film fluid B", "bubble film fluid C"};
         if (!(filmBuf_[i] = device_->create_buffer({filmBytes, filmUsage, rhi::MemoryDomain::DeviceLocal,
-                                                    i == 0 ? "bubble film fluid A" : "bubble film fluid B",
-                                                    rhi::ResourceState::ShaderRead}, error))) {
+                                                    kFilmNames[i],
+                                                    rhi::ResourceState::ShaderRead}, error)) ||
+            !device_->write_buffer(filmBuf_[i], 0U, std::span<const std::byte>(filmZeros), error)) {
             return false;
         }
     }
@@ -220,6 +234,8 @@ bool BubblePass::ensure_ready(std::string* error) {
             {0U, rhi::BindingType::UniformBuffer, rhi::ShaderStage::Compute},
             {1U, rhi::BindingType::StorageBufferReadOnly, rhi::ShaderStage::Compute},
             {2U, rhi::BindingType::StorageBufferReadWrite, rhi::ShaderStage::Compute},
+            // Pre-advection state, read only by the MacCormack correction pass (3).
+            {3U, rhi::BindingType::StorageBufferReadOnly, rhi::ShaderStage::Compute},
         };
         if (!(filmSimLayout_ = device_->create_bind_group_layout(simLd, error))) return false;
 
@@ -231,22 +247,26 @@ bool BubblePass::ensure_ready(std::string* error) {
         simPd.threadsY = 8U;
         if (!(filmSimPipeline_ = device_->create_compute_pipeline(simPd, error))) return false;
 
-        for (int k = 0; k < 3; ++k) {
+        for (int k = 0; k < 4; ++k) {
             if (!(filmSimConstants_[k] = device_->create_buffer({sizeof(BubbleFilmSimCB), rhi::BufferUsage::Constant,
                                                                  rhi::MemoryDomain::Upload, "bubble film sim cb",
                                                                  rhi::ResourceState::ShaderRead}, error))) {
                 return false;
             }
         }
-        for (int k = 0; k < 3; ++k) {
-            for (int i = 0; i < 2; ++i) {
+        // Group [pass][cur]: input filmBuf_[cur], output the next buffer in rotation,
+        // pre-advection input the remaining one. Pass 3 runs with cur = forward
+        // intermediate, so its pre-advection input is the state pass 2 read.
+        for (int k = 0; k < 4; ++k) {
+            for (int i = 0; i < 3; ++i) {
                 rhi::BindGroupDesc gd;
                 gd.layout = filmSimLayout_;
                 gd.debugName = "bubble film sim group";
                 gd.entries = {
                     {0U, filmSimConstants_[k], {}, 0U, sizeof(BubbleFilmSimCB), {}},
                     {1U, filmBuf_[i], {}, 0U, filmBytes, {}},
-                    {2U, filmBuf_[1 - i], {}, 0U, filmBytes, {}},
+                    {2U, filmBuf_[(i + 1) % 3], {}, 0U, filmBytes, {}},
+                    {3U, filmBuf_[(i + 2) % 3], {}, 0U, filmBytes, {}},
                 };
                 if (!(filmSimGroups_[k][i] = device_->create_bind_group(gd, error))) return false;
             }
@@ -309,32 +329,40 @@ bool BubblePass::ensure_ready(std::string* error) {
         }
     }
 
-    // 5. Bake full-precision 1024x1 RGBA16Float CIE 1931 380-780 nm soap interference wave strip!
-    // Covers opd = 2 * 1.333 * thickness * cos(theta_t) up to 1100 nm film thickness (zero 8-bit quantization!).
+    // 5. Bake full-precision 1024x64 RGBA16Float CIE 1931 380-780 nm Airy reflectance table:
+    // x = opd = 2 * 1.333 * thickness * cos(theta_t) up to 1100 nm film thickness,
+    // y = single-interface reflectance R of one polarization, sqrt-mapped (R = v^2) so rows
+    // concentrate near the small reflectances seen away from grazing.
     {
         constexpr std::uint32_t kSteps = 1024U;
+        constexpr std::uint32_t kRows = 64U;
         constexpr double kMaxOpdNm = 2.0 * 1.333 * 1100.0;
-        std::vector<std::uint16_t> rgba16f(static_cast<std::size_t>(kSteps) * 4U);
-        for (std::uint32_t i = 0U; i < kSteps; ++i) {
-            const double opd = (static_cast<double>(i) / static_cast<double>(kSteps - 1U)) * kMaxOpdNm;
-            const auto rgb = soap_interference_wave_linear(opd);
-            const float lum = 0.2126F * rgb[0] + 0.7152F * rgb[1] + 0.0722F * rgb[2];
-            rgba16f[i * 4U + 0U] = float_to_half(rgb[0]);
-            rgba16f[i * 4U + 1U] = float_to_half(rgb[1]);
-            rgba16f[i * 4U + 2U] = float_to_half(rgb[2]);
-            rgba16f[i * 4U + 3U] = float_to_half(lum);
+        std::vector<std::uint16_t> rgba16f(static_cast<std::size_t>(kSteps) * kRows * 4U);
+        for (std::uint32_t row = 0U; row < kRows; ++row) {
+            const double v = static_cast<double>(row) / static_cast<double>(kRows - 1U);
+            const double reflectance = v * v;
+            for (std::uint32_t i = 0U; i < kSteps; ++i) {
+                const double opd = (static_cast<double>(i) / static_cast<double>(kSteps - 1U)) * kMaxOpdNm;
+                const auto rgb = soap_airy_reflectance_linear(opd, reflectance);
+                const float lum = 0.2126F * rgb[0] + 0.7152F * rgb[1] + 0.0722F * rgb[2];
+                const std::size_t texel = (static_cast<std::size_t>(row) * kSteps + i) * 4U;
+                rgba16f[texel + 0U] = float_to_half(rgb[0]);
+                rgba16f[texel + 1U] = float_to_half(rgb[1]);
+                rgba16f[texel + 2U] = float_to_half(rgb[2]);
+                rgba16f[texel + 3U] = float_to_half(lum);
+            }
         }
 
         rhi::TextureDesc td;
         td.format = rhi::TextureFormat::RGBA16Float;
         td.width = kSteps;
-        td.height = 1U;
+        td.height = kRows;
         td.usage = rhi::TextureUsage::Sampled | rhi::TextureUsage::CopyDestination;
         td.initialState = rhi::ResourceState::ShaderRead;
-        td.debugName = "soap interference wave RGBA16F";
+        td.debugName = "soap Airy reflectance RGBA16F";
         if (!(lutTexture_ = device_->create_texture(td, error)) ||
             !device_->write_texture(lutTexture_, 0U, 0U, std::as_bytes(std::span(rgba16f)), static_cast<std::size_t>(kSteps) * 8U, error) ||
-            !(lutView_ = device_->create_texture_view({lutTexture_, 0U, 1U, 0U, 1U, "soap interference wave RGBA16F"}, error))) {
+            !(lutView_ = device_->create_texture_view({lutTexture_, 0U, 1U, 0U, 1U, "soap Airy reflectance RGBA16F"}, error))) {
             return false;
         }
         rhi::SamplerDesc sd;
@@ -351,7 +379,8 @@ bool BubblePass::ensure_ready(std::string* error) {
     return true;
 }
 
-bool BubblePass::step_film_fluid(const Frame& frame,
+bool BubblePass::step_film_fluid(rhi::CommandListHandle cmd,
+                                 const Frame& frame,
                                  std::span<const SoapBubbleInstance> bubbles,
                                  std::string* error) {
     if (!filmSimPipeline_) return true;
@@ -367,39 +396,45 @@ bool BubblePass::step_film_fluid(const Frame& frame,
 
     std::uint32_t maxUsedSlot = 0U;
     bool anyActive = false;
+    std::array<bool, kMaxFilmSlots> slotClaimed{};
     for (const SoapBubbleInstance& b : bubbles) {
         if (b.flatDisc) continue;
         const std::uint32_t slot = b.fluidSlot % kMaxFilmSlots;
+        // Two live bubbles must never share a slot; if a producer hands out a duplicate,
+        // the first claim wins instead of the second overwriting the first's film.
+        if (slotClaimed[slot]) continue;
+        slotClaimed[slot] = true;
         const float seed = std::max(0.1F, std::fabs(b.phase) + 1.0F);
+        // A new occupant (generation change) forces re-initialisation on the CPU's word.
+        // The sign of the seed carries the flag: negative means force, magnitude is the seed.
+        const bool forceInit = prevSlotGeneration_[slot] != b.fluidGeneration;
         float ax = 0.0F, az = 0.0F;
-        if (std::fabs(prevSlotSeed_[slot] - seed) < 1.0e-3F) {
+        if (!forceInit && std::fabs(prevSlotSeed_[slot] - seed) < 1.0e-3F) {
             ax = std::clamp((b.velDir.x - prevSlotVel_[slot].x) / dt, -5.0F, 5.0F);
             az = std::clamp((b.velDir.z - prevSlotVel_[slot].z) / dt, -5.0F, 5.0F);
         }
+        prevSlotGeneration_[slot] = b.fluidGeneration;
         prevSlotSeed_[slot] = seed;
         prevSlotVel_[slot] = b.velDir;
         const float thickScale = std::clamp(b.baseThicknessNm / 540.0F, 0.65F, 1.35F);
-        base.slotSeed[slot] = {seed, thickScale, ax, az};
+        base.slotSeed[slot] = {forceInit ? -seed : seed, thickScale, ax, az};
         maxUsedSlot = std::max(maxUsedSlot, slot + 1U);
         anyActive = true;
     }
     if (!anyActive) return true;
     base.dimsPass[2] = maxUsedSlot;
 
-    for (std::uint32_t k = 0U; k < 3U; ++k) {
+    for (std::uint32_t k = 0U; k < 4U; ++k) {
         base.dimsPass[3] = k;
         if (!device_->write_buffer(filmSimConstants_[k], 0U, std::as_bytes(std::span(&base, 1U)), error)) {
             return false;
         }
     }
 
-    const auto cmd = device_->begin_commands(rhi::QueueKind::Compute, "soap bubble film fluid", error);
-    if (!cmd) return false;
-
     const std::uint32_t gx = (kFilmW + 7U) / 8U;
     const std::uint32_t gy = (kFilmH + 7U) / 8U;
     const auto dispatch_pass = [&](int passKind) -> bool {
-        const int next = 1 - curFilm_;
+        const int next = (curFilm_ + 1) % 3;
         if (!device_->transition_buffer(cmd, filmBuf_[next], rhi::ResourceState::ShaderRead, rhi::ResourceState::ShaderWrite, error) ||
             !device_->bind_compute_bind_group(cmd, 0U, filmSimGroups_[passKind][curFilm_], error) ||
             !device_->dispatch(cmd, filmSimPipeline_, gx, gy, maxUsedSlot, error) ||
@@ -416,11 +451,13 @@ bool BubblePass::step_film_fluid(const Frame& frame,
     for (int it = 0; it < 8; ++it) {
         if (!dispatch_pass(1)) return false;
     }
-    // Pass 2: Divergence-free MacCormack advection + Poiseuille h^3 drainage + marginal regeneration plumes
+    // Pass 2: MacCormack forward semi-Lagrangian advection into the intermediate buffer
     if (!dispatch_pass(2)) return false;
-
-    const auto fence = device_->submit(cmd, error);
-    return fence && device_->wait(fence, error);
+    // Pass 3: MacCormack backtrace correction + Poiseuille h^3 drainage + marginal
+    // regeneration plumes. The draws recorded after this in the same command list read
+    // filmBuf_[curFilm_], so no fence wait is needed between sim and shading.
+    if (!dispatch_pass(3)) return false;
+    return true;
 }
 
 bool BubblePass::record(const Frame& frame,
@@ -429,9 +466,6 @@ bool BubblePass::record(const Frame& frame,
     drawn_ = false;
     if (bubbles.empty() || !supported() || !frame.depth || !frame.skyCube) return true;
     if (!ensure_ready(error)) return false;
-
-    // Step live GPU 2D soap-film fluid dynamics BEFORE rasterizing the bubbles!
-    if (!step_film_fluid(frame, bubbles, error)) return false;
 
     if (!texture_ || width_ != frame.width || height_ != frame.height) {
         device_->before_reuse();
@@ -462,6 +496,14 @@ bool BubblePass::record(const Frame& frame,
         else spheres.push_back(b);
     }
     if (discs.empty() && spheres.empty()) return true;
+
+    const auto cmd = device_->begin_commands(rhi::QueueKind::Graphics, "player soap bubbles", error);
+    if (!cmd) return false;
+    // Step the live GPU soap-film fluid into this same command list, ahead of the draws
+    // that read it: one submission, no fence wait. Recording settles curFilm_ first, so
+    // the slot bind groups created below point at the buffer the sim leaves current.
+    // The constant/instance uploads below still land ahead of this list's submission.
+    if (!step_film_fluid(cmd, frame, bubbles, error)) return false;
 
     std::sort(spheres.begin(), spheres.end(), [&](const SoapBubbleInstance& a, const SoapBubbleInstance& b) {
         const auto d2 = [&](const SoapBubbleInstance& s) {
@@ -529,9 +571,11 @@ bool BubblePass::record(const Frame& frame,
         return false;
     }
 
-    if (!slot.sphereGroup || slot.boundSkyCube != frame.skyCube || slot.boundFilmIndex != curFilm_) {
+    if (slot.boundSkyCube != frame.skyCube) {
         device_->before_reuse();
         release_slot_groups(slot);
+    }
+    if (!slot.sphereGroups[static_cast<std::size_t>(curFilm_)]) {
         const std::size_t filmBytes = static_cast<std::size_t>(kMaxFilmSlots) * kFilmW * kFilmH * 16U;
         const auto make_group = [&](const char* name, rhi::BufferHandle verts, std::size_t vertBytes) {
             rhi::BindGroupDesc gd;
@@ -549,16 +593,15 @@ bool BubblePass::record(const Frame& frame,
         };
         const std::size_t sphereVertBytes = static_cast<std::size_t>(65U) * 97U * 16U;
         const std::size_t discVertBytes = static_cast<std::size_t>(34U) * 16U;
-        if (!(slot.sphereGroup = make_group("player bubble sphere group", sphereVertices_, sphereVertBytes)) ||
-            !(slot.discGroup = make_group("player bubble disc group", discVertices_, discVertBytes))) {
+        if (!(slot.sphereGroups[static_cast<std::size_t>(curFilm_)] =
+                  make_group("player bubble sphere group", sphereVertices_, sphereVertBytes)) ||
+            !(slot.discGroups[static_cast<std::size_t>(curFilm_)] =
+                  make_group("player bubble disc group", discVertices_, discVertBytes))) {
             return false;
         }
         slot.boundSkyCube = frame.skyCube;
-        slot.boundFilmIndex = curFilm_;
     }
 
-    const auto cmd = device_->begin_commands(rhi::QueueKind::Graphics, "player soap bubbles", error);
-    if (!cmd) return false;
     if (!device_->transition_texture(cmd, texture_, rhi::ResourceState::ShaderRead, rhi::ResourceState::RenderTarget, error)) {
         return false;
     }
@@ -576,7 +619,7 @@ bool BubblePass::record(const Frame& frame,
     // 1. Draw flat soap films stretched across dipped wand rings.
     if (discCount > 0U) {
         if (!device_->bind_graphics_pipeline(cmd, discPipeline_, error) ||
-            !device_->bind_graphics_bind_group(cmd, 0U, slot.discGroup, error) ||
+            !device_->bind_graphics_bind_group(cmd, 0U, slot.discGroups[static_cast<std::size_t>(curFilm_)], error) ||
             !device_->bind_index_buffer(cmd, discIndices_, 0U, rhi::IndexFormat::Uint32, error) ||
             !device_->draw_indexed(cmd, discIndexCount_, static_cast<std::uint32_t>(discCount), 0U, 0, 0U, error)) {
             return false;
@@ -590,10 +633,10 @@ bool BubblePass::record(const Frame& frame,
             const std::uint32_t backInst = static_cast<std::uint32_t>(discCount + i);
             const std::uint32_t frontInst = static_cast<std::uint32_t>(discCount + sphereCount + i);
             if (!device_->bind_graphics_pipeline(cmd, backPipeline_, error) ||
-                !device_->bind_graphics_bind_group(cmd, 0U, slot.sphereGroup, error) ||
+                !device_->bind_graphics_bind_group(cmd, 0U, slot.sphereGroups[static_cast<std::size_t>(curFilm_)], error) ||
                 !device_->draw_indexed(cmd, sphereIndexCount_, 1U, 0U, 0, backInst, error) ||
                 !device_->bind_graphics_pipeline(cmd, frontPipeline_, error) ||
-                !device_->bind_graphics_bind_group(cmd, 0U, slot.sphereGroup, error) ||
+                !device_->bind_graphics_bind_group(cmd, 0U, slot.sphereGroups[static_cast<std::size_t>(curFilm_)], error) ||
                 !device_->draw_indexed(cmd, sphereIndexCount_, 1U, 0U, 0, frontInst, error)) {
                 return false;
             }

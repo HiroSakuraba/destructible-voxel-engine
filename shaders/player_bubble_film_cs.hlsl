@@ -5,13 +5,15 @@
 #include "common/live_bindings.hlsli"
 
 DVE_LIVE_BIND(0, 0) cbuffer BubbleFilmSimCB : register(b0) {
-    uint4 gDimsPass;      // x = W (128), y = H (64), z = slotCount (<=32), w = passKind (0..2)
+    uint4 gDimsPass;      // x = W (128), y = H (64), z = slotCount (<=32), w = passKind (0..3)
     float4 gTimeParams;   // x = dt, y = simTime, z = drainageRate, w = stirStrength
-    float4 gSlotSeed[32]; // x = seedId (<=0 inactive), y = thickScale, z = accelX, w = accelZ
+    float4 gSlotSeed[32]; // x = seedId (0 inactive, negative forces re-init), y = thickScale, z = accelX, w = accelZ
 };
 
 DVE_LIVE_BIND(1, 0) StructuredBuffer<float4> gFilmIn : register(t0);   // x=thick[0..1], y=vorticity, z=stream, w=seedId
 DVE_LIVE_BIND(2, 0) RWStructuredBuffer<float4> gFilmOut : register(u1);
+// Pre-advection state, read only by pass 3 (MacCormack correction).
+DVE_LIVE_BIND(3, 0) StructuredBuffer<float4> gFilmPrev : register(t2);
 
 static const float kPi = 3.14159265359F;
 static const float kTwoPi = 6.28318530718F;
@@ -80,8 +82,11 @@ void main(uint3 dtid : SV_DispatchThreadID) {
     if (x >= gDimsPass.x || y >= gDimsPass.y || slot >= gDimsPass.z) return;
 
     const float4 slotInfo = gSlotSeed[slot];
-    const float seedId = slotInfo.x;
-    if (seedId <= 0.0F) return;
+    if (slotInfo.x == 0.0F) return;
+    // Negative seed: the CPU saw a new bubble take this slot and forces re-init,
+    // rather than trusting whatever seed a previous occupant left in GPU memory.
+    const bool forceInit = slotInfo.x < 0.0F;
+    const float seedId = abs(slotInfo.x);
 
     const uint idx = FilmIdx(slot, int(x), int(y));
     const uint passKind = gDimsPass.w;
@@ -101,8 +106,8 @@ void main(uint3 dtid : SV_DispatchThreadID) {
 
     // Pass 0: Init or baroclinic vorticity
     if (passKind == 0u) {
-        // Initialize newly spawned bubble slot
-        if (abs(cur.w - seedId) > 1.0e-3F) {
+        // Initialize newly spawned bubble slot (the negated form also catches NaN)
+        if (forceInit || !(abs(cur.w - seedId) <= 1.0e-3F)) {
             float h0 = InitialFilmThickness(dir, seedId, max(slotInfo.y, 0.5F));
             float w0 = 1.6F * sin(dir.x * 3.5F + seedId) * cos(dir.z * 3.1F - seedId * 0.7F)
                      + 1.1F * cos(dir.y * 4.2F + dir.x * 2.1F + seedId * 1.9F);
@@ -171,7 +176,12 @@ void main(uint3 dtid : SV_DispatchThreadID) {
         return;
     }
 
-    // Pass 2: Divergence-free advection along u = grad^perp(psi) + Poiseuille h^3 drainage + plumes
+    // Passes 2+3: MacCormack advection along u = grad^perp(psi). Pass 2 writes the
+    // forward semi-Lagrangian step phi1(x) = phi^n(x - d) to the intermediate buffer;
+    // pass 3 backtraces phi2(x) = phi1(x + d) from that intermediate and corrects with
+    // phi1 + 0.5 * (phi^n - phi2), limited to the departure neighbourhood of phi^n.
+    // (Sampling phi^n for the forward leg instead would land back on phi^n itself and
+    // the correction would vanish, leaving plain semi-Lagrangian diffusion.)
     if (y == 0u || y + 1u == gDimsPass.y) {
         const int ny = (y == 0u) ? 1 : int(gDimsPass.y) - 2;
         float avgH = 0.0F;
@@ -194,28 +204,42 @@ void main(uint3 dtid : SV_DispatchThreadID) {
     float dxCell = clamp((uPhi / (dPhi * sinT)) * dt, -2.5F, 2.5F);
     float dyCell = clamp((uTheta / dTheta) * dt, -2.5F, 2.5F);
 
+    float hNew;
+    float wNew;
+    if (passKind == 2u) {
+        // Forward leg only; drainage and plumes apply once, after correction in pass 3.
+        float4 adv = SampleFilmBilinear(slot, float(x) - dxCell, float(y) - dyCell);
+        hNew = clamp(adv.x, 0.025F, 1.0F);
+        wNew = clamp(adv.y, -24.0F, 24.0F);
+        gFilmOut[idx] = float4(hNew, wNew, cur.z, seedId);
+        return;
+    }
+
+    // Pass 3: gFilmIn is the forward intermediate phi1 (psi carried through pass 2),
+    // gFilmPrev is phi^n. Velocity is recomputed from phi1's psi, which pass 2 copied
+    // unchanged, so d matches the forward leg.
     float fx = float(x) - dxCell;
     float fy = float(y) - dyCell;
-    float4 adv = SampleFilmBilinear(slot, fx, fy);
+    float4 phi1 = cur;
+    float4 phi2 = SampleFilmBilinear(slot, float(x) + dxCell, float(y) + dyCell);
+    float4 phiN = gFilmPrev[idx];
+    hNew = phi1.x + 0.5F * (phiN.x - phi2.x);
+    wNew = phi1.y + 0.5F * (phiN.y - phi2.y);
 
-    // MacCormack sharpening (keeps swirling rainbow streaks crisp & silky without blurring out!)
-    float4 fwd = SampleFilmBilinear(slot, fx + dxCell, fy + dyCell);
-    float hNew = adv.x + 0.45F * (cur.x - fwd.x);
-    float wNew = adv.y + 0.35F * (cur.y - fwd.y);
-
-    // Clamp to local 2x2 neighborhood bounds to guarantee zero ringing/overshoot
+    // Limit to the 2x2 departure neighbourhood of phi^n: no new extrema, no ringing.
     int bx0 = int(floor(fx));
     int by0 = int(floor(clamp(fy, 0.0F, H - 1.0001F)));
-    float4 n00 = gFilmIn[FilmIdx(slot, bx0,     by0)];
-    float4 n10 = gFilmIn[FilmIdx(slot, bx0 + 1, by0)];
-    float4 n01 = gFilmIn[FilmIdx(slot, bx0,     by0 + 1)];
-    float4 n11 = gFilmIn[FilmIdx(slot, bx0 + 1, by0 + 1)];
-    float hMin = min(min(n00.x, n10.x), min(n01.x, n11.x));
-    float hMax = max(max(n00.x, n10.x), max(n01.x, n11.x));
-    hNew = clamp(hNew, hMin, hMax);
+    float4 n00 = gFilmPrev[FilmIdx(slot, bx0,     by0)];
+    float4 n10 = gFilmPrev[FilmIdx(slot, bx0 + 1, by0)];
+    float4 n01 = gFilmPrev[FilmIdx(slot, bx0,     by0 + 1)];
+    float4 n11 = gFilmPrev[FilmIdx(slot, bx0 + 1, by0 + 1)];
+    hNew = clamp(hNew, min(min(n00.x, n10.x), min(n01.x, n11.x)),
+                        max(max(n00.x, n10.x), max(n01.x, n11.x)));
+    wNew = clamp(wNew, min(min(n00.y, n10.y), min(n01.y, n11.y)),
+                        max(max(n00.y, n10.y), max(n01.y, n11.y)));
 
     // Nonlinear Poiseuille gravity drainage (dh/dt = -D * d/dTheta(h^3 * sin(theta)))
-    float hUp = gFilmIn[FilmIdx(slot, int(x), int(y) - 1)].x;
+    float hUp = gFilmPrev[FilmIdx(slot, int(x), int(y) - 1)].x;
     float fluxIn = (y > 0u) ? (hUp * hUp * hUp * sin(max(theta - 0.5F * dTheta, 0.0F))) : 0.0F;
     float fluxOut = (y + 1u < gDimsPass.y) ? (hNew * hNew * hNew * sin(min(theta + 0.5F * dTheta, kPi))) : 0.0F;
     hNew += gTimeParams.z * dt * (fluxIn - fluxOut) / max(dTheta * sinT, 0.08F);

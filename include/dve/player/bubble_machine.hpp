@@ -63,6 +63,7 @@ private:
         float wobble{1.5F};
         float thickMul{1.0F};
         bool pinched{false};
+        std::uint32_t fluidSlot{0U};
     };
 
     struct Droplet {
@@ -86,6 +87,7 @@ private:
     float wheelAngle_{1.47F};
     float fanAngle_{0.0F};
     float spawnAccum_{0.0F};
+    std::uint32_t nextFluidSlot_{0U};
 
     // Static & moving procedural CookedPolygonAssets owned by the scene.
     CookedPolygonAsset groundAsphalt_;

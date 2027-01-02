@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <iostream>
 #include <numeric>
@@ -12,6 +13,12 @@
 #include <stdexcept>
 #include <string_view>
 #include <thread>
+
+#if defined(_WIN32)
+extern char** _environ;
+#else
+extern char** environ;
+#endif
 
 namespace rainbow {
 namespace {
@@ -64,9 +71,21 @@ void configure(const Preset& p) {
 #endif
         if (rc) throw std::runtime_error(string("Cannot set ") + key);
     };
-    for (const auto* key : {"DVE_GPU_CULL_STATS","DVE_PATH_BENCH_DIR","DVE_TRANSPORT_BENCH_DIR",
-                            "DVE_RENDER_AUDIT","DVE_HEADLESS_NO_READBACK","DVE_PSO_CACHE_FILE"})
-        set(key, "");
+    // Clear every DVE_* variable the user may have set (render scale, path
+    // and GI dials, adapter choice, ...), not just the ones named here, so
+    // a trial measures its preset and nothing inherited from the shell.
+    {
+        std::vector<string> inherited;
+#if defined(_WIN32)
+        char** env = _environ;
+#else
+        char** env = environ;
+#endif
+        for (char** entry = env; entry && *entry; ++entry)
+            if (std::strncmp(*entry, "DVE_", 4) == 0)
+                inherited.emplace_back(*entry, std::strcspn(*entry, "="));
+        for (const auto& key : inherited) set(key.c_str(), "");
+    }
     set("DVE_GPU_TIMESTAMPS","1");
     set("DVE_PATH_HYBRID","1");
     set("DVE_RAY_QUERIES","1");
@@ -247,7 +266,7 @@ int benchmark(int argc, char** argv, const fs::path& directory, const string& bu
                     (directory / fs::path(argv[0]).filename()).string(), "--project",content.string(),
                     "--save-dir",base+"-saves","--renderer",p.synapse ? "raysynapse" : "vulkan",
                     "--quality",p.depth || p.shadows ? "reference" : "fast",
-                    "--render-size",size,"--no-audio","--no-vsync",
+                    "--render-size",size,"--size",size,"--no-audio","--no-vsync",
                     "--aa","off","--ao","off","--gi",p.gi ? "ambient" : "off",
                     "--path-bounces",std::to_string(p.depth),"--path-samples","2",
                     "--frames",std::to_string(count),"--fixed-dt","0.033333",
@@ -269,7 +288,20 @@ int benchmark(int argc, char** argv, const fs::path& directory, const string& bu
                 else if (t.frames.size()!=count-t.warmup || (quick ? t.phase!=1 : t.phase!=4))
                     r.status="Incomplete replay";
                 else if ((p.hiz && !t.info.hiz) || (p.depth && !t.info.paths) ||
-                         (p.shadows && !p.depth && !t.info.rayShadows))
+                         (p.clusters && !p.synapse && !t.info.clusters) ||
+                         // Direct-only Vulkan paths cast visibility rays in
+                         // the integrator instead of running the ray-shadow
+                         // pass (see dve_player), so no pass is expected there.
+                         (p.shadows && (p.synapse || !p.depth || p.gi) && !t.info.rayShadows) ||
+                         // The transport mask actually dispatched: GI presets
+                         // run it as selected; direct-only presets get the
+                         // reserved direct bit and the direct subset of bits
+                         // (effects_pass). A silent fallback to the original
+                         // renderer dispatches 0 and must not score as OK.
+                         (!p.synapse && p.depth &&
+                          t.info.transport != (p.gi ? p.transport
+                                                    : ((p.transport & 2063U) | 8192U))) ||
+                         (!p.synapse && p.depth && t.info.bounces != p.depth))
                     r.status="Requested technique unavailable";
                 else {
                     r.status="OK";

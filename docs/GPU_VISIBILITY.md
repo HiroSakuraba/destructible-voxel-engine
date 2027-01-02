@@ -1,6 +1,6 @@
 # GPU visibility for the Vulkan player
 
-Set `DVE_GPU_CULL=1` before starting the Vulkan player. Leave the variable unset or set it to `0` to use the direct path. The switch is local to the process. The direct path also handles GPUs without Vulkan 1.2 drawIndirectCount, multiDrawIndirect, drawIndirectFirstInstance or 256-thread workgroups.
+Set `DVE_GPU_CULL=1` before starting the Vulkan player. Leave the variable unset or set it to `0` to use the direct path; any value other than `1` does the same. The same exact-`1` rule applies to `DVE_GPU_CULL_STATS`, `DVE_MESHLET_CONES` and the other opt-in switches here. The switch is local to the process. The direct path also handles GPUs without Vulkan 1.2 drawIndirectCount, multiDrawIndirect, drawIndirectFirstInstance or 256-thread workgroups.
 
 ## How it works
 

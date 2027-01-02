@@ -116,7 +116,7 @@
             if (Enabled(64) && gRun.z==1 && gRun.y>=2 && ((w.id+gRun.y)&3)!=0) {
                 uint ref=gData[Slot(p.position,1)].x;
                 if (ref<Pixels() && Matches(Record(ref,1),w,0.065F)) {
-                    sum+=asfloat(gData[Record(ref,1)+5].xyz);
+                    sum+=carried*asfloat(gData[Record(ref,1)+5].xyz);
                     w.cached=1;
                     Count(8);
                     break;

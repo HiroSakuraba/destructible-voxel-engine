@@ -2,11 +2,15 @@
 // material has no exterior submesh, so its internal faces need a surface record of their own, and
 // changing the inside without changing the outside must rebuild the ray tree.
 #include "../src/player/effects_scene.hpp"
+#include "../src/player/env_switch.hpp"
 #include "../src/player/polygon_clusters.hpp"
 
 #include <algorithm>
 #include <bit>
+#include <cstdlib>
 #include <iostream>
+#include <memory>
+#include <string>
 #include <vector>
 
 #include "dve/render/voxel_surface_mesher.hpp"
@@ -261,6 +265,109 @@ int main() {
     (void)root_grid(false);
     (void)block.set_voxel({64, 64, 64}, kAirMaterial);
     check(root_grid(true) == EffectsRow{0x9009U, 0U, 0U, 0x1009U}, "carving removes just one cell");
+
+    // Env switches: exactly "1" opts in, and DVE_TRANSPORT is a decimal
+    // mask below the reserved direct-paths bit; anything else is unset.
+    {
+        const auto set_env = [](const char* name, const std::string& value) {
+#ifdef _WIN32
+            _putenv_s(name, value.c_str());
+#else
+            if (value.empty()) unsetenv(name);
+            else setenv(name, value.c_str(), 1);
+#endif
+        };
+        const auto saved = [](const char* name) {
+            const char* value = std::getenv(name);
+            return value ? std::string(value) : std::string();
+        };
+        const std::string savedTransport = saved("DVE_TRANSPORT");
+        const std::string savedCull = saved("DVE_GPU_CULL");
+        const std::string savedBench = saved("DVE_TRANSPORT_BENCH_DIR");
+        set_env("DVE_TRANSPORT", "");
+        check(!transport_env_flags(), "unset transport mask");
+        for (const auto& [value, mask] : {std::pair{"0", 0U}, {"12", 12U}, {"8191", 8191U}}) {
+            set_env("DVE_TRANSPORT", value);
+            check(transport_env_flags() == mask, "valid transport mask");
+        }
+        for (const char* value : {"8192", "abc", "-1", "12x", " 12", "+12", "0x10",
+                                  "99999999999999999999"}) {
+            set_env("DVE_TRANSPORT", value);
+            check(!transport_env_flags(), "invalid transport mask is unset");
+        }
+#ifndef _WIN32
+        setenv("DVE_TRANSPORT", "", 1);
+        check(!transport_env_flags(), "empty transport mask is unset");
+        setenv("DVE_GPU_CULL", "", 1);
+        check(!env_is_one("DVE_GPU_CULL"), "empty cull switch is off");
+        setenv("DVE_TRANSPORT_BENCH_DIR", "", 1);
+        check(!env_nonempty("DVE_TRANSPORT_BENCH_DIR"), "empty bench dir is off");
+#endif
+        for (const char* value : {"0", "false", "2", "yes"}) {
+            set_env("DVE_GPU_CULL", value);
+            check(!env_is_one("DVE_GPU_CULL"), "only 1 enables GPU culling");
+        }
+        set_env("DVE_GPU_CULL", "1");
+        check(env_is_one("DVE_GPU_CULL"), "1 enables GPU culling");
+        set_env("DVE_TRANSPORT_BENCH_DIR", "0");
+        check(env_nonempty("DVE_TRANSPORT_BENCH_DIR"), "bench dir is a path, 0 counts");
+        set_env("DVE_TRANSPORT", savedTransport);
+        set_env("DVE_GPU_CULL", savedCull);
+        set_env("DVE_TRANSPORT_BENCH_DIR", savedBench);
+    }
+
+    // Rigid meshlets: contiguous, budgeted, and never built for submeshes
+    // GPU culling must refuse (transmissive, non-opaque, displaced).
+    {
+        std::vector<std::vector<render::LiveMeshlet>> parts;
+        check(rigid_clusters(sheets, parts) && parts.size() == 2, "rigid clusters build");
+        for (unsigned s = 0; s < 2; ++s) {
+            const auto& sub = sheets.submeshes[s];
+            auto next = sub.firstIndex;
+            check(parts[s].size() > 1, "sheet splits into meshlets");
+            for (const auto& part : parts[s]) {
+                check(part.firstIndex == next && part.indexCount > 0 &&
+                      part.indexCount <= 192U && part.indexCount % 3U == 0,
+                      "rigid meshlet range");
+                std::vector<unsigned> used(sheets.indices.begin() + part.firstIndex,
+                                           sheets.indices.begin() + part.firstIndex + part.indexCount);
+                std::sort(used.begin(), used.end());
+                check(std::unique(used.begin(), used.end()) - used.begin() <= 64,
+                      "rigid meshlet vertex budget");
+                next += part.indexCount;
+            }
+            check(next == sub.firstIndex + sub.indexCount, "rigid meshlets cover the submesh");
+        }
+        auto refused = sheets;
+        refused.materials[0].transmission = 0.5F;
+        check(rigid_clusters(refused, parts) && parts[0].empty() && !parts[1].empty(),
+              "transmissive submesh is not clustered");
+        refused = sheets;
+        refused.materials[1].blendMode = MaterialBlendMode::Translucent;
+        check(rigid_clusters(refused, parts) && !parts[0].empty() && parts[1].empty(),
+              "non-opaque submesh is not clustered");
+        refused = sheets;
+        refused.materials[0].heightMap = std::make_shared<const VoxelNormalMap>();
+        refused.materials[0].displacementDepthMeters = 0.1F;
+        check(rigid_clusters(refused, parts) && parts[0].empty(),
+              "displaced submesh is not clustered");
+        refused = sheets;
+        refused.indices[0] = static_cast<std::uint32_t>(refused.vertices.size());
+        check(!rigid_clusters(refused, parts), "out-of-range index is refused, not read");
+    }
+
+    // Header-row invariants the transport pass validates before trusting
+    // scene-row offsets.
+    {
+        const auto& rows = sparse.frame();
+        check(rows.size() >= 6, "effects frame has header rows");
+        check(std::uint64_t(rows[1][2]) + 7ULL * rows[3][3] <= rows.size(),
+              "authored lamp rows fit the frame");
+        check(std::uint64_t(rows[2][0]) + 5ULL * rows[2][1] <= rows.size(),
+              "instance rows fit the frame");
+        check(rows[3][3] <= rows[1][3] && rows[2][2] <= rows.size() &&
+              rows[3][2] <= rows.size(), "header offsets fit the frame");
+    }
 
     if (problems == 0) std::cout << "effects scene tests passed\n";
     return problems == 0 ? 0 : 1;

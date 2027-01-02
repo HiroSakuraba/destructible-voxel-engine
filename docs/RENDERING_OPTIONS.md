@@ -16,14 +16,23 @@ build/dve_player.exe --project E:/Skyweaver/rainbow --renderer raysynapse --aa o
 Keep the staged `shaders` folder and `RaySynapse-LICENSE.txt` beside the player.
 The D3D12 pipeline uses the scene camera, light, material factors, a baked
 sky and its reflection map. It shares rigid geometry and streams changes
-to animated vertex ranges. The environment map is baked at startup. Direct-only modes disable its lighting and approximate the visible sky in the DVE resolve. CMake stages a matched pair of DVE shaders, `physical-ray-ps.dxil` and `physical-resolve-ps.dxil`. The build inserts the reflection output code into a build-directory copy of the SDK photometric shader. A missing or ambiguous insertion point fails the build. Keep both shaders with their executable when deploying. The Vulkan cloud,
-crystal, particle and postprocess passes are specific to the Vulkan backend.
+to animated vertex ranges. The environment map is baked at startup. Direct-only modes disable its lighting.
+
+### RaySynapse weather
+
+A weather preset or physical sky selects the atmospheric resolve for raster, raycast shadows and DXR. Try `--look golden-hour --sky physical` or `--look golden-cloud-sea` with `--renderer raysynapse`. Set `DVE_RS_ATMOSPHERE=0` before launch for the cheaper legacy sky. Scenes with neither weather nor a physical sky keep the regular resolve.
+
+The player shares Vulkan's cloud formation selection, density fields, sunlight integration, weather dials and ray march. Three half-float arrays store distance/density, noise and solar depth. The shader interpolates adjacent slices. A sky panorama plus transmittance and in-scattering tables use DVE's atmosphere model. The resolve composites the sun disc, sky, aerial perspective and foreground clouds after reflection history and before display mapping. This keeps moving clouds out of specular history. Direct sun uses weather attenuation.
+
+Wind and growth update frame constants. A different field, sky or aerial table can recreate the D3D12 pipeline, including camera altitude changes across 25 m bands with aerial perspective enabled. Expect extra startup time and possible stalls at those boundaries. The resolve samples at output resolution. Vulkan's cloud history, reduced-resolution pass, weather crossfades, moving ground shadows, rain streaks, lightning, crystals and particles remain separate. The reflection environment does not track the moving clouds.
+
+Keep `physical-ray-ps.dxil`, `physical-resolve-ps.dxil` and `custom-resolve-ps.dxil` together with the matching player. CMake generates a private copy of the SDK transport source for DVE. It supplies weather-only inputs to the D3D12 resolve while leaving the normal scene and ray queries in place. The geometry resolve remains disabled. The build checks the source anchors and stops on an incompatible SDK revision. The external checkout stays unchanged.
 
 The adapter selects UV0 or UV1 per submesh, applies the base texture transform and splits shared vertices where the mappings differ. Pose updates follow the original vertex. One material still shares one UV stream across all its textures. If channel bindings disagree, the first bound map in base colour, opacity, normal, metallic/roughness, emission and occlusion order determines the UV set. DVE triplanar and procedural effects remain separate.
 
 Opacity multiplies albedo alpha. Occlusion, roughness and metalness occupy RGB in the packed linear texture. Its alpha carries emissive intensity. A constant hue can be represented as an RGB peak multiplied by this mask. Texture patterns with changing hue are approximated, and packed channels at different resolutions use nearest texel centres. Unlit materials display the base colour. Emissive materials add glow to their base colour. Clear coat uses the stock RaySynapse coat strength. The stock BRDF still differs from DVE.
 
-Build and run `dve_raysynapse_material_tests` with `DVE_BUILD_TESTS` enabled to check mapping seams, animated vertices, opacity, emission and material flags without creating a GPU device.
+Build and run `dve_raysynapse_material_tests` with `DVE_BUILD_TESTS` enabled to check mapping seams, animated vertices, opacity, emission, material flags and weather formation selection without creating a GPU device.
 
 For windowed screenshots, the native capture API requires an offscreen
 device. DVE draws the last pose once on that device without temporal

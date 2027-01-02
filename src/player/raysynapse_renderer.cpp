@@ -1,5 +1,6 @@
 #include "raysynapse_renderer.hpp"
 #include "raysynapse_material.hpp"
+#include "raysynapse_atmosphere.hpp"
 #include "dve/render/voxel_surface_mesher.hpp"
 #include "dve/render/atmosphere.hpp"
 #include "dve/weather_light.hpp"
@@ -62,6 +63,7 @@ class RaySynapseRenderer final : public IPlayerRenderer {
     using Range = rs::SceneEdit::Range;
     gpu::Config config_{};
     rs::Scene scene_;
+    RayAtmosphere atmosphere_;
     std::unique_ptr<gpu::Pipeline> pipeline_;
     engine::materials::Environment environment_;
     engine::materials::SkyPicture sky_;
@@ -180,12 +182,13 @@ class RaySynapseRenderer final : public IPlayerRenderer {
     gpu::Quality quality() const {
         gpu::Quality result;
         result.photometric = true;
+        result.resolve=atmosphere_.program();
         result.environment = &environment_;
         if (dxr_) result.tracing=gpu::Tracing::required;
         else {
             // In direct mode both backends reconstruct the sky in the
             // DVE resolve without enabling environment lighting.
-            if (!directOnly_) result.sky=&sky_;
+            if (!directOnly_ && !result.resolve) result.sky=&sky_;
             result.rayShadows=rayShadows_;
             if (rayShadows_) {
                 result.sunCascades=4;
@@ -200,6 +203,8 @@ class RaySynapseRenderer final : public IPlayerRenderer {
         const bool dxr=rays && view.environment.pathTraceBounces>0;
         const bool directOnly=view.environment.globalIlluminationMode==GlobalIlluminationMode::Off;
         if (rays!=rayShadows_ || dxr!=dxr_ || directOnly!=directOnly_) pipeline_.reset();
+        const auto* overrideSky=std::getenv("DVE_RS_ATMOSPHERE");
+        if(atmosphere_.prepare(view,!overrideSky || std::strcmp(overrideSky,"0")!=0)) pipeline_.reset();
         directOnly_=directOnly;
         rayShadows_=rays;
         dxr_=dxr;
@@ -329,7 +334,7 @@ public:
             gpu::Lighting light;
             const auto climate=view.weather ? ::rtp::atmo::get_weather_preset(*view.weather) : ::rtp::atmo::WeatherParams{};
             const auto weather=view.weather ? weather_light(*view.weather,env.weather,env.sunDirection,
-                view.weatherSeconds*climate.wind_mps) : WeatherLight{};
+                atmosphere_.program() ? atmosphere_.drift(view.weatherSeconds) : view.weatherSeconds*climate.wind_mps) : WeatherLight{};
             const bool physical=env.skyMode==SkyMode::Physical;
             // Sample the horizon band away from the sun. Keep the sample
             // fixed in world space so a moving view does not reset history.
@@ -367,6 +372,7 @@ public:
             effects.finish.contrast = 1.0F+(view.weather ? std::clamp(climate.cloud_coverage,0.0F,1.0F) : 0.0F);
             effects.finish.saturation = physical ? 1.0F : 0.0F;
             effects.environmentScale = directOnly_ ? 0.0F : 1.0F;
+            atmosphere_.set(view,effects);
             pipeline_->draw(input, light, effects);
             if (rayShadows_ && pipeline_->shadowTechnique()!=gpu::ShadowTechnique::rayTraced)
                 throw std::runtime_error("RaySynapse shadow fallback: "+std::string(pipeline_->rayShadows().reason));

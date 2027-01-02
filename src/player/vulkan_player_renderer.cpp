@@ -9,7 +9,7 @@
 #include "effects_scene.hpp"
 #include "effects_pass.hpp"
 #include "finish_pass.hpp"
-#include "cloud_shapes.hpp"
+#include "cloud_formation.hpp"
 #include "fog_pass.hpp"
 #include "screen_shadow_pass.hpp"
 #include "stencil_shadow_pass.hpp"
@@ -4072,36 +4072,10 @@ private:
                                        preset == WeatherPreset::Lenticular || preset == WeatherPreset::Virga);
     }
     static std::optional<CloudFormation> kind_of(const Sky& sky, float eye) noexcept {
-        using ::rtp::atmo::WeatherPreset;
-        if (!sky.preset || sky.dials.shapes <= 0.5F) return std::nullopt;
-        switch (*sky.preset) {
-            case WeatherPreset::SunsetTower: case WeatherPreset::SilverTower: return CloudFormation::Towers;
-            case WeatherPreset::CloudSea: case WeatherPreset::GoldenCloudSea: return CloudFormation::Sea;
-            case WeatherPreset::Anvil: return CloudFormation::Storm;
-            case WeatherPreset::Lenticular: return CloudFormation::Lenses;
-            case WeatherPreset::Virga: return CloudFormation::Banks;
-            case WeatherPreset::Coastal: case WeatherPreset::Lightning: case WeatherPreset::Asperitas: case WeatherPreset::Mammatus: case WeatherPreset::Nimbostratus:
-                if (eye > ::rtp::atmo::get_weather_preset(*sky.preset).cloud_base_m * sky.dials.height - 400.0F) return CloudFormation::Sea;
-                return std::nullopt;
-            default: return std::nullopt;
-        }
+        return sky.preset ? weather_formation(*sky.preset,sky.dials,eye) : std::nullopt;
     }
     static float cloud_sun_height(const Sky& sky, Float3 toSun) noexcept {
-        using ::rtp::atmo::WeatherPreset; const float real = toSun.y / std::sqrt(std::max(toSun.x * toSun.x + toSun.z * toSun.z, 1.0e-4F));
-        switch (*sky.preset) {
-            case WeatherPreset::SilverTower: return 0.62F;
-            case WeatherPreset::SunsetTower: return 0.24F;
-            case WeatherPreset::CloudSea: case WeatherPreset::GoldenCloudSea: return 0.17F;
-            case WeatherPreset::Anvil: return 0.35F;
-            case WeatherPreset::Virga: return 0.20F;
-            case WeatherPreset::Lenticular: return std::clamp(real, 0.12F, 2.0F);
-            default: return std::clamp(real, 0.25F, 2.0F);
-        }
-    }
-    // The light of these skies stands as high as suits them, wherever the scene's sun is (ShapeSun in shaders/common/sky_shapes.hlsli).
-    static std::array<float, 3> cloud_sun_way(Float3 toSun, float height) noexcept {
-        const float flat = 1.0F / std::sqrt(std::max(toSun.x * toSun.x + toSun.z * toSun.z, 1.0e-6F)), x = toSun.x * flat, z = toSun.z * flat, one = 1.0F / std::sqrt(x * x + z * z + height * height);
-        return {x * one, height * one, z * one};
+        return weather_sun_height(*sky.preset,toSun);
     }
     bool write_shape(std::size_t which, const std::vector<float>& values, std::array<std::uint32_t, 3> size, const char* name, std::string* error) {
         std::vector<std::uint16_t> texels(values.size()); std::transform(values.begin(), values.end(), texels.begin(), [](float v) { return float_to_half(v); });
@@ -4155,7 +4129,7 @@ private:
             if (s.formation != formation) { into_slot(fieldTexels_, slot, field, kCloudFieldAcross, kCloudFieldHigh); s = {formation, {}}; shapesNew = true; }
             const float height = cloud_sun_height(*sky, toSun);
             const std::array<int, 2> light{static_cast<int>(std::lround(std::atan2(toSun.z, toSun.x) * 57.29578F / 3.0F)) + 1000, static_cast<int>(std::lround(std::atan(height) * 57.29578F / 2.0F))};
-            if (s.light != light) { into_slot(sunTexels_, slot, make_cloud_sun(field, cloud_sun_way(toSun, height)), kCloudSunAcross, kCloudSunHigh); s.light = light; lightNew = true; }
+            if (s.light != light) { into_slot(sunTexels_, slot, make_cloud_sun(field, weather_sun_way(toSun, height)), kCloudSunAcross, kCloudSunHigh); s.light = light; lightNew = true; }
         }
         if (!shapesNew && !lightNew) return true;
         device_->before_reuse(); cloudKey_.clear();

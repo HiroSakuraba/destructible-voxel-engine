@@ -11,6 +11,9 @@ float3 viewRay(float2 pixel) {
     return normalize(cross(x-p.x*w,y-p.y*w))*sign(dot(x,cross(y,w)));
 }
 
+#ifdef DVE_ATMOSPHERE
+#include "raysynapse_atmosphere.slang"
+#else
 float cloudHash(float2 uv) {
     float3 v=frac(uv.xyx*float3(.1031,.1030,.0973));
     v+=dot(v,v.yzx+33.33);
@@ -40,6 +43,8 @@ float3 directSky(float3 ray) {
     }
     return sky;
 }
+
+#endif
 
 // RaySynapse stores pre-exposed linear HDR and axial depth in its two
 // history buffers. Keep one fresh observation even at maximum confidence.
@@ -167,10 +172,14 @@ Resolved dveResolve(float4 position:SV_Position) {
             o.history.rgb=min(value,65000.);
         }
     }
+#ifdef DVE_ATMOSPHERE
+    value=atmosphereComposite(value,position.xy,mv.w,sceneColor.Load(int3(pixel,0)).a);
+#else
     if (mv.w==0) {
         float alpha=sceneColor.Load(int3(pixel,0)).a;
         value+=(directSky(viewRay(position.xy))-frame.clear.rgb)*saturate(1-alpha);
     }
+#endif
     float3 c=max(0,value*frame.ambientExposure.w);
     uint op=uint(round(frame.finishTone.y*4));
     float3 mapped=op==0 ? TonemapACES(c) : op==1 ? TonemapReinhard(c) :

@@ -273,7 +273,13 @@ std::vector<float> make_cloud_field(CloudFormation formation, std::uint32_t thre
 
 std::array<float, 4> cloud_storms(std::uint32_t seed) noexcept {
     if (seed == 0U) return {1.0F, -11.5F, -11.8F, 1.5F};
-    Dice dice = dice_of(seed, 97U); const float a = dice(0.0F, 6.2832F), b = a + (dice() < 0.5F ? -1.0F : 1.0F) * dice(1.45F, 2.1F), far = dice(10.6F, 11.6F), other = dice(10.4F, 11.8F); // not opposite: there the block would bring them together
+    // Sequenced one call at a time: raysynapse_atmosphere.slang mirrors this
+    // exact dice order to place the same storms without a constant slot.
+    Dice dice = dice_of(seed, 97U);
+    const float a = dice(0.0F, 6.2832F);
+    const float side = dice() < 0.5F ? -1.0F : 1.0F;
+    const float b = a + side * dice(1.45F, 2.1F); // not opposite: there the block would bring them together
+    const float far = dice(10.6F, 11.6F), other = dice(10.4F, 11.8F);
     return {far * std::cos(a), far * std::sin(a), other * std::cos(b), other * std::sin(b)};
 }
 

@@ -1,0 +1,348 @@
+#include "cycles_renderer.hpp"
+#include "dve/render/linear_resolve.hpp"
+#include "cycles_api.hpp"
+#include "dve/render/atmosphere.hpp"
+#include "dve/render/voxel_surface_mesher.hpp"
+#include "dve/transform.hpp"
+#include "dve/weather_light.hpp"
+#include "../lamp_rows.hpp"
+#include "../env_switch.hpp"
+#include "dve/render/scene_lighting.hpp"
+#include "dve/render/light_kinds.hpp"
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <deque>
+#include <exception>
+#include <filesystem>
+#include <limits>
+#include <memory>
+#include <numbers>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+#ifndef NOMINMAX
+#  define NOMINMAX
+#endif
+#include <windows.h>
+
+namespace dve::player {
+namespace {
+namespace api = dve_cycles;
+api::Vec vec(Float3 p) { return {p.x,p.y,p.z}; }
+int count(std::size_t n) {
+    if (n > std::size_t(std::numeric_limits<int>::max())) throw std::length_error("Cycles scene too large");
+    return static_cast<int>(n);
+}
+
+struct Geometry {
+    std::vector<api::Vertex> vertices;
+    std::vector<api::Material> materials;
+    std::vector<std::uint32_t> shaders;
+
+    std::vector<api::Image> images;
+    std::vector<api::Corner> corners;
+    std::unordered_map<unsigned,int> imageIds;
+
+    api::Map map(const CookedPolygonAsset& m,const PolygonMaterialBinding& b,const PolygonTextureBinding& slot) {
+        if (!slot.texture) return {};
+        const auto& tex=m.textures.at(*slot.texture);
+        auto [i,added]=imageIds.emplace(tex.imageIndex,count(images.size()));
+        if (added) {
+            const auto& im=m.images.at(tex.imageIndex);
+            if (!im.width || !im.height || im.width>65536 || im.height>65536 ||
+                im.rgba8.size()!=std::size_t(im.width)*im.height*4)
+                throw std::runtime_error("Invalid Cycles image dimensions");
+            images.push_back({im.rgba8.data(),count(im.width),count(im.height)});
+        }
+        const auto sampler=tex.samplerIndex ? m.samplers.at(*tex.samplerIndex) : PolygonSampler{};
+        return {i->second,slot.texcoord==1 || b.mapping.mappingMode==MaterialMappingMode::UV1,
+            slot.colorSpace==PolygonTextureColorSpace::Srgb,
+            sampler.wrapS==ImportedWrapMode::ClampToEdge ? 1 : sampler.wrapS==ImportedWrapMode::MirroredRepeat ? 2 : 0,
+            sampler.magFilter==ImportedTextureFilter::Nearest};
+    }
+
+    api::Mesh convert(const CookedPolygonAsset& m,bool textures) {
+        const int indices = count(m.indices.size());
+        if (indices % 3 || std::ranges::any_of(m.indices,[&](auto i){return i>=m.vertices.size();}))
+            throw std::runtime_error("Invalid Cycles triangle indices");
+        vertices.reserve(m.vertices.size());
+        for (const auto& v : m.vertices) vertices.push_back({vec(v.position),vec(v.normal)});
+        for (const auto& p : m.materials) {
+            const auto c = p.baseColor;
+            api::Material a{{c.x,c.y,c.z},vec(p.emissive),p.metallic,p.roughness,c.w,1,-2};
+            if (p.blendMode==MaterialBlendMode::Translucent) a.cutoff=-1;
+            if (p.blendMode==MaterialBlendMode::Masked) a.cutoff=.5F;
+            if (textures && materials.size()<m.materialBindings.size()) {
+                const auto& b=m.materialBindings[materials.size()];
+                if (p.blendMode==MaterialBlendMode::Masked) a.cutoff=b.alphaCutoff;
+                a.base=map(m,b,b.baseColor);
+                a.normal=map(m,b,b.normal);
+                a.normalScale=b.normalScale;
+                a.orm=map(m,b,b.metallicRoughness);
+                a.emissionMap=map(m,b,b.emissive);
+                a.opacity=map(m,b,b.opacity);
+            }
+            materials.push_back(a);
+        }
+        if (materials.empty()) materials.push_back({{.8F,.8F,.8F},{},0,.5F,1,1,-2});
+        shaders.resize(indices/3);
+        for (const auto& s : m.submeshes) {
+            if (s.firstIndex%3 || s.indexCount%3 || s.firstIndex>m.indices.size() ||
+                s.indexCount>m.indices.size()-s.firstIndex || s.materialIndex>=materials.size())
+                throw std::runtime_error("Invalid Cycles material range");
+            std::fill_n(shaders.begin()+s.firstIndex/3,s.indexCount/3,s.materialIndex);
+        }
+        if (!images.empty()) {
+            corners.reserve(indices);
+            for (int i=0;i<indices;++i) {
+                const auto& v=m.vertices[m.indices[i]];
+                const unsigned slot=shaders[i/3];
+                const auto uv=[&](Float2 t) {
+                    if (slot<m.materialBindings.size())
+                        t=transform_texture_coordinates(t,m.materialBindings[slot].mapping.baseTransform);
+                    return api::UV{t.x,t.y};
+                };
+                corners.push_back({{uv(v.texcoord),uv(v.texcoord1)},
+                    {v.tangent.x,v.tangent.y,v.tangent.z},v.tangent.w});
+            }
+        }
+        return {vertices.data(),m.indices.data(),shaders.data(),materials.data(),
+                count(vertices.size()),indices/3,count(materials.size()),corners.data(),images.data(),count(images.size())};
+    }
+};
+
+bool enabled(const char* key) {
+    bool valid=true;
+    const bool on=env_toggle(key,true,&valid);
+    if (!valid) throw std::runtime_error(std::string(key)+" expects 1 or 0");
+    return on;
+}
+
+std::vector<api::Light> localLights(const RenderEnvironment& e,const render::PolygonCamera& camera) {
+    std::vector<api::Light> result;
+    if (!enabled("DVE_CYCLES_LIGHTS")) return result;
+    constexpr float pi=std::numbers::pi_v<float>;
+    for (const auto& light : e.lights) {
+        using K=SceneLightKind;
+        const auto k=light.kind;
+        const bool area=k==K::Quad || k==K::Disc;
+        const float energy=light.intensity*render::candle_light_multiplier(light,e.lightingTimeSeconds);
+        const float outer=std::clamp(light.outerConeRadians,0.001F,pi*.5F);
+        const float smooth=(std::cos(light.innerConeRadians)-std::cos(outer))/std::max(.000001F,1-std::cos(outer));
+        api::Light l{k==K::Quad ? api::Kind::Quad : k==K::Disc ? api::Kind::Disc :
+                     k==K::Spot ? api::Kind::Spot : api::Kind::Point,
+                     vec(light.positionMeters),vec(light.direction),vec(light.edgeU),vec(light.edgeV),
+                     vec(multiply(light.color,energy*pi*(area?1.F:4.F))),
+                     2*outer,std::clamp(smooth,0.F,1.F),k==K::Candle ? .015F : 0.F};
+        result.push_back(l);
+        if (area && light.twoSided) {
+            l.direction=vec(multiply(light.direction,-1));
+            result.push_back(l);
+        }
+    }
+    const auto addLamp=[&](const RenderEnvironment::Lamp& l) {
+        if (!(l.strength>0)) return;
+        const auto r=lamp_rows(l,camera.position,normalize(subtract(camera.target,camera.position)));
+        const auto angle=lamp_spot_angle(r[7]);
+        result.push_back({angle ? api::Kind::Spot : api::Kind::Point,
+            {r[0],r[1],r[2]},{r[4],r[5],r[6]},{},{},
+            vec(multiply(l.color,4*pi*pi*l.strength*r[11]*r[11])),
+            angle.value_or(0.F),.25F,l.radiusMeters});
+    };
+    addLamp(e.lamp);
+    for (const auto& more : e.moreLamps) addLamp(more.lamp);
+    return result;
+}
+
+api::Clouds clouds(const PlayerRenderView& view) {
+    using ::rtp::atmo::WeatherPreset;
+    if (!view.weather || !enabled("DVE_CYCLES_CLOUDS")) return {};
+    const auto preset=*view.weather;
+    const auto w=::rtp::atmo::get_weather_preset(preset);
+    const auto& d=view.environment.weather;
+    const float cover=std::clamp(w.cloud_coverage*d.cover,0.F,1.F);
+    if (cover<=0 || d.density<=0) return {};
+    const bool sea=preset==WeatherPreset::CloudSea || preset==WeatherPreset::GoldenCloudSea;
+    const float base=w.cloud_base_m*d.height;
+    const float height=std::clamp(base*.65F,400.F,2200.F);
+    // Cycles evaluates the density in local metres. Translating the boundary
+    // advects the entire cloud field without re-uploading the shader graph.
+    const float requested=view.environment.cloudSteps;
+    const float steps=requested>0 ? std::clamp(requested,4.F,256.F) : 24.F;
+    return {sea ? -height*1.15F : base,height,sea ? .575F-.16F*cover : .63F-cover*.25F,
+            32.F*d.density*std::exp2(d.darkness-1)/height,1.4F/height,
+            float(std::fmod(view.weatherSeconds*w.wind_mps*d.wind+weather_seed_meters(d),16000.)),steps};
+}
+
+struct Snapshot {
+    bool textures=enabled("DVE_CYCLES_TEXTURES");
+    std::deque<CookedPolygonAsset> voxels;
+    std::deque<Geometry> data;
+    std::unordered_map<const CookedPolygonAsset*,int> cache;
+    std::vector<api::Mesh> meshes;
+    std::vector<api::Instance> instances;
+
+    void addObject(const GameRenderObject& o, PlayerRenderStats& stats) {
+        if (!o.enabled) return;
+        const auto* mesh = o.polygon;
+        if (o.kind==GameGeometryKind::Voxel && o.voxels) {
+            render::VoxelSurfaceMeshOptions settings;
+            settings.objectId = o.id;
+            const auto scale = o.voxelSizeMeters>0 ? o.voxelSizeMeters : kDefaultMetersPerVoxel;
+            settings.cellSizeMeters = multiply(o.voxelScale,scale);
+            auto& cooked = voxels.emplace_back();
+            std::string error;
+            if (!render::build_voxel_surface_mesh(*o.voxels,o.materials,settings,cooked,nullptr,&error))
+                throw std::runtime_error(error);
+            if (textures) (void)render::bind_voxel_texture_maps(cooked);
+            mesh = &cooked;
+            ++stats.voxelInstances;
+        } else if (o.kind==GameGeometryKind::Polygon && mesh) {
+            ++stats.polygonInstances;
+        } else return;
+        if (mesh->indices.empty()) return;
+        auto [it,fresh] = cache.emplace(mesh,count(meshes.size()));
+        if (fresh) meshes.push_back(data.emplace_back().convert(*mesh,textures));
+        const auto q = normalize(o.transform.rotation);
+        instances.push_back({it->second,vec(rotate(q,{1,0,0})),vec(rotate(q,{0,1,0})),
+                            vec(rotate(q,{0,0,1})),vec(o.transform.position)});
+    }
+};
+
+// The module and its SYCL worker runtime stay loaded for the process lifetime.
+// Resolve only beside the running player, independent of the game directory.
+struct Plugin { api::Render draw; api::Destroy destroy; };
+Plugin loadPlugin() {
+    static const auto render = [] {
+        std::wstring exe(32768,L'\0');
+        const DWORD n = GetModuleFileNameW(nullptr,exe.data(),static_cast<DWORD>(exe.size()));
+        if (!n || n>=exe.size()) throw std::runtime_error("Cannot locate DVE player");
+        exe.resize(n);
+        const auto path = std::filesystem::path(exe).parent_path()/L"cycles"/L"dve_cycles.dll";
+        auto dll = LoadLibraryExW(path.c_str(),nullptr,
+            LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32 | LOAD_LIBRARY_SEARCH_APPLICATION_DIR);
+        if (!dll) {
+            const auto code = GetLastError();
+            throw std::runtime_error("Cannot load cycles/dve_cycles.dll or its runtime dependencies (Windows "+
+                                     std::to_string(code)+"). See docs/CYCLES.md");
+        }
+        const auto proc = GetProcAddress(dll,"dve_cycles_render_v3");
+        const auto destroy = GetProcAddress(dll,"dve_cycles_destroy_v3");
+        if (!proc || !destroy) {
+            // The static stays uninitialized, so every render retries the
+            // load; do not pin the bad module (and bump its refcount) each time.
+            FreeLibrary(dll);
+            throw std::runtime_error("Incompatible Cycles plugin version");
+        }
+        return Plugin{reinterpret_cast<api::Render>(proc),reinterpret_cast<api::Destroy>(destroy)};
+    }();
+    return render;
+}
+
+class CyclesRenderer final : public IPlayerRenderer {
+    IFrameBlitter* blitter_;
+    Rgba8Image image_;
+    std::vector<float> pixels_;
+    PlayerRenderStats stats_{};
+    std::string adapter_;
+    bool ready_{};
+    unsigned bounces_;
+    bool denoise_;
+    void* state_{};
+    api::Destroy destroy_{};
+public:
+    CyclesRenderer(IFrameBlitter* blitter,unsigned bounces,bool denoise)
+        : blitter_(blitter),bounces_(bounces),denoise_(denoise) {}
+    ~CyclesRenderer() override { if (state_) destroy_(state_); }
+    std::string_view name() const noexcept override { return "cycles"; }
+    PlayerBenchmarkInfo benchmark_info() const override {return {adapter_,true,true,false,false};}
+    bool resize(std::uint32_t w,std::uint32_t h,std::string* error) override {
+        if (!w || !h || w>8192 || h>8192) {
+            if (error) *error="Cycles size must be between 1x1 and 8192x8192";
+            return false;
+        }
+        ready_=false;
+        image_.width=w;
+        image_.height=h;
+        image_.pixels.resize(std::size_t(w)*h*4);
+        pixels_.resize(image_.pixels.size());
+        return true;
+    }
+    bool render(const PlayerRenderView& view,std::string* error) override {
+        const auto start=std::chrono::steady_clock::now();
+        ready_=false;
+        stats_={};
+        try {
+            const auto plugin=loadPlugin();
+            destroy_=plugin.destroy;
+            if (state_ && !enabled("DVE_CYCLES_PERSIST")) {
+                destroy_(state_);
+                state_=nullptr;
+            }
+            Snapshot snapshot;
+            for (const auto& o : view.objects) snapshot.addObject(o,stats_);
+            auto e=view.environment;
+            const auto& camera=view.camera;
+            // Always: use_light also settles sun/sky for the light kind, so
+            // DVE_CYCLES_LIGHTS=0 drops local lamps without restoring day.
+            render::use_light(e);
+            const auto lights=localLights(e,camera);
+            const auto* device=std::getenv("DVE_CYCLES_DEVICE");
+            const std::string_view mode=device ? device : "oneapi";
+            if (mode!="cpu" && mode!="oneapi") throw std::runtime_error("DVE_CYCLES_DEVICE must be oneapi or cpu");
+            const auto weather=view.weather ? weather_light(*view.weather,e.weather,e.sunDirection,0) : WeatherLight{};
+            const auto sky=e.skyMode==SkyMode::Physical ? render::sky_radiance(e,{0,1,0}) : e.skyColor;
+            api::Frame f{
+                count(image_.width),count(image_.height),count(std::max(1U,e.pathTraceSamples)),count(bounces_),
+                vec(camera.position),vec(camera.target),vec(camera.up),camera.verticalFieldOfViewRadians,
+                camera.nearPlane,camera.farPlane,vec(multiply(sky,weather.sky)),vec(normalize(e.sunDirection)),
+                vec(multiply(render::sun_irradiance(e),weather.sun*std::numbers::pi_v<float>)),
+                2*e.shadowSoftnessRadians,snapshot.meshes.data(),snapshot.instances.data(),
+                count(snapshot.meshes.size()),count(snapshot.instances.size()),mode=="cpu",denoise_,
+                lights.data(),count(lights.size()),clouds(view)};
+            char message[512]{};
+            api::Stats update{};
+            if (!plugin.draw(&state_,&f,pixels_.data(),&update,message,sizeof(message)))
+                throw std::runtime_error(message);
+            if (env_is_one("DVE_RENDER_AUDIT")) {
+                int images=0;
+                for (auto& mesh : snapshot.meshes) images+=mesh.imageCount;
+                std::fprintf(stderr,"cycles-stats reuse=%d moved=%d deformed=%d images=%d lights=%d clouds=%d clip=%.1f base=%.1f\n",
+                    update.reused,update.moved,update.deformed,images,f.lightCount,int(f.clouds.density>0),f.farClip,f.clouds.base);
+            }
+            if (adapter_!=message) {
+                adapter_=message;
+                std::fprintf(stderr,"Cycles 5.3 adapter=%s device=%s samples=%d bounces=%d denoise=%s polygons=%llu voxels=%llu meshes=%d\n",
+                    message,f.cpu?"cpu":"oneapi",f.samples,f.bounces,f.denoise?"oidn":"off",
+                    static_cast<unsigned long long>(stats_.polygonInstances),
+                    static_cast<unsigned long long>(stats_.voxelInstances),f.meshCount);
+            }
+            const auto done=std::chrono::steady_clock::now();
+            stats_.renderMilliseconds=std::chrono::duration<double,std::milli>(done-start).count();
+            ready_=render::resolve_bottom_up_rgba(pixels_,image_.width,image_.height,
+                e.exposure>0 ? e.exposure : 1.F,e.tonemapOperator,image_.pixels,error);
+            stats_.resolveMilliseconds=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-done).count();
+            return ready_;
+        } catch (const std::exception& ex) {
+            if (error) *error=ex.what();
+            return false;
+        }
+    }
+    bool present(std::string* error) override {
+        return ready_ && (!blitter_ || blitter_->blit(image_,error));
+    }
+    const Rgba8Image* readback() const noexcept override {return ready_ ? &image_ : nullptr;}
+    PlayerRenderStats last_stats() const noexcept override {return stats_;}
+};
+} // namespace
+std::unique_ptr<IPlayerRenderer> make_cycles_renderer(IFrameBlitter* blitter,unsigned bounces,bool denoise) {
+    return std::make_unique<CyclesRenderer>(blitter,bounces,denoise);
+}
+} // namespace dve::player

@@ -361,7 +361,9 @@ inline constexpr FormatFeatureFlags FormatFeatureSampledImageBit = 0x00000001U;
 inline constexpr FormatFeatureFlags FormatFeatureStorageImageBit = 0x00000002U;
 inline constexpr FormatFeatureFlags FormatFeatureStorageImageAtomicBit = 0x00000004U;
 inline constexpr FormatFeatureFlags FormatFeatureColorAttachmentBit = 0x00000080U;
+inline constexpr FormatFeatureFlags FormatFeatureColorAttachmentBlendBit = 0x00000100U;
 inline constexpr FormatFeatureFlags FormatFeatureDepthStencilAttachmentBit = 0x00000200U;
+inline constexpr FormatFeatureFlags FormatFeatureSampledImageFilterLinearBit = 0x00001000U;
 
 struct ApplicationInfo {
     StructureType sType;

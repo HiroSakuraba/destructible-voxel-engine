@@ -59,6 +59,7 @@ std::span<const std::byte> player_rc_cascade_ps() noexcept { return {}; }
 std::span<const std::byte> player_rc_gather_ps() noexcept { return {}; }
 std::span<const std::byte> player_gi_temporal_ps() noexcept { return {}; }
 std::span<const std::byte> player_gi_upsample_ps() noexcept { return {}; }
+std::span<const std::byte> player_gi_half_ps() noexcept { return {}; }
 std::span<const std::byte> player_split_rc_surface_cs() noexcept { return {}; }
 std::span<const std::byte> player_split_rc_trace_cs() noexcept { return {}; }
 std::span<const std::byte> player_split_rc_upsample_cs() noexcept { return {}; }

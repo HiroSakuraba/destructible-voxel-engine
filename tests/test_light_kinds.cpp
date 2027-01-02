@@ -1,4 +1,5 @@
 #include "dve/render/light_kinds.hpp"
+#include "../src/player/lamp_rows.hpp"
 
 #include <cmath>
 #include <cstdlib>
@@ -78,5 +79,15 @@ int main() {
     }
     wrong = {}; wrong.gemLight = 9.0F; require(!wrong.validate(), "light through gems has an end"); wrong = {}; wrong.gemLightTexels = 32U; require(!wrong.validate(), "too few texels for light through gems"); wrong = {}; wrong.gemLight = 0.0F; wrong.gemLightTexels = 512U; require(wrong.validate(), "black shadows of gems are allowed");
     wrong = {}; wrong.fieldShadowMeters = -1.0F; require(!wrong.validate(), "field shadows have a length"); wrong = {}; wrong.fieldCellMeters = 0.0F; require(!wrong.validate(), "cells have a size"); wrong = {}; wrong.blobShadows = 2.0F; require(!wrong.validate(), "spots are at most black");
+    { // A wide lamp cone is still a spot (clamped to a hemisphere); only the
+      // -1 sentinel (cone >= 179 degrees) is omni.
+        using dve::player::lamp_spot_angle;
+        const float pi = 3.14159265F;
+        require(!lamp_spot_angle(-1.0F), "omni sentinel has no spot angle");
+        require(lamp_spot_angle(0.0F) == pi, "90 degree cone is a hemisphere spot");
+        require(lamp_spot_angle(-0.5F) == pi, "120 degree cone clamps to a hemisphere");
+        const auto narrow = lamp_spot_angle(0.5F);
+        require(narrow && std::abs(*narrow - 2.0F * pi / 3.0F) < 1.0e-5F, "60 degree cone keeps its angle");
+    }
     std::cout << "dve_light_kinds_tests PASS\n";
 }

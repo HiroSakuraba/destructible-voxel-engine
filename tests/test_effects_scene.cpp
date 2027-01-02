@@ -341,6 +341,20 @@ int main() {
         check(env_is_one("DVE_GPU_CULL"), "1 enables GPU culling");
         set_env("DVE_TRANSPORT_BENCH_DIR", "0");
         check(env_nonempty("DVE_TRANSPORT_BENCH_DIR"), "bench dir is a path, 0 counts");
+        // Strict toggles: unset takes the fallback, 1/0 decide, and a typo
+        // reports invalid instead of silently flipping the feature.
+        set_env("DVE_GPU_CULL", "");
+        bool valid = false;
+        check(env_toggle("DVE_GPU_CULL", true, &valid) && valid, "unset toggle takes fallback");
+        check(!env_toggle("DVE_GPU_CULL", false, &valid) && valid, "unset toggle takes off fallback");
+        set_env("DVE_GPU_CULL", "1");
+        check(env_toggle("DVE_GPU_CULL", false, &valid) && valid, "1 toggle is on");
+        set_env("DVE_GPU_CULL", "0");
+        check(!env_toggle("DVE_GPU_CULL", true, &valid) && valid, "0 toggle is off");
+        for (const char* value : {"false", "off", "2", "yes"}) {
+            set_env("DVE_GPU_CULL", value);
+            check(env_toggle("DVE_GPU_CULL", true, &valid) && !valid, "typo toggle is invalid");
+        }
         set_env("DVE_TRANSPORT", savedTransport);
         set_env("DVE_GPU_CULL", savedCull);
         set_env("DVE_TRANSPORT_BENCH_DIR", savedBench);

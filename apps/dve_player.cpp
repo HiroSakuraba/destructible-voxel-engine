@@ -58,6 +58,9 @@
 #include "dve/rtp_plugin.hpp"
 #endif
 #include "dve/player/player_renderer.hpp"
+#if defined(DVE_PLAYER_HAVE_CYCLES)
+#include "../src/player/cycles/cycles_renderer.hpp"
+#endif
 #include "prism_gallery.hpp"
 #include "forge_front.hpp"
 #include "dve/player/stream_placements.hpp"
@@ -204,7 +207,9 @@ window / rendering
   --render-size WxH         CPU render resolution (default 480x270 x settings renderScale)
   --render-scale f          render at window size x f instead of a fixed size
   --threads N               CPU render threads (0 = all cores, default)
-  --renderer cpu|vulkan|raysynapse   renderer backend (default cpu). RaySynapse: optional Windows D3D12;
+  --renderer cpu|vulkan|raysynapse|cycles   renderer backend (default cpu)
+                            cycles uses the optional Windows Cycles 5.3 plugin for offline renders
+                            DVE_CYCLES_DEVICE=oneapi (default) or cpu
                             DVE_VULKAN_VALIDATION=1 enables the Khronos validation layer
   --draw-hidden             vulkan: also draw what neither the camera nor a shadow map can see (same picture;
                             to measure what leaving it out saves)
@@ -278,6 +283,7 @@ window / rendering
   --film-material SLOT      restrict film to this material index (default all)
   --camera-profile FILE     Forge vertical field of view and RGB response (Vulkan)
   --exposure x              with --vegetation: brightness of the picture (default 1)
+  --denoise intel|off       cycles: Intel Open Image Denoise or raw samples (default off)
   --denoise temporal        RaySynapse motion-compensated HDR filtering, independent of --aa
   --denoise simple|intel|vulkan|off  vulkan: what clears grain and jagged edges: DVE's own mixing of frames,
                             Open Image Denoise 3 via SYCL (intel) or Vulkan (vulkan; docs/IMAGE_DENOISER.md), or nothing
@@ -287,7 +293,7 @@ window / rendering
   --shadow-distance m --shadow-resolution n   vulkan: reach and texels of the sun's shadow maps
   --ibl split-sum|she       vulkan: glossy reflection model (default split-sum;
                              SHE fits asynchronously, fallback for sharp surfaces)
-  --weather NAME            Vulkan skies (default off): calm, breeze, rain, storm,
+  --weather NAME            Vulkan or Cycles skies (default off): calm, breeze, rain, storm,
                             cirrus, dusk, highlands, coastal, cumulus, anvil,
                             lightning, altocumulus, iridescent, nacreous, sunset-tower,
                             silver-tower, cloud-sea, golden-cloud-sea, asperitas,
@@ -323,7 +329,8 @@ window / rendering
   --path-bounces N          override scene path depth (0..8, use reference quality)
   --path-samples N          override paths per pixel (1..256)
   --quality fast|balanced|reference   lighting cost (default fast: hard shadows,
-                            ambient GI; reference = scene environment unchanged)
+                            ambient GI; reference keeps scene lighting and uses
+                            Detail precision for Vulkan clouds and temporal AA)
   --headless                no window at all (render + readback only)
   --no-audio                do not open an audio device
   --no-script               do not run the Lua startup script
@@ -375,6 +382,7 @@ struct Options {
     float inverseVoxelPixels{};
     std::vector<LaserEmitter> lasers;
     bool raysynapse{};
+    bool cycles{};
     bool vsync{true};
     std::filesystem::path vegetation{}, plantStore{};
     std::filesystem::path bakedShadows{}; // kept there between runs
@@ -527,8 +535,12 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
                 return bad("--quality must be fast, balanced or reference");
             options.qualityGiven = true;
         } else if (argument == "--renderer") {
-            if (!(v = value()) || (*v != "cpu" && *v != "vulkan" && *v != "raysynapse"))
-                return bad("--renderer must be cpu, vulkan or raysynapse");
+            if (!(v = value()) || (*v != "cpu" && *v != "vulkan" && *v != "raysynapse" && *v != "cycles"))
+                return bad("--renderer must be cpu, vulkan, raysynapse or cycles");
+            options.cycles = *v == "cycles";
+#if !defined(DVE_PLAYER_HAVE_CYCLES)
+            if (options.cycles) return bad("--renderer cycles needs a Windows build");
+#endif
 #if !defined(DVE_PLAYER_HAVE_RAYSYNAPSE)
             if (*v == "raysynapse") return bad("RaySynapse requires a Windows build with RAYSYNAPSE_ROOT");
 #endif
@@ -900,7 +912,7 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
         if (!options.qualityGiven) options.quality = CpuRenderQuality::Balanced;
         if (!options.antiAliasing && options.vulkan) options.antiAliasing = true;
     }
-    if (options.rayShadows && !options.raysynapse && !options.vulkan)
+    if (options.rayShadows && !options.raysynapse && !options.vulkan && !options.cycles)
         return bad("--ray-shadows requires a GPU renderer");
     if (options.caustics!=CausticMode::Project && !options.vulkan) return bad("--caustics needs --renderer vulkan");
     if (!options.front.empty() && (options.gallery || !options.vegetation.empty())) return bad("Choose only one preview scene");
@@ -911,11 +923,16 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
     if (options.inverseVoxelPixels>0 && !options.vulkan) return bad("--voxel-lod needs --renderer vulkan");
     if ((options.r3v || options.causticFog || options.gallery) && !options.vulkan) return bad("--r3v needs --renderer vulkan");
     if (options.halfResolutionClouds && !options.vulkan) return bad("--cloud-resolution half needs --renderer vulkan");
-    if (options.pathBounces.value_or(0U) && options.quality == CpuRenderQuality::Fast)
+    if (options.pathBounces.value_or(0U) && !options.cycles && options.quality == CpuRenderQuality::Fast)
         return bad("--path-bounces needs --quality balanced or reference");
-    if (options.cloudSteps && !options.vulkan) return bad("--cloud-steps needs --renderer vulkan");
-    if ((options.weather.value_or(0U) != 0U || !options.weatherDials.empty()) && !options.vulkan) return bad("--weather needs --renderer vulkan");
-    if (options.denoise=="temporal") {
+    if (options.cloudSteps && !options.vulkan && !options.cycles) return bad("--cloud-steps needs Vulkan or Cycles");
+    if ((options.weather.value_or(0U) != 0U || !options.weatherDials.empty()) && !options.vulkan && !options.cycles) return bad("--weather needs Vulkan or Cycles");
+    if (options.cycles) {
+        if (!options.denoise.empty() && options.denoise!="off" && options.denoise!="intel")
+            return bad("Cycles supports --denoise intel or off");
+        if (options.giMode!="ambient" && options.giMode!="off")
+            return bad("Cycles uses path tracing. Choose --gi ambient or off");
+    } else if (options.denoise=="temporal") {
         if (!options.raysynapse) return bad("--denoise temporal needs --renderer raysynapse");
     } else if (!options.denoise.empty() && !options.vulkan && !(options.raysynapse && options.denoise=="off"))
         return bad("This denoiser needs --renderer vulkan");
@@ -1471,6 +1488,12 @@ int run(int argc, char** argv, rainbow::Trial* trial = nullptr) {
                              options.writeReference || options.screenshot;
         renderer = make_raysynapse_renderer(options.headless ? nullptr : native.window, shaders,
                                             options.vsync, options.antiAliasing.value_or(false), options.denoise=="temporal", capture, placements.instances);
+    }
+#endif
+#if defined(DVE_PLAYER_HAVE_CYCLES)
+    if (options.cycles) {
+        renderer = make_cycles_renderer(blitter.get(),options.giMode=="off" ? 0U : options.pathBounces.value_or(4U),
+                                        options.denoise=="intel");
     }
 #endif
     if (!renderer) {

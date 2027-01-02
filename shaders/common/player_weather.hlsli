@@ -6,7 +6,9 @@ float WeatherHash(float3 cell) {
 }
 
 #include "cloud_shade.hlsli"
+#ifndef DVE_CLOUDS_ONLY
 #include "rain_shelter.hlsli"
+#endif
 
 // How many steps a ray takes through a cloud: the dial, or what the sky was drawn for.
 int CloudSteps(int own) { return gClouds.x >= 1.0 ? int(gClouds.x) : own; }
@@ -124,6 +126,7 @@ float3 CloudsBefore(float3 scene, float3 ray, float distanceM, float2 pixel) {
     return scene * clouds.w + clouds.rgb;
 }
 
+#ifndef DVE_CLOUDS_ONLY
 // Does rain fall through this place, or does something hang over it?
 float RainFalls(float3 p) {
     float2 at; float depth, edge; float4 tile;
@@ -187,3 +190,4 @@ float3 RainView(float3 color, float3 ray, float distanceM) {
     }
     return lerp(color,veil*2.4+0.12*daylight,saturate(drops*0.82));
 }
+#endif

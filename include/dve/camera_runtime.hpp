@@ -323,6 +323,8 @@ public:
     [[nodiscard]] std::string serialize_state() const;
     [[nodiscard]] bool restore_state(std::string_view text, std::string* error = nullptr);
     void set_reduced_motion(bool reduced) noexcept;
+    // Per-player policy stays independent of scripted camera state and saves.
+    void set_output_limits(std::uint32_t mask) noexcept { outputLimits_=mask; }
     [[nodiscard]] bool set_accessibility(CameraAccessibilitySettings settings,
                                          std::string* error = nullptr);
     [[nodiscard]] const CameraAccessibilitySettings& accessibility() const noexcept {
@@ -351,6 +353,7 @@ private:
     };
     std::map<CameraViewportId, ViewportState> viewports_;
     CameraAccessibilitySettings accessibility_{};
+    std::uint32_t outputLimits_{};
     bool reducedMotion_{};
 };
 

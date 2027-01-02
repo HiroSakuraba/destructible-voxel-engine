@@ -26,7 +26,8 @@ namespace {
 
 int usage(const char* message = nullptr) {
     if (message) std::cerr << "dve_export_scene: " << message << '\n';
-    std::cerr << "usage: dve_export_scene <scene.dvescene> <out.dvoxscene.json> "
+    std::cerr << "usage: dve_export_scene --build-profile <project-root>\n"
+                 "       dve_export_scene <scene.dvescene> <out.dvoxscene.json> "
                  "[--materials <file.dvematerials>] [--objects-dir <dir>] [--name <name>] "
                  "[--project-root <dir>] [--game-settings-output <file>] [--gabor-opacity <0..1>] [--strict] [--quiet]\n";
     return 2;
@@ -35,6 +36,29 @@ int usage(const char* message = nullptr) {
 } // namespace
 
 int main(int argc, char** argv) {
+    if(argc==3 && std::string_view(argv[1])=="--build-profile") {
+        const std::filesystem::path project=argv[2];
+        if(!std::filesystem::is_directory(project)) return usage("expected a project directory");
+        auto registry=dve::editor::EditorSettingsRegistry::make_default();
+        const auto path=project/".dve/project/editor_settings.txt";
+        std::string error;
+        if(std::filesystem::exists(path) &&
+           !registry.load_scope_file(dve::editor::SettingScope::Project,path,&error)) {
+            std::cerr<<"invalid project settings: "<<error<<'\n';
+            return 1;
+        }
+        // These strings are validated enum tokens, never paths or user commands.
+        const dve::editor::RuntimeSettingsReader s(registry);
+        std::cout << std::boolalpha
+            << "{\"configuration\":\"" << s.get<std::string>("build.configuration")
+            << "\",\"target\":\"" << s.get<std::string>("build.target")
+            << "\",\"geometry\":\"" << s.get<std::string>("geometry.mode")
+            << "\",\"headless\":" << s.get<bool>("build.headless")
+            << ",\"sanitizers\":" << s.get<bool>("build.sanitizers")
+            << ",\"oracles\":" << s.get<bool>("build.deterministic_oracles")
+            << ",\"verify\":" << s.get<bool>("build.verify_dependencies") << "}\n";
+        return std::cout ? 0 : 1;
+    }
     std::filesystem::path input;
     std::filesystem::path output;
     std::filesystem::path materialsPath;

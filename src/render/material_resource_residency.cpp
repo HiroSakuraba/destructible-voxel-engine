@@ -58,6 +58,7 @@ bool MaterialResourceResidency::destroy_asset_resources(std::uint64_t assetConte
             const auto shared = shared_.find(content->second); contents_.erase(content);
             if (shared != shared_.end()) {
                 if (--shared->second.users != 0U) { it = images_.erase(it); continue; } // another model still shows it
+                stats_.residentImageBytes-=shared->second.image.bytes;
                 shared_.erase(shared);
             }
         }
@@ -164,6 +165,15 @@ bool MaterialResourceResidency::ensure_image(const CookedPolygonAsset& asset,
     std::string local;
     const auto chain=generate_texture_mips(image, interpretation==MaterialImageInterpretation::Normal,
                                           interpretation==MaterialImageInterpretation::SrgbColor);
+    // Count only newly created interpretations. Shared content was resolved above.
+    auto available=samplerPolicy_.imageBudgetBytes-stats_.residentImageBytes;
+    for(const auto& level:chain.levels) {
+        if(level.rgba8.size()>available) {
+            set_error(error,"material texture budget exhausted before GPU allocation");
+            return false;
+        }
+        available-=level.rgba8.size();
+    }
     rhi::TextureDesc desc;
     desc.format = interpretation==MaterialImageInterpretation::SrgbColor
         ? rhi::TextureFormat::RGBA8Srgb : rhi::TextureFormat::RGBA8Unorm;
@@ -203,6 +213,7 @@ bool MaterialResourceResidency::ensure_image(const CookedPolygonAsset& asset,
     ++stats_.imagesUploaded;
     stats_.mipLevelsUploaded+=desc.mipLevels;
     stats_.imageBytesUploaded+=created.bytes;
+    stats_.residentImageBytes+=created.bytes;
     return true;
 }
 
@@ -315,7 +326,6 @@ MaterialResourceResidencyStats MaterialResourceResidency::stats() const noexcept
     result.retainedAssetCount = assetReferences_.size();
     result.imageResourceCount = images_.size();
     result.samplerResourceCount = samplers_.size();
-    for(const auto& [key,shared]:shared_){(void)key;result.residentImageBytes+=shared.image.bytes;}
     for (const auto& [asset, references] : assetReferences_) {
         (void)asset;
         result.assetReferenceCount += references;
@@ -331,6 +341,7 @@ void MaterialResourceResidency::clear() noexcept {
         if (resource.texture) (void)device_.destroy_texture(resource.texture, nullptr);
     }
     images_.clear(); contents_.clear(); shared_.clear();
+    stats_.residentImageBytes=0;
     for (auto& [key, shared] : sharedSamplers_) {
         (void)key;
         if (shared.sampler) (void)device_.destroy_sampler(shared.sampler, nullptr);

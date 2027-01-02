@@ -88,6 +88,9 @@ bool GameSettings::validate(std::string* error) const {
     if (width < 640 || height < 480 || width > 16384 || height > 16384) return fail("display resolution is outside supported limits");
     if (frameRateLimit < 30 || frameRateLimit > 1000) return fail("frame-rate limit is invalid");
     if (localPlayerCount == 0U || localPlayerCount > 4U) return fail("local player count is invalid");
+    if (cameraLimits>15) return fail("invalid camera limits");
+    if (textureBudgetMiB < 64 || textureBudgetMiB > 32768 ||
+        brickBudget < 1024 || brickBudget > 16777216) return fail("invalid render residency budget");
     if (!std::isfinite(renderScale) || renderScale < 0.25F || renderScale > 2.0F) return fail("render scale is invalid");
     if (!std::isfinite(polygonLodBias) || polygonLodBias < -4.0F || polygonLodBias > 4.0F) return fail("polygon LOD bias is invalid");
     if (std::string problem; !validate_weather(weather, &problem)) return fail(problem);
@@ -111,6 +114,9 @@ std::string GameSettings::serialize() const {
     std::ostringstream out;
     out << "DVE_GAME_SETTINGS=2\n" << "width=" << width << "\nheight=" << height
         << "\nframeRateLimit=" << frameRateLimit << "\npreferredDisplayId=" << preferredDisplayId
+        << "\nrender.texture_budget_mb=" << textureBudgetMiB << "\nvoxel.brick_budget=" << brickBudget
+        << "\ncameraLimits=" << cameraLimits
+        << "\nscaleToWindow=" << scaleToWindow
         << "\nlocalPlayerCount=" << localPlayerCount << "\nrenderScale=" << renderScale
         << "\nmasterVolume=" << masterVolume << "\neffectsVolume=" << effectsVolume
         << "\nmusicVolume=" << musicVolume << "\nfieldOfViewDegrees=" << fieldOfViewDegrees
@@ -145,6 +151,9 @@ std::optional<GameSettings> GameSettings::parse(std::string_view text, std::stri
     };
     if (!number("width", result.width) || !number("height", result.height) || !number("frameRateLimit", result.frameRateLimit) ||
         !number("preferredDisplayId", result.preferredDisplayId) || !number("localPlayerCount", result.localPlayerCount) ||
+        !number("cameraLimits", result.cameraLimits) ||
+        !number("render.texture_budget_mb", result.textureBudgetMiB) ||
+        !number("voxel.brick_budget", result.brickBudget) || !boolean("scaleToWindow", result.scaleToWindow) ||
         !number("renderScale", result.renderScale) || !number("masterVolume", result.masterVolume) ||
         !number("effectsVolume", result.effectsVolume) || !number("musicVolume", result.musicVolume) ||
         !number("fieldOfViewDegrees", result.fieldOfViewDegrees) || !number("mouseSensitivity", result.mouseSensitivity) ||

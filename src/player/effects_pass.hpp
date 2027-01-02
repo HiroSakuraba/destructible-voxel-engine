@@ -65,8 +65,10 @@ private:
     std::uint64_t revision_{}, historyRevision_{};
     rhi::BindGroupHandle group_{}, display_{};
     rhi::BufferHandle storage_{}, constants_{};
-    std::array<rhi::ComputePipelineHandle,2> pipelines_{};
-    std::array<rhi::BindGroupLayoutHandle,2> layouts_{};
+    std::array<rhi::ComputePipelineHandle,3> pipelines_{};
+    std::array<rhi::BindGroupLayoutHandle,3> layouts_{};
+    unsigned pageGeneration_{};
+    std::size_t pageStart_{};
     rhi::BindGroupLayoutHandle image_{};
     rhi::GraphicsPipelineHandle present_{};
     unsigned frameNumber_{}, flags_{}, lastFlags_{};

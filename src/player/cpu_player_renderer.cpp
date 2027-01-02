@@ -574,8 +574,12 @@ public:
         }
         apply_underwater_volume_hdr(view,environment,target_);
         draw_underwater_motes_hdr(view,environment,target_);
-        if (view.rtpVolume != nullptr)
-            (void)composite_rtp_volume_hdr(*view.rtpVolume, camera, environment, target_, voxelSize, options_.threadCount);
+        if (view.rtpVolume != nullptr) {
+            // The surface integrator has appended flame lights. The volume
+            // already carries those clusters with their original soft radii.
+            const auto incident = apply_cpu_render_quality(view.environment, options_.quality);
+            (void)composite_rtp_volume_hdr(*view.rtpVolume, camera, incident, target_, voxelSize, options_.threadCount);
+        }
         ++frameIndex_;
         if (sceneLighting) (void)render::apply_cpu_bloom(target_, environment);
         stats_.renderMilliseconds = milliseconds_since(start);

@@ -57,6 +57,7 @@ struct MaterialSamplerPolicy {
     rhi::MipmapFilterMode mipmapFilter{rhi::MipmapFilterMode::Linear};
     bool anisotropy{};
     float requestedMaxAnisotropy{1.0F};
+    std::uint64_t imageBudgetBytes{~std::uint64_t{0}};
 };
 
 // Shared owner for authored polygon-material images and samplers. Descriptor tables retain an
@@ -78,6 +79,11 @@ public:
     // clamped to the device limit, or 1 when anisotropy is not in effect.
     [[nodiscard]] float effective_max_anisotropy() const noexcept;
 
+    bool set_image_budget(std::uint64_t bytes) noexcept {
+        if (stats_.residentImageBytes>bytes) return false;
+        samplerPolicy_.imageBudgetBytes=bytes;
+        return true;
+    }
     bool retain_asset(std::uint64_t assetContentHash, std::string* error = nullptr);
     bool release_asset(std::uint64_t assetContentHash, std::string* error = nullptr);
     bool ensure_image(const CookedPolygonAsset& asset, std::uint32_t imageIndex,

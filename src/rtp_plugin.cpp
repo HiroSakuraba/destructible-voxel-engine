@@ -1,4 +1,5 @@
 #include "dve/rtp_plugin.hpp"
+#include "dve/rtp_resident.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -128,6 +129,7 @@ struct RtpPlugin::Simulation {
     };
 
     dve::GridFluidState fluid;
+    std::function<GridFluidTelemetry(GridFluidState&,float)> gridStep;
     RtpEffectTimeline timeline;
     std::vector<Blast> blasts;
     float seconds{};          // since the effect was triggered
@@ -311,7 +313,7 @@ struct RtpPlugin::Simulation {
         feed(timeline.feed(seconds), deltaSeconds);
         push_blasts(deltaSeconds);
         stir(deltaSeconds);
-        telemetry = dve::step_grid_fluid(fluid, deltaSeconds);
+        telemetry = gridStep ? gridStep(fluid,deltaSeconds) : dve::step_grid_fluid(fluid, deltaSeconds);
         seconds += deltaSeconds;
         clock += deltaSeconds;
         shade(sunDirection);
@@ -537,6 +539,7 @@ void RtpPlugin::rebuildSimulation() {
     settings.densityDissipation = style.densityLoss;
     settings.fuelDissipation = 0.3F;
     std::string error;
+    sim.gridStep=config_.gridStep;
     sim.fluid = dve::make_grid_fluid_state(settings, &error);
     if (sim.fluid.density.empty()) { hasPreset_ = false; return; }
     sim.emitterRadius = style.emitterRadius * half;
@@ -555,7 +558,7 @@ void RtpPlugin::rebuildSimulation() {
     view.activeBricks = static_cast<std::uint32_t>(brickPool_.active_bricks().size());
     // Optical thickness is per metre, so a larger copy of an effect needs thinner gas to look alike.
     const float scale = style.halfWidth / half;
-    view.smokeExtinction = style.smokeExtinction * scale;
+    view.smokeExtinction = style.smokeExtinction * scale * std::clamp(config_.sootOpacity, 0.F, 64.F);
     view.flameExtinction = style.flameExtinction * scale;
     view.emissionScale = sim.burning ? style.emission : 0.0F;
     view.smokeAlbedo = style.albedo;
@@ -609,6 +612,15 @@ void RtpPlugin::setColliders(std::vector<RtpCollider> colliders) {
 void RtpPlugin::triggerImpact(Float3 worldPosition, float radiusMeters) {
     if (!simulation_ || !(radiusMeters > 0.0F)) return;
     if (pendingImpacts_.size() < 16U) pendingImpacts_.push_back({worldPosition, radiusMeters});
+}
+
+void RtpPlugin::describeResident(ResidentInputs& input) const {
+    if(!simulation_) return;
+    input.grid=simulation_->fluid.settings;
+    input.radius=simulation_->emitterRadius;
+    input.turbulence=simulation_->turbulence;
+    input.solid.assign(sceneSolids_.begin(),sceneSolids_.end());
+    input.solid.resize(simulation_->fluid.density.size());
 }
 
 void RtpPlugin::restart() {

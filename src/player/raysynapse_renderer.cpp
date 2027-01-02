@@ -83,6 +83,7 @@ class RaySynapseRenderer final : public IPlayerRenderer {
     std::vector<Range> editedVertices_, editedDraws_;
     std::span<const StreamPlacement> placements_;
     bool aa_{}, denoise_{}, capture_{}, rendered_{}, dxr_{}, rayShadows_{}, directOnly_{};
+    bool lobes_{}, scatter_{};
     unsigned reported_{};
     rs::ViewInput lastView_{};
     gpu::Lighting lastLight_{};
@@ -134,8 +135,15 @@ class RaySynapseRenderer final : public IPlayerRenderer {
                     const auto ref=object.layout.source(i);
                     scene_.vertices.push_back(vertex(mesh.vertices[ref.vertex],tint,object.layout.uv(*surfaces,ref)));
                 }
-                for (std::size_t i = 0; i < mesh.materials.size(); ++i)
-                    scene_.materials.push_back(rs_material::material(scene_,*surfaces,i));
+                const auto depths=dxr_ ? std::vector<float>{} : rs_material::transmission_depths(*surfaces);
+                for (std::size_t i = 0; i < mesh.materials.size(); ++i) {
+                    auto material=rs_material::material(scene_,*surfaces,i,depths.empty() ? 0.F : depths[i],!dxr_);
+                    const auto& l=material.lobes;
+                    if ((!lobes_ && l.active()) || (!scatter_ && l.scatter>0)) pipeline_.reset();
+                    lobes_=lobes_ || l.active();
+                    scatter_=scatter_ || l.scatter>0;
+                    scene_.materials.push_back(std::move(material));
+                }
                 for (const auto& part : mesh.submeshes)
                     scene_.draws.push_back({object.node, materialStart+part.materialIndex,
                         start+part.firstIndex, part.indexCount, vec(mesh.bounds.minimum), vec(mesh.bounds.maximum)});
@@ -183,6 +191,8 @@ class RaySynapseRenderer final : public IPlayerRenderer {
     gpu::Quality quality() const {
         gpu::Quality result;
         result.photometric = true;
+        result.lobes=lobes_ && !dxr_;
+        result.scatterBlur=scatter_ && !dxr_;
         result.resolve=atmosphere_.program();
         result.environment = &environment_;
         if (dxr_) result.tracing=gpu::Tracing::required;
@@ -204,6 +214,13 @@ class RaySynapseRenderer final : public IPlayerRenderer {
         const bool dxr=rays && view.environment.pathTraceBounces>0;
         const bool directOnly=view.environment.globalIlluminationMode==GlobalIlluminationMode::Off;
         if (rays!=rayShadows_ || dxr!=dxr_ || directOnly!=directOnly_) pipeline_.reset();
+        // Material packing and blend routing differ between raster and DXR.
+        if (dxr!=dxr_) {
+            scene_=rs::Scene{};
+            objects_.clear();
+            shared_.clear();
+            lobes_=scatter_=false;
+        }
         bool valid=true;
         const bool atmosphereOn=env_toggle("DVE_RS_ATMOSPHERE",true,&valid);
         if (!valid) throw std::runtime_error("DVE_RS_ATMOSPHERE expects 1 or 0");

@@ -2512,10 +2512,21 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
                 add_executable(dve_raysynapse_material_tests tests/test_raysynapse_material.cpp)
                 target_link_libraries(dve_raysynapse_material_tests PRIVATE dve::player_runtime engine::device)
                 add_test(NAME dve_raysynapse_material_tests COMMAND dve_raysynapse_material_tests)
+                option(DVE_TEST_RAYSYNAPSE_GPU "Run offscreen RaySynapse glass regressions on D3D12" OFF)
+                if(DVE_TEST_RAYSYNAPSE_GPU)
+                    add_executable(dve_raysynapse_glass_tests tests/player/raysynapse_glass.cpp
+                        src/player/raysynapse_renderer.cpp)
+                    target_link_libraries(dve_raysynapse_glass_tests PRIVATE dve::player_runtime engine::device PNG::PNG)
+                    add_dependencies(dve_raysynapse_glass_tests dve_player)
+                    add_test(NAME dve_raysynapse_glass COMMAND dve_raysynapse_glass_tests
+                        "$<TARGET_FILE_DIR:dve_player>/shaders")
+                endif()
             endif()
             target_compile_definitions(dve_player PRIVATE DVE_PLAYER_HAVE_RAYSYNAPSE=1)
             engine_stage_pipeline(dve_player)
             engine_stage_photometric(dve_player)
+            engine_stage_lobes(dve_player)
+            engine_stage_scatter(dve_player)
             engine_stage_sky(dve_player)
             engine_stage_ray_shadows(dve_player)
             # Build a DVE-only entry point against the selected SDK. The SDK
@@ -2536,6 +2547,13 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
                 COMMAND "${CMAKE_COMMAND}" "-DSOURCE=${_rs_shaders}/transport.slang"
                     "-DOUTPUT=${_dve_ray}" -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/RaySynapseTransport.cmake"
                 DEPENDS "${_rs_shaders}/transport.slang" cmake/RaySynapseTransport.cmake VERBATIM)
+            set(_dve_lobes "${CMAKE_CURRENT_BINARY_DIR}/dve-rs-lobes.slang")
+            add_custom_command(OUTPUT "${_dve_lobes}"
+                COMMAND "${CMAKE_COMMAND}" "-DSOURCE=${_rs_shaders}" "-DOUTPUT=${_dve_lobes}"
+                    -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/RaySynapseLobes.cmake"
+                DEPENDS "${_rs_shaders}/transport.slang" "${_rs_shaders}/mesh.slang"
+                    "${_rs_shaders}/lobes.slang" cmake/RaySynapseLobes.cmake
+                    shaders/raysynapse_transmission.slang shaders/common/glass_frame.hlsli VERBATIM)
             function(dve_rs_fragment name source entry)
                 set(out "${CMAKE_CURRENT_BINARY_DIR}/dve-rs-${name}.dxil")
                 add_custom_command(OUTPUT "${out}"
@@ -2559,19 +2577,22 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
                         shaders/common/sky_weather_types.hlsli
                         shaders/common/sky_shapes.hlsli
                         "${_rs_shaders}/resolve.slang"
-                        "${_rs_shaders}/common/tonemap_curves.hlsli"
+                        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common/tonemap_curves.hlsli"
                     DEPFILE "${out}.d" VERBATIM)
                 add_custom_target(dve_rs_${name} DEPENDS "${out}")
                 add_dependencies(dve_player dve_rs_${name})
                 set_property(TARGET dve_player APPEND PROPERTY LINK_DEPENDS "${out}")
                 set(staged "physical-${name}-ps.dxil")
-                if(name STREQUAL "atmosphere")
+                if(name MATCHES "^lobes-")
+                    set(staged "${name}-ps.dxil")
+                elseif(name STREQUAL "atmosphere")
                     set(staged "custom-resolve-ps.dxil")
                 endif()
                 add_custom_command(TARGET dve_player POST_BUILD
                     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${out}"
                         "$<TARGET_FILE_DIR:dve_player>/shaders/${staged}")
             endfunction()
+            dve_rs_fragment(lobes-scene "${_dve_lobes}" psScene -DLOBES=1 -DOCCLUSION=1)
             dve_rs_fragment(ray "${_dve_ray}" psScene -DRAY=1)
             dve_rs_fragment(resolve "${CMAKE_CURRENT_SOURCE_DIR}/shaders/raysynapse_resolve.slang" dveResolve)
             dve_rs_fragment(atmosphere "${CMAKE_CURRENT_SOURCE_DIR}/shaders/raysynapse_resolve.slang" dveResolve -DDVE_ATMOSPHERE=1)

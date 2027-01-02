@@ -293,7 +293,7 @@ window / rendering
   --shadow-distance m --shadow-resolution n   vulkan: reach and texels of the sun's shadow maps
   --ibl split-sum|she       vulkan: glossy reflection model (default split-sum;
                              SHE fits asynchronously, fallback for sharp surfaces)
-  --weather NAME            Vulkan skies (default off): calm, breeze, rain, storm,
+  --weather NAME            Vulkan or Cycles skies (default off): calm, breeze, rain, storm,
                             cirrus, dusk, highlands, coastal, cumulus, anvil,
                             lightning, altocumulus, iridescent, nacreous, sunset-tower,
                             silver-tower, cloud-sea, golden-cloud-sea, asperitas,
@@ -924,8 +924,8 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
     if (options.halfResolutionClouds && !options.vulkan) return bad("--cloud-resolution half needs --renderer vulkan");
     if (options.pathBounces.value_or(0U) && !options.cycles && options.quality == CpuRenderQuality::Fast)
         return bad("--path-bounces needs --quality balanced or reference");
-    if (options.cloudSteps && !options.vulkan) return bad("--cloud-steps needs --renderer vulkan");
-    if ((options.weather.value_or(0U) != 0U || !options.weatherDials.empty()) && !options.vulkan) return bad("--weather needs --renderer vulkan");
+    if (options.cloudSteps && !options.vulkan && !options.cycles) return bad("--cloud-steps needs Vulkan or Cycles");
+    if ((options.weather.value_or(0U) != 0U || !options.weatherDials.empty()) && !options.vulkan && !options.cycles) return bad("--weather needs Vulkan or Cycles");
     if (options.cycles) {
         if (!options.denoise.empty() && options.denoise!="off" && options.denoise!="intel")
             return bad("Cycles supports --denoise intel or off");

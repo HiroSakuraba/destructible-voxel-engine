@@ -1,0 +1,211 @@
+// Cache immutable inputs by value. Never keep host pointers, including
+// pointers to animated geometry or RGBA data, beyond the synchronous call.
+struct Layout {
+    std::vector<std::uint8_t> bytes;
+
+    bool matches(const api::Frame& f,bool write=false) {
+        std::size_t pos=0;
+        bool equal=true;
+        const auto append=[&](const auto* p,std::size_t n=1) {
+            const auto size=n*sizeof(*p);
+            if (!size) return;
+            const auto* s=reinterpret_cast<const std::uint8_t*>(p);
+            if (write) bytes.insert(bytes.end(),s,s+size);
+            else if (equal && (size>bytes.size()-pos || std::memcmp(bytes.data()+pos,p,size))) equal=false;
+            pos+=size;
+        };
+        append(&f.width); append(&f.height); append(&f.cpu); append(&f.denoise);
+        append(&f.samples); append(&f.bounces); append(&f.sky); append(&f.sunAngle);
+        append(&f.sun); append(&f.irradiance);
+        append(&f.clouds.base); append(&f.clouds.height); append(&f.clouds.threshold);
+        append(&f.clouds.steps); append(&f.clouds.scale); append(&f.clouds.density);
+        append(&f.lightCount);
+        for (int i=0;i<f.lightCount;++i) append(&f.lights[i].kind);
+        append(&f.instanceCount);
+        for (int i=0;i<f.instanceCount;++i) append(&f.instances[i].mesh);
+        append(&f.meshCount);
+        for (int i=0;i<f.meshCount;++i) {
+            const auto& m=f.meshes[i];
+            append(&m.vertexCount); append(&m.triangleCount); append(&m.materialCount);
+            // Flat versus smooth shading changes the mesh attribute layout.
+            const bool smooth=std::all_of(m.vertices,m.vertices+m.vertexCount,[](const api::Vertex& v) {
+                return len_squared(vec(v.normal)) > 1.e-10f;
+            });
+            append(&smooth);
+            append(m.materials,m.materialCount);
+            append(m.indices,3*m.triangleCount); append(m.shaders,m.triangleCount);
+            append(&m.imageCount);
+            if (m.imageCount) append(m.corners,3*m.triangleCount);
+            for(int j=0;j<m.imageCount;++j) {
+                const auto& im=m.images[j];
+                append(&im.width); append(&im.height);
+                append(im.rgba,std::size_t(im.width)*im.height*4);
+            }
+        }
+        return equal && pos==bytes.size();
+    }
+};
+
+SessionParams settings(const api::Frame& f) {
+    static const bool initialized = [] { path_init(); return true; }();
+    (void)initialized;
+    SessionParams params;
+    params.background = true;
+    params.use_auto_tile = false;
+    params.samples = f.samples;
+    const auto type = f.cpu ? DEVICE_CPU : DEVICE_ONEAPI;
+    const auto devices = Device::available_devices(DEVICE_MASK(type));
+    auto found = std::find_if(devices.begin(),devices.end(),[](const DeviceInfo& d) {
+        return d.description.find("B580") != std::string::npos;
+    });
+    if (devices.empty()) throw std::runtime_error(f.cpu ? "No Cycles CPU" : "No Cycles oneAPI GPU");
+    params.device = found==devices.end() ? devices.front() : *found;
+    params.denoise_device = params.device;
+    params.headless = true;
+    return params;
+}
+
+void syncCamera(Scene& scene,const api::Frame& f) {
+    auto* camera = scene.camera;
+    camera->set_full_width(f.width);
+    camera->set_full_height(f.height);
+    camera->set_nearclip(f.nearClip);
+    camera->set_farclip(f.clouds.density>0 ? std::max(f.farClip,70000.f) : f.farClip);
+    const auto forward = normalize(vec(f.target)-vec(f.eye));
+    const auto right = normalize(cross(forward,vec(f.up)));
+    if (len_squared(right)<.5f) throw std::runtime_error("Degenerate Cycles camera");
+    camera->set_matrix(basis(right,cross(right,forward),forward,vec(f.eye)));
+    camera->set_fov(f.width >= f.height ? f.fov :
+        2.f*std::atan(std::tan(.5f*f.fov)*float(f.width)/f.height));
+    camera->compute_auto_viewplane();
+    camera->need_device_update=true;
+    camera->need_flags_update=true;
+}
+
+struct State {
+    Layout layout;
+    SessionParams params;
+    Session session;
+    Output* result;
+    std::vector<Mesh*> meshes;
+    std::vector<Object*> objects,lamps;
+    std::vector<api::Instance> poses;
+    std::vector<std::vector<api::Vertex>> vertices;
+    std::vector<api::Light> previousLights;
+    Object* clouds=nullptr;
+
+    explicit State(const api::Frame& f) : params(settings(f)),session(params,SceneParams{}) {
+        layout.matches(f,true);
+        auto output=make_unique<Output>(nullptr);
+        result=output.get();
+        session.set_output_driver(std::move(output));
+        Scene& scene=*session.scene;
+        scene.integrator->set_max_bounce(f.bounces);
+        scene.integrator->set_use_denoise(f.denoise);
+        scene.integrator->set_denoiser_type(DENOISER_OPENIMAGEDENOISE);
+        scene.integrator->set_denoise_use_gpu(!f.cpu);
+        auto world = make_unique<ShaderGraph>();
+        auto* bg = world->create_node<BackgroundNode>();
+        bg->set_color(vec(f.sky));
+        bg->set_strength(1.f);
+        surface(scene,scene.default_background,std::move(world),bg,"Background");
+        if (len_squared(vec(f.irradiance))>0.f || f.lightCount) {
+            auto graph=make_unique<ShaderGraph>();
+            auto* emit=graph->create_node<EmissionNode>();
+            emit->set_color(one_float3());
+            emit->set_strength(1.f);
+            auto* shader=scene.create_node<Shader>();
+            surface(scene,shader,std::move(graph),emit,"Emission");
+            if (len_squared(vec(f.irradiance))>0.f) {
+                auto* light=scene.create_node<SunLight>();
+                light->set_strength(vec(f.irradiance));
+                light->set_angle(f.sunAngle);
+                attachLight(scene,light,shader)->set_tfm(aimed(vec(f.sun),zero_float3()));
+            }
+            for(int i=0;i<f.lightCount;++i) {
+                Light* light=nullptr;
+                switch (f.lights[i].kind) {
+                    case api::Kind::Spot: light=scene.create_node<SpotLight>(); break;
+                    case api::Kind::Point: light=scene.create_node<PointLight>(); break;
+                    default: light=scene.create_node<AreaLight>(); break;
+                }
+                lamps.push_back(attachLight(scene,light,shader));
+            }
+        }
+        for(int i=0;i<f.meshCount;++i) {
+            const auto& m=f.meshes[i];
+            meshes.push_back(geometry(scene,m));
+            vertices.emplace_back(m.vertices,m.vertices+m.vertexCount);
+        }
+        for(int i=0;i<f.instanceCount;++i) {
+            auto* object=scene.create_node<Object>();
+            object->set_geometry(meshes.at(f.instances[i].mesh));
+            objects.push_back(object);
+        }
+        clouds=makeClouds(scene,f.clouds);
+        auto* pass=scene.create_node<Pass>();
+        pass->set_name(ustring("Combined"));
+        pass->set_type(PASS_COMBINED);
+    }
+
+    void sync(const api::Frame& f,api::Stats& stats) {
+        auto& scene=*session.scene;
+        syncCamera(scene,f);
+        for(int i=0;i<f.meshCount;++i) {
+            const auto& m=f.meshes[i];
+            if (!std::memcmp(vertices[i].data(),m.vertices,sizeof(api::Vertex)*m.vertexCount)) continue;
+            auto* mesh=meshes[i];
+            auto* position=mesh->get_position_for_write();
+            auto* normals=mesh->attributes.find(ATTR_STD_VERTEX_NORMAL);
+            if (normals) {
+                mesh->attributes.remove(ATTR_STD_VERTEX_NORMAL);
+                normals=mesh->attributes.add(ATTR_STD_VERTEX_NORMAL);
+            }
+            auto* normal=normals ? normals->data_for_write<packed_normal>() : nullptr;
+            for (int j=0;j<m.vertexCount;++j) {
+                position[j]=vec(m.vertices[j].position);
+                if (normal) normal[j]=packed_normal(safe_normalize(vec(m.vertices[j].normal)));
+            }
+            mesh->tag_position_modified();
+            mesh->tag_update(&scene,false);
+            std::copy_n(m.vertices,m.vertexCount,vertices[i].begin());
+            ++stats.deformed;
+        }
+        for (int i=0;i<f.instanceCount;++i) {
+            const auto& p=f.instances[i];
+            if (!poses.empty() && !std::memcmp(&poses[i],&p,sizeof(p))) continue;
+            objects[i]->set_tfm(basis(vec(p.right),vec(p.up),vec(p.forward),vec(p.position)));
+            objects[i]->tag_update(&scene);
+            ++stats.moved;
+        }
+        if (f.instanceCount) poses.assign(f.instances,f.instances+f.instanceCount);
+        for (int i=0;i<f.lightCount;++i) {
+            const auto& l=f.lights[i];
+            if (previousLights.empty() || std::memcmp(&previousLights[i],&l,sizeof(l)))
+                syncLight(scene,lamps[i],l);
+        }
+        if (f.lightCount) previousLights.assign(f.lights,f.lights+f.lightCount);
+        if (clouds) {
+            const auto& c=f.clouds;
+            clouds->set_tfm(transform_translate(c.offset,c.base+c.height*.5f,0));
+            clouds->tag_update(&scene);
+        }
+    }
+
+    void render(const api::Frame& f,float* rgba,api::Stats& stats) {
+        // Calls are serialized per renderer. wait() finishes the previous
+        // frame before we change any scene nodes or redirect readback.
+        sync(f,stats);
+        result->data=rgba;
+        result->ready=false;
+        BufferParams buffer;
+        buffer.width=buffer.full_width=f.width;
+        buffer.height=buffer.full_height=f.height;
+        session.reset(params,buffer);
+        session.start();
+        session.wait();
+        result->data=nullptr;
+        if (session.progress.get_error()) throw std::runtime_error(session.progress.get_error_message());
+        if (!result->ready) throw std::runtime_error("Cycles returned no Combined pass");
+    }
+};

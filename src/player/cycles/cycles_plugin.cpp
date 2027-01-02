@@ -5,6 +5,10 @@
 #include "scene/camera.h"
 #include "scene/integrator.h"
 #include "scene/light.h"
+#include "scene/image.h"
+#include "scene/image_loader.h"
+#include "util/image_metadata.h"
+#include <cstring>
 #include "scene/mesh.h"
 #include "scene/object.h"
 #include "scene/pass.h"
@@ -20,6 +24,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <stdexcept>
 #include <vector>
 
@@ -51,6 +56,8 @@ void surface(Scene& scene, Shader* shader, unique_ptr<ShaderGraph> graph,
     shader->tag_update(&scene);
 }
 
+#include "cycles_nodes.hpp"
+
 Mesh* geometry(Scene& scene, const api::Mesh& source) {
     auto* mesh = scene.create_node<Mesh>();
     array<Node*> materials;
@@ -61,9 +68,13 @@ Mesh* geometry(Scene& scene, const api::Mesh& source) {
         bsdf->set_base_color(vec(m.color));
         bsdf->set_metallic(m.metallic);
         bsdf->set_roughness(m.roughness);
-        bsdf->set_alpha(m.alpha);
+        // A connected texture overrides this fallback. Respect the blend
+        // mode even for a constant colour or when maps are disabled.
+        bsdf->set_alpha(m.cutoff < -1.f ? 1.f :
+                        m.cutoff < 0.f ? m.alpha : float(m.alpha >= m.cutoff));
         bsdf->set_emission_color(vec(m.emission));
         bsdf->set_emission_strength(1.f);
+        textureGraph(scene,*graph,bsdf,source,m);
         auto* shader = scene.create_node<Shader>();
         surface(scene, shader, std::move(graph), bsdf, "BSDF");
         materials.push_back_slow(shader);
@@ -84,110 +95,39 @@ Mesh* geometry(Scene& scene, const api::Mesh& source) {
     std::copy_n(source.indices, 3*source.triangleCount, mesh->get_triangles().data());
     std::copy_n(source.shaders, source.triangleCount, mesh->get_shader().data());
     std::ranges::fill(mesh->get_smooth(), smooth);
+    textureCoordinates(*mesh,source);
     mesh->tag_triangles_modified();
     mesh->tag_shader_modified();
     mesh->tag_smooth_modified();
     return mesh;
 }
 
-void populate(Scene& scene, const api::Frame& f) {
-    auto* camera = scene.camera;
-    camera->set_full_width(f.width);
-    camera->set_full_height(f.height);
-    camera->set_nearclip(f.nearClip);
-    camera->set_farclip(f.farClip);
-    const auto forward = normalize(vec(f.target)-vec(f.eye));
-    const auto right = normalize(cross(forward,vec(f.up)));
-    if (len_squared(right)<.5f) throw std::runtime_error("Degenerate Cycles camera");
-    camera->set_matrix(basis(right,cross(right,forward),forward,vec(f.eye)));
-    camera->set_fov(f.width >= f.height ? f.fov :
-        2.f*std::atan(std::tan(.5f*f.fov)*float(f.width)/f.height));
-    camera->compute_auto_viewplane();
-    scene.integrator->set_max_bounce(f.bounces);
-    scene.integrator->set_use_denoise(f.denoise);
-    scene.integrator->set_denoiser_type(DENOISER_OPENIMAGEDENOISE);
-    scene.integrator->set_denoise_use_gpu(!f.cpu);
-    auto world = make_unique<ShaderGraph>();
-    auto* bg = world->create_node<BackgroundNode>();
-    bg->set_color(vec(f.sky));
-    bg->set_strength(1.f);
-    surface(scene,scene.default_background,std::move(world),bg,"Background");
-    if (len_squared(vec(f.irradiance)) > 0.f) {
-        auto graph = make_unique<ShaderGraph>();
-        auto* emit = graph->create_node<EmissionNode>();
-        emit->set_color(make_float3(1.f,1.f,1.f));
-        emit->set_strength(1.f);
-        auto* shader = scene.create_node<Shader>();
-        surface(scene,shader,std::move(graph),emit,"Emission");
-        auto* light = scene.create_node<SunLight>();
-        array<Node*> shaders;
-        shaders.push_back_slow(shader);
-        light->set_used_shaders(shaders);
-        light->set_strength(vec(f.irradiance));
-        light->set_angle(f.sunAngle);
-        auto* obj = scene.create_node<Object>();
-        obj->set_geometry(light);
-        const auto z = normalize(vec(f.sun));
-        const auto x = normalize(cross(z, std::abs(z.y)<.95f ?
-            make_float3(0,1,0) : make_float3(1,0,0)));
-        obj->set_tfm(basis(x,cross(z,x),z,zero_float3()));
-    }
-    std::vector<Mesh*> meshes;
-    for (int i=0; i<f.meshCount; ++i) meshes.push_back(geometry(scene,f.meshes[i]));
-    for (int i=0; i<f.instanceCount; ++i) {
-        const auto& inst = f.instances[i];
-        auto* object = scene.create_node<Object>();
-        object->set_geometry(meshes.at(inst.mesh));
-        object->set_tfm(basis(vec(inst.right),vec(inst.up),vec(inst.forward),vec(inst.position)));
-    }
-    auto* pass = scene.create_node<Pass>();
-    pass->set_name(ustring("Combined"));
-    pass->set_type(PASS_COMBINED);
-}
-
-std::string renderFrame(const api::Frame& f, float* rgba) {
-    static const bool initialized = [] { path_init(); return true; }();
-    (void)initialized;
-    SessionParams params;
-    params.background = true;
-    params.use_auto_tile = false;
-    params.samples = f.samples;
-    const auto type = f.cpu ? DEVICE_CPU : DEVICE_ONEAPI;
-    const auto devices = Device::available_devices(DEVICE_MASK(type));
-    auto found = std::find_if(devices.begin(),devices.end(),[](const DeviceInfo& d) {
-        return d.description.find("B580") != std::string::npos;
-    });
-    if (devices.empty()) throw std::runtime_error(f.cpu ? "No Cycles CPU" : "No Cycles oneAPI GPU");
-    params.device = found==devices.end() ? devices.front() : *found;
-    params.denoise_device = params.device;
-    params.headless = true;
-    Session session(params, SceneParams{});
-    auto output = make_unique<Output>(rgba);
-    auto* result = output.get();
-    session.set_output_driver(std::move(output));
-    populate(*session.scene, f);
-    BufferParams buffer;
-    buffer.width = buffer.full_width = f.width;
-    buffer.height = buffer.full_height = f.height;
-    session.reset(params,buffer);
-    session.start();
-    session.wait();
-    if (session.progress.get_error()) throw std::runtime_error(session.progress.get_error_message());
-    if (!result->ready) throw std::runtime_error("Cycles returned no Combined pass");
-    return params.device.description;
-}
+#include "cycles_session.hpp"
 } // namespace
 
-extern "C" __declspec(dllexport) bool dve_cycles_render_v2(
-        const dve_cycles::Frame* frame, float* rgba, char* status, int capacity) {
+extern "C" __declspec(dllexport) void dve_cycles_destroy_v3(void* handle) {
+    delete static_cast<State*>(handle);
+}
+
+extern "C" __declspec(dllexport) bool dve_cycles_render_v3(
+        void** handle,const dve_cycles::Frame* frame,float* rgba,dve_cycles::Stats* stats,
+        char* status,int capacity) {
     try {
-        const auto adapter = renderFrame(*frame, rgba);
-        std::snprintf(status,capacity,"%s",adapter.c_str());
+        auto* state=static_cast<State*>(*handle);
+        if (!state || !state->layout.matches(*frame)) {
+            delete state;
+            *handle=nullptr;
+            *handle=state=new State(*frame);
+        } else stats->reused=1;
+        state->render(*frame,rgba,*stats);
+        std::snprintf(status,capacity,"%s",state->params.device.description.c_str());
         return true;
     } catch (const std::exception& e) {
         std::snprintf(status,capacity,"%s",e.what());
     } catch (...) {
         std::snprintf(status,capacity,"Cycles rendering failed");
     }
+    dve_cycles_destroy_v3(*handle);
+    *handle=nullptr;
     return false;
 }

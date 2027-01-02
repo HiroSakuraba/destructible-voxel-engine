@@ -30,27 +30,62 @@ fails the render. No silent CPU retry occurs.
   to zero. Cycles casts its own shadows.
 * `--denoise intel` requests Cycles Open Image Denoise. The default is
   `--denoise off`. RaySynapse temporal and Vulkan denoisers are separate.
-* Each frame creates a new session and scene from the current player view.
-  The renderer is intended for reference stills and short sequences. Use
-  `--frames 1` for a single frame. A longer run renders every simulation
-  step and `--screenshot` captures the last one. No temporal history is used.
+* The player keeps a Cycles session per renderer. Each frame gets new
+  samples and its own Combined pass. Use `--frames 1` for a still or raise
+  the count for a sequence. `--screenshot` saves the last frame only.
+* The player and plugin must both use bridge version 3. Rebuild and install
+  them together when upgrading.
 
-## Supported scene data
+## Scene updates
 
-The DVE side snapshots enabled polygons and converts voxels with DVE's surface
-mesher. Instances share geometry within a frame. It passes current rigid poses,
-positions, normals, triangle material slots, base colour, opacity, metallic,
-roughness and emission factors, perspective camera and clipping distances.
-The plugin creates Cycles Principled BSDFs, a distant sun, and a uniform
-background from DVE sky colour or physical zenith radiance. Weather scales
-sun and sky intensity. The Combined pass is returned as linear float RGBA,
-flipped vertically and resolved with DVE exposure and tone mapping.
+The renderer updates the camera, rigid transforms, vertex positions and
+normals, cloud drift and local light parameters between completed frames.
+It rebuilds for changes to topology, surface bindings, texture bytes,
+instance layout, light count or kind, sun, sky, cloud structure, device or
+render settings. The bridge compares snapshots on the host. Large maps add
+memory and comparison costs even when GPU resources stay resident.
 
-Texture maps, per-vertex colours, additional lights, moving volumetric skies,
-particles, HUD, streaming placements and renderer-specific effects are outside
-this first adapter. Compare geometry and camera framing before using an image
-as a lighting reference. A failed device load may also indicate a missing
-runtime dependency. Keep the plugin and its dependency set together.
+DVE snapshots enabled polygons and converts voxels with the surface mesher.
+Instances share geometry. Cycles receives the perspective camera, Principled
+materials, a distant sun and a uniform sky colour or physical zenith radiance.
+Weather scales the sky and sun. The linear Combined pass goes through DVE
+exposure and tone mapping.
+
+* RGBA8 images support base colour, emission, tangent-space normal,
+  metallic (blue), roughness (green) and opacity (red). The bridge uses
+  UV0 or UV1, the base UV transform, colour space, alpha cutoff and blending.
+  Both axes use the sampler's S wrap mode. Detail layers, triplanar
+  mapping and vertex colours are omitted.
+* Scene lights support point, spot, quad, disc and flickering candle sources.
+  Two-sided areas use two emitters. Environment lamps use the same camera
+  placement as Vulkan. Brightness and falloff are approximate across engines.
+* Weather presets with cloud cover produce a drifting, scattering 3D volume.
+  Cloud seas sit below the course. Use `--weather` and `--weather-dials`
+  to adjust the preset, cover, height, density, darkness and wind.
+  `--cloud-steps 8` is a faster preview. Auto targets 24 steps vertically
+  unless the scene specifies a budget. The allowed range is 4 to 256.
+  Active volumes extend camera far clipping to at least 70 km, which can
+  expose distant geometry too. Noise and lighting differ from Vulkan.
+  Precipitation, particles, HUD overlays and streamed placements are omitted.
+
+## Measure a sequence
+
+Set `DVE_RENDER_AUDIT=1` to log reuse, moved instances, changed meshes,
+image and emitter counts and active volumes. Use `--frame-times times.csv`
+and a fixed simulation step. Compare the same scene and frame count across
+runs. Report the first frame separately from the median of subsequent frames.
+
+Set one variable to `0` per run to isolate its cost. All four default to on.
+
+| Variable | Effect when disabled |
+| --- | --- |
+| `DVE_CYCLES_PERSIST` | Recreate the session for every frame |
+| `DVE_CYCLES_TEXTURES` | Use only material factors |
+| `DVE_CYCLES_LIGHTS` | Omit additional lights |
+| `DVE_CYCLES_CLOUDS` | Omit the volume while retaining weather lighting |
+
+For comparison, set `DVE_CYCLES_VOLUME_TRACKING=1` before launching the
+player to select native volume tracking in place of ray marching.
 
 ## Build on Windows x64
 
@@ -100,7 +135,7 @@ standalone renderer](https://www.cycles-renderer.org/) and its dependencies.
 
 Run the installed player with the bundled Lua Prism Circuit project. The smoke
 test compares raw and OIDN output hashes for a two-frame moving scene, checks
-device selection and verifies both geometry types and the timing files.
+device selection, session reuse, motion, clouds, both geometry types and timings.
 
 ```powershell
 ./tests/player/cycles_smoke.ps1 -Player "$prefix/bin/dve_player.exe" -Output "$prefix/tests" -Device oneapi

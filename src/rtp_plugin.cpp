@@ -128,6 +128,7 @@ struct RtpPlugin::Simulation {
     };
 
     dve::GridFluidState fluid;
+    std::function<GridFluidTelemetry(GridFluidState&,float)> gridStep;
     RtpEffectTimeline timeline;
     std::vector<Blast> blasts;
     float seconds{};          // since the effect was triggered
@@ -311,7 +312,7 @@ struct RtpPlugin::Simulation {
         feed(timeline.feed(seconds), deltaSeconds);
         push_blasts(deltaSeconds);
         stir(deltaSeconds);
-        telemetry = dve::step_grid_fluid(fluid, deltaSeconds);
+        telemetry = gridStep ? gridStep(fluid,deltaSeconds) : dve::step_grid_fluid(fluid, deltaSeconds);
         seconds += deltaSeconds;
         clock += deltaSeconds;
         shade(sunDirection);
@@ -537,6 +538,7 @@ void RtpPlugin::rebuildSimulation() {
     settings.densityDissipation = style.densityLoss;
     settings.fuelDissipation = 0.3F;
     std::string error;
+    sim.gridStep=config_.gridStep;
     sim.fluid = dve::make_grid_fluid_state(settings, &error);
     if (sim.fluid.density.empty()) { hasPreset_ = false; return; }
     sim.emitterRadius = style.emitterRadius * half;

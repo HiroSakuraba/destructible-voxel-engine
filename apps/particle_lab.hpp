@@ -5,6 +5,8 @@
 #include "dve/weather_settings.hpp"
 #include <algorithm>
 #include <cmath>
+#include <chrono>
+#include <functional>
 
 namespace dve::player {
 // A small, deterministic industrial accident. No project-side Lua or game
@@ -23,6 +25,11 @@ class ParticleLab {
             (void)yard_.set_voxel({i,j,k},m);
     }
 public:
+    const VoxelObject& yard() const {return yard_;}
+    using ParticleList=std::vector<rtp::LitParticle>;
+    std::function<void(float,unsigned,ParticleList&)> gpuEmit;
+    std::function<void(double,ParticleList&)> liquid;
+    double particleMs{},liquidMs{};
     ParticleLab() {
         const auto paint=[&](unsigned id,Float3 c,float rough=.76F,float metal=0.F){
             auto& m=palette_[id]; m.baseColor={c.x,c.y,c.z,1.F}; m.roughness=rough; m.metallic=metal;
@@ -148,7 +155,12 @@ public:
         auto emit=[&](K k,V p,V tail,V color,float radius,float opacity,float glow=0.F) {
             particles.push_back({p,tail,color,radius,opacity,glow,k});
         };
-        for(unsigned i=0;i<1350;++i) {
+        using Timer=std::chrono::steady_clock;
+        const bool solveWater=liquid && (mask&8);
+        if(solveWater) mask&=~8U;
+        const auto start=Timer::now();
+        if(gpuEmit) gpuEmit(clock,mask,particles);
+        else for(unsigned i=0;i<1350;++i) {
             float a=random(i*17+1),b=random(i*17+2),c=random(i*17+3),d=random(i*17+4);
             auto cycle=[&](float life){float f=clock/life+d;return f-std::floor(f);};
             float s=std::sin(6.283185F*a),r=std::cos(6.283185F*a);
@@ -198,6 +210,10 @@ public:
                 emit(K::Mist,p,p,{.76F,.82F,.88F},.18F+.47F*t,.105F*std::sin(t*3.14159F));
             }
         }
+        auto end=Timer::now();
+        particleMs=std::chrono::duration<double,std::milli>(end-start).count();
+        if(solveWater) liquid(seconds,particles);
+        liquidMs=std::chrono::duration<double,std::milli>(Timer::now()-end).count();
         // A small number of clusters lets emissive debris illuminate the
         // actual voxel surfaces and the other particles without one lamp per mote.
         if(lights&1) for(auto kind:{K::Ember,K::Spark}) {

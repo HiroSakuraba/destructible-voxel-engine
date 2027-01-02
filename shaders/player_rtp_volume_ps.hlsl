@@ -104,6 +104,20 @@ void BlendUntil(inout uint cursor,uint end,float limit,float depth,float2 pixel,
         float3 sun=gSunRadiance.rgb*CloudShade(center.xyz,gCloudShade,gCloudField);
         float3 incident=gSkyRadiance.rgb*.6F+gGroundRadiance.rgb*.25F+sun*.4F+LocalLight(center.xyz);
         float3 L=color.rgb*(incident+params.y);
+        if(kind==5) {
+            // Integrate overlapping compact kernels as optical thickness.
+            // This gives a continuous body of liquid at rest and soft spray
+            // at the free surface, without drawing an outline on every parcel.
+            float w=1-d;
+            float thickness=w*w*w*saturate((depth-center.w+.015F)/.036F);
+            alpha=1-exp(-color.a*thickness);
+            float3 right=normalize(cross(ray,abs(ray.y)<.999F ? float3(0,1,0) : float3(0,0,1)));
+            float3 n=normalize(right*v.x+cross(ray,right)*v.y-ray*sqrt(w));
+            if(center.y<.055F) n=normalize(float3(0,1,0)+.18F*n);
+            float fresnel=.02F+.98F*pow(1-saturate(dot(-ray,n)),5);
+            float glint=pow(saturate(dot(reflect(ray,n),gSunDirection.xyz)),36);
+            L=L*.65F+incident*(.08F+.85F*fresnel)+sun*glint*2.5F;
+        }
         if(kind==3) {
             // A curved drop reflects the sky, lamp highlights and sun along its rim.
             float3 right=normalize(cross(ray,abs(ray.y)<.999F ? float3(0,1,0) : float3(0,0,1)));

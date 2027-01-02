@@ -58,6 +58,8 @@ struct RtpPluginConfig {
     float         blastRadiusMeters{2.2F};
     std::size_t   wf1FaceResolution{32U};
     std::size_t   wf1RetainedHaarCoeffs{256U};
+    // Optional compute backend. The caller owns its lifetime through the last pending step.
+    std::function<GridFluidTelemetry(GridFluidState&,float)> gridStep;
     float         sootOpacity{1.F}; // extinction multiplier for both incident light and the camera
 };
 

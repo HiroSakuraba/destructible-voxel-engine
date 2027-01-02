@@ -23,7 +23,7 @@ inline constexpr std::size_t kMaximumFlameLights = 4U;
 
 // World-space inputs to the depth-tested Vulkan volume compositor. A short
 // segment models a streak. Equal endpoints describe a round particle.
-enum class ParticleKind : std::uint32_t { Ember, Spark, Ash, Droplet, Mist };
+enum class ParticleKind : std::uint32_t { Ember, Spark, Ash, Droplet, Mist, Liquid };
 struct LitParticle {
     std::array<float,3> center{}, tail{}, color{1,1,1};
     float radius{.01F}, opacity{1}, emission{};

@@ -57,6 +57,9 @@
 #include "dve/render/scene_voxel_grid.hpp"
 #include "dve/rtp_plugin.hpp"
 #include "particle_lab.hpp"
+#if defined(DVE_FOUNDRY_COMPUTE)
+#include "particle_compute.hpp"
+#endif
 #endif
 #include "dve/player/player_renderer.hpp"
 #if defined(DVE_PLAYER_HAVE_CYCLES)
@@ -241,6 +244,10 @@ window / rendering
                             accumulated over frames; more = smoother, slower)
   --particle-lab            Vulkan foundry scene with RTP, sparks, embers, ash, coolant and clouds
   --particle-overview       overhead RTS camera in Particle Lab
+  --particle-sim cpu|gpu    Foundry particle trajectories (default cpu)
+  --gas-sim cpu|gpu         Foundry staggered gas grid (default cpu)
+  --liquid off|cpu|gpu      Foundry incompressible coolant (off keeps the original spray)
+  --sim-audit               print per-frame simulation timings and diagnostics
   --particle-mask N         smoke 1, fire 2, embers 4, coolant 8, sparks 16, ash 32, clouds 64
   --particle-lights N       0 sun/sky, 1 add fire/debris, 2 add scene lamps, 3 both (default)
   --rtp-preset PATH         play a RealTimeParticle (.rtpp) fire or smoke effect in the scene
@@ -415,7 +422,8 @@ struct Options {
     std::filesystem::path frameTimes{};
     std::filesystem::path placements{};
     std::string aoMode{"screen"};   // vulkan: screen | voxel | off
-    bool particleLab{},particleOverview{};
+    bool particleLab{},particleOverview{},gpuMotion{},gpuGas{},simAudit{};
+    std::string liquidMode{"off"};
     unsigned particleMask{127},particleLights{3};
     std::filesystem::path rtpPreset{};
     std::string rtpQuality{"medium"};       // low | medium | high
@@ -596,6 +604,14 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
             const unsigned long rays = std::strtoul(v->c_str(), &end, 10);
             if (end == v->c_str() || *end != '\0' || rays < 1UL || rays > 128UL) return bad("--gi-rays must be 1..128");
             options.giRays = static_cast<std::uint32_t>(rays);
+        } else if(argument=="--particle-sim" || argument=="--gas-sim" || argument=="--liquid") {
+            if(!(v=value()) || (*v!="gpu" && *v!="cpu" && !(argument=="--liquid" && *v=="off")))
+                return bad("Expected cpu or gpu (or off for --liquid)");
+            options.particleLab=true;
+            if(argument=="--liquid") options.liquidMode=*v;
+            else (argument=="--particle-sim" ? options.gpuMotion : options.gpuGas)=*v=="gpu";
+        } else if(argument=="--sim-audit") {
+            options.simAudit=true;
         } else if (argument=="--particle-lab" || argument=="--particle-overview") {
             options.particleLab=true;
             if(argument=="--particle-overview") options.particleOverview=true;
@@ -930,6 +946,10 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
 #if defined(DVE_ENABLE_RTP_PLUGIN) && defined(DVE_PLAYER_HAVE_VULKAN)
         if((options.rendererGiven && !options.vulkan) || options.cycles || options.raysynapse || options.content || options.gallery || !options.front.empty())
             return bad("Particle Lab uses its own Vulkan project");
+#if !defined(DVE_FOUNDRY_COMPUTE)
+        if(options.gpuMotion || options.gpuGas || options.liquidMode!="off")
+            return bad("Foundry compute requires a build with DXC");
+#endif
         options.vulkan=true;
         if(!options.qualityGiven) options.quality=CpuRenderQuality::Reference;
         if(!options.rtpPosition) options.rtpPosition=Float3{-.85F,.12F,.05F};
@@ -1182,6 +1202,9 @@ int run(int argc, char** argv, rainbow::Trial* trial = nullptr) {
     std::string videoDriver = "none";
     std::string presenter = "none";
 #if defined(DVE_ENABLE_RTP_PLUGIN)
+#if defined(DVE_FOUNDRY_COMPUTE)
+    std::unique_ptr<FoundryCompute> compute; // outlives the asynchronous RTP worker
+#endif
     std::unique_ptr<dve::rtp::RtpPlugin> rtpPlugin;
     render::SceneVoxelGrid rtpSceneGrid;
     std::vector<render::SceneGridObject> rtpSceneObjects;
@@ -1195,6 +1218,16 @@ int run(int argc, char** argv, rainbow::Trial* trial = nullptr) {
         config.quality = options.rtpQuality == "low" ? dve::rtp::RtpVolumeQuality::Low
                        : options.rtpQuality == "high" ? dve::rtp::RtpVolumeQuality::High : dve::rtp::RtpVolumeQuality::Medium;
         config.loop = options.rtpLoop;
+#if defined(DVE_FOUNDRY_COMPUTE)
+        if(particleLab && (options.gpuMotion || options.gpuGas || options.liquidMode!="off")) {
+            compute=std::make_unique<FoundryCompute>(location,
+                options.gpuMotion || options.gpuGas || options.liquidMode=="gpu",options.simAudit);
+            if(options.liquidMode!="off") compute->setApron(particleLab->yard());
+            if(options.gpuMotion) particleLab->gpuEmit=[&](float t,unsigned mask,auto& out){compute->emit(t,mask,out);};
+            if(options.liquidMode!="off") particleLab->liquid=[&](double t,auto& out){compute->coolant(t,options.liquidMode=="gpu",out);};
+            if(options.gpuGas) config.gridStep=[&](GridFluidState& s,float dt){return compute->advance(s,dt);};
+        }
+#endif
         if(particleLab && options.rtpPreset.empty()) config.sootOpacity=12.F;
         config.workerSlabs = options.threads;
         // A window keeps its frame rate and shows the newest finished step; headless runs wait for
@@ -1914,10 +1947,16 @@ int run(int argc, char** argv, rainbow::Trial* trial = nullptr) {
             rtpImpacts.clear();
             // Steady presets already warm up in RtpPlugin. Wait only for the
             // first published volume when launching a window.
+            const auto gasStart=std::chrono::steady_clock::now();
             rtpPlugin->tick(particleLab && deterministic ? static_cast<float>(options.fixedDt) : 1.F/60.F);
             if(particleLab && !framesRendered) rtpPlugin->finishPendingStep();
             if(particleLab) {
+                const auto gasMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-gasStart).count();
                 particleLab->animate(view,rtpPlugin->volumeView(),effectsSeconds,options.particleMask,options.particleLights);
+                if(options.simAudit) std::fprintf(stderr,
+                    "sim frame=%u motion_ms=%.6f gas_ms=%.6f water_ms=%.6f smoke=%.6f kelvin=%.4f count=%zu async=%d\n",
+                    unsigned(framesRendered),particleLab->particleMs,gasMs,particleLab->liquidMs,
+                    view.rtpVolume->maxSmoke,view.rtpVolume->maxTempK,view.rtpVolume->particles.size(),int(!options.headless));
                 if(!framesRendered) std::fprintf(stderr,"particle-lab mask=%u lights=%u camera=%s particles=%zu smoke=%.4f temp=%.1f flameLights=%zu\n",
                     options.particleMask,options.particleLights,options.particleOverview?"overview":"ground",
                     view.rtpVolume->particles.size(),view.rtpVolume->maxSmoke,view.rtpVolume->maxTempK,view.rtpVolume->lights.size());

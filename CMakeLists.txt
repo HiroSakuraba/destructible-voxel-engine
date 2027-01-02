@@ -2420,6 +2420,30 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
         add_executable(dve_player apps/dve_player.cpp apps/rainbow_benchmark.cpp)
         if(DVE_ENABLE_RTP_PLUGIN AND TARGET dve_rhi_vulkan)
             set(_lab_src "${CMAKE_CURRENT_SOURCE_DIR}/assets/particle_lab")
+            if(_dve_player_dxc)
+                target_sources(dve_player PRIVATE apps/particle_compute.cpp)
+                target_compile_definitions(dve_player PRIVATE DVE_FOUNDRY_COMPUTE=1)
+                set(_lab_shaders)
+                foreach(_effect IN ITEMS particles gas liquid)
+                    set(_spv "${CMAKE_CURRENT_BINARY_DIR}/foundry-shaders/foundry_${_effect}.spv")
+                    set(_source "${CMAKE_CURRENT_SOURCE_DIR}/shaders/foundry_${_effect}.hlsl")
+                    add_custom_command(OUTPUT "${_spv}"
+                        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/foundry-shaders"
+                        COMMAND "${DVE_DXC_EXECUTABLE}" -spirv -fspv-target-env=vulkan1.2 -fvk-use-dx-layout
+                            -Gis -T cs_6_0 -E main -HV 2021 -O3 "${_source}" -Fo "${_spv}"
+                        DEPENDS "${_source}" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/foundry_common.hlsli"
+                        VERBATIM)
+                    list(APPEND _lab_shaders "${_spv}")
+                endforeach()
+                add_custom_target(dve_foundry_shaders DEPENDS ${_lab_shaders})
+                add_dependencies(dve_player dve_foundry_shaders)
+                set_property(TARGET dve_player APPEND PROPERTY LINK_DEPENDS ${_lab_shaders})
+                add_custom_command(TARGET dve_player POST_BUILD
+                    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:dve_player>/particle_lab"
+                    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${_lab_shaders} "$<TARGET_FILE_DIR:dve_player>/particle_lab/"
+                    VERBATIM)
+                install(FILES ${_lab_shaders} DESTINATION bin/particle_lab COMPONENT Runtime)
+            endif()
             set(_lab_fire "${CMAKE_CURRENT_SOURCE_DIR}/assets/rtp_presets/110_Campfire.rtpp")
             set_property(TARGET dve_player APPEND PROPERTY LINK_DEPENDS
                 "${_lab_fire}" "${_lab_src}/game.dvegame" "${_lab_src}/yard.dvoxscene.json" "${_lab_src}/game_settings.txt")

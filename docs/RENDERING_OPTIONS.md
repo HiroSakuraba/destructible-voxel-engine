@@ -1,5 +1,9 @@
 # DVE player rendering options
 
+## Cycles on Windows
+
+Use the [native Cycles 5.3 reference renderer](CYCLES.md) for offline polygon and voxel captures with `--renderer cycles`. It needs the optional Cycles runtime.
+
 ## RaySynapse on Windows
 
 Use a C++23 toolchain, CMake 3.28 or later, and Slang 2026.24. The tested

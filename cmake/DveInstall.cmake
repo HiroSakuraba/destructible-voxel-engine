@@ -143,6 +143,14 @@ endfunction()
 
 # Runtime: the game player (never links dve_editor, see dve_player_no_editor_link).
 dve_install_program(dve_player Runtime)
+set(DVE_CYCLES_RUNTIME "" CACHE PATH "Installed native Cycles 5.3 plugin and dependencies for the Windows player")
+if(TARGET dve_player AND WIN32 AND DVE_CYCLES_RUNTIME)
+    if(NOT EXISTS "${DVE_CYCLES_RUNTIME}/dve_cycles.dll")
+        message(FATAL_ERROR "DVE_CYCLES_RUNTIME must contain dve_cycles.dll")
+    endif()
+    install(DIRECTORY "${DVE_CYCLES_RUNTIME}/" DESTINATION "${CMAKE_INSTALL_BINDIR}/cycles"
+        COMPONENT RuntimeDeps PATTERN "cycles.exe" EXCLUDE)
+endif()
 if(TARGET dve_player AND DVE_ENABLE_LUA)
     install(DIRECTORY "${PROJECT_SOURCE_DIR}/assets/rainbow"
         DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT Runtime)

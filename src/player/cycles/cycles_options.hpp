@@ -7,6 +7,7 @@
 namespace dve::player {
 struct CyclesOptions {
     dve_cycles::Lens lens;
+    dve_cycles::Shutter shutter;
     dve_cycles::Transport transport;
     int samples=0, bounces=-1;
     dve_cycles::Film film;
@@ -38,6 +39,8 @@ struct CyclesOptions {
             field=value=="on";
             return true;
         };
+        if (key=="shutter") return number(shutter.angle,0.f,360.f);
+        if (key=="rolling-shutter") return number(shutter.rolling,0.f,1.f);
         if (key=="exr") {
             if (value.size()<5 || !value.ends_with(".exr") || value.starts_with("--")) return false;
             const auto pos=value.find("{frame}");

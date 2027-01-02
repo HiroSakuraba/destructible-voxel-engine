@@ -163,6 +163,36 @@ def check_sequence_controls(args, cpu):
     print("Frame range, resume, truncated-file recovery and cache invalidation passed")
 
 
+def check_shutter(args, sharp):
+    options = ("--cycles-passes", "all", "--cycles-film-transparent", "on",
+               "--cycles-rolling-shutter", ".25", "--cycles-shutter", "270")
+    path = render(args, "cpu", "motion", 2, *options)
+    header, blurred = read(path, 2, "CPU")
+    require(header["dve:shutterDegrees"] == 270 and header["dve:rollingFraction"] == .25,
+            "Missing exposure metadata")
+    require(set(blurred) == set(sharp) - {f"Vector.{s}" for s in "XYZW"},
+            "Only Vector should be unavailable during exposure")
+    require(np.mean(np.abs(blurred["Combined.A"] - sharp["Combined.A"])) > .0001,
+            "No change to the moving silhouette")
+    if args.oneapi:
+        gpu = render(args, "oneapi", "motion-gpu", 2, *options)
+        _, other = read(gpu, 2, "oneAPI")
+        for key in ("Combined.R", "Combined.G", "Combined.B", "Combined.A", "CryptoObject00.g"):
+            delta = np.abs(blurred[key].astype(float) - other[key]).mean()
+            require(delta < .01, f"Blurred CPU/oneAPI mismatch for {key} ({delta})")
+    chunk = render(args, "cpu", "motion-chunk", 2, *options, "--cycles-frame-start", "2")
+    _, other = read(chunk, 2, "CPU")
+    for key in ("Combined.R", "Combined.A", "IndexOB.X"):
+        require(np.mean(np.abs(blurred[key].astype(float)-other[key])) < .001,
+                f"Missing shutter history after pre-roll for {key}")
+    render(args, "cpu", "motion", 2, *options, "--cycles-resume", "on")
+    require((path / "player.log").read_bytes().count(b"Cycles resumed frame ") == 2,
+            "Unchanged shutter was not resumed")
+    render(args, "cpu", "motion", 2, *options[:-1], "90", "--cycles-resume", "on")
+    require(b"Cycles resumed frame " not in (path / "player.log").read_bytes(), "Stale shutter reused")
+    print("Shutter, scan, motion history, channel availability and recovery passed")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--player", type=Path, required=True)
@@ -181,6 +211,7 @@ def main():
             require(np.mean(a["IndexOB.X"] != b["IndexOB.X"]) < .002, "CPU/oneAPI object mismatch")
         print("CPU and oneAPI frame comparison passed")
     check_sequence_controls(args, cpu)
+    check_shutter(args, cpu[-1])
     # Auxiliary passes must not move the geometry. Display exposure must
     # not be baked into Combined. Compare with a beauty-only sequence.
     directory = render(args, "cpu", "beauty", 2, "--cycles-film-transparent", "on",

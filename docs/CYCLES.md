@@ -33,7 +33,7 @@ fails the render. No silent CPU retry occurs.
 * The player keeps a Cycles session per renderer. Each frame gets new
   samples and its own Combined pass. Use `--frames 1` for a still or raise
   the count for a sequence. `--screenshot` saves the last frame only.
-* The player and plugin must both use bridge version 6. Rebuild and install
+* The player and plugin must both use bridge version 7. Rebuild and install
   them together when upgrading.
 
 ## Scene-linear film and sequences
@@ -97,9 +97,34 @@ Vector XY is displacement in pixels toward the previous frame in Cycles
 raster coordinates. It includes camera and lens framing changes. Moving
 rigid objects use the same unfiltered hit as Position and IndexOB. The
 first frame of a new session has no history. Future pose samples are
-unavailable, so ZW holds the current pose and is effectively zero. There
-is no deformation velocity or shutter integration yet. Keep persistence
-enabled for temporal passes.
+unavailable, so ZW holds the current pose and is effectively zero. Deformation
+velocity is unavailable. Keep persistence enabled for temporal passes.
+
+### Motion blur
+
+Add `--cycles-shutter 180` for a half-frame exposure on Cycles CPU or
+oneAPI. At 24 frames per second this spans the last 1/48 second before the
+current pose. Use a fixed simulation step for consistent timing. The default
+of zero keeps the image sharp. Cycles samples motion along the light path,
+so reflected and transmitted images can also blur. When the shutter is
+open, Cycles disables Vector. DVE omits its four channels from `data` and
+`all`. Render a separate sharp sequence if the compositor needs vectors.
+
+The sensor normally exposes all rows together. Add
+`--cycles-rolling-shutter 0.25` to spend a quarter of the shutter interval
+scanning from top to bottom. Each row integrates for the remaining three
+quarters. At 1 each row samples a single instant. A nonzero scan requires
+a positive shutter angle. The EXR header records `dve:shutterDegrees`
+and `dve:rollingFraction`.
+
+The bridge interpolates camera and rigid transforms, field of view,
+fixed-topology vertex positions and authored smooth normals between two
+consecutive snapshots. The first pose in a session is sharp. A scene
+rebuild restarts history, including changes to topology, instance identity,
+materials, texture coordinates, sun, sky or sampling settings. Start a new
+session at a camera cut. Keep `DVE_CYCLES_PERSIST` enabled. Aperture,
+focus, lighting and cloud offsets use their closing values. Fast curved
+motion between snapshots and changing topology need additional samples.
 
 ### Frame ranges and recovery
 
@@ -111,7 +136,8 @@ separate save directory. This provides range rendering without a farm scheduler.
 
 `--cycles-resume on` checks the EXR window, channel types, completeness and
 a cache key covering scene inputs, device type, transport, lens, frame and
-film settings. Motion passes include the preceding frame key. A hit restores
+film settings. Motion passes and shutter exposures also include the
+preceding frame key. A hit restores
 the preview from Combined and skips tracing. Half precision may round the
 restored preview. Unreadable, truncated or mismatched frames render again.
 The key is local to this bridge version and does not track driver or kernel
@@ -128,7 +154,7 @@ oneAPI. Other renderers retain their existing output formats.
 The optional reader test needs Python with OpenEXR 3.3 or newer, NumPy
 and Pillow. It checks half and full precision, bright pixels, orientation,
 alpha, pass contents, light recomposition, matte manifests, denoising,
-shadow catching and recovery. Run it directly or enable
+shadow catching, shutter history, exposure metadata and recovery. Run it directly or enable
 `-DDVE_TEST_CYCLES_FILM=ON` in a Lua-enabled player build with
 `DVE_CYCLES_RUNTIME`. CTest adds the GPU comparison when
 `DVE_TEST_CYCLES_ONEAPI` is on.
@@ -158,6 +184,8 @@ to a Cycles invocation to focus at three metres with a seven-bladed iris.
 | blades | 0 for circular or 3 to 64 | 0 |
 | blade-rotation | degrees, −360 to 360 | 0 |
 | aperture-ratio | anamorphic ratio, 0.01 to 100 | 1 |
+| shutter | trailing exposure angle in degrees, 0 to 360 | 0 |
+| rolling-shutter | top-to-bottom scan fraction, 0 to 1 | 0 |
 | samples | 1 to 1048576, overrides `--path-samples` | scene or path setting |
 | bounces | 0 to 64, overrides `--path-bounces` unless GI is off | 4 or path setting |
 | diffuse, glossy, transmission, volume, transparent | individual path limits, 0 to 64 each | 7 each |
@@ -208,7 +236,7 @@ exposure and tone mapping.
 
 ## Material translation
 
-The v6 bridge maps rough dielectric transmission, IOR, absorption, clear coat,
+The v7 bridge maps rough dielectric transmission, IOR, absorption, clear coat,
 sheen, subsurface, thin film and specular level into Principled BSDF and volume
 nodes. Partial transmission mixes a separate transparent dielectric interface
 with the opaque surface. The base map supplies pigment on the opaque portion.
@@ -224,13 +252,16 @@ Partial iridescence mixes coated and uncoated interfaces at the authored
 thickness. Different integrators need not agree pixel for pixel.
 
 Configure the DVE build with `DVE_BUILD_TESTS=ON` and `DVE_CYCLES_RUNTIME`
-pointing at the v6 runtime. Build `dve_cycles_material_tests` and run
+pointing at the v7 runtime. Build `dve_cycles_material_tests` and run
 `ctest -R dve_cycles_material --output-on-failure`. On a supported oneAPI
 machine enable `DVE_TEST_CYCLES_ONEAPI=ON` to additionally compare both devices.
 The standalone test also accepts the full DLL path followed by `cpu`, `oneapi`
 or `compare`. It measures linear RGB energy and horizontal and vertical second
 moments of the footprint behind a 20 cm glass slab, checks rotation, polished
 glass, absorption and cache invalidation, and compares both devices to 3%.
+The moving emitter tests check a 30-pixel path, exposure length and centre,
+deformation, camera translation, zoom, rolling scan direction and stopping.
+They compare CPU and oneAPI footprints as well as the expected projections.
 This test measures appearance only.
 
 ## Measure a sequence

@@ -12,6 +12,7 @@
 #include <OpenEXR/ImfFrameBuffer.h>
 #include <OpenEXR/ImfHeader.h>
 #include <OpenEXR/ImfIntAttribute.h>
+#include <OpenEXR/ImfFloatAttribute.h>
 #include <OpenEXR/ImfStringAttribute.h>
 #include <OpenEXR/ImfChromaticitiesAttribute.h>
 #include <filesystem>
@@ -105,11 +106,11 @@ Mesh* geometry(Scene& scene, const api::Mesh& source, int index, MatteManifest* 
 #include "cycles_session.hpp"
 } // namespace
 
-extern "C" __declspec(dllexport) void dve_cycles_destroy_v6(void* handle) {
+extern "C" __declspec(dllexport) void dve_cycles_destroy_v7(void* handle) {
     delete static_cast<State*>(handle);
 }
 
-extern "C" __declspec(dllexport) bool dve_cycles_render_v6(
+extern "C" __declspec(dllexport) bool dve_cycles_render_v7(
         void** handle,const dve_cycles::Frame* frame,float* rgba,dve_cycles::Stats* stats,
         char* status,int capacity) {
     try {
@@ -127,7 +128,7 @@ extern "C" __declspec(dllexport) bool dve_cycles_render_v6(
     } catch (...) {
         std::snprintf(status,capacity,"Cycles rendering failed");
     }
-    dve_cycles_destroy_v6(*handle);
+    dve_cycles_destroy_v7(*handle);
     *handle=nullptr;
     return false;
 }

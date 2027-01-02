@@ -58,6 +58,9 @@ struct Lens {
     int blades=0;
     float rotationDegrees=0, ratio=1;
 };
+struct Shutter {
+    float angle=0, rolling=0; // trailing exposure in degrees and fraction spent scanning
+};
 struct Transport {
     int diffuse=7, glossy=7, transmission=7, volume=7, transparent=7;
     int seed=0, minSamples=0;
@@ -91,6 +94,7 @@ struct Frame {
     Lens lens{};
     Transport transport{};
     Film film{};
+    Shutter shutter{};
 };
 struct Stats { int reused, moved, deformed, restored; };
 using Render = bool (*)(void** state, const Frame*, float* rgba, Stats*, char* status, int capacity);

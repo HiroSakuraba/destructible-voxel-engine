@@ -15,6 +15,7 @@ struct Layout {
             pos+=size;
         };
         append(&f.width); append(&f.height); append(&f.cpu); append(&f.denoise);
+        append(&f.shutter.angle); append(&f.shutter.rolling);
         append(&f.film.passes); append(&f.film.transparent);
         append(&f.film.mistStart); append(&f.film.mistDepth);
         const bool crypto=(f.film.passes & api::Mattes)!=0;
@@ -35,7 +36,7 @@ struct Layout {
         append(&f.instanceCount);
         for (int i=0;i<f.instanceCount;++i) {
             append(&f.instances[i].mesh);
-            if (crypto || (f.film.passes & api::Data)) append(&f.instances[i].id);
+            if (crypto || f.shutter.angle>0 || (f.film.passes & api::Data)) append(&f.instances[i].id);
             if (crypto || f.film.catcher) label(f.film.objectNames ? f.film.objectNames[i] : "");
         }
         append(&f.meshCount);
@@ -112,6 +113,58 @@ void syncCamera(Scene& scene,const api::Frame& f) {
     camera->need_flags_update=true;
 }
 
+// Sample only the observed interval. Decompose rotation and scale as Cycles
+// does for ray time interpolation so partial shutters preserve rigid geometry.
+template<class NodeType>
+void setExposure(NodeType& node,Transform previous,Transform current,float width) {
+    array<Transform> steps;
+    if (previous!=current) {
+        steps.resize(2);
+        steps[0]=previous;
+        steps[1]=current;
+        if (width<1) {
+            DecomposedTransform motion[2];
+            transform_motion_decompose(motion,steps.data(),2);
+            transform_motion_array_interpolate(&steps[0],motion,2,1.f-width);
+        }
+    }
+    node.set_motion(steps);
+}
+
+void syncVertices(Scene& scene,Mesh& mesh,const api::Mesh& m,
+                  const api::Vertex* previous,float width) {
+    // Position and normal attributes store the centre at index zero, then
+    // opening and closing samples. Keep the original endpoint on the host.
+    const bool smooth=m.triangleCount && mesh.get_smooth()[0];
+    if (mesh.attributes.find(ATTR_STD_VERTEX_NORMAL))
+        mesh.attributes.remove(ATTR_STD_VERTEX_NORMAL);
+    auto* normal=smooth ? mesh.attributes.add(ATTR_STD_VERTEX_NORMAL) : nullptr;
+    auto* position=mesh.attributes.find(ATTR_STD_POSITION);
+    const bool rebuild=position->has_motion()!=(width>0);
+    mesh.set_use_motion_blur(width>0);
+    if (width>0) {
+        mesh.set_motion_steps(3);
+        position->add_motion(&mesh);
+        if (normal) normal->add_motion(&mesh);
+    } else if (position->has_motion()) position->remove_motion();
+    const float weights[]={.5f*width,width,0};
+    for (int step=0;step<(width>0 ? 3 : 1);++step) {
+        auto* xyz=position->data_for_write<packed_float3>(step);
+        auto* normals=normal ? normal->data_for_write<packed_normal>(step) : nullptr;
+        const float t=weights[step];
+        for (int j=0;j<m.vertexCount;++j) {
+            const auto& end=m.vertices[j];
+            xyz[j]=(1.f-t)*vec(end.position)+t*vec(previous[j].position);
+            if (normals) {
+                const auto n=(1.f-t)*vec(end.normal)+t*vec(previous[j].normal);
+                normals[j]=packed_normal(safe_normalize(n));
+            }
+        }
+    }
+    mesh.tag_position_modified();
+    mesh.tag_update(&scene,rebuild);
+}
+
 struct State {
     Layout layout;
     FilmKey sceneKey;
@@ -139,6 +192,15 @@ struct State {
         Scene& scene=*session.scene;
         const auto& t=f.transport;
         auto& integrator=*scene.integrator;
+        if (f.shutter.angle>0) {
+            integrator.set_motion_blur(true);
+            scene.camera->set_motion_position(MOTION_POSITION_END);
+            scene.camera->set_shuttertime(f.shutter.angle/360.f);
+            if (f.shutter.rolling>0) {
+                scene.camera->set_rolling_shutter_type(Camera::ROLLING_SHUTTER_TOP);
+                scene.camera->set_rolling_shutter_duration(1.f-f.shutter.rolling);
+            }
+        }
         integrator.set_max_bounce(f.bounces);
         integrator.set_max_diffuse_bounce(t.diffuse);
         integrator.set_max_glossy_bounce(t.glossy);
@@ -224,18 +286,28 @@ struct State {
     }
 
     bool haveFrame=false;
+    float endFov=0;
     void sync(const api::Frame& f,api::Stats& stats) {
         auto& scene=*session.scene;
         const auto previous=scene.camera->get_matrix();
-        const float previousFov=scene.camera->get_fov();
+        const float previousFov=endFov;
         syncCamera(scene,f);
-        const bool motion=(f.film.passes & api::Data)!=0;
+        endFov=scene.camera->get_fov();
+        const float width=f.shutter.angle/360.f;
+        const bool motion=width==0 && (f.film.passes & api::Data)!=0;
         result->previousSpace.clear();
         // Cycles compares the neighbouring focal angles even with identical
         // transforms. Its defaults would create a spurious zoom on frame one.
-        scene.camera->set_fov_pre(haveFrame ? previousFov : scene.camera->get_fov());
-        scene.camera->set_fov_post(scene.camera->get_fov());
-        if (motion && haveFrame) {
+        scene.camera->set_fov_pre(haveFrame ? previousFov : endFov);
+        scene.camera->set_fov_post(endFov);
+        if (width>0 && haveFrame) {
+            auto& camera=*scene.camera;
+            setExposure(camera,previous,camera.get_matrix(),width);
+            const float open=endFov+width*(previousFov-endFov);
+            camera.set_use_perspective_motion(open!=endFov);
+            camera.set_fov_pre(open);
+            camera.set_fov(.5f*(open+endFov));
+        } else if (motion && haveFrame) {
             array<Transform> steps(3);
             steps[0]=previous;
             steps[1]=steps[2]=scene.camera->get_matrix();
@@ -243,23 +315,11 @@ struct State {
         }
         for(int i=0;i<f.meshCount;++i) {
             const auto& m=f.meshes[i];
-            if (!std::memcmp(vertices[i].data(),m.vertices,sizeof(api::Vertex)*m.vertexCount)) continue;
-            auto* mesh=meshes[i];
-            auto* position=mesh->get_position_for_write();
-            auto* normals=mesh->attributes.find(ATTR_STD_VERTEX_NORMAL);
-            if (normals) {
-                mesh->attributes.remove(ATTR_STD_VERTEX_NORMAL);
-                normals=mesh->attributes.add(ATTR_STD_VERTEX_NORMAL);
-            }
-            auto* normal=normals ? normals->data_for_write<packed_normal>() : nullptr;
-            for (int j=0;j<m.vertexCount;++j) {
-                position[j]=vec(m.vertices[j].position);
-                if (normal) normal[j]=packed_normal(safe_normalize(vec(m.vertices[j].normal)));
-            }
-            mesh->tag_position_modified();
-            mesh->tag_update(&scene,false);
+            const bool changed=std::memcmp(vertices[i].data(),m.vertices,sizeof(api::Vertex)*m.vertexCount)!=0;
+            if (!changed && !meshes[i]->has_motion_blur()) continue;
+            syncVertices(scene,*meshes[i],m,vertices[i].data(),changed ? width : 0.f);
             std::copy_n(m.vertices,m.vertexCount,vertices[i].begin());
-            ++stats.deformed;
+            if (changed) ++stats.deformed;
         }
         for (int i=0;i<f.instanceCount;++i) {
             const auto& p=f.instances[i];
@@ -267,11 +327,12 @@ struct State {
             // 64-bit ID that can differ across calls even for stationary objects.
             const auto current=basis(vec(p.right),vec(p.up),vec(p.forward),vec(p.position));
             const auto old=objects[i]->get_tfm();
-            if (haveFrame && old==current) continue;
+            if (haveFrame && old==current && !objects[i]->use_motion()) continue;
+            if (width>0 && haveFrame) setExposure(*objects[i],old,current,width);
             if (motion && haveFrame) result->previousSpace[i+1]=old*transform_inverse(current);
             objects[i]->set_tfm(current);
             objects[i]->tag_update(&scene);
-            ++stats.moved;
+            if (!haveFrame || old!=current) ++stats.moved;
         }
         haveFrame=true;
         for (int i=0;i<f.lightCount;++i) {
@@ -295,9 +356,9 @@ struct State {
             auto key=sceneKey;
             key.frame(f);
             const auto current=key.bits;
-            if (f.film.passes & api::Data) key.add(&lastFrameKey);
+            if (f.shutter.angle>0 || (f.film.passes & api::Data)) key.add(&lastFrameKey);
             lastFrameKey=current;
-            result->key="cycles-5.3-film-v6-"+std::to_string(key.bits);
+            result->key="cycles-5.3-film-v7-"+std::to_string(key.bits);
             if (f.film.prepareOnly) return;
             if (result->restore(f,rgba)) {
                 stats.restored=1;

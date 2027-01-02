@@ -236,13 +236,13 @@ Plugin loadPlugin() {
             throw std::runtime_error("Cannot load cycles/dve_cycles.dll or its runtime dependencies (Windows "+
                                      std::to_string(code)+"). See docs/CYCLES.md");
         }
-        const auto proc = GetProcAddress(dll,"dve_cycles_render_v6");
-        const auto destroy = GetProcAddress(dll,"dve_cycles_destroy_v6");
+        const auto proc = GetProcAddress(dll,"dve_cycles_render_v7");
+        const auto destroy = GetProcAddress(dll,"dve_cycles_destroy_v7");
         if (!proc || !destroy) {
             // The static stays uninitialized, so every render retries the
             // load; do not pin the bad module (and bump its refcount) each time.
             FreeLibrary(dll);
-            throw std::runtime_error("Incompatible Cycles plugin, rebuild both player and plugin for bridge v6");
+            throw std::runtime_error("Incompatible Cycles plugin, rebuild both player and plugin for bridge v7");
         }
         return Plugin{reinterpret_cast<api::Render>(proc),reinterpret_cast<api::Destroy>(destroy)};
     }();
@@ -287,6 +287,8 @@ public:
         try {
             const auto plugin=loadPlugin();
             destroy_=plugin.destroy;
+            if (options_.shutter.angle>0 && !enabled("DVE_CYCLES_PERSIST"))
+                throw std::runtime_error("Cycles motion blur requires DVE_CYCLES_PERSIST enabled");
             if (state_ && !enabled("DVE_CYCLES_PERSIST")) {
                 destroy_(state_);
                 state_=nullptr;
@@ -315,6 +317,7 @@ public:
                 lights.data(),count(lights.size()),clouds(view),options_.lens,options_.transport};
             const auto path=outputFrame_ ? options_.framePath(outputFrame_) : std::string{};
             f.film=options_.film;
+            f.shutter=options_.shutter;
             f.film.path=path.empty() ? nullptr : path.c_str();
             f.film.objectNames=snapshot.objectNames.data();
             f.film.catcher=options_.shadowCatcher.empty() ? nullptr : options_.shadowCatcher.c_str();

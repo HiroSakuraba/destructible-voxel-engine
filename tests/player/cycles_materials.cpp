@@ -42,9 +42,9 @@ struct Scene {
     void* state=nullptr;
 
     Scene(HMODULE module,bool cpu) {
-        render=reinterpret_cast<api::Render>(GetProcAddress(module,"dve_cycles_render_v6"));
-        destroy=reinterpret_cast<api::Destroy>(GetProcAddress(module,"dve_cycles_destroy_v6"));
-        require(render && destroy,"Missing Cycles v6 exports");
+        render=reinterpret_cast<api::Render>(GetProcAddress(module,"dve_cycles_render_v7"));
+        destroy=reinterpret_cast<api::Destroy>(GetProcAddress(module,"dve_cycles_destroy_v7"));
+        require(render && destroy,"Missing Cycles v7 exports");
         materials[1]=dve::player::cycles_material({});
         materials[1].emission={3,3,3};
         frame.cpu=cpu;
@@ -121,6 +121,86 @@ Results checkGlass(HMODULE dll,bool cpu) {
     return {{round,wide,tall,clear,tint,focused,soft}};
 }
 
+// A 0.48 m translation at 3 m spans 30 pixels. A uniform shutter adds
+// length^2 / 12 to the variance of a box. Check exposure, timing and the
+// return to a stationary footprint independently of the other device.
+struct Footprint { double x=0,variance=0,shear=0,energy=0; };
+struct MotionResults { std::array<Footprint,7> shots; };
+
+MotionResults checkMotion(HMODULE dll,bool cpu) {
+    Scene s(dll,cpu);
+    std::uint32_t quad[]={0,1,2,0,2,3};
+    s.mesh={s.vertices+8,quad,s.shaders+12,s.materials,4,2,2};
+    auto& f=s.frame;
+    f.samples=32;
+    f.transport.adaptive=false;
+    f.shutter={360,0};
+    s.pose.position.x=-.24f;
+    const auto capture=[&](bool reuse=true) {
+        const auto m=s.draw({},reuse);
+        require(m.g>1,"No visible motion target");
+        double sx=0,sy=0,sxy=0;
+        for (int i=0;i<s.size*s.size;++i) {
+            const auto weight=s.pixels[4*i+1];
+            const double x=i%s.size+.5-s.size/2,y=i/s.size+.5-s.size/2;
+            sx+=weight*x;
+            sy+=weight*y;
+            sxy+=weight*x*y;
+        }
+        const double x=sx/m.g;
+        Footprint a{x,m.xx/m.g-x*x,(sxy-x*sy)/(m.yy-sy*sy/m.g),m.g};
+        std::cout<<"Target offset "<<x<<" variance "<<a.variance<<" shear "<<a.shear<<std::endl;
+        return a;
+    };
+    const auto start=capture(false);
+    require(std::abs(start.x+15)<.3 && std::abs(start.variance-11)<1,"First frame has motion");
+    const auto exposure=[&](double offset,double span) {
+        const auto a=capture();
+        require(std::abs(a.x-offset)<.4 && std::abs(a.variance-start.variance-span*span/12)<3 &&
+                std::abs(a.energy/start.energy-1)<.04,"Unexpected shutter interval or energy");
+        return a;
+    };
+    s.pose.position.x=.24f;
+    const auto rigid=exposure(0,30);
+    exposure(15,0);
+    f.eye.x=f.target.x=.48f;
+    const auto camera=exposure(0,30);
+    exposure(-15,0);
+    for (int j=8;j<12;++j) s.vertices[j].position.x+=.48f;
+    const auto deform=exposure(0,30);
+    exposure(15,0);
+
+    f.shutter.angle=180;
+    capture(false);
+    s.pose.position.x=-.24f;
+    const auto half=exposure(-7.5,15);
+    exposure(-15,0);
+
+    // Non-uniform vertex motion widens the top only. With a half-frame
+    // shutter its mean travels 22.5 pixels at the top and zero at the base.
+    for (int j=8;j<12;++j) s.vertices[j].normal={0,0,1};
+    capture(false);
+    for (int j=10;j<12;++j) s.vertices[j].position.x+=.48f;
+    const auto bend=capture();
+    require(std::abs(bend.x+3.75)<.5 && std::abs(bend.shear-2)<.15,"Deforming mesh exposure");
+    for (int j=10;j<12;++j) s.vertices[j].position.x-=.48f;
+    for (int j=8;j<12;++j) s.vertices[j].position.y*=5;
+    f.shutter={360,1};
+    capture(false);
+    s.pose.position.x=.24f;
+    const auto rolling=capture();
+    require(std::abs(rolling.x)<.4 && std::abs(rolling.shear+.375)<.025,"Rolling scan direction");
+    f.shutter.rolling=0;
+    for (int j=8;j<12;++j) s.vertices[j].position.y/=5;
+    capture(false);
+    f.fov=.8f;
+    const auto zoom=capture();
+    const auto stopped=capture();
+    require(zoom.x>10 && zoom.x<13.5 && std::abs(stopped.x-7.57)<.3 &&
+            zoom.energy>1.5*stopped.energy && zoom.energy<.8*start.energy,"Changing field of view");
+    return {{rigid,camera,deform,half,bend,rolling,zoom}};
+}
+
 int main(int argc,char** argv) try {
     if (argc==2 && std::string_view(argv[1])=="options") {
         dve::player::CyclesOptions opt;
@@ -134,6 +214,10 @@ int main(int argc,char** argv) try {
                 opt.set("film-transparent","on") && !opt.set("mist-depth","0"),"Film passes");
         require(opt.set("passes","groups,aov") && opt.film.passes==(api::Groups|api::MaterialAOVs) &&
                 opt.set("shadow-catcher","Floor") && !opt.set("shadow-catcher",""),"Compositing groups");
+        require(opt.set("rolling-shutter",".5") && opt.set("shutter","180") &&
+                !opt.set("shutter","361") && !opt.set("shutter","-1") && !opt.set("rolling-shutter","nan") &&
+                !opt.set("rolling-shutter","1.1") && opt.shutter.rolling==.5f && opt.shutter.angle==180,
+                "Shutter validation");
         require(opt.set("fstop","1.4") && opt.set("focus","3.5") && opt.set("blades","7") &&
                 opt.set("blade-rotation","-15") && opt.set("aperture-ratio","2"),"Physical lens settings");
         require(!opt.set("focus","nan") && !opt.set("focus","inf") && !opt.set("focus","-1") &&
@@ -155,8 +239,17 @@ int main(int argc,char** argv) try {
     auto dll=LoadLibraryExW(path.c_str(),nullptr,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR |
         LOAD_LIBRARY_SEARCH_SYSTEM32 | LOAD_LIBRARY_SEARCH_APPLICATION_DIR);
     require(dll,"Cannot load plugin and its dependencies");
+    const auto motion=checkMotion(dll,device!="oneapi");
     const auto first=checkGlass(dll,device!="oneapi");
     if (device=="compare") {
+        const auto gpu=checkMotion(dll,false);
+        for (size_t i=0;i<motion.shots.size();++i) {
+            const auto& a=motion.shots[i];
+            const auto& b=gpu.shots[i];
+            require(std::abs(a.x-b.x)<.4 && std::abs(a.variance-b.variance)<3 &&
+                    std::abs(a.energy/b.energy-1)<.04 && std::abs(a.shear-b.shear)<.1,
+                    "CPU and oneAPI shutter footprints differ");
+        }
         const auto other=checkGlass(dll,false);
         const auto close=[](double a,double b) {
             require(std::abs(a-b)<.03*std::max(a,b),"CPU and oneAPI differ by more than 3 percent");

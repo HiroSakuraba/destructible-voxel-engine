@@ -101,7 +101,8 @@ struct Output final : OutputDriver {
             add(PASS_NORMAL,"Normal","XYZ");
             add(PASS_POSITION,"Position","XYZ",true);
             add(PASS_UV,"UV","UVA");
-            add(PASS_MOTION,"Vector","XYZW",true);
+            // Cycles disables motion vectors while integrating a shutter.
+            if (f.shutter.angle==0) add(PASS_MOTION,"Vector","XYZW",true);
             add(PASS_OBJECT_ID,"IndexOB","X",true);
             add(PASS_ROUGHNESS,"Roughness","V");
         }
@@ -268,6 +269,8 @@ struct Output final : OutputDriver {
         header.compression()=exr::ZIP_COMPRESSION;
         header.insert("dve:filmKey",exr::StringAttribute(key));
         header.insert("dve:frame",exr::IntAttribute(film.frameNumber));
+        header.insert("dve:shutterDegrees",exr::FloatAttribute(f.shutter.angle));
+        header.insert("dve:rollingFraction",exr::FloatAttribute(f.shutter.rolling));
         header.insert("dve:sampleLimit",exr::IntAttribute(f.samples));
         header.insert("dve:engine",exr::StringAttribute(f.cpu ? "Cycles CPU" : "Cycles oneAPI"));
         header.insert("chromaticities",exr::ChromaticitiesAttribute(exr::Chromaticities()));

@@ -299,6 +299,8 @@ window / rendering
   --cycles-samples N        Cycles sample cap (1..1048576), overrides --path-samples
   --cycles-bounces N        Cycles path depth (0..64), overrides --path-bounces
   --cycles-fstop N          lens f-number, zero disables depth of field
+  --cycles-shutter DEG      trailing exposure (0 off, 180 half frame, 360 full frame)
+  --cycles-rolling-shutter N  top-to-bottom scan fraction of exposure (0 global, 1 instantaneous rows)
   --cycles-focus M          focus plane distance in metres (see docs/CYCLES.md)
   --denoise intel|off       cycles: Intel Open Image Denoise or raw samples (default off)
   --denoise temporal        RaySynapse motion-compensated HDR filtering, independent of --aa
@@ -993,6 +995,7 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
 #if defined(DVE_PLAYER_HAVE_CYCLES)
     if (options.cyclesOverride && !options.cycles) return bad("--cycles-* options need --renderer cycles");
     auto& cy=options.cyclesOptions;
+    if (cy.shutter.rolling>0 && cy.shutter.angle==0) return bad("--cycles-rolling-shutter needs a positive --cycles-shutter");
     cy.initialPreview=options.load.has_value();
     if (cy.firstFrame>1 && (!options.headless || !options.frames || cy.firstFrame>*options.frames))
         return bad("--cycles-frame-start needs --headless and --frames at least as large as the start");

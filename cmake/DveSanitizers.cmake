@@ -103,7 +103,12 @@ function(dve_enable_sanitizers)
     set(CMAKE_REQUIRED_LINK_OPTIONS "${flag}")
     check_cxx_source_compiles("int main() { return 0; }" ${probe})
     if(NOT ${probe})
-        message(FATAL_ERROR "Cannot compile and link with ${flag}. Check the compiler and sanitizer runtime.")
+        set(_dve_try_log "${CMAKE_BINARY_DIR}${CMAKE_FILES_DIRECTORY}/CMakeError.log")
+        if(EXISTS "${_dve_try_log}")
+            file(READ "${_dve_try_log}" _dve_try_text)
+            message(STATUS "Sanitizer probe log:\n${_dve_try_text}")
+        endif()
+        message(FATAL_ERROR "Cannot compile and link with ${flag}. Install the compiler sanitizer runtime (for Clang, libclang-rt).")
     endif()
 
     # Cover standalone libraries and test runners too. Only visit this directory,

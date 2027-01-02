@@ -37,7 +37,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            clang-19 ninja-build cmake libpng-dev libjpeg-dev zlib1g-dev
+            clang-19 libclang-rt-19-dev ninja-build cmake libpng-dev libjpeg-dev zlib1g-dev
+          clang++-19 --version
+          echo 'int main(){return 0;}' | clang++-19 -fsanitize=address,undefined -x c++ - -o /tmp/dve_asan_probe
+          echo 'int main(){return 0;}' | clang++-19 -fsanitize=thread -x c++ - -o /tmp/dve_tsan_probe
       - name: Configure
         run: |
           cmake -S . -B ${{ matrix.build_dir }} -G Ninja \

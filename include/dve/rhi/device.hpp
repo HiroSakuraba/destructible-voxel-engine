@@ -103,7 +103,8 @@ enum class TextureFormat : std::uint8_t {
     ASTC6x6RGBAUnorm, ASTC6x6RGBASrgb,
     ASTC8x8RGBAUnorm, ASTC8x8RGBASrgb,
     // Depth with eight bits that count (stencil). Only as an attachment, or its depth sampled.
-    D32FloatS8Uint
+    D32FloatS8Uint,
+    RGBA32Float
 };
 [[nodiscard]] constexpr bool is_depth_format(TextureFormat format) noexcept { return format == TextureFormat::D32Float || format == TextureFormat::D32FloatS8Uint; }
 
@@ -147,7 +148,7 @@ enum class TextureFormat : std::uint8_t {
     return is_block_compressed(format)
         ? (static_cast<std::size_t>(width) + texture_block_width(format) - 1U) /
               texture_block_width(format) * texture_block_bytes(format)
-        : static_cast<std::size_t>(width) * (format == TextureFormat::RGBA32Sint ? 16U :
+        : static_cast<std::size_t>(width) * (format == TextureFormat::RGBA32Sint || format == TextureFormat::RGBA32Float ? 16U :
               format == TextureFormat::RGBA16Float ? 8U : format == TextureFormat::RG16Uint ? 4U : 4U);
 }
 [[nodiscard]] constexpr std::size_t texture_rows(TextureFormat format, std::uint32_t height) noexcept {
@@ -281,6 +282,7 @@ struct DeviceCapabilities {
     bool rayQueries{};
     // Zero when indexed multi-draw with a GPU count and base instance is unavailable.
     std::uint32_t maxIndexedIndirectCount{};
+    bool shaderFloat16{};
 };
 
 struct RayShapeDesc { std::span<const float> corners; std::span<const std::uint32_t> indices; bool holes{}; std::string debugName; }; // three floats a corner; holes: the shader is asked about every hit

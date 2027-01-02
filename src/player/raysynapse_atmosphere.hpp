@@ -47,13 +47,15 @@ class RayAtmosphere {
         auto& layers=layers_[slot];
         const std::size_t size=4ULL*width*height;
         layers.resize(values.size()/size);
-        std::vector<std::uint16_t> slice(size);
         for (std::size_t i=0;i<layers.size();++i) {
             auto& t=layers[i];
             t.width=width; t.height=height; t.format=engine::render::Format::rgba16f; t.levels=1;
-            t.bytes.resize(size*2);
-            std::transform(values.begin()+i*size,values.begin()+(i+1)*size,slice.begin(),half);
-            std::memcpy(t.bytes.data(),slice.data(),t.bytes.size());
+            // Pack directly into the SDK's byte buffer without assuming alignment.
+            t.bytes.resize(size*sizeof(std::uint16_t));
+            for (std::size_t j=0; j<size; ++j) {
+                const auto packed=half(values[i*size+j]);
+                std::memcpy(t.bytes.data()+j*sizeof(packed),&packed,sizeof(packed));
+            }
         }
         textures_[slot].layers=layers;
     }

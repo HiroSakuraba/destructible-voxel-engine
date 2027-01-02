@@ -471,7 +471,65 @@ struct ScatterStream {
     }
 };
 
+// Precision choices are immutable for the lifetime of a renderer so that
+// render pass formats and cached pipelines always match their attachments.
+struct Precision {
+    using Format = rhi::TextureFormat;
+    Format hdr = Format::RGBA16Float, raw = hdr, history = hdr, taa = hdr, clouds = hdr, sky = hdr;
+    bool halfMath = false;
+    bool parse(std::string* error) {
+        const char* requested = std::getenv("DVE_FP32");
+        std::string_view list = requested ? requested : "";
+        while (!list.empty()) {
+            const auto end = list.find(',');
+            const auto token = list.substr(0, end);
+            if (token == "all") hdr = raw = history = taa = clouds = sky = Format::RGBA32Float;
+            else if (token == "hdr") hdr = Format::RGBA32Float;
+            else if (token == "raw") raw = Format::RGBA32Float;
+            else if (token == "history") history = Format::RGBA32Float;
+            else if (token == "taa") taa = Format::RGBA32Float;
+            else if (token == "clouds") clouds = Format::RGBA32Float;
+            else if (token == "sky") sky = Format::RGBA32Float;
+            else {
+                set_error(error, "DVE_FP32 expects all or a list of hdr,raw,history,taa,clouds,sky");
+                return false;
+            }
+            if (end == std::string_view::npos) break;
+            list.remove_prefix(end+1);
+        }
+        const auto* v = std::getenv("DVE_FP16_MATH");
+        halfMath = v && std::strcmp(v,"1")==0;
+        return true;
+    }
+    static unsigned bits(Format f) { return f==Format::RGBA32Float ? 32U : 16U; }
+};
+
+// Store only the selected representation, including the two cached cloud slots.
+class RadiancePixels {
+    std::vector<std::uint16_t> half_;
+    std::vector<float> full_;
+public:
+    void resize(std::size_t size, rhi::TextureFormat format) {
+        if (format == rhi::TextureFormat::RGBA32Float) full_.resize(size);
+        else half_.resize(size);
+    }
+    void write(std::size_t i, float value) {
+        if (full_.empty()) half_[i] = float_to_half(value);
+        else full_[i] = value;
+    }
+    void rgb(std::size_t i, Float3 value) {
+        write(i,value.x); write(i+1,value.y); write(i+2,value.z); write(i+3,1.F);
+    }
+    std::span<const std::byte> bytes() const {
+        return full_.empty() ? std::as_bytes(std::span(half_)) : std::as_bytes(std::span(full_));
+    }
+    std::size_t pitch(std::size_t width) const { return width * (full_.empty() ? 8U : 16U); }
+};
+
 class VulkanPlayerRenderer final : public IPlayerRenderer {
+    Precision precision_;
+    bool precisionLogged_{};
+
 public:
     explicit VulkanPlayerRenderer(VulkanPlayerRendererOptions options) : options_(std::move(options)) {}
 
@@ -571,6 +629,37 @@ public:
             set_error(error, "Vulkan device unavailable: " + std::string(device_->device_loss_reason()));
             return false;
         }
+        if (!precision_.parse(error)) return false;
+        const auto& caps = device_->capabilities();
+        if (precision_.halfMath && (!caps.shaderFloat16 || shader_blobs::player_gi_half_ps().empty())) {
+            set_error(error, "Native FP16 GI filter unavailable on this Vulkan device or build");
+            return false;
+        }
+        if (const char* list = std::getenv("DVE_FP32"); list && *list) {
+            const auto features = device_->texture_format_capabilities(rhi::TextureFormat::RGBA32Float);
+            if (!features.sampled || !features.renderTarget ||
+                (precision_.hdr == rhi::TextureFormat::RGBA32Float && !features.storage)) {
+                set_error(error, "Device lacks the selected FP32 reference texture capabilities");
+                return false;
+            }
+        }
+        if (options_.denoiser && precision_.taa == rhi::TextureFormat::RGBA32Float) {
+            set_error(error, "External denoising requires the FP16 history upload format");
+            return false;
+        }
+        if (precision_.hdr == rhi::TextureFormat::RGBA32Float) {
+            const char* split = std::getenv("DVE_SPLIT_RC_EXPERIMENT");
+            if (split && std::strcmp(split, "0") != 0) {
+                set_error(error, "Split RC uses a fixed FP16 storage image");
+                return false;
+            }
+        }
+        if (std::getenv("DVE_RENDER_AUDIT")) {
+            const auto& p = precision_;
+            std::fprintf(stderr, "precision device=%s hdr=%u raw=%u history=%u taa=%u clouds=%u sky=%u math=%u\n",
+                caps.adapterName.c_str(), p.bits(p.hdr), p.bits(p.raw), p.bits(p.history),
+                p.bits(p.taa), p.bits(p.clouds), p.bits(p.sky), p.halfMath ? 16U : 32U);
+        }
         if (options_.overlapFrames) (void)device_->set_overlap(true);
         if (options_.surface.kind != platform::NativeSurfaceKind::Unavailable) {
             rhi::SwapchainDesc desc;
@@ -623,7 +712,7 @@ public:
             const auto sky_texture = [&](std::uint32_t w, std::uint32_t h, const char* name, rhi::TextureHandle& texture,
                                          rhi::TextureViewHandle& viewHandle) {
                 rhi::TextureDesc desc;
-                desc.format = rhi::TextureFormat::RGBA16Float;
+                desc.format = precision_.sky;
                 desc.width = w; desc.height = h;
                 desc.usage = rhi::TextureUsage::Sampled | rhi::TextureUsage::CopyDestination;
                 desc.initialState = ResourceState::ShaderRead;
@@ -632,9 +721,9 @@ public:
                 if (!texture) return false;
                 viewHandle = device_->create_texture_view({texture, 0U, 1U, 0U, 1U, name}, error);
                 if (!viewHandle) return false;
-                const std::vector<std::uint16_t> zeros(static_cast<std::size_t>(w) * h * 4U, 0U);
-                return device_->write_texture(texture, 0U, 0U, std::as_bytes(std::span(zeros)),
-                                              static_cast<std::size_t>(w) * 8U, error);
+                RadiancePixels zeros; zeros.resize(std::size_t(w) * h * 4U, precision_.sky);
+                return device_->write_texture(texture, 0U, 0U, zeros.bytes(),
+                                              zeros.pitch(w), error);
             };
             rhi::SamplerDesc aerialSampler;
             aerialSampler.addressU = aerialSampler.addressV = aerialSampler.addressW = rhi::AddressMode::ClampToEdge;
@@ -728,7 +817,7 @@ public:
             if (!tracedAoPipeline_) return false;
             desc.debugName = "player traced GI";
             desc.fragmentBytecode = copy_bytes(shader_blobs::player_traced_gi_ps());
-            desc.colorFormat = rhi::TextureFormat::RGBA16Float;
+            desc.colorFormat = precision_.raw;
             giPipeline_ = device_->create_graphics_pipeline(desc, error);
             if (!giPipeline_) return false;
             if (!shader_blobs::player_restir_gi_ps().empty()) {
@@ -738,20 +827,25 @@ public:
                 if (!restirGiPipeline_) return false;
             }
             if (shader_blobs::player_gi_temporal_ps().size() > 0U && shader_blobs::player_gi_upsample_ps().size() > 0U) {
+                desc.colorFormat = precision_.history;
                 desc.debugName = "player GI temporal";
                 desc.fragmentBytecode = copy_bytes(shader_blobs::player_gi_temporal_ps());
                 giTemporalPipeline_ = device_->create_graphics_pipeline(desc, error);
                 if (!giTemporalPipeline_) return false;
                 desc.debugName = "player GI upsample";
-                desc.fragmentBytecode = copy_bytes(shader_blobs::player_gi_upsample_ps());
+                desc.colorFormat = precision_.hdr;
+                desc.fragmentBytecode = copy_bytes(precision_.halfMath ? shader_blobs::player_gi_half_ps() :
+                                                  shader_blobs::player_gi_upsample_ps());
                 giUpsamplePipeline_ = device_->create_graphics_pipeline(desc, error);
                 if (!giUpsamplePipeline_) return false;
             }
             if (shader_blobs::player_rc_cascade_ps().size() > 0U && shader_blobs::player_rc_gather_ps().size() > 0U) {
+                desc.colorFormat = rhi::TextureFormat::RGBA16Float;
                 desc.debugName = "player radiance cascade";
                 desc.fragmentBytecode = copy_bytes(shader_blobs::player_rc_cascade_ps());
                 rcCascadePipeline_ = device_->create_graphics_pipeline(desc, error);
                 if (!rcCascadePipeline_) return false;
+                desc.colorFormat = precision_.hdr;
                 desc.debugName = "player radiance cascade gather";
                 desc.fragmentBytecode = copy_bytes(shader_blobs::player_rc_gather_ps());
                 rcGatherPipeline_ = device_->create_graphics_pipeline(desc, error);
@@ -869,7 +963,7 @@ public:
     bool ensure_gi_target(std::string* error) {
         if (giTexture_ && giView_) return true;
         rhi::TextureDesc gi;
-        gi.format = rhi::TextureFormat::RGBA16Float;
+        gi.format = precision_.hdr;
         gi.width = width_; gi.height = height_;
         gi.usage = rhi::TextureUsage::RenderTarget | rhi::TextureUsage::Sampled |
                    rhi::TextureUsage::CopyDestination | rhi::TextureUsage::Storage;
@@ -885,7 +979,7 @@ public:
         if (giRaw_ && giRawView_ && giHistory_[0] && giHistory_[1] &&
             giHistoryViews_[0] && giHistoryViews_[1]) return true;
         rhi::TextureDesc half;
-        half.format = rhi::TextureFormat::RGBA16Float;
+        half.format = precision_.raw;
         half.width = halfWidth(); half.height = halfHeight();
         half.usage = rhi::TextureUsage::RenderTarget | rhi::TextureUsage::Sampled;
         half.initialState = ResourceState::ShaderRead;
@@ -895,6 +989,7 @@ public:
         if (!giRawView_) giRawView_ = device_->create_texture_view({giRaw_, 0U, 1U, 0U, 1U, "player GI raw view"}, error);
         if (!giRawView_) return false;
         for (std::size_t i = 0; i < 2U; ++i) {
+            half.format = precision_.history;
             half.debugName = "player GI history";
             if (!giHistory_[i]) giHistory_[i] = device_->create_texture(half, error);
             if (!giHistory_[i]) return false;
@@ -3194,6 +3289,12 @@ public:
                     stats_.restirSamplesDispatched = static_cast<std::size_t>(halfWidth()) * halfHeight();
                     stats_.restirMilliseconds = stats_.gpu.giRaysMs;
                 }
+                if (!precisionLogged_ && std::getenv("DVE_RENDER_AUDIT")) {
+                    precisionLogged_ = true;
+                    std::fprintf(stderr, "precision-pass gi=%ux%u hdr=%ux%u taa=%d field=%ux%ux%u physical=%d\n",
+                        halfWidth(),halfHeight(),width_,height_,int(options_.temporalAntiAliasing),
+                        shapes_[0].size[0],shapes_[0].size[1],shapes_[0].size[2],int(sky_.physical));
+                }
                 giHistoryIndex_ = current;
                 historyValid_ = true;
                 previousViewProjection_ = camera.viewProjection;
@@ -3577,8 +3678,9 @@ private:
             const auto model = render::atmosphere_model(sky_.environment);
             if (!model) return true;
             const std::uint32_t width = kAerialSlices * kAerialHeights;
-            std::vector<std::uint16_t> transmittance(static_cast<std::size_t>(width) * kAerialDistances * 4U);
-            std::vector<std::uint16_t> inscatter(transmittance.size());
+            RadiancePixels transmittance, inscatter;
+            for (auto* pixels : {&transmittance, &inscatter})
+                pixels->resize(std::size_t(width) * kAerialDistances * 4U, precision_.sky);
             const float pi = std::numbers::pi_v<float>;
             for (std::uint32_t slice = 0; slice < kAerialSlices; ++slice)
                 for (std::uint32_t height = 0; height < kAerialHeights; ++height)
@@ -3592,16 +3694,12 @@ private:
                         const std::size_t texel = (static_cast<std::size_t>(step) * width + slice * kAerialHeights + height) * 4U;
                         const Float3 tr = step == 0U ? Float3{1.0F, 1.0F, 1.0F} : segment.transmittance;
                         const Float3 in = step == 0U ? Float3{} : segment.inscattered;
-                        transmittance[texel] = float_to_half(tr.x); transmittance[texel + 1U] = float_to_half(tr.y);
-                        transmittance[texel + 2U] = float_to_half(tr.z); transmittance[texel + 3U] = float_to_half(1.0F);
-                        inscatter[texel] = float_to_half(in.x); inscatter[texel + 1U] = float_to_half(in.y);
-                        inscatter[texel + 2U] = float_to_half(in.z); inscatter[texel + 3U] = float_to_half(1.0F);
+                        transmittance.rgb(texel, tr);
+                        inscatter.rgb(texel, in);
                     }
             device_->before_reuse();
-            if (!device_->write_texture(aerialTransmittance_, 0U, 0U, std::as_bytes(std::span(transmittance)),
-                                        static_cast<std::size_t>(width) * 8U, error) ||
-                !device_->write_texture(aerialInscatter_, 0U, 0U, std::as_bytes(std::span(inscatter)),
-                                        static_cast<std::size_t>(width) * 8U, error)) return false;
+            if (!device_->write_texture(aerialTransmittance_, 0U, 0U, transmittance.bytes(), transmittance.pitch(width), error) ||
+                !device_->write_texture(aerialInscatter_, 0U, 0U, inscatter.bytes(), inscatter.pitch(width), error)) return false;
             aerialKey_ = key;
         }
         constexpr float kPi = std::numbers::pi_v<float>;
@@ -3698,19 +3796,16 @@ private:
     // Equirectangular radiance (by direction) and irradiance (by normal) tables of the physical sky.
     bool upload_sky_tables(std::string* error) {
         const auto fill = [&](std::uint32_t w, std::uint32_t h, bool irradiance, rhi::TextureHandle texture) {
-            std::vector<std::uint16_t> texels(static_cast<std::size_t>(w) * h * 4U);
+            RadiancePixels texels; texels.resize(std::size_t(w) * h * 4U, precision_.sky);
             for (std::uint32_t y = 0; y < h; ++y)
                 for (std::uint32_t x = 0; x < w; ++x) {
                     const float phi = ((static_cast<float>(x) + 0.5F) / static_cast<float>(w) - 0.5F) * 2.0F * std::numbers::pi_v<float>;
                     const float theta = (static_cast<float>(y) + 0.5F) / static_cast<float>(h) * std::numbers::pi_v<float>;
                     const Float3 d{std::sin(theta) * std::cos(phi), std::cos(theta), std::sin(theta) * std::sin(phi)};
                     const Float3 value = irradiance ? sky_.irradiance(d) : sky_.radiance(d);
-                    std::uint16_t* texel = &texels[(static_cast<std::size_t>(y) * w + x) * 4U];
-                    texel[0] = float_to_half(value.x); texel[1] = float_to_half(value.y);
-                    texel[2] = float_to_half(value.z); texel[3] = float_to_half(1.0F);
+                    texels.rgb((std::size_t(y) * w + x) * 4U, value);
                 }
-            return device_->write_texture(texture, 0U, 0U, std::as_bytes(std::span(texels)),
-                                          static_cast<std::size_t>(w) * 8U, error);
+            return device_->write_texture(texture, 0U, 0U, texels.bytes(), texels.pitch(w), error);
         };
         return fill(kSkyWidth, kSkyHeight, false, skyRadianceTexture_) &&
                fill(kSkyIrradianceWidth, kSkyIrradianceHeight, true, skyIrradianceTexture_);
@@ -4066,27 +4161,28 @@ private:
         return weather_sun_height(*sky.preset,toSun);
     }
     bool write_shape(std::size_t which, const std::vector<float>& values, std::array<std::uint32_t, 3> size, const char* name, std::string* error) {
-        std::vector<std::uint16_t> texels(values.size()); std::transform(values.begin(), values.end(), texels.begin(), [](float v) { return float_to_half(v); });
+        RadiancePixels texels; texels.resize(values.size(), precision_.clouds);
+        for (std::size_t i=0; i<values.size(); ++i) texels.write(i, values[i]);
         return write_shape(which, texels, size, name, error);
     }
-    bool write_shape(std::size_t which, const std::vector<std::uint16_t>& texels, std::array<std::uint32_t, 3> size, const char* name, std::string* error) {
+    bool write_shape(std::size_t which, const RadiancePixels& texels, std::array<std::uint32_t, 3> size, const char* name, std::string* error) {
         Shape& shape = shapes_[which]; std::string ignored;
         if (shape.size != size) {
             if (shape.view) (void)device_->destroy_texture_view(shape.view, &ignored);
             if (shape.texture) (void)device_->destroy_texture(shape.texture, &ignored);
             shape = {};
-            rhi::TextureDesc desc; desc.dimension = rhi::TextureDimension::Texture3D; desc.format = rhi::TextureFormat::RGBA16Float;
+            rhi::TextureDesc desc; desc.dimension = rhi::TextureDimension::Texture3D; desc.format = precision_.clouds;
             desc.width = size[0]; desc.height = size[1]; desc.depth = size[2];
             desc.usage = rhi::TextureUsage::Sampled | rhi::TextureUsage::CopyDestination; desc.initialState = ResourceState::ShaderRead; desc.debugName = name;
             if (!(shape.texture = device_->create_texture(desc, error)) || !(shape.view = device_->create_texture_view({shape.texture, 0U, 1U, 0U, 1U, name}, error))) return false;
             shape.size = size;
         }
-        return device_->write_texture(shape.texture, 0U, 0U, std::as_bytes(std::span(texels)), static_cast<std::size_t>(size[0]) * 8U, error);
+        return device_->write_texture(shape.texture, 0U, 0U, texels.bytes(), texels.pitch(size[0]), error);
     }
     // Two formations stand on top of each other in one texture, so that one sky can turn into another.
-    static void into_slot(std::vector<std::uint16_t>& both, std::size_t slot, const std::vector<float>& one, std::size_t across, std::size_t high) {
-        const std::size_t layer = across * high * 4U; both.resize(2U * layer * across);
-        for (std::size_t k = 0; k < across; ++k) for (std::size_t i = 0; i < layer; ++i) both[(2U * k + slot) * layer + i] = float_to_half(one[k * layer + i]);
+    void into_slot(RadiancePixels& both, std::size_t slot, const std::vector<float>& one, std::size_t across, std::size_t high) {
+        const std::size_t layer = across * high * 4U; both.resize(2U * layer * across, precision_.clouds);
+        for (std::size_t k = 0; k < across; ++k) for (std::size_t i = 0; i < layer; ++i) both.write((2U * k + slot) * layer + i, one[k * layer + i]);
     }
     [[nodiscard]] float slot_of(const Sky& sky, float eye) const noexcept {
         const auto wanted = formation_of(sky, eye); if (!wanted) return 0.0F;
@@ -4136,8 +4232,8 @@ private:
         }
         slots_ = {};
         bakedFields_.clear();
-        std::vector<std::uint16_t>().swap(fieldTexels_);
-        std::vector<std::uint16_t>().swap(sunTexels_);
+        fieldTexels_ = {};
+        sunTexels_ = {};
     }
 
     void drop_present_groups() {
@@ -4160,15 +4256,17 @@ private:
 
     // What a drawn sky needs is made when the first one is asked for.
     bool ensure_clouds(std::string* error) {
-        if (!cloudPipeline_) cloudPipeline_ = screen_pipeline(rhi::TextureFormat::RGBA16Float, "player clouds", shader_blobs::player_cloud_ps(), error);
-        if (!cloudOverPipeline_) cloudOverPipeline_ = screen_pipeline(rhi::TextureFormat::RGBA16Float, "player clouds that fade in", shader_blobs::player_cloud_ps(), error, rhi::BlendMode::Alpha);
+        if (!cloudPipeline_) cloudPipeline_ = screen_pipeline(precision_.clouds, "player clouds", shader_blobs::player_cloud_ps(), error);
+        if (!cloudOverPipeline_) cloudOverPipeline_ = screen_pipeline(precision_.clouds, "player clouds that fade in", shader_blobs::player_cloud_ps(), error, rhi::BlendMode::Alpha);
         if (!cloudPipeline_ || !cloudOverPipeline_) return false;
         if (cloudView_) return true;
         const std::uint32_t part = options_.halfResolutionClouds ? 2U : 1U;
         cloudWidth_ = (width_ + part - 1U) / part; cloudHeight_ = (height_ + part - 1U) / part;
+        if (std::getenv("DVE_RENDER_AUDIT"))
+            std::fprintf(stderr, "precision-cloud cache=%ux%u bits=%u\n",cloudWidth_,cloudHeight_,Precision::bits(precision_.clouds));
         const auto picture = [&](const char* name, rhi::TextureHandle& texture, rhi::TextureViewHandle& view) {
             rhi::TextureDesc desc;
-            desc.format = rhi::TextureFormat::RGBA16Float; desc.width = cloudWidth_; desc.height = cloudHeight_;
+            desc.format = precision_.clouds; desc.width = cloudWidth_; desc.height = cloudHeight_;
             desc.usage = rhi::TextureUsage::RenderTarget | rhi::TextureUsage::Sampled; desc.initialState = ResourceState::ShaderRead; desc.debugName = name;
             texture = device_->create_texture(desc, error);
             if (texture) view = device_->create_texture_view({texture, 0U, 1U, 0U, 1U, name}, error);
@@ -4431,7 +4529,7 @@ private:
             d.bindGroupLayouts = {aaLayout_}; d.colorFormat = format; d.depthFormat = std::nullopt; d.cullMode = rhi::CullMode::Disabled; d.depthTest = false; d.depthWrite = false;
             return device_->create_graphics_pipeline(d, error);
         };
-        if (!(aaPipeline_ = make(rhi::TextureFormat::RGBA16Float, "player edge smoothing")) || !(aaCopyOffscreen_ = make(rhi::TextureFormat::RGBA8Unorm, "player smoothed frame (offscreen)"))) return false;
+        if (!(aaPipeline_ = make(precision_.taa, "player edge smoothing")) || !(aaCopyOffscreen_ = make(rhi::TextureFormat::RGBA8Unorm, "player smoothed frame (offscreen)"))) return false;
         return !swapchain_ || (aaCopySwapchain_ = make(swapchainFormat_, "player smoothed frame (swapchain)"));
     }
 
@@ -4450,6 +4548,7 @@ private:
             if (!motionView_) return false;
             d.debugName = "player smoothed frame";
         }
+        d.format = precision_.taa;
         for (std::size_t i = 0; i < 2U; ++i)
             if (!(aaHistory_[i] = device_->create_texture(d, error)) || !(aaHistoryViews_[i] = device_->create_texture_view({aaHistory_[i], 0U, 1U, 0U, 1U, "player smoothed frame view"}, error))) return false;
         for (std::size_t i = 0; i < 2U; ++i) {
@@ -4655,8 +4754,8 @@ private:
         denoiserScratch_ = {};
         std::vector<std::uint8_t>().swap(frame_.pixels);
         bakedFields_.clear();
-        std::vector<std::uint16_t>().swap(fieldTexels_);
-        std::vector<std::uint16_t>().swap(sunTexels_);
+        fieldTexels_ = {};
+        sunTexels_ = {};
         if (crystals_) crystals_->destroy_targets();
         std::string ignored;
         for (const auto& entry : splitBufferCache_)
@@ -4760,7 +4859,7 @@ private:
     struct Shape { rhi::TextureHandle texture{}; rhi::TextureViewHandle view{}; std::array<std::uint32_t, 3> size{}; };
     std::array<Shape, 3> shapes_{}; rhi::SamplerHandle shapesSampler_{};  // ensure_shapes: density, noise, light
     struct Slot { std::optional<Shaped> formation{}; std::array<int, 2> light{}; };
-    std::array<Slot, 2> slots_{}; std::deque<std::pair<Shaped, std::vector<float>>> bakedFields_; std::vector<std::uint16_t> fieldTexels_, sunTexels_;
+    std::array<Slot, 2> slots_{}; std::deque<std::pair<Shaped, std::vector<float>>> bakedFields_; RadiancePixels fieldTexels_, sunTexels_;
     // The sky drawn beforehand (record_clouds)
     std::array<rhi::BindGroupHandle, 4> cloudGroups_{};     // with the help of the picture before; without; its copy; the sky that fades in
     std::array<rhi::BufferHandle, 3> cloudConstants_{};       // the first is that of the first and last group

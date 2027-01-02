@@ -33,6 +33,7 @@ bool range_fits(std::size_t offset, std::size_t bytes, std::size_t capacity) noe
 std::size_t texture_pixel_bytes(TextureFormat format) noexcept {
     if (is_block_compressed(format)) return 0U;
     switch (format) {
+    case TextureFormat::RGBA32Float:
     case TextureFormat::RGBA32Sint: return 16U;
     case TextureFormat::RGBA16Float: return 8U;
     case TextureFormat::RG16Uint: return 4U;

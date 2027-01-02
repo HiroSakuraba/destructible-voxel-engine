@@ -1,4 +1,5 @@
 #include "cycles_renderer.hpp"
+#include "dve/render/linear_resolve.hpp"
 #include "cycles_api.hpp"
 #include "dve/render/atmosphere.hpp"
 #include "dve/render/voxel_surface_mesher.hpp"
@@ -232,7 +233,6 @@ Plugin loadPlugin() {
 class CyclesRenderer final : public IPlayerRenderer {
     IFrameBlitter* blitter_;
     Rgba8Image image_;
-    render::PolygonRenderTarget target_;
     std::vector<float> pixels_;
     PlayerRenderStats stats_{};
     std::string adapter_;
@@ -253,7 +253,6 @@ public:
             return false;
         }
         ready_=false;
-        target_.resize(w,h);
         image_.width=w;
         image_.height=h;
         image_.pixels.resize(std::size_t(w)*h*4);
@@ -309,13 +308,8 @@ public:
             }
             const auto done=std::chrono::steady_clock::now();
             stats_.renderMilliseconds=std::chrono::duration<double,std::milli>(done-start).count();
-            // Cycles' combined pass starts at the lower left.
-            for (int y=0; y<f.height; ++y) for (int x=0; x<f.width; ++x) {
-                const auto* p=&pixels_[4*((f.height-1-y)*f.width+x)];
-                target_.hdrColor[y*f.width+x]={p[0],p[1],p[2],p[3]};
-            }
-            ready_=render::resolve_polygon_render_rgba8(target_,e.exposure>0 ? e.exposure : 1.F,
-                                                        e.tonemapOperator,image_.pixels,error);
+            ready_=render::resolve_bottom_up_rgba(pixels_,image_.width,image_.height,
+                e.exposure>0 ? e.exposure : 1.F,e.tonemapOperator,image_.pixels,error);
             stats_.resolveMilliseconds=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-done).count();
             return ready_;
         } catch (const std::exception& ex) {

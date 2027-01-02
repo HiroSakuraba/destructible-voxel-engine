@@ -1,5 +1,7 @@
 # DVE player rendering options
 
+[Compare Vulkan storage formats and GI shader precision](RENDERING_PRECISION.md) with the Windows player.
+
 ## Cycles on Windows
 
 Use the [native Cycles 5.3 reference renderer](CYCLES.md) for offline polygon and voxel captures with `--renderer cycles`. It needs the optional Cycles runtime.

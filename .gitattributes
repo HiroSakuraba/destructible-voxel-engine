@@ -25,3 +25,5 @@
 # bytes as every other platform.
 *.hlsl text eol=lf
 *.hlsli text eol=lf
+
+scripts/check_cpp_safety.sh text eol=lf

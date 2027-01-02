@@ -928,6 +928,13 @@ bool migrate_v1_to_v2(SaveGameDocument& document, std::string* error) {
 
 } // namespace
 
+[[nodiscard]] std::uint64_t material_entry_limit(
+    const GameSaveLimits& limits, std::uint32_t factor = 1U) noexcept {
+    return static_cast<std::uint64_t>(limits.maximumObjects) *
+           static_cast<std::uint64_t>(limits.maximumMaterialsPerObject) *
+           static_cast<std::uint64_t>(factor);
+}
+
 GameSaveRuntimeState capture_game_runtime_state(const GameWorld& world) {
     GameSaveRuntimeState state;
     state.gameplay = world.gameplay().capture_save_state();
@@ -1235,7 +1242,7 @@ std::optional<SaveGameDocument> GameSaveCodec::to_document(
         }
         if (!optics.empty()) {
             Writer w(limits_);
-            w.count(optics.size(), limits_.maximumObjects * limits_.maximumMaterialsPerObject, "material optics");
+            w.count(optics.size(), material_entry_limit(limits_), "material optics");
             for (const auto& [id, index, material] : optics) { w.u64(id); w.u32(index); write_material_optics(w, *material); }
             if (w.failed()) return fail(error, w.failure()), std::nullopt;
             document.sections.emplace(std::string(kMaterialOpticsSection), std::move(w.bytes()));
@@ -1256,7 +1263,7 @@ std::optional<SaveGameDocument> GameSaveCodec::to_document(
         }
         if (!sheen.empty()) {
             Writer w(limits_);
-            w.count(sheen.size(), limits_.maximumObjects * limits_.maximumMaterialsPerObject, "material sheen");
+            w.count(sheen.size(), material_entry_limit(limits_), "material sheen");
             for (const auto& [id, index, material] : sheen) { w.u64(id); w.u32(index); w.float3(material->sheenColor); w.f32(material->sheenRoughness); }
             if (w.failed()) return fail(error, w.failure()), std::nullopt;
             document.sections.emplace(std::string(kMaterialSheenSection), std::move(w.bytes()));
@@ -1275,7 +1282,7 @@ std::optional<SaveGameDocument> GameSaveCodec::to_document(
         }
         if (!iridescent.empty()) {
             Writer w(limits_);
-            w.count(iridescent.size(), limits_.maximumObjects * limits_.maximumMaterialsPerObject, "material iridescence");
+            w.count(iridescent.size(), material_entry_limit(limits_), "material iridescence");
             for (const auto& [id, index, material] : iridescent) { w.u64(id); w.u32(index); w.f32(material->iridescence); w.f32(material->iridescenceIor); w.f32(material->iridescenceThicknessNm); }
             if (w.failed()) return fail(error, w.failure()), std::nullopt;
             document.sections.emplace(std::string(kMaterialIridescenceSection), std::move(w.bytes()));
@@ -1294,7 +1301,7 @@ std::optional<SaveGameDocument> GameSaveCodec::to_document(
         }
         if (!worn.empty()) {
             Writer w(limits_);
-            w.count(worn.size(), limits_.maximumObjects * limits_.maximumMaterialsPerObject, "material wear");
+            w.count(worn.size(), material_entry_limit(limits_), "material wear");
             for (const auto& [id, index, material] : worn) { w.u64(id); w.u32(index); for (const float v : surface_wear_values(material->wear)) w.f32(v); }
             if (w.failed()) return fail(error, w.failure()), std::nullopt;
             document.sections.emplace(std::string(kMaterialWearSection), std::move(w.bytes()));
@@ -1330,12 +1337,12 @@ std::optional<SaveGameDocument> GameSaveCodec::to_document(
             }
         if (!uses.empty()) {
             Writer w(limits_);
-            w.count(images.size(), limits_.maximumObjects * limits_.maximumMaterialsPerObject, "normal map image");
+            w.count(images.size(), material_entry_limit(limits_), "normal map image");
             for (const VoxelNormalMap* map : images) {
                 w.string(map->name); w.u32(map->width); w.u32(map->height);
                 for (const std::uint8_t b : map->rgba8) w.u8(b);
             }
-            w.count(uses.size(), limits_.maximumObjects * limits_.maximumMaterialsPerObject, "material normal map");
+            w.count(uses.size(), material_entry_limit(limits_), "material normal map");
             for (const auto& [id, index, image, material] : uses) {
                 w.u64(id); w.u32(index); w.u32(image);
                 w.f32(material->normalMapTileMeters); w.f32(material->normalMapStrength); w.f32(material->normalMapSharpness);
@@ -1371,12 +1378,12 @@ std::optional<SaveGameDocument> GameSaveCodec::to_document(
             }
         if (!uses.empty()) {
             Writer w(limits_);
-            w.count(images.size(), limits_.maximumObjects * limits_.maximumMaterialsPerObject * 4U, "texture image");
+            w.count(images.size(), material_entry_limit(limits_, 4U), "texture image");
             for (const VoxelNormalMap* map : images) {
                 w.string(map->name); w.u8(map->role); w.u32(map->width); w.u32(map->height);
                 for (const std::uint8_t b : map->rgba8) w.u8(b);
             }
-            w.count(uses.size(), limits_.maximumObjects * limits_.maximumMaterialsPerObject, "material texture set");
+            w.count(uses.size(), material_entry_limit(limits_), "material texture set");
             for (const Use& use : uses) {
                 w.u64(use.id); w.u32(use.index);
                 for (const std::uint32_t slot : use.slot) w.u32(slot);
@@ -1393,7 +1400,7 @@ std::optional<SaveGameDocument> GameSaveCodec::to_document(
         for (const auto& object : world.objects)
             for (const VoxelMaterialDefinition& m : object.materials) count += material_has_displacement_settings(m) ? 1U : 0U;
         if (count != 0U) {
-            w.count(count, limits_.maximumObjects * limits_.maximumMaterialsPerObject, "material displacement");
+            w.count(count, material_entry_limit(limits_), "material displacement");
             for (const auto& object : world.objects)
                 for (std::size_t i = 0; i < object.materials.size(); ++i) {
                     const VoxelMaterialDefinition& m = object.materials[i];
@@ -1412,7 +1419,7 @@ std::optional<SaveGameDocument> GameSaveCodec::to_document(
         for (const auto& object : world.objects)
             for (const VoxelMaterialDefinition& m : object.materials) count += material_has_rules(m) ? 1U : 0U;
         if (count != 0U) {
-            w.count(count, limits_.maximumObjects * limits_.maximumMaterialsPerObject, "material rules");
+            w.count(count, material_entry_limit(limits_), "material rules");
             for (const auto& object : world.objects)
                 for (std::size_t i = 0; i < object.materials.size(); ++i) {
                     const VoxelMaterialDefinition& m = object.materials[i];
@@ -1815,7 +1822,7 @@ std::optional<GameSaveData> GameSaveCodec::from_document(const SaveGameDocument&
     if (const auto* bytes = section(kMaterialOpticsSection)) {
         Reader r(*bytes, kMaterialOpticsSection, limits_);
         std::uint32_t count{};
-        if (!r.count(count, limits_.maximumObjects * limits_.maximumMaterialsPerObject, "material optics")) return corrupt(r);
+        if (!r.count(count, material_entry_limit(limits_), "material optics")) return corrupt(r);
         for (std::uint32_t i = 0; i < count; ++i) {
             GameObjectId id{};
             std::uint32_t materialIndex{};
@@ -1838,7 +1845,7 @@ std::optional<GameSaveData> GameSaveCodec::from_document(const SaveGameDocument&
     if (const auto* bytes = section(kMaterialSheenSection)) {
         Reader r(*bytes, kMaterialSheenSection, limits_);
         std::uint32_t count{};
-        if (!r.count(count, limits_.maximumObjects * limits_.maximumMaterialsPerObject, "material sheen")) return corrupt(r);
+        if (!r.count(count, material_entry_limit(limits_), "material sheen")) return corrupt(r);
         for (std::uint32_t i = 0; i < count; ++i) {
             GameObjectId id{};
             std::uint32_t materialIndex{};
@@ -1876,7 +1883,7 @@ std::optional<GameSaveData> GameSaveCodec::from_document(const SaveGameDocument&
     if (const auto* bytes = section(kMaterialIridescenceSection)) {
         Reader r(*bytes, kMaterialIridescenceSection, limits_);
         std::uint32_t count{};
-        if (!r.count(count, limits_.maximumObjects * limits_.maximumMaterialsPerObject, "material iridescence")) return corrupt(r);
+        if (!r.count(count, material_entry_limit(limits_), "material iridescence")) return corrupt(r);
         for (std::uint32_t i = 0; i < count; ++i) {
             GameObjectId id{};
             std::uint32_t materialIndex{};
@@ -1899,7 +1906,7 @@ std::optional<GameSaveData> GameSaveCodec::from_document(const SaveGameDocument&
     if (const auto* bytes = section(kMaterialWearSection)) {
         Reader r(*bytes, kMaterialWearSection, limits_);
         std::uint32_t count{};
-        if (!r.count(count, limits_.maximumObjects * limits_.maximumMaterialsPerObject, "material wear")) return corrupt(r);
+        if (!r.count(count, material_entry_limit(limits_), "material wear")) return corrupt(r);
         for (std::uint32_t i = 0; i < count; ++i) {
             GameObjectId id{};
             std::uint32_t materialIndex{};
@@ -1919,7 +1926,7 @@ std::optional<GameSaveData> GameSaveCodec::from_document(const SaveGameDocument&
     if (const auto* bytes = section(kMaterialNormalMapSection)) {
         Reader r(*bytes, kMaterialNormalMapSection, limits_);
         std::uint32_t count{};
-        if (!r.count(count, limits_.maximumObjects * limits_.maximumMaterialsPerObject, "normal map image")) return corrupt(r);
+        if (!r.count(count, material_entry_limit(limits_), "normal map image")) return corrupt(r);
         std::vector<std::shared_ptr<const VoxelNormalMap>> images;
         for (std::uint32_t i = 0; i < count; ++i) {
             std::string name;
@@ -1933,7 +1940,7 @@ std::optional<GameSaveData> GameSaveCodec::from_document(const SaveGameDocument&
             for (std::size_t b = 0; b < texels.size(); ++b) rgba[b] = std::to_integer<std::uint8_t>(texels[b]);
             images.push_back(make_voxel_normal_map(std::move(name), width, height, std::move(rgba)));
         }
-        if (!r.count(count, limits_.maximumObjects * limits_.maximumMaterialsPerObject, "material normal map")) return corrupt(r);
+        if (!r.count(count, material_entry_limit(limits_), "material normal map")) return corrupt(r);
         for (std::uint32_t i = 0; i < count; ++i) {
             GameObjectId id{};
             std::uint32_t materialIndex{}, image{};
@@ -1957,7 +1964,7 @@ std::optional<GameSaveData> GameSaveCodec::from_document(const SaveGameDocument&
     if (const auto* bytes = section(kMaterialDisplacementSection)) {
         Reader r(*bytes, kMaterialDisplacementSection, limits_);
         std::uint32_t count{};
-        if (!r.count(count, limits_.maximumObjects * limits_.maximumMaterialsPerObject, "material displacement")) return corrupt(r);
+        if (!r.count(count, material_entry_limit(limits_), "material displacement")) return corrupt(r);
         for (std::uint32_t i = 0; i < count; ++i) {
             GameObjectId id{};
             std::uint32_t materialIndex{};
@@ -2063,7 +2070,7 @@ std::optional<GameSaveData> GameSaveCodec::from_document(const SaveGameDocument&
     if (const auto* bytes = section(kMaterialRulesSection)) {
         Reader r(*bytes, kMaterialRulesSection, limits_);
         std::uint32_t count{};
-        if (!r.count(count, limits_.maximumObjects * limits_.maximumMaterialsPerObject, "material rules")) return corrupt(r);
+        if (!r.count(count, material_entry_limit(limits_), "material rules")) return corrupt(r);
         for (std::uint32_t i = 0; i < count; ++i) {
             GameObjectId id{};
             std::uint32_t materialIndex{};
@@ -2092,7 +2099,7 @@ std::optional<GameSaveData> GameSaveCodec::from_document(const SaveGameDocument&
     if (const auto* bytes = section(kMaterialTextureSection)) {
         Reader r(*bytes, kMaterialTextureSection, limits_);
         std::uint32_t count{};
-        if (!r.count(count, limits_.maximumObjects * limits_.maximumMaterialsPerObject * 4U, "texture image")) return corrupt(r);
+        if (!r.count(count, material_entry_limit(limits_, 4U), "texture image")) return corrupt(r);
         std::vector<std::shared_ptr<const VoxelNormalMap>> images;
         for (std::uint32_t i = 0; i < count; ++i) {
             std::string name;
@@ -2107,7 +2114,7 @@ std::optional<GameSaveData> GameSaveCodec::from_document(const SaveGameDocument&
             for (std::size_t b = 0; b < texels.size(); ++b) rgba[b] = std::to_integer<std::uint8_t>(texels[b]);
             images.push_back(make_voxel_image(std::move(name), width, height, std::move(rgba), static_cast<VoxelImageRole>(role)));
         }
-        if (!r.count(count, limits_.maximumObjects * limits_.maximumMaterialsPerObject, "material texture set")) return corrupt(r);
+        if (!r.count(count, material_entry_limit(limits_), "material texture set")) return corrupt(r);
         for (std::uint32_t i = 0; i < count; ++i) {
             GameObjectId id{};
             std::uint32_t materialIndex{}, slot[4]{};

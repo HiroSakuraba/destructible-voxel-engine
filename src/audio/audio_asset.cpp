@@ -9,6 +9,8 @@
 #include <fstream>
 #include <limits>
 #include <numbers>
+#include <stdexcept>
+#include <thread>
 
 namespace dve::audio {
 #ifdef DVE_HAVE_SNDFILE
@@ -285,7 +287,7 @@ std::optional<DecodedAudioAsset> import_wav_file(const std::filesystem::path& pa
         } else if (std::memcmp(id, "cue ", 4) == 0 && size >= 4U) {
             const std::uint32_t count = std::min<std::uint32_t>(u32(chunk), 4096U);
             for (std::uint32_t i = 0; i < count && 4U + (i + 1U) * 24U <= size; ++i) {
-                const std::byte* point = chunk + 4U + i * 24U;
+                const std::byte* point = chunk + 4U + static_cast<std::size_t>(i) * 24U;
                 cues.push_back({u32(point + 20U), "cue_" + std::to_string(i)});
             }
         } else if (std::memcmp(id, "smpl", 4) == 0 && size >= 60U && u32(chunk + 28U) > 0U) {
@@ -504,8 +506,12 @@ std::optional<AudioAssetMetadata> read_cooked_audio_metadata(const std::filesyst
 
 AudioStreamRing::AudioStreamRing(std::uint8_t channels, std::size_t capacityFrames)
     : channels_(std::clamp<std::uint8_t>(channels, 1U, 2U)),
-      capacityFrames_(std::max<std::size_t>(2U, capacityFrames)),
-      data_(capacityFrames_ * channels_) {}
+      capacityFrames_(std::max<std::size_t>(2U, capacityFrames)) {
+    if (capacityFrames_ > std::numeric_limits<std::size_t>::max() / channels_) {
+        throw std::length_error("AudioStreamRing capacity overflows the sample count");
+    }
+    data_.assign(capacityFrames_ * channels_, 0.0F);
+}
 
 std::size_t AudioStreamRing::available_read_frames() const noexcept {
     const auto write = writeFrame_.load(std::memory_order_acquire);
@@ -529,6 +535,10 @@ std::size_t AudioStreamRing::write(std::span<const float> interleaved) noexcept 
     return frames;
 }
 std::size_t AudioStreamRing::read(std::span<float> interleaved) noexcept {
+    // Publish that a copy is in flight before sampling the epoch so reset()
+    // cannot recycle slots this reader is still copying.
+    consumerInRead_.store(true, std::memory_order_seq_cst);
+    const std::uint64_t epoch = epoch_.load(std::memory_order_acquire);
     const std::size_t requested = interleaved.size() / channels_;
     const std::uint64_t read = readFrame_.load(std::memory_order_relaxed);
     const std::uint64_t write = writeFrame_.load(std::memory_order_acquire);
@@ -537,10 +547,25 @@ std::size_t AudioStreamRing::read(std::span<float> interleaved) noexcept {
         const std::size_t source = static_cast<std::size_t>((read + frame) % capacityFrames_) * channels_;
         std::copy_n(data_.data() + source, channels_, interleaved.data() + frame * channels_);
     }
-    readFrame_.store(read + frames, std::memory_order_release);
+    const bool stale = epoch_.load(std::memory_order_acquire) != epoch;
+    if (!stale) {
+        readFrame_.store(read + frames, std::memory_order_release);
+    }
+    consumerInRead_.store(false, std::memory_order_seq_cst);
+    if (stale) {
+        std::fill(interleaved.begin(), interleaved.end(), 0.0F);
+        return 0;
+    }
     return frames;
 }
 void AudioStreamRing::reset() noexcept {
+    // Producer-side rewind. Bump the epoch first so an overlapping reader
+    // discards its copy, then wait until that reader leaves before moving
+    // readFrame_ and allowing later writes to reuse the slots.
+    epoch_.fetch_add(1U, std::memory_order_seq_cst);
+    while (consumerInRead_.load(std::memory_order_seq_cst)) {
+        std::this_thread::yield();
+    }
     const std::uint64_t write = writeFrame_.load(std::memory_order_acquire);
     readFrame_.store(write, std::memory_order_release);
 }

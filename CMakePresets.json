@@ -151,7 +151,40 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
         "CMAKE_CXX_COMPILER": "clang++",
-        "DVE_ENABLE_SANITIZERS": "ON"
+        "DVE_ENABLE_SANITIZERS": "ON",
+        "DVE_SANITIZE": "address,undefined"
+      }
+    },
+    {
+      "name": "linux-clang-asan",
+      "inherits": "base",
+      "displayName": "Linux Clang Release + AddressSanitizer/UBSan",
+      "description": "-O1 Clang build with ASan, LSan and UBSan.",
+      "generator": "Ninja",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_CXX_COMPILER": "clang++",
+        "CMAKE_C_COMPILER": "clang",
+        "DVE_SANITIZE": "address,undefined",
+        "CMAKE_C_FLAGS": "-g1",
+        "CMAKE_CXX_FLAGS": "-g1",
+        "CMAKE_C_FLAGS_RELEASE": "-O1 -DNDEBUG",
+        "CMAKE_CXX_FLAGS_RELEASE": "-O1 -DNDEBUG"
+      }
+    },
+    {
+      "name": "linux-clang-tsan",
+      "inherits": "linux-clang-debug",
+      "displayName": "Linux Clang Debug + ThreadSanitizer",
+      "cacheVariables": {
+        "DVE_ENABLE_SANITIZERS": "OFF",
+        "DVE_ENABLE_TSAN": "ON",
+        "DVE_SANITIZE": "thread"
       }
     },
     {
@@ -353,6 +386,14 @@
       "configurePreset": "linux-clang-debug"
     },
     {
+      "name": "linux-clang-asan",
+      "configurePreset": "linux-clang-asan"
+    },
+    {
+      "name": "linux-clang-tsan",
+      "configurePreset": "linux-clang-tsan"
+    },
+    {
       "name": "linux-gcc-asan",
       "configurePreset": "linux-gcc-asan"
     },
@@ -458,6 +499,20 @@
     {
       "name": "linux-clang-debug",
       "configurePreset": "linux-clang-debug",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "linux-clang-asan",
+      "configurePreset": "linux-clang-asan",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "linux-clang-tsan",
+      "configurePreset": "linux-clang-tsan",
       "output": {
         "outputOnFailure": true
       }

@@ -61,7 +61,9 @@ private:
     [[nodiscard]] bool solid(Float3 p) const noexcept;
     [[nodiscard]] std::vector<Plane> planes(Cell c) const;
     [[nodiscard]] Float3 paint(Float3 p, Float3 n, Cell c, char kind, bool soft, float tone, float edge) const noexcept;
-    template <class Place, class Tint> void mesh(Builder& b, const std::vector<Plane>& sides, Float3 middle, bool soft, float step, float rough, std::uint32_t code, const Place& place, const Tint& tint, bool cull, int rays, Skin skin = {}) const;
+    // Clang rejects `Skin skin = {}` here: nested-class default member initializers
+    // are not usable in a default argument inside the enclosing class definition.
+    template <class Place, class Tint> void mesh(Builder& b, const std::vector<Plane>& sides, Float3 middle, bool soft, float step, float rough, std::uint32_t code, const Place& place, const Tint& tint, bool cull, int rays, Skin skin = Skin{-1, -1.0F, 1.0F, false, false}) const;
     [[nodiscard]] std::uint32_t vein_part() const noexcept { return pocket_ ? 6U : 3U; }
     [[nodiscard]] float sky(Float3 p, Float3 n, int rays) const;
     void line(Builder& b, float step, int rays) const; // the wall of the pocket

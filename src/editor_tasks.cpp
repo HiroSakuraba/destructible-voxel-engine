@@ -34,9 +34,17 @@ EditorTaskManager::EditorTaskManager(std::size_t workers, std::size_t maximumQue
       maximumCompleted_(std::max<std::size_t>(1, maximumCompleted)) {
     workers = std::max<std::size_t>(1, workers);
     workers_.reserve(workers);
-    for (std::size_t i = 0; i < workers; ++i) workers_.emplace_back([this] { worker_loop(); });
+    try {
+        for (std::size_t i = 0; i < workers; ++i) workers_.emplace_back([this] { worker_loop(); });
+    } catch (...) {
+        // The destructor won't run if a later thread fails to start.
+        stop_workers();
+        throw;
+    }
 }
-EditorTaskManager::~EditorTaskManager() {
+EditorTaskManager::~EditorTaskManager() { stop_workers(); }
+
+void EditorTaskManager::stop_workers() noexcept {
     {
         std::lock_guard lock(mutex_);
         stopping_ = true;

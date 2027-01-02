@@ -1,6 +1,7 @@
 #include "dve/job_system.hpp"
 
 #include <algorithm>
+#include <utility>
 
 namespace dve {
 namespace {
@@ -27,10 +28,18 @@ std::size_t JobSystem::default_worker_count() noexcept {
 
 JobSystem::JobSystem(std::size_t workerCount) {
     workers_.reserve(workerCount);
-    for (std::size_t i = 0; i < workerCount; ++i) workers_.emplace_back([this] { worker_loop(); });
+    try {
+        for (std::size_t i = 0; i < workerCount; ++i) workers_.emplace_back([this] { worker_loop(); });
+    } catch (...) {
+        // The destructor won't run if a later thread fails to start.
+        stop_workers();
+        throw;
+    }
 }
 
-JobSystem::~JobSystem() {
+JobSystem::~JobSystem() { stop_workers(); }
+
+void JobSystem::stop_workers() noexcept {
     {
         std::lock_guard lock(mutex_);
         stopping_ = true;
@@ -86,7 +95,9 @@ void JobSystem::parallel_for(std::size_t count, const std::function<void(std::si
     doneCondition_.wait(lock, [this] { return completedWorkers_ == workers_.size(); });
     function_ = {};
     itemCount_ = 0;
-    if (exception_) std::rethrow_exception(exception_);
+    // All workers have finished. Release the pool's reference even when the
+    // caller handles the exception and never submits another batch.
+    if (exception_) std::rethrow_exception(std::exchange(exception_, {}));
 }
 
 void JobSystem::worker_loop() {

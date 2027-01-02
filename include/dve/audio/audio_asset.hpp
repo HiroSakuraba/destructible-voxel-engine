@@ -130,6 +130,8 @@ private:
     std::vector<float> data_;
     alignas(64) std::atomic<std::uint64_t> writeFrame_{};
     alignas(64) std::atomic<std::uint64_t> readFrame_{};
+    alignas(64) std::atomic<std::uint64_t> epoch_{};
+    alignas(64) std::atomic<bool> consumerInRead_{};
 };
 
 // Background decoder for the deterministic .dvesample format. This is intended for music,

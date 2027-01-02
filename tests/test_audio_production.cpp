@@ -12,6 +12,8 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
+#include <stdexcept>
 #include <span>
 #include <string>
 #include <thread>
@@ -80,6 +82,15 @@ void test_assets(const std::filesystem::path& temp) {
     require(readFrames > 0, "stream worker did not publish frames");
     require(std::any_of(output.begin(), output.end(), [](float value) { return std::abs(value) > 1.0e-4F; }),
             "stream output was silent");
+
+    // Keep reading while the decoder discards queued samples on rewind.
+    // TSan checks that a reset never frees slots still being copied.
+    for (int i = 0; i < 256; ++i) {
+        stream.request_rewind();
+        const auto frames = stream.read(output.data(), output.size());
+        require(frames <= output.size(), "stream read exceeded the output buffer");
+        std::this_thread::sleep_for(std::chrono::microseconds(100));
+    }
 
     dve::audio::AudioMixer mixer(48000);
     const dve::audio::StreamSampleId streamId = mixer.register_streamed_sample(streamed, 4096, &error);
@@ -368,6 +379,13 @@ int main() {
     std::filesystem::remove_all(temp);
     std::filesystem::create_directories(temp);
     test_assets(temp);
+    try {
+        // Multiplying this frame count by two channels would wrap to zero.
+        dve::audio::AudioStreamRing huge(2, std::numeric_limits<std::size_t>::max() / 2 + 1);
+        require(false, "stream ring accepted an overflowing capacity");
+    } catch (const std::length_error&) {
+        // Rejected before allocation.
+    }
     test_event_assets(temp);
     test_destruction_runtime();
     test_destruction_ingress();

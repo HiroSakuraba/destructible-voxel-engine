@@ -42,6 +42,7 @@ private:
     std::size_t itemCount_{};
     std::function<void(std::size_t)> function_{};
 
+    void stop_workers() noexcept;
     void worker_loop();
     void consume_batch();
 };

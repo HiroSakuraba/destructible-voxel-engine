@@ -56,6 +56,9 @@ and register it with CTest.
 The [shared Cinematic regression](RENDER_PARITY.md#shared-cinematic-regression) also checks XeSS Quality against the CPU scene and verifies that the input was smaller than the output.
 
 The PowerShell test renders six fixed simulation steps of Prism Circuit for each of
-three modes. It checks dimensions, distinct output hashes, shadows,
-highlights and colour. Inspect the images for fine edges and movement.
+all seven modes. It checks input resolution ordering, output dimensions,
+distinct frame hashes, shadows, highlights and colour. Mean absolute RGB
+difference from native AA across sampled 32×32 regions must stay within
+20 levels out of 255. With Lua, PowerShell 7 and `DVE_TEST_XESS=ON` this
+runs as `dve_xess_modes`. Inspect the images for fine edges and movement.
 The fixture makes no performance claims.

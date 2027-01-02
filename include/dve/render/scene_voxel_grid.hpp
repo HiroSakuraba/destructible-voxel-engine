@@ -65,6 +65,9 @@ public:
                 Float3 focus);
 
     [[nodiscard]] bool empty() const noexcept { return cells_.empty(); }
+    // Present for sparse generations. One byte per 8-cell brick, one bit per
+    // nonempty 4-cell child. Only the producer needs these packing hints.
+    [[nodiscard]] std::span<const std::uint8_t> child_masks() const noexcept { return childMasks_; }
     // Immutable tracing data only. Do not duplicate the per-object raster cache.
     [[nodiscard]] SceneVoxelGrid snapshot() const {
         SceneVoxelGrid result;
@@ -98,6 +101,8 @@ private:
     Float3 origin_{};
     float cellMeters_{};
     std::vector<std::uint8_t> cells_;
+    std::vector<std::uint32_t> written_;
+    std::vector<std::uint8_t> childMasks_;
     std::vector<SceneGridMaterial> palette_;
     std::map<std::pair<const void*, std::uint32_t>, std::uint8_t> paletteIndex_;
     std::unordered_map<std::uint64_t, CachedObject> cache_;

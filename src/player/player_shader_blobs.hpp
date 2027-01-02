@@ -33,7 +33,12 @@ namespace dve::player::shader_blobs {
 [[nodiscard]] std::span<const std::byte> player_virtual_shadow_pages_cs() noexcept;
 [[nodiscard]] std::span<const std::byte> player_finish_ps() noexcept;
 [[nodiscard]] std::span<const std::byte> player_effects_ps() noexcept;
+[[nodiscard]] std::span<const std::byte> player_effects_hybrid_ps() noexcept;
+[[nodiscard]] std::span<const std::byte> player_transport_cs() noexcept;
+[[nodiscard]] std::span<const std::byte> player_transport_hw_cs() noexcept;
+[[nodiscard]] std::span<const std::byte> player_transport_ps() noexcept;
 [[nodiscard]] std::span<const std::byte> player_effects_worn_ps() noexcept;
+[[nodiscard]] std::span<const std::byte> player_effects_hybrid_worn_ps() noexcept;
 [[nodiscard]] std::span<const std::byte> player_crystal_vs() noexcept;
 [[nodiscard]] std::span<const std::byte> player_crystal_ps() noexcept;
 [[nodiscard]] std::span<const std::byte> player_stone_ps() noexcept;
@@ -80,5 +85,7 @@ namespace dve::player::shader_blobs {
 [[nodiscard]] std::span<const std::byte> player_bubble_vs() noexcept;
 [[nodiscard]] std::span<const std::byte> player_bubble_ps() noexcept;
 [[nodiscard]] std::span<const std::byte> player_bubble_film_cs() noexcept;
+[[nodiscard]] std::span<const std::byte> player_hiz_build_cs() noexcept;
+[[nodiscard]] std::span<const std::byte> player_cull_indirect_cs() noexcept;
 [[nodiscard]] std::span<const std::byte> player_restir_gi_ps() noexcept;
 } // namespace dve::player::shader_blobs

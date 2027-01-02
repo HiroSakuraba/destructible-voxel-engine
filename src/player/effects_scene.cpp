@@ -1,8 +1,12 @@
 #include "effects_scene.hpp"
+#include "env_switch.hpp"
+#include "polygon_clusters.hpp"
 
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <limits>
 #include <numeric>
 #include <numbers>
@@ -43,6 +47,33 @@ struct Box {
     [[nodiscard]] Float3 middle() const noexcept { return {0.5F * (low.x + high.x), 0.5F * (low.y + high.y), 0.5F * (low.z + high.z)}; }
 };
 
+// A sparse 4^3 surface grid at selected branches of the exact voxel BVH.
+// Each level refines in the local coordinates of its own bound. Mark every
+// cell touched by each face, including the far end of long greedy quads.
+std::uint64_t surface_grid(const Box& box, std::span<const Box> faces, std::span<const std::uint32_t> ids) {
+    std::array<float, 3> scale{};
+    for (int d = 0; d < 3; ++d) {
+        const float extent = axis(box.high, d) - axis(box.low, d);
+        if (!(extent > 1.0e-6F) || !std::isfinite(extent)) return 0;
+        scale[d] = 4.0F / extent;
+    }
+    const auto cell = [&](Float3 p, int d) {
+        return static_cast<unsigned>(std::clamp((axis(p, d) - axis(box.low, d)) * scale[d], 0.0F, 3.0F));
+    };
+    std::uint64_t mask = 0;
+    for (const auto id : ids) {
+        const Box& face = faces[id];
+        const unsigned x0 = cell(face.low, 0), x1 = cell(face.high, 0);
+        const unsigned y0 = cell(face.low, 1), y1 = cell(face.high, 1);
+        const unsigned z0 = cell(face.low, 2), z1 = cell(face.high, 2);
+        const std::uint64_t line = (0xFU << x0) & (0xFU >> (3U - x1));
+        for (unsigned z = z0; z <= z1; ++z)
+            for (unsigned y = y0; y <= y1; ++y) mask |= line << (16U * z + 4U * y);
+        if (std::popcount(mask) > 24) return 0;  // dense: ordinary traversal
+    }
+    return mask;
+}
+
 // Two rows a node: low corner + a, high corner + b. A branch has b = 0x80000000 | right child and a = left child; a
 // leaf has a = first item and b = how many. Never deeper than the shader's stack.
 struct TreeBuilder {
@@ -50,6 +81,9 @@ struct TreeBuilder {
     std::vector<std::uint32_t> order;
     std::vector<EffectsRow>& nodes;
     std::uint32_t leaf;
+    bool hybrid{};
+    bool meshlets{};
+    std::vector<EffectsRow> grids{};
     std::uint32_t build(std::uint32_t first, std::uint32_t count, std::uint32_t depth) {
         const auto index = static_cast<std::uint32_t>(nodes.size() / 2U);
         nodes.resize(nodes.size() + 2U);
@@ -62,24 +96,36 @@ struct TreeBuilder {
             std::uint32_t half = 0U;
             const auto at = [&](std::uint32_t v) { return order.begin() + static_cast<std::ptrdiff_t>(v); };
             if (depth < 18U && count > 8U && axis(e, d) > 0.0F) {
-                // Sixteen slices; the cheapest cut by surface area
+                // Polygon clusters and voxel islands may be separated across a short axis.
+                // Try the longest first to keep the original tie break.
                 constexpr std::size_t kSlices = 16U;
-                std::array<Box, kSlices> slice; std::array<std::uint32_t, kSlices> held{};
-                const float from = axis(middles.low, d), scale = static_cast<float>(kSlices) / axis(e, d);
-                const auto which = [&](std::uint32_t id) { return std::min(kSlices - 1U, static_cast<std::size_t>(std::max(0.0F, (axis(boxes[id].middle(), d) - from) * scale))); };
-                for (std::uint32_t i = first; i < first + count; ++i) { const std::size_t s = which(order[i]); slice[s].add(boxes[order[i]]); ++held[s]; }
-                std::array<float, kSlices> right{};
-                Box sum; std::uint32_t n = 0U;
-                for (std::size_t s = kSlices - 1U; s > 0U; --s) { sum.add(slice[s]); n += held[s]; right[s] = n > 0U ? sum.area() * static_cast<float>(n) : 0.0F; }
-                sum = {}; n = 0U;
-                float best = std::numeric_limits<float>::max(); std::size_t cut = 0U;
-                for (std::size_t s = 1U; s < kSlices; ++s) {
-                    sum.add(slice[s - 1U]); n += held[s - 1U];
-                    if (n == 0U || n == count) continue;
-                    const float cost = sum.area() * static_cast<float>(n) + right[s];
-                    if (cost < best) { best = cost; cut = s; }
+                int chosen = d;
+                float best = std::numeric_limits<float>::max();
+                std::size_t cut = 0U;
+                for (int pass = 0; pass < ((hybrid || meshlets) ? 3 : 1); ++pass) {
+                    const int dim = (d + pass) % 3;
+                    if (!(axis(e, dim) > 0.0F)) continue;
+                    std::array<Box, kSlices> slice; std::array<std::uint32_t, kSlices> held{};
+                    const float from = axis(middles.low, dim), scale = static_cast<float>(kSlices) / axis(e, dim);
+                    const auto which = [&](std::uint32_t id) { return std::min(kSlices - 1U, static_cast<std::size_t>(std::max(0.0F, (axis(boxes[id].middle(), dim) - from) * scale))); };
+                    for (std::uint32_t i = first; i < first + count; ++i) { const std::size_t s = which(order[i]); slice[s].add(boxes[order[i]]); ++held[s]; }
+                    std::array<float, kSlices> right{};
+                    Box sum; std::uint32_t n = 0U;
+                    for (std::size_t s = kSlices - 1U; s > 0U; --s) { sum.add(slice[s]); n += held[s]; right[s] = n > 0U ? sum.area() * static_cast<float>(n) : 0.0F; }
+                    sum = {}; n = 0U;
+                    for (std::size_t s = 1U; s < kSlices; ++s) {
+                        sum.add(slice[s - 1U]); n += held[s - 1U];
+                        if (n == 0U || n == count) continue;
+                        const float cost = sum.area() * static_cast<float>(n) + right[s];
+                        if (cost < best) { best = cost; cut = s; chosen = dim; }
+                    }
                 }
-                if (cut > 0U) half = static_cast<std::uint32_t>(std::partition(at(first), at(first + count), [&](std::uint32_t id) { return which(id) < cut; }) - at(first));
+                if (cut > 0U) {
+                    const float from = axis(middles.low, chosen), scale = static_cast<float>(kSlices) / axis(e, chosen);
+                    half = static_cast<std::uint32_t>(std::partition(at(first), at(first + count), [&](std::uint32_t id) {
+                        return (axis(boxes[id].middle(), chosen) - from) * scale < static_cast<float>(cut);
+                    }) - at(first));
+                }
             }
             if (half == 0U || half == count) {
                 half = count / 2U;
@@ -90,17 +136,39 @@ struct TreeBuilder {
             }
             a = build(first, half, depth + 1U);
             b = build(first + half, count - half, depth + 1U) | 0x80000000U;
+            // Both children already exist. Preorder numbering makes the left
+            // child index+1, so a tagged left word can instead name a mask.
+            if (hybrid && count >= 64U && depth < 12U) {
+                const auto mask = surface_grid(box, boxes, std::span(order).subspan(first, count));
+                if (mask != 0U) {
+                    a = 0x80000000U | static_cast<std::uint32_t>(grids.size());
+                    grids.push_back({static_cast<std::uint32_t>(mask & 65535U), static_cast<std::uint32_t>((mask >> 16) & 65535U),
+                                     static_cast<std::uint32_t>((mask >> 32) & 65535U), static_cast<std::uint32_t>(mask >> 48)});
+                }
+            }
         }
         nodes[index * 2U] = row(box.low, a);
         nodes[index * 2U + 1U] = row(box.high, b);
         return index;
     }
 };
-std::vector<std::uint32_t> build_tree(std::span<const Box> boxes, std::vector<EffectsRow>& nodes, std::uint32_t leaf) {
-    TreeBuilder b{boxes, {}, nodes, leaf};
+std::vector<std::uint32_t> build_tree(std::span<const Box> boxes, std::vector<EffectsRow>& nodes, std::uint32_t leaf, bool hybrid = false, bool meshlets = false) {
+    TreeBuilder b{boxes, {}, nodes, leaf, hybrid, meshlets};
     b.order.resize(boxes.size());
     std::iota(b.order.begin(), b.order.end(), 0U);
     if (!boxes.empty()) (void)b.build(0U, static_cast<std::uint32_t>(boxes.size()), 0U);
+    // Masks follow nodes in the same upload, immediately before faces.
+    // Tag offsets count backwards from the start of the face array.
+    if (!b.grids.empty()) {
+        for (std::size_t i = 0; i < nodes.size(); i += 2U) {
+            auto& a = nodes[i][3];
+            if ((a & 0x80000000U) != 0U)
+                a = 0x80000000U | (static_cast<std::uint32_t>(b.grids.size()) - (a & 0x7FFFFFFFU));
+        }
+        nodes.insert(nodes.end(), b.grids.begin(), b.grids.end());
+    }
+    if (hybrid && env_nonempty("DVE_PATH_BENCH_DIR"))
+        std::fprintf(stderr, "voxel faces=%zu surface grids=%zu\n", boxes.size(), b.grids.size());
     return std::move(b.order);
 }
 
@@ -142,11 +210,15 @@ bool material_needs_surface_record(const VoxelMaterialDefinition& m) noexcept {
     return material_has_sheen(m) || material_has_iridescence(m) || m.textureAntiTiling > 0.0F || material_has_displacement(m) || material_has_wear(m);
 }
 
-const EffectsScene::Tree& EffectsScene::tree(const EffectsInstance& in, std::uint64_t& key) {
+const EffectsScene::Tree& EffectsScene::tree(const EffectsInstance& in, std::uint64_t& key, bool hybrid, bool meshlets) {
     const CookedPolygonAsset& asset = *in.asset;
     // Inside a solid voxel object the ordinary mesh has no faces between glass and what it touches
     const bool inner = in.object != nullptr && in.object->voxels != nullptr && refracts(asset.materials);
     key = polygon_geometry_key(asset);
+    if (hybrid) key = mix(key, 0x48594252U);
+    const auto budget = meshlets ? cluster_budget(asset) : ClusterBudget{};
+    const auto clusterKey = 0x4D530000U | (budget.vertices << 8U) | budget.triangles;
+    if (meshlets) key = mix(key, clusterKey);
     key = mix(key, inner ? 2U : in.object != nullptr ? 1U : 0U);
     if (inner) {
         // The internal faces come from the voxels, not the mesh: an edit inside glass can leave the
@@ -156,7 +228,7 @@ const EffectsScene::Tree& EffectsScene::tree(const EffectsInstance& in, std::uin
     }
     const bool bends = asset.deformation != 0U && asset.contentHash != 0U && in.object == nullptr;
     if (bends && !trees_.contains(key)) {
-        Pose& pose = poses_[asset.contentHash];
+        Pose& pose = poses_[meshlets ? mix(asset.contentHash, clusterKey) : asset.contentHash];
         std::erase_if(pose.trees, [&](std::uint64_t k) { return !trees_.contains(k); });
         auto which = std::find_if(pose.trees.begin(), pose.trees.end(), [&](std::uint64_t k) { return trees_.find(k)->second.used < call_; }); if (which == pose.trees.end()) which = pose.trees.begin();
         if (const auto last = which == pose.trees.end() ? trees_.end() : trees_.find(*which); last != trees_.end() && last->second.kept.size() + last->second.flat.size() == asset.indices.size() / 3U) {
@@ -243,6 +315,11 @@ const EffectsScene::Tree& EffectsScene::tree(const EffectsInstance& in, std::uin
                 }
                 const Float3 a = subtract(q.position, p.position), b = subtract(r.position, p.position), n = crossed(a, b);
                 if (!(dot(n, n) > 0.0F)) { if (bends) t.flat.push_back(static_cast<std::uint32_t>(k)); continue; }
+                if (meshlets) {
+                    // Store the source index until BVH order and meshlet boundaries are known.
+                    keep({p.position, a, b, m, static_cast<std::uint32_t>(k)});
+                    continue;
+                }
                 if (bends) t.kept.push_back(static_cast<std::uint32_t>(k));
                 const auto corners = static_cast<std::uint32_t>(t.corners.size());
                 for (const PolygonVertex* v : {&p, &q, &r}) t.corners.push_back({packed_normal(v->normal), bits(v->texcoord.x), bits(v->texcoord.y), packed_color(v->color)});
@@ -250,31 +327,103 @@ const EffectsScene::Tree& EffectsScene::tree(const EffectsInstance& in, std::uin
             }
         }
     }
-    const std::vector<std::uint32_t> order = build_tree(boxes, t.nodes, 4U);
+    // Emissive faces are sampled by cumulative weight in traversal order.
+    // Keep their order stable so a fixed random seed selects the same lamps.
+    const bool tighten = meshlets && std::none_of(asset.materials.begin(), asset.materials.end(),
+        [](const auto& m) { return peak(emitted(m)) > 0.0F; });
+    const std::vector<std::uint32_t> order = build_tree(boxes, t.nodes, hybrid ? 6U : 4U, hybrid, tighten);
     if (t.nodes.empty()) t.nodes = {row({1, 1, 1}, 0U), row({-1, -1, -1}, 0U)};
     t.triangles.reserve(order.size() * 3U);
     Box all;
     for (const std::uint32_t id : order) {
         const Face& f = faces[id];
-        t.triangles.push_back(row(f.v, f.meta)); t.triangles.push_back(row(f.a, f.corners)); t.triangles.push_back(row(f.b, 0U));
+        t.triangles.push_back(row(f.v, f.meta)); t.triangles.push_back(row(f.a, f.corners)); t.triangles.push_back(row(f.b, (f.meta & 1U) ? 0U : 0x020100U));
         all.add(boxes[id]);
+    }
+    if (meshlets && !order.empty()) {
+        pack_meshlets(t, asset, bends, budget.vertices, budget.triangles);
+        if (env_nonempty("DVE_PATH_BENCH_DIR"))
+            std::fprintf(stderr, "meshlets=%u faces=%zu vertices=%zu animated=%u\n",
+                         t.meshlets, order.size(), t.corners.size(), bends ? 1U : 0U);
     }
     t.low = all.low; t.high = all.high;
     return t;
+}
+
+// Cut the spatial BVH at the largest subtrees fitting the meshlet budgets.
+// The root of each group is its GPU culling box. Keep the lower nodes for
+// exact rays, and use one local vertex palette per group. Original indices
+// distinguish seams even when positions coincide.
+void EffectsScene::pack_meshlets(Tree& t, const CookedPolygonAsset& asset, bool bends, unsigned vertexLimit, unsigned faceLimit) {
+    constexpr std::uint32_t capacity = 128U;
+    std::vector<std::uint32_t> local(asset.vertices.size(), kNone);
+    const auto pack = [&](auto&& self, std::uint32_t node, std::uint32_t first, std::uint32_t end) -> void {
+        if (end - first <= faceLimit) {
+            std::array<std::uint32_t, capacity> vertices;
+            std::array<std::uint32_t, capacity> indices;
+            std::uint32_t used = 0U;
+            bool fits = true;
+            for (auto i = first; i < end && fits; ++i) {
+                const auto source = t.triangles[i * 3U + 1U][3];
+                indices[i - first] = 0U;
+                for (unsigned j = 0U; j < 3U; ++j) {
+                    const auto id = asset.indices[source + j];
+                    if (local[id] == kNone) {
+                        if (used == vertexLimit) { fits = false; break; }
+                        vertices[used] = id;
+                        local[id] = used++;
+                    }
+                    indices[i - first] |= local[id] << (8U * j);
+                }
+            }
+            for (unsigned i = 0U; i < used; ++i) local[vertices[i]] = kNone;
+            if (fits) {
+                const auto base = static_cast<std::uint32_t>(t.corners.size());
+                for (unsigned i = 0U; i < used; ++i) {
+                    const auto& v = asset.vertices[vertices[i]];
+                    t.corners.push_back({packed_normal(v.normal), bits(v.texcoord.x), bits(v.texcoord.y), packed_color(v.color)});
+                    if (bends) t.vertexSources.push_back(vertices[i]);
+                }
+                for (auto i = first; i < end; ++i) {
+                    auto& source = t.triangles[i * 3U + 1U][3];
+                    if (bends) t.kept.push_back(source); // traversal order, stable through refits
+                    source = base;
+                    t.triangles[i * 3U + 2U][3] = indices[i - first];
+                }
+                ++t.meshlets;
+                return;
+            }
+        }
+        // A leaf contains at most four triangles, so overflow always has
+        // children. Each child's faces form a contiguous interval.
+        const auto right = t.nodes[2U * node + 1U][3] & 0x7FFFFFFFU;
+        auto at = right;
+        while (t.nodes[2U * at + 1U][3] & 0x80000000U) at = t.nodes[2U * at][3];
+        const auto middle = t.nodes[2U * at][3];
+        self(self, t.nodes[2U * node][3], first, middle);
+        self(self, right, middle, end);
+    };
+    pack(pack, 0U, 0U, static_cast<std::uint32_t>(t.triangles.size() / 3U));
 }
 
 // The corners of another pose in a tree made for an earlier one. False when a triangle has lost its area or gained one.
 bool EffectsScene::bend(Tree& t, const CookedPolygonAsset& asset) {
     const auto corner = [&](std::size_t k) -> const PolygonVertex& { return asset.vertices[asset.indices[k]]; };
     const auto area = [&](std::uint32_t k) { const Float3 p = corner(k).position, n = crossed(subtract(corner(k + 1U).position, p), subtract(corner(k + 2U).position, p)); return dot(n, n) > 0.0F; };
-    if (t.corners.size() != t.kept.size() * 3U || t.triangles.size() != t.corners.size()) return false;
+    if (t.triangles.size() != t.kept.size() * 3U ||
+        t.corners.size() != (t.meshlets ? t.vertexSources.size() : t.triangles.size())) return false;
     if (std::any_of(t.flat.begin(), t.flat.end(), area) || !std::all_of(t.kept.begin(), t.kept.end(), area)) return false;
-    for (std::size_t i = 0; i < t.kept.size(); ++i) for (std::uint32_t j = 0; j < 3U; ++j) {
+    if (t.meshlets) {
+        for (std::size_t i = 0; i < t.vertexSources.size(); ++i) {
+            const auto& v = asset.vertices[t.vertexSources[i]];
+            t.corners[i] = {packed_normal(v.normal), bits(v.texcoord.x), bits(v.texcoord.y), packed_color(v.color)};
+        }
+    } else for (std::size_t i = 0; i < t.kept.size(); ++i) for (std::uint32_t j = 0; j < 3U; ++j) {
         const PolygonVertex& v = corner(t.kept[i] + j); t.corners[3U * i + j] = {packed_normal(v.normal), bits(v.texcoord.x), bits(v.texcoord.y), packed_color(v.color)};
     }
     for (std::size_t f = 0; f < t.triangles.size(); f += 3U) {
-        const std::uint32_t k = t.kept[t.triangles[f + 1U][3] / 3U]; const Float3 p = corner(k).position;
-        t.triangles[f] = row(p, t.triangles[f][3]); t.triangles[f + 1U] = row(subtract(corner(k + 1U).position, p), t.triangles[f + 1U][3]); t.triangles[f + 2U] = row(subtract(corner(k + 2U).position, p), 0U);
+        const std::uint32_t k = t.kept[t.meshlets ? f / 3U : t.triangles[f + 1U][3] / 3U]; const Float3 p = corner(k).position;
+        t.triangles[f] = row(p, t.triangles[f][3]); t.triangles[f + 1U] = row(subtract(corner(k + 1U).position, p), t.triangles[f + 1U][3]); t.triangles[f + 2U] = row(subtract(corner(k + 2U).position, p), t.triangles[f + 2U][3]);
     }
     const auto vec = [](const EffectsRow& r) { return Float3{std::bit_cast<float>(r[0]), std::bit_cast<float>(r[1]), std::bit_cast<float>(r[2])}; };
     for (std::size_t n = t.nodes.size() / 2U; n-- > 0U;) { // children come after their parents
@@ -480,7 +629,8 @@ bool EffectsScene::build(const PlayerRenderView& view, const RenderEnvironment& 
         surfaceMaterials.push_back(std::move(materialsHere));
         if (options.rays) {
             std::uint64_t key{};
-            const Tree& t = tree(in, key);
+            const Tree& t = tree(in, key, options.hybrid && in.object != nullptr,
+                                 options.meshlets && !in.object && asset.indices.size() >= 96U);
             treeKeys.push_back(key);
             Box box;
             if (!t.triangles.empty())
@@ -722,6 +872,47 @@ bool EffectsScene::build(const PlayerRenderView& view, const RenderEnvironment& 
         f.push_back({table, pages, cells, tiles});
         f.push_back(row(ground.blend,ground.seam.x,ground.seam.y,ground.seam.z));
         f.push_back(row(ground.finish[0],ground.finish[1],ground.finish[2],ground.finish[3]));
+    }
+
+    // Keep the power CDF in its original order. Only actual area lights have
+    // a ray intersection. Thread the preorder tree to avoid a second GPU stack.
+    if (options.lampTree && options.rays) {
+        std::vector<Box> boxes;
+        std::vector<std::uint32_t> ids;
+        for (unsigned i = 0; i < authored; ++i) {
+            const auto* light = lights.data() + i * 7U;
+            const unsigned kind = light[0][3] & 15U;
+            if (kind < 2U) continue;
+            const auto vec = [&](unsigned j) {
+                return Float3{std::bit_cast<float>(light[j][0]), std::bit_cast<float>(light[j][1]), std::bit_cast<float>(light[j][2])};
+            };
+            Box box;
+            const float radius = kind == 3U ? 1.0F : 0.5F;
+            for (float u : {-radius, radius}) for (float v : {-radius, radius})
+                box.add(add(vec(0), add(multiply(vec(1), u), multiply(vec(2), v))));
+            const Float3 pad{0.0001F, 0.0001F, 0.0001F};
+            box.low = subtract(box.low, pad);
+            box.high = add(box.high, pad);
+            boxes.push_back(box);
+            ids.push_back(i);
+        }
+        std::vector<EffectsRow> nodes, refs;
+        for (auto i : build_tree(boxes, nodes, 4U)) refs.push_back({ids[i], 0, 0, 0});
+        const auto thread = [&](auto&& self, unsigned at, unsigned end) -> void {
+            auto& a = nodes[2U * at][3];
+            auto& b = nodes[2U * at + 1U][3];
+            if (b & 0x80000000U) {
+                const auto right = b & 0x7fffffffU;
+                self(self, a, right);
+                self(self, right, end);
+                a = end;
+                b = 0x80000000U;
+            }
+        };
+        const auto count = static_cast<unsigned>(nodes.size()/2);
+        if (count) thread(thread, 0U, count);
+        const auto base = put(nodes), indices = put(refs);
+        f.push_back({base, count, indices, 0U});
     }
 
     const auto old = [&](const auto& e) { return e.second.used + 120U < call_; };

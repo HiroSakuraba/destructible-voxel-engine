@@ -1,0 +1,39 @@
+#pragma once
+
+#include <cerrno>
+#include <cstdlib>
+#include <cstring>
+#include <optional>
+
+namespace dve::player {
+
+// Opt-in switches are exactly "1" (the DVE_GPU_TIMESTAMPS / DVE_GI_DENOISER
+// idiom): unset, "0", "false" and "" all leave the original path in place,
+// instead of presence alone enabling an experimental path.
+inline bool env_is_one(const char* name) {
+    const char* value = std::getenv(name);
+    return value != nullptr && std::strcmp(value, "1") == 0;
+}
+
+// A directory-valued switch counts only when it names somewhere.
+inline bool env_nonempty(const char* name) {
+    const char* value = std::getenv(name);
+    return value != nullptr && *value != '\0';
+}
+
+// DVE_TRANSPORT is a decimal feature mask (docs/PATH_TRANSPORT.md). 0 is a
+// documented valid mask selecting the compute path with no features; unset
+// keeps the original renderer. Anything else -- "abc", "-1", "12x", "0x10",
+// overflow, or the internally reserved direct-paths bit 8192 -- is treated
+// as unset rather than silently selecting a path.
+inline std::optional<unsigned> transport_env_flags() {
+    const char* value = std::getenv("DVE_TRANSPORT");
+    if (value == nullptr || value[0] < '0' || value[0] > '9') return std::nullopt;
+    errno = 0;
+    char* end = nullptr;
+    const unsigned long mask = std::strtoul(value, &end, 10);
+    if (errno != 0 || *end != '\0' || mask > 8191UL) return std::nullopt;
+    return static_cast<unsigned>(mask);
+}
+
+} // namespace dve::player

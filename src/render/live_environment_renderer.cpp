@@ -1,6 +1,9 @@
 #include "dve/profiling.hpp"
 #include "dve/render/live_environment_renderer.hpp"
 #include "dve/rhi/pipeline_preparation.hpp"
+#include "dve/voxel_displacement.hpp"
+#include "live_visibility.hpp"
+#include "live_bounds.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -45,6 +48,9 @@ struct PreparedSubmesh {
     const MainMaterialDescriptor* mainDescriptor{};
     std::uint64_t seenBy{~std::uint64_t{0U}};
     std::uint32_t instances{1U};
+    std::uint32_t indirectFirst{UINT32_MAX};
+    std::uint32_t indirectCount{};
+    bool clusteredIndices{};
 };
 
 struct ObjectUpload {
@@ -58,7 +64,7 @@ constexpr std::uint64_t kSeenByCamera = std::uint64_t{1U} << 63U;
 
 // Batch only adjacent opaque draws. Preserve order and individual shadow
 // visibility. The depth and material passes use the same instance ranges.
-void batch_visible_submeshes(std::span<PreparedSubmesh> prepared) {
+void batch_visible_submeshes(std::span<PreparedSubmesh> prepared, std::uint32_t maxBatch) {
     const char* flag = std::getenv("DVE_INSTANCE_MESHES");
     if (flag && std::strcmp(flag, "0") == 0) return;
     const auto eligible = [](const PreparedSubmesh& item) {
@@ -70,7 +76,7 @@ void batch_visible_submeshes(std::span<PreparedSubmesh> prepared) {
     for (std::size_t i = 0; i < prepared.size(); ++i) {
         auto& head = prepared[i];
         if (!eligible(head)) continue;
-        while (i + 1 < prepared.size()) {
+        while (i + 1 < prepared.size() && head.instances < maxBatch) {
             auto& next = prepared[i + 1];
             if (!eligible(next) || head.draw->mirror != next.draw->mirror ||
                 head.submeshIndex != next.submeshIndex || head.mainMaterialGroup != next.mainMaterialGroup) break;
@@ -187,7 +193,7 @@ bool create_range_group(rhi::IDevice& device, rhi::BindGroupLayoutHandle layout,
 }
 
 bool bind_mesh(rhi::IDevice& device, rhi::CommandListHandle commands,
-               const LivePolygonDraw& draw, std::string* error) {
+               const LivePolygonDraw& draw, std::string* error, bool clustered = false) {
     if (!draw.mirror || !draw.asset || draw.instanceCount == 0U ||
         !draw.mirror->vertex_buffer() || !draw.mirror->index_buffer()) {
         set_error(error, "live environment polygon draw is incomplete");
@@ -195,7 +201,7 @@ bool bind_mesh(rhi::IDevice& device, rhi::CommandListHandle commands,
     }
     return device.bind_vertex_buffer(commands, 0U, draw.mirror->vertex_buffer(), 0U,
                                      static_cast<std::uint32_t>(sizeof(GpuPolygonVertex)), error) &&
-           device.bind_index_buffer(commands, draw.mirror->index_buffer(), 0U,
+           device.bind_index_buffer(commands, clustered ? draw.mirror->cluster_buffer() : draw.mirror->index_buffer(), 0U,
                                     rhi::IndexFormat::Uint32, error);
 }
 
@@ -714,33 +720,18 @@ bool record_live_environment_frame(rhi::IDevice& device,
     std::array<float, 16> eye{};
     std::memcpy(eye.data(), frame.frameConstants.data(), std::min(sizeof(eye), frame.frameConstants.size()));
     const bool lookForHidden = frame.skipHidden && shadowPlan.cascades.size() < 63U && frame.frameConstants.size() >= sizeof(eye);
+    const auto planes = visibility::view_planes(eye);
     const auto seen_by = [&](const LivePolygonDraw& draw) -> std::uint64_t {
         if (!lookForHidden || draw.instanceCount != 1U || !draw.dashrSubmeshIndices.empty()) return ~std::uint64_t{0U};
-        const auto& m = draw.objectToWorld; const PolygonBounds& b = draw.mirror->bounds();
-        std::array<Float3, 8> corners;
-        for (std::size_t i = 0; i < corners.size(); ++i) {
-            const float x = (i & 1U) != 0U ? b.maximum.x : b.minimum.x, y = (i & 2U) != 0U ? b.maximum.y : b.minimum.y, z = (i & 4U) != 0U ? b.maximum.z : b.minimum.z;
-            corners[i] = {m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]};
-        }
+        const visibility::Box box(draw.mirror->bounds(),draw.objectToWorld);
         std::uint64_t seen = 0U;
-        if (!frame.shadowMapsOnly && !draw.shadowOnly) {
-            unsigned beyond = 0x1FU;
-            for (const Float3& p : corners) {
-                const auto row = [&](std::size_t r) { return eye[r] * p.x + eye[4U + r] * p.y + eye[8U + r] * p.z + eye[12U + r]; };
-                const float x = row(0U), y = row(1U), w = row(3U);
-                beyond &= (x < -w ? 1U : 0U) | (x > w ? 2U : 0U) | (y < -w ? 4U : 0U) | (y > w ? 8U : 0U) | (w <= 0.0F ? 16U : 0U);
+        if (!frame.shadowMapsOnly && !draw.shadowOnly && box.visible(planes)) seen |= kSeenByCamera;
+        if (frame.drawShadowCasters && !frame.depthPrepassOnly && draw.castsShadow) {
+            for (std::size_t c=0; c<shadowPlan.cascades.size(); ++c) {
+                const auto& map = shadowPlan.cascades[c];
+                if (map.lampTangent > 0 || box.casts(map.snappedCenter,map.lightRight,map.lightUp,map.radiusMeters))
+                    seen |= std::uint64_t{1} << c;
             }
-            if (beyond == 0U) seen |= kSeenByCamera;
-        }
-        if (frame.drawShadowCasters && !frame.depthPrepassOnly && draw.castsShadow) for (std::size_t c = 0; c < shadowPlan.cascades.size(); ++c) {
-            const CascadedShadowCascade& map = shadowPlan.cascades[c];
-            unsigned beyond = map.lampTangent > 0.0F ? 0U : 0xFU; // a lamp's maps are not boxes
-            for (const Float3& p : corners) {
-                const Float3 d{p.x - map.snappedCenter.x, p.y - map.snappedCenter.y, p.z - map.snappedCenter.z};
-                const float x = dot(d, map.lightRight), y = dot(d, map.lightUp);
-                beyond &= (x < -map.radiusMeters ? 1U : 0U) | (x > map.radiusMeters ? 2U : 0U) | (y < -map.radiusMeters ? 4U : 0U) | (y > map.radiusMeters ? 8U : 0U);
-            }
-            if (beyond == 0U) seen |= std::uint64_t{1U} << c;
         }
         return seen;
     };
@@ -875,7 +866,7 @@ bool record_live_environment_frame(rhi::IDevice& device,
             prepared.back().instances = draw.instanceCount;
         }
     }
-    if (!hasGlass) batch_visible_submeshes(prepared);
+    if (!hasGlass) batch_visible_submeshes(prepared, frame.cullShader.empty() ? UINT32_MAX : 64U);
 
     const bool keepMaps = frame.keepStillShadows && frame.drawShadowCasters && !shadowPlan.keepOtherMaps && frame.refreshStaticShadowCasters && frame.extraGeometry == nullptr &&
         frame.dirtyCascades.empty() && frame.staticDirtyCascades.empty() && frame.dynamicDirtyCascades.empty();
@@ -994,6 +985,80 @@ bool record_live_environment_frame(rhi::IDevice& device,
     }
     if (wantTimestamps && !device.write_timestamp(commands, renderer.timestampPool, 0U, error)) return fail();
 
+    // Shadow maps use their own per-cascade caster masks. Never apply
+    // camera occlusion to them. Only rigid, solid coverage is a safe occluder.
+    std::vector<LiveVisibility::Candidate> candidates;
+    std::uint32_t batches = 0;
+    const auto limit = std::min(64U,device.capabilities().maxIndexedIndirectCount);
+    if (limit && !hasGlass && frame.drawMaterials && frame.hizSampler && lookForHidden &&
+        !frame.hizBuildShader.empty() && !frame.cullShader.empty() &&
+        device.capabilities().maxComputeInvocations >= 256U && prepared.size() <= 65535U) {
+        for (std::size_t i=0; i<prepared.size(); ++i) {
+            auto& item = prepared[i];
+            const auto& draw = *item.draw;
+            if (!item.instances || item.instances > limit || item.dashr || draw.shadowOnly ||
+                !(item.seenBy & kSeenByCamera) || draw.instanceCount != 1 ||
+                draw.asset->deformation || !draw.dashrSubmeshIndices.empty()) continue;
+            const auto& m = draw.asset->materials[item.submesh->materialIndex];
+            if (m.blendMode != MaterialBlendMode::Opaque || m.transmission != 0 ||
+                material_has_displacement(m)) continue;
+            // A batched draw uses consecutive object records. Keep the original
+            // lane as firstInstance even when earlier instances were culled.
+            const auto first = static_cast<std::uint32_t>(candidates.size());
+            const auto* parts = item.instances == 1 && item.submeshIndex < draw.meshlets.size()
+                ? &draw.meshlets[item.submeshIndex] : nullptr;
+            // Reserve room for all unprocessed draws, including their instance lanes.
+            if (parts && parts->size() > 1 && candidates.size() + parts->size() + prepared.size() - i <= 65535U) {
+                item.clusteredIndices = draw.reorderedMeshlets;
+                for (const auto& part : *parts) {
+                    const auto lo = part.low, hi = part.high;
+                    candidates.push_back({draw.objectToWorld, {lo.x,lo.y,lo.z,1}, {hi.x,hi.y,hi.z,0},
+                                          part.indexCount,part.firstIndex,0,0,part.sphere,part.cone});
+                }
+            } else {
+                const auto& b = draw.mirror->bounds();
+                for (unsigned j=0; j<item.instances; ++j) {
+                    candidates.push_back({prepared[i+j].draw->objectToWorld,
+                        {b.minimum.x,b.minimum.y,b.minimum.z,0},
+                        {b.maximum.x,b.maximum.y,b.maximum.z,0},
+                        item.submesh->indexCount,item.submesh->firstIndex});
+                }
+            }
+            item.indirectFirst = first;
+            item.indirectCount = static_cast<std::uint32_t>(candidates.size()) - first;
+            for (unsigned j=0; j<item.indirectCount; j+=limit) {
+                candidates[batches].start = first+j;
+                candidates[batches++].count = std::min(limit,item.indirectCount-j);
+            }
+        }
+    }
+    std::vector<GpuLiveCascadeConstants> lights;
+    if (batches) {
+        if (frame.drawShadowCasters && shadowPlan.cascades.size() <= 12 && !shadowPlan.keepOtherMaps) {
+            for (const auto& cascade : shadowPlan.cascades)
+                lights.push_back(make_cascade_constants(shadowPlan,cascade));
+        }
+        if (!renderer.visibility || !renderer.visibility->fits(frame,candidates.size())) {
+            auto created = std::make_shared<LiveVisibility>(device);
+            if (!created->init(frame,static_cast<std::uint32_t>(candidates.size()),error)) return fail();
+            renderer.visibility = std::move(created);
+        }
+        auto& visibility = *renderer.visibility;
+        if (!visibility.upload(eye,frame.cameraWorldPosition,candidates,lights,error)) return fail();
+    }
+
+    // Replay the same ordered batches for prediction, repair, shading and
+    // each light. The command limit applies per indirect call, not per mesh.
+    const auto drawVisible = [&](const PreparedSubmesh& item, bool material, unsigned cascade = UINT32_MAX) {
+        for (unsigned j=0; j<item.indirectCount; j+=limit) {
+            const auto n = std::min(limit,item.indirectCount-j);
+            const auto first = item.indirectFirst+j;
+            if (cascade == UINT32_MAX) {
+                if (!renderer.visibility->draw(commands,first,n,material,error)) return false;
+            } else if (!renderer.visibility->draw_shadow(commands,first+cascade*candidates.size(),n,error)) return false;
+        }
+        return true;
+    };
     if (frame.drawShadowCasters) {
         if (!begin_label("Live shadow cascades")) return fail();
         const auto& staticDirty = frame.staticDirtyCascades.empty()
@@ -1001,6 +1066,7 @@ bool record_live_environment_frame(rhi::IDevice& device,
         const auto& dynamicDirty = frame.dynamicDirtyCascades.empty()
             ? frame.dirtyCascades : frame.dynamicDirtyCascades;
 
+        bool shadowListsReady = false;
         auto render_shadow_layer = [&](CascadedShadowLayer layer,
                                        const std::vector<std::uint32_t>& dirty,
                                        bool renderStaticCasters) -> bool {
@@ -1014,6 +1080,11 @@ bool record_live_environment_frame(rhi::IDevice& device,
             const auto shadowFrame = make_cascaded_shadow_atlas_frame_plan(
                 shadowPlan, shadowAtlas, keepMaps ? changed : dirty, layer);
             if (!shadowFrame.validate(shadowPlan, error)) return false;
+            if (!lights.empty() && !shadowListsReady) {
+                if (!renderer.visibility->shadows(commands,batches,static_cast<std::uint32_t>(lights.size()),error))
+                    return false;
+                shadowListsReady = true;
+            }
             if (!device.begin_render_pass(commands, shadowFrame.renderPass, error)) return false;
             if (layer == CascadedShadowLayer::Static) ++stats.staticAtlasPasses;
             else ++stats.dynamicAtlasPasses;
@@ -1031,11 +1102,23 @@ bool record_live_environment_frame(rhi::IDevice& device,
                 for (std::size_t at = 0; at < prepared.size(); ++at) {
                     const auto& item = prepared[at];
                     if (item.dashr || item.draw->asset->materials[item.submesh->materialIndex].transmission>0) continue;
-                    if (item.seenBy != ~std::uint64_t{0U} && (item.seenBy >> region.cascadeIndex & 1U) == 0U) continue;
+                    // Off-camera, masked and mixed shadow layers keep their own direct submissions.
+                    // Eligible groups test every instance against the light, even if the first one misses.
+                    bool indirect = shadowListsReady && item.indirectFirst != UINT32_MAX &&
+                                    item.draw->castsShadow && item.draw->asset->submeshes.size() == 1;
+                    if (indirect) for (unsigned j=1; j<item.instances; ++j) {
+                        const auto& next = *prepared[at+j].draw;
+                        if (!next.castsShadow || next.staticShadowCaster != item.draw->staticShadowCaster) {
+                            indirect = false;
+                            break;
+                        }
+                    }
+                    if (indirect) at += item.instances - 1;
+                    if (!indirect && item.seenBy != ~std::uint64_t{0U} && (item.seenBy >> region.cascadeIndex & 1U) == 0U) continue;
                     if (!item.draw->castsShadow ||
                         item.draw->staticShadowCaster != renderStaticCasters) continue;
                     std::uint32_t indexCount = item.submesh->indexCount;
-                    if (solid(item)) for (; at + 1U < prepared.size(); ++at) {
+                    if (!indirect && solid(item)) for (; at + 1U < prepared.size(); ++at) {
                         const auto& next = prepared[at + 1U];
                         if (next.draw != item.draw || !solid(next) || next.submesh->firstIndex != item.submesh->firstIndex + indexCount) break;
                         indexCount += next.submesh->indexCount;
@@ -1049,14 +1132,14 @@ bool record_live_environment_frame(rhi::IDevice& device,
                             commands, 2U, cascadeGroups[region.cascadeIndex], error) ||
                         (item.masked && !device.bind_graphics_bind_group(
                             commands, 3U, item.shadowMaterialGroup, error)) ||
-                        !bind_mesh(device, commands, *item.draw, error) ||
-                        !device.draw_indexed(commands, indexCount,
-                                             item.draw->instanceCount,
-                                             item.submesh->firstIndex, 0, 0U, error)) return false;
+                        !bind_mesh(device, commands, *item.draw, error, indirect && item.clusteredIndices) ||
+                        !(indirect ? drawVisible(item,false,region.cascadeIndex)
+                          : device.draw_indexed(commands,indexCount,item.draw->instanceCount,
+                                                item.submesh->firstIndex,0,0U,error))) return false;
                     ++stats.shadowDraws;
                     stats.shadowTriangles +=
                         static_cast<std::uint64_t>(indexCount / 3U) *
-                        item.draw->instanceCount;
+                        (indirect ? item.instances : item.draw->instanceCount);
                     if (item.masked) ++stats.alphaMaskedShadowDraws;
                     if (item.masked && item.alphaTexturePresent)
                         ++stats.texturedAlphaShadowDraws;
@@ -1124,6 +1207,22 @@ bool record_live_environment_frame(rhi::IDevice& device,
             frame.dashrRenderer->retiredBindGroups.push_back({submitted, std::move(dashrShadowGroups)});
         if (fence) *fence = submitted;
         return true;
+    }
+    if (batches) {
+        auto& visibility = *renderer.visibility;
+        for (unsigned phase=0; phase<2; ++phase) {
+            if (!begin_label(phase ? "Hi-Z recover" : "Hi-Z predict") ||
+                !visibility.begin(commands,phase,batches,error) ||
+                !device.bind_graphics_pipeline(commands,renderer.depthPrepassPipeline,error) ||
+                !device.bind_graphics_bind_group(commands,0,renderer.frameGroup,error)) return fail();
+            for (const auto& item : prepared) {
+                if (item.indirectFirst == UINT32_MAX) continue;
+                if (!device.bind_graphics_bind_group(commands,1,item.objectGroup,error) ||
+                    !bind_mesh(device,commands,*item.draw,error,item.clusteredIndices) ||
+                    !drawVisible(item,false)) return fail();
+            }
+            if (!visibility.finish(commands,error) || !end_label()) return fail();
+        }
     }
     if (!begin_label("Live environment main pass")) return fail();
 
@@ -1249,10 +1348,11 @@ bool record_live_environment_frame(rhi::IDevice& device,
             if(glass){if(!device.bind_graphics_bind_group(commands,4U,renderer.opticalScene->group(),error))return fail();++stats.clearGlassDraws;}
             if (!device.bind_graphics_bind_group(commands, 1U, item.objectGroup, error) ||
                 !device.bind_graphics_bind_group(commands, 3U, item.mainMaterialGroup, error) ||
-                !bind_mesh(device, commands, *item.draw, error) ||
-                !device.draw_indexed(commands, item.submesh->indexCount,
-                                     item.instances, item.submesh->firstIndex,
-                                     0, 0U, error)) return fail();
+                !bind_mesh(device, commands, *item.draw, error, item.clusteredIndices) ||
+                !(item.indirectFirst != UINT32_MAX
+                    ? drawVisible(item,true)
+                    : device.draw_indexed(commands,item.submesh->indexCount,item.instances,
+                                          item.submesh->firstIndex,0,0U,error))) return fail();
             ++stats.materialDraws;
             ++stats.mainMaterialDescriptorsBound;
             ++stats.gpuMaterialRecordsBound;
@@ -1270,6 +1370,12 @@ bool record_live_environment_frame(rhi::IDevice& device,
     const auto submitted = device.submit(commands, error);
     if (!submitted) return fail();
     maps_drawn();
+    if (batches) {
+        const auto counts = renderer.visibility->submitted(eye,candidates,batches);
+        stats.hizCandidates = counts.candidates;
+        stats.hizRejected = counts.rejected;
+        stats.hizRecovered = counts.recovered;
+    }
     if (wantTimestamps) {
         std::array<std::uint64_t, 2> ticks{};
         if (!device.wait(submitted, error) ||

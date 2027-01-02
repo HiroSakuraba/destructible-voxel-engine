@@ -124,6 +124,11 @@ bool IDevice::bind_graphics_bind_group(CommandListHandle, std::uint32_t, BindGro
     unsupported(error, "graphics bind-group binding");
     return false;
 }
+bool IDevice::draw_indexed_indirect_count(CommandListHandle, BufferHandle, std::size_t,
+        BufferHandle, std::size_t, std::uint32_t, std::uint32_t, std::string* error) {
+    unsupported(error, "indexed indirect count");
+    return false;
+}
 bool IDevice::draw_indexed(CommandListHandle, std::uint32_t, std::uint32_t,
                            std::uint32_t, std::int32_t, std::uint32_t,
                            std::string* error) {

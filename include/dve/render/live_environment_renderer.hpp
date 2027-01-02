@@ -119,7 +119,9 @@ inline constexpr std::uint32_t kLiveObjectFlagOpacityTexturePresent = 1U << 4U;
 // Legacy base-mask UV1 hint. The live caster now selects each map through its mapping buffer.
 inline constexpr std::uint32_t kLiveObjectFlagMaskUsesUv1 = 1U << 5U;
 
+class LiveVisibility;
 struct LiveEnvironmentRendererResources {
+    std::shared_ptr<LiveVisibility> visibility;
     struct RetiredGroups {
         rhi::FenceHandle fence{};
         std::vector<rhi::BindGroupHandle> groups;
@@ -201,6 +203,12 @@ struct LiveEnvironmentRendererResources {
     [[nodiscard]] bool valid() const noexcept;
 };
 
+struct LiveMeshlet {
+    Float3 low, high;
+    std::uint32_t firstIndex{}, indexCount{};
+    std::array<float,4> sphere{}, cone{0,0,0,-1};
+};
+
 struct LivePolygonDraw {
     const MeshRhiMirror* mirror{};
     const CookedPolygonAsset* asset{};
@@ -223,6 +231,9 @@ struct LivePolygonDraw {
     Float3 dashrCameraObjectPosition{};
     // Deformed vertices can share descriptors with their immutable rest asset.
     const CookedPolygonAsset* materialAsset{};
+    // One list per material subset. Empty for changing poses.
+    std::span<const std::vector<LiveMeshlet>> meshlets{};
+    bool reorderedMeshlets{};
     Float3 tint{1, 1, 1};
 };
 
@@ -310,6 +321,9 @@ struct LiveEnvironmentFrameDesc {
     // Leaves a shadow map as it is while its light, its place and everything that casts a shadow into it stay the same.
     // Maps with holes in their casters, with extraGeometry or DASHR are drawn anew, and so is everything when dirty sets are given.
     bool keepStillShadows{false};
+    // Optional player-only kernels. Other consumers keep direct draws.
+    std::span<const std::byte> hizBuildShader{}, cullShader{};
+    rhi::SamplerHandle hizSampler{};
 };
 
 struct LiveEnvironmentFrameStats {
@@ -338,6 +352,7 @@ struct LiveEnvironmentFrameStats {
     std::uint64_t dynamicShadowDraws{};
     std::uint64_t staticShadowDrawsSkipped{};
     std::uint64_t hiddenSubmeshes{};    // skipHidden: seen by neither the camera nor a shadow map
+    std::uint64_t hizCandidates{}, hizRejected{}, hizRecovered{};   // GPU culling, stats env only
     std::uint32_t shadowMapsKept{};
     std::uint64_t shadowDepthRegionsCleared{};
     std::uint64_t staticAtlasPasses{};

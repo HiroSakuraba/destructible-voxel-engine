@@ -29,7 +29,12 @@ std::span<const std::byte> player_stencil_mark_ps() noexcept { return {}; }
 std::span<const std::byte> player_virtual_shadow_pages_cs() noexcept { return {}; }
 std::span<const std::byte> player_finish_ps() noexcept { return {}; }
 std::span<const std::byte> player_effects_ps() noexcept { return {}; }
+std::span<const std::byte> player_effects_hybrid_ps() noexcept { return {}; }
+std::span<const std::byte> player_transport_cs() noexcept { return {}; }
+std::span<const std::byte> player_transport_hw_cs() noexcept { return {}; }
+std::span<const std::byte> player_transport_ps() noexcept { return {}; }
 std::span<const std::byte> player_effects_worn_ps() noexcept { return {}; }
+std::span<const std::byte> player_effects_hybrid_worn_ps() noexcept { return {}; }
 std::span<const std::byte> player_crystal_vs() noexcept { return {}; }
 std::span<const std::byte> player_crystal_ps() noexcept { return {}; }
 std::span<const std::byte> player_stone_ps() noexcept { return {}; }
@@ -76,5 +81,7 @@ std::span<const std::byte> atmosphere_sky_irradiance() noexcept { return {}; }
 std::span<const std::byte> player_bubble_vs() noexcept { return {}; }
 std::span<const std::byte> player_bubble_ps() noexcept { return {}; }
 std::span<const std::byte> player_bubble_film_cs() noexcept { return {}; }
+std::span<const std::byte> player_hiz_build_cs() noexcept { return {}; }
+std::span<const std::byte> player_cull_indirect_cs() noexcept { return {}; }
 std::span<const std::byte> player_restir_gi_ps() noexcept { return {}; }
 } // namespace dve::player::shader_blobs

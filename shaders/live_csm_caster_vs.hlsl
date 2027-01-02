@@ -3,11 +3,7 @@ DVE_LIVE_BIND(0,0) cbuffer LiveEnvironmentFrameConstants : register(b8) {
     float4x4 gViewProjection;
     float4 gEnvironmentParameters;
 };
-DVE_LIVE_BIND(0,1) cbuffer LiveObjectConstants : register(b9) {
-    float4x4 gObjectToWorld;
-    uint4 gObjectIdentityAndFlags;
-    float4 gObjectMaterialParameters;
-};
+#include "common/live_object.hlsli"
 DVE_LIVE_BIND(0,2) cbuffer LiveCascadeConstants : register(b10) {
     float4 gCascadeCenterRadius;
     float4 gCascadeRight;
@@ -18,9 +14,10 @@ DVE_LIVE_BIND(0,2) cbuffer LiveCascadeConstants : register(b10) {
 };
 struct ShadowVertexInput { DVE_LIVE_LOCATION(0) float3 position : POSITION; DVE_LIVE_LOCATION(1) float3 normal : NORMAL; DVE_LIVE_LOCATION(3) float2 uv : TEXCOORD0; DVE_LIVE_LOCATION(5) float2 uv1 : TEXCOORD1; DVE_LIVE_LOCATION(4) float4 color : COLOR0; };
 struct ShadowVertexOutput { float4 position : SV_Position; float2 uv : TEXCOORD0; float alpha : TEXCOORD1; float2 uv1 : TEXCOORD2; float3 worldPosition : TEXCOORD3; float3 objectPosition : TEXCOORD4; float3 normal : TEXCOORD5; };
-ShadowVertexOutput main(ShadowVertexInput input) {
+ShadowVertexOutput main(ShadowVertexInput input, uint instance : SV_InstanceID) {
+    float4x4 objectToWorld = ObjectTransform(instance);
     ShadowVertexOutput output;
-    float3 world = mul(gObjectToWorld, float4(input.position, 1.0F)).xyz;
+    float3 world = mul(objectToWorld, float4(input.position, 1.0F)).xyz;
     float3 relative = world - gCascadeCenterRadius.xyz;
     float radius = max(gCascadeCenterRadius.w, 1.0e-5F);
     float depthRange = max(gCascadeDepthAndIndex.y - gCascadeDepthAndIndex.x, 1.0e-5F);
@@ -38,7 +35,7 @@ ShadowVertexOutput main(ShadowVertexInput input) {
         output.position = float4(dot(relative, gCascadeRight.xyz) / gCascadeDepthAndIndex.w, -dot(relative, gCascadeUp.xyz) / gCascadeDepthAndIndex.w, f / (f - n) * (away - n), away);
     }
     output.uv = input.uv;output.uv1=input.uv1;output.worldPosition=world;
-    output.objectPosition=input.position;output.normal=normalize(mul((float3x3)gObjectToWorld,input.normal));
-    output.alpha = input.color.a * gObjectMaterialParameters.y;
+    output.objectPosition=input.position;output.normal=normalize(mul((float3x3)objectToWorld,input.normal));
+    output.alpha = input.color.a * ObjectParameters(instance).y;
     return output;
 }

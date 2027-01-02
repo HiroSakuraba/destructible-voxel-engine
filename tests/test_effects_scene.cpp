@@ -2,10 +2,15 @@
 // material has no exterior submesh, so its internal faces need a surface record of their own, and
 // changing the inside without changing the outside must rebuild the ray tree.
 #include "../src/player/effects_scene.hpp"
+#include "../src/player/env_switch.hpp"
+#include "../src/player/polygon_clusters.hpp"
 
 #include <algorithm>
 #include <bit>
+#include <cstdlib>
 #include <iostream>
+#include <memory>
+#include <string>
 #include <vector>
 
 #include "dve/render/voxel_surface_mesher.hpp"
@@ -124,6 +129,245 @@ int main() {
         check(moving.first_surface(0) != moving.first_surface(1), "both are there");
     }
     check(moving.bulk().size() < 6U * size, "two that bend do not fill the rows");
+
+    // Two indexed sheets meeting along a UV seam. Compare exactly what a ray reads,
+    // including material, winding and the three unpacked vertex records.
+    CookedPolygonAsset sheets;
+    sheets.materials.resize(2);
+    sheets.materialBindings.resize(2);
+    for (unsigned side = 0; side < 2; ++side) {
+        const auto start = static_cast<std::uint32_t>(sheets.indices.size());
+        const auto base = static_cast<std::uint32_t>(sheets.vertices.size());
+        for (unsigned y = 0; y <= 12; ++y) for (unsigned x = 0; x <= 12; ++x) {
+            PolygonVertex v;
+            v.position = {static_cast<float>(12 * side + x), static_cast<float>(y), 0};
+            v.texcoord = {static_cast<float>(x) / 12, static_cast<float>(y) / 12};
+            v.normal = {0, 0, 1};
+            sheets.vertices.push_back(v);
+            if (x && y) {
+                const auto i = base + y * 13 + x;
+                for (auto id : {i - 14, i - 13, i, i, i - 1, i - 14}) sheets.indices.push_back(id);
+            }
+        }
+        sheets.submeshes.push_back({"sheet", start, static_cast<std::uint32_t>(sheets.indices.size()) - start, side});
+    }
+    sheets.contentHash = polygon_asset_content_hash(sheets);
+#if defined(_WIN32) && defined(_MSC_VER)
+    // Per-subset reconstruction preserves winding and cannot cross a UV seam.
+    sheets.materialBindings[0].doubleSided = false;
+    sheets.materialBindings[1].doubleSided = true;
+    for (const ClusterBudget limits : {ClusterBudget{64,64}, ClusterBudget{64,124}, ClusterBudget{128,128}}) {
+        std::vector<std::vector<render::LiveMeshlet>> groups;
+        std::vector<std::uint32_t> indices;
+        if (!directx_clusters(sheets,limits,true,groups,indices)) {
+            check(false,"DirectXMesh sheet generation");
+            continue;
+        }
+        for (unsigned s=0; s<2; ++s) {
+            const auto& sub = sheets.submeshes[s];
+            const auto sorted = [&](const auto& buffer) {
+                std::vector<std::array<unsigned,3>> tris;
+                for (auto i=sub.firstIndex; i<sub.firstIndex+sub.indexCount; i+=3)
+                    tris.push_back({buffer[i],buffer[i+1],buffer[i+2]});
+                std::sort(tris.begin(),tris.end());
+                return tris;
+            };
+            check(sorted(indices)==sorted(sheets.indices),"DirectXMesh preserves oriented triangles per material");
+            auto next = sub.firstIndex;
+            for (const auto& group : groups[s]) {
+                check(group.firstIndex==next && group.indexCount<=3*limits.triangles,"contiguous cluster range");
+                check((group.cone[3]>=0)==(s==0),"two-sided sheet has no normal cone");
+                next += group.indexCount;
+                std::vector<unsigned> used;
+                for (auto i=group.firstIndex; i<next; ++i) {
+                    const auto v = sheets.vertices[indices[i]].position;
+                    const auto& b = group.sphere;
+                    const float x=v.x-b[0], y=v.y-b[1], z=v.z-b[2];
+                    check(x*x+y*y+z*z<=b[3]*b[3],"sphere encloses vertex");
+                    used.push_back(indices[i]);
+                }
+                std::sort(used.begin(),used.end());
+                check(std::unique(used.begin(),used.end())-used.begin()<=limits.vertices,"cluster vertex budget");
+            }
+            check(next==sub.firstIndex+sub.indexCount,"all sheet faces present");
+        }
+    }
+    sheets.contentHash = polygon_asset_content_hash(sheets);
+#endif
+    const auto limits = cluster_budget(sheets);
+    const auto decoded = [&](const EffectsScene& rays, bool packed) {
+        const auto tree = rays.frame().at(rays.frame().at(2)[0] + 3U);
+        const auto& data = rays.bulk();
+        std::vector<std::array<EffectsRow, 6>> result;
+        unsigned groups = 0, faces = 0, prev = ~0U;
+        for (unsigned i = tree[1]; i < tree[2]; i += 3) {
+            auto a = data.at(i + 1), b = data.at(i + 2);
+            const unsigned base = a[3], ids = b[3];
+            if (base != prev) { ++groups; faces = 0; prev = base; }
+            check(++faces <= limits.triangles, "meshlet triangle budget");
+            a[3] = b[3] = 0;
+            std::array<EffectsRow, 6> face{data.at(i), a, b};
+            for (unsigned k = 0; k < 3; ++k) {
+                const unsigned local = (ids >> (8 * k)) & 255U;
+                check(local < limits.vertices, "meshlet vertex budget");
+                face[3 + k] = data.at(tree[2] + base + local);
+            }
+            result.push_back(face);
+        }
+        if (packed) check(groups > 1 && groups < result.size() / 4, "spatial clusters share vertex palettes");
+        std::sort(result.begin(), result.end());
+        return result;
+    };
+    EffectsScene clustered;
+    CookedPolygonAsset sheetPose;
+    EffectsInstance surface = one;
+    surface.asset = &sheetPose;
+    const std::vector<EffectsInstance> sheetsOnly{surface};
+    for (int pass = 0; pass < 6; ++pass) {
+        sheetPose = sheets;
+        for (auto& v : sheetPose.vertices) {
+            v.position.z = v.position.x * v.position.y * 0.01F * pass;
+            v.texcoord.y += 0.1F * pass;
+        }
+        if (pass == 3) sheetPose.vertices[1].position = sheetPose.vertices[0].position;
+        mark_polygon_asset_bent(sheets, sheetPose);
+        EffectsScene plain;
+        options.meshlets = false;
+        check(plain.build(view, environment, sheetsOnly, options, &error), "plain sheets");
+        options.meshlets = true;
+        check(clustered.build(view, environment, sheetsOnly, options, &error), "clustered sheets");
+        check(decoded(plain, false) == decoded(clustered, true), "meshlet refits preserve seams and geometry");
+        if (pass == 0) check(clustered.bulk().size() < plain.bulk().size(), "meshlets reduce upload size");
+        if (pass == 1) check(clustered.bulk_changed().size() == 1, "meshlet pose refits in place");
+    }
+    options.meshlets = false;
+
+    // Eight tight islands, one in each extreme corner of the root grid.
+    // The existing glass block is the low corner. Remove the opposite island
+    // and check that the tree uses the new mask, even after a mode switch.
+    for (int z : {0, 64}) for (int y : {0, 64}) for (int x : {0, 64})
+        if (x || y || z) (void)block.set_voxel({x, y, z}, 1);
+    EffectsScene sparse;
+    const auto root_grid = [&](bool hybrid) {
+        asset = mesh_of();
+        options.hybrid = hybrid;
+        check(sparse.build(view, environment, changed, options, &error), "sparse scene builds");
+        const auto trees = sparse.frame().at(sparse.frame().at(2)[0] + 3U);
+        const auto left = sparse.bulk().at(trees[0])[3];
+        if (!hybrid) {
+            check(left == 1U, "classic BVH keeps the first child index");
+            return EffectsRow{};
+        }
+        check((left >> 31U) == 1U, "sparse root has a mask");
+        return sparse.bulk().at(trees[1] - (left & 0x7FFFFFFFU));
+    };
+    check(root_grid(true) == EffectsRow{0x9009U, 0U, 0U, 0x9009U}, "all eight islands are present");
+    (void)root_grid(false);
+    (void)block.set_voxel({64, 64, 64}, kAirMaterial);
+    check(root_grid(true) == EffectsRow{0x9009U, 0U, 0U, 0x1009U}, "carving removes just one cell");
+
+    // Env switches: exactly "1" opts in, and DVE_TRANSPORT is a decimal
+    // mask below the reserved direct-paths bit; anything else is unset.
+    {
+        const auto set_env = [](const char* name, const std::string& value) {
+#ifdef _WIN32
+            _putenv_s(name, value.c_str());
+#else
+            if (value.empty()) unsetenv(name);
+            else setenv(name, value.c_str(), 1);
+#endif
+        };
+        const auto saved = [](const char* name) {
+            const char* value = std::getenv(name);
+            return value ? std::string(value) : std::string();
+        };
+        const std::string savedTransport = saved("DVE_TRANSPORT");
+        const std::string savedCull = saved("DVE_GPU_CULL");
+        const std::string savedBench = saved("DVE_TRANSPORT_BENCH_DIR");
+        set_env("DVE_TRANSPORT", "");
+        check(!transport_env_flags(), "unset transport mask");
+        for (const auto& [value, mask] : {std::pair{"0", 0U}, {"12", 12U}, {"8191", 8191U}}) {
+            set_env("DVE_TRANSPORT", value);
+            check(transport_env_flags() == mask, "valid transport mask");
+        }
+        for (const char* value : {"8192", "abc", "-1", "12x", " 12", "+12", "0x10",
+                                  "99999999999999999999"}) {
+            set_env("DVE_TRANSPORT", value);
+            check(!transport_env_flags(), "invalid transport mask is unset");
+        }
+#ifndef _WIN32
+        setenv("DVE_TRANSPORT", "", 1);
+        check(!transport_env_flags(), "empty transport mask is unset");
+        setenv("DVE_GPU_CULL", "", 1);
+        check(!env_is_one("DVE_GPU_CULL"), "empty cull switch is off");
+        setenv("DVE_TRANSPORT_BENCH_DIR", "", 1);
+        check(!env_nonempty("DVE_TRANSPORT_BENCH_DIR"), "empty bench dir is off");
+#endif
+        for (const char* value : {"0", "false", "2", "yes"}) {
+            set_env("DVE_GPU_CULL", value);
+            check(!env_is_one("DVE_GPU_CULL"), "only 1 enables GPU culling");
+        }
+        set_env("DVE_GPU_CULL", "1");
+        check(env_is_one("DVE_GPU_CULL"), "1 enables GPU culling");
+        set_env("DVE_TRANSPORT_BENCH_DIR", "0");
+        check(env_nonempty("DVE_TRANSPORT_BENCH_DIR"), "bench dir is a path, 0 counts");
+        set_env("DVE_TRANSPORT", savedTransport);
+        set_env("DVE_GPU_CULL", savedCull);
+        set_env("DVE_TRANSPORT_BENCH_DIR", savedBench);
+    }
+
+    // Rigid meshlets: contiguous, budgeted, and never built for submeshes
+    // GPU culling must refuse (transmissive, non-opaque, displaced).
+    {
+        std::vector<std::vector<render::LiveMeshlet>> parts;
+        check(rigid_clusters(sheets, parts) && parts.size() == 2, "rigid clusters build");
+        for (unsigned s = 0; s < 2; ++s) {
+            const auto& sub = sheets.submeshes[s];
+            auto next = sub.firstIndex;
+            check(parts[s].size() > 1, "sheet splits into meshlets");
+            for (const auto& part : parts[s]) {
+                check(part.firstIndex == next && part.indexCount > 0 &&
+                      part.indexCount <= 192U && part.indexCount % 3U == 0,
+                      "rigid meshlet range");
+                std::vector<unsigned> used(sheets.indices.begin() + part.firstIndex,
+                                           sheets.indices.begin() + part.firstIndex + part.indexCount);
+                std::sort(used.begin(), used.end());
+                check(std::unique(used.begin(), used.end()) - used.begin() <= 64,
+                      "rigid meshlet vertex budget");
+                next += part.indexCount;
+            }
+            check(next == sub.firstIndex + sub.indexCount, "rigid meshlets cover the submesh");
+        }
+        auto refused = sheets;
+        refused.materials[0].transmission = 0.5F;
+        check(rigid_clusters(refused, parts) && parts[0].empty() && !parts[1].empty(),
+              "transmissive submesh is not clustered");
+        refused = sheets;
+        refused.materials[1].blendMode = MaterialBlendMode::Translucent;
+        check(rigid_clusters(refused, parts) && !parts[0].empty() && parts[1].empty(),
+              "non-opaque submesh is not clustered");
+        refused = sheets;
+        refused.materials[0].heightMap = std::make_shared<const VoxelNormalMap>();
+        refused.materials[0].displacementDepthMeters = 0.1F;
+        check(rigid_clusters(refused, parts) && parts[0].empty(),
+              "displaced submesh is not clustered");
+        refused = sheets;
+        refused.indices[0] = static_cast<std::uint32_t>(refused.vertices.size());
+        check(!rigid_clusters(refused, parts), "out-of-range index is refused, not read");
+    }
+
+    // Header-row invariants the transport pass validates before trusting
+    // scene-row offsets.
+    {
+        const auto& rows = sparse.frame();
+        check(rows.size() >= 6, "effects frame has header rows");
+        check(std::uint64_t(rows[1][2]) + 7ULL * rows[3][3] <= rows.size(),
+              "authored lamp rows fit the frame");
+        check(std::uint64_t(rows[2][0]) + 5ULL * rows[2][1] <= rows.size(),
+              "instance rows fit the frame");
+        check(rows[3][3] <= rows[1][3] && rows[2][2] <= rows.size() &&
+              rows[3][2] <= rows.size(), "header offsets fit the frame");
+    }
 
     if (problems == 0) std::cout << "effects scene tests passed\n";
     return problems == 0 ? 0 : 1;

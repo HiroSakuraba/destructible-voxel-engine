@@ -55,6 +55,10 @@ public:
     bool upload_vertices(const CookedPolygonAsset& asset, std::string* error = nullptr);
     [[nodiscard]] bool readback_matches(const CookedPolygonAsset& asset,
                                         std::string* error = nullptr);
+    // Extra index order for clustered indirect passes. The original stays
+    // resident for shadow fallbacks, instancing and direct rendering.
+    bool upload_clusters(std::span<const std::uint32_t> indices, std::string* error);
+    [[nodiscard]] rhi::BufferHandle cluster_buffer() const noexcept { return clusters_; }
     void reset() noexcept;
 
     [[nodiscard]] rhi::BufferHandle vertex_buffer() const noexcept { return vertexBuffer_; }
@@ -72,7 +76,8 @@ private:
 
     rhi::IDevice& device_;
     rhi::BufferHandle vertexBuffer_{};
-    rhi::BufferHandle indexBuffer_{};
+    rhi::BufferHandle indexBuffer_{}, clusters_{};
+    std::size_t clusterCapacity_{};
     rhi::BufferHandle drawBuffer_{};
     rhi::BufferHandle materialBuffer_{};
     std::size_t vertexBytes_{};

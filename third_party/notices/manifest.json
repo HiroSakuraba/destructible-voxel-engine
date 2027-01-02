@@ -166,6 +166,14 @@
       "notes": "mikktspace.c is altered: QuickSort() and QuickSortEdges() guard a 32-bit rotate that shifted by 32 (undefined behaviour). The change is marked in the file header and described in the notice text."
     },
     {
+      "id": "directxmesh", "name": "DirectXMesh (may2026, meshlet generator and adjacency)",
+      "upstream": "https://github.com/microsoft/DirectXMesh/tree/may2026",
+      "kind": "vendored-subset", "license": "MIT", "copyleft": "none",
+      "match": {"targets": ["^dve_directxmesh$"], "sources": ["third_party/directxmesh_may2026/*"]},
+      "texts": [{"repo": "third_party/directxmesh_may2026/LICENSE"}],
+      "notes": "Windows MSVC player builds only (dve_directxmesh in CMakeLists.txt); linked into dve_player_runtime whether or not DVE_MESHLETS=dx is set."
+    },
+    {
       "id": "treegen_native", "name": "treegen-native", "upstream": "https://github.com/HiroSakuraba/treegen-native",
       "kind": "vendored-subset", "license": "MIT", "copyleft": "none",
       "match": {"sources": ["third_party/treegen_native/*"]},

@@ -34,6 +34,9 @@ struct EffectsInstance {
 
 struct EffectsSceneOptions {
     bool rays{};                             // trees, lamps and pictures for traced light
+    bool meshlets{};                         // indexed polygon clusters
+    bool lampTree{};
+    bool hybrid{};                           // hierarchical voxel surface masks
     bool caustics{};
     std::uint32_t causticResolution{256};
     Float3 cameraPosition{};
@@ -65,10 +68,12 @@ private:
         Float3 low{}, high{};
         std::uint64_t used{};
         // Of a mesh that bends: the first index of every triangle that is in `corners`, and of those left out for having no area
-        std::vector<std::uint32_t> kept, flat;
+        std::vector<std::uint32_t> kept, flat, vertexSources;
+        std::uint32_t meshlets{};
     };
     // The poses of a mesh that bends, one for each copy that is shown. The next one takes over a tree that is free and only moves the boxes.
     struct Pose { std::vector<std::uint64_t> trees; std::uint64_t used{}; };
+    static void pack_meshlets(Tree& tree, const CookedPolygonAsset& asset, bool bends, unsigned vertexLimit, unsigned faceLimit);
     [[nodiscard]] static bool bend(Tree& tree, const CookedPolygonAsset& asset);
     struct Pictures {      // of one material binding: row offsets into its own rows, then rebased
         std::vector<EffectsRow> rows;
@@ -79,7 +84,7 @@ private:
         Int3 minimum{}, size{};
         std::uint64_t used{};
     };
-    [[nodiscard]] const Tree& tree(const EffectsInstance& instance, std::uint64_t& key);
+    [[nodiscard]] const Tree& tree(const EffectsInstance& instance, std::uint64_t& key, bool hybrid, bool meshlets);
     std::uint32_t picture(const std::uint8_t* rgba, std::uint32_t width, std::uint32_t height, std::uint64_t key, std::uint32_t most, bool heights,
                           std::uint32_t& packedSize);
 

@@ -503,6 +503,7 @@ struct VulkanDevice::Impl {
         vk::PFN_CmdBindVertexBuffers cmdBindVertexBuffers{};
         vk::PFN_CmdBindIndexBuffer cmdBindIndexBuffer{};
         vk::PFN_CmdDrawIndexed cmdDrawIndexed{};
+        vk::PFN_CmdDrawIndexedIndirectCount cmdDrawIndexedIndirectCount{};
         vk::PFN_CreateQueryPool createQueryPool{};
         vk::PFN_DestroyQueryPool destroyQueryPool{};
         vk::PFN_CmdResetQueryPool cmdResetQueryPool{};
@@ -662,6 +663,11 @@ struct VulkanDevice::Impl {
     struct ClearDepthRegionCommand { float depth{}; ScissorRect region; };
     struct VertexBufferCommand { BufferHandle buffer; std::size_t offset; };
     struct IndexBufferCommand { BufferHandle buffer; std::size_t offset; IndexFormat format; };
+    struct IndirectCommand {
+        BufferHandle args, count;
+        std::size_t argOffset, countOffset;
+        std::uint32_t limit, stride;
+    };
     struct DrawIndexedCommand { std::uint32_t indexCount; std::uint32_t instanceCount; std::uint32_t firstIndex; std::int32_t vertexOffset; std::uint32_t firstInstance; };
     struct TimestampCommand { TimestampQueryPoolHandle pool; std::uint32_t index{}; };
     struct DebugLabelCommand { std::string label; bool end{}; };
@@ -670,7 +676,7 @@ struct VulkanDevice::Impl {
         BeginRenderPassCommand, EndRenderPassCommand, BindPipelineCommand, BindComputeGroupCommand,
         BindGraphicsGroupCommand, DispatchCommand, ViewportCommand, ScissorCommand,
         ClearDepthRegionCommand, VertexBufferCommand, IndexBufferCommand,
-        DrawIndexedCommand, TimestampCommand, DebugLabelCommand, NativeCallbackCommand>;
+        DrawIndexedCommand, IndirectCommand, TimestampCommand, DebugLabelCommand, NativeCallbackCommand>;
     struct CommandSlot {
         std::uint32_t generation{1};
         bool alive{};
@@ -1165,7 +1171,8 @@ struct VulkanDevice::Impl {
         // interop such as oidn3-vulkan). Ray queries additionally require the KHR RT extensions.
         vk::RayQueryFeatures rayFeature{vk::StructureTypeRayQueryFeatures, nullptr, 0U};
         vk::AccelerationFeatures structureFeature{vk::StructureTypeAccelerationFeatures, &rayFeature, 0U, 0U, 0U, 0U, 0U};
-        vk::BufferDeviceAddressFeatures addressFeature{vk::StructureTypeBufferDeviceAddressFeatures, nullptr, 0U, 0U, 0U};
+        vk::Vulkan12Features core12{};
+        core12.sType = vk::StructureTypeVulkan12Features;
         const char* rayWish = std::getenv("DVE_RAY_QUERIES");
         if (requestedApiVersion >= vk::ApiVersion12 && capabilities.apiVersion >= vk::ApiVersion12) {
             const auto list = function_pointer<vk::PFN_EnumerateDeviceExtensionProperties>(fn.getInstanceProcAddr(instance, "vkEnumerateDeviceExtensionProperties"));
@@ -1179,14 +1186,22 @@ struct VulkanDevice::Impl {
             }
             if (features2) {
                 const bool queryRays = matched == wants.size();
-                addressFeature.pNext = queryRays ? &structureFeature : nullptr;
-                vk::PhysicalDeviceFeatures2 asked{vk::StructureTypePhysicalDeviceFeatures2, &addressFeature, {}};
+                core12.pNext = queryRays ? &structureFeature : nullptr;
+                vk::PhysicalDeviceFeatures2 asked{vk::StructureTypePhysicalDeviceFeatures2, &core12, {}};
                 features2(physicalDevice, &asked);
-                bufferDeviceAddressEnabled = addressFeature.bufferDeviceAddress != 0U;
+                bufferDeviceAddressEnabled = core12.bufferDeviceAddress != 0U;
                 capabilities.rayQueries = queryRays && rayFeature.rayQuery != 0U && structureFeature.accelerationStructure != 0U && bufferDeviceAddressEnabled;
-                if (bufferDeviceAddressEnabled) {
-                    addressFeature.bufferDeviceAddress = 1U;
-                    addressFeature.captureReplay = addressFeature.multiDevice = 0U;
+                const bool indirect = core12.drawIndirectCount && supportedFeatures.multiDrawIndirect &&
+                                      supportedFeatures.drawIndirectFirstInstance;
+                // Querying returns every supported feature. Enable only those we consume.
+                core12 = {};
+                core12.sType = vk::StructureTypeVulkan12Features;
+                core12.bufferDeviceAddress = bufferDeviceAddressEnabled;
+                core12.pNext = capabilities.rayQueries ? &structureFeature : nullptr;
+                if (indirect) {
+                    core12.drawIndirectCount = 1U;
+                    enabledFeatures.multiDrawIndirect = enabledFeatures.drawIndirectFirstInstance = 1U;
+                    capabilities.maxIndexedIndirectCount = physicalProperties.limits.maxDrawIndirectCount;
                 }
                 if (capabilities.rayQueries) {
                     rayFeature.rayQuery = structureFeature.accelerationStructure = 1U;
@@ -1195,12 +1210,12 @@ struct VulkanDevice::Impl {
                     vk::AccelerationProperties limits{}; limits.sType = vk::StructureTypeAccelerationProperties;
                     vk::PhysicalDeviceProperties2 all{}; all.sType = vk::StructureTypePhysicalDeviceProperties2; all.pNext = &limits; properties2(physicalDevice, &all); rayScratchAlignment = std::max<vk::DeviceSize>(limits.scratchAlignment, 1U);
                 } else {
-                    addressFeature.pNext = nullptr;
+                    core12.pNext = nullptr;
                 }
             }
         }
         const vk::DeviceCreateInfo deviceInfo{
-            vk::StructureTypeDeviceCreateInfo, bufferDeviceAddressEnabled ? &addressFeature : nullptr, 0U,
+            vk::StructureTypeDeviceCreateInfo, (bufferDeviceAddressEnabled || capabilities.maxIndexedIndirectCount) ? &core12 : nullptr, 0U,
             static_cast<std::uint32_t>(queueInfos.size()), queueInfos.data(),
             0U, nullptr, static_cast<std::uint32_t>(deviceExtensions.size()),
             deviceExtensions.empty() ? nullptr : deviceExtensions.data(), &enabledFeatures};
@@ -1266,6 +1281,7 @@ struct VulkanDevice::Impl {
             !load_device(fn.cmdBindVertexBuffers, "vkCmdBindVertexBuffers") ||
             !load_device(fn.cmdBindIndexBuffer, "vkCmdBindIndexBuffer") ||
             !load_device(fn.cmdDrawIndexed, "vkCmdDrawIndexed") ||
+            (capabilities.maxIndexedIndirectCount && !load_device(fn.cmdDrawIndexedIndirectCount, "vkCmdDrawIndexedIndirectCount")) ||
             !load_device(fn.createQueryPool, "vkCreateQueryPool") ||
             !load_device(fn.destroyQueryPool, "vkDestroyQueryPool") ||
             !load_device(fn.cmdResetQueryPool, "vkCmdResetQueryPool") ||
@@ -4138,6 +4154,30 @@ bool VulkanDevice::draw_indexed(CommandListHandle commands, std::uint32_t indexC
     return true;
 }
 
+bool VulkanDevice::draw_indexed_indirect_count(CommandListHandle commands, BufferHandle args,
+        std::size_t argOffset, BufferHandle count, std::size_t countOffset,
+        std::uint32_t limit, std::uint32_t stride, std::string* error) {
+    auto* list = impl_->command(commands, error);
+    if (!list) return false;
+    const auto* a = impl_->buffer(args, error);
+    const auto* n = impl_->buffer(count, error);
+    const auto* pipeline = impl_->graphics_pipeline(list->graphicsPipeline, error);
+    if (!a || !n || !pipeline || !list->renderPassOpen || !list->viewportSet || !list->scissorSet ||
+        !impl_->buffer(list->indexBuffer, error) ||
+        (pipeline->desc.vertexBuffer && (!list->vertexBuffer || list->vertexStride != pipeline->desc.vertexBuffer->stride)) ||
+        list->graphicsBindGroups.size() < pipeline->desc.bindGroupLayouts.size() ||
+        !has_usage(a->desc.usage, BufferUsage::Indirect) || !has_usage(n->desc.usage, BufferUsage::Indirect) ||
+        !limit || limit > impl_->capabilities.maxIndexedIndirectCount || stride < 20U ||
+        ((argOffset | countOffset | stride) & 3U) || countOffset > n->desc.bytes ||
+        n->desc.bytes - countOffset < 4U || argOffset > a->desc.bytes ||
+        a->desc.bytes - argOffset < 20ULL + std::uint64_t(limit - 1U) * stride) {
+        set_error(error, "Invalid Vulkan indexed indirect count draw, range or state");
+        return false;
+    }
+    list->commands.emplace_back(Impl::IndirectCommand{args, count, argOffset, countOffset, limit, stride});
+    return true;
+}
+
 bool VulkanDevice::begin_debug_label(CommandListHandle commands, std::string_view label,
                                      std::string* error) {
     auto* list = impl_->command(commands, error);
@@ -4315,8 +4355,16 @@ FenceHandle VulkanDevice::submit(CommandListHandle commands, std::string* error)
                 if (resource->state != item.before) {
                     set_error(error, "Vulkan buffer barrier before-state mismatch"); return false;
                 }
-                const StageAccess before = stage_access(item.before);
-                const StageAccess after = stage_access(item.after);
+                auto access = [&](ResourceState state) {
+                    auto result = stage_access(state);
+                    if (state == ResourceState::ShaderRead && has_usage(resource->desc.usage, BufferUsage::Indirect)) {
+                        result.stage |= vk::PipelineStageDrawIndirectBit;
+                        result.access |= vk::AccessIndirectCommandReadBit;
+                    }
+                    return result;
+                };
+                const StageAccess before = access(item.before);
+                const StageAccess after = access(item.after);
                 const vk::AccessFlags dstAccess =
                     (item.before == ResourceState::ShaderWrite && item.after == ResourceState::ShaderWrite)
                         ? (after.access | vk::AccessShaderReadBit)
@@ -4494,6 +4542,14 @@ FenceHandle VulkanDevice::submit(CommandListHandle commands, std::string* error)
                 impl_->fn.cmdBindIndexBuffer(native, buffer->buffer, item.offset,
                                              vulkan_index_type(item.format));
                 return true;
+            } else if constexpr (std::is_same_v<T, Impl::IndirectCommand>) {
+                const auto* args = impl_->buffer(item.args, error);
+                const auto* count = impl_->buffer(item.count, error);
+                if (!nativePassOpen || !args || !count || args->state != ResourceState::ShaderRead ||
+                    count->state != ResourceState::ShaderRead) return false;
+                impl_->fn.cmdDrawIndexedIndirectCount(native, args->buffer, item.argOffset,
+                    count->buffer, item.countOffset, item.limit, item.stride);
+                return true;
             } else if constexpr (std::is_same_v<T, Impl::DrawIndexedCommand>) {
                 const auto* pipeline = impl_->graphics_pipeline(activeGraphicsPipeline, error);
                 if (!pipeline || activeGraphicsGroups.size() < pipeline->desc.bindGroupLayouts.size())
@@ -4541,7 +4597,7 @@ FenceHandle VulkanDevice::submit(CommandListHandle commands, std::string* error)
                     "end_render_pass", "bind_graphics_pipeline", "bind_compute_bind_group",
                     "bind_graphics_bind_group", "dispatch", "set_viewport", "set_scissor",
                     "clear_depth_region", "bind_vertex_buffer", "bind_index_buffer", "draw_indexed",
-                    "write_timestamp", "debug_label", "native_callback"};
+                    "draw_indexed_indirect_count", "write_timestamp", "debug_label", "native_callback"};
                 *error = std::string("Vulkan command list '") + list->debugName + "' rejected " +
                          kNames[command.index()] + " (command " +
                          std::to_string(&command - list->commands.data()) +
@@ -4572,6 +4628,8 @@ FenceHandle VulkanDevice::submit(CommandListHandle commands, std::string* error)
             ++impl_->statistics.dispatchesExecuted;
         else if (std::holds_alternative<Impl::BeginRenderPassCommand>(command))
             ++impl_->statistics.renderPassesExecuted;
+        else if (std::holds_alternative<Impl::IndirectCommand>(command))
+            ++impl_->statistics.indexedDrawsExecuted; // actual count stays on the GPU
         else if (const auto* draw = std::get_if<Impl::DrawIndexedCommand>(&command)) {
             ++impl_->statistics.indexedDrawsExecuted;
             impl_->statistics.indexedTrianglesSubmitted +=

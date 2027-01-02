@@ -155,11 +155,25 @@ bool MeshRhiMirror::readback_matches(const CookedPolygonAsset& asset, std::strin
     return true;
 }
 
+bool MeshRhiMirror::upload_clusters(std::span<const std::uint32_t> indices, std::string* error) {
+    if (indices.empty() || indices.size_bytes() != indexBytes_) {
+        set_error(error, "cluster index count differs from published mesh");
+        return false;
+    }
+    if (!ensure_buffer(clusters_, clusterCapacity_, indexBytes_, rhi::BufferUsage::Index, "DVE grouped indices", error) ||
+        !device_.write_buffer(clusters_, 0, std::as_bytes(indices), error)) return false;
+    stats_.uploadedBytes += indexBytes_;
+    return true;
+}
+
 void MeshRhiMirror::reset() noexcept {
     std::string ignored;
     if (vertexBuffer_) {
         device_.destroy_buffer(vertexBuffer_, &ignored);
     }
+    if (clusters_) (void)device_.destroy_buffer(clusters_, &ignored);
+    clusters_ = {};
+    clusterCapacity_ = 0;
     if (indexBuffer_) {
         device_.destroy_buffer(indexBuffer_, &ignored);
     }

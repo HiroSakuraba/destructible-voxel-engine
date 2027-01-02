@@ -29,7 +29,10 @@ float3 VisibleNormal(float3 n, float3 view, float a, float u1, float u2) {
 }
 
 float4 LobeShares(SurfacePoint m) {   // diffuse, specular, coat, sheen
-    const float d = max(0.0F, Luminance3(m.baseColor) * (1.0F - m.metallic));
+    float d = max(0.0F, Luminance3(m.baseColor) * (1.0F - m.metallic));
+#ifdef DVE_TRANSPORT
+    if (Enabled(8192)) d=0; // keep direct diffuse lighting, sample only reflective paths
+#endif
     float s = max(0.0F, Luminance3(lerp((0.08F * m.specular).xxx, m.baseColor, m.metallic)));
     const float c = 0.04F * saturate(m.layers.clearCoat), sheen = 0.5F * max(m.layers.sheenColor.r, max(m.layers.sheenColor.g, m.layers.sheenColor.b));
     if (s > 0.0F && d > 0.0F) s = max(s, 0.1F * d);
@@ -142,7 +145,10 @@ DVE_NOINLINE Bounce SampleSurface(SurfacePoint m, float3 n, float3 v, float ni, 
     }
     const Scattered e = EvaluateSurface(m, n, v, o.direction, ni, nt);
     if (!(e.density > 0.0F)) return o;
-    const float3 total = e.diffuse + e.specular;
+    float3 total = e.diffuse + e.specular;
+#ifdef DVE_TRANSPORT
+    if (Enabled(8192)) total=e.specular;
+#endif
     o.weight = total / e.density; o.density = e.density;
     o.diffuseShare = float3(total.x > 0.0F ? e.diffuse.x / total.x : 0.0F, total.y > 0.0F ? e.diffuse.y / total.y : 0.0F, total.z > 0.0F ? e.diffuse.z / total.z : 0.0F);
     o.valid = all(o.weight < 1.0e30F);

@@ -7,6 +7,7 @@
 #include "dve/render/polygon_lod.hpp"
 #include "dve/player/vulkan_player_renderer.hpp"
 #include "effects_scene.hpp"
+#include "env_switch.hpp"
 #include "effects_pass.hpp"
 #include "finish_pass.hpp"
 #include "cloud_shapes.hpp"
@@ -18,6 +19,7 @@
 #include "foliage_pass.hpp"
 #include "motion_pass.hpp"
 #include "grid_stream.hpp"
+#include "sparse_light_grid.hpp"
 #include "rtp_volume_pass.hpp"
 #include "dve/player/split_rc_probe_layout.hpp"
 #include "dve/player/indirect_lighting_ownership.hpp"
@@ -56,6 +58,7 @@
 #include "dve/render/water_whitewater_gpu_executor.hpp"
 #include "bubble_pass.hpp"
 #include "dve/render/mesh_rhi_mirror.hpp"
+#include "polygon_clusters.hpp"
 #include "dve/render/scene_voxel_grid.hpp"
 #include "dve/render/voxel_surface_mesher.hpp"
 #include "dve/rhi/vulkan_device.hpp"
@@ -1215,6 +1218,8 @@ public:
                 ++stats_.polygonInstances;
                 const CookedPolygonAsset* asset = mesh->bound ? mesh->bound.get() : selected;
                 render::LivePolygonDraw draw{mesh->mirror.get(), asset, 1U};
+                draw.meshlets = mesh->meshlets;
+                draw.reorderedMeshlets = mesh->reordered;
                 if (!mesh->bound && selected->deformation != 0U) draw.materialAsset = object.rigRestMesh;
                 draw.objectToWorld = rigid_matrix(object.transform); draw.heatCelsius = object.heatCelsius;
                 draw.castsShadow = object.castsShadow;
@@ -1230,6 +1235,8 @@ public:
             if (!mesh) return false;
             const auto* asset = mesh->bound ? mesh->bound.get() : entry.prototype;
             render::LivePolygonDraw draw{mesh->mirror.get(), asset, 1U};
+            draw.meshlets = mesh->meshlets;
+            draw.reorderedMeshlets = mesh->reordered;
             draw.objectToWorld = rigid_matrix(entry.transform);
             for (std::size_t i = 0; i < 3; ++i) {
                 draw.objectToWorld[i] *= entry.scale.x;
@@ -1506,6 +1513,8 @@ public:
                 s.draws = draws_; s.depth = depth_; s.depthView = depthView_; s.sampler = depthSampler_; s.screenConstants = aoConstants_; s.screenConstantBytes = 512U; s.triangleIndices = triangleIndices_; s.width = width_; s.height = height_; s.rays = environment.shadowRays; s.lights = exactLights;
                 if (!rayShadows_->record(view, s, error)) return stage_failed("ray-traced shadows", error);
                 f.exact = rayShadows_->view();
+                if (frameIndex_==1 && env_is_one("DVE_RENDER_AUDIT"))
+                    std::fprintf(stderr,"vulkan ray shadow pass active on %s\n",device_->capabilities().adapterName.c_str());
             } else rayShadows_.reset();
             if (!screenShadows_->record(view, f, error)) return stage_failed("screen shadows", error);
         }
@@ -1575,6 +1584,12 @@ public:
         }
         const bool gpuTs = gpu_timestamps_enabled();
         frame.measureGpuTimestamps = gpuTs;
+        if (frame.skipHidden && !traced_.on && env_is_one("DVE_GPU_CULL") &&
+            device_->capabilities().maxIndexedIndirectCount) {
+            frame.hizBuildShader = shader_blobs::player_hiz_build_cs();
+            frame.cullShader = shader_blobs::player_cull_indirect_cs();
+            frame.hizSampler = depthSampler_;
+        }
         render::LiveEnvironmentFrameStats liveStats;
         rhi::FenceHandle fence;
         if (!render::record_live_environment_frame(*device_, lighting_, plan, atlas_, live_, frame, liveStats,
@@ -1653,7 +1668,7 @@ public:
                 const auto dims = grid_.dimensions(); const Float3 origin = grid_.origin();
                 fog.gridPresent = true;
                 fog.gridOrigin = {origin.x, origin.y, origin.z, grid_.cell_meters()};
-                fog.gridSize = {static_cast<float>(dims[0]), static_cast<float>(dims[1]), static_cast<float>(dims[2]), static_cast<float>(coarseOffsetWords_)};
+                fog.gridSize = {static_cast<float>(dims[0]), static_cast<float>(dims[1]), static_cast<float>(dims[2]), gridLayout_};
             }
             fog.lamps = lamps_; if (!environment.vision.infrared()) fog.blackLight = uvRows;   // infrared does not see violet
             if (!fog_->record(view, fog, stats_.beams, error)) return stage_failed("fog", error);
@@ -1694,6 +1709,7 @@ public:
         stats_.polygons.submittedInstances = draws_.size();
         stats_.polygons.submittedTriangles = liveStats.materialTriangles;
         stats_.objectDraws = liveStats.materialDraws; stats_.shadowDraws = liveStats.shadowDraws; stats_.hiddenSurfaces = liveStats.hiddenSubmeshes;
+        stats_.hizCandidates = liveStats.hizCandidates; stats_.hizRejected = liveStats.hizRejected; stats_.hizRecovered = liveStats.hizRecovered;
         const rhi::DeviceStatistics now = device_->statistics();
         stats_.uploadedBytes = now.uploadedBytes - uploadedBefore; stats_.submissions = now.commandListsSubmitted - submittedBefore;
         stats_.renderMilliseconds = milliseconds_since(start);
@@ -1791,6 +1807,10 @@ public:
         const bool soft = e.shadowMode == ShadowMode::Soft || e.shadowMode == ShadowMode::Hybrid;
         const Float3 toSun = unit(e.sunDirection, {0.0F, 1.0F, 0.0F}), light = sky_.sun_light();
         EffectsFrame f;
+        f.scene = &effectsScene_;
+        f.directPaths=e.globalIlluminationMode==GlobalIlluminationMode::Off && e.pathTraceBounces>0;
+        f.viewProjection = camera.viewProjection;
+        f.frameIndex = frameIndex_;
         EffectsConstants& c = f.constants;
         c.inverseViewProjection = invert(camera.viewProjection);
         c.eye = {camera.position.x, camera.position.y, camera.position.z, std::bit_cast<float>(seed)};
@@ -1802,7 +1822,11 @@ public:
         c.shadow = {!shadows ? 0.0F : soft ? 2.0F : 1.0F, std::tan(e.shadowSoftnessRadians), soft ? samples : 1.0F,
                     e.shadowMode == ShadowMode::Contact ? e.contactShadowDistanceMeters : e.shadowMaxDistanceMeters};
         const std::uint32_t paths = std::clamp(e.pathTraceSamples, 1U, 256U), lamps = std::clamp(e.localLightSamples, 1U, 64U);
-        c.budget = {static_cast<float>(lamps), static_cast<float>(paths), static_cast<float>(std::max(traced_.bounces, 1U)), e.pathTraceRoulette ? 1.0F : 0.0F};
+        // Scene/script values can exceed the validated bound (64); clamp like
+        // paths/lamps so one dispatch cannot run an unbounded bounce budget.
+        const std::uint32_t bounces = std::clamp(f.directPaths ? e.pathTraceBounces
+                                                               : std::max(traced_.bounces, 1U), 1U, 64U);
+        c.budget = {static_cast<float>(lamps), static_cast<float>(paths), static_cast<float>(bounces), e.pathTraceRoulette ? 1.0F : 0.0F};
         c.indirect = {traced_.bounces > 0U ? e.globalIlluminationIntensity : 0.0F, e.globalIlluminationMaxDistanceMeters, e.shadowBiasMeters, e.shadowMaxDistanceMeters};
         const bool cube = e.skyMode == SkyMode::Physical || e.studioLamps;
         c.sky = {e.skyColor.x, e.skyColor.y, e.skyColor.z, cube ? 1.0F : 0.0F};
@@ -1813,11 +1837,27 @@ public:
         f.skyCube = lighting_.specularPrefilterView; f.skySampler = lighting_.sampler;
         f.sceneFrame = effectsFrame_; f.sceneFrameBytes = effectsFrameBytes_; f.sceneBulk = effectsBulk_; f.sceneBulkBytes = effectsBulkBytes_;
         f.triangleIndices = triangleIndices_; f.worn = effectsScene_.worn();
+        f.hybrid = hybridPaths_;
         const double lampRays = traced_.lamps ? static_cast<double>(lamps) : 0.0;
         const double followed = traced_.cameraBounces > 0U ? static_cast<double>(paths) * std::min(traced_.cameraBounces, 6U) * (3.0 + lampRays) : 0.0;
-        const double rays = lampRays + (shadows ? c.shadow[2] + 1.0 : 0.0) + (traced_.bounces > 0U ? static_cast<double>(paths) * traced_.bounces * (2.0 + lampRays) : 0.0) + followed;
+        const double rays = lampRays + (shadows ? c.shadow[2] + 1.0 : 0.0) + ((traced_.bounces > 0U || f.directPaths) ? static_cast<double>(paths) * bounces * (2.0 + lampRays) : 0.0) + followed;
         f.tiles = static_cast<std::uint32_t>(std::ceil(std::sqrt(rays * width_ * height_ / 2.0e7)));
-        return effects_->record(f, error);
+        if (gpu_timestamps_enabled() && ensure_gpu_timestamps(error)) f.timing = gpuTimestamps_;
+        if (f.timing && frameIndex_ == 1U && (env_nonempty("DVE_PATH_BENCH_DIR") || env_nonempty("DVE_TRANSPORT_BENCH_DIR"))) {
+            std::fprintf(stderr, "effects bulk bytes=%zu\n", effectsScene_.bulk().size() * sizeof(EffectsRow));
+            std::fprintf(stderr, "effects adapter=%s bounces=%u paths=%u camera=%u tiles=%u\n",
+                         device_->capabilities().adapterName.c_str(), traced_.bounces, paths, traced_.cameraBounces, f.tiles);
+        }
+        if (!effects_->record(f, error)) return false;
+        stats_.transportFlags = effects_->transport_flags();
+        stats_.transportBounces = stats_.transportFlags ? bounces : 0U;
+        stats_.transportReuseAccepted = effects_->transport_reuse_accepted();
+        if (f.timing) {
+            if (!resolve_timestamp_pair(0U, 1U, stats_.gpu.effectsMs, error)) return false;
+            stats_.gpu.valid = true;
+            recompute_gpu_total();
+        }
+        return true;
     }
 
     // Packs what the material tables lack and gives every draw its records. Without any such surface nothing is bound
@@ -1837,6 +1877,12 @@ public:
         EffectsSceneOptions options;
         options.cameraPosition = camera.position;
         options.footprintPerMeter = 2.0F * std::tan(std::clamp(view.camera.verticalFieldOfViewRadians, 1.0e-3F, 3.1F) * 0.5F) / static_cast<float>(height_);
+        const char* hybrid = std::getenv("DVE_PATH_HYBRID");
+        hybridPaths_ = hybrid && std::strcmp(hybrid, "1") == 0;
+        options.hybrid = hybridPaths_;
+        options.lampTree = (transport_env_flags().value_or(0U) & 4U) != 0U;
+        const char* meshlets = std::getenv("DVE_MESHLETS");
+        options.meshlets = meshlets && (!std::strcmp(meshlets,"1") || !std::strcmp(meshlets,"dx"));
         options.rays = traced_.on; options.caustics = traced_.caustics; options.causticResolution = options_.causticResolution;
         if (!effectsScene_.build(view, traced_.on ? traced_.environment : environment, sceneInstances_, options, error)) return false;
         for (std::size_t i = 0; i < draws_.size(); ++i) draws_[i].firstSurfaceRecord = effectsScene_.first_surface(i);
@@ -2412,28 +2458,42 @@ public:
         if (!changed && staged) return stage_grid(error);
         if (!changed && gridUploaded_) return true;
         const auto cells = requested.cells();
-        // Fine cells, padded to whole words, then one occupancy byte per 8x8x8 block (see
-        // scene_voxel_trace.hlsli).
         const auto dims = requested.dimensions();
-        const std::array<std::uint32_t, 3> coarseDims{(dims[0] + 7U) / 8U, (dims[1] + 7U) / 8U, (dims[2] + 7U) / 8U};
-        std::vector<std::uint8_t> padded(cells.begin(), cells.end());
-        padded.resize((padded.size() + 3U) & ~std::size_t{3U});
-        const auto coarseOffset = static_cast<std::uint32_t>(padded.size() / 4U);
-        std::vector<std::uint8_t> coarse(static_cast<std::size_t>(coarseDims[0]) * coarseDims[1] * coarseDims[2], 0U);
-        for (std::uint32_t z = 0; z < dims[2]; ++z)
-            for (std::uint32_t y = 0; y < dims[1]; ++y) {
-                const std::size_t row = (static_cast<std::size_t>(z) * dims[1] + y) * dims[0];
-                const std::size_t coarseRow = (static_cast<std::size_t>(z / 8U) * coarseDims[1] + y / 8U) * coarseDims[0];
-                for (std::uint32_t x = 0; x < dims[0]; ++x)
-                    if (cells[row + x] != 0U) coarse[coarseRow + x / 8U] = 1U;
-            }
-        padded.insert(padded.end(), coarse.begin(), coarse.end());
-        padded.resize((padded.size() + 3U) & ~std::size_t{3U});
+        const char* mode = std::getenv("DVE_SPARSE_GRID");
+        // Default to packing only when the producer already has a sparse
+        // child mask. The explicit modes can also try denser grids.
+        // Unknown values fall back to auto rather than forcing the dense grid.
+        const bool automatic = !mode || std::strcmp(mode,"auto")==0 ||
+            (std::strcmp(mode,"0")!=0 && std::strcmp(mode,"1")!=0 && std::strcmp(mode,"2")!=0);
+        const bool sparse = automatic ? !requested.child_masks().empty() :
+                            (std::strcmp(mode,"1")==0 || std::strcmp(mode,"2")==0);
+        std::vector<std::uint8_t> padded;
+        if (sparse) padded = sparse_grid_bytes(cells,dims,requested.child_masks());
+        float layout = automatic || (sparse && mode[0]=='2') ? -2.0F : -1.0F;
+        if (padded.empty()) {
+            const std::array<std::uint32_t, 3> coarseDims{(dims[0] + 7U) / 8U, (dims[1] + 7U) / 8U, (dims[2] + 7U) / 8U};
+            padded.assign(cells.begin(), cells.end());
+            padded.resize((padded.size() + 3U) & ~std::size_t{3U});
+            layout = static_cast<float>(padded.size() / 4U);
+            std::vector<std::uint8_t> coarse(static_cast<std::size_t>(coarseDims[0]) * coarseDims[1] * coarseDims[2], 0U);
+            for (std::uint32_t z = 0; z < dims[2]; ++z)
+                for (std::uint32_t y = 0; y < dims[1]; ++y) {
+                    const std::size_t row = (static_cast<std::size_t>(z) * dims[1] + y) * dims[0];
+                    const std::size_t coarseRow = (static_cast<std::size_t>(z / 8U) * coarseDims[1] + y / 8U) * coarseDims[0];
+                    for (std::uint32_t x = 0; x < dims[0]; ++x)
+                        if (cells[row + x] != 0U) coarse[coarseRow + x / 8U] = 1U;
+                }
+            padded.insert(padded.end(), coarse.begin(), coarse.end());
+            padded.resize((padded.size() + 3U) & ~std::size_t{3U});
+        }
+        if (env_is_one("DVE_GRID_STATS"))
+            std::fprintf(stderr,"[grid] %ux%ux%u cells=%zu upload=%zu mode=%s\n",dims[0],dims[1],dims[2],
+                         cells.size(),padded.size(),layout == -2 ? "hierarchy" : layout == -1 ? "packed" : "dense");
         const auto palette = requested.palette();
         if (staged) {
             GridImage image;
             image.grid = requested.snapshot();
-            image.coarseOffsetWords = coarseOffset;
+            image.gridLayout = layout;
             image.paletteOffset = padded.size();
             image.bytes = std::move(padded);
             const auto* data = reinterpret_cast<const std::uint8_t*>(palette.data());
@@ -2443,7 +2503,7 @@ public:
             return stage_grid(error);
         }
         if (changed) invalidate_grid_history();
-        coarseOffsetWords_ = coarseOffset;
+        gridLayout_ = layout;
         if (!ensure_grid_buffer(padded.size(), error)) return false;
         if (!device_->write_buffer(gridBuffer_, 0U, std::as_bytes(std::span(padded)), error)) return false;
         if (!palette.empty() &&
@@ -2488,7 +2548,7 @@ public:
         const auto oldPalette = std::exchange(gridPalette_, std::exchange(stagedPalette_, {}));
         gridCapacity_ = std::exchange(stagedCapacity_, 0U);
         grid_ = std::move(image.grid);
-        coarseOffsetWords_ = image.coarseOffsetWords;
+        gridLayout_ = image.gridLayout;
         gridStream_.advance();
         invalidate_grid_history();
         gridUploaded_ = true;
@@ -2905,7 +2965,7 @@ public:
             const auto dims = grid_.dimensions();
             constants.gridOrigin = {origin.x, origin.y, origin.z, grid_.cell_meters()};
             constants.gridSize = {static_cast<float>(dims[0]), static_cast<float>(dims[1]), static_cast<float>(dims[2]),
-                                  static_cast<float>(coarseOffsetWords_)};
+                                  gridLayout_};
         }
         if ((aoOn || contact_[0] > 0.0F) && !ensure_ao_target(error)) return false;
         if (giCascades && !splitExperiment) {
@@ -3137,6 +3197,9 @@ private:
         std::uint64_t deformation{};
         std::unique_ptr<render::MeshRhiMirror> mirror;
         std::uint64_t lastFrame{};
+        std::vector<std::vector<render::LiveMeshlet>> meshlets;
+        std::uint64_t clusterKey{};   // env/eligibility the meshlets were built for
+        bool reordered{};
         std::unique_ptr<CookedPolygonAsset> bound;   // a copy whose materials' own pictures are bound as textures
     };
 
@@ -3250,7 +3313,7 @@ private:
         const auto& g = stats_.gpu;
         stats_.gpu.totalGpuMs = g.depthPrepassMs + g.aoMs + g.giRaysMs + g.giTemporalMs + g.giUpsampleMs +
                                 g.rcCascadesMs + g.rcGatherMs + g.splitRcSurfaceMs + g.splitRcTotalGpuMs +
-                                g.mainSceneMs + g.cloudMs + g.tonemapMs;
+                                g.mainSceneMs + g.cloudMs + g.effectsMs + g.tonemapMs;
     }
 
     // Bakes the probes around the camera anew when the scene, the lights or the place changed; beside the game, except for stills.
@@ -3664,11 +3727,77 @@ private:
         return pictures ^ (asset.contentHash * 0x9E3779B97F4A7C15ULL);
     }
 
+    // What clustering this mesh should have right now: 0 = none, 1 = rigid
+    // contiguous ranges, >=2 = DirectXMesh with budget/cones folded in.
+    // Permanent ineligibility (culling off, no indirect/compute support, no
+    // cull shaders) is part of the key, so no clustering work is spent when
+    // GPU culling can never run; transient states (traced light, glass in
+    // frame) are not, since cached meshlets are reused when culling returns.
+    std::uint64_t cluster_key(const CookedPolygonAsset& asset) const {
+        if (!options_.skipHidden || asset.deformation || asset.indices.size() <= 192U) return 0;
+        const auto caps = device_->capabilities();
+        if (!caps.maxIndexedIndirectCount || caps.maxComputeInvocations < 256U) return 0;
+        if (shader_blobs::player_hiz_build_cs().empty() ||
+            shader_blobs::player_cull_indirect_cs().empty()) return 0;
+        const char* backend = std::getenv("DVE_MESHLETS");
+        if (!backend || (std::strcmp(backend, "1") && std::strcmp(backend, "dx")) ||
+            !env_is_one("DVE_GPU_CULL")) return 0;
+#if defined(_WIN32) && defined(_MSC_VER)
+        if (!std::strcmp(backend, "dx")) {
+            const auto budget = cluster_budget(asset);
+            return 2ULL | (std::uint64_t(budget.vertices) << 8U) |
+                   (std::uint64_t(budget.triangles) << 24U) |
+                   (env_is_one("DVE_MESHLET_CONES") ? (1ULL << 40U) : 0ULL);
+        }
+#endif
+        return 1;
+    }
+
+    // (Re)build meshlets for `want`. The original index buffer stays
+    // resident, so dropping clusters needs no restore upload. A failed
+    // clustered upload degrades to unclustered drawing instead of losing
+    // the mesh; clusterKey still records `want` so it is not retried until
+    // the key changes.
+    bool rebuild_clusters(PolygonMesh& mesh, const CookedPolygonAsset& asset,
+                          std::uint64_t want, std::string* error) {
+        ++stats_.meshletClusterBuilds;
+        mesh.meshlets.clear();
+        mesh.reordered = false;
+        if (want >= 2ULL) {
+            const auto budget = cluster_budget(asset);
+            std::vector<std::uint32_t> indices;
+            if (directx_clusters(asset, budget, env_is_one("DVE_MESHLET_CONES"),
+                                 mesh.meshlets, indices)) {
+                std::string ignored;
+                if (mesh.mirror->upload_clusters(indices, error ? error : &ignored)) {
+                    mesh.reordered = true;
+                    if (env_is_one("DVE_GPU_CULL_STATS"))
+                        std::fprintf(stderr, "[DirectXMesh] %ux%u triangles=%zu\n",
+                                     budget.vertices, budget.triangles, indices.size() / 3);
+                    return true;
+                }
+                mesh.meshlets.clear();
+                if (error) error->clear();
+            }
+        }
+        if (want != 0ULL) (void)rigid_clusters(asset, mesh.meshlets);
+        return true;
+    }
+
     PolygonMesh* polygon_mesh(const CookedPolygonAsset& asset, std::string* error) {
         auto& mesh = polygonMeshes_[mesh_key(asset)];
         mesh.lastFrame = frameIndex_;
         const bool compatible = mesh.mirror && mesh.contentHash == asset.contentHash;
-        if (compatible && mesh.deformation == asset.deformation) return &mesh;
+        const std::uint64_t want = cluster_key(asset);
+        if (compatible && mesh.deformation == asset.deformation) {
+            // Steady state: no re-clustering. Only an env/eligibility change
+            // rebuilds, and that needs no vertex re-upload.
+            if (!asset.deformation && mesh.clusterKey != want) {
+                if (!rebuild_clusters(mesh, asset, want, error)) return nullptr;
+                mesh.clusterKey = want;
+            }
+            return &mesh;
+        }
         const auto start = traceFrames_ ? Clock::now() : Clock::time_point{};
         const auto before = mesh.mirror ? mesh.mirror->stats().uploadedBytes : 0;
         if (compatible) {
@@ -3692,6 +3821,13 @@ private:
             if (!mesh.mirror->upload(mesh.bound ? *mesh.bound : asset, error)) return nullptr;
             mesh.contentHash = asset.contentHash;
             mesh.deformation = asset.deformation;
+        }
+        // A pose of the same mesh keeps its meshlets: they are built from the
+        // rigid topology/bounds, and want is 0 while deformed, so a return
+        // to the rigid pose reuses them instead of re-clustering.
+        if (!(compatible && (asset.deformation || mesh.clusterKey == want))) {
+            if (!rebuild_clusters(mesh, asset, want, error)) return nullptr;
+            mesh.clusterKey = want;
         }
         if (traceFrames_) {
             ++stats_.trace.polygonUploads;
@@ -4433,6 +4569,7 @@ private:
     }
 
     void destroy_targets() {
+        live_.visibility.reset();
         if (!device_) return;
         for (auto& pic : guidePictures_) std::vector<std::uint16_t>().swap(pic);
         std::vector<float>().swap(guideDepth_);
@@ -4630,7 +4767,7 @@ private:
     std::array<rhi::BindGroupHandle, 2> giTemporalGroups_{};   // reads giRaw_ + history[i]
     std::array<rhi::BindGroupHandle, 2> giUpsampleGroups_{};   // reads history[i]
     std::size_t giHistoryIndex_{};   // history written last frame
-    std::uint32_t coarseOffsetWords_{};   // where the block occupancy bytes start in the grid buffer
+    float gridLayout_{}; // dense word offset or negative sparse mode
     bool historyValid_{};
     bool giDenoiserWasEnabled_{};
     std::array<float, 12> giLightKey_{};
@@ -4720,6 +4857,7 @@ private:
     std::vector<float> aerialKey_;
     // Surface records and, for traced light, the whole scene (src/player/effects_scene.hpp)
     EffectsScene effectsScene_;
+    bool hybridPaths_{};
     std::vector<EffectsInstance> sceneInstances_;
     rhi::BufferHandle effectsFrame_, effectsBulk_;
     std::size_t effectsFrameBytes_{}, effectsBulkBytes_{};

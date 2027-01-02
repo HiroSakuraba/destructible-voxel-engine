@@ -217,7 +217,8 @@ window / rendering
                             (--fixed-dt), so the video plays at game speed. No sound
   --ao screen|voxel|off     vulkan: ambient occlusion method (default screen: depth-buffer
                             marching; voxel: rays through the scene voxel grid; off: none)
-  --gi ambient|bounce|cascades|restir
+  --ray-shadows             require ray-cast sun shadows (Vulkan or RaySynapse)
+  --gi off|ambient|bounce|cascades|restir
                             vulkan: indirect light (default ambient: sky/ground hemisphere;
                             bounce: rays through the scene voxel grid, one bounce of sun and sky;
                             cascades: radiance cascades)
@@ -315,6 +316,8 @@ window / rendering
   --no-vsync                vulkan: present without waiting for vertical blank (mailbox
                             when available, else immediate, which can tear)
   --tile-contrast           preserve base colour contrast at anti-tiled seams (Vulkan)
+  --path-bounces N          override scene path depth (0..8, use reference quality)
+  --path-samples N          override paths per pixel (1..256)
   --quality fast|balanced|reference   lighting cost (default fast: hard shadows,
                             ambient GI; reference = scene environment unchanged)
   --headless                no window at all (render + readback only)
@@ -402,6 +405,7 @@ struct Options {
     bool rtpLoop{true};
     bool rtpImpacts{};
     std::string giMode{"ambient"};  // vulkan: ambient | bounce | cascades | restir
+    bool rayShadows{};
     bool meshGi{};
     std::size_t gridUploadBytes{};
     bool liveGpuTimings{};
@@ -411,6 +415,7 @@ struct Options {
     bool halfResolutionClouds{};
     bool reuseClouds{true};
     std::optional<float> cloudSteps;
+    std::optional<std::uint32_t> pathBounces, pathSamples;
     std::optional<std::size_t> look; LookMake lookMake{};
     bool qualityGiven{};
     std::string skyOverride;        // "" (scene), colors | physical
@@ -613,6 +618,14 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
         } else if (argument == "--cloud-reuse") {
             if (!(v = value()) || (*v != "on" && *v != "off")) return bad("--cloud-reuse must be on or off");
             options.reuseClouds = *v == "on";
+        } else if (argument == "--path-bounces" || argument == "--path-samples") {
+            const bool depth = argument == "--path-bounces";
+            if (!(v = value()) || v->empty() || v->find_first_not_of("0123456789") != std::string::npos)
+                return bad("path settings need an unsigned integer");
+            const unsigned long n = std::strtoul(v->c_str(), nullptr, 10);
+            if (depth && n > 8UL) return bad("--path-bounces needs 0..8");
+            if (!depth && (n == 0 || n > 256UL)) return bad("--path-samples needs 1..256");
+            (depth ? options.pathBounces : options.pathSamples) = static_cast<std::uint32_t>(n);
         } else if (argument == "--cloud-steps") {
             if (!(v = value())) return bad("--cloud-steps must be auto or 4..256");
             unsigned long steps = 0;
@@ -625,9 +638,11 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
         } else if (argument == "--sky") {
             if (!(v = value()) || (*v != "colors" && *v != "physical")) return bad("--sky must be colors or physical");
             options.skyOverride = *v;
+        } else if (argument == "--ray-shadows") {
+            options.rayShadows=true;
         } else if (argument == "--gi") {
-            if (!(v = value()) || (*v != "ambient" && *v != "bounce" && *v != "cascades" && *v != "restir"))
-                return bad("--gi must be ambient, bounce, cascades or restir");
+            if (!(v = value()) || (*v != "off" && *v != "ambient" && *v != "bounce" && *v != "cascades" && *v != "restir"))
+                return bad("--gi must be off, ambient, bounce, cascades or restir");
             options.giMode = *v;
         } else if (argument == "--free-camera") {
             options.freeCamera = true;
@@ -881,6 +896,8 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
         if (!options.qualityGiven) options.quality = CpuRenderQuality::Balanced;
         if (!options.antiAliasing && options.vulkan) options.antiAliasing = true;
     }
+    if (options.rayShadows && !options.raysynapse && !options.vulkan)
+        return bad("--ray-shadows requires a GPU renderer");
     if (options.caustics!=CausticMode::Project && !options.vulkan) return bad("--caustics needs --renderer vulkan");
     if (!options.front.empty() && (options.gallery || !options.vegetation.empty())) return bad("Choose only one preview scene");
     if (options.hasFilm && !options.vulkan) return bad("--film-lut needs --renderer vulkan");
@@ -890,6 +907,8 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
     if (options.inverseVoxelPixels>0 && !options.vulkan) return bad("--voxel-lod needs --renderer vulkan");
     if ((options.r3v || options.causticFog || options.gallery) && !options.vulkan) return bad("--r3v needs --renderer vulkan");
     if (options.halfResolutionClouds && !options.vulkan) return bad("--cloud-resolution half needs --renderer vulkan");
+    if (options.pathBounces.value_or(0U) && options.quality == CpuRenderQuality::Fast)
+        return bad("--path-bounces needs --quality balanced or reference");
     if (options.cloudSteps && !options.vulkan) return bad("--cloud-steps needs --renderer vulkan");
     if ((options.weather.value_or(0U) != 0U || !options.weatherDials.empty()) && !options.vulkan) return bad("--weather needs --renderer vulkan");
     if (!options.denoise.empty() && !options.vulkan) return bad("--denoise needs --renderer vulkan");
@@ -1489,7 +1508,7 @@ int run(int argc, char** argv) {
         // step_ms is the game tick(s) before this frame and is not part of frame_ms. gpu_* need DVE_GPU_TIMESTAMPS=1.
         frameTimesFile << "number,frame_ms,render_ms,gpu_ms,object_draws,shadow_draws,hidden_surfaces,uploaded_bytes,submissions,level,"
                           "step_ms,script_ms,physics_ms,animation_ms,view_ms,resolve_ms,present_ms,picture_ms,gpu_wait_ms,idle_wait_ms,mesh_ms,meshes,invalidations,"
-                          "gpu_scene_ms,gpu_cloud_ms,gpu_tonemap_ms,thread_mcycles\n";
+                          "gpu_scene_ms,gpu_cloud_ms,gpu_tonemap_ms,thread_mcycles,gpu_effects_ms\n";
     }
     // Opt-in fly camera, independent of gameplay and the saved scene camera.
     auto emitters=options.lasers;
@@ -1756,6 +1775,29 @@ int run(int argc, char** argv) {
                 } else view.lasers = std::span(&preview, 1);
             }
         }
+        if (options.pathSamples) view.environment.pathTraceSamples = *options.pathSamples;
+        if (options.pathBounces) {
+            view.environment.pathTraceBounces = *options.pathBounces;
+            if (*options.pathBounces > 0U) {
+                if (view.environment.globalIlluminationMode == GlobalIlluminationMode::Off)
+                    view.environment.globalIlluminationMode = GlobalIlluminationMode::AmbientHemisphere;
+                if (view.environment.globalIlluminationIntensity <= 0.0F) view.environment.globalIlluminationIntensity = 1.0F;
+            }
+        }
+        if (options.giMode=="off") {
+            view.environment.globalIlluminationMode=GlobalIlluminationMode::Off;
+            view.environment.globalIlluminationIntensity=0;
+        }
+        if (options.rayShadows) {
+            auto& e=view.environment;
+            e.shadowMode=ShadowMode::Hard;
+            e.shadowStrength=1;
+            e.shadowRays=1;
+            // The full path integrator already casts a visibility ray from
+            // each lit hit. Avoid an additional raster shadow pass there.
+            e.rayTracedShadows=options.raysynapse || !(e.pathTraceBounces && options.giMode=="off");
+            e.shadowMaps=options.raysynapse;
+        }
         if (options.cloudSteps) view.environment.cloudSteps = *options.cloudSteps;
         if (chosenLight) view.environment.lightKind = *chosenLight;
         if (chosenSight) view.environment.vision.sight = *chosenSight;
@@ -1866,7 +1908,7 @@ int run(int argc, char** argv) {
                            << stats.objectDraws << ',' << stats.shadowDraws << ',' << stats.hiddenSurfaces << ',' << stats.uploadedBytes << ',' << stats.submissions << ',' << app->level_count()
                            << ',' << stepMs << ',' << scriptMs << ',' << physicsMs << ',' << animationMs << ',' << viewMs << ',' << stats.resolveMilliseconds << ',' << stats.presentMilliseconds << ',' << pictureMs
                            << ',' << stats.trace.fenceWaitMs << ',' << stats.trace.idleWaitMs << ',' << stats.trace.polygonMs << ',' << stats.trace.polygonUploads << ',' << stats.trace.invalidations
-                           << ',' << stats.gpu.mainSceneMs << ',' << stats.gpu.cloudMs << ',' << stats.gpu.tonemapMs << ',' << thread_mcycles_since(cycles) << '\n';
+                           << ',' << stats.gpu.mainSceneMs << ',' << stats.gpu.cloudMs << ',' << stats.gpu.tonemapMs << ',' << thread_mcycles_since(cycles) << ',' << stats.gpu.effectsMs << '\n';
         stepMs = scriptMs = physicsMs = animationMs = 0.0;
         ++framesRendered;
         if (traceFrames) {
@@ -2228,6 +2270,7 @@ int run(int argc, char** argv) {
         print_pass("split_rc_gather", [](const GpuPassTimings& g) { return g.splitRcGatherMs; });
         print_pass("split_rc_upsample", [](const GpuPassTimings& g) { return g.splitRcUpsampleMs; });
         print_pass("split_rc_total", [](const GpuPassTimings& g) { return g.splitRcTotalGpuMs; });
+        print_pass("effects", [](const GpuPassTimings& g) { return g.effectsMs; });
         print_pass("main_scene", [](const GpuPassTimings& g) { return g.mainSceneMs; });
         print_pass("clouds", [](const GpuPassTimings& g) { return g.cloudMs; });
         print_pass("tonemap", [](const GpuPassTimings& g) { return g.tonemapMs; });

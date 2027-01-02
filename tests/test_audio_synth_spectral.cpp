@@ -46,10 +46,19 @@ struct AllocScope {
 
 }  // namespace
 
-#if defined(__SANITIZE_THREAD__) || (defined(__has_feature) && __has_feature(thread_sanitizer))
-constexpr bool kTrackAllocations = false;
+#if defined(__SANITIZE_THREAD__)
+#define DVE_TRACK_ALLOCATIONS 0
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#define DVE_TRACK_ALLOCATIONS 0
 #else
-constexpr bool kTrackAllocations = true;
+#define DVE_TRACK_ALLOCATIONS 1
+#endif
+#else
+#define DVE_TRACK_ALLOCATIONS 1
+#endif
+
+#if DVE_TRACK_ALLOCATIONS
 void* operator new(std::size_t n) {
     if (g_countingAllocs) g_allocCount.fetch_add(1, std::memory_order_relaxed);
     void* p = std::malloc(n);
@@ -441,7 +450,7 @@ int main() {
         }
         const double seconds = static_cast<double>(std::clock() - t0) / CLOCKS_PER_SEC;
         CHECK(finite);
-        if (kTrackAllocations) CHECK(allocs == 0L);
+        if (DVE_TRACK_ALLOCATIONS) CHECK(allocs == 0L);
         CHECK(seconds < 5.0);
         std::printf("spectral render 1s: %.3f s wall, %ld allocs\n", seconds, allocs);
     }

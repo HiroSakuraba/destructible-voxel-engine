@@ -16,7 +16,14 @@ namespace {
 std::atomic<std::size_t> allocations{};
 }
 
-#if !defined(__SANITIZE_THREAD__) && !(defined(__has_feature) && __has_feature(thread_sanitizer))
+#if defined(__SANITIZE_THREAD__)
+#define DVE_BENCH_TSAN 1
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#define DVE_BENCH_TSAN 1
+#endif
+#endif
+#if !defined(DVE_BENCH_TSAN)
 void* operator new(std::size_t size) {
     allocations.fetch_add(1, std::memory_order_relaxed);
     if (void* pointer = std::malloc(size ? size : 1)) return pointer;

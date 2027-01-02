@@ -32,6 +32,7 @@ std::span<const std::byte> player_effects_ps() noexcept { return {}; }
 std::span<const std::byte> player_effects_hybrid_ps() noexcept { return {}; }
 std::span<const std::byte> player_transport_cs() noexcept { return {}; }
 std::span<const std::byte> player_transport_hw_cs() noexcept { return {}; }
+std::span<const std::byte> player_transport_virtual_cs() noexcept { return {}; }
 std::span<const std::byte> player_transport_ps() noexcept { return {}; }
 std::span<const std::byte> player_effects_worn_ps() noexcept { return {}; }
 std::span<const std::byte> player_effects_hybrid_worn_ps() noexcept { return {}; }

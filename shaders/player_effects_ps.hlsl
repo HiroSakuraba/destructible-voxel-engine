@@ -25,8 +25,15 @@ DVE_LIVE_BIND(0,0) cbuffer PlayerEffectsConstants : register(b0) {
     uint4 gRun; // bits, frame, history (0 reset, 1 stationary, 2 camera, 3 rigid motion), lamp tree footer
     float4x4 gPreviousView;
     float4 gPreviousEye;
+#ifdef DVE_VIRTUAL_PAGES
+    uint4 gVirtual; // pool mask, base after history, slots, generation
+#endif
 #endif
 };
+DVE_LIVE_BIND(8,0) StructuredBuffer<uint4> gEffectsBulk : register(t8);
+#ifdef DVE_VIRTUAL_PAGES
+#include "effects/virtual_pages.hlsli"
+#endif
 #include "common/cloud_shade.hlsli"
 float CloudsLeave(float3 p) { return lerp(1.0F, CloudShade(p, gCloudShade, gCloudField), saturate(gSunLight.w)); }
 DVE_LIVE_IMAGE(1,0) Texture2D<float> gSceneDepth : register(t1);
@@ -42,7 +49,7 @@ DVE_LIVE_IMAGE(5,0) SamplerState gGivenSampler : register(s5);
 DVE_LIVE_IMAGE(6,0) TextureCube<float4> gSkyCube : register(t6);
 DVE_LIVE_IMAGE(6,0) SamplerState gSkyCubeSampler : register(s6);
 DVE_LIVE_BIND(7,0) StructuredBuffer<uint4> gEffectsFrame : register(t7);
-DVE_LIVE_BIND(8,0) StructuredBuffer<uint4> gEffectsBulk : register(t8);
+
 
 #include "common/surface_tables.hlsli"
 #ifdef DVE_TRANSPORT

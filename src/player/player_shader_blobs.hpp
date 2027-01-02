@@ -36,6 +36,7 @@ namespace dve::player::shader_blobs {
 [[nodiscard]] std::span<const std::byte> player_effects_hybrid_ps() noexcept;
 [[nodiscard]] std::span<const std::byte> player_transport_cs() noexcept;
 [[nodiscard]] std::span<const std::byte> player_transport_hw_cs() noexcept;
+[[nodiscard]] std::span<const std::byte> player_transport_virtual_cs() noexcept;
 [[nodiscard]] std::span<const std::byte> player_transport_ps() noexcept;
 [[nodiscard]] std::span<const std::byte> player_effects_worn_ps() noexcept;
 [[nodiscard]] std::span<const std::byte> player_effects_hybrid_worn_ps() noexcept;

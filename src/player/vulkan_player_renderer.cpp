@@ -8,6 +8,7 @@
 #include "dve/render/polygon_lod.hpp"
 #include "dve/player/vulkan_player_renderer.hpp"
 #include "effects_scene.hpp"
+#include "virtual_transport.hpp"
 #include "effects_pass.hpp"
 #include "finish_pass.hpp"
 #include "cloud_formation.hpp"
@@ -1893,7 +1894,14 @@ public:
             rhi::BufferDesc desc;
             desc.bytes = bytes + bytes / 2U;
             desc.usage = rhi::BufferUsage::Storage | rhi::BufferUsage::CopyDestination;
-            desc.memory = rhi::MemoryDomain::DeviceLocal;
+            // Keep the exact fallback addressable by raster and secondary rays.
+            const char* transport=std::getenv("DVE_TRANSPORT");
+            const auto features=virtual_features();
+            const bool backing=&buffer==&effectsBulk_ && transport && (std::strtoul(transport,nullptr,0)&8U) &&
+                ((features&(PicturePages|RayPages)) || ((features&VoxelPages) && std::ranges::any_of(sceneInstances_,
+                    [](const auto& instance){return instance.object!=nullptr;})));
+            desc.memory = backing ? rhi::MemoryDomain::Upload : rhi::MemoryDomain::DeviceLocal;
+            if (backing) desc.bytes=bytes;
             desc.initialState = rhi::ResourceState::ShaderRead;
             desc.debugName = name;
             buffer = device_->create_buffer(desc, error);
@@ -3887,11 +3895,13 @@ private:
         render::VoxelSurfaceMeshOptions options;
         options.cellSizeMeters = cell;
         options.objectId = object.id;
-        if (options_.inverseVoxelPixels>0 && !shared) options.cache=&mesh.surfaceCache;
+        if (!shared && (options_.inverseVoxelPixels>0 || (virtual_features() & VoxelPages))) options.cache=&mesh.surfaceCache;
         auto previous=std::move(mesh.asset);
         mesh.object=nullptr;
         if (!render::build_voxel_surface_mesh(*object.voxels, materials, options, mesh.asset, nullptr, error))
             return nullptr;
+        if (options.cache && (virtual_features() & VoxelPages) && std::getenv("DVE_RENDER_AUDIT"))
+            std::fprintf(stderr,"virtual bricks=%zu dirty=%zu\n",options.cache->entries.size(),options.cache->rebuilt);
         if (previousHash != 0U && previousHash != mesh.asset.contentHash) forget_asset(previousHash);
         if (!mesh.mirror) mesh.mirror = std::make_unique<render::MeshRhiMirror>(*device_);
         if (!mesh.asset.vertices.empty() && !mesh.mirror->upload(mesh.asset, error, options.cache ? &previous : nullptr)) return nullptr;

@@ -42,9 +42,9 @@ struct Scene {
     void* state=nullptr;
 
     Scene(HMODULE module,bool cpu) {
-        render=reinterpret_cast<api::Render>(GetProcAddress(module,"dve_cycles_render_v7"));
-        destroy=reinterpret_cast<api::Destroy>(GetProcAddress(module,"dve_cycles_destroy_v7"));
-        require(render && destroy,"Missing Cycles v7 exports");
+        render=reinterpret_cast<api::Render>(GetProcAddress(module,"dve_cycles_render_v8"));
+        destroy=reinterpret_cast<api::Destroy>(GetProcAddress(module,"dve_cycles_destroy_v8"));
+        require(render && destroy,"Missing Cycles v8 exports");
         materials[1]=dve::player::cycles_material({});
         materials[1].emission={3,3,3};
         frame.cpu=cpu;
@@ -201,6 +201,38 @@ MotionResults checkMotion(HMODULE dll,bool cpu) {
     return {{rigid,camera,deform,half,bend,rolling,zoom}};
 }
 
+void checkWorld(HMODULE dll,bool cpu) {
+    Scene s(dll,cpu);
+    auto& f=s.frame;
+    f.samples=4;
+    f.fov=.25f;
+    f.instanceCount=f.meshCount=0;
+    // Four cardinal bands, and a bright cap to catch a flipped latitude.
+    std::array<api::Vec,32*16> texels;
+    for (int y=0;y<16;++y) for (int x=0;x<32;++x) {
+        constexpr api::Vec bands[]={{1,1,0},{0,0,3},{4,0,0},{0,2,0}};
+        texels[32*y+x]=y<4 ? api::Vec{6,6,6} : y>=12 ? api::Vec{} : bands[((x+4)/8)%4];
+    }
+    f.world={texels.data(),32,16,123};
+    const auto check=[&](api::Vec target,api::Vec expected,bool reuse=true) {
+        f.eye={};
+        f.target=target;
+        const auto m=s.draw({},reuse);
+        constexpr int pixels=s.size*s.size;
+        require(std::abs(m.r/pixels-expected.x)<.02 && std::abs(m.g/pixels-expected.y)<.02 &&
+                std::abs(m.b/pixels-expected.z)<.02,"World panorama direction or linear radiance");
+    };
+    check({1,0,0},{4,0,0},false);
+    check({0,0,1},{0,2,0});
+    check({-1,0,0},{1,1,0});
+    check({0,0,-1},{0,0,3});
+    check({.3f,1,0},{6,6,6});
+    check({.3f,-1,0},{});
+    texels.fill({.25f,.5f,1});
+    ++f.world.contentKey;
+    check({1,0,0},{.25f,.5f,1},false);
+}
+
 int main(int argc,char** argv) try {
     if (argc==2 && std::string_view(argv[1])=="options") {
         dve::player::CyclesOptions opt;
@@ -239,9 +271,11 @@ int main(int argc,char** argv) try {
     auto dll=LoadLibraryExW(path.c_str(),nullptr,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR |
         LOAD_LIBRARY_SEARCH_SYSTEM32 | LOAD_LIBRARY_SEARCH_APPLICATION_DIR);
     require(dll,"Cannot load plugin and its dependencies");
+    checkWorld(dll,device!="oneapi");
     const auto motion=checkMotion(dll,device!="oneapi");
     const auto first=checkGlass(dll,device!="oneapi");
     if (device=="compare") {
+        checkWorld(dll,false);
         const auto gpu=checkMotion(dll,false);
         for (size_t i=0;i<motion.shots.size();++i) {
             const auto& a=motion.shots[i];

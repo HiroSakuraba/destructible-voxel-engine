@@ -8,6 +8,7 @@
 #include "util/murmurhash.h"
 #include <OpenEXR/ImfOutputFile.h>
 #include <OpenEXR/ImfInputFile.h>
+#include <OpenEXR/ImfIO.h>
 #include <OpenEXR/ImfChannelList.h>
 #include <OpenEXR/ImfFrameBuffer.h>
 #include <OpenEXR/ImfHeader.h>
@@ -104,13 +105,73 @@ Mesh* geometry(Scene& scene, const api::Mesh& source, int index, MatteManifest* 
 }
 
 #include "cycles_session.hpp"
+
+// The content source has already checked the pak entry or loose project path.
+class WorldStream final : public exr::IStream {
+    const char* bytes_;
+    std::uint64_t length_,pos_=0;
+public:
+    WorldStream(const void* data,std::uint64_t length) : IStream("world.exr"),
+        bytes_(static_cast<const char*>(data)),length_(length) {}
+    bool read(char* dest,int n) override {
+        if (n<0 || std::uint64_t(n)>length_-pos_) throw std::runtime_error("Truncated world EXR");
+        std::memcpy(dest,bytes_+pos_,n);
+        pos_+=n;
+        return pos_<length_;
+    }
+    std::uint64_t tellg() override { return pos_; }
+    std::int64_t size() override { return std::int64_t(length_); }
+    void seekg(std::uint64_t pos) override {
+        if (pos>length_) throw std::runtime_error("Invalid world EXR offset");
+        pos_=pos;
+    }
+};
 } // namespace
 
-extern "C" __declspec(dllexport) void dve_cycles_destroy_v7(void* handle) {
+// Keep OpenEXR and all its dependencies in the optional DLL. The caller
+// probes dimensions, allocates tightly packed RGB, then asks for the pixels.
+extern "C" __declspec(dllexport) bool dve_cycles_exr_v8(
+        const void* data,std::uint64_t length,int* width,int* height,void* rgb,char* status,int capacity) {
+    try {
+        WorldStream stream(data,length);
+        exr::InputFile file(stream);
+        const auto& header=file.header();
+        const auto window=header.dataWindow();
+        const auto w=std::int64_t(window.max.x)-window.min.x+1;
+        const auto h=std::int64_t(window.max.y)-window.min.y+1;
+        if (w<4 || h<2 || w>32768 || h>32768 || w*h>67108864)
+            throw std::runtime_error("Expected an EXR panorama up to 64 megapixels");
+        if (!rgb) {
+            *width=int(w); *height=int(h);
+            return true;
+        }
+        if (*width!=w || *height!=h) throw std::runtime_error("EXR changed while loading");
+        exr::FrameBuffer buffer;
+        const std::string prefix=header.channels().findChannel("R") ? "" : "ViewLayer.Combined.";
+        for (int i=0;i<3;++i) {
+            const std::string name=prefix+"RGB"[i];
+            const auto* c=header.channels().findChannel(name);
+            if (!c || c->xSampling!=1 || c->ySampling!=1)
+                throw std::runtime_error("Expected full-resolution R, G, B in EXR panorama");
+            buffer.insert(name,exr::Slice::Make(exr::FLOAT,static_cast<char*>(rgb)+i*sizeof(float),
+                          window,3*sizeof(float),3*w*sizeof(float)));
+        }
+        file.setFrameBuffer(buffer);
+        file.readPixels(window.min.y,window.max.y);
+        return true;
+    } catch (const std::exception& e) {
+        std::snprintf(status,capacity,"%s",e.what());
+    } catch (...) {
+        std::snprintf(status,capacity,"Cannot read EXR panorama");
+    }
+    return false;
+}
+
+extern "C" __declspec(dllexport) void dve_cycles_destroy_v8(void* handle) {
     delete static_cast<State*>(handle);
 }
 
-extern "C" __declspec(dllexport) bool dve_cycles_render_v7(
+extern "C" __declspec(dllexport) bool dve_cycles_render_v8(
         void** handle,const dve_cycles::Frame* frame,float* rgba,dve_cycles::Stats* stats,
         char* status,int capacity) {
     try {
@@ -128,7 +189,7 @@ extern "C" __declspec(dllexport) bool dve_cycles_render_v7(
     } catch (...) {
         std::snprintf(status,capacity,"Cycles rendering failed");
     }
-    dve_cycles_destroy_v7(*handle);
+    dve_cycles_destroy_v8(*handle);
     *handle=nullptr;
     return false;
 }

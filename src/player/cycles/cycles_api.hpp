@@ -78,6 +78,12 @@ struct Film {
     bool resume=false, prepareOnly=false;
     const char* catcher=nullptr;
 };
+struct Panorama {
+    const void* rgb=nullptr; // packed linear float RGB, top row first
+    int width=0,height=0;
+    std::uint64_t contentKey=0;
+};
+using ReadExr = bool (*)(const void*,std::uint64_t,int*,int*,void*,char*,int);
 struct Frame {
     int width, height, samples, bounces;
     Vec eye, target, up;
@@ -95,6 +101,7 @@ struct Frame {
     Transport transport{};
     Film film{};
     Shutter shutter{};
+    Panorama world{};
 };
 struct Stats { int reused, moved, deformed, restored; };
 using Render = bool (*)(void** state, const Frame*, float* rgba, Stats*, char* status, int capacity);

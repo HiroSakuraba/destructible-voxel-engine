@@ -1,5 +1,6 @@
 #include "lamp_rows.hpp"
 #include "xess.hpp"
+#include "dve/hdri.hpp"
 #include "dve/profiling.hpp"
 #include "dve/inverse_voxel_lod.hpp"
 #include "dve/weather_light.hpp"
@@ -279,7 +280,7 @@ struct SkySampler {
 };
 
 EnvironmentLightingAsset sky_environment_asset(const SkySampler& sky, bool studio) {
-    const bool physical = sky.physical;
+    const bool physical = sky.physical || sky.environment.hdri;
     const std::uint32_t kResolution = studio ? 64U : physical ? 32U : 16U;
     EnvironmentLightingAsset asset;
     asset.name = "Player sky";
@@ -293,7 +294,7 @@ EnvironmentLightingAsset sky_environment_asset(const SkySampler& sky, bool studi
                 // Colours mode: the sky/ground blend; Physical: the atmosphere (same convention).
                 asset.sourceRadiance.texels[asset.sourceRadiance.face_offset(static_cast<CubeFace>(face)) +
                                             static_cast<std::size_t>(y) * kResolution + x] =
-                    sky.radiance(d);
+                    sky.environment.hdri ? sky.environment.hdri->filtered(d) : sky.radiance(d);
             }
     IblBakeSettings settings;
     settings.irradianceResolution = 8U;
@@ -595,6 +596,7 @@ public:
         if (aerialTransmittance_) (void)device_->destroy_texture(aerialTransmittance_, &ignored);
         if (aerialInscatter_) (void)device_->destroy_texture(aerialInscatter_, &ignored);
         if (aerialSampler_) (void)device_->destroy_sampler(aerialSampler_, &ignored);
+        drop_world();
         if (skyRadianceView_) (void)device_->destroy_texture_view(skyRadianceView_, &ignored);
         if (skyIrradianceView_) (void)device_->destroy_texture_view(skyIrradianceView_, &ignored);
         if (skyRadianceTexture_) (void)device_->destroy_texture(skyRadianceTexture_, &ignored);
@@ -1314,7 +1316,7 @@ public:
         }
         const Float3 loss = environment.waterExtinction;
         const bool submerged = loss.x > 0.0F || loss.y > 0.0F || loss.z > 0.0F;
-        if (skies || submerged || environment.skyMode == SkyMode::Physical || environment.vision.heat() || night(environment) || lamplight(environment)) { // lamplight too: its stars are drawn from these
+        if (skies || submerged || environment.hdri || environment.skyMode == SkyMode::Physical || environment.vision.heat() || night(environment) || lamplight(environment)) { // lamplight too: its stars are drawn from these
             presentSky_.inverseViewProjection = invert(seen_from(camera.viewProjection, camera.position));
             presentSky_.cameraPosition = {camera.position.x, camera.position.y, camera.position.z, 0.0F};
         }
@@ -1326,11 +1328,13 @@ public:
             if (!ensure_shapes(sky_sun(environment), camera.position.y, error)) return stage_failed("cloud fields", error);
             sky_rows(presentSky_, sky_now_, view);
         }
-        if (skies || environment.skyMode == SkyMode::Physical) {
+        if (skies || environment.hdri || environment.skyMode == SkyMode::Physical) {
             const Float3 sun = sky_sun(environment);
             presentSky_.sunDirection = {sun.x, sun.y, sun.z, 2.0F};
         }
-        if (environment.skyMode == SkyMode::Physical) {
+        if (environment.hdri) {
+            presentSky_.background = 3U;
+        } else if (environment.skyMode == SkyMode::Physical) {
             presentSky_.background = 3U;
             presentSky_.sunDirection[3] = std::cos(render::kSunAngularRadius);
             if (!update_aerial(view, environment, error)) return false;
@@ -2107,7 +2111,7 @@ public:
                                                                : std::max(traced_.bounces, 1U), 1U, 64U);
         c.budget = {static_cast<float>(lamps), static_cast<float>(paths), static_cast<float>(bounces), e.pathTraceRoulette ? 1.0F : 0.0F};
         c.indirect = {traced_.bounces > 0U ? e.globalIlluminationIntensity : 0.0F, e.globalIlluminationMaxDistanceMeters, e.shadowBiasMeters, e.shadowMaxDistanceMeters};
-        const bool cube = e.skyMode == SkyMode::Physical || e.studioLamps;
+        const bool cube = e.hdri || e.skyMode == SkyMode::Physical || e.studioLamps;
         c.sky = {e.skyColor.x, e.skyColor.y, e.skyColor.z, cube ? 1.0F : 0.0F};
         c.ground = {e.groundColor.x, e.groundColor.y, e.groundColor.z, camera.farPlane};
         c.under = {e.subsurfaceMaxDistanceMeters, 16.0F, traced_.caustics ? 1.0F : 0.0F, shadows && e.shadowMode == ShadowMode::Hybrid ? e.contactShadowDistanceMeters : 0.0F};
@@ -3288,7 +3292,7 @@ public:
                 sunTint = {reaching.x / environment.sunIntensity, reaching.y / environment.sunIntensity,
                            reaching.z / environment.sunIntensity};
             }
-            constants.skyMode = {environment.skyMode == SkyMode::Physical ? 1.0F : 0.0F, 0.0F, 0.0F, 0.0F};
+            constants.skyMode = {environment.hdri || environment.skyMode == SkyMode::Physical ? 1.0F : 0.0F, 0.0F, 0.0F, 0.0F};
             constants.sunColor = {sunTint.x, sunTint.y, sunTint.z, std::max(environment.shadowMaxDistanceMeters, 0.1F)};
             constants.skyColor = {environment.skyColor.x, environment.skyColor.y, environment.skyColor.z,
                                   environment.globalIlluminationMaxDistanceMeters};
@@ -3766,7 +3770,7 @@ private:
     // most every 300 ms so holding the elevation key does not rebuild the atmosphere every frame.
     void update_sky(const RenderEnvironment& environment) {
         sky_.environment = environment;
-        sky_.physical = environment.skyMode == SkyMode::Physical; sky_.sunShare = weather_.sun; sky_.skyShare = weather_.sky;
+        sky_.physical = !environment.hdri && environment.skyMode == SkyMode::Physical; sky_.sunShare = weather_.sun; sky_.skyShare = weather_.sky;
         if (!sky_.physical) return;
         const Float3 sun = unit(environment.sunDirection, {0.0F, 1.0F, 0.0F});
         const int elevation = static_cast<int>(std::lround(std::asin(std::clamp(sun.y, -1.0F, 1.0F)) * 57.29578F));
@@ -3866,6 +3870,40 @@ private:
         return true;
     }
 
+    void drop_world() {
+        std::string ignored;
+        if (worldView_) (void)device_->destroy_texture_view(worldView_,&ignored);
+        if (worldTexture_) (void)device_->destroy_texture(worldTexture_,&ignored);
+        worldView_={}; worldTexture_={};
+    }
+
+    // The small, energy-filtered GI table is too coarse for camera rays.
+    // Keep the original resolution for presentation, including XeSS input.
+    bool upload_world(const Hdri* world,std::string* error) {
+        drop_present_groups();
+        drop_world();
+        if (world) {
+            const auto& image=world->image();
+            rhi::TextureDesc desc;
+            desc.format=precision_.sky;
+            desc.width=image.width; desc.height=image.height;
+            desc.usage=rhi::TextureUsage::Sampled | rhi::TextureUsage::CopyDestination;
+            desc.initialState=ResourceState::ShaderRead;
+            desc.debugName="HDR world background";
+            worldTexture_=device_->create_texture(desc,error);
+            if (!worldTexture_) return false;
+            worldView_=device_->create_texture_view({worldTexture_,0U,1U,0U,1U,desc.debugName},error);
+            if (!worldView_) return false;
+            RadiancePixels pixels;
+            pixels.resize(image.pixels.size()*4U,desc.format);
+            for (std::size_t i=0;i<image.pixels.size();++i) pixels.rgb(4*i,image.pixels[i]);
+            if (!device_->write_texture(worldTexture_,0U,0U,pixels.bytes(),pixels.pitch(image.width),error))
+                return false;
+        }
+        cloudKey_.clear();
+        return make_present_groups(error);
+    }
+
     bool ensure_environment(const RenderEnvironment& environment, std::string* error) {
         update_sky(environment);
         const bool physical = sky_.physical;
@@ -3885,9 +3923,14 @@ private:
             const Float3 sunLight = sky_.sun_light();
             key.insert(key.end(), {sunLight.x, sunLight.y, sunLight.z, environment.sunDisc});
         }
-        if (lighting_.valid() && key == skyKey_) return poll_she_fit(error);
+        if (bakedHdri_ != environment.hdri || skyKey_.empty()) {
+            historyValid_=aaHasHistory_=false;
+            ++worldRevision_;
+        }
+        key.push_back(float(worldRevision_));
+        if (lighting_.valid() && bakedHdri_ == environment.hdri && key == skyKey_) return poll_she_fit(error);
         device_->before_reuse();
-        const bool studio = environment.studioLamps && !physical, sameSize = studio == bakedStudio_;
+        const bool studio = environment.hdri || (environment.studioLamps && !physical), sameSize = studio == bakedStudio_;
         const EnvironmentLightingAsset asset = sky_environment_asset(sky_, studio);
         // A new sky (the sun moved, ...) rewrites the baked cubes in place: the live renderer's
         // pipelines and bind groups keep pointing at the same textures.
@@ -3905,12 +3948,17 @@ private:
             if (lighting_.valid()) { if (!render::refresh_environment_lighting(*device_, asset, lighting_, error)) return false; }
             else if (!render::upload_environment_lighting(*device_, asset, lighting_, error)) return false;
         }
-        if (physical && !upload_sky_tables(error)) return false;
+        if ((physical || environment.hdri) && !upload_sky_tables(error)) return false;
+        if ((environment.hdri!=bakedHdri_ || (skyKey_.empty() && !presentGroup_)) && !upload_world(environment.hdri.get(),error)) {
+            skyKey_.clear();
+            return false;
+        }
         if(options_.sheGlossyReflections) {
             sheSourceRadiance_=asset.sourceRadiance;
             currentSheSourceHash_=environment_radiance_hash(sheSourceRadiance_);
             sheFitFailedForSky_=false;
         }
+        bakedHdri_ = environment.hdri;
         skyKey_ = std::move(key);
         return poll_she_fit(error);
     }
@@ -3924,7 +3972,8 @@ private:
                     const float phi = ((static_cast<float>(x) + 0.5F) / static_cast<float>(w) - 0.5F) * 2.0F * std::numbers::pi_v<float>;
                     const float theta = (static_cast<float>(y) + 0.5F) / static_cast<float>(h) * std::numbers::pi_v<float>;
                     const Float3 d{std::sin(theta) * std::cos(phi), std::cos(theta), std::sin(theta) * std::sin(phi)};
-                    const Float3 value = irradiance ? sky_.irradiance(d) : sky_.radiance(d);
+                    const Float3 value = irradiance ? sky_.irradiance(d) :
+                        sky_.environment.hdri ? sky_.environment.hdri->filtered(d) : sky_.radiance(d);
                     texels.rgb((std::size_t(y) * w + x) * 4U, value);
                 }
             return device_->write_texture(texture, 0U, 0U, texels.bytes(), texels.pitch(w), error);
@@ -4425,7 +4474,7 @@ private:
         group.layout = presentLayout_;
         group.debugName = "player present group";
         group.entries = {{0U, {}, light, 0U, 0U, presentSampler_}, {1U, constants, {}, 0U, kPresentBytes, {}},
-                         {2U, {}, depthView_, 0U, 0U, depthSampler_}, {3U, {}, skyRadianceView_, 0U, 0U, skySampler_},
+                         {2U, {}, depthView_, 0U, 0U, depthSampler_}, {3U, {}, worldView_ ? worldView_ : skyRadianceView_, 0U, 0U, skySampler_},
                          {4U, {}, aerialTransmittanceView_, 0U, 0U, aerialSampler_},
                          {5U, {}, aerialInscatterView_, 0U, 0U, aerialSampler_},
                          {6U, {}, over, 0U, 0U, presentSampler_},
@@ -5235,6 +5284,10 @@ private:
     render::EnvironmentLightingGpuResources lighting_{}, otherLighting_{}; // the other: with studio lamps, or without
     render::CascadedShadowAtlasResources atlas_{};
     render::LiveEnvironmentRendererResources live_{};
+    rhi::TextureHandle worldTexture_{};
+    rhi::TextureViewHandle worldView_{};
+    std::shared_ptr<const Hdri> bakedHdri_;
+    std::uint32_t worldRevision_{};
     std::vector<float> skyKey_;
     EnvironmentCube sheSourceRadiance_;
     std::optional<std::future<std::optional<SheFitResult>>> pendingSheFit_;

@@ -50,6 +50,7 @@
 #include "dve/player/frame_image.hpp"
 #include "dve/player/lapidary_bench.hpp"
 #include "rainbow_benchmark.hpp"
+#include "player_world.hpp"
 #include "dve/player/player_app.hpp"
 #include "dve/render/light_kinds.hpp"
 #include "dve/render/image_denoiser.hpp"
@@ -339,6 +340,10 @@ window / rendering
                             pink-cloud-sea, golden-cloud-sea, soft-overcast, misty-morning, storm-light,
                             moonlit-night, studio. Drawn for games, or with :film for stills (docs/SCENE_LOOKS.md);
                             --sun, --weather, --exposure and the rest still change it
+  --hdri FILE               linear Radiance HDR or OpenEXR world panorama
+  --hdri-strength N         nonnegative world light multiplier (default 1)
+  --hdri-rotation DEG       rotate panorama from +X toward +Z (default 0)
+  --hdri-sun on|off         retain the scene sun with a panorama (default on)
   --sky colors|physical     override the scene's sky model (physical: atmosphere sky, sun colour and
                             sky light from the engine's atmosphere model)
   --free-camera             Maya-style Alt+mouse orbit/pan/dolly; RMB look; WASD move
@@ -456,6 +461,7 @@ struct Options {
     const RenderProfile* profile{};
     bool printRenderSettings{};
     std::string xess{"off"};
+    WorldOptions world;
     std::string skyOverride;        // "" (scene), colors | physical
     std::optional<RenderEnvironment::LightKind> light;
     std::optional<RenderEnvironment::Sight> sight;
@@ -683,6 +689,23 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
                 if (*end != '\0' || steps < 4UL || steps > 256UL) return bad("--cloud-steps must be auto or 4..256");
             }
             options.cloudSteps = static_cast<float>(steps);
+        } else if (argument=="--hdri") {
+            if (!(v=value()) || v->empty() || v->starts_with("--")) return bad("--hdri needs a panorama path");
+            options.world.file=*v;
+        } else if (argument=="--hdri-strength" || argument=="--hdri-rotation") {
+            if (!(v=value())) return bad(argument+" needs a number");
+            float number=0;
+            const char* end=v->data()+v->size();
+            const auto parsed=std::from_chars(v->data(),end,number);
+            if (parsed.ec!=std::errc{} || parsed.ptr!=end || !std::isfinite(number))
+                return bad(argument+" needs a finite number");
+            if (argument=="--hdri-strength") {
+                if (number<0) return bad("--hdri-strength cannot be negative");
+                options.world.strength=number;
+            } else options.world.rotation=number;
+        } else if (argument=="--hdri-sun") {
+            if (!(v=value()) || (*v!="on" && *v!="off")) return bad("--hdri-sun expects on or off");
+            options.world.sun=*v=="on";
         } else if (argument == "--sky") {
             if (!(v = value()) || (*v != "colors" && *v != "physical")) return bad("--sky must be colors or physical");
             options.skyOverride = *v;
@@ -990,6 +1013,8 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
     if (options.hasFilm && !options.vulkan) return bad("--film-lut needs --renderer vulkan");
     if (!options.hasFilm && (options.film.material || options.film.object)) return bad("Film selectors need --film-lut");
     if (!options.slide.empty() && !options.vulkan) return bad("--projector needs --renderer vulkan");
+    if (options.world.specified() && !options.skyOverride.empty())
+        return bad("Choose --sky or HDR environment options");
     if (options.cameraFov && !options.vulkan && !options.cycles)
         return bad("--camera-profile needs Vulkan or Cycles");
 #if defined(DVE_PLAYER_HAVE_CYCLES)
@@ -1232,6 +1257,10 @@ int run(int argc, char** argv, rainbow::Trial* trial = nullptr) {
         return kExitContentError;
     }
 
+    const PlayerWorld world=options.skyOverride.empty() ? PlayerWorld::load(*content,options.world) : PlayerWorld{};
+    if (world.map)
+        std::cerr<<"HDR world "<<world.map->image().width<<'x'<<world.map->image().height
+                 <<" sun="<<(world.sun ? "on" : "off")<<'\n';
     PlayerBootOptions bootOptions;
     bootOptions.sceneOverride = options.scene;
     bootOptions.enableScripts = !options.noScript;
@@ -1942,6 +1971,7 @@ int run(int argc, char** argv, rainbow::Trial* trial = nullptr) {
         if (chosenLight) view.environment.lightKind = *chosenLight;
         if (chosenSight) view.environment.vision.sight = *chosenSight;
         shownLight = view.environment.lightKind; shownSight = view.environment.vision.sight;
+        world.apply(view.environment);
         if (!options.skyOverride.empty())
             view.environment.skyMode = options.skyOverride == "physical" ? SkyMode::Physical : SkyMode::Colors;
 #if defined(DVE_ENABLE_RTP_PLUGIN)

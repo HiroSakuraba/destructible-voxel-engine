@@ -15,6 +15,7 @@ struct Layout {
             pos+=size;
         };
         append(&f.width); append(&f.height); append(&f.cpu); append(&f.denoise);
+        append(&f.world.width); append(&f.world.height); append(&f.world.contentKey);
         append(&f.shutter.angle); append(&f.shutter.rolling);
         append(&f.film.passes); append(&f.film.transparent);
         append(&f.film.mistStart); append(&f.film.mistDepth);
@@ -221,7 +222,22 @@ struct State {
         scene.integrator->set_denoise_use_gpu(!f.cpu);
         auto world = make_unique<ShaderGraph>();
         auto* bg = world->create_node<BackgroundNode>();
-        bg->set_color(vec(f.sky));
+        if (f.world.rgb) {
+            auto* tex=world->create_node<EnvironmentTextureNode>();
+            // Cycles uses +Z up with decreasing longitude. DVE uses +Y up
+            // with increasing longitude. Rotate (x,y,z) into (x,-z,y).
+            tex->tex_mapping.type=TextureMapping::VECTOR;
+            tex->tex_mapping.rotation=make_float3(.5f*M_PI_F,0.f,0.f);
+            tex->set_colorspace(u_colorspace_data);
+            tex->set_alpha_type(IMAGE_ALPHA_CHANNEL_PACKED);
+            tex->handle=scene.image_manager->add_image(make_unique<WorldPixels>(f.world),tex->image_params());
+            world->connect(tex->output("Color"),bg->input("Color"));
+            auto* light=scene.create_node<BackgroundLight>();
+            light->set_use_mis(true);
+            light->set_map_resolution(std::clamp(f.world.width,256,4096));
+            auto* dome=attachLight(scene,light,scene.default_background);
+            if (f.film.passes & api::Groups) dome->set_lightgroup(ustring("World"));
+        } else bg->set_color(vec(f.sky));
         bg->set_strength(1.f);
         surface(scene,scene.default_background,std::move(world),bg,"Background");
         if (len_squared(vec(f.irradiance))>0.f || f.lightCount) {
@@ -358,7 +374,7 @@ struct State {
             const auto current=key.bits;
             if (f.shutter.angle>0 || (f.film.passes & api::Data)) key.add(&lastFrameKey);
             lastFrameKey=current;
-            result->key="cycles-5.3-film-v7-"+std::to_string(key.bits);
+            result->key="cycles-5.3-film-v8-"+std::to_string(key.bits);
             if (f.film.prepareOnly) return;
             if (result->restore(f,rgba)) {
                 stats.restored=1;

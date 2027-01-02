@@ -55,7 +55,9 @@ float4 cloudStorms() {
 
 float3 atmosphere(float3 direction,float2 pixel) {
     float2 uv=float2(atan2(direction.z,direction.x)*.159154943+.5,acos(clamp(direction.y,-1.,1.))*.318309886);
-    uv.y=clamp(uv.y,.5/128,1-.5/128);
+    uint width,height;
+    skyTable.GetDimensions(width,height);
+    uv.y=clamp(uv.y,.5/height,1-.5/height);
     float3 sky=skyTable.SampleLevel(repeatWeather,uv,0).rgb;
     float4 disc=frame.inverseSun.w;
     if(dot(direction,gSunDirection.xyz)>=disc.w) sky+=disc.rgb;

@@ -1,5 +1,37 @@
 // Cycles-side scene translation. Included only by cycles_plugin.cpp.
 // Cycles can request pixels after DVE has released its frame snapshot.
+class WorldPixels final : public ImageLoader {
+    int width_,height_;
+    std::vector<float> data_;
+public:
+    explicit WorldPixels(const api::Panorama& src) : width_(src.width),height_(src.height),
+        data_(std::size_t(width_)*height_*3) {
+        const auto* bytes=static_cast<const unsigned char*>(src.rgb);
+        const auto row=std::size_t(width_)*3;
+        for (int y=0;y<height_;++y)
+            std::memcpy(data_.data()+y*row,bytes+(height_-1-y)*row*sizeof(float),row*sizeof(float));
+    }
+    bool load_metadata(ImageMetaData& m,const ImageLoaderParams&,Progress&) override {
+        m.width=width_; m.height=height_; m.channels=4; m.type=IMAGE_DATA_TYPE_FLOAT4;
+        return true;
+    }
+    bool load_pixels(const ImageMetaData& m,void* out) override {
+        if (m.type!=IMAGE_DATA_TYPE_FLOAT4) return false;
+        auto* pixels=static_cast<float*>(out);
+        for (std::size_t i=0;i<data_.size()/3;++i) {
+            std::copy_n(data_.data()+3*i,3,pixels+4*i);
+            pixels[4*i+3]=1.f;
+        }
+        m.conform_pixels(out);
+        return true;
+    }
+    string name() const override {return "DVE HDR panorama";}
+    bool equals(const ImageLoader& other) const override {
+        const auto& im=static_cast<const WorldPixels&>(other);
+        return width_==im.width_ && height_==im.height_ && data_==im.data_;
+    }
+};
+
 class Pixels final : public ImageLoader {
     int w_, h_;
     std::vector<std::uint8_t> data_;

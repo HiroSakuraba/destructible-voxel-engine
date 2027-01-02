@@ -1,4 +1,5 @@
 #include "dve/render/atmosphere.hpp"
+#include "dve/hdri.hpp"
 
 #include <algorithm>
 #include <array>
@@ -546,12 +547,14 @@ Float3 mul(Float3 a, Float3 b) noexcept { return {a.x * b.x, a.y * b.y, a.z * b.
 std::shared_ptr<const AtmosphereModel> atmosphere_model(const RenderEnvironment& environment) { return model_for(environment); }
 
 Float3 sky_radiance(const RenderEnvironment& environment, Float3 direction) noexcept {
+    if (environment.hdri) return environment.hdri->radiance(direction);
     if (environment.skyMode != SkyMode::Physical) return colour_blend(environment, direction);
     const auto model = model_for(environment);
     return multiply(mul(model->sky_radiance(direction), sun_top(environment)), static_cast<float>(kPi));
 }
 
 Float3 sky_irradiance(const RenderEnvironment& environment, Float3 normal) noexcept {
+    if (environment.hdri) return environment.hdri->diffuse(normal);
     if (environment.skyMode != SkyMode::Physical) return colour_blend(environment, normal);
     const auto model = model_for(environment);
     return mul(model->sky_irradiance(normal), sun_top(environment));

@@ -33,7 +33,7 @@ fails the render. No silent CPU retry occurs.
 * The player keeps a Cycles session per renderer. Each frame gets new
   samples and its own Combined pass. Use `--frames 1` for a still or raise
   the count for a sequence. `--screenshot` saves the last frame only.
-* The player and plugin must both use bridge version 7. Rebuild and install
+* The player and plugin must both use bridge version 8. Rebuild and install
   them together when upgrading.
 
 ## Scene-linear film and sequences
@@ -213,8 +213,9 @@ memory and comparison costs even when GPU resources stay resident.
 
 DVE snapshots enabled polygons and converts voxels with the surface mesher.
 Instances share geometry. Cycles receives the perspective camera, Principled
-materials, a distant sun and a uniform sky colour or physical zenith radiance.
-Weather scales the sky and sun. The linear Combined pass goes through DVE
+materials, a distant sun and a [shared HDR world](HDRI.md) when configured.
+Otherwise the sky uses a uniform colour or physical zenith radiance.
+Weather scales the fallback sky and the sun. The linear Combined pass goes through DVE
 exposure and tone mapping.
 
 * RGBA8 images support base colour, emission, tangent-space normal,
@@ -236,7 +237,7 @@ exposure and tone mapping.
 
 ## Material translation
 
-The v7 bridge maps rough dielectric transmission, IOR, absorption, clear coat,
+The v8 bridge maps rough dielectric transmission, IOR, absorption, clear coat,
 sheen, subsurface, thin film and specular level into Principled BSDF and volume
 nodes. Partial transmission mixes a separate transparent dielectric interface
 with the opaque surface. The base map supplies pigment on the opaque portion.
@@ -252,7 +253,7 @@ Partial iridescence mixes coated and uncoated interfaces at the authored
 thickness. Different integrators need not agree pixel for pixel.
 
 Configure the DVE build with `DVE_BUILD_TESTS=ON` and `DVE_CYCLES_RUNTIME`
-pointing at the v7 runtime. Build `dve_cycles_material_tests` and run
+pointing at the v8 runtime. Build `dve_cycles_material_tests` and run
 `ctest -R dve_cycles_material --output-on-failure`. On a supported oneAPI
 machine enable `DVE_TEST_CYCLES_ONEAPI=ON` to additionally compare both devices.
 The standalone test also accepts the full DLL path followed by `cpu`, `oneapi`

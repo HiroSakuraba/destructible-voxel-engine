@@ -1,4 +1,5 @@
 #include "env_switch.hpp"
+#include "dve/hdri.hpp"
 #include "raysynapse_renderer.hpp"
 #include "raysynapse_material.hpp"
 #include "raysynapse_atmosphere.hpp"
@@ -68,6 +69,7 @@ class RaySynapseRenderer final : public IPlayerRenderer {
     std::unique_ptr<gpu::Pipeline> pipeline_;
     engine::materials::Environment environment_;
     engine::materials::SkyPicture sky_;
+    std::shared_ptr<const Hdri> world_;
     // An entity may submit several rigid parts and a posed mesh under
     // one id. Give each occurrence its own persistent draw and pose.
     using Part = std::pair<std::uint64_t, std::uint32_t>;
@@ -181,7 +183,8 @@ class RaySynapseRenderer final : public IPlayerRenderer {
             for (unsigned x = 0; x < width; ++x) {
                 const float phi = 2 * pi * ((float(x) + .5F) / width - .5F);
                 const Float3 direction{std::cos(phi)*std::sin(theta), std::cos(theta), std::sin(phi)*std::sin(theta)};
-                pixels.push_back(glm::max(vec(render::sky_radiance(env, direction)), glm::vec3(0)));
+                const auto c=env.hdri ? env.hdri->filtered(direction) : render::sky_radiance(env,direction);
+                pixels.push_back(glm::max(vec(c),glm::vec3(0)));
             }
         }
         sky_ = engine::materials::makeSkyPicture(width, height, pixels);
@@ -213,6 +216,7 @@ class RaySynapseRenderer final : public IPlayerRenderer {
         const bool rays=view.environment.rayTracedShadows;
         const bool dxr=rays && view.environment.pathTraceBounces>0;
         const bool directOnly=view.environment.globalIlluminationMode==GlobalIlluminationMode::Off;
+        if (world_!=view.environment.hdri) pipeline_.reset();
         if (rays!=rayShadows_ || dxr!=dxr_ || directOnly!=directOnly_) pipeline_.reset();
         // Material packing and blend routing differ between raster and DXR.
         if (dxr!=dxr_) {
@@ -273,6 +277,7 @@ class RaySynapseRenderer final : public IPlayerRenderer {
                 scene_.deform.firstDraw = 0;
             }
             make_sky(view.environment);
+            world_=view.environment.hdri;
             pipeline_ = std::make_unique<gpu::Pipeline>(scene_,config_,quality());
             return;
         }
@@ -355,7 +360,7 @@ public:
             const auto climate=view.weather ? ::rtp::atmo::get_weather_preset(*view.weather) : ::rtp::atmo::WeatherParams{};
             const auto weather=view.weather ? weather_light(*view.weather,env.weather,env.sunDirection,
                 atmosphere_.program() ? atmosphere_.drift(view.weatherSeconds) : view.weatherSeconds*climate.wind_mps) : WeatherLight{};
-            const bool physical=env.skyMode==SkyMode::Physical;
+            const bool physical=env.hdri || env.skyMode==SkyMode::Physical;
             // Sample the horizon band away from the sun. Keep the sample
             // fixed in world space so a moving view does not reset history.
             const auto side=glm::normalize(glm::vec3(env.sunDirection.z,.24F,-env.sunDirection.x));

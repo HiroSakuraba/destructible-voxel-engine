@@ -37,14 +37,14 @@ rate target. A missing backend or device is an error.
 | Batch | Covered in this branch | Remaining work |
 | --- | --- | --- |
 | 1. Materials | [DVE anisotropic glass](anisotropic-transmission.md), [Cycles Principled mapping](CYCLES.md) and absorption, [RaySynapse raster lobes](RENDERING_OPTIONS.md#raysynapse-raster-materials) | RaySynapse DXR glass, tangent-driven reflection and transmission, coat normals, layering, triplanar, displacement, complete OpenPBR and non-glass comparisons |
-| 2. Camera, lighting and colour | Forge framing and gains in Cycles, physical aperture, focus, bokeh, [Cycles shutter and rolling scan](CYCLES.md#motion-blur) for camera, zoom, rigid and deformation motion | Shared animated lens and focus tracking, shutter controls across renderers, distortion, chromatic aberration, stereo, panorama, fisheye, HDRI, light matching, OCIO, AgX, ACEScg, HDR10, white balance, LUTs, false colour and scopes |
+| 2. Camera, lighting and colour | [Shared HDR world](HDRI.md) for loose projects and paks, Forge framing and gains in Cycles, physical aperture, focus, bokeh, [Cycles shutter and rolling scan](CYCLES.md#motion-blur) for camera, zoom, rigid and deformation motion | Shared animated lens and focus tracking, shutter controls across renderers, distortion, chromatic aberration, stereo, panorama, fisheye, animated HDRI and light matching, OCIO, AgX, ACEScg, HDR10, white balance, LUTs, false colour and scopes |
 | 3. Light transport | Cycles sampling, time and seed, bounce limits, clamps, light tree and caustic switches | MIS controls, guiding where available, per-object visibility, profile integration |
 | 4. Film and animation | [Cycles half and float multilayer EXR](CYCLES.md#scene-linear-film-and-sequences), Cryptomatte, fixed light groups and material AOVs, backward rigid motion, depth, mist, lighting and denoise passes, shadow catcher, transparent film, resume and worker frame ranges | Shared film controls and outputs across renderers, custom groups and AOVs, forward and deformation vectors, automatic scheduling and sample checkpoints |
 | 5. Real time | Directional preview for rough transmission | Reflection fallbacks, nested media and dispersion, GI budgets and probes, contact and virtual shadows, local scattering, disocclusion, caustics, adaptive displacement, light linking and dynamic resolution |
 | 6. Simulation | Existing mesh and cloud updates | Deterministic caches, particles, OpenVDB and NanoVDB, fire, smoke, water, foam and destruction |
 | 7. Detail | Pending | Hair, fur, cloth, vegetation and microdisplacement |
 | 8. Optics | Pending | Spectral transport, advanced caustics and polarization |
-| 9. Regression | DVE CPU and Vulkan BSDF checks, Cycles CPU and oneAPI optical fixtures, RaySynapse D3D12 glass images and six Cinematic paths on Prism Circuit | Additional scenes and profiles, moving sequences and temporal stability |
+| 9. Regression | DVE CPU and Vulkan BSDF checks, Cycles CPU and oneAPI optical fixtures, RaySynapse D3D12 glass images and six Cinematic paths on Prism Circuit, HDR environment orientation and lighting | Additional scenes and profiles, moving sequences and temporal stability |
 
 ## Intel XeSS goal
 

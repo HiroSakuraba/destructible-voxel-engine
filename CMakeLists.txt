@@ -239,6 +239,7 @@ add_library(dve_core
     src/procedural_noise.cpp
     src/material_authoring.cpp
     src/environment_lighting.cpp
+    src/hdri.cpp
     src/spherical_harmonic_exponentials.cpp
     src/environment_lighting_asset.cpp
     src/gpu_material_parameter_collection.cpp
@@ -3929,6 +3930,13 @@ if(DVE_BUILD_TESTS)
                                 -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/player/renderer_frame_parity.ps1"
                                 -Player "$<TARGET_FILE:dve_player>" -Output "${CMAKE_CURRENT_BINARY_DIR}/shared-circuit-test")
                             set_tests_properties(dve_renderer_frame_parity PROPERTIES RUN_SERIAL TRUE)
+                            if(DVE_TEST_CYCLES_FILM AND TARGET dve_pack)
+                                add_test(NAME dve_world_parity COMMAND "${Python3_EXECUTABLE}" -B
+                                    "${CMAKE_CURRENT_SOURCE_DIR}/tests/player/world_parity.py"
+                                    --player "$<TARGET_FILE:dve_player>" --pack "$<TARGET_FILE:dve_pack>"
+                                    --output "${CMAKE_CURRENT_BINARY_DIR}/world-parity")
+                                set_tests_properties(dve_world_parity PROPERTIES RUN_SERIAL TRUE)
+                            endif()
                         endif()
                     endif()
                 endif()

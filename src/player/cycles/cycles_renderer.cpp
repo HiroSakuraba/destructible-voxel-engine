@@ -221,7 +221,7 @@ struct Snapshot {
 
 // The module and its SYCL worker runtime stay loaded for the process lifetime.
 // Resolve only beside the running player, independent of the game directory.
-struct Plugin { api::Render draw; api::Destroy destroy; };
+struct Plugin { api::Render draw; api::Destroy destroy; api::ReadExr readExr; };
 Plugin loadPlugin() {
     static const auto render = [] {
         std::wstring exe(32768,L'\0');
@@ -236,15 +236,16 @@ Plugin loadPlugin() {
             throw std::runtime_error("Cannot load cycles/dve_cycles.dll or its runtime dependencies (Windows "+
                                      std::to_string(code)+"). See docs/CYCLES.md");
         }
-        const auto proc = GetProcAddress(dll,"dve_cycles_render_v7");
-        const auto destroy = GetProcAddress(dll,"dve_cycles_destroy_v7");
-        if (!proc || !destroy) {
+        const auto proc = GetProcAddress(dll,"dve_cycles_render_v8");
+        const auto destroy = GetProcAddress(dll,"dve_cycles_destroy_v8");
+        const auto readExr = GetProcAddress(dll,"dve_cycles_exr_v8");
+        if (!proc || !destroy || !readExr) {
             // The static stays uninitialized, so every render retries the
             // load; do not pin the bad module (and bump its refcount) each time.
             FreeLibrary(dll);
-            throw std::runtime_error("Incompatible Cycles plugin, rebuild both player and plugin for bridge v7");
+            throw std::runtime_error("Incompatible Cycles plugin, rebuild both player and plugin for bridge v8");
         }
-        return Plugin{reinterpret_cast<api::Render>(proc),reinterpret_cast<api::Destroy>(destroy)};
+        return Plugin{reinterpret_cast<api::Render>(proc),reinterpret_cast<api::Destroy>(destroy),reinterpret_cast<api::ReadExr>(readExr)};
     }();
     return render;
 }
@@ -318,6 +319,11 @@ public:
             const auto path=outputFrame_ ? options_.framePath(outputFrame_) : std::string{};
             f.film=options_.film;
             f.shutter=options_.shutter;
+            if (e.hdri) {
+                static_assert(sizeof(Float3)==3*sizeof(float));
+                const auto& im=e.hdri->image();
+                f.world={im.pixels.data(),int(im.width),int(im.height),e.hdri->content_key()};
+            }
             f.film.path=path.empty() ? nullptr : path.c_str();
             f.film.objectNames=snapshot.objectNames.data();
             f.film.catcher=options_.shadowCatcher.empty() ? nullptr : options_.shadowCatcher.c_str();
@@ -381,6 +387,21 @@ public:
     PlayerRenderStats last_stats() const noexcept override {return stats_;}
 };
 } // namespace
+EnvironmentImage2D read_world_exr(std::span<const std::byte> bytes) {
+    const auto plugin=loadPlugin();
+    int width=0,height=0;
+    const auto read=[&](void* data) {
+        char message[512]{};
+        if (!plugin.readExr(bytes.data(),bytes.size(),&width,&height,data,message,sizeof(message)))
+            throw std::runtime_error(message);
+    };
+    read(nullptr);
+    EnvironmentImage2D result{unsigned(width),unsigned(height),{}};
+    result.pixels.resize(std::size_t(width)*height);
+    read(result.pixels.data());
+    return result;
+}
+
 std::unique_ptr<IPlayerRenderer> make_cycles_renderer(IFrameBlitter* blitter,unsigned bounces,bool denoise,CyclesOptions options) {
     return std::make_unique<CyclesRenderer>(blitter,bounces,denoise,options);
 }

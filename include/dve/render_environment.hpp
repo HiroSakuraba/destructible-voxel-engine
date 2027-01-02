@@ -14,6 +14,8 @@
 
 namespace dve {
 
+class Hdri;
+
 // World scale for metre-authored lighting distances. Every `*Meters` field of RenderEnvironment
 // is in metres on every backend: the GPU divides by GpuRenderEnvironment::metersPerVoxel
 // (MetersToVoxelUnits in render_environment.hlsli) and the CPU reference renderer divides by
@@ -274,6 +276,10 @@ struct RenderEnvironment {
     float volumetricFogAnisotropy{0.6F};
     float volumetricFogMaxDistanceMeters{100.0F};
     std::uint32_t volumetricFogSamples{32};
+
+    // Optional immutable lat-long world, shared by all renderer snapshots.
+    // Supersedes the sky and ground colours. The sun remains a separate light.
+    std::shared_ptr<const Hdri> hdri;
 
     [[nodiscard]] bool validate(std::string* error = nullptr) const noexcept;
 };

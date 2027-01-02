@@ -24,10 +24,12 @@ class EffectsScene;
 struct EffectsFrame {
     const EffectsScene* scene{};
     bool directPaths{};
+    bool selectiveGI{};
     EffectsConstants constants;
     std::array<float,16> viewProjection{};
     std::uint64_t frameIndex{};
     rhi::TimestampQueryPoolHandle timing{};
+    rhi::FenceHandle* timingFence{}; // optional deferred timestamp collection for camera transport
     rhi::TextureHandle target, depth;          // rest in RenderTarget and DepthWrite
     rhi::TextureViewHandle depthView;
     rhi::SamplerHandle sampler;                // nearest
@@ -45,8 +47,7 @@ public:
     explicit TransportPass(rhi::IDevice& d) : device_(d) {}
     ~TransportPass();
     void reset();
-    bool record(const EffectsFrame&, unsigned, const std::array<rhi::TextureViewHandle,4>&,
-                const std::array<rhi::TextureHandle,4>&, std::string*);
+    bool record(const EffectsFrame&, unsigned, std::string*);
 private:
     void clear_scene();
     bool geometry(const EffectsScene&, std::string*);
@@ -81,6 +82,7 @@ public:
     [[nodiscard]] bool resize(std::uint32_t width, std::uint32_t height, std::string* error);
     void release_targets();
     [[nodiscard]] rhi::TextureHandle picture(std::size_t i) const noexcept { return pictures_[i]; }   // rests in RenderTarget
+    static bool uses_transport(bool direct, bool indirect);
     [[nodiscard]] bool record(const EffectsFrame& frame, std::string* error);
 
 private:

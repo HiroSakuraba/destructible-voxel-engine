@@ -51,13 +51,18 @@ bool EffectsPass::resize(std::uint32_t width, std::uint32_t height, std::string*
     return true;
 }
 
+bool EffectsPass::uses_transport(bool direct, bool indirect) {
+    const auto* mode=std::getenv("DVE_TRANSPORT");
+    return direct || (indirect && mode && *mode);
+}
+
 bool EffectsPass::record(const EffectsFrame& frame, std::string* error) {
     using rhi::ResourceState;
     const char* mode = std::getenv("DVE_TRANSPORT");
-    if (frame.scene && (frame.directPaths || (mode && *mode && frame.constants.viewport[2] > 0))) {
+    if (frame.scene && uses_transport(frame.directPaths, frame.constants.viewport[2] > 0)) {
         unsigned flags=mode && *mode ? static_cast<unsigned>(std::strtoul(mode,nullptr,0)) : 0U;
-        if (frame.directPaths) flags=(flags & (1U|2U|4U|8U|2048U)) | 8192U;
-        return transport_.record(frame, flags, views_, pictures_, error);
+        if (frame.directPaths) flags=(flags & (1U|2U|4U|8U|2048U|16384U|32768U)) | 8192U;
+        return transport_.record(frame, flags, error);
     }
     auto& pipeline = pipelines_[(frame.hybrid ? 2U : 0U) + (frame.worn ? 1U : 0U)];
     if (!pipeline) {

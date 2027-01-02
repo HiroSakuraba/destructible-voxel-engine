@@ -192,11 +192,12 @@ public:
                device.transition_texture(cmd,depth,State::ShaderRead,State::DepthWrite,error);
     }
 
-    void submitted(const Matrix& eye, std::span<const Candidate> list, std::uint32_t batches) {
+    void submitted(const Matrix& eye, std::span<const Candidate> list, std::uint32_t batches,
+                   bool sample, LiveEnvironmentFrameStats& stats) {
         previous = eye;
         history = true;
-        // Diagnostics only. No readback or fence wait on the normal frame path.
-        if (!std::getenv("DVE_GPU_CULL_STATS")) return;
+        // Readback only for diagnostics or one unscored calibration frame.
+        if (!sample && !std::getenv("DVE_GPU_CULL_STATS")) return;
         std::vector<std::uint32_t> data(words * list.size());
         if (!device.read_buffer(args,0,std::as_writable_bytes(std::span(data)),nullptr)) return;
         unsigned kept=0, repaired=0, meshlets=0, visibleMeshlets=0, spheres=0, cones=0;
@@ -215,6 +216,9 @@ public:
                 visibleMeshlets += data[base + 6U * batch.count];
             }
         }
+        stats.indirectTests=static_cast<unsigned>(list.size());
+        stats.indirectRejects=stats.indirectTests-std::min(stats.indirectTests,kept);
+        if (!std::getenv("DVE_GPU_CULL_STATS")) return;
         if (meshlets) std::fprintf(stderr,"[meshlets] candidates=%u visible=%u rejected=%u sphere=%u cone=%u\n",
                                    meshlets,visibleMeshlets,meshlets-visibleMeshlets,spheres,cones);
         std::fprintf(stderr,"[Hi-Z] candidates=%zu batches=%u visible=%u rejected=%zu recovered=%u\n",

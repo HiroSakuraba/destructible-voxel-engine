@@ -26,7 +26,9 @@ struct Preset {
 };
 
 constexpr Preset presets[]{
-    {"raster", "Vulkan raster, direct draws", 0,0,false,false,false,true,false},
+    {"direct", "Vulkan raster, no visibility tests", 0,0,false,false,false,true,false},
+    {"raster", "Vulkan raster, frustum culling", 0,0,false,false,false,true,false},
+    {"auto", "Vulkan raster, measured culling", 0,0,false,true,false,true,false},
     {"hiz", "Vulkan raster, hierarchical Z", 0,0,true,false,false,true,false},
     {"meshlets", "Vulkan raster, hierarchical Z and meshlets", 0,0,true,true,false,true,false},
     {"shadows", "Vulkan raster, raycast shadows", 0,0,true,true,true,false,false},
@@ -36,7 +38,12 @@ constexpr Preset presets[]{
     {"gi", "Vulkan temporal and spatial GI", 3,60,false,true,false,true,false},
     {"exact", "Vulkan GI with shared visibility", 3,2108,false,true,false,true,false},
     {"efficient", "Vulkan GI with selective continuation", 3,4156,false,true,false,true,false},
+    {"tuned", "Vulkan GI, measured continuation cost", 3,67644,false,true,false,true,false},
+    {"filtered", "Vulkan GI, motion and variance filtering", 3,18492,false,true,false,true,false},
+    {"adaptive", "Vulkan GI, filtered adaptive paths", 3,51228,false,true,false,true,false},
+    {"steady", "Vulkan adaptive paths and selective GI continuation", 3,53276,false,true,false,true,false},
     {"rs-shadows", "RaySynapse raster, raycast shadows", 0,0,false,false,true,false,true},
+    {"rs-temporal", "RaySynapse DXR with temporal denoising", 1,0,false,false,true,false,true},
     {"rs-dxr", "RaySynapse DXR reflections and shadows", 1,0,false,false,true,false,true}
 };
 
@@ -71,7 +78,9 @@ void configure(const Preset& p) {
     set("DVE_PATH_HYBRID","1");
     set("DVE_RAY_QUERIES","1");
     set("DVE_MESHLET_CONES","0");
-    set("DVE_GPU_CULL",p.hiz ? "1" : "0");
+    const bool automatic = string(p.id)=="auto";
+    set("DVE_GPU_CULL",automatic ? "auto" : p.hiz ? "1" : "0");
+    if (automatic || string(p.id)=="tuned") set("DVE_RENDER_AUDIT","1");
 #if defined(_WIN32) && defined(_MSC_VER)
     set("DVE_MESHLETS",p.clusters ? "dx" : "0");
 #else
@@ -126,7 +135,8 @@ void report(const fs::path& folder, const fs::path& content, const string& build
                                           [&](const Preset& mode) { return r.name == mode.id; });
             json << ",\"backend\":" << quote(p.synapse ? "raysynapse" : "vulkan")
                  << ",\"gi\":" << (p.gi ? "true" : "false") << ",\"transport\":" << p.transport
-                 << ",\"bounces\":" << p.depth << ",\"hiz\":" << (p.hiz ? "true" : "false");
+                 << ",\"bounces\":" << p.depth << ",\"hiz\":" << (r.name=="auto" ? "null" : p.hiz ? "true" : "false")
+                 << ",\"automaticCulling\":" << (r.name=="auto" ? "true" : "false");
             auto sorted = r.samples;
             std::sort(sorted.begin(),sorted.end());
             const double n = static_cast<double>(sorted.size());
@@ -252,6 +262,8 @@ int benchmark(int argc, char** argv, const fs::path& directory, const string& bu
                     "--path-bounces",std::to_string(p.depth),"--path-samples","2",
                     "--frames",std::to_string(count),"--fixed-dt","0.033333",
                     "--frame-times",base+".csv","--screenshot",base+".png"};
+                if (r.name=="rs-temporal") args.insert(args.end(),{"--denoise","temporal"});
+                if (r.name=="direct") args.emplace_back("--draw-hidden");
                 if (p.shadows) args.emplace_back("--ray-shadows");
                 if (headless) args.emplace_back("--headless");
                 std::vector<char*> av;

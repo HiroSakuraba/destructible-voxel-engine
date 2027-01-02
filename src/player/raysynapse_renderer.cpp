@@ -1,6 +1,8 @@
 #include "raysynapse_renderer.hpp"
+#include "raysynapse_material.hpp"
 #include "dve/render/voxel_surface_mesher.hpp"
 #include "dve/render/atmosphere.hpp"
+#include "dve/weather_light.hpp"
 #include "dve/transform.hpp"
 
 #include <engine/device/pipeline.hpp>
@@ -37,73 +39,22 @@ glm::mat4 model(const RigidTransform& transform, Float3 scale) {
     return matrix;
 }
 
-rs::Vertex vertex(const PolygonVertex& v, Float3 tint, bool uv1) {
+rs::Vertex vertex(const PolygonVertex& v, Float3 tint, Float2 uv) {
     glm::vec3 n = vec(v.normal);
     n = glm::dot(n,n) > 1e-12F ? glm::normalize(n) : glm::vec3(0,1,0);
     glm::vec3 t = glm::vec3(vec(v.tangent));
     t -= n * glm::dot(n,t);
     if (glm::dot(t,t) < 1e-12F)
         t = glm::cross(n, std::abs(n.y) < 0.9F ? glm::vec3(0,1,0) : glm::vec3(1,0,0));
-    const auto uv = uv1 ? v.texcoord1 : v.texcoord;
     return {vec(v.position), n, {uv.x,uv.y}, {glm::normalize(t), v.tangent.w < 0 ? -1.0F : 1.0F},
             glm::clamp(vec(v.color) * glm::vec4(vec(tint),1), 0.0F, 1.0F)};
-}
-
-// RaySynapse's stock surface takes one UV set and one ORM map. Keep glTF's
-// linear channels separate from the sRGB albedo and respect AO strength.
-const PolygonImage* image(const CookedPolygonAsset& mesh, const PolygonTextureBinding& binding) {
-    if (!binding.texture) return nullptr;
-    return &mesh.images.at(mesh.textures.at(*binding.texture).imageIndex);
-}
-
-int texture(rs::Scene& scene, const PolygonImage& image, rs::Format format) {
-    const auto index = static_cast<int>(scene.textures.size());
-    scene.textures.push_back({image.name, image.width, image.height, 1, format, image.rgba8});
-    return index;
-}
-
-int orm(rs::Scene& scene, const CookedPolygonAsset& mesh, const PolygonMaterialBinding& binding) {
-    const auto* mr = image(mesh, binding.metallicRoughness);
-    const auto* ao = image(mesh, binding.occlusion);
-    if (!mr && !ao) return -1;
-    if (!ao && binding.ormOcclusionStrength > 0) ao = mr;
-    auto map = mr ? *mr : *ao;
-    for (std::size_t i = 0; i < map.rgba8.size(); i += 4) {
-        if (!mr) { map.rgba8[i+1] = 255; map.rgba8[i+2] = 255; }
-        float red = 255;
-        if (ao) {
-            const auto x = (i/4) % map.width, y = (i/4) / map.width;
-            const auto pixel = (y * ao->height / map.height) * ao->width + x * ao->width / map.width;
-            red = static_cast<float>(ao->rgba8[pixel*4]);
-        }
-        map.rgba8[i] = static_cast<std::uint8_t>(std::lround(255 + (red-255)*binding.ormOcclusionStrength));
-    }
-    return texture(scene, map, rs::Format::rgba8);
-}
-
-rs::Material material(rs::Scene& scene, const CookedPolygonAsset& mesh, std::size_t index) {
-    const auto& m = mesh.materials[index];
-    const auto& b = mesh.materialBindings[index];
-    rs::Material result;
-    result.name = m.name;
-    result.base = glm::clamp(vec(m.baseColor), 0.0F, 1.0F);
-    result.emissive = glm::clamp(vec(m.emissive), 0.0F, 65504.0F);
-    result.roughness = m.roughness;
-    result.metallic = m.metallic;
-    result.normalScale = b.normalScale;
-    result.cutoff = m.blendMode == MaterialBlendMode::Masked ? b.alphaCutoff : 0;
-    result.blend = m.blendMode == MaterialBlendMode::Translucent || m.transmission > 0;
-    result.doubleSided = b.doubleSided;
-    if (const auto* color = image(mesh, b.baseColor)) result.albedo = texture(scene, *color, rs::Format::srgb8);
-    if (const auto* normal = image(mesh, b.normal)) result.normal = texture(scene, *normal, rs::Format::rgba8);
-    result.orm = orm(scene, mesh, b);
-    return result;
 }
 
 struct Object {
     std::uint64_t hash{}, pose{};
     std::uint32_t node{}, vertex{}, draw{}, count{};
-    bool uv1{}, shared{};
+    rs_material::Layout layout;
+    bool shared{};
 };
 
 class RaySynapseRenderer final : public IPlayerRenderer {
@@ -128,7 +79,7 @@ class RaySynapseRenderer final : public IPlayerRenderer {
     std::map<Part, VoxelCache> voxels_;
     std::vector<Range> editedVertices_, editedDraws_;
     std::span<const StreamPlacement> placements_;
-    bool aa_{}, capture_{}, rendered_{}, dxr_{}, rayShadows_{}, directOnly_{};
+    bool aa_{}, denoise_{}, capture_{}, rendered_{}, dxr_{}, rayShadows_{}, directOnly_{};
     unsigned reported_{};
     rs::ViewInput lastView_{};
     gpu::Lighting lastLight_{};
@@ -164,11 +115,8 @@ class RaySynapseRenderer final : public IPlayerRenderer {
                 object.vertex = static_cast<std::uint32_t>(scene_.vertices.size());
                 object.draw = static_cast<std::uint32_t>(scene_.draws.size());
                 object.count = static_cast<std::uint32_t>(mesh.submeshes.size());
-                object.uv1 = !mesh.materialBindings.empty() && mesh.materialBindings.front().baseColor.texcoord == 1;
                 scene_.nodes.emplace_back();
-                for (const auto& v : mesh.vertices) scene_.vertices.push_back(vertex(v,tint,object.uv1));
                 const auto start = static_cast<std::uint32_t>(scene_.indices.size());
-                for (auto idx : mesh.indices) scene_.indices.push_back(object.vertex + idx);
                 const auto materialStart = static_cast<std::uint32_t>(scene_.materials.size());
                 const auto* surfaces = &mesh;
                 CookedPolygonAsset bound;
@@ -178,8 +126,13 @@ class RaySynapseRenderer final : public IPlayerRenderer {
                     bound = mesh;
                     if (render::bind_voxel_texture_maps(bound)) surfaces = &bound;
                 }
+                object.layout.append(*surfaces,scene_.indices,object.vertex);
+                for (std::size_t i=0;i<object.layout.count(mesh);++i) {
+                    const auto ref=object.layout.source(i);
+                    scene_.vertices.push_back(vertex(mesh.vertices[ref.vertex],tint,object.layout.uv(*surfaces,ref)));
+                }
                 for (std::size_t i = 0; i < mesh.materials.size(); ++i)
-                    scene_.materials.push_back(material(scene_,*surfaces,i));
+                    scene_.materials.push_back(rs_material::material(scene_,*surfaces,i));
                 for (const auto& part : mesh.submeshes)
                     scene_.draws.push_back({object.node, materialStart+part.materialIndex,
                         start+part.firstIndex, part.indexCount, vec(mesh.bounds.minimum), vec(mesh.bounds.maximum)});
@@ -187,14 +140,16 @@ class RaySynapseRenderer final : public IPlayerRenderer {
                 if (share) shared_[hash] = object;
             }
         } else if (object.pose != mesh.deformation) {
-            for (std::size_t i = 0; i < mesh.vertices.size(); ++i)
-                scene_.vertices[object.vertex+i] = vertex(mesh.vertices[i],tint,object.uv1);
+            for (std::size_t i=0;i<object.layout.count(mesh);++i) {
+                const auto ref=object.layout.source(i);
+                scene_.vertices[object.vertex+i]=vertex(mesh.vertices[ref.vertex],tint,object.layout.uv(mesh,ref));
+            }
             for (std::size_t i = 0; i < object.count; ++i) {
                 auto& draw = scene_.draws[object.draw+i];
                 draw.minimum = vec(mesh.bounds.minimum);
                 draw.maximum = vec(mesh.bounds.maximum);
             }
-            editedVertices_.push_back({object.vertex,static_cast<std::uint32_t>(mesh.vertices.size())});
+            editedVertices_.push_back({object.vertex,static_cast<std::uint32_t>(object.layout.count(mesh))});
             editedDraws_.push_back({object.draw,object.count});
         }
         object.pose = mesh.deformation;
@@ -228,8 +183,8 @@ class RaySynapseRenderer final : public IPlayerRenderer {
         result.environment = &environment_;
         if (dxr_) result.tracing=gpu::Tracing::required;
         else {
-            // With IBL disabled the sky texture would also be multiplied
-            // by zero. Use the same scene clear color as the DXR path.
+            // In direct mode both backends reconstruct the sky in the
+            // DVE resolve without enabling environment lighting.
             if (!directOnly_) result.sky=&sky_;
             result.rayShadows=rayShadows_;
             if (rayShadows_) {
@@ -325,8 +280,8 @@ class RaySynapseRenderer final : public IPlayerRenderer {
     }
 
 public:
-    RaySynapseRenderer(void* window, std::filesystem::path shaders, bool vsync, bool aa, bool capture,
-                       std::span<const StreamPlacement> placements) : placements_(placements), aa_(aa), capture_(capture) {
+    RaySynapseRenderer(void* window, std::filesystem::path shaders, bool vsync, bool aa, bool denoise, bool capture,
+                       std::span<const StreamPlacement> placements) : placements_(placements), aa_(aa), denoise_(denoise), capture_(capture) {
         config_.window = window;
         config_.shaderDirectory = std::move(shaders);
         config_.vsync = vsync;
@@ -367,14 +322,25 @@ public:
             input.height = config_.height;
             input.camera = {vec(camera.position),direction,camera.verticalFieldOfViewRadians,
                 float(input.width)/float(input.height),camera.nearPlane,camera.farPlane};
-            input.sampling = aa_ ? rs::Sampling::temporal : rs::Sampling::single;
+            input.sampling = (aa_ || denoise_) ? rs::Sampling::temporal : rs::Sampling::single;
+            input.jitter = aa_;
             input.time = static_cast<float>(view.weatherSeconds);
             const auto& env = view.environment;
             gpu::Lighting light;
-            light.clear = {vec(env.skyColor),1};
+            const auto climate=view.weather ? ::rtp::atmo::get_weather_preset(*view.weather) : ::rtp::atmo::WeatherParams{};
+            const auto weather=view.weather ? weather_light(*view.weather,env.weather,env.sunDirection,
+                view.weatherSeconds*climate.wind_mps) : WeatherLight{};
+            const bool physical=env.skyMode==SkyMode::Physical;
+            // Sample the horizon band away from the sun. Keep the sample
+            // fixed in world space so a moving view does not reset history.
+            const auto side=glm::normalize(glm::vec3(env.sunDirection.z,.24F,-env.sunDirection.x));
+            const auto sky=physical ? vec(render::sky_radiance(env,{side.x,side.y,side.z})) : vec(env.skyColor);
+            light.clear = {glm::clamp(sky,0.0F,1.0F),1};
             light.ambient = vec(env.skyColor);
             light.direction = glm::normalize(vec(env.sunDirection));
-            light.radiance = vec(env.sunColor)*env.sunIntensity;
+            // DVE stores irradiance divided by pi. The photometric BRDF
+            // in RaySynapse already applies the Lambertian 1/pi factor.
+            light.radiance = vec(render::sun_irradiance(env))*(weather.sun*std::numbers::pi_v<float>);
             light.exposure = env.exposure;
             light.fogColor = vec(env.skyColor);
             light.fogDensity = env.volumetricFogDensityPerMeter;
@@ -385,12 +351,21 @@ public:
                 light.ambient={0,0,0};
             }
             if (rayShadows_) {
+                // DXR casts to twice the scene extent. The SDK default of
+                // six metres drops distant occluders and reflected objects.
+                if (dxr_) effects.extent=.5F*std::max(.1F,env.shadowMaxDistanceMeters);
+                effects.bias=std::max(.0001F,env.shadowBiasMeters);
                 effects.rayShadows.enabled=!dxr_;
                 effects.rayShadows.rays=std::max(1U,env.shadowRays);
                 effects.samples=std::max(1U,env.pathTraceSamples);
                 effects.penumbra=0;
             }
-            effects.finish.bloom = 0.12F;
+            // The DVE resolve consumes the otherwise unused finish controls
+            // as tone operator, cloud coverage and physical sky flag.
+            effects.finish.filmic = denoise_;
+            effects.finish.temperature = .25F*static_cast<float>(env.tonemapOperator);
+            effects.finish.contrast = 1.0F+(view.weather ? std::clamp(climate.cloud_coverage,0.0F,1.0F) : 0.0F);
+            effects.finish.saturation = physical ? 1.0F : 0.0F;
             effects.environmentScale = directOnly_ ? 0.0F : 1.0F;
             pipeline_->draw(input, light, effects);
             if (rayShadows_ && pipeline_->shadowTechnique()!=gpu::ShadowTechnique::rayTraced)
@@ -455,7 +430,7 @@ public:
 }
 
 std::unique_ptr<IPlayerRenderer> make_raysynapse_renderer(void* hwnd, std::filesystem::path shaders,
-        bool vsync, bool aa, bool capture, std::span<const StreamPlacement> placements) {
-    return std::make_unique<RaySynapseRenderer>(hwnd, std::move(shaders), vsync, aa, capture, placements);
+        bool vsync, bool aa, bool denoise, bool capture, std::span<const StreamPlacement> placements) {
+    return std::make_unique<RaySynapseRenderer>(hwnd, std::move(shaders), vsync, aa, denoise, capture, placements);
 }
 } // namespace dve::player

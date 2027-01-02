@@ -278,6 +278,7 @@ window / rendering
   --film-material SLOT      restrict film to this material index (default all)
   --camera-profile FILE     Forge vertical field of view and RGB response (Vulkan)
   --exposure x              with --vegetation: brightness of the picture (default 1)
+  --denoise temporal        RaySynapse motion-compensated HDR filtering, independent of --aa
   --denoise simple|intel|vulkan|off  vulkan: what clears grain and jagged edges: DVE's own mixing of frames,
                             Open Image Denoise 3 via SYCL (intel) or Vulkan (vulkan; docs/IMAGE_DENOISER.md), or nothing
   --aa on|off               vulkan: smooth edges over frames (default: on with --vegetation)
@@ -731,8 +732,8 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
             if (!(v = value()) || (*v != "on" && *v != "off")) return bad("--aa must be on or off");
             options.antiAliasing = *v == "on";
         } else if (argument == "--denoise") {
-            if (!(v = value()) || (*v != "simple" && *v != "intel" && *v != "vulkan" && *v != "off"))
-                return bad("--denoise must be simple, intel, vulkan or off");
+            if (!(v = value()) || (*v != "temporal" && *v != "simple" && *v != "intel" && *v != "vulkan" && *v != "off"))
+                return bad("--denoise must be simple, intel, vulkan, temporal or off");
             options.denoise = *v;
         } else if (argument == "--still") {
             options.still = true;
@@ -914,7 +915,10 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
         return bad("--path-bounces needs --quality balanced or reference");
     if (options.cloudSteps && !options.vulkan) return bad("--cloud-steps needs --renderer vulkan");
     if ((options.weather.value_or(0U) != 0U || !options.weatherDials.empty()) && !options.vulkan) return bad("--weather needs --renderer vulkan");
-    if (!options.denoise.empty() && !options.vulkan) return bad("--denoise needs --renderer vulkan");
+    if (options.denoise=="temporal") {
+        if (!options.raysynapse) return bad("--denoise temporal needs --renderer raysynapse");
+    } else if (!options.denoise.empty() && !options.vulkan && !(options.raysynapse && options.denoise=="off"))
+        return bad("This denoiser needs --renderer vulkan");
     return options;
 }
 
@@ -1466,7 +1470,7 @@ int run(int argc, char** argv, rainbow::Trial* trial = nullptr) {
         const bool capture = options.hash || !options.expectHashes.empty() || options.referenceImage ||
                              options.writeReference || options.screenshot;
         renderer = make_raysynapse_renderer(options.headless ? nullptr : native.window, shaders,
-                                            options.vsync, options.antiAliasing.value_or(false), capture, placements.instances);
+                                            options.vsync, options.antiAliasing.value_or(false), options.denoise=="temporal", capture, placements.instances);
     }
 #endif
     if (!renderer) {

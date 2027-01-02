@@ -17,6 +17,8 @@
 #include "dve/render/light_probe_bake.hpp"
 #include "foliage_pass.hpp"
 #include "motion_pass.hpp"
+#include "visibility_selector.hpp"
+#include "gi_selector.hpp"
 #include "grid_stream.hpp"
 #include "sparse_light_grid.hpp"
 #include "rtp_volume_pass.hpp"
@@ -1110,6 +1112,8 @@ public:
         if (!hdr_) { set_error(error, "renderer has no size; call resize() first"); return false; }
         const auto start = Clock::now();
         stats_ = {};
+        const bool audit=traceFrames_ && std::getenv("DVE_CPU_PROFILE")!=nullptr;
+        const auto sample=[&](){ return audit ? milliseconds_since(start) : 0.; };
         const std::uint64_t uploadedBefore = device_->statistics().uploadedBytes, submittedBefore = device_->statistics().commandListsSubmitted;
         ++frameIndex_;
         if (options_.liveGpuTimings && !begin_live_timing(error)) return false;
@@ -1265,8 +1269,10 @@ public:
             }
         }
         prune_caches();
+        const double preparedAt=sample();
         plan_traced_light(view);
         if (!update_surface_records(view, environment, camera, error)) return stage_failed("surface records", error);
+        const double surfacesAt=sample();
 
         // Sun shadows follow the camera; atlas size is fixed by the settings.
         render::CascadedShadowPlan plan;
@@ -1580,11 +1586,47 @@ public:
         if (traced_.on) {
             frame.glassReplacedLater = traced_.cameraBounces > 0U;
             if (!record_effect_pictures(frame, constants, plan, error)) return stage_failed("pictures for traced light", error);
-            frame.colorTarget = effects_->picture(3U);
+            if (!camera_transport()) frame.colorTarget = effects_->picture(3U);
+            // On opaque camera-ray scenes the ray shader supplies all light,
+            // including shadows. Only raster depth is needed for composition.
+            // Retain full coverage and shadow maps for their other consumers.
+            else if (!onlyMoving && !fogOn && !foliageDrawn_ && !falls && !options_.denoiser &&
+                     !view.ocean && !view.rtpVolume && view.soapBubbles.empty() &&
+                     !(crystals_ && crystals_->anything_to_draw()) &&
+                     std::all_of(draws_.begin(),draws_.end(),[](const auto& draw) {
+                         return draw.dashrSubmeshIndices.empty() && !draw.asset->deformation &&
+                             std::all_of(draw.asset->materials.begin(),draw.asset->materials.end(),[](const auto& m) {
+                                 return m.blendMode==MaterialBlendMode::Opaque && m.transmission==0 &&
+                                     !material_has_displacement_settings(m);
+                             });
+                     })) {
+                frame.depthPrepassOnly=true;
+                frame.drawShadowCasters=frame.drawMaterials=frame.drawSkybox=false;
+            }
         }
         const bool gpuTs = gpu_timestamps_enabled();
-        frame.measureGpuTimestamps = gpuTs;
+        const bool automatic=automaticVisibility() && options_.skipHidden && !traced_.on;
         const char* hiz = std::getenv("DVE_GPU_CULL");
+        if (automatic) {
+            const auto& caps=device_->capabilities();
+            const auto mode=visibilitySelector_.select(width_,height_,frame.polygonDraws.size(),
+                caps.maxIndexedIndirectCount && caps.maxComputeInvocations>=256U,
+                std::any_of(frame.polygonDraws.begin(),frame.polygonDraws.end(),
+                    [](const auto& d){return !d.meshlets.empty();}));
+            frame.skipHidden=mode!=VisibilitySelector::Direct;
+            if (mode<VisibilitySelector::HiZ) hiz=nullptr;
+            if (mode==VisibilitySelector::HiZ) {
+                auto& items=onlyMoving ? movingDraws_ : draws_;
+                for (auto& draw : items) { draw.meshlets={}; draw.reorderedMeshlets=false; }
+            }
+            frame.sampleRejection=visibilitySelector_.sampleIndirect();
+        }
+        frame.measureGpuTimestamps = gpuTs || (automatic && visibilitySelector_.probing());
+        // The final timestamped command on this graphics queue covers the
+        // preceding scene, transport and cloud submissions. Keep the timing
+        // slots distinct so the CPU can record ahead of the GPU.
+        frame.deferMainTiming = gpuTs && traced_.on && camera_transport() && device_->capabilities().timestampQueries;
+        rhi::FenceHandle transportDone{};
         if (frame.skipHidden && !traced_.on && hiz && std::strcmp(hiz, "0") != 0 &&
             device_->capabilities().maxIndexedIndirectCount) {
             frame.hizBuildShader = shader_blobs::player_hiz_build_cs();
@@ -1594,17 +1636,34 @@ public:
         }
         render::LiveEnvironmentFrameStats liveStats;
         rhi::FenceHandle fence;
+        const double drawAt=sample();
+        const auto drawStart=std::chrono::steady_clock::now();
         if (!render::record_live_environment_frame(*device_, lighting_, plan, atlas_, live_, frame, liveStats,
                                                    &fence, error)) return stage_failed("live frame recording", error);
-        if (liveStats.gpuTimestampsValid) {
+        if (automatic) {
+            // Include CPU preparation and submission as well as GPU completion.
+            const double cost=milliseconds_since(drawStart);
+            if (visibilitySelector_.record(cost, liveStats.cameraTests,liveStats.cameraRejects,
+                    liveStats.indirectTests,liveStats.indirectRejects) && std::getenv("DVE_RENDER_AUDIT")) {
+                std::fprintf(stderr,"auto culling selected=%s source=%s",VisibilitySelector::name(visibilitySelector_.winner()),
+                             liveStats.gpuTimestampsValid ? "CPU+GPU" : "CPU");
+                for (auto mode : {VisibilitySelector::Direct,VisibilitySelector::Frustum,VisibilitySelector::HiZ,VisibilitySelector::Meshlets})
+                    std::fprintf(stderr," %s=%.4fms/%.1f%%",VisibilitySelector::name(mode),visibilitySelector_.cost(mode),
+                                 100*visibilitySelector_.rejection(mode));
+                std::fprintf(stderr,"\n");
+            }
+        }
+        if (gpuTs && liveStats.gpuTimestampsValid) {
             stats_.gpu.valid = true;
             stats_.gpu.mainSceneMs = liveStats.gpuMainPassMilliseconds;
             recompute_gpu_total();
         }
+        const double tracedAt=sample();
         if (traced_.on) {
-            if (!record_effects(camera, sun, error)) return stage_failed("traced light", error);
+            if (!record_effects(camera, sun, frame.deferMainTiming ? &transportDone : nullptr, error)) return stage_failed("traced light", error);
             frame.colorTarget = hdr_;
         }
+        const double postAt=sample();
         // Before the smoke, which may drift in front of the crystals
         if (crystals_ && crystals_->anything_to_draw() && !draw_crystals(view, camera, constants, error))
             return stage_failed("clear crystals", error);
@@ -1703,11 +1762,23 @@ public:
             if (!drawnBolt) return stage_failed("lightning", error);
         }
         if (!record_finish(view, camera, error)) return stage_failed("water and bloom", error);
+        if (transportDone) {
+            std::array<std::uint64_t,2> sceneTicks{};
+            if (!device_->wait(transportDone,error) ||
+                !device_->resolve_timestamps(live_.timestampPool,0U,sceneTicks,error) ||
+                !resolve_timestamp_pair(0U,1U,stats_.gpu.effectsMs,error)) return false;
+            stats_.gpu.mainSceneMs=timestamp_delta_ms(sceneTicks[0],sceneTicks[1]);
+            stats_.gpu.valid=true;
+            recompute_gpu_total();
+            if (pendingGiCost_) record_gi_cost();
+        }
         if (foliageDrawn_) {
             const FoliageStats& plants = foliage_->stats();
             stats_.vegetationCopies = plants.copies; stats_.vegetationTriangles = plants.triangles; stats_.vegetationShadowTriangles = plants.shadowTriangles;
             stats_.vegetationDraws = plants.draws; stats_.vegetationSelectMilliseconds = plants.selectMilliseconds;
         }
+        if (audit) std::fprintf(stderr,"render-stages,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f\n",
+            preparedAt,surfacesAt-preparedAt,drawAt-surfacesAt,tracedAt-drawAt,postAt-tracedAt,sample()-postAt);
         stats_.polygons.submittedInstances = draws_.size();
         stats_.polygons.submittedTriangles = liveStats.materialTriangles;
         stats_.objectDraws = liveStats.materialDraws; stats_.shadowDraws = liveStats.shadowDraws; stats_.hiddenSurfaces = liveStats.hiddenSubmeshes;
@@ -1770,22 +1841,38 @@ public:
         traced_.cameraBounces = followed ? (e.pathTraceBounces > 0U ? std::max(e.pathTraceBounces, 4U) : 12U) : 0U;
     }
 
+    bool direct_paths() const {
+        const auto& e=traced_.environment;
+        return e.globalIlluminationMode==GlobalIlluminationMode::Off && e.pathTraceBounces>0;
+    }
+    bool camera_transport() const {
+        return EffectsPass::uses_transport(direct_paths(),traced_.bounces>0);
+    }
+
     // What the tracing pass needs to know of every pixel: its surface's look, its direction, which surface it is
     bool record_effect_pictures(render::LiveEnvironmentFrameDesc& frame, std::array<std::byte, render::kLiveFrameConstantBytes>& constants,
                                 const render::CascadedShadowPlan& plan, std::string* error) {
         if (!effects_) effects_ = std::make_unique<EffectsPass>(*device_);
-        if (!effects_->resize(width_, height_, error)) return false;
+        const bool cameraRays=camera_transport();
+        if (!cameraRays && !effects_->resize(width_, height_, error)) return false;
         const auto kind = [&](float value) { std::memcpy(constants.data() + 17U * sizeof(float), &value, sizeof(value)); };
         float sky{};
         std::memcpy(&sky, constants.data() + 17U * sizeof(float), sizeof(sky));
         const float plants = foliageDrawn_ && frame.drawShadowCasters ? 1.0F : 0.0F;
         std::memcpy(constants.data() + render::kLivePointLightsOffset + sizeof(float), &sky, sizeof(sky));
         std::memcpy(constants.data() + render::kLivePointLightsOffset + 2U * sizeof(float), &plants, sizeof(plants));
+        // Camera rays obtain materials and normals directly at the hit.
+        // Preserve the foliage shadow pass when vegetation needs its atlas.
+        if (cameraRays && plants==0.0F) {
+            kind(traced_.bounces > 0U ? -5.0F : -4.0F);
+            frame.frameConstants = constants;
+            return true;
+        }
         const bool casters = frame.drawShadowCasters; std::vector<bool> cast; for (const auto& d : draws_) cast.push_back(d.castsShadow);
-        for (std::size_t k = 0; k < 3U; ++k) {
+        for (std::size_t k = cameraRays ? 2U : 0U; k < 3U; ++k) {
             kind(-static_cast<float>(k + 1U));
             frame.frameConstants = constants;
-            frame.colorTarget = effects_->picture(k);
+            frame.colorTarget = cameraRays ? hdr_ : effects_->picture(k);
             frame.drawShadowCasters = k == 2U && plants > 0.0F;   // shadow maps with nothing but the plants
             if (frame.drawShadowCasters) for (auto& d : draws_) d.castsShadow = false;
             render::LiveEnvironmentFrameStats unused;
@@ -1801,7 +1888,7 @@ public:
         return true;
     }
 
-    bool record_effects(const CameraFrame& camera, const render::GpuLiveSunConstants&, std::string* error) {
+    bool record_effects(const CameraFrame& camera, const render::GpuLiveSunConstants&, rhi::FenceHandle* deferred, std::string* error) {
         const RenderEnvironment& e = traced_.environment;
         const std::uint32_t seed = options_.temporalAntiAliasing ? static_cast<std::uint32_t>(frameIndex_) : 0U;
         const bool sun = e.sunIntensity > 0.0F, shadows = sun && e.shadowMode != ShadowMode::Off && e.shadowStrength > 0.0F;
@@ -1809,7 +1896,7 @@ public:
         const Float3 toSun = unit(e.sunDirection, {0.0F, 1.0F, 0.0F}), light = sky_.sun_light();
         EffectsFrame f;
         f.scene = &effectsScene_;
-        f.directPaths=e.globalIlluminationMode==GlobalIlluminationMode::Off && e.pathTraceBounces>0;
+        f.directPaths=direct_paths();
         f.viewProjection = camera.viewProjection;
         f.frameIndex = frameIndex_;
         EffectsConstants& c = f.constants;
@@ -1839,23 +1926,75 @@ public:
         const double followed = traced_.cameraBounces > 0U ? static_cast<double>(paths) * std::min(traced_.cameraBounces, 6U) * (3.0 + lampRays) : 0.0;
         const double rays = lampRays + (shadows ? c.shadow[2] + 1.0 : 0.0) + (traced_.bounces > 0U ? static_cast<double>(paths) * traced_.bounces * (2.0 + lampRays) : 0.0) + followed;
         f.tiles = static_cast<std::uint32_t>(std::ceil(std::sqrt(rays * width_ * height_ / 2.0e7)));
-        if (gpu_timestamps_enabled() && ensure_gpu_timestamps(error)) f.timing = gpuTimestamps_;
+        const char* transport=std::getenv("DVE_TRANSPORT");
+        const auto flags=transport ? static_cast<unsigned>(std::strtoul(transport,nullptr,0)) : 0U;
+        const bool tune=(flags&65536U) && (flags&16U) && !(flags&(64|128|256|1024|4096)) &&
+            !f.directPaths && paths==2 && c.viewport[2]>0 && !options_.liveGpuTimings &&
+            device_->capabilities().timestampQueries;
+        if (tune) f.selectiveGI=giSelector_.select(frameIndex_,flags,width_,height_);
+        if ((gpu_timestamps_enabled() || (tune && giSelector_.probing())) && ensure_gpu_timestamps(error))
+            f.timing = gpuTimestamps_;
+        if (tune && giSelector_.probing() && !f.timing) return false;
         if (f.timing && frameIndex_ == 1U && (std::getenv("DVE_PATH_BENCH_DIR") || std::getenv("DVE_TRANSPORT_BENCH_DIR"))) {
             std::fprintf(stderr, "effects bulk bytes=%zu\n", effectsScene_.bulk().size() * sizeof(EffectsRow));
             std::fprintf(stderr, "effects adapter=%s bounces=%u paths=%u camera=%u tiles=%u\n",
                          device_->capabilities().adapterName.c_str(), traced_.bounces, paths, traced_.cameraBounces, f.tiles);
         }
+        if (deferred && !f.timing) return false;
+        f.timingFence=deferred;
         if (!effects_->record(f, error)) return false;
-        if (f.timing) {
+        if (f.timing && !deferred) {
             if (!resolve_timestamp_pair(0U, 1U, stats_.gpu.effectsMs, error)) return false;
-            stats_.gpu.valid = true;
-            recompute_gpu_total();
+            if (gpu_timestamps_enabled()) {
+                stats_.gpu.valid = true;
+                recompute_gpu_total();
+            }
         }
+        if (tune && !deferred) record_gi_cost();
+        pendingGiCost_=tune && deferred;
         return true;
+    }
+
+    void record_gi_cost() {
+        if (giSelector_.record(stats_.gpu.effectsMs) && std::getenv("DVE_RENDER_AUDIT"))
+            std::fprintf(stderr,"auto GI selected=%s shared=%.4fms selective=%.4fms\n",
+                giSelector_.efficient() ? "selective" : "shared",giSelector_.shared(),giSelector_.reduced());
     }
 
     // Packs what the material tables lack and gives every draw its records. Without any such surface nothing is bound
     // and the frame is drawn as it always was.
+    // Compare complete rows rather than asset identities. This includes
+    // animated material edits, reordered instances, emitters and ground pages.
+    bool upload_surface_records(std::string* error) {
+        const std::span<const EffectsRow> rows=effectsScene_.frame();
+        if (!effectsFrame_ || rows.size()!=uploadedSurfaces_.size() || rows.size()<256) {
+            uploadedSurfaces_.clear();
+            if (!effects_buffer(effectsFrame_,effectsFrameBytes_,rows,"player surface records",error)) return false;
+            if (rows.size()>=256) uploadedSurfaces_.assign(rows.begin(),rows.end());
+            return true;
+        }
+        constexpr std::size_t block=64;
+        const auto changed=[&](std::size_t i) {
+            return std::memcmp(rows.data()+i,uploadedSurfaces_.data()+i,
+                std::min(block,rows.size()-i)*sizeof(EffectsRow))!=0;
+        };
+        // Bound the number of transfer commands for highly dynamic scenes.
+        unsigned runs=0;
+        for (std::size_t i=0;i<rows.size();) {
+            if (!changed(i)) { i+=block; continue; }
+            const std::size_t first=i;
+            if (++runs==8) i=rows.size();
+            else do { i+=block; } while (i<rows.size() && changed(i));
+            const auto data=rows.subspan(first,std::min(i,rows.size())-first);
+            if (!device_->write_buffer(effectsFrame_,first*sizeof(EffectsRow),std::as_bytes(data),error)) {
+                uploadedSurfaces_.clear();
+                return false;
+            }
+            std::copy(data.begin(),data.end(),uploadedSurfaces_.begin()+first);
+        }
+        return true;
+    }
+
     bool update_surface_records(const PlayerRenderView& view, const RenderEnvironment& environment, const CameraFrame& camera, std::string* error) {
         surfaceRecords_ = view.structuralFilm.has_value() || view.ground || !view.decals.empty() || !view.surfaceMarks.empty();
         surfaceRecords_ = surfaceRecords_ || traced_.on;
@@ -1882,7 +2021,7 @@ public:
         if (!effectsScene_.build(view, traced_.on ? traced_.environment : environment, sceneInstances_, options, error)) return false;
         for (std::size_t i = 0; i < draws_.size(); ++i) draws_[i].firstSurfaceRecord = effectsScene_.first_surface(i);
         device_->before_reuse();
-        if (!effects_buffer(effectsFrame_, effectsFrameBytes_, effectsScene_.frame(), "player surface records", error)) return false;
+        if (!upload_surface_records(error)) return false;
         if (effectsBulkRevision_ != effectsScene_.bulk_revision()) {
             const std::span<const EffectsRow> rows = effectsScene_.bulk();
             const std::size_t first = effectsScene_.bulk_first_new();
@@ -3726,7 +3865,8 @@ private:
         if (asset.deformation || asset.indices.size() <= 192U) return;
         const char* on = std::getenv("DVE_MESHLETS");
         const char* cull = std::getenv("DVE_GPU_CULL");
-        if (!on || (std::strcmp(on, "1") && std::strcmp(on,"dx")) || !cull || !std::strcmp(cull, "0")) return;
+        if ((!on && !automaticVisibility()) || (on && std::strcmp(on, "1") && std::strcmp(on,"dx")) ||
+            !cull || !std::strcmp(cull, "0")) return;
         std::vector<std::uint32_t> stamp(asset.vertices.size());
         mesh.meshlets.resize(asset.submeshes.size());
         std::uint32_t group = 0;
@@ -3791,7 +3931,8 @@ private:
         mesh.reordered = false;
         const char* backend = std::getenv("DVE_MESHLETS");
         const char* gpuCull = std::getenv("DVE_GPU_CULL");
-        if (backend && !std::strcmp(backend,"dx") && gpuCull && std::strcmp(gpuCull,"0") &&
+        if (((backend && !std::strcmp(backend,"dx")) || (!backend && automaticVisibility())) &&
+            gpuCull && std::strcmp(gpuCull,"0") &&
             !asset.deformation && asset.indices.size() > 192U) {
             const char* flag = std::getenv("DVE_MESHLET_CONES");
             const auto budget = cluster_budget(asset);
@@ -4210,14 +4351,14 @@ private:
         // The first draw reads the picture that it writes only where `help` is set, and then it writes the other one
         const rhi::BindGroupHandle plain = help ? cloudGroups_[0] : cloudGroups_[1];
         if (!help && !fades && !device_->write_buffer(cloudConstants_[1], 0U, std::as_bytes(std::span(&now, 1U)), error)) return false;
-        if (!device_->transition_texture(commands, depth_, ResourceState::DepthWrite, ResourceState::ShaderRead, error) || (timing && !device_->write_timestamp(commands, gpuTimestamps_, 0U, error))) return false;
+        if (!device_->transition_texture(commands, depth_, ResourceState::DepthWrite, ResourceState::ShaderRead, error) || (timing && !device_->write_timestamp(commands, gpuTimestamps_, 28U, error))) return false;
         const bool drawn = help ? draw(cloudWork_, {{cloudPipeline_, plain}}) && draw(cloudTexture_, {{cloudPipeline_, cloudGroups_[2]}})
                          : fades ? draw(cloudTexture_, {{cloudPipeline_, cloudGroups_[1]}, {cloudOverPipeline_, cloudGroups_[3]}}) : draw(cloudTexture_, {{cloudPipeline_, plain}});
-        if (!drawn || (timing && !device_->write_timestamp(commands, gpuTimestamps_, 1U, error)) || !device_->transition_texture(commands, depth_, ResourceState::ShaderRead, ResourceState::DepthWrite, error)) return false;
+        if (!drawn || (timing && !device_->write_timestamp(commands, gpuTimestamps_, 29U, error)) || !device_->transition_texture(commands, depth_, ResourceState::ShaderRead, ResourceState::DepthWrite, error)) return false;
         const auto fence = device_->submit(commands, error);
         if (!fence) return false;
         if (timing) {
-            if (!device_->wait(fence, error) || !resolve_timestamp_pair(0U, 1U, stats_.gpu.cloudMs, error)) return false;
+            if (!device_->wait(fence, error) || !resolve_timestamp_pair(28U, 29U, stats_.gpu.cloudMs, error)) return false;
             stats_.gpu.valid = true;
             recompute_gpu_total();
         }
@@ -4640,6 +4781,13 @@ private:
     std::unique_ptr<BakedShadowPass> bakedShadows_;
     std::unique_ptr<StencilShadowPass> stencilShadows_;
     bool usedHiZ_{}, usedDirectXMesh_{};
+    VisibilitySelector visibilitySelector_;
+    GiSelector giSelector_;
+    bool pendingGiCost_{};
+    static bool automaticVisibility() {
+        const auto* flag=std::getenv("DVE_GPU_CULL");
+        return flag && std::strcmp(flag,"auto")==0;
+    }
     std::unique_ptr<RayShadowPass> rayShadows_;
     std::vector<render::LivePolygonDraw> movingDraws_;
     rhi::TextureHandle planarDepth_; rhi::TextureViewHandle planarView_;
@@ -4837,6 +4985,7 @@ private:
     bool hybridPaths_{};
     std::vector<EffectsInstance> sceneInstances_;
     rhi::BufferHandle effectsFrame_, effectsBulk_;
+    std::vector<EffectsRow> uploadedSurfaces_;
     std::size_t effectsFrameBytes_{}, effectsBulkBytes_{};
     std::uint64_t effectsBulkRevision_{};
     bool surfaceRecords_{};

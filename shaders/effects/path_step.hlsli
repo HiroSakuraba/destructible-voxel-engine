@@ -1,6 +1,7 @@
         sLeaving = within[0];
 #ifdef DVE_TRANSPORT
-        bool sameRay=ShareCamera() && w.primary!=0;
+        bool firstContact=w.primary!=0;
+        bool sameRay=ShareCamera() && firstContact;
         w.primary=0;
         SceneHit hit;
         if (sameRay && secondPath) hit=cameraHit;
@@ -87,6 +88,9 @@
         const bool goesOn = depth < bounces;
         const DirectLobes lamps = LampLight(p.position, n, p.geometric, view, m, rng, goesOn, ni, nt);
         float3 lit = lamps.diffuse + lamps.specular;
+#ifdef DVE_TRANSPORT
+        float3 directDiffuse=lamps.diffuse;
+#endif
         if (gSun.w > 0.5F) {
             const Scattered s = EvaluateSurface(m, n, view, gSun.xyz, ni, nt);
             if (any(s.diffuse + s.specular > 0.0F)) {
@@ -102,10 +106,23 @@
 #endif
                 }
                 lit+=(s.diffuse+s.specular)*gSunLight.rgb*kPi*visibility*CloudsLeave(p.position);
+#ifdef DVE_TRANSPORT
+                if (Filtering() && !depth) directDiffuse+=s.diffuse*gSunLight.rgb*kPi*visibility*CloudsLeave(p.position);
+#endif
             }
         }
         sum += carried * lit;
 #ifdef DVE_TRANSPORT
+        if (Filtering() && firstContact && m.blend==kBlendOpaque && !Refracts(m)) {
+            primaryDiffuse=directDiffuse;
+            primaryTotal=sum;
+            if (!secondPath) {
+                receiverPos=p.position; receiverNormal=n; filterInstance=hit.instance;
+                filterSurface=p.surface; filterRoughness=saturate(m.roughness);
+                uint4 key=uint4(round(saturate(float4(m.baseColor,m.roughness))*255.F));
+                filterTint=key.x|(key.y<<8)|(key.z<<16)|(key.w<<24);
+            }
+        }
         if (depth == 0 && m.blend == kBlendOpaque && !Refracts(m) && m.roughness >= 0.4F && m.metallic < 0.1F) {
             // Only the first unmasked camera hit can use the shared GI.
             if (stopAtDirect && sameRay) { MotionCount(10); break; }
@@ -130,6 +147,9 @@
         if (!b.valid) break;
         const float sides = dot(p.geometric, view) * dot(p.geometric, b.direction);
         if (b.transmitted ? sides >= 0.0F : sides <= 0.0F) break;
+#ifdef DVE_TRANSPORT
+        if (Filtering() && !depth && !Enabled(8192)) primaryShare=saturate(b.diffuseShare);
+#endif
         carried *= b.weight;
         if (b.transmitted) {
             if (leaving) { inside[0] = inside[1]; inside[1] = kNoRow; within[0] = within[1]; within[1] = kNoInstance; }

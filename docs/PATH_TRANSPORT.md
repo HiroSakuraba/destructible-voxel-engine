@@ -20,6 +20,9 @@ The compute mode is intended for transport experiments. It replaces the effects 
 | 2048 | Share the deterministic camera intersection and opaque receiver sun visibility across samples. Disabled when compaction or sorting changes lane ownership. |
 | 4096 | Include 2048 and spend one indirect continuation on eligible receivers with trusted temporal GI. |
 | 8192 | Reserved for direct paths. Select with `--gi off` and positive path depth. |
+| 16384 | Motion-compensated diffuse and specular history and edge-aware spatial filtering. |
+| 32768 | With 16384, reduce the path count on stable pixels. |
+| 65536 | Probe selective continuation with temporal GI and two paths. Use 67644 for the supported tuned preset. |
 
 Add the values to combine them. For example, 12 enables hardware traversal and the lamp BVH. 60 adds both GI reuse passes. 2046 selects the original stack through sorting and leaves profiling off. `DVE_PATH_HYBRID=1` requests sparse surface grids in software voxel trees.
 
@@ -46,9 +49,27 @@ Use `DVE_TRANSPORT_MOTION_TIMING=1` with motion mode in a separate run for six r
 
 ## Reducing ray count
 
-Use two paths per pixel and compare against mask 60 (temporal and spatial GI). Mask 2108 shares identical work across the two samples and keeps both indirect continuations. Mask 4156 also allows a rough opaque first hit to skip the second continuation. Both samples still evaluate direct lighting. One fresh path supplies the new reservoir sample. The shader blends prior indirect light only after a valid positive temporal reconnection and a luminance check. History weight drops from 60% to 35% during object motion. Cuts, rejected histories, smooth surfaces, glass and metallic receivers retain both paths. This approximation can change individual pixels even if aggregate error improves. Cache, adaptive sampling, tile sorting and compaction disable continuation skipping.
+Use two paths per pixel and compare against mask 60 (temporal and spatial GI). Mask 2108 shares identical work across the two samples and keeps both indirect continuations. Mask 4156 also allows a rough opaque first hit to skip the second continuation. Both samples still evaluate direct lighting. One fresh path supplies the new reservoir sample. The shader blends prior indirect light only after a valid positive temporal reconnection and a luminance check. History weight drops from 60% to 35% during object motion. Cuts, rejected histories, smooth surfaces, glass and metallic receivers retain both paths. This approximation can change individual pixels even if aggregate error improves. Cache, legacy adaptive sampling (256), tile sorting and compaction disable continuation skipping.
 
 Set `DVE_TRANSPORT_SAVINGS=1` with the motion test above to select masks 60, 2108, 4156 and 4124. The last disables spatial reuse. In timing mode mask 60 brackets every measured run. In profile mode the final field of each `saved` line counts second continuations skipped. Count actual traversal calls separately on `transport` lines. In quality mode mask 12 at 64 paths provides the reference. Camera cuts, lamp edits and object changes must reject obsolete history.
+
+## Motion filtering and adaptive tracing
+
+Mask 18492 adds the filter to 2108. The first opaque hit supplies the diffuse and specular components of direct light. The sampled BSDF apportions indirect light, including the reservoir correction. The latter split is approximate. The shader reprojects a rigid hit through its preceding transform and camera and computes a pixel-space motion vector. It checks material tint, roughness, surface identity, normal and position. History is invalidated on cuts, light edits and incompatible geometry. Transparent, refractive and missed first hits bypass the filter. There is no per-vertex deformation history.
+
+Diffuse and specular light accumulate separately. Motion shortens history and smooth highlights have a tighter history limit. Bright history is bounded per lobe before variance estimation. A four-neighbor cross uses those variances, plane distance, normal and material tests. The filter adds 128 bytes per pixel plus transform storage over GI history, about 112.5 MiB at 720p. The shader disables filtering with the legacy cache, compaction, legacy adaptive and sorting bits.
+
+Masks 51228 and 53276 omit spatial reservoir reconnections. They use the spatial filter and temporal center instead. Starting with three accepted frames, stable rough pixels may take half the requested samples, with at least one fresh path and a rotating quarter at full budget. A change in luminance, high variance or motion above 12 pixels restores the full sample count. Mask 53276 also permits selective GI when the second path remains. These are approximate modes. Compare against 2108 for performance and a high-sample reference for image error.
+
+Mask 67644 times the GPU effects pass. After two warm-up frames, it uses eight shared, sixteen selective and eight shared samples. It requires a 2.5% median improvement to use selective GI and 1% to retain it on later evaluations. It retests every 240 frames. Both modes retain compatible reservoirs across switches. Without timestamps or with live GPU timings active it stays on shared visibility. Use `DVE_RENDER_AUDIT=1` to log decisions. The selector measures GPU cost and cannot guarantee an improvement in frame times when simulation or CPU submission dominates.
+
+Set `DVE_TRANSPORT_FILTER=1` with the camera motion benchmark to compare shared, reuse, filtered, adaptive and steady. Diagnostic `filter` lines contain mask, frame within the current history, accepted pixels, accepted pixels moving over half a pixel, and reduced-budget pixels. Use separate uninstrumented runs for timings.
+
+## Vulkan camera paths
+
+Camera rays determine their own visibility. The transport dispatch skips the raster guide images and their draws. For rigid opaque scenes with no additional colour or shadow consumers, a depth pass supplies coverage for composition. Glass, displacement, foliage and other effects can require the full scene pass. Frustum rejection affects raster depth preparation only. Offscreen geometry stays in the ray scene.
+
+The scene builder packs authored lights and emissive faces directly into the retained frame buffer, keeping their sampling order and avoiding a second copy of all the lights. The player compares surface records in 1 KiB blocks and uploads changed ranges, combining the tail after seven ranges. New buffers and size changes use a full upload. With GPU timestamps enabled, the player can submit transport before collecting the raster timestamps, then collect both after submission. Diagnostic counter readback can still force a wait.
 
 ## Direct lighting and raycast shadows
 
@@ -62,4 +83,4 @@ Use `--quality reference --gi off --ray-shadows --path-samples 2`. For Vulkan se
 | raysynapse | 1 | unset | D3D12 DXR reflections and shadow queries on raster primary hits |
 | raysynapse | 0 | unset | D3D12 raster with a separate raycast sun shadow pass |
 
-Vulkan direct paths suppress diffuse continuation, reservoir reuse and the extra raster shadow pass. RaySynapse has its own lighting model with a single reflection bounce. Its direct-only mode disables ambient and environment fill and uses the sky clear color. RaySynapse needs its staged shaders next to the executable. Use `DVE_RENDER_AUDIT=1` to verify the active adapter and ray technique in stderr. Set `DVE_GPU_CULL=1` for Vulkan raster and leave it off for full camera paths. Keep off-screen geometry available to reflections and shadows.
+Vulkan direct paths suppress diffuse continuation, reservoir reuse and the extra raster shadow pass. RaySynapse has its own lighting model with a single reflection bounce. Its direct-only mode disables ambient and environment fill. The background uses an atmospheric sky sample and approximate cloud coverage. DXR uses the scene shadow distance for ray reach. RaySynapse needs its staged shaders next to the executable. Use `DVE_RENDER_AUDIT=1` to verify the active adapter and ray technique in stderr. Set `DVE_GPU_CULL=1` for Vulkan raster and leave it off for full camera paths. Keep off-screen geometry available to reflections and shadows.

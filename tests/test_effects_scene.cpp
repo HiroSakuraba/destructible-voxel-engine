@@ -65,6 +65,36 @@ int main() {
     check(word(record(0), 0) == 1.0F, "first record is the glass");
     check(word(record(2), 0) == 0.8F && word(record(2), 1) == 0.1F, "the enclosed red keeps its own record, not the glass's");
     check(scene.light_count() > 0U, "the enclosed glowing red is a lamp");
+    // Grow and shrink the light range in the retained frame buffer. Authored
+    // area lights share the power distribution with voxel faces, but only
+    // authored lamps belong to the intersection tree.
+    {
+        EffectsScene packed;
+        auto settings = options;
+        settings.lampTree = true;
+        RenderEnvironment lit;
+        SceneLight quad;
+        quad.kind = SceneLightKind::Quad;
+        for (unsigned count : {1U, 257U, 0U, 3U}) {
+            lit.lights.assign(count, quad);
+            for (unsigned i = 0; i < count; ++i) lit.lights[i].positionMeters.x = static_cast<float>(i);
+            check(packed.build(view, lit, instances, settings, &error), "mixed emitter build");
+            const auto& rows = packed.frame();
+            const auto base = rows.at(1)[2], lamps = rows.at(1)[3];
+            check(lamps == count + scene.light_count() && rows.at(3)[3] == count, "authored and voxel lamp counts");
+            check(rows.at(2)[0] == base + 7U * lamps, "instances immediately follow packed lights");
+            check(rows.back()[2] + count + 1U == rows.size(), "lamp tree covers only authored quads");
+            float previous = 0;
+            for (unsigned i = 0; i < lamps; ++i) {
+                const auto at = base + 7U * i;
+                if (i < count) check(word(rows.at(at), 0) == static_cast<float>(i), "authored lamp order");
+                const float share = word(rows.at(at + 2U), 3);
+                check(share >= previous, "lamp CDF stays ordered");
+                previous = share;
+            }
+            check(previous == 1.0F, "lamp CDF includes the last emitter");
+        }
+    }
     const std::uint64_t revision = scene.bulk_revision();
     const std::uint64_t hash = asset.contentHash;
 

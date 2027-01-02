@@ -1,10 +1,11 @@
 # Image denoiser
 
-Ray-traced pictures with few light paths are grainy, and rasterised frames have jagged edges. DVE has three ways to deal with that:
+Ray-traced pictures with few light paths are grainy, and rasterised frames have jagged edges. Choose a filter for the active renderer.
 
 | Choice | What it does | Needs |
 |---|---|---|
 | `off` | nothing | |
+| `temporal` | motion-compensated filtering in the HDR resolve | RaySynapse player |
 | `simple` | DVE's own: a small filter for ray-traced crystals, mixing of frames in the Vulkan player | |
 | `intel` | Open Image Denoise 3, a trained network (Intel SYCL alpha) | the library below; Intel XMX |
 | `vulkan` | Open Image Denoise 3 via the `oidn3-vulkan` port | the library below; Vulkan 1.2 |
@@ -16,6 +17,16 @@ dve_player PROJECT --renderer vulkan --denoise intel --still --frames 8 --screen
 
 In code it is `dve::render::ImageDenoiser` (`dve/render/image_denoiser.hpp`): one picture with its colours and directions, or a
 sequence with depth and motion as well, which can also be enlarged up to three times.
+
+## RaySynapse temporal resolve
+
+Use `--renderer raysynapse --denoise temporal --aa off` for temporal ray sampling on a fixed pixel grid. The DXR shader writes the fraction of each HDR colour channel due to reflections and a roughness class into the unused coverage component of fully opaque lit pixels. Each fraction uses four bits. The paired resolve separates the lighting before tone mapping, filters only the reflection and adds the current direct lighting back. The split is approximate. It requires no new render targets, rays or CPU readbacks.
+
+Smooth and intermediate surfaces use a 3 by 3 window. Rough surfaces use 5 by 5. Taps are rejected by roughness class, motion and depth, then weighted by distance and direct colour. Motion vectors locate four previous-frame taps. Depth tests reject disocclusions and the neighbourhood variance limits history. Negative history depth marks a reflection-only sample so the combined lighting filter cannot read it as a full colour.
+
+The split is disabled for jittered samples, partial coverage and unlit draws. The existing combined filter handles eligible opaque samples without a split, including raster ray shadows. Blended pixels and sky use the normal resolve. The Vulkan path filter has separate diffuse and specular histories.
+
+Run `dve_player --benchmark rainbow --preset rs-dxr,rs-temporal --headless --resolution 720p` to compare captured frames with AA off. The temporal preset changes both sampling and filtering. For a camera cut or a cold start, allow history to build before comparing. Windowed screenshots replay one pose without its accumulated history.
 
 ## The library
 
@@ -87,3 +98,9 @@ Stills of the player, against 64 mixed frames (made with `simple`, which favours
 - The first picture takes some seconds longer, while the driver prepares the network.
 - In the player every frame is drawn three times and goes through main memory, so it is for stills and for judging the network, not
   for playing. Things that move by themselves (leaves in the wind) are not followed yet; the camera is.
+
+## Vulkan player integration assessment
+
+For the existing temporal path, enable AA and choose `--denoise vulkan`. The player reads the image and guides back to CPU memory, converts the colors, runs the denoiser and uploads the result. The player does not currently use the shared Vulkan command buffer path in `ImageDenoiser`. Test that path with device-local linear HDR and guides before considering a real-time default. The third-party [OIDN 3 Vulkan port](https://github.com/HiroSakuraba/oidn3-vulkan) and Intel's SYCL implementation are separate backends. See the [OIDN documentation](https://www.openimagedenoise.org/documentation.html) for the library's device and buffer APIs.
+
+[XeSS-SR](https://github.com/intel/xess/blob/main/doc/xess_sr_developer_guide_english.md) is a potential reconstruction stage after path denoising. DVE does not ship the SDK or runtime. For a Vulkan prototype, check the required device extensions before device creation, integrate the Vulkan SDK entry points and `libxess.dll` on Windows, and expose jitter, matching depth, motion vectors and camera-cut resets. The raster AA pass already writes previous screen coordinates into an RGBA16F texture. Check its validity mask, scale and jitter convention before converting to a velocity field. The path shader's internal reprojection is local to each hit. XeSS needs a bound velocity image in the selected convention and coverage of geometry outside that path. Validate exposure, moving silhouettes, disocclusions and thin highlights at equal output resolution. Measure the complete frame with native rendering, then with reduced input resolution and XeSS, before enabling this option.

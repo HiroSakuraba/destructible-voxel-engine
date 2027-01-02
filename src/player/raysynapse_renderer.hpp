@@ -6,7 +6,7 @@
 namespace dve::player {
 
 std::unique_ptr<IPlayerRenderer> make_raysynapse_renderer(
-    void* hwnd, std::filesystem::path shaderDirectory, bool vsync, bool antialias, bool capture,
+    void* hwnd, std::filesystem::path shaderDirectory, bool vsync, bool antialias, bool denoise, bool capture,
     std::span<const StreamPlacement> placements);
 
 } // namespace dve::player

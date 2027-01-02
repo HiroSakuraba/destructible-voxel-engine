@@ -490,7 +490,7 @@ bool EffectsScene::build(const PlayerRenderView& view, const RenderEnvironment& 
                          const EffectsSceneOptions& options, std::string* error) {
     ++call_;
     wanted_.clear(); firstSurface_.clear(); bent_.clear();
-    std::vector<EffectsRow> surfaces(kEffectsRowsPerSurface, EffectsRow{}), objects, decals, marks, lights, instanceRows, wears;   // surface 0: nothing special
+    std::vector<EffectsRow> surfaces(kEffectsRowsPerSurface, EffectsRow{}), objects, decals, marks, instanceRows, wears;   // surface 0: nothing special
     std::vector<std::size_t> worn;   // the rows of `surfaces` that point at a set of `wears`, in order
     struct Fix { std::vector<EffectsRow>* rows; std::size_t row, word; };   // where an index into wanted_ becomes a row of bulk_
     std::vector<Fix> fixes;
@@ -740,9 +740,32 @@ bool EffectsScene::build(const PlayerRenderView& view, const RenderEnvironment& 
     }
     for (const Fix& f : fixes) (*f.rows)[f.row][f.word] = placed_[wanted_[(*f.rows)[f.row][f.word]]];
 
+    std::vector<EffectsRow>& frameRows = frame_;
+    frameRows.assign(6U, {});
+    if (view.structuralFilm) {
+        for (const auto rgb:view.structuralFilm->reflection) {
+            if (!(rgb.x>=0 && rgb.x<=1 && rgb.y>=0 && rgb.y<=1 && rgb.z>=0 && rgb.z<=1)) {
+                if (error) *error="Invalid structural film reflectance";
+                return false;
+            }
+            frameRows.push_back(row(rgb,0.F));
+        }
+    }
+    const auto put = [&](const std::vector<EffectsRow>& rows) { const auto at = static_cast<std::uint32_t>(frameRows.size()); frameRows.insert(frameRows.end(), rows.begin(), rows.end()); return at; };
+    // Named offsets first: put() can grow frameRows, and frameRows[0] must not be taken before that
+    const std::uint32_t surfacesAt = put(surfaces), objectsAt = put(objects), decalsAt = put(decals);
+    const std::uint32_t wearsAt = put(wears);
+    worn_ = !worn.empty();
+    for (std::size_t i = 0; i < worn.size(); ++i) frameRows[surfacesAt + worn[i]][3] = static_cast<std::uint32_t>(wearsAt + i * 9U);
+    frameRows[0] = {surfacesAt, objectsAt, decalsAt, static_cast<std::uint32_t>(sorted.size())};
+    const std::uint32_t marksAt = put(marks), lightsAt = static_cast<std::uint32_t>(frameRows.size());
+
+    // Emissive meshes can generate tens of thousands of lights. Pack directly
+    // into the retained frame allocation. Use offsets until all appends finish.
     // Lamps, as src/render/scene_lighting.cpp lists them
-    lightCount_ = 0U;
     std::vector<double> power;
+    power.reserve(lightCount_);
+    lightCount_ = 0U;
     std::vector<std::array<float, 181>> profiles;
     double total = 0.0;
     struct Lamp { std::uint32_t kind{}; Float3 p{}, u{}, v{}, n{}, light{}; float inner{}, outer{}; bool both{}; std::uint32_t instance{kNone}, face{}, profile{kNone}; };
@@ -758,7 +781,7 @@ bool EffectsScene::build(const PlayerRenderView& view, const RenderEnvironment& 
         power.push_back(total);
         const std::array<EffectsRow, 7> r{row(l.p, l.kind | (l.both ? 16U : 0U)), row(l.u, area), row(l.v, 0.0F), row(n, static_cast<float>(weight)), row(l.light, l.instance),
                                           EffectsRow{bits(l.inner), bits(l.outer), l.profile, l.face}, EffectsRow{}};
-        lights.insert(lights.end(), r.begin(), r.end());
+        frameRows.insert(frameRows.end(), r.begin(), r.end());
         ++lightCount_;
     };
     std::uint32_t authored = 0U;
@@ -807,8 +830,8 @@ bool EffectsScene::build(const PlayerRenderView& view, const RenderEnvironment& 
             }
         }
         for (std::size_t i = 0; i < lightCount_; ++i) {   // running share of the light, and each lamp's own share
-            lights[i * 7U + 2U][3] = bits(static_cast<float>(power[i] / total));
-            lights[i * 7U + 3U][3] = bits(static_cast<float>((power[i] - (i > 0U ? power[i - 1U] : 0.0)) / total));
+            frameRows[lightsAt + i * 7U + 2U][3] = bits(static_cast<float>(power[i] / total));
+            frameRows[lightsAt + i * 7U + 3U][3] = bits(static_cast<float>((power[i] - (i > 0U ? power[i - 1U] : 0.0)) / total));
         }
     }
 
@@ -819,7 +842,7 @@ bool EffectsScene::build(const PlayerRenderView& view, const RenderEnvironment& 
     if (top.empty()) top = {row({1, 1, 1}, 0U), row({-1, -1, -1}, 0U)};
     std::vector<std::uint32_t> place_of(instances.size());
     for (std::size_t k = 0; k < order.size(); ++k) place_of[order[k]] = static_cast<std::uint32_t>(k);
-    for (std::size_t i = 0; i < lightCount_; ++i) if (std::uint32_t& at = lights[i * 7U + 4U][3]; at != kNone) at = place_of[at];
+    for (std::size_t i = 0; i < lightCount_; ++i) if (std::uint32_t& at = frameRows[lightsAt + i * 7U + 4U][3]; at != kNone) at = place_of[at];
     for (const std::uint32_t id : order) {
         const auto& m = instances[id].objectToWorld;
         for (std::size_t r = 0; r < 3U; ++r) instanceRows.push_back(row(m[r], m[r + 4U], m[r + 8U], m[r + 12U]));
@@ -830,35 +853,16 @@ bool EffectsScene::build(const PlayerRenderView& view, const RenderEnvironment& 
         instanceRows.push_back({static_cast<std::uint32_t>(instances[id].objectId & 0xFFFFFFFFU), instances[id].visible ? 1U : 0U, 0U, 0U});
     }
 
-    std::vector<EffectsRow>& f = frame_;
-    f.assign(6U, {});
-    if (view.structuralFilm) {
-        for (const auto rgb:view.structuralFilm->reflection) {
-            if (!(rgb.x>=0 && rgb.x<=1 && rgb.y>=0 && rgb.y<=1 && rgb.z>=0 && rgb.z<=1)) {
-                if (error) *error="Invalid structural film reflectance";
-                return false;
-            }
-            f.push_back(row(rgb,0.F));
-        }
-    }
-    const auto put = [&](const std::vector<EffectsRow>& rows) { const auto at = static_cast<std::uint32_t>(f.size()); f.insert(f.end(), rows.begin(), rows.end()); return at; };
-    // Named offsets first: put() can grow f, and f[0] must not be taken before that
-    const std::uint32_t surfacesAt = put(surfaces), objectsAt = put(objects), decalsAt = put(decals);
-    const std::uint32_t wearsAt = put(wears);
-    worn_ = !worn.empty();
-    for (std::size_t i = 0; i < worn.size(); ++i) f[surfacesAt + worn[i]][3] = static_cast<std::uint32_t>(wearsAt + i * 9U);
-    f[0] = {surfacesAt, objectsAt, decalsAt, static_cast<std::uint32_t>(sorted.size())};
-    const std::uint32_t marksAt = put(marks), lightsAt = put(lights);
-    f[1] = {marksAt, markCount, lightsAt, lightCount_};
+    frameRows[1] = {marksAt, markCount, lightsAt, lightCount_};
     const std::uint32_t instancesAt = put(instanceRows), topAt = put(top);
-    f[2] = {instancesAt, static_cast<std::uint32_t>(order.size()), topAt, seeThrough ? 1U : 0U};
+    frameRows[2] = {instancesAt, static_cast<std::uint32_t>(order.size()), topAt, seeThrough ? 1U : 0U};
     std::vector<EffectsRow> curves;
     for (const auto& p : profiles) for (std::size_t i = 0; i < p.size(); i += 4U) curves.push_back(row(p[i], i + 1U < p.size() ? p[i + 1U] : 0.0F, i + 2U < p.size() ? p[i + 2U] : 0.0F, i + 3U < p.size() ? p[i + 3U] : 0.0F));
     const std::uint32_t caustic = options.caustics && causticTriangles_ > 0U ? placed_.at(causticKey_) : 0U;
     const std::uint32_t curvesAt = put(curves);
-    f[3] = {caustic, caustic != 0U ? static_cast<std::uint32_t>(caustic + causticRows_.size() - static_cast<std::size_t>(causticTriangles_) * 4U) : 0U, curvesAt, authored};
-    f[4] = row(options.cameraPosition, environment.displacementTraceDistanceMeters);
-    f[5] = row(options.footprintPerMeter, static_cast<float>(total), causticCell_, 0.0F);
+    frameRows[3] = {caustic, caustic != 0U ? static_cast<std::uint32_t>(caustic + causticRows_.size() - static_cast<std::size_t>(causticTriangles_) * 4U) : 0U, curvesAt, authored};
+    frameRows[4] = row(options.cameraPosition, environment.displacementTraceDistanceMeters);
+    frameRows[5] = row(options.footprintPerMeter, static_cast<float>(total), causticCell_, 0.0F);
 
     // Reuse the frame storage buffer so the ground pass needs no extra descriptors.
     if (view.ground && !view.ground->cells.empty()) {
@@ -867,10 +871,10 @@ bool EffectsScene::build(const PlayerRenderView& view, const RenderEnvironment& 
         const auto pages = put(ground.pages);
         const auto cells = put(ground.cells);
         const auto tiles = put(ground.tiles);
-        f[5][3] = static_cast<std::uint32_t>(f.size());
-        f.push_back({table, pages, cells, tiles});
-        f.push_back(row(ground.blend,ground.seam.x,ground.seam.y,ground.seam.z));
-        f.push_back(row(ground.finish[0],ground.finish[1],ground.finish[2],ground.finish[3]));
+        frameRows[5][3] = static_cast<std::uint32_t>(frameRows.size());
+        frameRows.push_back({table, pages, cells, tiles});
+        frameRows.push_back(row(ground.blend,ground.seam.x,ground.seam.y,ground.seam.z));
+        frameRows.push_back(row(ground.finish[0],ground.finish[1],ground.finish[2],ground.finish[3]));
     }
 
     // Keep the power CDF in its original order. Only actual area lights have
@@ -879,7 +883,7 @@ bool EffectsScene::build(const PlayerRenderView& view, const RenderEnvironment& 
         std::vector<Box> boxes;
         std::vector<std::uint32_t> ids;
         for (unsigned i = 0; i < authored; ++i) {
-            const auto* light = lights.data() + i * 7U;
+            const auto* light = frameRows.data() + lightsAt + i * 7U;
             const unsigned kind = light[0][3] & 15U;
             if (kind < 2U) continue;
             const auto vec = [&](unsigned j) {
@@ -911,7 +915,7 @@ bool EffectsScene::build(const PlayerRenderView& view, const RenderEnvironment& 
         const auto count = static_cast<unsigned>(nodes.size()/2);
         if (count) thread(thread, 0U, count);
         const auto base = put(nodes), indices = put(refs);
-        f.push_back({base, count, indices, 0U});
+        frameRows.push_back({base, count, indices, 0U});
     }
 
     const auto old = [&](const auto& e) { return e.second.used + 120U < call_; };

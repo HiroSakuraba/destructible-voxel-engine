@@ -58,6 +58,7 @@ struct RtpPluginConfig {
     float         blastRadiusMeters{2.2F};
     std::size_t   wf1FaceResolution{32U};
     std::size_t   wf1RetainedHaarCoeffs{256U};
+    float         sootOpacity{1.F}; // extinction multiplier for both incident light and the camera
 };
 
 struct RtpPluginSyncReport {

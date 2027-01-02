@@ -18,6 +18,7 @@ namespace dve::player {
 using RtpFloat4 = std::array<float, 4>;
 
 // cbuffer RtpVolumeConstants in player_rtp_volume_ps.hlsl.
+inline constexpr unsigned kVolumeLights=12U; // up to four flame clusters plus eight scene lamps
 struct alignas(16) RtpVolumeConstants {
     std::array<float, 16> inverseViewProjection{};   // set by the Vulkan renderer
     RtpFloat4 cameraPosition{};      // xyz, w largest number of march steps
@@ -30,11 +31,12 @@ struct alignas(16) RtpVolumeConstants {
     RtpFloat4 sunRadiance{};         // sun colour x intensity (irradiance / pi)
     RtpFloat4 skyRadiance{};         // light from above and below, same convention as surfaces
     RtpFloat4 groundRadiance{};
-    std::array<RtpFloat4, rtp::kMaximumFlameLights> lightPositionRadius{};
-    std::array<RtpFloat4, rtp::kMaximumFlameLights> lightIntensity{};
+    std::array<RtpFloat4,kVolumeLights> lightPositionRadius{}, lightIntensity{}, lightAxis{};
+    RtpFloat4 cloudShade{}, cloudField{}, sunDirection{};
+    std::array<unsigned,4> tiles{}; // header, columns, particle base, count
     std::array<RtpFloat4, 96> blackbody{};
 };
-static_assert(sizeof(RtpVolumeConstants) == 1888U);
+static_assert(sizeof(RtpVolumeConstants) == 2400U);
 
 [[nodiscard]] RtpVolumeConstants make_rtp_volume_constants(const rtp::RtpVolumeView& volume,
                                                            const RenderEnvironment& environment);
@@ -42,6 +44,10 @@ static_assert(sizeof(RtpVolumeConstants) == 1888U);
 // Two words per cell for the GPU: half density | half flame << 16, then
 // unorm16 kelvin / 4096 | unorm8 sun << 16 | unorm8 sky << 24.
 void pack_rtp_volume_cells(const rtp::RtpVolumeView& volume, std::vector<std::uint32_t>& words);
+
+// Pack a front-to-back list for every occupied 16 by 16 screen tile.
+void append_rtp_particles(const rtp::RtpVolumeView&, const std::array<float,16>& viewProjection,
+                          unsigned width,unsigned height,RtpVolumeConstants&,std::vector<std::uint32_t>&);
 
 // Marches the volume over an HDR frame whose camera and depth are in units of metersPerUnit.
 // Returns the pixels changed.

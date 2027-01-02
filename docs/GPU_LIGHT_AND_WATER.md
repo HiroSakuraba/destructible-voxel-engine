@@ -1,5 +1,7 @@
 # Light, surfaces and water in the Vulkan player
 
+Use the [Foundry particle lab](PARTICLE_LAB.md) to compare scene lights, fire, smoke, spray and cloud shade.
+
 `dve_player PROJECT --renderer vulkan` draws the same scene lights, surface effects and water as the CPU player. Three
 tests render the same view with both and compare the pictures: `dve_player_lighting_tests`, `dve_player_surfaces_tests`
 and `dve_player_water_tests`. Set `DVE_PLAYER_SURFACES_DIR` to a folder to keep the pictures.

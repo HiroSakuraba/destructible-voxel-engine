@@ -2165,7 +2165,20 @@ public:
         }
         rtpFrame_ = (rtpFrame_ + 1U) % kRtpFrames;
         RtpFrame& frame = rtpFrames_[rtpFrame_];
-        const std::size_t bytes = volume.density.size() * 2U * sizeof(std::uint32_t);
+        RtpVolumeConstants constants = make_rtp_volume_constants(volume, environment);
+        constants.inverseViewProjection = invert(camera.viewProjection);
+        constants.cameraPosition[0] = camera.position.x;
+        constants.cameraPosition[1] = camera.position.y;
+        constants.cameraPosition[2] = camera.position.z;
+        constants.cloudShade=weather_.shade;
+        constants.cloudField=weather_.field;
+        const bool tiled=!volume.particles.empty();
+        const bool upload=tiled || frame.revision!=volume.revision || !volume.revision || !frame.cells;
+        if(upload) {
+            pack_rtp_volume_cells(volume,rtpWords_);
+            append_rtp_particles(volume,camera.viewProjection,width_,height_,constants,rtpWords_);
+        }
+        const std::size_t bytes=upload ? rtpWords_.size()*sizeof(std::uint32_t) : frame.cellBytes;
         if (!frame.constants) {
             frame.constants = device_->create_buffer({sizeof(RtpVolumeConstants), rhi::BufferUsage::Constant, rhi::MemoryDomain::Upload,
                                                       "player RTP volume constants", ResourceState::ShaderRead}, error);
@@ -2177,10 +2190,11 @@ public:
             if (frame.group) { (void)device_->destroy_bind_group(frame.group, &ignored); frame.group = {}; }
             if (frame.cells) (void)device_->destroy_buffer(frame.cells, &ignored);
             frame.cellBytes = 0U;
-            frame.cells = device_->create_buffer({bytes, rhi::BufferUsage::Storage, rhi::MemoryDomain::Upload,
+            const auto capacity=tiled ? bytes+bytes/2 : bytes;
+            frame.cells = device_->create_buffer({capacity, rhi::BufferUsage::Storage, rhi::MemoryDomain::Upload,
                                                   "player RTP volume cells", ResourceState::ShaderRead}, error);
             if (!frame.cells) return false;
-            frame.cellBytes = bytes;
+            frame.cellBytes = capacity;
             frame.revision = 0U;
         }
         if (!frame.group) {
@@ -2193,16 +2207,13 @@ public:
             frame.group = device_->create_bind_group(group, error);
             if (!frame.group) return false;
         }
-        if (frame.revision != volume.revision || volume.revision == 0U) {
-            pack_rtp_volume_cells(volume, rtpWords_);
-            if (!device_->write_buffer(frame.cells, 0U, std::as_bytes(std::span(rtpWords_)), error)) return false;
-            frame.revision = volume.revision;
+        if (upload) {
+            if (!device_->write_buffer(frame.cells,0U,std::as_bytes(std::span(rtpWords_)),error)) return false;
+            frame.revision=tiled ? 0U : volume.revision;
         }
-        RtpVolumeConstants constants = make_rtp_volume_constants(volume, environment);
-        constants.inverseViewProjection = invert(camera.viewProjection);
-        constants.cameraPosition[0] = camera.position.x;
-        constants.cameraPosition[1] = camera.position.y;
-        constants.cameraPosition[2] = camera.position.z;
+        if (frameIndex_==1 && std::getenv("DVE_RENDER_AUDIT"))
+            std::fprintf(stderr,"rtp lamps=%u particles=%u grid=%ux%ux%u cloudShade=%.3f\n",
+                constants.gridLights[3],constants.tiles[3],volume.gridX,volume.gridY,volume.gridZ,constants.cloudShade[3]);
         if (!device_->write_buffer(frame.constants, 0U, std::as_bytes(std::span(&constants, 1U)), error)) return false;
 
         const rhi::CommandListHandle commands = device_->begin_commands(rhi::QueueKind::Graphics, "player RTP volume", error);

@@ -2418,6 +2418,18 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
         add_executable(dve_render_finishes apps/dve_render_finishes.cpp)
         target_link_libraries(dve_render_finishes PRIVATE dve::player_runtime)
         add_executable(dve_player apps/dve_player.cpp apps/rainbow_benchmark.cpp)
+        if(DVE_ENABLE_RTP_PLUGIN AND TARGET dve_rhi_vulkan)
+            set(_lab_src "${CMAKE_CURRENT_SOURCE_DIR}/assets/particle_lab")
+            set(_lab_fire "${CMAKE_CURRENT_SOURCE_DIR}/assets/rtp_presets/110_Campfire.rtpp")
+            set_property(TARGET dve_player APPEND PROPERTY LINK_DEPENDS
+                "${_lab_fire}" "${_lab_src}/game.dvegame" "${_lab_src}/yard.dvoxscene.json" "${_lab_src}/game_settings.txt")
+            add_custom_command(TARGET dve_player POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_directory "${_lab_src}" "$<TARGET_FILE_DIR:dve_player>/particle_lab"
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_lab_fire}" "$<TARGET_FILE_DIR:dve_player>/particle_lab/"
+                VERBATIM)
+            install(DIRECTORY "${_lab_src}/" DESTINATION bin/particle_lab COMPONENT Runtime)
+            install(FILES "${_lab_fire}" DESTINATION bin/particle_lab COMPONENT Runtime)
+        endif()
         if(WIN32)
             target_sources(dve_player PRIVATE src/player/cycles/cycles_renderer.cpp)
             target_compile_definitions(dve_player PRIVATE DVE_PLAYER_HAVE_CYCLES=1)

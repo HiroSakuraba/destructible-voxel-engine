@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DVE · Foundry particle lighting</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:1120px;background:#10151a;color:#f1f3f4;font:16px/1.45 system-ui;padding:3vw}
+a{color:#9ae3ff}header,section,nav{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+h1{margin:.2em 0;font-size:clamp(26px,4vw,42px)}small,footer{color:#adbcc9}b{color:#ffbd79}figure{margin:16px 0;position:relative;background:#080a0c;aspect-ratio:16/9}
+img{display:block;width:100%}#top{position:absolute;inset:0}nav{justify-content:flex-start;margin:.7em 0}
+button,select{background:#1c2730;border:1px solid #42515b;color:inherit;border-radius:6px;padding:.5em .72em;font:inherit;cursor:pointer}
+button[aria-pressed=true]{color:#14212b;background:#aee6f6}button:hover{border-color:white}label{display:flex;gap:8px;align-items:center}
+input{accent-color:#ffbd79;flex:1;min-width:100px}footer{border-top:1px solid #42515b;padding-top:14px;margin-top:20px;font-size:.9em}
+</style>
+<header><div><small>DVE &nbsp; / &nbsp; VULKAN &nbsp; / &nbsp; PARTICLE LAB</small><h1>Foundry incident</h1></div><a href="timings.csv">Download timings</a></header>
+<section><span id="spec"></span><b id="stats"></b></section>
+<figure id="frame"><img id="back" alt="Comparison"><img id="top" alt="Selected scene"></figure>
+<section><label>Left <select id="compare"></select></label><input id="split" aria-label="Comparison divider" type="range" value="0"><span id="now"></span></section>
+<nav id="lighting" aria-label="Lighting"></nav>
+<nav id="effects" aria-label="Effects"></nav>
+<footer>Drag the divider to reveal the left image. Select a view below the slider to change the right image. The isolated effects use both light groups. The clouds view includes local mist. The yard keeps the same simulation running with every effect hidden.<p>Each time is the median after two warm-up frames. GPU covers the full frame. Frame time includes synchronous simulation, rendering and capture. A window runs the solver asynchronously. Short runs are useful for debugging and can vary with system load.</p><a id="raw">Full image</a> &nbsp; <a id="csv">Frame times</a> &nbsp; <a id="log">Player log</a></footer>
+<script>
+const data=/*ROWS*/, el=id=>document.getElementById(id);
+const names=['All lights','RTS view','Sun and sky','Fire and debris','Fixtures','Yard','Smoke','Fire','Embers','Coolant','Sparks','Ash','Clouds','Repeat'];
+el('spec').textContent=/*SPEC*/;
+function wipe(){el('top').style.clipPath='inset(0 0 0 '+el('split').value+'%)'}
+function select(i){
+ const r=data[i], s=r.Scene;
+ el('top').src=s+'.png'; el('now').textContent=names[i];
+ el('stats').textContent=r.Lamps+' local lights  ·  '+r.GPU_ms+' ms GPU  ·  '+r.Frame_ms+' ms frame';
+ el('raw').href=s+'.png'; el('csv').href=s+'.csv'; el('log').href=s+'.log';
+ document.querySelectorAll('button').forEach((b,n)=>b.setAttribute('aria-pressed',n===i));
+}
+data.forEach((r,i)=>{
+ const b=document.createElement('button');b.textContent=names[i];b.onclick=()=>select(i);
+ el(i<5?'lighting':'effects').append(b);
+ el('compare').add(new Option(names[i],r.Scene));
+});
+el('compare').onchange=()=>el('back').src=el('compare').value+'.png';
+el('split').oninput=wipe;el('compare').value='daylight';el('compare').onchange();wipe();select(0);
+</script>
+</html>

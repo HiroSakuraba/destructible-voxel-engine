@@ -56,6 +56,7 @@
 #if defined(DVE_ENABLE_RTP_PLUGIN)
 #include "dve/render/scene_voxel_grid.hpp"
 #include "dve/rtp_plugin.hpp"
+#include "particle_lab.hpp"
 #endif
 #include "dve/player/player_renderer.hpp"
 #if defined(DVE_PLAYER_HAVE_CYCLES)
@@ -238,6 +239,10 @@ window / rendering
   --placements FILE        load a Stream placement sidecar and its sibling .dmesh prototypes (Vulkan)
   --gi-rays N               vulkan: rays per texel for bounce GI (default 32; half-resolution texels,
                             accumulated over frames; more = smoother, slower)
+  --particle-lab            Vulkan foundry scene with RTP, sparks, embers, ash, coolant and clouds
+  --particle-overview       overhead RTS camera in Particle Lab
+  --particle-mask N         smoke 1, fire 2, embers 4, coolant 8, sparks 16, ash 32, clouds 64
+  --particle-lights N       0 sun/sky, 1 add fire/debris, 2 add scene lamps, 3 both (default)
   --rtp-preset PATH         play a RealTimeParticle (.rtpp) fire or smoke effect in the scene
   --rtp-at X,Y,Z            foot of the effect in world metres (default: the ground under the
                             point the camera looks at)
@@ -376,7 +381,7 @@ struct Options {
     std::optional<float> renderScale;
     std::uint32_t threads{0};
     CpuRenderQuality quality{CpuRenderQuality::Fast};
-    bool vulkan{};
+    bool vulkan{}, rendererGiven{};
     CausticMode caustics{CausticMode::Project};
     bool r3v{}, causticFog{}, beamEdit{}, gallery{};
     float inverseVoxelPixels{};
@@ -410,6 +415,8 @@ struct Options {
     std::filesystem::path frameTimes{};
     std::filesystem::path placements{};
     std::string aoMode{"screen"};   // vulkan: screen | voxel | off
+    bool particleLab{},particleOverview{};
+    unsigned particleMask{127},particleLights{3};
     std::filesystem::path rtpPreset{};
     std::string rtpQuality{"medium"};       // low | medium | high
     std::optional<Float3> rtpPosition;      // foot of the effect, world metres
@@ -537,6 +544,7 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
         } else if (argument == "--renderer") {
             if (!(v = value()) || (*v != "cpu" && *v != "vulkan" && *v != "raysynapse" && *v != "cycles"))
                 return bad("--renderer must be cpu, vulkan, raysynapse or cycles");
+            options.rendererGiven = true;
             options.cycles = *v == "cycles";
 #if !defined(DVE_PLAYER_HAVE_CYCLES)
             if (options.cycles) return bad("--renderer cycles needs a Windows build");
@@ -588,6 +596,17 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
             const unsigned long rays = std::strtoul(v->c_str(), &end, 10);
             if (end == v->c_str() || *end != '\0' || rays < 1UL || rays > 128UL) return bad("--gi-rays must be 1..128");
             options.giRays = static_cast<std::uint32_t>(rays);
+        } else if (argument=="--particle-lab" || argument=="--particle-overview") {
+            options.particleLab=true;
+            if(argument=="--particle-overview") options.particleOverview=true;
+        } else if (argument=="--particle-mask" || argument=="--particle-lights") {
+            if(!(v=value())) return bad("Expected a particle bit mask");
+            char* end=nullptr;
+            const auto bits=std::strtoul(v->c_str(),&end,10);
+            const bool lamps=argument=="--particle-lights";
+            if(end==v->c_str() || *end || bits>(lamps?3UL:127UL)) return bad("Invalid particle bit mask");
+            (lamps?options.particleLights:options.particleMask)=static_cast<unsigned>(bits);
+            options.particleLab=true;
         } else if (argument == "--rtp-preset") {
             if (!(v = value())) return bad("--rtp-preset needs a .rtpp path");
             options.rtpPreset = *v;
@@ -907,6 +926,18 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
             return bad("unknown argument '" + argument + "'");
         }
     }
+    if(options.particleLab) {
+#if defined(DVE_ENABLE_RTP_PLUGIN) && defined(DVE_PLAYER_HAVE_VULKAN)
+        if((options.rendererGiven && !options.vulkan) || options.cycles || options.raysynapse || options.content || options.gallery || !options.front.empty())
+            return bad("Particle Lab uses its own Vulkan project");
+        options.vulkan=true;
+        if(!options.qualityGiven) options.quality=CpuRenderQuality::Reference;
+        if(!options.rtpPosition) options.rtpPosition=Float3{-.85F,.12F,.05F};
+        if(!options.rtpHalfWidth) options.rtpHalfWidth=1.65F;
+#else
+        return bad("Particle Lab requires Vulkan and the RTP plugin");
+#endif
+    }
     if (options.headless && options.windowScreenshot) return bad("--window-screenshot needs a window");
     if (options.look && options.lookMake == LookMake::Film) { // what a look itself cannot ask for, unless something else was asked for
         if (!options.qualityGiven) options.quality = CpuRenderQuality::Balanced;
@@ -1086,7 +1117,9 @@ int run(int argc, char** argv, rainbow::Trial* trial = nullptr) {
 
     // --- Content ---------------------------------------------------------------------------
     std::filesystem::path location;
-    if (options.content) {
+    if(options.particleLab) {
+        location=executable_directory(!options.headless)/"particle_lab";
+    } else if (options.content) {
         location = *options.content;
     } else {
         const std::filesystem::path directory = executable_directory(!options.headless);
@@ -1155,18 +1188,22 @@ int run(int argc, char** argv, rainbow::Trial* trial = nullptr) {
     std::vector<dve::rtp::RtpCollider> rtpImpacts;
     bool rtpPlaced = false;
     Float3 rtpCenter{};
-    if (!options.rtpPreset.empty()) {
+    std::unique_ptr<ParticleLab> particleLab;
+    if(options.particleLab) particleLab=std::make_unique<ParticleLab>();
+    if (particleLab || !options.rtpPreset.empty()) {
         dve::rtp::RtpPluginConfig config;
         config.quality = options.rtpQuality == "low" ? dve::rtp::RtpVolumeQuality::Low
                        : options.rtpQuality == "high" ? dve::rtp::RtpVolumeQuality::High : dve::rtp::RtpVolumeQuality::Medium;
         config.loop = options.rtpLoop;
+        if(particleLab && options.rtpPreset.empty()) config.sootOpacity=12.F;
         config.workerSlabs = options.threads;
         // A window keeps its frame rate and shows the newest finished step; headless runs wait for
         // every step so their frames stay reproducible.
         config.asynchronous = !options.headless;
         rtpPlugin = std::make_unique<dve::rtp::RtpPlugin>(config);
-        if (!rtpPlugin->loadPreset(options.rtpPreset)) {
-            std::cerr << "dve_player: failed to load --rtp-preset: " << options.rtpPreset.string() << '\n';
+        const auto preset=options.rtpPreset.empty()?location/"110_Campfire.rtpp":options.rtpPreset;
+        if (!rtpPlugin->loadPreset(preset)) {
+            std::cerr << "dve_player: failed to load --rtp-preset: " << preset.string() << '\n';
             return kExitUsage;
         }
         if (options.rtpImpacts)
@@ -1640,6 +1677,9 @@ int run(int argc, char** argv, rainbow::Trial* trial = nullptr) {
         if (!options.bakedShadows.empty()) view.bakedShadowFolder = &options.bakedShadows;
         const double effectsSeconds = options.still ? options.at : deterministic ? static_cast<double>(framesRendered) * options.fixedDt
                                                                          : std::chrono::duration<double>(frameStart - effectsStart).count();
+#if defined(DVE_ENABLE_RTP_PLUGIN)
+        if(particleLab) particleLab->setView(view,effectsSeconds,options.particleMask,options.particleLights,options.particleOverview);
+#endif
         if (front) front->apply(view,effectsSeconds);
         if (options.freeCamera && !options.headless) {
             if (!cameraReady) {
@@ -1872,8 +1912,16 @@ int run(int argc, char** argv, rainbow::Trial* trial = nullptr) {
             rtpPlugin->setSunDirection(view.environment.sunDirection);
             for (const dve::rtp::RtpCollider& hit : rtpImpacts) rtpPlugin->triggerImpact(hit.center, hit.radius);
             rtpImpacts.clear();
-            rtpPlugin->tick(1.0F / 60.0F);
-            view.rtpVolume = &rtpPlugin->volumeView();
+            // Steady presets already warm up in RtpPlugin. Wait only for the
+            // first published volume when launching a window.
+            rtpPlugin->tick(particleLab && deterministic ? static_cast<float>(options.fixedDt) : 1.F/60.F);
+            if(particleLab && !framesRendered) rtpPlugin->finishPendingStep();
+            if(particleLab) {
+                particleLab->animate(view,rtpPlugin->volumeView(),effectsSeconds,options.particleMask,options.particleLights);
+                if(!framesRendered) std::fprintf(stderr,"particle-lab mask=%u lights=%u camera=%s particles=%zu smoke=%.4f temp=%.1f flameLights=%zu\n",
+                    options.particleMask,options.particleLights,options.particleOverview?"overview":"ground",
+                    view.rtpVolume->particles.size(),view.rtpVolume->maxSmoke,view.rtpVolume->maxTempK,view.rtpVolume->lights.size());
+            } else view.rtpVolume = &rtpPlugin->volumeView();
         }
 #endif
         if (options.hasFilm) view.structuralFilm=options.film;

@@ -555,7 +555,7 @@ void RtpPlugin::rebuildSimulation() {
     view.activeBricks = static_cast<std::uint32_t>(brickPool_.active_bricks().size());
     // Optical thickness is per metre, so a larger copy of an effect needs thinner gas to look alike.
     const float scale = style.halfWidth / half;
-    view.smokeExtinction = style.smokeExtinction * scale;
+    view.smokeExtinction = style.smokeExtinction * scale * std::clamp(config_.sootOpacity, 0.F, 64.F);
     view.flameExtinction = style.flameExtinction * scale;
     view.emissionScale = sim.burning ? style.emission : 0.0F;
     view.smokeAlbedo = style.albedo;

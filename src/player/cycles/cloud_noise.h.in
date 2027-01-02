@@ -1,0 +1,36 @@
+// Optional Cycles 5.3 oneAPI include overlay. Keep the original implementation
+// available for all noise inputs outside the DVE cloud material.
+#pragma once
+#define noise_fbm dve_generic_noise_fbm
+#include "@DVE_CYCLES_FBM_SOURCE@"
+#undef noise_fbm
+
+CCL_NAMESPACE_BEGIN
+
+template<typename T>
+ccl_device_inline float noise_fbm(T p, float detail, float roughness, float lacunarity, bool normalize)
+{
+  return dve_generic_noise_fbm(p, detail, roughness, lacunarity, normalize);
+}
+
+ccl_device_noinline float noise_fbm(float3 p, float detail, float roughness, float lacunarity, bool normalize)
+{
+  // Five octaves at frequencies 1..16. Below 100000 on every octave,
+  // snoise_3d's fmod is the identity and its precision correction is zero.
+  if (detail == 4.0f && roughness == 0.56f && lacunarity == 2.0f && normalize &&
+      fabsf(p.x) < 6250.f && fabsf(p.y) < 6250.f && fabsf(p.z) < 6250.f) {
+    float amp = 1.0f, total = 0.0f, sum = 0.0f;
+#pragma unroll
+    for (int i = 0; i < 5; ++i) {
+      const float3 q = float(1 << i) * p;
+      const float value = noise_scale3(perlin_3d(q.x, q.y, q.z));
+      sum += value * amp;
+      total += amp;
+      amp *= 0.56f;
+    }
+    return 0.5f * sum / total + 0.5f;
+  }
+  return dve_generic_noise_fbm(p, detail, roughness, lacunarity, normalize);
+}
+
+CCL_NAMESPACE_END

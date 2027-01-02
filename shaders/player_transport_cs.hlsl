@@ -47,6 +47,7 @@ static bool secondPath=false;
 static bool stopAtDirect=false;
 bool ShareCamera() { return Enabled(2048|4096) && !Enabled(128|1024); }
 void MotionCount(uint i) { if (Enabled(1)) InterlockedAdd(gData[i].y,1u); }
+#include "effects/path_filter.hlsli"
 struct Walk {
     float3 origin, direction, sum, carried, before;
     float reach, density, scale;
@@ -267,6 +268,9 @@ void main(uint3 tid:SV_DispatchThreadID, uint lane:SV_GroupIndex) {
         gData[prev].w!=kNoRow && asfloat(gData[prev+3].w)<0.0025F) take=max(1u,samples/2);
     const bool budget=Enabled(4096) && Enabled(16) && samples==2 &&
         !Enabled(64|128|256|1024) && valid;
+    bool filter=Filtering();
+    if (valid && filter) SaveTransforms(id);
+    float3 diffuseSum=0,firstShare=0;
     Walk first=(Walk)0;
     bool reuse=false;
     float3 resolved=0;
@@ -280,10 +284,26 @@ void main(uint3 tid:SV_DispatchThreadID, uint lane:SV_GroupIndex) {
         w.origin=w.before=gEye.xyz; w.direction=camera; w.reach=gGround.w*1.5F;
         w.carried=1; w.scale=1; w.delta=1; w.inside=kNoRow; w.within=kNoInstance;
         w.rng.state=(id*1973u+i*9277u+gRun.y*26699u)*0x9e3779b9u|1u;
+        primaryDiffuse=primaryTotal=primaryShare=0;
         w=RunPath(w,lane);
+        if (filter && valid) {
+            diffuseSum+=primaryDiffuse+max(0,w.sum-primaryTotal)*primaryShare;
+            if (!i) {
+                firstShare=primaryShare;
+                FindHistory(xy);
+                if (Enabled(32768) && samples>1 && StablePixel(w.sum,id)) {
+                    take=max(1u,samples/2);
+                    MotionCount(13);
+                }
+            }
+        }
         if (!i) {
             first=w;
-            if (budget) resolved=Resolve(first,first.sum,0,true,reuse);
+            if (budget) {
+                resolved=Resolve(first,first.sum,0,true,reuse);
+                // A one-sample budget already removed the second path.
+                if (take==1) reuse=false;
+            }
         }
         sum+=w.sum;
         second+=Luminance3(w.sum)*Luminance3(w.sum);
@@ -304,6 +324,14 @@ void main(uint3 tid:SV_DispatchThreadID, uint lane:SV_GroupIndex) {
         bool unused;
         color+=(Resolve(first,avg,variance,false,unused)-first.sum)/take;
     }
-    if (!id) gData[0].y=uint(gViewport.x);
+    if (filter) {
+        float3 diffuse=clamp(diffuseSum/take+(color-avg)*firstShare,0,max(0,color));
+        StoreFilter(id,diffuse,max(0,color-diffuse));
+    }
+    if (!id) {
+        gData[0].y=uint(gViewport.x);
+        gData[0].z=filter ? FilterRow(0,0) : 0;
+        gData[0].w=uint(gViewport.y);
+    }
     gData[16+id]=asuint(float4(color,1));
 }

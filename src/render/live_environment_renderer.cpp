@@ -778,6 +778,14 @@ bool record_live_environment_frame(rhi::IDevice& device,
             }
         }
         const std::uint64_t seenBy = seen_by(draw);
+        if (lookForHidden && !draw.shadowOnly && draw.instanceCount==1 && draw.dashrSubmeshIndices.empty()) {
+            ++stats.cameraTests;
+            if (!(seenBy & kSeenByCamera)) ++stats.cameraRejects;
+            if (frame.depthPrepassOnly && !(seenBy & kSeenByCamera)) {
+                stats.hiddenSubmeshes+=draw.asset->submeshes.size();
+                continue;
+            }
+        }
         for (std::uint32_t submeshIndex = 0U; submeshIndex < draw.asset->submeshes.size();
              ++submeshIndex) {
             const auto& submesh = draw.asset->submeshes[submeshIndex];
@@ -961,6 +969,7 @@ bool record_live_environment_frame(rhi::IDevice& device,
                 !bind_mesh(device, commands, *item.draw, error) ||
                 !device.draw_indexed(commands, item.submesh->indexCount, item.instances,
                                      item.submesh->firstIndex, 0, 0U, error)) return fail();
+            ++stats.materialDraws;
             stats.materialTriangles += static_cast<std::uint64_t>(item.submesh->indexCount / 3U) *
                                        item.instances;
         }
@@ -970,7 +979,7 @@ bool record_live_environment_frame(rhi::IDevice& device,
         if (wantTimestamps && !device.write_timestamp(commands, renderer.timestampPool, 1U, error)) return fail();
         const auto prepassSubmitted = device.submit(commands, error);
         if (!prepassSubmitted) return fail();
-        if (wantTimestamps) {
+        if (wantTimestamps && !frame.deferMainTiming) {
             std::array<std::uint64_t, 2> ticks{};
             if (!device.wait(prepassSubmitted, error) ||
                 !device.resolve_timestamps(renderer.timestampPool, 0U, ticks, error)) return fail();
@@ -1371,12 +1380,12 @@ bool record_live_environment_frame(rhi::IDevice& device,
     if (!submitted) return fail();
     maps_drawn();
     if (batches) {
-        const auto counts = renderer.visibility->submitted(eye,candidates,batches);
+        const auto counts = renderer.visibility->submitted(eye,candidates,batches,frame.sampleRejection,stats);
         stats.hizCandidates = counts.candidates;
         stats.hizRejected = counts.rejected;
         stats.hizRecovered = counts.recovered;
     }
-    if (wantTimestamps) {
+    if (wantTimestamps && !frame.deferMainTiming) {
         std::array<std::uint64_t, 2> ticks{};
         if (!device.wait(submitted, error) ||
             !device.resolve_timestamps(renderer.timestampPool, 0U, ticks, error)) return fail();

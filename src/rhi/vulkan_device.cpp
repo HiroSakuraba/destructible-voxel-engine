@@ -2099,7 +2099,10 @@ struct VulkanDevice::Impl {
     bool wait_flights(std::uint64_t value, std::string* error) {
         const Flight* last = nullptr; for (const Flight& f : flights) if (f.value <= value) last = &f;
         if (last == nullptr) return true;
+        const auto start = traceWaits ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
         const bool ok = check(fn.waitForFences(device, 1U, &last->fence, 1U, std::numeric_limits<std::uint64_t>::max()), "vkWaitForFences", error);
+        if (traceWaits) statistics.nativeFenceWaitNs += static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-start).count());
         finish_flights(last->value); // on a lost device too, or it would be waited for again
         return ok;
     }

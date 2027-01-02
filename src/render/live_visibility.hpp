@@ -201,13 +201,15 @@ public:
     }
 
     struct Counts { std::uint64_t candidates{}, rejected{}, recovered{}; };
-    Counts submitted(const Matrix& eye, std::span<const Candidate> list, std::uint32_t batches) {
+    Counts submitted(const Matrix& eye, std::span<const Candidate> list, std::uint32_t batches,
+                     bool sample, LiveEnvironmentFrameStats& stats) {
         previous = eye;
         history = true;
-        // Diagnostics only. No readback or fence wait on the normal frame
-        // path; exactly "1" opts in, so "=0" does not pay the stall either.
-        const char* stats = std::getenv("DVE_GPU_CULL_STATS");
-        if (!stats || std::strcmp(stats, "1") != 0) return {};
+        // Readback only for diagnostics (exactly "1", so "=0" does not pay
+        // the stall) or one unscored calibration frame.
+        const char* diagnose = std::getenv("DVE_GPU_CULL_STATS");
+        const bool print = diagnose && std::strcmp(diagnose, "1") == 0;
+        if (!sample && !print) return {};
         std::vector<std::uint32_t> data(words * list.size());
         if (!device.read_buffer(args,0,std::as_writable_bytes(std::span(data)),nullptr)) return {};
         unsigned kept=0, repaired=0, meshlets=0, visibleMeshlets=0, spheres=0, cones=0;
@@ -226,6 +228,9 @@ public:
                 visibleMeshlets += data[base + 6U * batch.count];
             }
         }
+        stats.indirectTests=static_cast<unsigned>(list.size());
+        stats.indirectRejects=stats.indirectTests-std::min(stats.indirectTests,kept);
+        if (!print) return {list.size(), list.size()-kept, repaired};
         if (meshlets) std::fprintf(stderr,"[meshlets] candidates=%u visible=%u rejected=%u sphere=%u cone=%u\n",
                                    meshlets,visibleMeshlets,meshlets-visibleMeshlets,spheres,cones);
         std::fprintf(stderr,"[Hi-Z] candidates=%zu batches=%u visible=%u rejected=%zu recovered=%u\n",

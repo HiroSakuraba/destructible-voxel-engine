@@ -249,6 +249,10 @@ struct PlayerBenchmarkInfo {
     // Transport mask and bounce budget actually dispatched on the last
     // frame (0 when no transport pass ran).
     std::uint32_t transport{}, bounces{};
+    // An automatic selector finished its measured comparison and chose.
+    // A preset that asked for one must not score on a silent fallback
+    // that never probed.
+    bool autoCulling{}, autoGi{};
 };
 
 class IPlayerRenderer {

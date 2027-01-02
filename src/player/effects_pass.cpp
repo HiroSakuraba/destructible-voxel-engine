@@ -52,6 +52,11 @@ bool EffectsPass::resize(std::uint32_t width, std::uint32_t height, std::string*
     return true;
 }
 
+bool EffectsPass::uses_transport(bool direct, bool indirect) {
+    // Strict mask parsing: garbage values count as unset, not as a path.
+    return direct || (indirect && transport_env_flags().has_value());
+}
+
 bool EffectsPass::record(const EffectsFrame& frame, std::string* error) {
     using rhi::ResourceState;
     const auto mode = transport_env_flags();
@@ -63,9 +68,11 @@ bool EffectsPass::record(const EffectsFrame& frame, std::string* error) {
     if (frame.scene && transportBlob &&
         (frame.directPaths || (mode && frame.constants.viewport[2] > 0))) {
         unsigned flags = mode.value_or(0U);
-        if (frame.directPaths) flags=(flags & (1U|2U|4U|8U|2048U)) | 8192U;
+        // Direct paths keep the filter bits; the GI probe bit needs
+        // indirect paths and is dropped here.
+        if (frame.directPaths) flags=(flags & (1U|2U|4U|8U|2048U|16384U|32768U)) | 8192U;
         lastTransportFlags_ = flags;
-        const bool recorded = transport_.record(frame, flags, views_, pictures_, error);
+        const bool recorded = transport_.record(frame, flags, error);
         if (!recorded) lastTransportFlags_ = 0U;
         return recorded;
     }

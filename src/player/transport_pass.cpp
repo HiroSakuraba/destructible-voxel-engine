@@ -54,6 +54,14 @@ bool only_motion(const std::vector<EffectsRow>& a,const std::vector<EffectsRow>&
     if (!std::equal(a.begin()+5,a.begin()+end,b.begin()+5) ||
         !std::equal(a.begin()+a[3][2],a.end(),b.begin()+a[3][2])) return false;
     const auto first=a[2][0], count=a[2][1];
+    // Most dynamic frames only change the transform rows. Avoid allocating
+    // an identity map unless the TLAS actually changed traversal order.
+    bool ordered=true;
+    for(unsigned i=0;i<count && ordered;++i) {
+        const auto at=first+5*i+3;
+        ordered=a[at]==b[at] && a[at+1]==b[at+1];
+    }
+    if (ordered) return true;
     std::map<unsigned,unsigned> bySurface;
     for(unsigned i=0;i<count;++i) {
         const auto at=static_cast<unsigned>(std::uint64_t(first)+5ULL*i+3ULL);
@@ -153,9 +161,7 @@ bool TransportPass::geometry(const EffectsScene& scene, std::string* error) {
     return true;
 }
 
-bool TransportPass::record(const EffectsFrame& f, unsigned flags,
-        const std::array<rhi::TextureViewHandle,4>& views,
-        const std::array<rhi::TextureHandle,4>& pictures, std::string* error) {
+bool TransportPass::record(const EffectsFrame& f, unsigned flags, std::string* error) {
     using namespace rhi;
     using B=BindingType;
     using S=ResourceState;
@@ -182,7 +188,7 @@ bool TransportPass::record(const EffectsFrame& f, unsigned flags,
         constexpr auto stage=ShaderStage::Compute;
         BindGroupLayoutDesc l;
         l.bindings={{0,B::UniformBuffer,stage}};
-        for(unsigned i=1;i<7;++i) l.bindings.push_back({i,B::SampledTexture,stage});
+        l.bindings.push_back({6,B::SampledTexture,stage});
         l.bindings.push_back({7,B::StorageBufferReadOnly,stage});
         l.bindings.push_back({8,B::StorageBufferReadOnly,stage});
         l.bindings.push_back({9,B::StorageBufferReadWrite,stage});
@@ -215,12 +221,19 @@ bool TransportPass::record(const EffectsFrame& f, unsigned flags,
     }
     // Keep the allocation stable through a benchmark. In ordinary play
     // traversal alone needs just the output image and the counter header.
-    const bool history=(flags&(16|32|64|256))!=0 || env_nonempty("DVE_TRANSPORT_BENCH_DIR");
-    const auto size=sizeof(EffectsRow)*(16ULL+(history ? 13ULL*w*h+98304 : 1ULL*w*h));
+    const bool filter=(flags&16384) && !(flags&(64|128|256|1024));
+    const bool history=filter || (flags&(16|32|64|256))!=0 || env_nonempty("DVE_TRANSPORT_BENCH_DIR");
+    const auto& header=f.scene->frame()[0];
+    const auto surfaces=(header[1]-header[0])/kEffectsRowsPerSurface;
+    const auto extra=filter ? 8ULL*w*h+6ULL*surfaces : 0ULL;
+    const auto size=sizeof(EffectsRow)*(16ULL+(history ? 13ULL*w*h+98304 : 1ULL*w*h)+extra);
     if (storage_ && storageBytes_ < size) {
         if (display_) device_.destroy_bind_group(display_);
         device_.destroy_buffer(storage_);
         storage_={}; display_={};
+        // The recreated buffer holds no history; never read reservoirs or
+        // filter banks from it as if the old contents survived.
+        frameNumber_=0; history_.clear();
     }
     if (!storage_) storageBytes_=size;
     if(!storage_) storage_=device_.create_buffer({size,BufferUsage::Storage|BufferUsage::CopySource|BufferUsage::CopyDestination,
@@ -231,14 +244,13 @@ bool TransportPass::record(const EffectsFrame& f, unsigned flags,
     if(!display_) {
         BindGroupDesc d;
         d.layout=image_;
-        d.entries={{0,storage_,{},0,size,{}}};
+        d.entries={{0,storage_,{},0,storageBytes_,{}}};
         display_=device_.create_bind_group(d,error);
         if(!display_) return false;
     }
     BindGroupDesc g;
     g.layout=layout;
-    g.entries={{0,constants_,{},0,sizeof(Settings),{}},{1,{},f.depthView,0,0,f.sampler}};
-    for(unsigned i=0;i<4;++i) g.entries.push_back({2+i,{},views[i],0,0,f.sampler});
+    g.entries={{0,constants_,{},0,sizeof(Settings),{}}};
     g.entries.push_back({6,{},f.skyCube,0,0,f.skySampler});
     g.entries.push_back({7,f.sceneFrame,{},0,f.sceneFrameBytes,{}});
     g.entries.push_back({8,f.sceneBulk,{},0,f.sceneBulkBytes,{}});
@@ -272,20 +284,17 @@ bool TransportPass::record(const EffectsFrame& f, unsigned flags,
     const bool resetHistory=edited || cut || (changed && !only_motion(rows,history_));
     if (resetHistory) frameNumber_=0;
     const unsigned state=frameNumber_==0 ? 0U : (changed || wind) ? 3U : moved ? 2U : 1U;
-    Settings settings{f.constants,{flags,frameNumber_,state,static_cast<unsigned>(rows.size()-1)},previousView_,previousEye_};
+    // Keep the history key independent of the per-frame trial decision.
+    const unsigned dispatchFlags=f.selectiveGI ? flags|4096U : flags;
+    Settings settings{f.constants,{dispatchFlags,frameNumber_,state,static_cast<unsigned>(rows.size()-1)},previousView_,previousEye_};
     if(!device_.write_buffer(constants_,0,std::as_bytes(std::span(&settings,1)),error)) return false;
     std::array<EffectsRow,16> counters{};
     if((flags&1) && !device_.write_buffer(storage_,0,std::as_bytes(std::span(counters)),error)) return false;
     const auto cmd=device_.begin_commands(QueueKind::Graphics,"transport",error);
     if(!cmd || (f.timing && !device_.write_timestamp(cmd,f.timing,0,error))) return false;
-    const auto transition=[&](bool begin) {
-        for(auto t:pictures)
-            if(!device_.transition_texture(cmd,t,begin?S::RenderTarget:S::ShaderRead,begin?S::ShaderRead:S::RenderTarget,error)) return false;
-        return device_.transition_texture(cmd,f.depth,begin?S::DepthWrite:S::ShaderRead,begin?S::ShaderRead:S::DepthWrite,error);
-    };
     RenderPassDesc pass;
     pass.colors.push_back({f.target,true,0,0,0,1});
-    if(!transition(true) || !device_.transition_buffer(cmd,storage_,S::ShaderRead,S::ShaderWrite,error) ||
+    if(!device_.transition_buffer(cmd,storage_,S::ShaderRead,S::ShaderWrite,error) ||
        !device_.bind_compute_bind_group(cmd,0,group_,error) || !device_.dispatch(cmd,pipeline,(w+7)/8,(h+7)/8,1,error) ||
        !device_.transition_buffer(cmd,storage_,S::ShaderWrite,S::ShaderRead,error) ||
        !device_.begin_render_pass(cmd,pass,error) || !device_.bind_graphics_pipeline(cmd,present_,error) ||
@@ -293,10 +302,13 @@ bool TransportPass::record(const EffectsFrame& f, unsigned flags,
        !device_.set_viewport(cmd,{0,0,static_cast<float>(w),static_cast<float>(h),0,1},error) ||
        !device_.set_scissor(cmd,{0,0,w,h},error) ||
        !device_.bind_index_buffer(cmd,f.triangleIndices,0,IndexFormat::Uint32,error) ||
-       !device_.draw_indexed(cmd,3,1,0,0,0,error) || !device_.end_render_pass(cmd,error) || !transition(false) ||
+       !device_.draw_indexed(cmd,3,1,0,0,0,error) || !device_.end_render_pass(cmd,error) ||
        (f.timing && !device_.write_timestamp(cmd,f.timing,1,error))) return false;
     auto fence=device_.submit(cmd,error);
-    if(!fence || ((f.timing || (flags&1)) && !device_.wait(fence,error))) return false;
+    // Deferred timing hands the fence to the caller; the profile counters
+    // still need the wait before their readback below.
+    if(!fence || (((f.timing && !f.timingFence) || (flags&1)) && !device_.wait(fence,error))) return false;
+    if (f.timingFence) *f.timingFence=fence;
     reuseAccepted_=0;
     if(flags&1) {
         if(!device_.read_buffer(storage_,0,std::as_writable_bytes(std::span(counters)),error)) return false;
@@ -322,6 +334,8 @@ bool TransportPass::record(const EffectsFrame& f, unsigned flags,
     previousForward_=f.constants.forward;
     previousView_=f.viewProjection;
     if (flags&1) std::fprintf(stderr,"saved,%u,%u,%u\n",flags,frameNumber_,counters[10][1]);
+    if ((flags&1) && filter) std::fprintf(stderr,"filter,%u,%u,%u,%u,%u\n",flags,frameNumber_,
+        counters[11][1],counters[12][1],counters[13][1]);
     ++frameNumber_;
     return true;
 }

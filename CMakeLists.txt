@@ -2308,7 +2308,7 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
                     list(APPEND _shader_headers "${CMAKE_CURRENT_SOURCE_DIR}/shaders/player_effects_ps.hlsl" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/player_transport_cs.hlsl")
                 endif()
                 if(_shader MATCHES "^player_(effects|transport)_")
-                    list(APPEND _shader_headers "${CMAKE_CURRENT_SOURCE_DIR}/shaders/effects/path_step.hlsli")
+                    list(APPEND _shader_headers "${CMAKE_CURRENT_SOURCE_DIR}/shaders/effects/path_step.hlsli" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/effects/path_filter.hlsli")
                     list(APPEND _shader_headers "${CMAKE_CURRENT_SOURCE_DIR}/shaders/effects/scene_rays.hlsli" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/effects/scene_bsdf.hlsli")
                 endif()
                 add_custom_command(OUTPUT "${_spv}"
@@ -2460,11 +2460,58 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
             find_package(PNG REQUIRED)
             target_sources(dve_player PRIVATE src/player/raysynapse_renderer.cpp)
             target_link_libraries(dve_player PRIVATE engine::device PNG::PNG)
+            if(DVE_BUILD_TESTS)
+                add_executable(dve_raysynapse_material_tests tests/test_raysynapse_material.cpp)
+                target_link_libraries(dve_raysynapse_material_tests PRIVATE dve::player_runtime engine::device)
+                add_test(NAME dve_raysynapse_material_tests COMMAND dve_raysynapse_material_tests)
+            endif()
             target_compile_definitions(dve_player PRIVATE DVE_PLAYER_HAVE_RAYSYNAPSE=1)
             engine_stage_pipeline(dve_player)
             engine_stage_photometric(dve_player)
             engine_stage_sky(dve_player)
             engine_stage_ray_shadows(dve_player)
+            # Build a DVE-only entry point against the selected SDK. The SDK
+            # checkout and its own staged programs remain unchanged.
+            # Honour the exact compiler the user named; a cached find_program
+            # result would silently keep a stale one after SLANGC changes.
+            if(SLANGC AND EXISTS "${SLANGC}")
+                set(DVE_RS_SLANGC "${SLANGC}")
+            else()
+                find_program(DVE_RS_SLANGC NAMES slangc)
+                if(NOT DVE_RS_SLANGC)
+                    message(FATAL_ERROR "RaySynapse needs slangc: pass -DSLANGC=<path to slangc> or put slangc on PATH")
+                endif()
+            endif()
+            set(_rs_shaders "${RAYSYNAPSE_ROOT}/engine/device/shaders")
+            set(_dve_ray "${CMAKE_CURRENT_BINARY_DIR}/dve-rs-ray.slang")
+            add_custom_command(OUTPUT "${_dve_ray}"
+                COMMAND "${CMAKE_COMMAND}" "-DSOURCE=${_rs_shaders}/transport.slang"
+                    "-DOUTPUT=${_dve_ray}" -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/RaySynapseTransport.cmake"
+                DEPENDS "${_rs_shaders}/transport.slang" cmake/RaySynapseTransport.cmake VERBATIM)
+            function(dve_rs_fragment name source entry)
+                set(out "${CMAKE_CURRENT_BINARY_DIR}/dve-rs-${name}.dxil")
+                add_custom_command(OUTPUT "${out}"
+                    COMMAND "${DVE_RS_SLANGC}" "${source}" -stage fragment -entry "${entry}"
+                        -target dxil -matrix-layout-column-major -O2 -profile sm_6_5
+                        -DPHOTOMETRIC=1 ${ARGN} -I "${RAYSYNAPSE_ROOT}"
+                        -I "${_rs_shaders}" -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
+                        -depfile "${out}.d" -o "${out}"
+                    # Explicit SDK includes too: the depfile only exists
+                    # after the first build, and a spelling mismatch in it
+                    # would otherwise leave stale DXIL.
+                    DEPENDS "${source}" shaders/raysynapse_reflection.slang
+                        "${_rs_shaders}/resolve.slang"
+                        "${_rs_shaders}/common/tonemap_curves.hlsli"
+                    DEPFILE "${out}.d" VERBATIM)
+                add_custom_target(dve_rs_${name} DEPENDS "${out}")
+                add_dependencies(dve_player dve_rs_${name})
+                set_property(TARGET dve_player APPEND PROPERTY LINK_DEPENDS "${out}")
+                add_custom_command(TARGET dve_player POST_BUILD
+                    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${out}"
+                        "$<TARGET_FILE_DIR:dve_player>/shaders/physical-${name}-ps.dxil")
+            endfunction()
+            dve_rs_fragment(ray "${_dve_ray}" psScene -DRAY=1)
+            dve_rs_fragment(resolve "${CMAKE_CURRENT_SOURCE_DIR}/shaders/raysynapse_resolve.slang" dveResolve)
             add_custom_command(TARGET dve_player POST_BUILD
                 COMMAND ${CMAKE_COMMAND} -E copy_if_different "${RAYSYNAPSE_ROOT}/LICENSE"
                         "$<TARGET_FILE_DIR:dve_player>/RaySynapse-LICENSE.txt")

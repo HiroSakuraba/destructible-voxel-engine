@@ -12,6 +12,8 @@
 // No Vulkan device, no presentation or no compiled shaders -> honest skip (77).
 #include "../src/player/env_switch.hpp"
 #include "dve_test_skip.hpp"
+#include "../src/player/visibility_selector.hpp"
+#include "../src/player/gi_selector.hpp"
 #include "dve/render/voxel_surface_mesher.hpp"
 
 #include <algorithm>
@@ -516,6 +518,21 @@ void check_transport_and_direct_paths() {
     require(gpu->render(view, &error) && gpu->present(&error), error);
     require(gpu->last_stats().transportFlags == 0U,
             "invalid DVE_TRANSPORT must leave the raster effects path");
+
+    // The filter/stable/GI-probe bits above 8191 are documented masks, not
+    // garbage: the tuned preset mask must dispatch as written.
+    set_transport("67644");
+    require(gpu->render(view, &error) && gpu->present(&error), error);
+    require(gpu->last_stats().transportFlags == 67644U,
+            "tuned transport mask 67644 was not dispatched");
+
+    // The reserved direct-paths bit and undocumented high bits stay unset.
+    for (const char* invalid : {"8192", "131072", "-1", "0x10"}) {
+        set_transport(invalid);
+        require(gpu->render(view, &error) && gpu->present(&error), error);
+        require(gpu->last_stats().transportFlags == 0U,
+                "reserved or undocumented DVE_TRANSPORT bits must stay unset");
+    }
 
     set_transport("");
     view.environment.globalIlluminationMode = GlobalIlluminationMode::Off;
@@ -1564,6 +1581,8 @@ int benchmark_transport(const std::filesystem::path& out) {
             const bool timing=env_is_one("DVE_TRANSPORT_MOTION_TIMING");
             const bool savings=env_is_one("DVE_TRANSPORT_SAVINGS");
             if (savings) modes={{"both",60},{"shared",2108},{"reuse",4156},{"temporalReuse",4124}};
+            const bool filter=env_is_one("DVE_TRANSPORT_FILTER");
+            if (filter) modes={{"shared",2108},{"reuse",4156},{"filtered",18492},{"adaptive",51228},{"steady",53276}};
             std::array<Rgba8Image,4> controls;
             const auto trial=[&](Trial test,int round,bool reference) {
                 const int mask=profile?(test.mask|1):test.mask;
@@ -1580,7 +1599,17 @@ int benchmark_transport(const std::filesystem::path& out) {
                     csv<<kind<<','<<test.name<<','<<mask<<','<<round<<','<<i<<','<<ms<<','<<wall<<std::endl;
                     if(!round && !profile && !timing && !reference && (i==0 || i==15 || i==32 || i==34)) {
                         auto& base=controls[i==0?0:i==15?1:i==32?2:3];
-                        if(savings) {
+                        if (filter) {
+                            if (test.mask==2108) base=*gpu->readback();
+                            else if (test.mask==18492) {
+                                if (i==15) require(base.pixels!=gpu->readback()->pixels,"filter inactive during motion");
+                                base=*gpu->readback();
+                            } else if (i!=15) {
+                                require(base.pixels==gpu->readback()->pixels,"adaptive tracing survived a reset");
+                            } else if (test.mask==51228) {
+                                require(base.pixels!=gpu->readback()->pixels,"adaptive variant inactive during motion");
+                            }
+                        } else if(savings) {
                             if(test.mask==60) base=*gpu->readback();
                             else if(test.mask==2108 || i!=15)
                                 require(base.pixels==gpu->readback()->pixels,"shared visibility or history reset changed image");
@@ -1610,7 +1639,7 @@ int benchmark_transport(const std::filesystem::path& out) {
                 }
                 continue;
             }
-            for(int round=0;round<(profile||smoke||savings?1:3);++round) {
+            for(int round=0;round<(profile||smoke||savings||filter?1:3);++round) {
                 for(auto test:modes) trial(test,round,false);
                 std::rotate(modes.begin(),modes.begin()+1,modes.end());
             }
@@ -1729,8 +1758,56 @@ int benchmark_paths(const std::filesystem::path& out) {
     return 0;
 }
 
+static void check_visibility_selection() {
+    for(double reduced : {1.05,.99,.80}) {
+        dve::player::GiSelector budget;
+        for(unsigned i=1;i<=34;++i) {
+            const bool cheap=budget.select(i,67644,640,360);
+            budget.record(cheap ? reduced : 1.);
+        }
+        require(!budget.probing() && budget.select(35,67644,640,360)==(reduced<.975),"wrong GI selection");
+        require(!budget.select(37,67644,640,360) && budget.probing(),"stale GI timings after cut");
+    }
+    using Selector=dve::player::VisibilitySelector;
+    for(unsigned count=2;count<=4;++count) {
+        Selector selector;
+        for(unsigned i=0;i<7*count;++i) {
+            const auto mode=selector.select(640,360,100,count>=3,count==4);
+            require(mode==i/7,"unavailable visibility mode or incomplete trial");
+            require(selector.sampleIndirect()==(mode>=Selector::HiZ && i%7==1),"unexpected stats readback");
+            selector.record(i%7<2 ? 100.0 : 5.0-static_cast<unsigned>(mode),100,25,200,100);
+        }
+        require(selector.select(640,360,100,count>=3,count==4)==count-1,"missed faster mode");
+        require(selector.select(640,360,2,true,true)==Selector::Direct,"tiny pass should draw directly");
+    }
+    Selector selector;
+    for(unsigned i=0;i<28;++i) {
+        auto mode=selector.select(640,360,50,true,true);
+        selector.record(mode==Selector::Direct ? 1. : mode==Selector::Frustum ? 1.3 : .94,50,1,50,0);
+    }
+    require(selector.winner()==Selector::Direct,"unjustified GPU culling with zero rejection");
+    for(unsigned i=0;i<240;++i) {
+        require(selector.select(640,360,50,true,true)==Selector::Direct,"lost incumbent");
+        selector.record(1.,0,0,0,0);
+    }
+    // The selector starts the next trial at the next frame boundary.
+    require(selector.select(640,360,50,true,true)==Selector::Direct && selector.probing(),
+            "periodic recalibration missing");
+    for(unsigned i=0;i<28;++i) {
+        const auto mode=selector.select(640,360,50,true,true);
+        selector.record(mode==Selector::Frustum ? 1. : mode==Selector::Direct ? 2. : .1,50,25,0,0);
+    }
+    require(selector.winner()==Selector::Frustum,"unavailable indirect modes must not win");
+    for(unsigned i=0;i<48;++i) {
+        selector.select(640,360,50,true,true);
+        selector.record(1.,50,0,0,0);
+    }
+    require(selector.probing(),"persistent visibility change did not trigger recalibration");
+}
+
 int main() {
     try {
+        check_visibility_selection();
         if(const char* dir=std::getenv("DVE_TRANSPORT_BENCH_DIR"); dir && *dir) return benchmark_transport(dir);
         if (const char* dir = std::getenv("DVE_PATH_BENCH_DIR"); dir && *dir) return benchmark_paths(dir);
         return run();

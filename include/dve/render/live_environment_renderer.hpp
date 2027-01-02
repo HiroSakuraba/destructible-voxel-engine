@@ -311,6 +311,9 @@ struct LiveEnvironmentFrameDesc {
     // True when another pass replaces what lies behind glass afterwards: clear materials are then drawn like others.
     bool glassReplacedLater{false};
     bool measureGpuTimestamps{false};
+    // The caller will resolve timestampPool after a later submission on the same queue.
+    bool deferMainTiming{};
+    bool sampleRejection{}; // sample once per indirect mode during calibration warm-up
     // Optional; null draws exactly what was drawn without it.
     LiveExtraGeometry* extraGeometry{};
     // The depth target already holds this frame's opaque depth, extra geometry included.
@@ -327,6 +330,7 @@ struct LiveEnvironmentFrameDesc {
 };
 
 struct LiveEnvironmentFrameStats {
+    std::uint32_t cameraTests{}, cameraRejects{}, indirectTests{}, indirectRejects{};
     std::uint64_t skyboxDraws{};
     std::uint64_t materialDraws{};
     std::uint64_t clearGlassDraws{};

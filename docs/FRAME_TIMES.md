@@ -8,9 +8,11 @@ every frame:
 | `frame_ms` | drawing the frame; the game tick before it is `step_ms` |
 | `render_ms` | the renderer's part, waiting for the graphics card included |
 | `gpu_ms` | the graphics card's own time; needs `DVE_GPU_TIMESTAMPS=1`, else 0 |
-| `object_draws`, `shadow_draws` | draw calls of polygon and voxel objects in the main picture and in the ordinary shadow maps. Not counted: plants, clear crystals and gems, water, effects, lamps' and virtual shadow maps, stencil volumes, depth passes and full-screen passes |
+| `object_draws`, `shadow_draws` | draw calls of polygon and voxel objects in the main picture and in the ordinary shadow maps. Not counted: plants, clear crystals and gems, water, effects, lamps' and virtual shadow maps, stencil volumes, auxiliary depth passes and full-screen passes. When camera rays replace the main colour pass, `object_draws` counts its depth draws |
 | `hidden_surfaces` | surfaces left out because neither the camera nor a shadow map sees them |
 | `uploaded_bytes`, `submissions` | what was sent to the card, and how often |
+
+With `DVE_FRAME_TRACE=1` and `DVE_CPU_PROFILE=1`, each `render-stages` line reports six elapsed times in milliseconds. They cover initial preparation, surface records, remaining setup, live scene recording and submission, traced effects, then postprocessing and remaining waits. These intervals include any blocking driver calls. GPU timestamps can overlap them. Fence timing also includes waits when reusing in-flight resources.
 
 Leave out the first 20 frames or so: they load things. Compare medians, a few runs each, and in turns. The card slows its
 clock when it has little to do, so the same work can show 2 ms or 13 ms in `gpu_ms`; `render_ms` and `frame_ms` are the

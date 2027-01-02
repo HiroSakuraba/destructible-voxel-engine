@@ -933,7 +933,7 @@ bool migrate_v1_to_v2(SaveGameDocument& document, std::string* error) {
 
 } // namespace
 
-[[nodiscard]] std::uint64_t material_entry_limit(
+[[nodiscard]] static std::uint64_t material_entry_limit(
     const GameSaveLimits& limits, std::uint32_t factor = 1U) noexcept {
     return static_cast<std::uint64_t>(limits.maximumObjects) *
            static_cast<std::uint64_t>(limits.maximumMaterialsPerObject) *
@@ -2180,7 +2180,7 @@ std::optional<GameSaveData> GameSaveCodec::from_document(const SaveGameDocument&
 
     if(const auto* bytes=section(kMaterialSurfaceDetailSection)){
         Reader r(*bytes,kMaterialSurfaceDetailSection,limits_);std::uint32_t count{};
-        if(!r.count(count,limits_.maximumObjects*limits_.maximumMaterialsPerObject,"surface-detail entry"))return corrupt(r);
+        if(!r.count(count,material_entry_limit(limits_),"surface-detail entry"))return corrupt(r);
         std::set<std::pair<GameObjectId,std::uint32_t>> seen;
         for(std::uint32_t i=0;i<count;++i){GameObjectId id{};std::uint32_t index{};std::uint8_t pattern{},space{};MaterialSurfaceDetail d;
             if(!(r.u64(id)&&r.u32(index)&&r.u8(pattern)&&r.u8(space)&&r.u32(d.seed)))return corrupt(r);

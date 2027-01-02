@@ -97,6 +97,7 @@ struct PlayerRenderView {
     std::uint64_t localProbeRevision{};
     bool polygonFrustumCulling{true};
     float polygonLodBias{};
+    std::uint32_t textureBudgetMiB{1024};
     // Optional local media supplied by the scene owner, in metre space.
     std::span<const render::CpuFogVolume> fogVolumes{};
     render::CpuFogSettings fogSettings{};

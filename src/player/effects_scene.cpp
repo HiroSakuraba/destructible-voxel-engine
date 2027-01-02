@@ -1,6 +1,7 @@
 #include "effects_scene.hpp"
 #include "env_switch.hpp"
 #include "polygon_clusters.hpp"
+#include "virtual_transport.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -210,11 +211,31 @@ bool material_needs_surface_record(const VoxelMaterialDefinition& m) noexcept {
     return material_has_sheen(m) || material_has_iridescence(m) || m.textureAntiTiling > 0.0F || material_has_displacement(m) || material_has_wear(m);
 }
 
-const EffectsScene::Tree& EffectsScene::tree(const EffectsInstance& in, std::uint64_t& key, bool hybrid, bool meshlets) {
+const EffectsScene::Tree& EffectsScene::tree(const EffectsInstance& in, std::uint64_t& key, bool hybrid, bool meshlets, unsigned lod, const EffectsSceneOptions& options) {
     const CookedPolygonAsset& asset = *in.asset;
     // Inside a solid voxel object the ordinary mesh has no faces between glass and what it touches
     const bool inner = in.object != nullptr && in.object->voxels != nullptr && refracts(asset.materials);
+    if (inner || asset.deformation || meshlets || (!in.object && asset.indices.size()<384) || std::any_of(asset.materials.begin(),asset.materials.end(),
+            [](const auto& m){return peak(emitted(m))>0 || material_is_refractive(m) || m.blendMode!=MaterialBlendMode::Opaque;})) lod=0;
     key = polygon_geometry_key(asset);
+    if (lod) {
+        if (const auto cap=env_unsigned("DVE_VIRTUAL_LOD_LEVELS"))
+            lod=std::min(lod,static_cast<unsigned>(std::min(*cap,1024UL)));
+    }
+    Float3 eye{};
+    if(lod && in.object) lod=std::min(lod,2U);
+    if(lod && !in.object) {
+        // Invert the rigid object transform. Quantize the eye to a two
+        // metre cell to avoid rebuilding a tree on every camera step.
+        const auto delta=subtract(options.cameraPosition,place(in.objectToWorld,{},1.F));
+        const auto coord=[&](unsigned i) {
+            const auto& m=in.objectToWorld;
+            return 2.F*std::round(dot(delta,{m[i],m[i+1],m[i+2]})*.5F);
+        };
+        eye={coord(0),coord(4),coord(8)};
+        for(float f:{eye.x,eye.y,eye.z,options.footprintPerMeter}) key=mix(key,bits(f));
+    }
+    if (lod) key=mix(key,0x4c4f4400U+lod);
     if (hybrid) key = mix(key, 0x48594252U);
     const auto budget = meshlets ? cluster_budget(asset) : ClusterBudget{};
     const auto clusterKey = 0x4D530000U | (budget.vertices << 8U) | budget.triangles;
@@ -329,6 +350,85 @@ const EffectsScene::Tree& EffectsScene::tree(const EffectsInstance& in, std::uin
     }
     // Emissive faces are sampled by cumulative weight in traversal order.
     // Keep their order stable so a fixed random seed selects the same lamps.
+    if (lod && !faces.empty()) {
+        // Build binary parents from edge-adjacent axis-aligned quad meshlets.
+        // A polygon pair must have the same packed attributes at all six corners.
+        // Preserve the original diagonal convention and winding. No cracks may
+        // be bridged by tolerance or by material-only simplification.
+        const auto original=faces.size();
+        auto leaves=std::move(faces);
+        faces.clear(); boxes.clear();
+        const auto equal=[](Float3 a,Float3 b){return a.x==b.x && a.y==b.y && a.z==b.z;};
+        const auto axial=[](Float3 v){return (v.x!=0)+(v.y!=0)+(v.z!=0)==1;};
+        std::vector<Face> level;
+        for (std::size_t i=0;i<leaves.size();++i) {
+            Face f=leaves[i];
+            if (!(f.meta&1)) {
+                if (i+1==leaves.size()) {keep(f);continue;}
+                const Face& g=leaves[i+1];
+                const auto same=[&](const Face& piece){
+                    for (unsigned j=0;j<3;++j) if (t.corners[piece.corners+j]!=t.corners[f.corners]) return false;
+                    return true;
+                };
+                if (f.meta!=g.meta || !equal(f.v,g.v) || !equal(f.b,g.a) ||
+                    !equal(add(f.a,g.b),f.b) || !same(f) || !same(g) ||
+                    !axial(f.a) || !axial(g.b) || dot(f.a,g.b)!=0) {keep(f);continue;}
+                f.b=g.b;
+                ++i;
+            }
+            if (axial(f.a) && axial(f.b) && dot(f.a,f.b)==0) level.push_back(f);
+            else keep(f);
+        }
+        // Alternating axes generate increasingly large rectangular parents.
+        for(unsigned depth=0;depth<lod;++depth) {
+            using Key=std::array<unsigned,14>;
+            const auto keyFor=[&](Face f,Float3 origin) -> Key {
+                const auto c=(f.meta&1)?EffectsRow{}:t.corners[f.corners];
+                return {bits(origin.x),bits(origin.y),bits(origin.z),bits(f.a.x),bits(f.a.y),bits(f.a.z),
+                    bits(f.b.x),bits(f.b.y),bits(f.b.z),f.meta,c[0],c[1],c[2],c[3]};
+            };
+            std::map<Key,std::size_t> lookup;
+            std::vector<bool> used(level.size());
+            for(std::size_t i=0;i<level.size();++i) lookup.emplace(keyFor(level[i],level[i].v),i);
+            std::vector<Face> parents;
+            for(std::size_t i=0;i<level.size();++i) if(!used[i]) {
+                Face f=level[i];
+                auto& edge=depth%2 ? f.b : f.a;
+                const auto next=add(f.v,edge);
+                const auto match=lookup.find(keyFor(f,next));
+                used[i]=true;
+                const auto toEye=subtract(eye,next);
+                const float pixels=16.F*options.footprintPerMeter;
+                const bool small=in.object || 4.F*dot(edge,edge)<=pixels*pixels*dot(toEye,toEye);
+                if(small && match!=lookup.end() && !used[match->second] &&
+                   equal(subtract(next,f.v),edge) && equal(add(next,edge),add(f.v,add(edge,edge)))) {
+                    used[match->second]=true;
+                    edge=add(edge,edge);
+                }
+                parents.push_back(f);
+            }
+            level.swap(parents);
+        }
+        for(const auto& f:level) {
+            if(f.meta&1) keep(f);
+            else {
+                keep({f.v,f.a,add(f.a,f.b),f.meta,f.corners});
+                keep({f.v,add(f.a,f.b),f.b,f.meta,f.corners});
+            }
+        }
+        if(!t.corners.empty()) {
+            std::vector<EffectsRow> compact;
+            compact.reserve(faces.size()*3);
+            for(auto& face:faces) {
+                const auto first=t.corners.begin()+face.corners;
+                face.corners=static_cast<unsigned>(compact.size());
+                compact.insert(compact.end(),first,first+3);
+            }
+            t.corners.swap(compact);
+        }
+        if(env_is_one("DVE_RENDER_AUDIT"))
+            std::fprintf(stderr,"virtual lod=%u faces=%zu retained=%zu\n",lod,original,faces.size());
+    }
     const bool tighten = meshlets && std::none_of(asset.materials.begin(), asset.materials.end(),
         [](const auto& m) { return peak(emitted(m)) > 0.0F; });
     const std::vector<std::uint32_t> order = build_tree(boxes, t.nodes, hybrid ? 6U : 4U, hybrid, tighten);
@@ -630,8 +730,13 @@ bool EffectsScene::build(const PlayerRenderView& view, const RenderEnvironment& 
         surfaceMaterials.push_back(std::move(materialsHere));
         if (options.rays) {
             std::uint64_t key{};
+            // Only exact planar replacements are allowed, even in distant clusters.
+            const auto delta=subtract(place(in.objectToWorld,{},1.F),options.cameraPosition);
+            const float footprint=std::sqrt(dot(delta,delta))*options.footprintPerMeter;
+            const unsigned lod=(virtual_features() & PlanarLod) ?
+                (footprint>.04F ? 6U : footprint>.012F ? 4U : footprint>.003F ? 2U : 0U) : 0U;
             const Tree& t = tree(in, key, options.hybrid && in.object != nullptr,
-                                 options.meshlets && !in.object && asset.indices.size() >= 96U);
+                                 options.meshlets && !in.object && asset.indices.size() >= 96U,lod,options);
             treeKeys.push_back(key);
             Box box;
             if (!t.triangles.empty())
@@ -661,6 +766,23 @@ bool EffectsScene::build(const PlayerRenderView& view, const RenderEnvironment& 
         ++markCount;
     }
 
+    // Follow source identity independently of camera-dependent packing.
+    // A representation change must not restart the sampling pattern in
+    // stateless transport. History-based algorithms still invalidate normally.
+    lodOnly_=false;
+    if ((virtual_features() & PlanarLod) && options.rays) {
+        std::vector<std::uint64_t> sources;
+        for(const auto& in:instances) {
+            sources.push_back(in.objectId);
+            sources.push_back(polygon_geometry_key(*in.asset));
+            sources.push_back(in.asset->contentHash);
+            sources.push_back(in.object && in.object->voxels ? in.object->voxels->revision() : 0U);
+        }
+        sources.insert(sources.end(),wanted_.begin(),wanted_.end());
+        lodOnly_=sources==lastSources_ && treeKeys!=lastTrees_;
+        lastSources_=std::move(sources);
+        lastTrees_=treeKeys;
+    }
     // Bulk rows: what is new goes at the end, so a small change (digits on a screen, one broken wall) does not
     // send the whole scene again. Laid out afresh once enough unwanted rows have piled up.
     std::vector<std::uint64_t> layout;
@@ -852,7 +974,7 @@ bool EffectsScene::build(const PlayerRenderView& view, const RenderEnvironment& 
         const std::uint32_t at = placed_.at(mix(treeKeys[id], 1U));
         const auto triangles = static_cast<std::uint32_t>(at + t.nodes.size());
         instanceRows.push_back({at, triangles, static_cast<std::uint32_t>(triangles + t.triangles.size()), firstSurface_[id]});
-        instanceRows.push_back({static_cast<std::uint32_t>(instances[id].objectId & 0xFFFFFFFFU), instances[id].visible ? 1U : 0U, 0U, 0U});
+        instanceRows.push_back({static_cast<std::uint32_t>(instances[id].objectId & 0xFFFFFFFFU), instances[id].visible ? 1U : 0U, (virtual_features() & VoxelPages) && instances[id].object ? 1U : 0U, 0U});
     }
 
     frameRows[1] = {marksAt, markCount, lightsAt, lightCount_};

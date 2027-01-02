@@ -65,6 +65,45 @@ inline float cloud_steps_setting(const EditorSettingsRegistry& registry) {
 inline ui::GameSettings polygon_game_settings(const EditorSettingsRegistry& registry,
                                               ui::GameSettings settings = {}) {
     const RuntimeSettingsReader s(registry);
+    auto configured = [&](std::string_view id) {
+        return registry.has_override(SettingScope::Project,id) || registry.has_override(SettingScope::User,id)
+            || registry.has_override(SettingScope::Session,id);
+    };
+    if (configured("render.resolution_profile")) {
+        settings.resolutionProfile=s.get<std::string>("render.resolution_profile");
+        struct Resolution { std::string_view id; unsigned width,height; };
+        constexpr Resolution profiles[]={{"hd_720p",1280,720},{"fhd_1080p",1920,1080},{"qhd_1440p",2560,1440},
+            {"uhd_4k",3840,2160},{"uwqhd",3440,1440},{"portrait_fhd",1080,1920}};
+        for (auto r : profiles) if (settings.resolutionProfile==r.id) {
+            settings.width=r.width;
+            settings.height=r.height;
+        }
+        settings.scaleToWindow=true;
+    }
+    if (configured("render.resolution_scale")) {
+        settings.renderScale=s.number("render.resolution_scale");
+        settings.scaleToWindow=true;
+    }
+    if (configured("render.display_mode")) {
+        settings.displayMode=s.get<std::string>("render.display_mode");
+        settings.fullscreen=settings.displayMode!="windowed";
+    }
+    if (configured("render.texture_budget_mb")) settings.textureBudgetMiB=s.integer("render.texture_budget_mb");
+    if (configured("voxel.brick_budget")) settings.brickBudget=s.integer("voxel.brick_budget");
+    if (configured("accessibility.color_vision")) {
+        const auto mode=s.get<std::string>("accessibility.color_vision");
+        settings.colorVisionMode=mode=="standard"?"normal":mode;
+    }
+    if (configured("accessibility.subtitles")) settings.subtitles=s.get<bool>("accessibility.subtitles");
+    if (configured("accessibility.reduced_motion")) settings.reducedMotion=s.get<bool>("accessibility.reduced_motion");
+    if (configured("accessibility.camera_shake")) settings.screenShake=s.number("accessibility.camera_shake");
+    auto limit=[&](std::string_view id, unsigned bit) {
+        if (configured(id)) settings.cameraLimits = s.get<bool>(id) ? settings.cameraLimits|bit : settings.cameraLimits&~bit;
+    };
+    limit("camera.accessibility_disable_grain",1u);
+    limit("camera.accessibility_reduce_blur",2u);
+    limit("camera.accessibility_reduce_flare",4u);
+    limit("camera.accessibility_limit_fisheye",8u);
     settings.polygonFrustumCulling=s.get<bool>("polygon.frustum_culling");
     settings.polygonLodBias=s.number("polygon.lod_bias");
     settings.weather=weather_settings(registry);
@@ -143,6 +182,7 @@ inline RenderEnvironment render_environment_settings(const EditorSettingsRegistr
     environment.bloomIntensity = s.number("render.bloom_intensity");
     environment.bloomRadius = s.number("render.bloom_radius");
     environment.bloomThreshold = s.number("render.bloom_threshold");
+    if (s.get<bool>("camera.accessibility_reduce_flare")) environment.bloomIntensity*=.15F;
     if (!s.get<bool>("render.bloom")) environment.bloomIntensity = 0.0F;
     if (!s.get<bool>("material.subsurface")) environment.subsurfaceMaxDistanceMeters = 0.0F;
     const auto aoQuality = s.get<std::string>("render.ao_quality");
@@ -159,6 +199,7 @@ inline RenderEnvironment render_environment_settings(const EditorSettingsRegistr
 inline render::MaterialSamplerPolicy material_sampler_policy(const EditorSettingsRegistry& registry) {
     const RuntimeSettingsReader s(registry);
     render::MaterialSamplerPolicy policy;
+    policy.imageBudgetBytes=std::uint64_t(s.integer("render.texture_budget_mb"))<<20;
     policy.overrideFiltering = true;
     const auto filter = s.get<std::string>("render.texture_filter");
     if (filter == "nearest") {

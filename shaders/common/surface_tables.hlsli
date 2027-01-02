@@ -40,7 +40,11 @@ float HeightPicture(uint row, uint packedSize, float2 uv) {
 }
 float4 ColorTexel(uint row, int2 p, int2 size) {
     const uint at = uint(WrapTexel(p.y, size.y)) * uint(size.x) + uint(WrapTexel(p.x, size.x));
+#ifdef DVE_VIRTUAL_PAGES
+    const uint v = PicturePage(row,at>>2u,(uint(size.x*size.y)+3u)/4u)[at&3u];
+#else
     const uint v = gEffectsBulk[row + (at >> 2u)][at & 3u];
+#endif
     return float4(v & 255u, (v >> 8u) & 255u, (v >> 16u) & 255u, v >> 24u) / 255.0F;
 }
 float4 ColorPicture(uint row, uint packedSize, float2 uv, bool srgb) {

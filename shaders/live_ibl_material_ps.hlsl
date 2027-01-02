@@ -302,13 +302,23 @@ float4 main(float4 position : SV_Position, float3 worldPosition : TEXCOORD0,
     const float4 gObjectMaterialParameters = ObjectParameters(instance);
     BeginShade(position.xy);
     const MaterialRecord material = gLiveMaterialRecords[0];
+#ifdef DVE_FOUNDRY_PALETTE
+    // The procedural yard paints opaque metal and concrete directly.
+    // Let DXC fold away optional map sampling and relief traversal.
+    PolygonMaterialMappingRecord mapping = (PolygonMaterialMappingRecord)0;
+    mapping.baseColorTexture = mapping.metallicRoughnessTexture = kNoMaterialTexture;
+    mapping.normalTexture = mapping.emissiveTexture = mapping.opacityTexture = kNoMaterialTexture;
+    mapping.heightTexture = kNoMaterialTexture;
+    const uint surface = 0u;
+#else
     const PolygonMaterialMappingRecord mapping = gLiveMaterialMappings[0];
+    const uint surface = (uint)gObjectMaterialParameters.w;
+#endif
     const float2 mappedUv = TransformMaterialUV(
         (mapping.mappingMode==kMaterialMappingUV1||mapping.baseTexcoord==1)?uv1:uv, float2(mapping.baseScaleX, mapping.baseScaleY),
         float2(mapping.baseOffsetX, mapping.baseOffsetY), mapping.baseRotationRadians);
     // Relief: the ray through this pixel goes on into the voxels, to where their carved faces are (or, as shading only,
     // to where the pictures should be read). The triangle keeps its place for shadow maps and depth.
-    const uint surface = (uint)gObjectMaterialParameters.w;
     const float3 faceNormal = normalize(normal), facePosition = objectPosition;
     const float wearBlur = 0.5F * max(length(ddx(objectPosition)), length(ddy(objectPosition)));
     float coat = material.clearCoat, coatRoughness = material.clearCoatRoughness;
@@ -448,12 +458,14 @@ float4 main(float4 position : SV_Position, float3 worldPosition : TEXCOORD0,
 
     float3 emissive = MaterialEmissiveRGB(material);
     if (hasEmissive) emissive *= emissiveSample.rgb;
+#ifndef DVE_FOUNDRY_PALETTE
     float layerCoverage;
     ApplyLayeredSurface(uv,uv1,worldPosition,objectPosition,normalize(normal),worldTangent,
         (float3x3)gObjectToWorld,baseColor,metallic,roughness,emissive,alpha,shadingNormal,layerCoverage);
     ApplySurfaceDetail(gLiveSurfaceDetails[0],objectPosition,worldPosition,uv,uv1,
         (float3x3)gObjectToWorld,worldTangent,baseColor,roughness,shadingNormal);
     if(material.blendMode==kBlendModeMasked)clip(alpha-mapping.alphaCutoff);
+#endif
     float2 trafficHeading = 0.0F.xx;
     [branch] if (surface != 0u && (FrameRow(0u).w | FrameRow(1u).y | FrameRow(5u).w) != 0u) {
         ExtraSurface s;
@@ -661,7 +673,9 @@ float4 main(float4 position : SV_Position, float3 worldPosition : TEXCOORD0,
     }
     // Arbitrary authored GPU scene emitters packed in gEffectsFrame (Point, Spot, Quad, Disc, Candle)
     // when running live GPU raster shading (non-traced mode).
-    const uint gpuEmitterCount = (!traced && surface != 0u) ? min(FrameRow(3u).w, 64u) : 0u;
+    // The fixed yard still has authored scene emitters. Test the original
+    // frame record even when its optional surface layers were compiled out.
+    const uint gpuEmitterCount = (!traced && uint(gObjectMaterialParameters.w) != 0u) ? min(FrameRow(3u).w, 64u) : 0u;
     [branch] if (gpuEmitterCount > 0u) {
         const uint emittersAt = FrameRow(1u).z;
         [loop] for (uint eIdx = 0u; eIdx < gpuEmitterCount; ++eIdx) {

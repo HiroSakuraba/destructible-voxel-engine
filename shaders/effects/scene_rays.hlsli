@@ -253,8 +253,18 @@ DVE_NOINLINE ScenePoint LoadScenePoint(SceneHit h, float3 origin, float3 directi
     ScenePoint p;
     const uint4 trees = InstanceTrees(h.instance);
     const uint at = trees.y + h.face * 3u;
+#ifdef DVE_VIRTUAL_PAGES
+    // Ray hits, including secondary rays, drive residency. Rectangle
+    // records are emitted by the sparse voxel surface mesher.
+    const uint pool = FrameRow(FrameRow(2u).x + h.instance*kInstanceRows + 4u).z != 0u &&
+                      (gVirtual.x&4u) ? 4u : 16u;
+    const uint4 r0=VirtualRow(at,0u,3u,pool);
+    const uint4 r1=VirtualRow(at,1u,3u,pool);
+    const uint4 r2=VirtualRow(at,2u,3u,pool);
+#else
     const uint4 r0 = gEffectsBulk[at], r1 = gEffectsBulk[at + 1u];
     const uint4 r2 = gEffectsBulk[at + 2u];
+#endif
     const float3 a = asfloat(r1.xyz), b = asfloat(r2.xyz);
     p.rectangle = (r0.w & 1u) != 0u;
     p.surface = trees.w + (r0.w >> 2u);

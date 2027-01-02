@@ -1,5 +1,7 @@
 # Experimental path transport
 
+See [Vulkan transport residency experiments](VIRTUAL_TRANSPORT.md) for the optional B580-tested geometry, cache and budget controls.
+
 For the Vulkan player with path bounces on, set `DVE_TRANSPORT` to a decimal feature mask. Leave the variable unset for the original renderer with GI enabled. Values that are not a decimal mask of the documented bits (the reserved 8192 bit and anything above 65536 included) are treated as unset. Direct-only paths use the compute renderer automatically. Zero selects a full camera-ray compute path with the original lighting, BSDF, emissive MIS, refraction, absorption and path step code. It traces through the scene even outside camera visibility. Camera visibility tests for raster drawing must never remove secondary-ray geometry.
 
 The compute mode is intended for transport experiments. It replaces the effects pass with camera rays and presents their linear radiance. It does not composite every existing raster-only effect, including the primary G-buffer material adjustments, plants, some environment layers, projected details and worn surfaces. Only geometry in the packed effects scene is intersected. First pipeline creation can take tens of seconds. Use modest internal resolutions for the experiments. The compute pass dispatches a whole image at once.

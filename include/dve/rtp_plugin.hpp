@@ -58,6 +58,9 @@ struct RtpPluginConfig {
     float         blastRadiusMeters{2.2F};
     std::size_t   wf1FaceResolution{32U};
     std::size_t   wf1RetainedHaarCoeffs{256U};
+    // Optional compute backend. The caller owns its lifetime through the last pending step.
+    std::function<GridFluidTelemetry(GridFluidState&,float)> gridStep;
+    float         sootOpacity{1.F}; // extinction multiplier for both incident light and the camera
 };
 
 struct RtpPluginSyncReport {
@@ -144,6 +147,7 @@ public:
     [[nodiscard]] const ::rtp::CompiledSimProfile& activeProfile() const noexcept { return profile_; }
     [[nodiscard]] const ::rtp::destruct::DestructionPbrState& destructionState() const noexcept { return destructState_; }
     [[nodiscard]] const RtpVolumeView& volumeView() const noexcept { return volumeView_; }
+    void describeResident(ResidentInputs&) const;
     [[nodiscard]] bool hasPreset() const noexcept { return hasPreset_; }
 
 private:

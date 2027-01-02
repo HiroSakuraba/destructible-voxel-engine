@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cstdlib>
 #include <iostream>
+#include <latch>
 #include <thread>
 #include <vector>
 
@@ -35,16 +36,24 @@ void fill_object(dve::VoxelObject& object, int extent) {
 }
 
 void test_concurrent_derived_queries() {
+    // Expected values come from a separate reference object so the object
+    // under test stays cold: every thread races the first derived-cache
+    // refresh after the edits, not just reads of a pre-warmed cache.
+    dve::VoxelObject reference(41);
+    fill_object(reference, 4);
+    const auto expectedExtent = reference.brick_extent_bounds();
+    const auto expectedOccupied = reference.occupied_bounds();
+    const auto expectedCount = reference.occupied_voxel_count();
+
+    for (int round = 0; round < 16; ++round) {
     dve::VoxelObject object(41);
     fill_object(object, 4);
-    const auto expectedExtent = object.brick_extent_bounds();
-    const auto expectedOccupied = object.occupied_bounds();
-    const auto expectedCount = object.occupied_voxel_count();
-
     std::atomic<int> mismatches{0};
+    std::latch start(4);
     std::vector<std::thread> threads;
     for (int t = 0; t < 4; ++t) {
         threads.emplace_back([&] {
+            start.arrive_and_wait();
             for (int i = 0; i < 400; ++i) {
                 const auto extent = object.brick_extent_bounds();
                 const auto occupied = object.occupied_bounds();
@@ -61,6 +70,7 @@ void test_concurrent_derived_queries() {
     }
     for (auto& thread : threads) thread.join();
     CHECK(mismatches.load() == 0);
+    }
 }
 
 void test_parallel_meshing_matches_serial() {

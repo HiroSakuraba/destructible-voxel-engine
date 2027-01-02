@@ -1266,6 +1266,12 @@ void test_display_sound_and_levels_from_lua() {
         assert(world.store_data("best", {time = 41.5, names = {"a", "b"}})); assert(world.stored_data("best").names[2] == "b"); assert(world.stored_data("none") == nil)
         world.take_picture("one"); world.quit())", "level", &error)); CHECK(error.empty()); if (!error.empty()) std::cerr << error << '\n';
     CHECK(host.take_quit() && !host.take_quit()); CHECK(host.take_pictures().size() == 1U);
+    host.set_subtitles_enabled(true);
+    CHECK(run_ok(host,"world.hud_caption('line',{text='hello'})","caption_on"));
+    CHECK(host.hud_canvas().find("line")!=nullptr);
+    host.set_subtitles_enabled(false);
+    CHECK(run_ok(host,"world.hud_caption('line',{text='hidden'})","caption_off"));
+    CHECK(host.hud_canvas().find("line")==nullptr);
     const ui::HudElement* score = host.hud_canvas().find("score"); CHECK(score != nullptr && score->text == "SCORE 13" && score->anchor == ui::HudAnchor::TopRight && score->color.g > 0.49F && score->color.g < 0.51F);
     const auto sounds = host.take_sounds(); CHECK(sounds.size() == 4U); CHECK(host.take_sounds().empty());
     if (sounds.size() == 4U) { CHECK(sounds[0].position && sounds[0].dials.size() == 1U && sounds[1].sound == sounds[0].sound); CHECK(sounds[2].toHertz == 880.0F); CHECK(sounds[3].kind == ScriptSoundCommand::Kind::Stop); }

@@ -64,6 +64,11 @@ void test_accessibility_profiles_and_state_persistence(){
     rig.authoredPose.target={0,1,0};rig.authoredPose.worldUp={0.2F,0.9F,0.1F};rig.collision.enabled=false;
     require(world.cameras().director(17)->add_or_replace_rig(rig,&error),error.c_str());
     CameraPostProcessProfile post;post.bloomIntensity=4.0F;post.depthOfFieldWeight=0.9F;post.vignette=0.8F;
+    post.cinematic.lens.fisheyeStrength=.7F;
+    post.cinematic.lens.anamorphicFlareIntensity=.7F;
+    post.cinematic.film.grainIntensity=.5F;
+    post.cinematic.film.motionBlurWeight=.5F;
+    world.cameras().set_output_limits(15);
     require(world.cameras().set_post_process(17,170,post,&error),error.c_str());
     CameraAccessibilitySettings settings;settings.preset=CameraAccessibilityPreset::Photosensitive;
     settings.horizonLock=true;settings.motionScale=0.5F;settings.shakeScale=1.0F;settings.bloomScale=1.0F;
@@ -75,6 +80,9 @@ void test_accessibility_profiles_and_state_persistence(){
     const auto* frame=world.cameras().frame(17);require(frame,"accessible camera frame missing");
     require(close(frame->pose.worldUp.x,0.0F)&&close(frame->pose.worldUp.y,1.0F)&&close(frame->pose.worldUp.z,0.0F),
             "horizon lock was not applied");
+    const auto& visual=frame->postProcess.cinematic;
+    require(visual.lens.fisheyeStrength<=.15F && visual.lens.anamorphicFlareIntensity==0 &&
+        visual.film.grainIntensity==0 && visual.film.motionBlurWeight==0,"output limits were bypassed");
     require(frame->postProcess.bloomIntensity<=0.6001F,"photosensitivity profile did not cap bloom");
     require(frame->postProcess.depthOfFieldWeight<=0.2501F,"photosensitivity profile did not cap depth of field");
     require(frame->postProcess.vignette<=0.2001F,"photosensitivity profile did not cap vignette");

@@ -176,8 +176,13 @@ void rocket_splash_uses_exposed_side(){
 }
 void movement(){
  Fixture moving;
+ auto deck=make_editor_polygon_cube(7);
+ for(auto& v:deck.vertices)v.position={(v.position.x-.5F)*10,(v.position.y-.25F)*24,(v.position.z-1.F)*.2F};
+ refresh_editor_polygon(deck,true);
+ check(moving.world.spawn_cooked_polygon_asset(std::move(deck),"Walkway",{},false)!=0,"spawn a walkable deck");
  moving.world.set_axis("move_y",1.F);
  moving.tick(120);
+ check(!moving.world.ground_sounds().empty(),"planted mecha foot emits a surface sound");
  check(moving.world.position(moving.player)->y>4.F,"mech moved forward");
  check(moving.game->motor().legsYaw==0,"forward leg yaw unchanged");
  const auto legYaw=moving.game->motor().legsYaw;

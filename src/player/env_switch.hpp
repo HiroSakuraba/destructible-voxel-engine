@@ -35,6 +35,19 @@ inline bool env_nonempty(const char* name) {
     return value != nullptr && *value != '\0';
 }
 
+// Strict decimal unsigned switch: unset or anything malformed ("abc", "-1",
+// "12x", "0x10", "", overflow) yields nullopt so callers take their default
+// instead of clamping garbage into a real value.
+inline std::optional<unsigned long> env_unsigned(const char* name) {
+    const char* value = std::getenv(name);
+    if (value == nullptr || value[0] < '0' || value[0] > '9') return std::nullopt;
+    errno = 0;
+    char* end = nullptr;
+    const unsigned long parsed = std::strtoul(value, &end, 10);
+    if (errno != 0 || *end != '\0') return std::nullopt;
+    return parsed;
+}
+
 // DVE_TRANSPORT is a decimal feature mask (docs/PATH_TRANSPORT.md). 0 is a
 // documented valid mask selecting the compute path with no features; unset
 // keeps the original renderer. Anything else -- "abc", "-1", "12x", "0x10",

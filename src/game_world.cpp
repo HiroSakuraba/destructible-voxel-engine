@@ -323,46 +323,78 @@ struct GameWorld::Object {
 // Resolve each object on demand. Destruction can replace an object during a tick.
 struct GameWorld::GroundAdapter final : GroundWorld {
     const GameWorld& world;
-    explicit GroundAdapter(const GameWorld& owner) : world(owner) {}
+    GameObjectId support{};
+    explicit GroundAdapter(const GameWorld& owner, GameObjectId id=0) : world(owner), support(id) {}
 
     const Object* find(GameObjectId id) const {
         const auto it = world.objects_.find(id);
         return it != world.objects_.end() && (it->second.voxels ||
             (it->second.polygon && it->second.polygonBvh && !it->second.rig)) ? &it->second : nullptr;
     }
-    // Static mesh terrain is a height field sampled at local column centres.
-    // Slot zero is air in the field, but a real material in a polygon asset.
+    // Query one 10 cm layer rather than the top of the whole AABB. Distinct
+    // decks in a tunnel share a column. Palette zero is a real polygon material.
     mutable const Object* columnOwner{};
     mutable Int3 column{};
     mutable MaterialId columnMaterial{};
     MaterialId polygon_column(const Object& o, Int3 v) const {
-        if (columnOwner != &o || column.x != v.x || column.z != v.z) {
-            columnOwner = &o;
-            column = v;
-            columnMaterial = kAirMaterial;
-            const auto& b = o.polygon->bounds;
-            const auto h = o.polygonBvh->raycast({(v.x+0.5F)*0.1F, b.maximum.y+0.1F, (v.z+0.5F)*0.1F},
-                                                  {0,-1,0}, b.maximum.y-b.minimum.y+0.2F);
-            if (h && h->materialIndex < 255U && std::abs(h->normal.y) >= 0.5F) {
-                column.y = static_cast<int>(std::floor(h->position.y*10.F + 0.5F))-1;
-                columnMaterial = static_cast<MaterialId>(h->materialIndex+1U);
-            }
+        if (columnOwner == &o && column == v) return columnMaterial;
+        columnOwner=&o;
+        column=v;
+        columnMaterial=kAirMaterial;
+        for (bool zUp : {false,true}) {
+            Float3 start{(v.x+.5F)*.1F,(v.y+.5F)*.1F,(v.z+.5F)*.1F};
+            (zUp ? start.z : start.y)+=.1001F;
+            const auto h=o.polygonBvh->raycast(start,zUp ? Float3{0,0,-1} : Float3{0,-1,0},.1002F);
+            if (!h || h->materialIndex>=255U) continue;
+            const auto n=h->normal;
+            if (std::max(std::abs(n.y),std::abs(n.z))<.5F || (std::abs(n.z)>std::abs(n.y))!=zUp) continue;
+            const float height=zUp ? h->position.z : h->position.y;
+            if (static_cast<int>(std::floor(height*10.F+.5F))-1 != (zUp ? v.z : v.y)) continue;
+            columnMaterial=static_cast<MaterialId>(h->materialIndex+1U);
+            break;
         }
-        return column.y == v.y ? columnMaterial : kAirMaterial;
+        return columnMaterial;
     }
     std::optional<Hit> ground_ray(Float3 origin, Float3 direction, float distance) const override {
-        const auto hit = world.raycast(origin, direction, distance);
+        std::optional<GameRaycastHit> hit;
+        if(support) {
+            // Cast only against the controller's contact, avoiding the pawn
+            // itself, carried items and unrelated overhanging platforms.
+            const auto* body=find(support);
+            if(!body || !body->enabled)return std::nullopt;
+            const auto transform=world.resolve_transform(*body);
+            if(body->voxels) {
+                const auto v=raycast_voxels_scaled(*body->voxels,transform,
+                    multiply(body->voxelScale,body->voxelSizeMeters),origin,direction,distance);
+                if(!v)return std::nullopt;
+                return Hit{support,v->objectHit.voxel,v->objectHit.normal,v->worldPosition,v->worldNormal,v->objectHit.material};
+            }
+            const auto h=body->polygonBvh->raycast(inverse_transform_point(transform,origin),
+                normalize(inverse_transform_vector(transform,direction)),distance);
+            if(!h)return std::nullopt;
+            hit=GameRaycastHit{support,transform_point(transform,h->position),transform_vector(transform,h->normal),
+                h->distance,static_cast<MaterialId>(std::min<unsigned>(h->materialIndex,255))};
+        } else hit=world.raycast(origin,direction,distance);
         const auto* o = hit ? find(hit->objectId) : nullptr;
         if (!o) return std::nullopt;
         if (!o->voxels) {
-            const auto p = inverse_transform_point(world.resolve_transform(*o), hit->worldPosition);
-            if (std::abs(hit->worldNormal.y) < 0.5F || std::abs(p.x)>26000 || std::abs(p.z)>26000 || std::abs(p.y)>6500) return std::nullopt;
-            Int3 v{static_cast<int>(std::floor(p.x*10.F)),0,static_cast<int>(std::floor(p.z*10.F))};
-            (void)polygon_column(*o, v);
-            if (!columnMaterial || std::abs((column.y+1)*0.1F-p.y)>0.18F) return std::nullopt;
-            auto n = hit->worldNormal;
-            if (n.y < 0) n = multiply(n,-1.F);
-            return Hit{hit->objectId, column, {0,1,0}, hit->worldPosition, n, columnMaterial};
+            const auto pose=world.resolve_transform(*o);
+            const auto p=multiply(inverse_transform_point(pose,hit->worldPosition),10.F);
+            const auto n=inverse_transform_vector(pose,hit->worldNormal);
+            if (std::max(std::abs(n.y),std::abs(n.z))<.5F ||
+                std::abs(p.x)>260000 || std::abs(p.z)>260000 || std::abs(p.y)>65000) return std::nullopt;
+            const bool zUp=std::abs(n.z)>std::abs(n.y);
+            Int3 v{static_cast<int>(std::floor(p.x)),static_cast<int>(std::floor(p.y)),static_cast<int>(std::floor(p.z))};
+            // Project onto the triangle plane at the centre, as in ApplyGround.
+            const float dx=p.x-v.x-.5F;
+            const float h=zUp ? p.z+(dx*n.x+(p.y-v.y-.5F)*n.y)/n.z
+                              : p.y+(dx*n.x+(p.z-v.z-.5F)*n.z)/n.y;
+            (zUp ? v.z : v.y)=static_cast<int>(std::floor(h-.5F));
+            const auto material=polygon_column(*o,v);
+            if (!material) return std::nullopt;
+            auto normal=hit->worldNormal;
+            if (normal.x*direction.x+normal.y*direction.y+normal.z*direction.z>0.F) normal=multiply(normal,-1.F);
+            return Hit{hit->objectId,v,zUp ? Int3{0,0,1} : Int3{0,1,0},hit->worldPosition,normal,material};
         }
         if (hit->voxelNormal == Int3{}) return std::nullopt;
         return Hit{hit->objectId, hit->voxel, hit->voxelNormal, hit->worldPosition, hit->worldNormal, hit->material};
@@ -444,10 +476,12 @@ GroundSample GameWorld::ground_at(Float3 position, float probeMeters) const {
 }
 
 GroundSample GameWorld::ground_step(const GroundStep& step, float probeMeters) {
-    const auto sample = ground_at(step.worldPosition, probeMeters);
+    const GroundAdapter adapter(*this,step.supportObject);
+    const auto sample=dve::ground_at(adapter,groundFields_.get(),step.worldPosition,step.down,probeMeters);
     if (!sample.hit) return sample;
-    ensure_ground_fields().deposit_step(GroundAdapter(*this), sample, step);
-    const auto result = ground_at(step.worldPosition, probeMeters);
+    ensure_ground_fields().deposit_step(adapter,sample,step);
+    auto result=sample;
+    groundFields_->fill_sample(adapter,result,sample.position);
     if (groundSounds_.size() < 32) {
         const auto intensity = std::clamp(step.support * step.massKg / 100.0F, 0.0F, 1.0F);
         groundSounds_.push_back({result.position, step_audio_for(result, intensity, 0.6F)});
@@ -491,11 +525,17 @@ void GameWorld::ground_blend(float amount, Float3 seam) {
 }
 
 void GameWorld::ground_tire(Float3 from, Float3 to, float width, float load) {
+    ground_drag(from,to,width,load,true);
+}
+
+void GameWorld::ground_drag(Float3 from, Float3 to, float width, float load, bool tread) {
+    if (!std::isfinite(width) || !std::isfinite(load)) return;
     const float dx = to.x-from.x, dz = to.z-from.z;
     const float length = std::hypot(dx,dz);
     if (!std::isfinite(length) || length<0.001F || length>32.F) return;
     GroundStep wheel;
-    wheel.tire = true;
+    wheel.tire = tread;
+    wheel.drag = !tread;
     wheel.footWidth = std::clamp(width,0.05F,0.8F);
     wheel.footLength = 0.15F;
     wheel.massKg = std::clamp(load,1.F,10000.F);

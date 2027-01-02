@@ -2,6 +2,7 @@
 // the CPU renderer booting the sample game (tests/data/player_sample) headlessly from a
 // loose folder and from a .dvepak; polygon (.dmesh) objects are drawn by the CPU renderer. Also a helper mode used by the CLI tests:
 //   dve_player_runtime_tests --corrupt-entry <in.dvepak> <out.dvepak> <entry-path>
+#include "dve/player/scene_admission.hpp"
 #include "dve/player/frame_image.hpp"
 #include "dve/player/player_app.hpp"
 #include "dve/player/player_input.hpp"
@@ -789,7 +790,36 @@ void test_level_chain_and_failed_level() {
 // DVE_TEST_TRACE=1 names every part as it begins; a word instead runs only parts with it in their name
 #define RUN(part) do { const char* wanted = std::getenv("DVE_TEST_TRACE"); if (!wanted || std::string(wanted) == "1" || std::string(#part).find(wanted) != std::string::npos) { if (wanted) std::cerr << #part << std::endl; part(); } } while (false)
 
+void test_scene_admission() {
+    using namespace dve;
+    ui::GameSettings limits;
+    limits.textureBudgetMiB=64;
+    limits.brickBudget=1024;
+    std::string error;
+    std::array<GameRenderObject,2> view{};
+    CookedPolygonAsset asset;
+    asset.images.resize(1);
+    asset.images[0].width=asset.images[0].height=3072;
+    view[0].polygon=view[1].polygon=&asset;
+    CHECK(player::admit_scene(view,limits,error)); // shared across instances
+    CookedPolygonAsset other=asset;
+    view[1].polygon=&other;
+    CHECK(!player::admit_scene(view,limits,error));
+    view[1].enabled=false;
+    CHECK(player::admit_scene(view,limits,error));
+    asset.images[0].width=asset.images[0].height=4096;
+    CHECK(!player::admit_scene(view,limits,error)); // base fits but mips do not
+    VoxelObject volume;
+    view[0].polygon=nullptr;
+    view[0].voxels=&volume;
+    for(int i=0;i<1024;++i)volume.set_voxel({i*8,0,0},1);
+    CHECK(player::admit_scene(view,limits,error));
+    volume.set_voxel({8192,0,0},1);
+    CHECK(!player::admit_scene(view,limits,error));
+}
+
 int main(int argc, char** argv) {
+    test_scene_admission();
     std::set_terminate([] { try { if (const auto e = std::current_exception()) std::rethrow_exception(e); } catch (const std::exception& e) { std::cerr << "stopped by: " << e.what() << std::endl; } std::_Exit(3); });
     if (argc == 5 && std::string(argv[1]) == "--corrupt-entry") {
         return corrupt_entry(argv[2], argv[3], argv[4]) ? 0 : 1;

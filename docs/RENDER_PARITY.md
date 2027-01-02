@@ -1,7 +1,8 @@
 # Rendering parity work on PR #328
 
-Base revision `fa12bf5f2be7a2837274da8185b5fe081df8347c`. The player uses the
-standalone Cycles bridge from this line. Foundry changes from #327 are separate.
+Work started at `fa12bf5f2be7a2837274da8185b5fe081df8347c` and incorporates
+PR #328 through `23b82fe4aac36d96706e1f7fa3931c9d733faa3c`. This base
+includes the Foundry changes from #327 and the standalone Cycles bridge.
 
 The target is one authored scene with Realtime, Cinematic, Movie and Reference
 profiles. Each profile should identify its renderer, supported features and

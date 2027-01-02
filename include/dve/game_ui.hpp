@@ -52,6 +52,12 @@ struct GameSettings {
     float cloudSteps{};
     std::string look; // a name of dve/scene_looks.hpp that the game begins with, "golden-hour" or "golden-hour:film"; empty: none
 
+    std::uint32_t textureBudgetMiB{1024};
+    std::uint32_t brickBudget{262144};
+    bool scaleToWindow{};
+    // Output-only limits. Authored lens and film settings remain unchanged.
+    std::uint32_t cameraLimits{};
+
     [[nodiscard]] bool validate(std::string* error = nullptr) const;
     [[nodiscard]] std::string serialize() const;
     [[nodiscard]] bool save(const std::filesystem::path& path, std::string* error = nullptr) const;

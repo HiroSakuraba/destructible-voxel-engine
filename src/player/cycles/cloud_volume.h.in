@@ -1,0 +1,19 @@
+    // Only the procedural deck created by DVE makeClouds uses this negative
+    // pass ID. Evaluate that fixed graph directly, including on shadow paths.
+    if (object_pass_id(kg, sd->object) == -0x445645) {
+      const float3 cloud = object_color(kg, sd->object);
+      float3 p = sd->P;
+      object_inverse_position_transform_if_object(kg, sd, &p);
+      const float y = p.y * object_alpha(kg, sd->object);
+      const float value = noise_fbm(p * cloud.x, 4.f, .56f, 2.f, true);
+      const float density = fmaxf((value - cloud.y) - (y * y) * .36f, 0.f) * cloud.z;
+      const Spectrum weight = make_spectrum(.995f) * (density * object_volume_density(kg, sd->object));
+      ccl_private HenyeyGreensteinVolume *phase = (ccl_private HenyeyGreensteinVolume *)
+          bsdf_alloc(sd, sizeof(HenyeyGreensteinVolume), weight);
+      if (phase) {
+        phase->g = .55f;
+        sd->runtime_flag |= volume_henyey_greenstein_setup(phase);
+      }
+      volume_extinction_setup(sd, weight);
+      return true;
+    }

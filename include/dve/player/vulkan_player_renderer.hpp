@@ -91,6 +91,7 @@ struct VulkanPlayerRendererOptions {
     bool skipHidden{true};   // and of the shadow maps, those in which nothing has changed are kept
     // Prepare the next frame while the graphics card still draws this one. The picture is the same without.
     bool overlapFrames{true};
+    bool foundryPalette{}; // only the built-in particle lab yard has a fixed opaque palette
     // Smooths edges by drawing every frame a fraction of a pixel beside the last one and resolving them over time.
     // Off by default: single frames then stay exactly repeatable.
     bool temporalAntiAliasing{false};

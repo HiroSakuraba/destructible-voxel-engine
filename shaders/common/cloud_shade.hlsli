@@ -5,11 +5,26 @@
 
 // Hash the four corners of one lattice face together. Unsigned arithmetic wraps
 // at the same point on either side of the world origin.
-float4 WeatherFace(uint base) {
+float4 WeatherLattice(uint base) {
     uint4 n = base + uint4(0u, 1u, 157u, 158u);
     n = n * 747796405u + 2891336453u;
     uint4 word = ((n >> ((n >> 28u) + 4u)) ^ n) * 277803737u;
     return float4((word >> 22u) ^ word) * (1.0 / 4294967296.0);
+}
+
+float4 WeatherFace(uint base) {
+#ifdef DVE_VIRTUAL_PAGES
+    // Integer lattice address is the full input to WeatherLattice, even
+    // across wind/time changes. Interpolation always uses the current ray.
+    if (gVirtual.x & 32u) {
+        uint src,dst;
+        bool hit=Probe(base,32u,src,dst);
+        float4 value=hit ? asfloat(gData[src+1u]) : WeatherLattice(base);
+        if(Claim(dst,base,32u,hit)) gData[dst+1u]=asuint(value);
+        return value;
+    }
+#endif
+    return WeatherLattice(base);
 }
 
 float WeatherNoise(float3 p) {

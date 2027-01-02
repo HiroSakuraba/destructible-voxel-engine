@@ -243,5 +243,15 @@ Object* makeClouds(Scene& scene,const api::Clouds& c) {
     mesh->tag_smooth_modified();
     auto* obj=scene.create_node<Object>();
     obj->set_geometry(mesh);
+#ifdef DVE_CYCLES_DIRECT_CLOUD
+    // Reserved pass ID and unused object inputs for cloud_volume.h.in.
+    // Keep the full graph for other devices and unmodified Cycles kernels.
+    const char* genericCloud=std::getenv("DVE_CYCLES_GENERIC_CLOUD");
+    if (!(genericCloud && std::strcmp(genericCloud,"1")==0)) {
+        obj->set_pass_id(-0x445645);
+        obj->set_color(make_float3(c.scale,c.threshold,c.density));
+        obj->set_alpha(2.f/c.height);
+    }
+#endif
     return obj;
 }

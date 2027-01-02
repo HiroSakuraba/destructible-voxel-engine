@@ -104,6 +104,31 @@ int main() {
         (void)player::composite_rtp_volume_hdr(view, scaled, dark, units, 0.1F, 1U);
         assert(change(units, half) < 1.0e-5F);
     }
+    // Scene lamps and particle bins must be checked in Release too.
+    {
+        auto plume=uniform_box(.75F,0.F,300.F);
+        SceneLight spot;
+        spot.kind=SceneLightKind::Spot; spot.color={1,0,0}; spot.intensity=35;
+        spot.positionMeters={0,1,2}; spot.direction={0,0,-1};
+        auto env=dark;
+        env.lights={spot};
+        auto front=backdrop(0,camera),back=front;
+        (void)player::composite_rtp_volume_hdr(plume,camera,env,front,1.F,1);
+        env.lights[0].direction={0,0,1};
+        (void)player::composite_rtp_volume_hdr(plume,camera,env,back,1.F,1);
+        if(!(front.hdrColor[centre].x > back.hdrColor[centre].x+.01F) ||
+           front.hdrColor[centre].z!=back.hdrColor[centre].z) return 2;
+        for(unsigned i=0;i<16;++i) env.lights.push_back(spot);
+        auto constants=player::make_rtp_volume_constants(plume,env);
+        if(constants.gridLights[3]!=8) return 3;
+        plume.particles={{{0,0,.7F},{0,0,.7F}},{{0,0,.2F},{0,0,.2F}},{{0,0,-1.F},{0,0,-1.F}}};
+        std::vector<unsigned> words;
+        player::pack_rtp_volume_cells(plume,words);
+        const auto old=words.size();
+        player::append_rtp_particles(plume,{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1},32,32,constants,words);
+        if(constants.tiles[0]!=old || constants.tiles[3]!=2 || words[old+1]!=2 ||
+           std::bit_cast<float>(words[constants.tiles[2]+7])!=.2F) return 4;
+    }
     // GPU packing keeps the fields.
     {
         const auto view = uniform_box(0.37F, 1.9F, 1723.0F);

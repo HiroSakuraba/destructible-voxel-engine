@@ -1,79 +1,187 @@
 name: Sanitizers
 
+# ASan+UBSan runs on every pull request to main and on pushes to main.
+# TSan is the expensive race build: nightly, manual dispatch, and pull requests
+# only when concurrency-related paths change. Path filters are applied inside
+# the TSan job so ASan still runs on every pull request.
+
 on:
   push:
     branches: [main]
   pull_request:
-    paths-ignore:
-      - "docs/**"
-      - "**/*.md"
+    branches: [main]
+  schedule:
+    # 04:17 UTC nightly. TSan only; ASan already ran on the merge to main.
+    - cron: "17 4 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# Pull requests: one run per PR, superseded runs are cancelled. Other events
+# keep their own run so a nightly or main push is not cancelled mid-suite.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}${{ github.event_name != 'pull_request' && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  CCACHE_COMPRESS: "true"
+  CCACHE_MAXSIZE: 1G
+  CCACHE_SLOPPINESS: pch_defines,time_macros,include_file_mtime,include_file_ctime
+
 jobs:
-  sanitizer:
-    name: ${{ matrix.name }}
+  clang-asan-ubsan:
+    name: clang-asan-ubsan
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
     runs-on: ubuntu-latest
-    timeout-minutes: 180
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: clang-asan-ubsan
-            sanitize: address,undefined
-            build_dir: out/build/linux-clang-asan
-          - name: clang-tsan
-            sanitize: thread
-            build_dir: out/build/linux-clang-tsan
+    timeout-minutes: 360
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.cache/ccache-asan
+      ASAN_OPTIONS: detect_leaks=1:halt_on_error=1:strict_string_checks=1
+      UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+      LSAN_OPTIONS: suppressions=${{ github.workspace }}/tests/sanitizers/lsan.supp
     steps:
       - uses: actions/checkout@v4
-      - name: Install Clang, Ninja, and CPU test dependencies
+      - name: Install Clang 19, ccache, and preset dependencies
         run: |
           sudo apt-get update
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            clang-19 libclang-rt-19-dev ninja-build cmake libpng-dev libjpeg-dev zlib1g-dev
+            clang-19 libclang-rt-19-dev ninja-build cmake ccache \
+            libpng-dev libjpeg-dev zlib1g-dev \
+            libx11-dev libxext-dev libxft-dev libfreetype-dev libfontconfig-dev \
+            xvfb xauth
           clang++-19 --version
           echo 'int main(){return 0;}' | clang++-19 -fsanitize=address,undefined -x c++ - -o /tmp/dve_asan_probe
-          echo 'int main(){return 0;}' | clang++-19 -fsanitize=thread -x c++ - -o /tmp/dve_tsan_probe
-      - name: Configure
+      - name: Restore ASan ccache
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache/ccache-asan
+          key: dve-sanitizer-asan-${{ hashFiles('CMakeLists.txt', 'cmake/**', 'CMakePresets.json') }}-${{ github.run_id }}
+          restore-keys: |
+            dve-sanitizer-asan-${{ hashFiles('CMakeLists.txt', 'cmake/**', 'CMakePresets.json') }}-
+            dve-sanitizer-asan-
+      - name: Configure linux-clang-asan
         run: |
-          cmake -S . -B ${{ matrix.build_dir }} -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
+          cmake --preset linux-clang-asan \
             -DCMAKE_CXX_COMPILER=clang++-19 \
             -DCMAKE_C_COMPILER=clang-19 \
-            -DDVE_SANITIZE=${{ matrix.sanitize }} \
-            -DCMAKE_C_FLAGS="-g1" -DCMAKE_CXX_FLAGS="-g1" \
-            -DCMAKE_C_FLAGS_RELEASE="-O1 -DNDEBUG" \
-            -DCMAKE_CXX_FLAGS_RELEASE="-O1 -DNDEBUG" \
-            -DDVE_BUILD_EDITOR=OFF \
-            -DDVE_BUILD_NATIVE_EDITOR=OFF \
-            -DDVE_BUILD_PLAYER=OFF \
-            -DDVE_BUILD_PLATFORM=OFF \
-            -DDVE_BUILD_RHI=ON \
-            -DDVE_BUILD_DEVICE_TEST_RUNNER=OFF \
-            -DDVE_BUILD_AUDIO_SYNTH=ON \
-            -DDVE_BUILD_LEGACY_X11_HOST=OFF \
-            -DDVE_ENABLE_SDL3_HOST=OFF \
-            -DDVE_ENABLE_VULKAN_BUFFER_BACKEND=OFF \
-            -DDVE_ENABLE_MESH_AUTHORING=OFF \
-            -DDVE_ENABLE_PRINT_EXPORT=OFF \
-            -DDVE_BUILD_ASSET_PIPELINE_TESTS=OFF \
-            -DDVE_EXPERIMENTAL_REGION_INDEX=ON
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
       - name: Build
-        run: cmake --build ${{ matrix.build_dir }} --parallel 4
-      - name: Test
-        env:
-          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1:strict_string_checks=1
-          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
-          TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
-          LSAN_OPTIONS: suppressions=${{ github.workspace }}/tests/sanitizers/lsan.supp
+        run: |
+          ccache --zero-stats
+          cmake --build --preset linux-clang-asan --parallel 4
+          ccache --show-stats
+      - name: CTest
         run: >-
-          ctest --test-dir ${{ matrix.build_dir }}
-          -E "^dve_vegetation_"
+          xvfb-run -a ctest --preset linux-clang-asan
           --output-on-failure --no-tests=error -j2 --timeout 1800
+      - name: Save ASan ccache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/ccache-asan
+          key: dve-sanitizer-asan-${{ hashFiles('CMakeLists.txt', 'cmake/**', 'CMakePresets.json') }}-${{ github.run_id }}
+
+  clang-tsan:
+    name: clang-tsan
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.cache/ccache-tsan
+      TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Skip TSan unless concurrency paths changed
+        id: paths
+        if: github.event_name == 'pull_request'
+        run: |
+          set -euo pipefail
+          base="${{ github.event.pull_request.base.sha }}"
+          git diff --name-only "$base"...HEAD > /tmp/dve-changed-paths.txt
+          echo "Changed paths:"
+          cat /tmp/dve-changed-paths.txt
+          watched=(
+            include/dve/job_system.hpp
+            src/job_system.cpp
+            include/dve/editor_tasks.hpp
+            src/editor_tasks.cpp
+            include/dve/derived_jobs.hpp
+            src/derived_jobs.cpp
+            include/dve/audio/audio_asset.hpp
+            src/audio/audio_asset.cpp
+            include/dve/voxel_object.hpp
+            src/voxel_object.cpp
+            include/dve/brick.hpp
+            src/brick.cpp
+            include/dve/surface.hpp
+            src/surface.cpp
+            cmake/DveSanitizers.cmake
+            CMakePresets.json
+            .github/workflows/sanitizers.yml
+            tests/test_worker_safety.cpp
+            tests/test_voxel_concurrency.cpp
+            tests/test_audio_production.cpp
+            tests/test_audio_synth_spectral.cpp
+            apps/editor_menu_bench.cpp
+            apps/editor_spatial_bench.cpp
+          )
+          run_tsan=false
+          for path in "${watched[@]}"; do
+            if grep -Fxq "$path" /tmp/dve-changed-paths.txt; then
+              echo "TSan path match: $path"
+              run_tsan=true
+            fi
+          done
+          echo "run_tsan=$run_tsan" >> "$GITHUB_OUTPUT"
+          if [[ "$run_tsan" != true ]]; then
+            echo "No concurrency, sanitizer-build, or related test paths changed; skipping TSan."
+          fi
+      - name: Install Clang 19, ccache, and preset dependencies
+        if: github.event_name != 'pull_request' || steps.paths.outputs.run_tsan == 'true'
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            clang-19 libclang-rt-19-dev ninja-build cmake ccache \
+            libpng-dev libjpeg-dev zlib1g-dev \
+            libx11-dev libxext-dev libxft-dev libfreetype-dev libfontconfig-dev \
+            xvfb xauth
+          clang++-19 --version
+          echo 'int main(){return 0;}' | clang++-19 -fsanitize=thread -x c++ - -o /tmp/dve_tsan_probe
+      - name: Restore TSan ccache
+        if: github.event_name != 'pull_request' || steps.paths.outputs.run_tsan == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache/ccache-tsan
+          key: dve-sanitizer-tsan-${{ hashFiles('CMakeLists.txt', 'cmake/**', 'CMakePresets.json') }}-${{ github.run_id }}
+          restore-keys: |
+            dve-sanitizer-tsan-${{ hashFiles('CMakeLists.txt', 'cmake/**', 'CMakePresets.json') }}-
+            dve-sanitizer-tsan-
+      - name: Configure linux-clang-tsan
+        if: github.event_name != 'pull_request' || steps.paths.outputs.run_tsan == 'true'
+        run: |
+          cmake --preset linux-clang-tsan \
+            -DCMAKE_CXX_COMPILER=clang++-19 \
+            -DCMAKE_C_COMPILER=clang-19 \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+      - name: Build
+        if: github.event_name != 'pull_request' || steps.paths.outputs.run_tsan == 'true'
+        run: |
+          ccache --zero-stats
+          cmake --build --preset linux-clang-tsan --parallel 4
+          ccache --show-stats
+      - name: CTest
+        if: github.event_name != 'pull_request' || steps.paths.outputs.run_tsan == 'true'
+        run: >-
+          xvfb-run -a ctest --preset linux-clang-tsan
+          --output-on-failure --no-tests=error -j2 --timeout 1800
+      - name: Save TSan ccache
+        if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/ccache-tsan
+          key: dve-sanitizer-tsan-${{ hashFiles('CMakeLists.txt', 'cmake/**', 'CMakePresets.json') }}-${{ github.run_id }}

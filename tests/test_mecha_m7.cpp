@@ -277,6 +277,11 @@ void foot_save_validation_and_determinism(){
  };
  check(run(37)==run(37),"identical inputs give an identical controller save");
  Scene s;s.world.set_axis("move_y",1.F);s.tick(37);
+ { Scene walk;
+   walk.world.set_axis("move_y",1.F);
+   walk.tick(150);
+   check(!walk.world.ground_sounds().empty(),"walking rig emitted no surface sound");
+ }
  const auto mid=s.game->save_state();
  std::string error;
  check(s.game->after_restore(mid,&error),"mid-stride save restores");

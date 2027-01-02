@@ -991,7 +991,43 @@ static void test_ground_edges_and_tread() {
     for (int i=-70;i<70;++i)
         if (world.ground_at({0.04F,0.1F,i*0.0125F}).sinkMeters>0) ++imprinted;
     CHECK(imprinted>45 && imprinted<135);
+    world.ground_drag({.85F,.1F,-1},{.85F,.1F,1},.16F,420);
+    for(int i=-20;i<=20;++i) CHECK(world.ground_at({.85F,.1F,i*.04F}).sinkMeters>0);
     CHECK(world.ground_sounds().empty());
+}
+
+static void test_stacked_ground_contacts() {
+    for(bool zUp:{false,true}) {
+        GameWorld world(std::make_unique<ReferenceRigidBodyWorld>());
+        CookedPolygonAsset mesh;
+        mesh.materials.resize(2);
+        mesh.materials[0].name="Sand";
+        mesh.materials[1].name="Metal";
+        mesh.materialBindings.resize(2);
+        const auto point=[&](float u,float h,float v){return zUp ? Float3{u,v,h} : Float3{u,h,v};};
+        mesh.bounds={point(-1,0,-1),point(1,1,1)};
+        for(unsigned level=0;level<2;++level) {
+            const auto base=level*4;
+            for(auto p:{point(-1,float(level),-1),point(-1,float(level),1),
+                        point(1,float(level),1),point(1,float(level),-1)})
+                mesh.vertices.push_back({p,point(0,1,0)});
+            mesh.indices.insert(mesh.indices.end(),{base,base+1,base+2,base,base+2,base+3});
+            mesh.submeshes.push_back({"deck",level*6,6,level});
+        }
+        const auto id=world.spawn_cooked_polygon_asset(std::move(mesh),"Decks",make_rigid_transform({},{}),false);
+        CHECK(id!=kInvalidGameObjectId);
+        GroundStep step;
+        step.supportObject=id;
+        step.down=point(0,-1,0);
+        step.heading=point(1,0,0);
+        step.worldPosition=point(.14F,.02F,.05F);
+        const auto lower=world.ground_step(step,.45F);
+        CHECK(lower.hit && lower.step.kind==StepKind::Sand);
+        step.worldPosition=point(.14F,1.02F,.05F);
+        const auto upper=world.ground_step(step,.45F);
+        CHECK(upper.hit && upper.step.kind==StepKind::Metal);
+        CHECK(!(upper.cell.voxel==lower.cell.voxel));
+    }
 }
 
 static void test_ground_contacts() {
@@ -1027,6 +1063,7 @@ static void test_ground_contacts() {
 int main() {
     test_ground_relief();
     test_ground_edges_and_tread();
+    test_stacked_ground_contacts();
     test_ground_contacts();
     test_marker_objects();
     test_static_object_is_immovable();

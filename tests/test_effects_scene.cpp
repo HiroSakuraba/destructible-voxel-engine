@@ -359,6 +359,14 @@ int main() {
             set_env("DVE_GPU_CULL", value);
             check(env_toggle("DVE_GPU_CULL", true, &valid) && !valid, "typo toggle is invalid");
         }
+        // Strict unsigned switches (DVE_VIRTUAL / caps): garbage is unset,
+        // never clamped into a real value.
+        for (const char* value : {"abc", "-1", "12x", "0x10", "+12", "99999999999999999999"}) {
+            set_env("DVE_GPU_CULL", value);
+            check(!env_unsigned("DVE_GPU_CULL"), "invalid unsigned switch is unset");
+        }
+        set_env("DVE_GPU_CULL", "255");
+        check(env_unsigned("DVE_GPU_CULL") == 255UL, "valid unsigned switch parses");
         set_env("DVE_TRANSPORT", savedTransport);
         set_env("DVE_GPU_CULL", savedCull);
         set_env("DVE_TRANSPORT_BENCH_DIR", savedBench);

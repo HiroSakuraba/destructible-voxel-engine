@@ -1,10 +1,16 @@
 # Measuring rendering precision
 
-The Windows Vulkan player uses half-float storage for its indirect lighting,
-temporal history, cloud textures and sky tables. The controls below let you
-compare those formats against 32-bit floats on the same device. With no
-overrides, the existing formats and full-precision shader arithmetic stay
-in effect. Choose settings before launching the player.
+Vulkan selects **Detail** for `--quality reference` on devices supporting
+sampled FP32 render targets. It keeps temporal AA history and cloud textures
+in FP32 to reduce visible errors on moving edges and in the sky. External
+denoisers keep their required FP16 history upload. Fast and balanced modes
+retain FP16 for all six groups. Shader arithmetic stays FP32 by default.
+These choices do not enable AA or clouds in a scene that disables them.
+
+Set `DVE_FP32` before launching the player to override the entire selection
+at any quality. Use `none` for FP16 in all six groups, `all` for FP32 or a
+comma-separated list of the groups to keep in FP32. An unset or empty value
+uses the quality default.
 
 | DVE_FP32 token | Images stored as RGBA32F |
 | --- | --- |
@@ -21,10 +27,10 @@ disocclusions and in moving clouds when comparing against the reference,
 start PowerShell in the installed player directory and run
 
 ```powershell
-$env:DVE_FP32 = 'taa,clouds'
+Remove-Item Env:DVE_FP32 -ErrorAction SilentlyContinue
 $env:DVE_RENDER_AUDIT = '1'
-.\dve_player.exe --project .\rainbow --renderer vulkan --gi bounce --aa on --sky physical --weather silver-tower --cloud-resolution half --render-size 960x540 --frames 32 --fixed-dt 0.033333 --headless --no-audio --screenshot .\precision.png
-Remove-Item Env:DVE_FP32,Env:DVE_RENDER_AUDIT
+.\dve_player.exe --project .\rainbow --renderer vulkan --quality reference --gi bounce --aa on --sky physical --weather silver-tower --cloud-resolution half --render-size 960x540 --frames 32 --fixed-dt 0.033333 --headless --no-audio --screenshot .\precision.png
+Remove-Item Env:DVE_RENDER_AUDIT
 ```
 
 The reference covers these images only. Main scene colour, depth buffers,

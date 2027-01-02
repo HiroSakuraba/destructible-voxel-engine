@@ -480,6 +480,7 @@ struct Precision {
     bool parse(std::string* error) {
         const char* requested = std::getenv("DVE_FP32");
         std::string_view list = requested ? requested : "";
+        if (list == "none") list = {};
         while (!list.empty()) {
             const auto end = list.find(',');
             const auto token = list.substr(0, end);
@@ -491,7 +492,7 @@ struct Precision {
             else if (token == "clouds") clouds = Format::RGBA32Float;
             else if (token == "sky") sky = Format::RGBA32Float;
             else {
-                set_error(error, "DVE_FP32 expects all or a list of hdr,raw,history,taa,clouds,sky");
+                set_error(error, "DVE_FP32 expects all, none or a list of hdr,raw,history,taa,clouds,sky");
                 return false;
             }
             if (end == std::string_view::npos) break;
@@ -635,7 +636,18 @@ public:
             set_error(error, "Native FP16 GI filter unavailable on this Vulkan device or build");
             return false;
         }
-        if (const char* list = std::getenv("DVE_FP32"); list && *list) {
+        // A non-empty override is a complete selection, even at reference quality.
+        const char* list = std::getenv("DVE_FP32");
+        if ((!list || !*list) && options_.quality == CpuRenderQuality::Reference) {
+            const auto features = device_->texture_format_capabilities(rhi::TextureFormat::RGBA32Float);
+            if (features.sampled && features.renderTarget) {
+                precision_.clouds = rhi::TextureFormat::RGBA32Float;
+                // External denoisers upload an already packed FP16 history.
+                if (!options_.denoiser) precision_.taa = rhi::TextureFormat::RGBA32Float;
+            } else if (std::getenv("DVE_RENDER_AUDIT")) {
+                std::fprintf(stderr, "Detail unavailable on this device, keeping FP16 storage\n");
+            }
+        } else if (list && *list && std::strcmp(list,"none") != 0) {
             const auto features = device_->texture_format_capabilities(rhi::TextureFormat::RGBA32Float);
             if (!features.sampled || !features.renderTarget ||
                 (precision_.hdr == rhi::TextureFormat::RGBA32Float && !features.storage)) {

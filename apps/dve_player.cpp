@@ -329,7 +329,8 @@ window / rendering
   --path-bounces N          override scene path depth (0..8, use reference quality)
   --path-samples N          override paths per pixel (1..256)
   --quality fast|balanced|reference   lighting cost (default fast: hard shadows,
-                            ambient GI; reference = scene environment unchanged)
+                            ambient GI; reference keeps scene lighting and uses
+                            Detail precision for Vulkan clouds and temporal AA)
   --headless                no window at all (render + readback only)
   --no-audio                do not open an audio device
   --no-script               do not run the Lua startup script

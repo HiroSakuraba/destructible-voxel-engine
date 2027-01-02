@@ -57,27 +57,13 @@ void surface(Scene& scene, Shader* shader, unique_ptr<ShaderGraph> graph,
 }
 
 #include "cycles_nodes.hpp"
+#include "cycles_principled.hpp"
 
 Mesh* geometry(Scene& scene, const api::Mesh& source) {
     auto* mesh = scene.create_node<Mesh>();
     array<Node*> materials;
     for (int i=0; i<source.materialCount; ++i) {
-        const auto& m = source.materials[i];
-        auto graph = make_unique<ShaderGraph>();
-        auto* bsdf = graph->create_node<PrincipledBsdfNode>();
-        bsdf->set_base_color(vec(m.color));
-        bsdf->set_metallic(m.metallic);
-        bsdf->set_roughness(m.roughness);
-        // A connected texture overrides this fallback. Respect the blend
-        // mode even for a constant colour or when maps are disabled.
-        bsdf->set_alpha(m.cutoff < -1.f ? 1.f :
-                        m.cutoff < 0.f ? m.alpha : float(m.alpha >= m.cutoff));
-        bsdf->set_emission_color(vec(m.emission));
-        bsdf->set_emission_strength(1.f);
-        textureGraph(scene,*graph,bsdf,source,m);
-        auto* shader = scene.create_node<Shader>();
-        surface(scene, shader, std::move(graph), bsdf, "BSDF");
-        materials.push_back_slow(shader);
+        materials.push_back_slow(materialShader(scene,source,source.materials[i]));
     }
     mesh->set_used_shaders(materials);
     mesh->resize_mesh(source.vertexCount, source.triangleCount);
@@ -105,11 +91,11 @@ Mesh* geometry(Scene& scene, const api::Mesh& source) {
 #include "cycles_session.hpp"
 } // namespace
 
-extern "C" __declspec(dllexport) void dve_cycles_destroy_v3(void* handle) {
+extern "C" __declspec(dllexport) void dve_cycles_destroy_v4(void* handle) {
     delete static_cast<State*>(handle);
 }
 
-extern "C" __declspec(dllexport) bool dve_cycles_render_v3(
+extern "C" __declspec(dllexport) bool dve_cycles_render_v4(
         void** handle,const dve_cycles::Frame* frame,float* rgba,dve_cycles::Stats* stats,
         char* status,int capacity) {
     try {
@@ -127,7 +113,7 @@ extern "C" __declspec(dllexport) bool dve_cycles_render_v3(
     } catch (...) {
         std::snprintf(status,capacity,"Cycles rendering failed");
     }
-    dve_cycles_destroy_v3(*handle);
+    dve_cycles_destroy_v4(*handle);
     *handle=nullptr;
     return false;
 }

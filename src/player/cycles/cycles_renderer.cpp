@@ -1,6 +1,7 @@
 #include "cycles_renderer.hpp"
 #include "dve/render/linear_resolve.hpp"
 #include "cycles_api.hpp"
+#include "cycles_material.hpp"
 #include "dve/render/atmosphere.hpp"
 #include "dve/render/voxel_surface_mesher.hpp"
 #include "dve/transform.hpp"
@@ -75,10 +76,7 @@ struct Geometry {
         vertices.reserve(m.vertices.size());
         for (const auto& v : m.vertices) vertices.push_back({vec(v.position),vec(v.normal)});
         for (const auto& p : m.materials) {
-            const auto c = p.baseColor;
-            api::Material a{{c.x,c.y,c.z},vec(p.emissive),p.metallic,p.roughness,c.w,1,-2};
-            if (p.blendMode==MaterialBlendMode::Translucent) a.cutoff=-1;
-            if (p.blendMode==MaterialBlendMode::Masked) a.cutoff=.5F;
+            auto a=cycles_material(p);
             if (textures && materials.size()<m.materialBindings.size()) {
                 const auto& b=m.materialBindings[materials.size()];
                 if (p.blendMode==MaterialBlendMode::Masked) a.cutoff=b.alphaCutoff;
@@ -233,13 +231,13 @@ Plugin loadPlugin() {
             throw std::runtime_error("Cannot load cycles/dve_cycles.dll or its runtime dependencies (Windows "+
                                      std::to_string(code)+"). See docs/CYCLES.md");
         }
-        const auto proc = GetProcAddress(dll,"dve_cycles_render_v3");
-        const auto destroy = GetProcAddress(dll,"dve_cycles_destroy_v3");
+        const auto proc = GetProcAddress(dll,"dve_cycles_render_v4");
+        const auto destroy = GetProcAddress(dll,"dve_cycles_destroy_v4");
         if (!proc || !destroy) {
             // The static stays uninitialized, so every render retries the
             // load; do not pin the bad module (and bump its refcount) each time.
             FreeLibrary(dll);
-            throw std::runtime_error("Incompatible Cycles plugin version");
+            throw std::runtime_error("Incompatible Cycles plugin, rebuild both player and plugin for bridge v4");
         }
         return Plugin{reinterpret_cast<api::Render>(proc),reinterpret_cast<api::Destroy>(destroy)};
     }();

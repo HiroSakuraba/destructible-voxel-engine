@@ -17,6 +17,14 @@ struct Material {
     Vec color, emission;
     float metallic, roughness, alpha, normalScale, cutoff; // -2 opaque, -1 blended, otherwise masked
     Map base, orm, emissionMap, opacity, normal;
+    float specular=.5f, transmission=0, ior=1.5f;
+    float anisotropy=0, rotationDegrees=0;
+    Vec sigmaA{}; // Beer-Lambert absorption per metre
+    float coat=0, coatRoughness=.1f;
+    Vec sheen{};
+    float sheenRoughness=.5f, film=0, filmIor=1.3f, filmNm=100;
+    Vec scatterColor{1,1,1};
+    float scatterMetres=0;
 };
 struct Vertex { Vec position, normal; };
 struct Corner { UV uv[2]; Vec tangent; float sign; };

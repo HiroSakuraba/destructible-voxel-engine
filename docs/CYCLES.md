@@ -33,7 +33,7 @@ fails the render. No silent CPU retry occurs.
 * The player keeps a Cycles session per renderer. Each frame gets new
   samples and its own Combined pass. Use `--frames 1` for a still or raise
   the count for a sequence. `--screenshot` saves the last frame only.
-* The player and plugin must both use bridge version 3. Rebuild and install
+* The player and plugin must both use bridge version 4. Rebuild and install
   them together when upgrading.
 
 ## Scene updates
@@ -67,6 +67,33 @@ exposure and tone mapping.
   Active volumes extend camera far clipping to at least 70 km, which can
   expose distant geometry too. Noise and lighting differ from Vulkan.
   Precipitation, particles, HUD overlays and streamed placements are omitted.
+
+## Material translation
+
+The v4 bridge maps rough dielectric transmission, IOR, absorption, clear coat,
+sheen, subsurface, thin film and specular level into Principled BSDF and volume
+nodes. Partial transmission mixes a separate transparent dielectric interface
+with the opaque surface. The base map supplies pigment on the opaque portion.
+Alpha remains coverage. Closed solids use absorption per metre computed from
+the material attenuation color and distance. Zero distance disables absorption.
+An exactly black channel uses a transmittance floor of 1e-8 at the reference
+distance. Anisotropy uses the [DVE world-space glass axes](anisotropic-transmission.md)
+even on geometry without UVs. Set roughness to zero for polished glass.
+
+Coat, sheen and subsurface are look approximations. Cycles uses subsurface color
+as relative scattering radii and scatter distance as the scale in metres.
+Partial iridescence mixes coated and uncoated interfaces at the authored
+thickness. Different integrators need not agree pixel for pixel.
+
+Configure the DVE build with `DVE_BUILD_TESTS=ON` and `DVE_CYCLES_RUNTIME`
+pointing at the v4 runtime. Build `dve_cycles_material_tests` and run
+`ctest -R dve_cycles_material --output-on-failure`. On a supported oneAPI
+machine enable `DVE_TEST_CYCLES_ONEAPI=ON` to additionally compare both devices.
+The standalone test also accepts the full DLL path followed by `cpu`, `oneapi`
+or `compare`. It measures linear RGB energy and horizontal and vertical second
+moments of the footprint behind a 20 cm glass slab, checks rotation, polished
+glass, absorption and cache invalidation, and compares both devices to 3%.
+This test measures appearance only.
 
 ## Measure a sequence
 

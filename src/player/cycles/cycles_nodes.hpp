@@ -34,7 +34,7 @@ ShaderOutput* mathSocket(ShaderGraph& g,NodeMathType op,ShaderOutput* in,float f
 }
 
 void textureGraph(Scene& scene,ShaderGraph& graph,PrincipledBsdfNode* bsdf,
-                  const api::Mesh& source,const api::Material& m) {
+                  const api::Mesh& source,const api::Material& m,bool glass) {
     auto texture=[&](const api::Map& map) {
         auto* uv=graph.create_node<UVMapNode>();
         if (map.uv) uv->set_attribute(ustring("UV1"));
@@ -69,7 +69,7 @@ void textureGraph(Scene& scene,ShaderGraph& graph,PrincipledBsdfNode* bsdf,
     ShaderOutput* alpha=nullptr;
     if (m.base.image>=0) {
         auto* base=texture(m.base);
-        color(base,m.color,"Base Color");
+        if (!glass) color(base,m.color,"Base Color");
         if (m.cutoff>=-1) alpha=base->output("Alpha");
     }
     if (m.cutoff>=-1 && m.opacity.image>=0) {
@@ -85,7 +85,7 @@ void textureGraph(Scene& scene,ShaderGraph& graph,PrincipledBsdfNode* bsdf,
     if (m.orm.image>=0) {
         auto* channels=separate(m.orm);
         graph.connect(mathSocket(graph,NODE_MATH_MULTIPLY,channels->output("Green"),m.roughness),bsdf->input("Roughness"));
-        graph.connect(mathSocket(graph,NODE_MATH_MULTIPLY,channels->output("Blue"),m.metallic),bsdf->input("Metallic"));
+        if (!glass) graph.connect(mathSocket(graph,NODE_MATH_MULTIPLY,channels->output("Blue"),m.metallic),bsdf->input("Metallic"));
     }
     if (m.normal.image>=0) {
         auto* normal=graph.create_node<NormalMapNode>();

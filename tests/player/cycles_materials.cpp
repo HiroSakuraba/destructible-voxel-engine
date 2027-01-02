@@ -1,0 +1,136 @@
+// Small optical fixtures for the optional standalone Windows Cycles bridge.
+// Run with the full path to the plugin and either cpu or oneapi.
+#define NOMINMAX
+#include <windows.h>
+#include "../../src/player/cycles/cycles_material.hpp"
+#include <array>
+#include <filesystem>
+#include <iostream>
+#include <stdexcept>
+#include <string_view>
+
+namespace api = dve_cycles;
+namespace {
+void require(bool condition,const char* message) {
+    if (!condition) throw std::runtime_error(message);
+}
+
+struct Scene {
+    static constexpr int size=80;
+    // Closed 20 cm slab. The emissive square behind it is a physical target,
+    // so its transmitted footprint can be measured independently of exposure.
+    api::Vertex vertices[12]{
+        {{-2,-2,0}}, {{2,-2,0}}, {{2,2,0}}, {{-2,2,0}},
+        {{-2,-2,-.2f}}, {{2,-2,-.2f}}, {{2,2,-.2f}}, {{-2,2,-.2f}},
+        {{-.09f,-.09f,-1}}, {{.09f,-.09f,-1}}, {{.09f,.09f,-1}}, {{-.09f,.09f,-1}}
+    };
+    std::uint32_t indices[42]{
+        0,1,2,0,2,3, 6,5,4,7,6,4, 0,4,5,0,5,1, 1,5,6,1,6,2,
+        2,6,7,2,7,3, 3,7,4,3,4,0, 8,9,10,8,10,11
+    };
+    std::uint32_t shaders[14]{0,0,0,0,0,0,0,0,0,0,0,0,1,1};
+    api::Material materials[2]{};
+    api::Mesh mesh{vertices,indices,shaders,materials,12,14,2};
+    api::Instance pose{0,{1,0,0},{0,1,0},{0,0,1},{}};
+    api::Frame frame{};
+    std::array<float,size*size*4> pixels{};
+    api::Render render;
+    api::Destroy destroy;
+    void* state=nullptr;
+
+    Scene(HMODULE module,bool cpu) {
+        render=reinterpret_cast<api::Render>(GetProcAddress(module,"dve_cycles_render_v4"));
+        destroy=reinterpret_cast<api::Destroy>(GetProcAddress(module,"dve_cycles_destroy_v4"));
+        require(render && destroy,"Missing Cycles v4 exports");
+        materials[1]=dve::player::cycles_material({});
+        materials[1].emission={3,3,3};
+        frame.cpu=cpu;
+        frame.width=frame.height=size;
+        frame.samples=48;
+        frame.bounces=6;
+        frame.eye={0,0,2};
+        frame.up={0,1,0};
+        frame.fov=.42f;
+        frame.nearClip=.01f;
+        frame.farClip=10;
+        frame.meshes=&mesh;
+        frame.instances=&pose;
+        frame.instanceCount=frame.meshCount=1;
+    }
+    ~Scene() { if (state) destroy(state); }
+
+    struct Measure { double r=0,g=0,b=0,xx=0,yy=0; };
+    Measure draw(const dve::VoxelMaterialDefinition& material,bool reuse=false) {
+        materials[0]=dve::player::cycles_material(material);
+        char message[512]{};
+        api::Stats stats{};
+        require(render(&state,&frame,pixels.data(),&stats,message,sizeof(message)),message);
+        require(bool(stats.reused)==reuse,"Unexpected material cache reuse");
+        Measure a;
+        for (int i=0;i<size*size;++i) {
+            const auto* p=pixels.data()+4*i;
+            const double x=i%size+.5-size/2, y=i/size+.5-size/2;
+            require(std::isfinite(p[0]+p[1]+p[2]),"Non-finite linear RGB");
+            a.r+=p[0]; a.g+=p[1]; a.b+=p[2];
+            a.xx+=p[1]*x*x;
+            a.yy+=p[1]*y*y;
+        }
+        std::cout<<message<<"  RGB "<<a.r<<' '<<a.g<<' '<<a.b<<"  X/Y "<<a.xx/std::max(a.yy,1.e-10)<<std::endl;
+        return a;
+    }
+};
+}
+
+struct Results { std::array<Scene::Measure,5> images; };
+
+Results checkGlass(HMODULE dll,bool cpu) {
+    Scene scene(dll,cpu);
+    dve::VoxelMaterialDefinition m;
+    m.baseColor={.01f,.01f,.01f,1};
+    m.transmission=1;
+    m.roughness=.47f;
+    const auto round=scene.draw(m);
+    require(round.g>1 && round.xx>.7*round.yy && round.yy>.7*round.xx,"Isotropic footprint");
+    m.transmissionAnisotropy=.94f;
+    const auto wide=scene.draw(m);
+    m.transmissionRotationDegrees=90;
+    const auto tall=scene.draw(m);
+    require(wide.xx>2*wide.yy && tall.yy>2*tall.xx,"Rotated rough transmission");
+    m.roughness=0;
+    const auto clear=scene.draw(m);
+    require(clear.g>1 && clear.xx/clear.g<round.xx/round.g,"Polished transmission");
+    scene.draw(m,true);
+    m.attenuationColor={.25f,1,.5f};
+    m.attenuationDistanceMeters=.2f;
+    const auto tint=scene.draw(m);
+    require(tint.g>1 && std::abs(tint.r/tint.g-.25)<.05 && std::abs(tint.b/tint.g-.5)<.05,
+            "Beer-Lambert tint through 20 cm");
+    return {{round,wide,tall,clear,tint}};
+}
+
+int main(int argc,char** argv) try {
+    require(argc==3,"Expected plugin path and cpu, oneapi or compare");
+    const std::string_view device=argv[2];
+    require(device=="cpu" || device=="oneapi" || device=="compare","Unsupported Cycles device");
+    const auto path=std::filesystem::absolute(argv[1]);
+    auto dll=LoadLibraryExW(path.c_str(),nullptr,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR |
+        LOAD_LIBRARY_SEARCH_SYSTEM32 | LOAD_LIBRARY_SEARCH_APPLICATION_DIR);
+    require(dll,"Cannot load plugin and its dependencies");
+    const auto first=checkGlass(dll,device!="oneapi");
+    if (device=="compare") {
+        const auto other=checkGlass(dll,false);
+        const auto close=[](double a,double b) {
+            require(std::abs(a-b)<.03*std::max(a,b),"CPU and oneAPI differ by more than 3 percent");
+        };
+        for (size_t i=0;i<first.images.size();++i) {
+            const auto& a=first.images[i];
+            const auto& b=other.images[i];
+            close(a.r,b.r); close(a.g,b.g); close(a.b,b.b);
+            close(a.xx/a.g,b.xx/b.g); close(a.yy/a.g,b.yy/b.g);
+        }
+    }
+    return 0;
+} catch (const std::exception& e) {
+    std::cerr<<e.what()<<std::endl;
+    return 1;
+}

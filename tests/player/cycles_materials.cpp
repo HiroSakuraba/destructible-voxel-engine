@@ -1,6 +1,8 @@
 // Small optical fixtures for the optional standalone Windows Cycles bridge.
 // Run with the full path to the plugin and either cpu or oneapi.
-#define NOMINMAX
+#ifndef NOMINMAX
+#  define NOMINMAX
+#endif
 #include <windows.h>
 #include "../../src/player/cycles/cycles_material.hpp"
 #include "../../src/player/cycles/cycles_options.hpp"
@@ -40,9 +42,9 @@ struct Scene {
     void* state=nullptr;
 
     Scene(HMODULE module,bool cpu) {
-        render=reinterpret_cast<api::Render>(GetProcAddress(module,"dve_cycles_render_v5"));
-        destroy=reinterpret_cast<api::Destroy>(GetProcAddress(module,"dve_cycles_destroy_v5"));
-        require(render && destroy,"Missing Cycles v5 exports");
+        render=reinterpret_cast<api::Render>(GetProcAddress(module,"dve_cycles_render_v6"));
+        destroy=reinterpret_cast<api::Destroy>(GetProcAddress(module,"dve_cycles_destroy_v6"));
+        require(render && destroy,"Missing Cycles v6 exports");
         materials[1]=dve::player::cycles_material({});
         materials[1].emission={3,3,3};
         frame.cpu=cpu;
@@ -122,6 +124,16 @@ Results checkGlass(HMODULE dll,bool cpu) {
 int main(int argc,char** argv) try {
     if (argc==2 && std::string_view(argv[1])=="options") {
         dve::player::CyclesOptions opt;
+        require(opt.set("exr","shot-{frame}.exr") && opt.framePath(12)=="shot-0012.exr" &&
+                opt.framePath(10000)=="shot-10000.exr" && !opt.set("exr","bad.png") &&
+                !opt.set("exr","{frame}-{frame}.exr") && !opt.set("exr","{other}.exr"),"Film path");
+        require(opt.set("passes","data,denoise,crypto") && !opt.set("passes","lighting,typo") &&
+                opt.film.passes==(api::Data|api::Denoising|api::Mattes) && opt.set("passes","all") &&
+                opt.film.passes==api::All && opt.set("passes","beauty") && !opt.film.passes &&
+                opt.set("exr-precision","float") && !opt.set("exr-precision","8") && opt.film.fullFloat &&
+                opt.set("film-transparent","on") && !opt.set("mist-depth","0"),"Film passes");
+        require(opt.set("passes","groups,aov") && opt.film.passes==(api::Groups|api::MaterialAOVs) &&
+                opt.set("shadow-catcher","Floor") && !opt.set("shadow-catcher",""),"Compositing groups");
         require(opt.set("fstop","1.4") && opt.set("focus","3.5") && opt.set("blades","7") &&
                 opt.set("blade-rotation","-15") && opt.set("aperture-ratio","2"),"Physical lens settings");
         require(!opt.set("focus","nan") && !opt.set("focus","inf") && !opt.set("focus","-1") &&

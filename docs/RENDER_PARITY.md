@@ -39,7 +39,7 @@ rate target. A missing backend or device is an error.
 | 1. Materials | [DVE anisotropic glass](anisotropic-transmission.md), [Cycles Principled mapping](CYCLES.md) and absorption, [RaySynapse raster lobes](RENDERING_OPTIONS.md#raysynapse-raster-materials) | RaySynapse DXR glass, tangent-driven reflection and transmission, coat normals, layering, triplanar, displacement, complete OpenPBR and non-glass comparisons |
 | 2. Camera, lighting and colour | Forge framing and gains in Cycles, physical aperture, focus, bokeh | Shared animated lens and focus tracking, shutter and deformation blur, rolling shutter, distortion, chromatic aberration, stereo, panorama, fisheye, HDRI, light matching, OCIO, AgX, ACEScg, HDR10, white balance, LUTs, false colour and scopes |
 | 3. Light transport | Cycles sampling, time and seed, bounce limits, clamps, light tree and caustic switches | MIS controls, guiding where available, per-object visibility, profile integration |
-| 4. Film and animation | Existing Combined readback | Multilayer half and float EXR, Cryptomatte, light groups, AOVs, motion, depth, mist, lighting and denoise passes, shadow catcher, transparent film, resumable and distributed sequences |
+| 4. Film and animation | [Cycles half and float multilayer EXR](CYCLES.md#scene-linear-film-and-sequences), Cryptomatte, fixed light groups and material AOVs, backward rigid motion, depth, mist, lighting and denoise passes, shadow catcher, transparent film, resume and worker frame ranges | Shared film controls and outputs across renderers, custom groups and AOVs, forward and deformation motion, automatic scheduling and sample checkpoints |
 | 5. Real time | Directional preview for rough transmission | Reflection fallbacks, nested media and dispersion, GI budgets and probes, contact and virtual shadows, local scattering, disocclusion, caustics, adaptive displacement, light linking and dynamic resolution |
 | 6. Simulation | Existing mesh and cloud updates | Deterministic caches, particles, OpenVDB and NanoVDB, fire, smoke, water, foam and destruction |
 | 7. Detail | Pending | Hair, fur, cloth, vegetation and microdisplacement |
@@ -65,6 +65,7 @@ Run the CPU material suite and require Vulkan on a Vulkan host. Run the
 optional Cycles fixtures as described in [CYCLES.md](CYCLES.md). They measure
 energy and directional spread in linear light. The Cycles test also checks
 a focus pull with session reuse and a zero transmission bounce limit.
+The [Cycles film test](CYCLES.md#film-regression) reads actual EXRs and checks sequence recovery.
 The [RaySynapse fixture](RENDERING_OPTIONS.md#raysynapse-raster-materials)
 checks the projected glass axes and colour using offscreen captures.
 For a full-frame comparison with a player and its adjacent Cycles runtime,

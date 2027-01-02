@@ -37,10 +37,12 @@ struct Mesh {
     const Corner* corners;
     const Image* images;
     int imageCount;
+    const char* const* materialNames=nullptr;
 };
 struct Instance {
     int mesh;
     Vec right, up, forward, position;
+    std::uint64_t id=0;
 };
 enum class Kind { Point, Spot, Quad, Disc };
 struct Light {
@@ -62,6 +64,17 @@ struct Transport {
     float threshold=.01f, clampDirect=0, clampIndirect=10, seconds=0;
     bool adaptive=true, reflective=true, refractive=true, lightTree=true;
 };
+enum PassSet : unsigned { Data=1, Lighting=2, Denoising=4, Mattes=8, Groups=16, MaterialAOVs=32, All=63 };
+struct Film {
+    const char* path=nullptr; // UTF-8, borrowed until render returns
+    const char* const* objectNames=nullptr;
+    unsigned passes=0;
+    bool fullFloat=false, transparent=false;
+    float mistStart=0, mistDepth=100;
+    int frameNumber=1;
+    bool resume=false, prepareOnly=false;
+    const char* catcher=nullptr;
+};
 struct Frame {
     int width, height, samples, bounces;
     Vec eye, target, up;
@@ -77,8 +90,9 @@ struct Frame {
     Clouds clouds;
     Lens lens{};
     Transport transport{};
+    Film film{};
 };
-struct Stats { int reused, moved, deformed; };
+struct Stats { int reused, moved, deformed, restored; };
 using Render = bool (*)(void** state, const Frame*, float* rgba, Stats*, char* status, int capacity);
 using Destroy = void (*)(void* state);
 } // namespace dve_cycles

@@ -3,6 +3,21 @@
 #include "cycles_api.hpp"
 #include "device/device.h"
 #include "scene/camera.h"
+#include "scene/film.h"
+#include "scene/background.h"
+#include "util/murmurhash.h"
+#include <OpenEXR/ImfOutputFile.h>
+#include <OpenEXR/ImfInputFile.h>
+#include <OpenEXR/ImfChannelList.h>
+#include <OpenEXR/ImfFrameBuffer.h>
+#include <OpenEXR/ImfHeader.h>
+#include <OpenEXR/ImfIntAttribute.h>
+#include <OpenEXR/ImfStringAttribute.h>
+#include <OpenEXR/ImfChromaticitiesAttribute.h>
+#include <filesystem>
+#include <map>
+#include <random>
+#include <set>
 #include "scene/integrator.h"
 #include "scene/light.h"
 #include "scene/image.h"
@@ -38,15 +53,7 @@ Transform basis(float3 x, float3 y, float3 z, float3 p) {
     return make_transform(x.x,y.x,z.x,p.x, x.y,y.y,z.y,p.y, x.z,y.z,z.z,p.z);
 }
 
-struct Output final : OutputDriver {
-    float* data;
-    bool ready = false;
-    explicit Output(float* pixels) : data(pixels) {}
-    void write_render_tile(const Tile& tile) override {
-        if (tile.size == tile.full_size)
-            ready = tile.get_pass_pixels("Combined", 4, data);
-    }
-};
+#include "cycles_film.hpp"
 
 template<class Node>
 void surface(Scene& scene, Shader* shader, unique_ptr<ShaderGraph> graph,
@@ -59,11 +66,18 @@ void surface(Scene& scene, Shader* shader, unique_ptr<ShaderGraph> graph,
 #include "cycles_nodes.hpp"
 #include "cycles_principled.hpp"
 
-Mesh* geometry(Scene& scene, const api::Mesh& source) {
+Mesh* geometry(Scene& scene, const api::Mesh& source, int index, MatteManifest* manifest, bool aovs) {
     auto* mesh = scene.create_node<Mesh>();
     array<Node*> materials;
     for (int i=0; i<source.materialCount; ++i) {
-        materials.push_back_slow(materialShader(scene,source,source.materials[i]));
+        auto* shader=materialShader(scene,source,source.materials[i],aovs);
+        if (manifest) {
+            std::string name=source.materialNames ? source.materialNames[i] : "";
+            if (name.empty()) name="Material."+std::to_string(index)+"."+std::to_string(i);
+            shader->name=ustring(name);
+            manifest->names.insert(name);
+        }
+        materials.push_back_slow(shader);
     }
     mesh->set_used_shaders(materials);
     mesh->resize_mesh(source.vertexCount, source.triangleCount);
@@ -91,11 +105,11 @@ Mesh* geometry(Scene& scene, const api::Mesh& source) {
 #include "cycles_session.hpp"
 } // namespace
 
-extern "C" __declspec(dllexport) void dve_cycles_destroy_v5(void* handle) {
+extern "C" __declspec(dllexport) void dve_cycles_destroy_v6(void* handle) {
     delete static_cast<State*>(handle);
 }
 
-extern "C" __declspec(dllexport) bool dve_cycles_render_v5(
+extern "C" __declspec(dllexport) bool dve_cycles_render_v6(
         void** handle,const dve_cycles::Frame* frame,float* rgba,dve_cycles::Stats* stats,
         char* status,int capacity) {
     try {
@@ -113,7 +127,7 @@ extern "C" __declspec(dllexport) bool dve_cycles_render_v5(
     } catch (...) {
         std::snprintf(status,capacity,"Cycles rendering failed");
     }
-    dve_cycles_destroy_v5(*handle);
+    dve_cycles_destroy_v6(*handle);
     *handle=nullptr;
     return false;
 }

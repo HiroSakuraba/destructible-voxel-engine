@@ -33,8 +33,109 @@ fails the render. No silent CPU retry occurs.
 * The player keeps a Cycles session per renderer. Each frame gets new
   samples and its own Combined pass. Use `--frames 1` for a still or raise
   the count for a sequence. `--screenshot` saves the last frame only.
-* The player and plugin must both use bridge version 5. Rebuild and install
+* The player and plugin must both use bridge version 6. Rebuild and install
   them together when upgrading.
+
+## Scene-linear film and sequences
+
+Use the Movie or Reference profile, or select Cycles explicitly. The example
+renders two frames of Prism Circuit. Replace the project with the shot to
+render. Frame numbers start at 1 and use at least four digits.
+
+```powershell
+$env:DVE_CYCLES_DEVICE = 'oneapi'
+& "$build/dve_player.exe" --render-profile movie --project ./assets/rainbow `
+  --headless --no-audio --frames 2 --fixed-dt 0.041666667 --render-size 1920x1080 `
+  --cycles-exr 'E:/renders/circuit/shot-{frame}.exr' --cycles-passes all `
+  --cycles-exr-precision half --cycles-film-transparent on --cycles-resume on
+```
+
+Use a single `still.exr` for `--frames 1`. A fixed multi-frame run needs
+`{frame}` in the path. The renderer creates the directory and replaces each
+destination after successfully writing a sibling temporary file. Use a new
+output directory for a new shot. An interactive run without a frame token
+updates the same file on each render.
+
+The ZIP-compressed scanline EXR holds named `ViewLayer` channels in scene-linear
+RGB with Rec. 709 primaries and associated alpha. It precedes Forge gains,
+exposure, display tone mapping and HUD. The optional PNG screenshot uses
+display colour and straight alpha. Transparent film removes the visible
+environment while retaining illumination and reflections. Volumes remain
+visible. Use `--cycles-film-transparent on` for compositing. The unrelated
+`--cycles-transparent` setting limits transparent bounces.
+
+`--cycles-exr-precision half` is the default. Half values are limited to the
+finite range of ±65504. Depth, position, vector, object index and Cryptomatte
+always use 32-bit floats. Use `float` to keep all channels at full precision.
+Choose `--cycles-passes beauty` (the default), `all`, or a comma-separated
+list of the following groups. Combined RGBA is always included.
+
+| Group | Additional passes |
+| --- | --- |
+| `data` | Depth in metres, Mist, Normal, Position, UV, Vector, IndexOB and Roughness |
+| `lighting` | Diffuse, glossy and transmission direct, indirect and colour, volume direct and indirect, Emit, Env and AO |
+| `groups` | Combined_Sun, Combined_World, Combined_Local and Combined_Emission, plus Noisy Image when denoising |
+| `aov` | Base Color, Metallic and Transmission from the Principled surface inputs |
+| `denoise` | Denoising Albedo, Normal and Depth, plus Noisy Image when denoising |
+| `crypto` | CryptoObject and CryptoMaterial, each with six ID/coverage pairs and a manifest |
+
+The fixed light groups contain raw radiance. On transparent film subtract
+Env from their sum to compare against the raw beauty pass. OIDN affects
+Combined. Material AOVs describe the base interface before coat, sheen and
+film. Object mattes use the authored name and game object ID. Unnamed
+materials fall back to mesh and slot numbers. Materials sharing a name
+share a matte. IndexOB is the one-based instance index in the snapshot.
+Use Cryptomatte for selection across frames.
+
+`--cycles-mist-start` and `--cycles-mist-depth` control the start and length
+of the linear ramp in metres, defaulting to 0 and 100. Add
+`--cycles-shadow-catcher lane` to turn all objects named exactly `lane` into
+receivers and include Shadow Catcher and Shadow Catcher Matte. An unmatched
+name fails the frame. No object is changed in the authored scene.
+
+Vector XY is displacement in pixels toward the previous frame in Cycles
+raster coordinates. It includes camera and lens framing changes. Moving
+rigid objects use the same unfiltered hit as Position and IndexOB. The
+first frame of a new session has no history. Future pose samples are
+unavailable, so ZW holds the current pose and is effectively zero. There
+is no deformation velocity or shutter integration yet. Keep persistence
+enabled for temporal passes.
+
+### Frame ranges and recovery
+
+For a worker assigned frames 101 to 200, use `--headless --cycles-frame-start 101
+--frames 200`. The player simulates earlier steps and prepares scene state
+without tracing those frames. Assign disjoint ranges to separate players with
+the same project, initial state, inputs and fixed delta. Give each worker a
+separate save directory. This provides range rendering without a farm scheduler.
+
+`--cycles-resume on` checks the EXR window, channel types, completeness and
+a cache key covering scene inputs, device type, transport, lens, frame and
+film settings. Motion passes include the preceding frame key. A hit restores
+the preview from Combined and skips tracing. Half precision may round the
+restored preview. Unreadable, truncated or mismatched frames render again.
+The key is local to this bridge version and does not track driver or kernel
+changes. Use a new directory after updating them. Recovery operates on
+whole frames. There is no mid-frame sample checkpoint.
+
+The plugin holds a full film in memory. All groups together need considerably
+more RAM and device memory than beauty alone. Select only required groups
+for large frames. These pass controls currently apply to Cycles CPU and
+oneAPI. Other renderers retain their existing output formats.
+
+### Film regression
+
+The optional reader test needs Python with OpenEXR 3.3 or newer, NumPy
+and Pillow. It checks half and full precision, bright pixels, orientation,
+alpha, pass contents, light recomposition, matte manifests, denoising,
+shadow catching and recovery. Run it directly or enable
+`-DDVE_TEST_CYCLES_FILM=ON` in a Lua-enabled player build with
+`DVE_CYCLES_RUNTIME`. CTest adds the GPU comparison when
+`DVE_TEST_CYCLES_ONEAPI` is on.
+
+```powershell
+py -3 -B tests/player/cycles_film.py --player "$build/dve_player.exe" --output "$build/film-check" --oneapi
+```
 
 ## Lens and sampling controls
 
@@ -107,7 +208,7 @@ exposure and tone mapping.
 
 ## Material translation
 
-The v5 bridge maps rough dielectric transmission, IOR, absorption, clear coat,
+The v6 bridge maps rough dielectric transmission, IOR, absorption, clear coat,
 sheen, subsurface, thin film and specular level into Principled BSDF and volume
 nodes. Partial transmission mixes a separate transparent dielectric interface
 with the opaque surface. The base map supplies pigment on the opaque portion.
@@ -123,7 +224,7 @@ Partial iridescence mixes coated and uncoated interfaces at the authored
 thickness. Different integrators need not agree pixel for pixel.
 
 Configure the DVE build with `DVE_BUILD_TESTS=ON` and `DVE_CYCLES_RUNTIME`
-pointing at the v5 runtime. Build `dve_cycles_material_tests` and run
+pointing at the v6 runtime. Build `dve_cycles_material_tests` and run
 `ctest -R dve_cycles_material --output-on-failure`. On a supported oneAPI
 machine enable `DVE_TEST_CYCLES_ONEAPI=ON` to additionally compare both devices.
 The standalone test also accepts the full DLL path followed by `cpu`, `oneapi`

@@ -46,7 +46,7 @@ ShaderOutput* mixSurface(ShaderGraph& graph,float weight,ShaderOutput* a,ShaderO
     return mix->output("Closure");
 }
 
-Shader* materialShader(Scene& scene,const api::Mesh& source,const api::Material& m) {
+Shader* materialShader(Scene& scene,const api::Mesh& source,const api::Material& m,bool aovs) {
     auto graph=make_unique<ShaderGraph>();
     // DVE has a separate dielectric mixture. Keep glass untinted at the
     // boundary and absorb light by distance, independent of coverage.
@@ -63,6 +63,22 @@ Shader* materialShader(Scene& scene,const api::Mesh& source,const api::Material&
         bsdf->set_emission_color(vec(m.emission));
         bsdf->set_emission_strength(1.f);
         textureGraph(scene,*graph,bsdf,source,m,glass);
+        if (aovs) {
+            // One set per surface, even for partial glass or a thin film
+            // mixture. Reuse the textured inputs before BRDF evaluation.
+            auto* base=graph->create_node<OutputAOVNode>();
+            base->set_name(ustring("Base Color"));
+            base->set_color(glass ? one_float3() : vec(m.color));
+            if (auto* rgb=bsdf->input("Base Color")->link) graph->connect(rgb,base->input("Color"));
+            auto* metallic=graph->create_node<OutputAOVNode>();
+            metallic->set_name(ustring("Metallic"));
+            metallic->set_value(glass ? 0.f : m.metallic);
+            if (auto* metal=bsdf->input("Metallic")->link) graph->connect(metal,metallic->input("Value"));
+            auto* transmission=graph->create_node<OutputAOVNode>();
+            transmission->set_name(ustring("Transmission"));
+            transmission->set_value(m.transmission);
+            aovs=false;
+        }
         if (glass) glassAxes(*graph,bsdf,m);
         else {
             bsdf->set_coat_weight(m.coat);

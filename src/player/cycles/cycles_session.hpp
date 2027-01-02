@@ -15,6 +15,11 @@ struct Layout {
             pos+=size;
         };
         append(&f.width); append(&f.height); append(&f.cpu); append(&f.denoise);
+        append(&f.film.passes); append(&f.film.transparent);
+        append(&f.film.mistStart); append(&f.film.mistDepth);
+        const bool crypto=(f.film.passes & api::Mattes)!=0;
+        const auto label=[&](const char* s){ append(s,std::strlen(s)+1); };
+        label(f.film.catcher ? f.film.catcher : "");
         append(&f.samples); append(&f.bounces); append(&f.sky); append(&f.sunAngle);
         const auto& t=f.transport;
         append(&t.diffuse); append(&t.glossy); append(&t.transmission);
@@ -28,7 +33,11 @@ struct Layout {
         append(&f.lightCount);
         for (int i=0;i<f.lightCount;++i) append(&f.lights[i].kind);
         append(&f.instanceCount);
-        for (int i=0;i<f.instanceCount;++i) append(&f.instances[i].mesh);
+        for (int i=0;i<f.instanceCount;++i) {
+            append(&f.instances[i].mesh);
+            if (crypto || (f.film.passes & api::Data)) append(&f.instances[i].id);
+            if (crypto || f.film.catcher) label(f.film.objectNames ? f.film.objectNames[i] : "");
+        }
         append(&f.meshCount);
         for (int i=0;i<f.meshCount;++i) {
             const auto& m=f.meshes[i];
@@ -39,9 +48,12 @@ struct Layout {
             });
             append(&smooth);
             append(m.materials,m.materialCount);
+            if (crypto) for (int j=0;j<m.materialCount;++j) label(m.materialNames ? m.materialNames[j] : "");
             append(m.indices,3*m.triangleCount); append(m.shaders,m.triangleCount);
             append(&m.imageCount);
-            if (m.imageCount) append(m.corners,3*m.triangleCount);
+            const bool hasCorners=m.corners!=nullptr;
+            append(&hasCorners);
+            if (hasCorners) append(m.corners,3*m.triangleCount);
             for(int j=0;j<m.imageCount;++j) {
                 const auto& im=m.images[j];
                 append(&im.width); append(&im.height);
@@ -102,19 +114,26 @@ void syncCamera(Scene& scene,const api::Frame& f) {
 
 struct State {
     Layout layout;
+    FilmKey sceneKey;
+    uint64_t lastFrameKey=0;
     SessionParams params;
     Session session;
     Output* result;
     std::vector<Mesh*> meshes;
     std::vector<Object*> objects,lamps;
-    std::vector<api::Instance> poses;
     std::vector<std::vector<api::Vertex>> vertices;
     std::vector<api::Light> previousLights;
     Object* clouds=nullptr;
 
     explicit State(const api::Frame& f) : params(settings(f)),session(params,SceneParams{}) {
         layout.matches(f,true);
-        auto output=make_unique<Output>(nullptr);
+        if (f.film.path || f.film.prepareOnly || f.film.frameNumber==0) {
+            sceneKey.add(layout.bytes.data(),layout.bytes.size());
+            const auto* tracking=std::getenv("DVE_CYCLES_VOLUME_TRACKING");
+            const bool track=tracking && !std::strcmp(tracking,"1");
+            sceneKey.add(&track);
+        }
+        auto output=make_unique<Output>();
         result=output.get();
         session.set_output_driver(std::move(output));
         Scene& scene=*session.scene;
@@ -154,7 +173,9 @@ struct State {
                 auto* light=scene.create_node<SunLight>();
                 light->set_strength(vec(f.irradiance));
                 light->set_angle(f.sunAngle);
-                attachLight(scene,light,shader)->set_tfm(aimed(vec(f.sun),zero_float3()));
+                auto* sun=attachLight(scene,light,shader);
+                sun->set_tfm(aimed(vec(f.sun),zero_float3()));
+                if (f.film.passes & api::Groups) sun->set_lightgroup(ustring("Sun"));
             }
             for(int i=0;i<f.lightCount;++i) {
                 Light* light=nullptr;
@@ -164,27 +185,62 @@ struct State {
                     default: light=scene.create_node<AreaLight>(); break;
                 }
                 lamps.push_back(attachLight(scene,light,shader));
+                if (f.film.passes & api::Groups) lamps.back()->set_lightgroup(ustring("Local"));
             }
         }
         for(int i=0;i<f.meshCount;++i) {
             const auto& m=f.meshes[i];
-            meshes.push_back(geometry(scene,m));
+            meshes.push_back(geometry(scene,m,i,(f.film.passes & api::Mattes) ? &result->materials : nullptr,
+                                      (f.film.passes & api::MaterialAOVs)!=0));
             vertices.emplace_back(m.vertices,m.vertices+m.vertexCount);
         }
+        bool foundCatcher=false;
         for(int i=0;i<f.instanceCount;++i) {
             auto* object=scene.create_node<Object>();
             object->set_geometry(meshes.at(f.instances[i].mesh));
+            if (f.film.passes & api::Mattes) {
+                std::string name=f.film.objectNames ? f.film.objectNames[i] : "";
+                if (name.empty()) name="Object";
+                const auto id=f.instances[i].id;
+                name+="."+std::to_string(id ? id : i+1);
+                if (!result->objects.names.insert(name).second) {
+                    name+="."+std::to_string(i);
+                    result->objects.names.insert(name);
+                }
+                object->name=ustring(name);
+            }
+            if (f.film.passes & api::Data) object->set_pass_id(i+1);
+            if (f.film.passes & api::Groups) object->set_lightgroup(ustring("Emission"));
+            if (f.film.catcher && f.film.objectNames && !std::strcmp(f.film.objectNames[i],f.film.catcher)) {
+                object->set_is_shadow_catcher(true);
+                foundCatcher=true;
+            }
             objects.push_back(object);
         }
+        if (f.film.catcher && !foundCatcher)
+            throw std::runtime_error(std::string("No Cycles shadow catcher named ")+f.film.catcher);
         clouds=makeClouds(scene,f.clouds);
-        auto* pass=scene.create_node<Pass>();
-        pass->set_name(ustring("Combined"));
-        pass->set_type(PASS_COMBINED);
+        result->configure(scene,f);
     }
 
+    bool haveFrame=false;
     void sync(const api::Frame& f,api::Stats& stats) {
         auto& scene=*session.scene;
+        const auto previous=scene.camera->get_matrix();
+        const float previousFov=scene.camera->get_fov();
         syncCamera(scene,f);
+        const bool motion=(f.film.passes & api::Data)!=0;
+        result->previousSpace.clear();
+        // Cycles compares the neighbouring focal angles even with identical
+        // transforms. Its defaults would create a spurious zoom on frame one.
+        scene.camera->set_fov_pre(haveFrame ? previousFov : scene.camera->get_fov());
+        scene.camera->set_fov_post(scene.camera->get_fov());
+        if (motion && haveFrame) {
+            array<Transform> steps(3);
+            steps[0]=previous;
+            steps[1]=steps[2]=scene.camera->get_matrix();
+            scene.camera->set_motion(steps);
+        }
         for(int i=0;i<f.meshCount;++i) {
             const auto& m=f.meshes[i];
             if (!std::memcmp(vertices[i].data(),m.vertices,sizeof(api::Vertex)*m.vertexCount)) continue;
@@ -207,12 +263,17 @@ struct State {
         }
         for (int i=0;i<f.instanceCount;++i) {
             const auto& p=f.instances[i];
-            if (!poses.empty() && !std::memcmp(&poses[i],&p,sizeof(p))) continue;
-            objects[i]->set_tfm(basis(vec(p.right),vec(p.up),vec(p.forward),vec(p.position)));
+            // Compare the actual transform. Instance has ABI padding before its
+            // 64-bit ID that can differ across calls even for stationary objects.
+            const auto current=basis(vec(p.right),vec(p.up),vec(p.forward),vec(p.position));
+            const auto old=objects[i]->get_tfm();
+            if (haveFrame && old==current) continue;
+            if (motion && haveFrame) result->previousSpace[i+1]=old*transform_inverse(current);
+            objects[i]->set_tfm(current);
             objects[i]->tag_update(&scene);
             ++stats.moved;
         }
-        if (f.instanceCount) poses.assign(f.instances,f.instances+f.instanceCount);
+        haveFrame=true;
         for (int i=0;i<f.lightCount;++i) {
             const auto& l=f.lights[i];
             if (previousLights.empty() || std::memcmp(&previousLights[i],&l,sizeof(l)))
@@ -230,8 +291,24 @@ struct State {
         // Calls are serialized per renderer. wait() finishes the previous
         // frame before we change any scene nodes or redirect readback.
         sync(f,stats);
+        if (f.film.path || f.film.prepareOnly) {
+            auto key=sceneKey;
+            key.frame(f);
+            const auto current=key.bits;
+            if (f.film.passes & api::Data) key.add(&lastFrameKey);
+            lastFrameKey=current;
+            result->key="cycles-5.3-film-v6-"+std::to_string(key.bits);
+            if (f.film.prepareOnly) return;
+            if (result->restore(f,rgba)) {
+                stats.restored=1;
+                return;
+            }
+        }
         result->data=rgba;
         result->ready=false;
+        result->error=nullptr;
+        result->exporting=f.film.path!=nullptr;
+        result->fullFloat=f.film.fullFloat;
         BufferParams buffer;
         buffer.width=buffer.full_width=f.width;
         buffer.height=buffer.full_height=f.height;
@@ -240,6 +317,11 @@ struct State {
         session.wait();
         result->data=nullptr;
         if (session.progress.get_error()) throw std::runtime_error(session.progress.get_error_message());
+        if (result->error) std::rethrow_exception(result->error);
         if (!result->ready) throw std::runtime_error("Cycles returned no Combined pass");
+        if (result->exporting) {
+            result->addRigidMotion(*session.scene->camera);
+            result->save(f);
+        }
     }
 };

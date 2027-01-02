@@ -2402,10 +2402,25 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
                 target_include_directories(dve_cycles_material_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
                 target_compile_features(dve_cycles_material_tests PRIVATE cxx_std_20)
                 add_test(NAME dve_cycles_options COMMAND dve_cycles_material_tests options)
+                add_test(NAME dve_cycles_missing_exr COMMAND dve_player --renderer cycles --cycles-passes all --print-render-settings)
+                add_test(NAME dve_cycles_missing_pattern COMMAND dve_player --renderer cycles --cycles-exr still.exr --frames 2 --print-render-settings)
+                add_test(NAME dve_cycles_invalid_range COMMAND dve_player --renderer cycles --cycles-frame-start 3
+                    --headless --cycles-exr "frame-{frame}.exr" --frames 2 --print-render-settings)
+                set_tests_properties(dve_cycles_missing_exr dve_cycles_missing_pattern dve_cycles_invalid_range
+                    PROPERTIES WILL_FAIL TRUE)
                 if(DVE_CYCLES_RUNTIME)
                     add_test(NAME dve_cycles_material_cpu COMMAND dve_cycles_material_tests
                         "${DVE_CYCLES_RUNTIME}/dve_cycles.dll" cpu)
                     option(DVE_TEST_CYCLES_ONEAPI "Compare CPU and oneAPI Cycles glass on supported hardware" OFF)
+                    option(DVE_TEST_CYCLES_FILM "Inspect multilayer EXR with Python OpenEXR, NumPy and Pillow" OFF)
+                    if(DVE_TEST_CYCLES_FILM AND DVE_ENABLE_LUA)
+                        find_package(Python3 COMPONENTS Interpreter REQUIRED)
+                        add_test(NAME dve_cycles_film COMMAND "${Python3_EXECUTABLE}" -B
+                            "${CMAKE_CURRENT_SOURCE_DIR}/tests/player/cycles_film.py"
+                            --player "$<TARGET_FILE:dve_player>" --output "${CMAKE_CURRENT_BINARY_DIR}/cycles-film"
+                            $<$<BOOL:${DVE_TEST_CYCLES_ONEAPI}>:--oneapi> COMMAND_EXPAND_LISTS)
+                        set_tests_properties(dve_cycles_film PROPERTIES RUN_SERIAL TRUE)
+                    endif()
                     if(DVE_TEST_CYCLES_ONEAPI)
                         add_test(NAME dve_cycles_material_parity COMMAND dve_cycles_material_tests
                             "${DVE_CYCLES_RUNTIME}/dve_cycles.dll" compare)

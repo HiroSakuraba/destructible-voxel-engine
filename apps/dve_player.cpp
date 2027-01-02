@@ -289,6 +289,13 @@ window / rendering
   --film-material SLOT      restrict film to this material index (default all)
   --camera-profile FILE     Forge vertical field of view and RGB response (Vulkan, Cycles)
   --exposure x              with --vegetation: brightness of the picture (default 1)
+  --cycles-exr FILE         scene-linear .exr, use {frame} for numbered sequences
+  --cycles-frame-start N    first frame to trace, simulate preceding steps through --frames
+  --cycles-resume on|off    reuse matching complete EXR frames
+  --cycles-exr-precision P  half (default) or float
+  --cycles-passes LIST      beauty (default), all, or data,lighting,denoise,crypto,groups,aov
+  --cycles-shadow-catcher NAME  use matching scene objects as shadow catchers
+  --cycles-film-transparent on|off  transparent environment behind the scene
   --cycles-samples N        Cycles sample cap (1..1048576), overrides --path-samples
   --cycles-bounces N        Cycles path depth (0..64), overrides --path-bounces
   --cycles-fstop N          lens f-number, zero disables depth of field
@@ -985,7 +992,13 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
         return bad("--camera-profile needs Vulkan or Cycles");
 #if defined(DVE_PLAYER_HAVE_CYCLES)
     if (options.cyclesOverride && !options.cycles) return bad("--cycles-* options need --renderer cycles");
-    const auto& cy=options.cyclesOptions;
+    auto& cy=options.cyclesOptions;
+    cy.initialPreview=options.load.has_value();
+    if (cy.firstFrame>1 && (!options.headless || !options.frames || cy.firstFrame>*options.frames))
+        return bad("--cycles-frame-start needs --headless and --frames at least as large as the start");
+    if ((cy.outputOptions || cy.firstFrame>1 || cy.film.resume) && cy.exrPath.empty()) return bad("Cycles output options need --cycles-exr");
+    if (!cy.exrPath.empty() && options.frames.value_or(1)>1 && cy.exrPath.find("{frame}")==std::string::npos)
+        return bad("Use {frame} in --cycles-exr for multi-frame output");
     const int sampleCap=cy.samples ? cy.samples : static_cast<int>(options.pathSamples.value_or(0));
     if (sampleCap && cy.transport.minSamples>sampleCap)
         return bad("--cycles-min-samples exceeds the sample limit");
@@ -1613,7 +1626,7 @@ int run(int argc, char** argv, rainbow::Trial* trial = nullptr) {
     FrameTimes frameTimes;
     FrameTimes tickTimes;
     std::vector<GpuPassTimings> gpuFrames;
-    std::uint64_t framesRendered = 0;
+    std::uint64_t framesRendered = 0, preparedFrames = 0;
     VideoWriter video;
     bool recordFrames = true; // off for the --load frame shown before the first step: each recorded frame is one fixed step
     bool recordFailed = false;
@@ -1732,7 +1745,7 @@ int run(int argc, char** argv, rainbow::Trial* trial = nullptr) {
         view.preserveTileContrast = options.preserveTileContrast;
         const double viewMs = timing ? std::chrono::duration<double, std::milli>(Clock::now()-viewStart).count() : 0;
         if (!options.bakedShadows.empty()) view.bakedShadowFolder = &options.bakedShadows;
-        const double effectsSeconds = options.still ? options.at : deterministic ? static_cast<double>(framesRendered) * options.fixedDt
+        const double effectsSeconds = options.still ? options.at : deterministic ? static_cast<double>(framesRendered + preparedFrames) * options.fixedDt
                                                                          : std::chrono::duration<double>(frameStart - effectsStart).count();
         if (front) front->apply(view,effectsSeconds);
         if (options.freeCamera && !options.headless) {
@@ -1986,6 +1999,12 @@ int run(int argc, char** argv, rainbow::Trial* trial = nullptr) {
             }
         }
         if (!renderer->render(view, &error)) return false;
+#if defined(DVE_PLAYER_HAVE_CYCLES)
+        if (options.cycles && recordFrames && preparedFrames+1 < options.cyclesOptions.firstFrame) {
+            ++preparedFrames;
+            return true;
+        }
+#endif
         for (const LightningFlash& f : renderer->lightning()) {
             if (std::find(flashesShown.begin(), flashesShown.end(), f.id) != flashesShown.end()) continue;
             flashesShown.push_back(f.id); if (flashesShown.size() > 64U) flashesShown.erase(flashesShown.begin());

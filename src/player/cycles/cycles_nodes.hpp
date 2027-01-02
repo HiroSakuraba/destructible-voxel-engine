@@ -97,7 +97,7 @@ void textureGraph(Scene& scene,ShaderGraph& graph,PrincipledBsdfNode* bsdf,
 }
 
 void textureCoordinates(Mesh& mesh,const api::Mesh& source) {
-    if (!source.imageCount) return;
+    if (!source.corners) return;
     auto& a=mesh.attributes;
     auto* uv=a.add(ATTR_STD_UV)->data_for_write<float2>();
     auto* uv1=a.add(ustring("UV1"),TypeFloat2,ATTR_ELEMENT_CORNER)->data_for_write<float2>();

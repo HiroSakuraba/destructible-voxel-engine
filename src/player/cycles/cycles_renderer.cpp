@@ -45,6 +45,7 @@ int count(std::size_t n) {
 struct Geometry {
     std::vector<api::Vertex> vertices;
     std::vector<api::Material> materials;
+    std::vector<const char*> materialNames;
     std::vector<std::uint32_t> shaders;
 
     std::vector<api::Image> images;
@@ -69,13 +70,14 @@ struct Geometry {
             sampler.magFilter==ImportedTextureFilter::Nearest};
     }
 
-    api::Mesh convert(const CookedPolygonAsset& m,bool textures) {
+    api::Mesh convert(const CookedPolygonAsset& m,bool textures,bool exportUV) {
         const int indices = count(m.indices.size());
         if (indices % 3 || std::ranges::any_of(m.indices,[&](auto i){return i>=m.vertices.size();}))
             throw std::runtime_error("Invalid Cycles triangle indices");
         vertices.reserve(m.vertices.size());
         for (const auto& v : m.vertices) vertices.push_back({vec(v.position),vec(v.normal)});
         for (const auto& p : m.materials) {
+            materialNames.push_back(p.name.c_str());
             auto a=cycles_material(p);
             if (textures && materials.size()<m.materialBindings.size()) {
                 const auto& b=m.materialBindings[materials.size()];
@@ -97,7 +99,7 @@ struct Geometry {
                 throw std::runtime_error("Invalid Cycles material range");
             std::fill_n(shaders.begin()+s.firstIndex/3,s.indexCount/3,s.materialIndex);
         }
-        if (!images.empty()) {
+        if (!images.empty() || exportUV) {
             corners.reserve(indices);
             for (int i=0;i<indices;++i) {
                 const auto& v=m.vertices[m.indices[i]];
@@ -112,7 +114,7 @@ struct Geometry {
             }
         }
         return {vertices.data(),m.indices.data(),shaders.data(),materials.data(),
-                count(vertices.size()),indices/3,count(materials.size()),corners.data(),images.data(),count(images.size())};
+                count(vertices.size()),indices/3,count(materials.size()),corners.data(),images.data(),count(images.size()),materialNames.empty()?nullptr:materialNames.data()};
     }
 };
 
@@ -181,11 +183,13 @@ api::Clouds clouds(const PlayerRenderView& view) {
 
 struct Snapshot {
     bool textures=enabled("DVE_CYCLES_TEXTURES");
+    bool exportUV=false;
     std::deque<CookedPolygonAsset> voxels;
     std::deque<Geometry> data;
     std::unordered_map<const CookedPolygonAsset*,int> cache;
     std::vector<api::Mesh> meshes;
     std::vector<api::Instance> instances;
+    std::vector<const char*> objectNames;
 
     void addObject(const GameRenderObject& o, PlayerRenderStats& stats) {
         if (!o.enabled) return;
@@ -207,10 +211,11 @@ struct Snapshot {
         } else return;
         if (mesh->indices.empty()) return;
         auto [it,fresh] = cache.emplace(mesh,count(meshes.size()));
-        if (fresh) meshes.push_back(data.emplace_back().convert(*mesh,textures));
+        if (fresh) meshes.push_back(data.emplace_back().convert(*mesh,textures,exportUV));
         const auto q = normalize(o.transform.rotation);
         instances.push_back({it->second,vec(rotate(q,{1,0,0})),vec(rotate(q,{0,1,0})),
-                            vec(rotate(q,{0,0,1})),vec(o.transform.position)});
+                            vec(rotate(q,{0,0,1})),vec(o.transform.position),o.id});
+        objectNames.push_back(o.name ? o.name->c_str() : "");
     }
 };
 
@@ -231,13 +236,13 @@ Plugin loadPlugin() {
             throw std::runtime_error("Cannot load cycles/dve_cycles.dll or its runtime dependencies (Windows "+
                                      std::to_string(code)+"). See docs/CYCLES.md");
         }
-        const auto proc = GetProcAddress(dll,"dve_cycles_render_v5");
-        const auto destroy = GetProcAddress(dll,"dve_cycles_destroy_v5");
+        const auto proc = GetProcAddress(dll,"dve_cycles_render_v6");
+        const auto destroy = GetProcAddress(dll,"dve_cycles_destroy_v6");
         if (!proc || !destroy) {
             // The static stays uninitialized, so every render retries the
             // load; do not pin the bad module (and bump its refcount) each time.
             FreeLibrary(dll);
-            throw std::runtime_error("Incompatible Cycles plugin, rebuild both player and plugin for bridge v5");
+            throw std::runtime_error("Incompatible Cycles plugin, rebuild both player and plugin for bridge v6");
         }
         return Plugin{reinterpret_cast<api::Render>(proc),reinterpret_cast<api::Destroy>(destroy)};
     }();
@@ -254,11 +259,12 @@ class CyclesRenderer final : public IPlayerRenderer {
     unsigned bounces_;
     bool denoise_;
     CyclesOptions options_;
+    int outputFrame_=1;
     void* state_{};
     api::Destroy destroy_{};
 public:
     CyclesRenderer(IFrameBlitter* blitter,unsigned bounces,bool denoise,CyclesOptions options)
-        : blitter_(blitter),bounces_(bounces),denoise_(denoise),options_(options) {}
+        : blitter_(blitter),bounces_(bounces),denoise_(denoise),options_(options),outputFrame_(options.initialPreview ? 0 : 1) {}
     ~CyclesRenderer() override { if (state_) destroy_(state_); }
     std::string_view name() const noexcept override { return "cycles"; }
     PlayerBenchmarkInfo benchmark_info() const override {return {adapter_,true,true,false,false};}
@@ -286,6 +292,7 @@ public:
                 state_=nullptr;
             }
             Snapshot snapshot;
+            snapshot.exportUV=(options_.film.passes & api::Data)!=0;
             for (const auto& o : view.objects) snapshot.addObject(o,stats_);
             auto e=view.environment;
             const auto& camera=view.camera;
@@ -306,10 +313,22 @@ public:
                 2*e.shadowSoftnessRadians,snapshot.meshes.data(),snapshot.instances.data(),
                 count(snapshot.meshes.size()),count(snapshot.instances.size()),mode=="cpu",denoise_,
                 lights.data(),count(lights.size()),clouds(view),options_.lens,options_.transport};
+            const auto path=outputFrame_ ? options_.framePath(outputFrame_) : std::string{};
+            f.film=options_.film;
+            f.film.path=path.empty() ? nullptr : path.c_str();
+            f.film.objectNames=snapshot.objectNames.data();
+            f.film.catcher=options_.shadowCatcher.empty() ? nullptr : options_.shadowCatcher.c_str();
+            f.film.frameNumber=outputFrame_;
+            f.film.prepareOnly=outputFrame_>0 && outputFrame_<options_.firstFrame;
             char message[512]{};
             api::Stats update{};
             if (!plugin.draw(&state_,&f,pixels_.data(),&update,message,sizeof(message)))
                 throw std::runtime_error(message);
+            if (f.film.prepareOnly) {
+                ++outputFrame_;
+                return true;
+            }
+            if (update.restored) std::fprintf(stderr,"Cycles resumed frame %d from %s\n",outputFrame_,path.c_str());
             if (env_is_one("DVE_RENDER_AUDIT")) {
                 int images=0;
                 for (auto& mesh : snapshot.meshes) images+=mesh.imageCount;
@@ -325,6 +344,11 @@ public:
             }
             const auto done=std::chrono::steady_clock::now();
             stats_.renderMilliseconds=std::chrono::duration<double,std::milli>(done-start).count();
+            if (options_.film.transparent) {
+                for (std::size_t i=0;i<pixels_.size();i+=4)
+                    if (pixels_[i+3]>0 && pixels_[i+3]<1)
+                        for (int c=0;c<3;++c) pixels_[i+c]/=pixels_[i+3];
+            }
             if (view.cameraResponse!=std::array<float,3>{1,1,1}) {
                 for (std::size_t i=0;i<pixels_.size();i+=4)
                     for (std::size_t c=0;c<3;++c) pixels_[i+c]*=view.cameraResponse[c];
@@ -332,6 +356,15 @@ public:
             ready_=render::resolve_bottom_up_rgba(pixels_,image_.width,image_.height,
                 e.exposure>0 ? e.exposure : 1.F,e.tonemapOperator,image_.pixels,error);
             stats_.resolveMilliseconds=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-done).count();
+            if (ready_ && options_.film.transparent) {
+                // Cycles provides associated alpha bottom-up. PNG stores straight alpha.
+                for (std::size_t y=0;y<image_.height;++y)
+                    for (std::size_t x=0;x<image_.width;++x) {
+                        const float a=pixels_[4*((image_.height-1-y)*image_.width+x)+3];
+                        image_.pixels[4*(y*image_.width+x)+3]=std::uint8_t(255*std::clamp(a,0.F,1.F)+.5F);
+                    }
+            }
+            if (ready_ && (!path.empty() || !outputFrame_)) ++outputFrame_;
             return ready_;
         } catch (const std::exception& ex) {
             if (error) *error=ex.what();

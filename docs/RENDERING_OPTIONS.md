@@ -8,7 +8,7 @@ For [Intel XeSS Super Resolution](XESS.md) on Windows Vulkan, use
 
 ## Cycles on Windows
 
-Use the [native Cycles 5.3 reference renderer](CYCLES.md) for offline polygon and voxel captures with `--renderer cycles`. It needs the optional Cycles runtime.
+Use the [native Cycles 5.3 reference renderer](CYCLES.md) for offline polygon and voxel captures with `--renderer cycles`. It needs the optional Cycles runtime. See [film and sequences](CYCLES.md#scene-linear-film-and-sequences) for scene-linear EXR output, compositing passes and frame ranges.
 
 ## RaySynapse on Windows
 

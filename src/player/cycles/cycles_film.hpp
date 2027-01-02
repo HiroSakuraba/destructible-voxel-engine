@@ -20,6 +20,9 @@ struct FilmKey {
         add(&f.eye); add(&f.target); add(&f.up);
         add(&f.fov); add(&f.nearClip); add(&f.farClip); add(&f.lens);
         add(&f.clouds.offset);
+        add(&f.particleCount);
+        add(f.particles,f.particleCount);
+        if (f.gas.cells) add(f.gas.cells,size_t(f.gas.x)*f.gas.y*f.gas.z);
         add(f.lights,f.lightCount);
         for (int i=0;i<f.meshCount;++i) add(f.meshes[i].vertices,f.meshes[i].vertexCount);
         for (int i=0;i<f.instanceCount;++i) {

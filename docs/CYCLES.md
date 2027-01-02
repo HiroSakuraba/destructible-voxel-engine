@@ -33,7 +33,7 @@ fails the render. No silent CPU retry occurs.
 * The player keeps a Cycles session per renderer. Each frame gets new
   samples and its own Combined pass. Use `--frames 1` for a still or raise
   the count for a sequence. `--screenshot` saves the last frame only.
-* The player and plugin must both use bridge version 8. Rebuild and install
+* The player and plugin must both use bridge version 9. Rebuild and install
   them together when upgrading.
 
 ## Scene-linear film and sequences
@@ -205,7 +205,9 @@ Run `ctest -R dve_cycles_options` for argument tests without a render device.
 ## Scene updates
 
 The renderer updates the camera, rigid transforms, vertex positions and
-normals, cloud drift and local light parameters between completed frames.
+normals, cloud drift, local lights, gas fields and particle attributes
+between completed frames. Changing grid dimensions, bounds, smoke albedo
+or switching between zero and nonzero particles starts a new session.
 It rebuilds for changes to topology, surface bindings, texture bytes,
 instance layout, light count or kind, sun, sky, cloud structure, device or
 render settings. The bridge compares snapshots on the host. Large maps add
@@ -233,11 +235,48 @@ exposure and tone mapping.
   unless the scene specifies a budget. The allowed range is 4 to 256.
   Active volumes extend camera far clipping to at least 70 km, which can
   expose distant geometry too. Noise and lighting differ from Vulkan.
-  Precipitation, particles, HUD overlays and streamed placements are omitted.
+  Precipitation, HUD overlays and streamed placements are omitted.
+
+## Foundry and fire presets
+
+With the RTP plugin enabled, use `--rtp-preset` on a project to place a
+smoke or fire simulation. The bundled Particle Lab also requires the Vulkan
+build target for the Foundry project. Both Cycles devices can trace the
+same host simulation. For a two-frame shot run the following command from
+the player directory.
+
+```powershell
+.\dve_player.exe --renderer cycles --particle-lab --particle-mask 63 --headless --no-audio --fixed-dt 0.033333 --frames 2 --render-size 640x360 --cycles-samples 32 --cycles-passes lighting,crypto --cycles-exr "foundry-{frame}.exr"
+```
+
+The player samples the same soot blackbody table as CPU and Vulkan. The
+bridge converts cell values into emitted radiance and scattering and
+absorption coefficients per metre. CPU and oneAPI trace those fields inside
+the simulation bounds. XY slices use bilinear filtering with interpolation
+between Z slices, so this path works without an OpenVDB build. Cycles
+evaluates lighting and shadows along the ray. It omits the preview's
+precomputed sun and sky visibility and clustered flame lamps. Expect
+lighting differences, especially at low sample counts. Gas selects ray
+marching for the scene, including any procedural cloud deck.
+
+Particle Lab streaks use up to 16 overlapping Cycles point spheres per
+segment. The points carry colour, emission, roughness and opacity, and
+share one object and one material matte. Coolant and mist are particle
+approximations. There is no continuous water surface, particle velocity
+blur or interpolation of gas across shutter samples. Use CPU simulation,
+default particle lights and no Vulkan lab quality, audit or photon modes.
+GPU-resident simulation buffers and VDB file interchange are unsupported.
+
+Headless renders advance the simulation synchronously using `--fixed-dt`
+(default 1/60 s, with RTP's existing 1/15 s step cap). EXR resume includes
+the gas and point contents. It still runs the simulation to reconstruct a
+frame. Enable `DVE_TEST_CYCLES_FILM` and run `ctest -R dve_cycles_foundry`
+for the two-frame EXR regression in a Lua-enabled Foundry build. Enable
+`DVE_TEST_CYCLES_ONEAPI` for the device comparison.
 
 ## Material translation
 
-The v8 bridge maps rough dielectric transmission, IOR, absorption, clear coat,
+The v9 bridge maps rough dielectric transmission, IOR, absorption, clear coat,
 sheen, subsurface, thin film and specular level into Principled BSDF and volume
 nodes. Partial transmission mixes a separate transparent dielectric interface
 with the opaque surface. The base map supplies pigment on the opaque portion.
@@ -253,7 +292,7 @@ Partial iridescence mixes coated and uncoated interfaces at the authored
 thickness. Different integrators need not agree pixel for pixel.
 
 Configure the DVE build with `DVE_BUILD_TESTS=ON` and `DVE_CYCLES_RUNTIME`
-pointing at the v8 runtime. Build `dve_cycles_material_tests` and run
+pointing at the v9 runtime. Build `dve_cycles_material_tests` and run
 `ctest -R dve_cycles_material --output-on-failure`. On a supported oneAPI
 machine enable `DVE_TEST_CYCLES_ONEAPI=ON` to additionally compare both devices.
 The standalone test also accepts the full DLL path followed by `cpu`, `oneapi`

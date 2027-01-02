@@ -42,9 +42,9 @@ struct Scene {
     void* state=nullptr;
 
     Scene(HMODULE module,bool cpu) {
-        render=reinterpret_cast<api::Render>(GetProcAddress(module,"dve_cycles_render_v8"));
-        destroy=reinterpret_cast<api::Destroy>(GetProcAddress(module,"dve_cycles_destroy_v8"));
-        require(render && destroy,"Missing Cycles v8 exports");
+        render=reinterpret_cast<api::Render>(GetProcAddress(module,"dve_cycles_render_v9"));
+        destroy=reinterpret_cast<api::Destroy>(GetProcAddress(module,"dve_cycles_destroy_v9"));
+        require(render && destroy,"Missing Cycles v9 exports");
         materials[1]=dve::player::cycles_material({});
         materials[1].emission={3,3,3};
         frame.cpu=cpu;
@@ -201,6 +201,85 @@ MotionResults checkMotion(HMODULE dll,bool cpu) {
     return {{rigid,camera,deform,half,bend,rolling,zoom}};
 }
 
+double checkParticles(HMODULE dll,bool cpu) {
+    Scene s(dll,cpu);
+    auto& f=s.frame;
+    f.instanceCount=f.meshCount=0;
+    f.samples=8;
+    api::Particle particles[]={
+        {{-.16f,0,0},{1,0,0},.06f,1,4,.5f},
+        {{ .16f,0,0},{0,1,0},.06f,1,3,.5f}};
+    f.particles=particles;
+    f.particleCount=1;
+    const auto pixel=[&](int x,int c) {return s.pixels[(40*Scene::size+x)*4+c];};
+    auto single=s.draw({});
+    require(pixel(25,0)>3 && pixel(55,0)<.1,"Particle position or emission");
+    f.particleCount=2;
+    s.draw({},true);
+    require(pixel(25,0)>3 && pixel(55,1)>2,"Particle resize");
+    particles[0].center.x=0;
+    particles[0].color={0,0,1};
+    particles[1].opacity=0;
+    s.draw({},true);
+    require(pixel(25,0)<.1 && pixel(40,2)>3 && pixel(55,1)<.1,"Stale particle attributes");
+    return single.r;
+}
+
+double checkGas(HMODULE dll,bool cpu) {
+    Scene s(dll,cpu);
+    auto& f=s.frame;
+    f.samples=16;
+    f.transport.adaptive=false;
+    // Half a metre of gas against a uniform emitter. Zero smoke albedo
+    // makes the expected transmittance exp(-4 * .5) on axis.
+    std::array<api::GasCell,12*7*5> cells{};
+    f.gas={cells.data(),12,7,5,{-.16f,-.14f,.5f},{.16f,.14f,1.f},{}};
+    dve::VoxelMaterialDefinition m;
+    m.emissive={1,1,1};
+    const auto region=[&](int x,int channel) {
+        double sum=0;
+        for (int j=36;j<44;++j) for (int i=x-3;i<x+3;++i)
+            sum+=s.pixels[(j*Scene::size+i)*4+channel];
+        return sum/48;
+    };
+    s.draw(m);
+    const double open=region(40,1);
+    for (auto& p:cells) p.smoke=4;
+    s.draw(m,true);
+    const double ratio=region(40,1)/open;
+    std::cout<<"Gas transmission "<<ratio<<" outside "<<region(77,1)/open<<std::endl;
+    require(open>.5 && std::abs(ratio-std::exp(-2.))<.045 && region(77,1)>.95*open,
+            "Incorrect absorption or volume bounds");
+    double emitted=0;
+    for (int side=0;side<2;++side) {
+        for (size_t i=0;i<cells.size();++i) {
+            auto& p=cells[i];
+            p={};
+            p.flame=2;
+            if ((i%12>=6)==bool(side)) p.emission={8,0,0};
+        }
+        s.draw(m,true);
+        const double red=region(side ? 52:28,0), dark=region(side ? 28:52,0);
+        std::cout<<"Gas emission "<<red<<" opposite "<<dark<<std::endl;
+        require(red>2*open && dark<.75*open && region(40,1)<.7*open,"Stale gas or missing flame");
+        emitted+=red;
+    }
+    // Look across the slices. Five pixels either side of centre lands
+    // about halfway between Z samples at the middle of the 32 cm slab.
+    f.eye={2,0,.75f};
+    f.target={0,0,.75f};
+    for (size_t i=0;i<cells.size();++i)
+        cells[i]={{2.f*float(i/(12*7)),0,0},4,0};
+    s.draw(m,true);
+    const double gain=(1-std::exp(-4*.32))/4;
+    for (int x:{35,40,45}) {
+        const double zOffset=(40-x)*2*std::tan(f.fov/2)/40;
+        require(std::abs(region(x,0)-(4+20*zOffset)*gain)<.06,
+                "Incorrect Z order or interpolation between gas slices");
+    }
+    return emitted;
+}
+
 void checkWorld(HMODULE dll,bool cpu) {
     Scene s(dll,cpu);
     auto& f=s.frame;
@@ -271,10 +350,14 @@ int main(int argc,char** argv) try {
     auto dll=LoadLibraryExW(path.c_str(),nullptr,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR |
         LOAD_LIBRARY_SEARCH_SYSTEM32 | LOAD_LIBRARY_SEARCH_APPLICATION_DIR);
     require(dll,"Cannot load plugin and its dependencies");
+    const auto particle=checkParticles(dll,device!="oneapi");
+    const auto emission=checkGas(dll,device!="oneapi");
     checkWorld(dll,device!="oneapi");
     const auto motion=checkMotion(dll,device!="oneapi");
     const auto first=checkGlass(dll,device!="oneapi");
     if (device=="compare") {
+        require(std::abs(checkParticles(dll,false)/particle-1)<.05,"CPU and oneAPI particles disagree");
+        require(std::abs(checkGas(dll,false)/emission-1)<.08,"CPU and oneAPI gas emission disagree");
         checkWorld(dll,false);
         const auto gpu=checkMotion(dll,false);
         for (size_t i=0;i<motion.shots.size();++i) {

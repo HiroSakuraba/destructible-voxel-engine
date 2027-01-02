@@ -2466,6 +2466,13 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
                             --player "$<TARGET_FILE:dve_player>" --output "${CMAKE_CURRENT_BINARY_DIR}/cycles-film"
                             $<$<BOOL:${DVE_TEST_CYCLES_ONEAPI}>:--oneapi> COMMAND_EXPAND_LISTS)
                         set_tests_properties(dve_cycles_film PROPERTIES RUN_SERIAL TRUE)
+                        if(DVE_ENABLE_RTP_PLUGIN AND TARGET dve_rhi_vulkan)
+                            add_test(NAME dve_cycles_foundry COMMAND "${Python3_EXECUTABLE}" -B
+                                "${CMAKE_CURRENT_SOURCE_DIR}/tests/player/cycles_foundry.py"
+                                --player "$<TARGET_FILE:dve_player>" --output "${CMAKE_CURRENT_BINARY_DIR}/cycles-foundry"
+                                $<$<BOOL:${DVE_TEST_CYCLES_ONEAPI}>:--oneapi> COMMAND_EXPAND_LISTS)
+                            set_tests_properties(dve_cycles_foundry PROPERTIES RUN_SERIAL TRUE)
+                        endif()
                     endif()
                     if(DVE_TEST_CYCLES_ONEAPI)
                         add_test(NAME dve_cycles_material_parity COMMAND dve_cycles_material_tests

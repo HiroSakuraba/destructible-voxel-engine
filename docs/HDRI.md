@@ -49,7 +49,7 @@ options is an error.
 
 * Radiance RGBE works without Cycles. Use Y-major scanlines in either
   direction with flat pixels, legacy runs or per-channel RLE.
-* OpenEXR input uses the optional Windows Cycles v8 DLL even for other
+* OpenEXR input uses the optional Windows Cycles v9 DLL even for other
   renderers. Decoding requires no Cycles device. Use full-resolution
   `R`, `G`, `B` channels or the DVE `ViewLayer.Combined` group. Alpha and
   color-space metadata are ignored. Supply unassociated RGB. Negative

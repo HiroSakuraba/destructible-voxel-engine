@@ -260,7 +260,7 @@ window / rendering
   --lab-fog 0..1            Scattering density (glass .42, water .12)
   --caustic-ior 1..2.5      Index of refraction (glass 1.252, water 1.333)
   --caustic-angle degrees   Turntable angle (default 125)
-  --particle-lab            Vulkan foundry scene with RTP, sparks, embers, ash, coolant and clouds
+  --particle-lab            Foundry with RTP, sparks, embers, ash and coolant (Vulkan or Cycles)
   --particle-overview       overhead RTS camera in Particle Lab
   --particle-sim cpu|gpu    Foundry particle trajectories (default cpu)
   --gas-sim cpu|gpu         Foundry staggered gas grid (default cpu)
@@ -1117,13 +1117,17 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
             if(!options.explicitMotion)options.gpuMotion=true;
             if(!options.explicitLiquid)options.liquidMode="gpu";
         }
-        if((options.rendererGiven && !options.vulkan) || options.cycles || options.raysynapse || options.content || options.gallery || !options.front.empty())
-            return bad("Particle Lab uses its own Vulkan project");
+        if((options.rendererGiven && !options.vulkan && !options.cycles) || options.raysynapse || options.content || options.gallery || !options.front.empty())
+            return bad("Particle Lab uses its own Vulkan or Cycles project");
+        if(options.cycles && (options.gpuGas || options.gpuMotion || options.liquidMode=="gpu" ||
+           options.labCaustics || options.simAudit || options.labQuality!=dve::rtp::LabQuality::Legacy ||
+           options.particleLights!=3))
+            return bad("Cycles Particle Lab requires CPU simulation, default lights and no Vulkan lab quality, audit or photon modes");
 #if !defined(DVE_FOUNDRY_COMPUTE)
         if(options.gpuMotion || options.gpuGas || options.liquidMode!="off")
             return bad("Foundry compute requires a build with DXC");
 #endif
-        options.vulkan=true;
+        options.vulkan=!options.cycles;
         if(!options.qualityGiven && !options.profile) options.quality=CpuRenderQuality::Reference;
         if(!options.rtpPosition) options.rtpPosition=Float3{-.85F,.12F,.05F};
         if(!options.rtpHalfWidth) options.rtpHalfWidth=1.65F;
@@ -1881,7 +1885,7 @@ int run(int argc, char** argv, rainbow::Trial* trial = nullptr) {
     };
     if(labQuality!=LabQuality::Legacy)showLabQuality();
     const auto causticShortcut=[&](const platform::PlatformEvent& event) {
-        if(options.particleLab && event.key=="f6" &&
+        if(options.particleLab && !options.cycles && event.key=="f6" &&
            (event.type==platform::EventType::KeyDown || event.type==platform::EventType::KeyUp)) {
             if(event.type==platform::EventType::KeyDown && !event.repeat)switchLabQuality();
             return true;
@@ -2212,7 +2216,7 @@ int run(int argc, char** argv, rainbow::Trial* trial = nullptr) {
             // Steady presets already warm up in RtpPlugin. Wait only for the
             // first published volume when launching a window.
             const auto gasStart=std::chrono::steady_clock::now();
-            float simDt=particleLab && deterministic ? static_cast<float>(options.fixedDt) : 1.F/60.F;
+            float simDt=deterministic ? static_cast<float>(options.fixedDt) : 1.F/60.F;
             if(particleLab) particleLab->gpu.dt=simDt;
             if(particleLab && particleLab->gpu.gas) {
                 if(sceneChanged || !framesRendered) rtpPlugin->describeResident(particleLab->gpu);

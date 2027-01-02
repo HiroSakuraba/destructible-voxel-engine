@@ -30,6 +30,10 @@ struct Layout {
         append(&t.clampDirect); append(&t.clampIndirect); append(&t.seconds);
         append(&t.reflective); append(&t.refractive); append(&t.lightTree);
         append(&f.sun); append(&f.irradiance);
+        const bool points=f.particleCount>0;
+        append(&points);
+        append(&f.gas.x); append(&f.gas.y); append(&f.gas.z);
+        append(&f.gas.lower); append(&f.gas.upper); append(&f.gas.albedo);
         append(&f.clouds.base); append(&f.clouds.height); append(&f.clouds.threshold);
         append(&f.clouds.steps); append(&f.clouds.scale); append(&f.clouds.density);
         append(&f.lightCount);
@@ -178,6 +182,8 @@ struct State {
     std::vector<std::vector<api::Vertex>> vertices;
     std::vector<api::Light> previousLights;
     Object* clouds=nullptr;
+    Shader* gas=nullptr;
+    PointCloud* particles=nullptr;
 
     explicit State(const api::Frame& f) : params(settings(f)),session(params,SceneParams{}) {
         layout.matches(f,true);
@@ -298,6 +304,14 @@ struct State {
         if (f.film.catcher && !foundCatcher)
             throw std::runtime_error(std::string("No Cycles shadow catcher named ")+f.film.catcher);
         clouds=makeClouds(scene,f.clouds);
+        if (f.gas.cells) gas=makeGas(scene,f.gas);
+        if (f.particleCount) {
+            particles=makeParticles(scene,f);
+            if (f.film.passes & api::Mattes) {
+                result->objects.names.insert("Foundry particles");
+                result->materials.names.insert("Foundry particles");
+            }
+        }
         result->configure(scene,f);
     }
 
@@ -307,6 +321,8 @@ struct State {
         auto& scene=*session.scene;
         const auto previous=scene.camera->get_matrix();
         const float previousFov=endFov;
+        if (gas) syncGas(scene,*gas,f.gas);
+        if (particles) syncParticles(scene,*particles,f);
         syncCamera(scene,f);
         endFov=scene.camera->get_fov();
         const float width=f.shutter.angle/360.f;
@@ -374,7 +390,7 @@ struct State {
             const auto current=key.bits;
             if (f.shutter.angle>0 || (f.film.passes & api::Data)) key.add(&lastFrameKey);
             lastFrameKey=current;
-            result->key="cycles-5.3-film-v8-"+std::to_string(key.bits);
+            result->key="cycles-5.3-film-v9-"+std::to_string(key.bits);
             if (f.film.prepareOnly) return;
             if (result->restore(f,rgba)) {
                 stats.restored=1;

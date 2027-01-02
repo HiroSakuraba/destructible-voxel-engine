@@ -1,6 +1,8 @@
 #include "cycles_renderer.hpp"
 #include "dve/render/linear_resolve.hpp"
 #include "cycles_api.hpp"
+#include "dve/rtp_volume_view.hpp"
+#include "dve/render/blackbody.hpp"
 #include "cycles_material.hpp"
 #include "dve/render/atmosphere.hpp"
 #include "dve/render/voxel_surface_mesher.hpp"
@@ -236,14 +238,14 @@ Plugin loadPlugin() {
             throw std::runtime_error("Cannot load cycles/dve_cycles.dll or its runtime dependencies (Windows "+
                                      std::to_string(code)+"). See docs/CYCLES.md");
         }
-        const auto proc = GetProcAddress(dll,"dve_cycles_render_v8");
-        const auto destroy = GetProcAddress(dll,"dve_cycles_destroy_v8");
-        const auto readExr = GetProcAddress(dll,"dve_cycles_exr_v8");
+        const auto proc = GetProcAddress(dll,"dve_cycles_render_v9");
+        const auto destroy = GetProcAddress(dll,"dve_cycles_destroy_v9");
+        const auto readExr = GetProcAddress(dll,"dve_cycles_exr_v9");
         if (!proc || !destroy || !readExr) {
             // The static stays uninitialized, so every render retries the
             // load; do not pin the bad module (and bump its refcount) each time.
             FreeLibrary(dll);
-            throw std::runtime_error("Incompatible Cycles plugin, rebuild both player and plugin for bridge v8");
+            throw std::runtime_error("Incompatible Cycles plugin, rebuild both player and plugin for bridge v9");
         }
         return Plugin{reinterpret_cast<api::Render>(proc),reinterpret_cast<api::Destroy>(destroy),reinterpret_cast<api::ReadExr>(readExr)};
     }();
@@ -324,6 +326,43 @@ public:
                 const auto& im=e.hdri->image();
                 f.world={im.pixels.data(),int(im.width),int(im.height),e.hdri->content_key()};
             }
+            std::vector<api::Particle> particles;
+            if (const auto* v=view.rtpVolume) {
+                for (const auto& p:v->particles) {
+                    if (!(p.radius>0 && p.opacity>0)) continue;
+                    using Kind=rtp::ParticleKind;
+                    const bool wet=p.kind==Kind::Liquid || p.kind==Kind::Droplet;
+                    // Approximate a finite streak by overlapping spheres. Equal
+                    // endpoints need only one. Cap very long trails per source.
+                    const float x=p.tail[0]-p.center[0],y=p.tail[1]-p.center[1],z=p.tail[2]-p.center[2];
+                    const int steps=int(std::min(15.f,std::ceil(std::sqrt(x*x+y*y+z*z)/(1.5f*p.radius))));
+                    for (int i=0;i<=steps;++i) {
+                        const float t=steps ? float(i)/steps : 0;
+                        particles.push_back({{p.center[0]+x*t,p.center[1]+y*t,p.center[2]+z*t},
+                            {p.color[0],p.color[1],p.color[2]},p.radius,p.opacity,p.emission,wet ? .1f:.6f});
+                    }
+                }
+            }
+            f.particles=particles.data();
+            f.particleCount=count(particles.size());
+            std::vector<api::GasCell> cells;
+            if (const auto* v=view.rtpVolume; v && v->valid()) {
+                const auto triple=[](const auto& a) {return api::Vec{a[0],a[1],a[2]};};
+                const auto& table=render::blackbody_table();
+                cells.reserve(v->density.size());
+                for (std::size_t i=0;i<v->density.size();++i) {
+                    const float smoke=std::max(0.f,v->density[i]*v->smokeExtinction);
+                    const float flame=std::max(0.f,v->flame[i]*v->flameExtinction);
+                    const auto rgb=render::sample_blackbody_table(table,v->tempK[i]);
+                    const auto emit=[&](int channel,float radiance) {
+                        const float hot=radiance*v->emissionScale;
+                        return smoke*(1-v->smokeAlbedo[channel])*hot+flame*(hot+v->flameGlow[channel]);
+                    };
+                    cells.push_back({{emit(0,rgb.x),emit(1,rgb.y),emit(2,rgb.z)},smoke,flame});
+                }
+                f.gas={cells.data(),count(v->gridX),count(v->gridY),count(v->gridZ),
+                       triple(v->worldMin),triple(v->worldMax),triple(v->smokeAlbedo)};
+            }
             f.film.path=path.empty() ? nullptr : path.c_str();
             f.film.objectNames=snapshot.objectNames.data();
             f.film.catcher=options_.shadowCatcher.empty() ? nullptr : options_.shadowCatcher.c_str();
@@ -341,8 +380,8 @@ public:
             if (env_is_one("DVE_RENDER_AUDIT")) {
                 int images=0;
                 for (auto& mesh : snapshot.meshes) images+=mesh.imageCount;
-                std::fprintf(stderr,"cycles-stats reuse=%d moved=%d deformed=%d images=%d lights=%d clouds=%d clip=%.1f base=%.1f\n",
-                    update.reused,update.moved,update.deformed,images,f.lightCount,int(f.clouds.density>0),f.farClip,f.clouds.base);
+                std::fprintf(stderr,"cycles-stats reuse=%d moved=%d deformed=%d images=%d lights=%d clouds=%d clip=%.1f base=%.1f gas=%zu points=%d\n",
+                    update.reused,update.moved,update.deformed,images,f.lightCount,int(f.clouds.density>0),f.farClip,f.clouds.base,cells.size(),f.particleCount);
             }
             if (adapter_!=message) {
                 adapter_=message;

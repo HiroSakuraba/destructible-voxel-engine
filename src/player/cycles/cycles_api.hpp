@@ -84,6 +84,21 @@ struct Panorama {
     std::uint64_t contentKey=0;
 };
 using ReadExr = bool (*)(const void*,std::uint64_t,int*,int*,void*,char*,int);
+// Linear radiance per metre and extinction coefficients per metre.
+// X varies fastest. The host retains ownership until render returns.
+struct GasCell {
+    Vec emission;
+    float smoke,flame;
+};
+struct Gas {
+    const GasCell* cells=nullptr;
+    int x=0,y=0,z=0;
+    Vec lower{},upper{},albedo{};
+};
+struct Particle {
+    Vec center,color;
+    float radius,opacity,emission,roughness;
+};
 struct Frame {
     int width, height, samples, bounces;
     Vec eye, target, up;
@@ -102,6 +117,9 @@ struct Frame {
     Film film{};
     Shutter shutter{};
     Panorama world{};
+    Gas gas{};
+    const Particle* particles=nullptr;
+    int particleCount=0;
 };
 struct Stats { int reused, moved, deformed, restored; };
 using Render = bool (*)(void** state, const Frame*, float* rgba, Stats*, char* status, int capacity);

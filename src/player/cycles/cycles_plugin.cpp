@@ -29,6 +29,7 @@
 #include "scene/mesh.h"
 #include "scene/object.h"
 #include "scene/pass.h"
+#include "scene/pointcloud.h"
 #include "scene/scene.h"
 #include "scene/shader.h"
 #include "scene/shader_graph.h"
@@ -66,6 +67,8 @@ void surface(Scene& scene, Shader* shader, unique_ptr<ShaderGraph> graph,
 }
 
 #include "cycles_nodes.hpp"
+#include "cycles_gas.hpp"
+#include "cycles_particles.hpp"
 #include "cycles_principled.hpp"
 
 Mesh* geometry(Scene& scene, const api::Mesh& source, int index, MatteManifest* manifest, bool aovs) {
@@ -130,7 +133,7 @@ public:
 
 // Keep OpenEXR and all its dependencies in the optional DLL. The caller
 // probes dimensions, allocates tightly packed RGB, then asks for the pixels.
-extern "C" __declspec(dllexport) bool dve_cycles_exr_v8(
+extern "C" __declspec(dllexport) bool dve_cycles_exr_v9(
         const void* data,std::uint64_t length,int* width,int* height,void* rgb,char* status,int capacity) {
     try {
         WorldStream stream(data,length);
@@ -167,14 +170,20 @@ extern "C" __declspec(dllexport) bool dve_cycles_exr_v8(
     return false;
 }
 
-extern "C" __declspec(dllexport) void dve_cycles_destroy_v8(void* handle) {
+extern "C" __declspec(dllexport) void dve_cycles_destroy_v9(void* handle) {
     delete static_cast<State*>(handle);
 }
 
-extern "C" __declspec(dllexport) bool dve_cycles_render_v8(
+extern "C" __declspec(dllexport) bool dve_cycles_render_v9(
         void** handle,const dve_cycles::Frame* frame,float* rgba,dve_cycles::Stats* stats,
         char* status,int capacity) {
     try {
+        if (frame->particleCount<0 || (frame->particleCount && !frame->particles))
+            throw std::runtime_error("Invalid Cycles particle array");
+        const auto& gas=frame->gas;
+        if (gas.cells ? (gas.x<1 || gas.y<1 || gas.z<1 || gas.x>512 || gas.y>512 || gas.z>512)
+                      : (gas.x || gas.y || gas.z))
+            throw std::runtime_error("Invalid Cycles gas grid");
         auto* state=static_cast<State*>(*handle);
         if (!state || !state->layout.matches(*frame)) {
             delete state;
@@ -189,7 +198,7 @@ extern "C" __declspec(dllexport) bool dve_cycles_render_v8(
     } catch (...) {
         std::snprintf(status,capacity,"Cycles rendering failed");
     }
-    dve_cycles_destroy_v8(*handle);
+    dve_cycles_destroy_v9(*handle);
     *handle=nullptr;
     return false;
 }

@@ -188,6 +188,26 @@ void syncLight(Scene& scene,Object* object,const api::Light& l) {
     object->tag_update(&scene);
 }
 
+Object* volumeBox(Scene& scene,Shader* shader,float3 lo,float3 hi) {
+    auto* mesh=scene.create_node<Mesh>();
+    array<Node*> shaders;
+    shaders.push_back_slow(shader);
+    mesh->set_used_shaders(shaders);
+    mesh->resize_mesh(8,12);
+    auto* pos=mesh->get_position_for_write();
+    for(int i=0;i<8;++i) pos[i]=make_float3(i&1 ? hi.x:lo.x,i&2 ? hi.y:lo.y,i&4 ? hi.z:lo.z);
+    constexpr int faces[]={0,2,1,1,2,3,4,5,6,5,7,6,0,1,4,1,5,4,2,6,3,3,6,7,0,4,2,2,4,6,1,3,5,3,7,5};
+    std::copy_n(faces,36,mesh->get_triangles().data());
+    std::ranges::fill(mesh->get_shader(),0);
+    std::ranges::fill(mesh->get_smooth(),false);
+    mesh->tag_triangles_modified();
+    mesh->tag_shader_modified();
+    mesh->tag_smooth_modified();
+    auto* obj=scene.create_node<Object>();
+    obj->set_geometry(mesh);
+    return obj;
+}
+
 // Closed volume boundary, with no surface shader. Object coordinates keep
 // the noise in metres and allow the deck to drift by moving just one instance.
 Object* makeClouds(Scene& scene,const api::Clouds& c) {
@@ -227,22 +247,7 @@ Object* makeClouds(Scene& scene,const api::Clouds& c) {
     // procedural volumes. Convert the requested vertical step count to that scale.
     shader->set_volume_step_rate(c.height/c.steps/(.1f*(4*span+c.height)/3.f));
     shader->tag_update(&scene);
-    auto* mesh=scene.create_node<Mesh>();
-    array<Node*> shaders;
-    shaders.push_back_slow(shader);
-    mesh->set_used_shaders(shaders);
-    mesh->resize_mesh(8,12);
-    auto* pos=mesh->get_position_for_write();
-    for(int i=0;i<8;++i) pos[i]=make_float3(i&1 ? span:-span,i&2 ? half:-half,i&4 ? span:-span);
-    constexpr int faces[]={0,2,1,1,2,3,4,5,6,5,7,6,0,1,4,1,5,4,2,6,3,3,6,7,0,4,2,2,4,6,1,3,5,3,7,5};
-    std::copy_n(faces,36,mesh->get_triangles().data());
-    std::ranges::fill(mesh->get_shader(),0);
-    std::ranges::fill(mesh->get_smooth(),false);
-    mesh->tag_triangles_modified();
-    mesh->tag_shader_modified();
-    mesh->tag_smooth_modified();
-    auto* obj=scene.create_node<Object>();
-    obj->set_geometry(mesh);
+    auto* obj=volumeBox(scene,shader,make_float3(-span,-half,-span),make_float3(span,half,span));
 #ifdef DVE_CYCLES_DIRECT_CLOUD
     // Reserved pass ID and unused object inputs for cloud_volume.h.in.
     // Keep the full graph for other devices and unmodified Cycles kernels.

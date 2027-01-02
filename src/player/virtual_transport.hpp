@@ -1,5 +1,5 @@
 #pragma once
-#include <cstdlib>
+#include "env_switch.hpp"
 
 namespace dve::player {
 enum VirtualFeature : unsigned {
@@ -7,10 +7,12 @@ enum VirtualFeature : unsigned {
     RayPages=16, WeatherCache=32, SharedBudget=64
 };
 // Configure once before renderer creation. SharedBudget enables all pools.
+// DVE_VIRTUAL is a decimal mask of the documented bits (plus the 128 audit
+// bit); malformed values or unknown bits select no features.
 inline unsigned virtual_features() {
     static const unsigned features=[] {
-        const char* mode=std::getenv("DVE_VIRTUAL");
-        unsigned bits=mode ? static_cast<unsigned>(std::strtoul(mode,nullptr,0)) : 0U;
+        const auto parsed=env_unsigned("DVE_VIRTUAL");
+        unsigned bits=parsed && *parsed<=255UL ? static_cast<unsigned>(*parsed) : 0U;
         if (bits & SharedBudget) bits|=VoxelPages|PicturePages|RayPages|WeatherCache;
         return bits;
     }();

@@ -2,11 +2,17 @@
 #include "dve/game_ui.hpp"
 #include "dve/game_world.hpp"
 #include <algorithm>
+#include <cstdint>
+#include <span>
+#include <string>
 #include <unordered_set>
 
 namespace dve::player {
 // Admit a complete scene or report the exhausted budget before submitting uploads.
 // Count each shared backing asset once, including optional LODs and RGBA8 mip chains.
+ // This is authored-image bytes plus resident brick count only: voxel meshes,
+ // material atlases, geometry/BLAS and render targets are budgeted elsewhere,
+ // so passing admission does not bound total GPU residency.
 inline bool admit_scene(std::span<const GameRenderObject> objects, const ui::GameSettings& settings,
                  std::string& error) {
     std::unordered_set<const CookedPolygonAsset*> meshes;

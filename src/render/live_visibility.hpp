@@ -1,11 +1,16 @@
 #pragma once
 
 #include "dve/render/live_environment_renderer.hpp"
+#include <algorithm>
 #include <array>
 #include <bit>
-#include <algorithm>
-#include <cstdlib>
+#include <cstddef>
+#include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <span>
+#include <string>
 #include <vector>
 
 namespace dve::render {
@@ -51,7 +56,10 @@ public:
     LiveVisibility& operator=(const LiveVisibility&) = delete;
 
     ~LiveVisibility() {
-        device.wait_idle();
+        // Growth/resize replaces this object mid-frame; before_reuse defers
+        // destruction past in-flight work when frames overlap and only
+        // waits when they do not, instead of draining the GPU every time.
+        device.before_reuse();
         for (auto g : {buildGroup, cullGroups[0], cullGroups[1], cullGroups[2]})
             if (g) (void)device.destroy_bind_group(g);
         for (auto p : {buildPipeline, cullPipeline})
@@ -192,14 +200,18 @@ public:
                device.transition_texture(cmd,depth,State::ShaderRead,State::DepthWrite,error);
     }
 
-    void submitted(const Matrix& eye, std::span<const Candidate> list, std::uint32_t batches,
-                   bool sample, LiveEnvironmentFrameStats& stats) {
+    struct Counts { std::uint64_t candidates{}, rejected{}, recovered{}; };
+    Counts submitted(const Matrix& eye, std::span<const Candidate> list, std::uint32_t batches,
+                     bool sample, LiveEnvironmentFrameStats& stats) {
         previous = eye;
         history = true;
-        // Readback only for diagnostics or one unscored calibration frame.
-        if (!sample && !std::getenv("DVE_GPU_CULL_STATS")) return;
+        // Readback only for diagnostics (exactly "1", so "=0" does not pay
+        // the stall) or one unscored calibration frame.
+        const char* diagnose = std::getenv("DVE_GPU_CULL_STATS");
+        const bool print = diagnose && std::strcmp(diagnose, "1") == 0;
+        if (!sample && !print) return {};
         std::vector<std::uint32_t> data(words * list.size());
-        if (!device.read_buffer(args,0,std::as_writable_bytes(std::span(data)),nullptr)) return;
+        if (!device.read_buffer(args,0,std::as_writable_bytes(std::span(data)),nullptr)) return {};
         unsigned kept=0, repaired=0, meshlets=0, visibleMeshlets=0, spheres=0, cones=0;
         for (unsigned i=0; i<batches; ++i) {
             const auto& batch = list[i];
@@ -218,11 +230,12 @@ public:
         }
         stats.indirectTests=static_cast<unsigned>(list.size());
         stats.indirectRejects=stats.indirectTests-std::min(stats.indirectTests,kept);
-        if (!std::getenv("DVE_GPU_CULL_STATS")) return;
+        if (!print) return {list.size(), list.size()-kept, repaired};
         if (meshlets) std::fprintf(stderr,"[meshlets] candidates=%u visible=%u rejected=%u sphere=%u cone=%u\n",
                                    meshlets,visibleMeshlets,meshlets-visibleMeshlets,spheres,cones);
         std::fprintf(stderr,"[Hi-Z] candidates=%zu batches=%u visible=%u rejected=%zu recovered=%u\n",
                      list.size(),batches,kept,list.size()-kept,repaired);
+        return {list.size(), list.size()-kept, repaired};
     }
 };
 } // namespace dve::render

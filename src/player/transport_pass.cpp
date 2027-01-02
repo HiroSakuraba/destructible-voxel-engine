@@ -1,16 +1,22 @@
 #include "effects_pass.hpp"
 #include "effects_scene.hpp"
 #include "virtual_transport.hpp"
+#include "env_switch.hpp"
 #include "player_shader_blobs.hpp"
 
 #include <algorithm>
+#include <array>
 #include <bit>
+#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <cmath>
 #include <map>
+#include <optional>
 #include <span>
+#include <string>
+#include <vector>
 
 namespace dve::player {
 namespace {
@@ -28,13 +34,25 @@ bool same_scene(const std::vector<EffectsRow>& a, const std::vector<EffectsRow>&
            std::equal(a.begin(),a.begin()+4,b.begin()) &&
            std::equal(a.begin()+5,a.end(),b.begin()+5);
 }
+// The header rows name offsets into the frame rows (effects_scene.cpp packs
+// f[1]={marks,markCount,lights,lightCount}, f[2]={instances,count,top,..},
+// f[3]={caustic,..,curves,authored}). They are built internally, but a
+// packing bug must become an error here, not an out-of-bounds read.
+bool valid_rows(const std::vector<EffectsRow>& r) {
+    if (r.size() < 6U) return false;
+    const std::uint64_t lightsEnd = std::uint64_t(r[1][2]) + 7ULL * r[3][3];
+    const std::uint64_t instancesEnd = std::uint64_t(r[2][0]) + 5ULL * r[2][1];
+    return r[0][0] <= r.size() && r[0][1] <= r.size() && r[0][2] <= r.size() &&
+           r[1][0] <= r.size() && r[3][3] <= r[1][3] && lightsEnd <= r.size() &&
+           instancesEnd <= r.size() && r[2][2] <= r.size() && r[3][2] <= r.size();
+}
 // A rigid transform can reorder the TLAS and every geometry-derived
 // emitter record. Check scene identity by surface range, independently of
 // traversal order. Authored lamps, materials and auxiliary tables must agree.
 bool only_motion(const std::vector<EffectsRow>& a,const std::vector<EffectsRow>& b) {
-    if (a.size()!=b.size() || a.size()<6 || a[4][3]!=b[4][3] ||
+    if (a.size()!=b.size() || !valid_rows(a) || a[4][3]!=b[4][3] ||
         !std::equal(a.begin(),a.begin()+4,b.begin())) return false;
-    const auto end=a[1][2]+7ULL*a[3][3];
+    const auto end=static_cast<std::ptrdiff_t>(a[1][2]+7ULL*a[3][3]);
     if (!std::equal(a.begin()+5,a.begin()+end,b.begin()+5) ||
         !std::equal(a.begin()+a[3][2],a.end(),b.begin()+a[3][2])) return false;
     const auto first=a[2][0], count=a[2][1];
@@ -48,11 +66,11 @@ bool only_motion(const std::vector<EffectsRow>& a,const std::vector<EffectsRow>&
     if (ordered) return true;
     std::map<unsigned,unsigned> bySurface;
     for(unsigned i=0;i<count;++i) {
-        const auto at=first+5*i+3;
+        const auto at=static_cast<unsigned>(std::uint64_t(first)+5ULL*i+3ULL);
         if (!bySurface.emplace(b[at][3],at).second) return false;
     }
     for(unsigned i=0;i<count;++i) {
-        const auto at=first+5*i+3;
+        const auto at=static_cast<unsigned>(std::uint64_t(first)+5ULL*i+3ULL);
         auto it=bySurface.find(a[at][3]);
         if (it==bySurface.end() || a[at]!=b[it->second] || a[at+1]!=b[it->second+1]) return false;
         bySurface.erase(it);
@@ -76,8 +94,7 @@ void TransportPass::reset() {
     if (storage_) device_.destroy_buffer(storage_);
     if (constants_) device_.destroy_buffer(constants_);
     group_={}; display_={}; storage_={}; constants_={};
-    frameNumber_=0;
-    pageGeneration_=0;
+    frameNumber_=0; pageGeneration_=0; lastFlags_=0; reuseAccepted_=0;
     clear_scene();
 }
 
@@ -92,6 +109,7 @@ TransportPass::~TransportPass() {
 bool TransportPass::geometry(const EffectsScene& scene, std::string* error) {
     const auto& rows=scene.frame();
     const auto& bulk=scene.bulk();
+    if (!valid_rows(rows)) { if(error) *error="Invalid transport scene rows"; return false; }
     auto count=rows[2][1];
     std::span<const EffectsRow> data(rows.data()+rows[2][0],5ULL*count);
     if (top_ && revision_==scene.bulk_revision() && std::ranges::equal(data,instances_)) return true;
@@ -127,6 +145,10 @@ bool TransportPass::geometry(const EffectsScene& scene, std::string* error) {
     for (unsigned i=0;i<count;++i) {
         auto tree=data[5*i+3];
         if (tree[1]==tree[2]) continue;
+        if (tree[1]>tree[2] || tree[2]>bulk.size() || (tree[2]-tree[1])%3U!=0U) {
+            if(error) *error="Invalid transport geometry range";
+            return false;
+        }
         const bool rectangle=(bulk[tree[1]][3]&1U)!=0;
         auto& shape=shapes_[tree[1]];
         if (!shape) {
@@ -156,7 +178,7 @@ bool TransportPass::geometry(const EffectsScene& scene, std::string* error) {
     if(objects.empty()) { if(error) *error="No ray geometry"; return false; }
     top_=device_.create_ray_scene(objects,error);
     if(!top_) return false;
-    if(std::getenv("DVE_RENDER_AUDIT") && virtual_features())
+    if(env_is_one("DVE_RENDER_AUDIT") && virtual_features())
         std::fprintf(stderr,"virtual blas kept=%zu built=%zu\n",retained,shapes_.size()-retained);
     revision_=scene.bulk_revision();
     instances_.assign(data.begin(),data.end());
@@ -168,9 +190,15 @@ bool TransportPass::record(const EffectsFrame& f, unsigned flags, std::string* e
     using B=BindingType;
     using S=ResourceState;
     const auto w=static_cast<unsigned>(f.constants.viewport[0]), h=static_cast<unsigned>(f.constants.viewport[1]);
-    const bool hw=(flags&8U)!=0;
+    // Without the hardware shader blob the software path is equivalent; the
+    // shader never tests bit 8 itself.
+    const bool hw=(flags&8U)!=0 && !shader_blobs::player_transport_hw_cs().empty();
+    if (!f.scene || !valid_rows(f.scene->frame())) {
+        if(error) *error="Invalid transport scene rows";
+        return false;
+    }
     if(hw && !device_.capabilities().rayQueries) { if(error) *error="No Vulkan ray queries"; return false; }
-    if (f.frameIndex==1 && std::getenv("DVE_RENDER_AUDIT"))
+    if (f.frameIndex==1 && env_is_one("DVE_RENDER_AUDIT"))
         std::fprintf(stderr,"transport adapter=%s flags=%u backend=%s depth=%.0f paths=%.0f indirect=%s sunRays=%.0f\n",
             device_.capabilities().adapterName.c_str(),flags,hw?"RayQuery":"software",f.constants.budget[2],
             f.constants.budget[1],flags&8192?"off":"on",f.constants.sun[3]);
@@ -225,19 +253,22 @@ bool TransportPass::record(const EffectsFrame& f, unsigned flags, std::string* e
     // Keep the allocation stable through a benchmark. In ordinary play
     // traversal alone needs just the output image and the counter header.
     const bool filter=(flags&16384) && !(flags&(64|128|256|1024));
-    const bool history=filter || (flags&(16|32|64|256))!=0 || std::getenv("DVE_TRANSPORT_BENCH_DIR");
+    const bool history=filter || (flags&(16|32|64|256))!=0 || env_nonempty("DVE_TRANSPORT_BENCH_DIR");
     const auto& header=f.scene->frame()[0];
     const auto surfaces=(header[1]-header[0])/kEffectsRowsPerSurface;
     const auto extra=filter ? 8ULL*w*h+6ULL*surfaces : 0ULL;
     const auto pageStart=16ULL+(history ? 13ULL*w*h+98304 : 1ULL*w*h)+extra;
-    const auto* budget=std::getenv("DVE_VIRTUAL_KIB");
-    const auto kib=std::clamp(budget ? std::strtoul(budget,nullptr,10) : 2048UL,16UL,65536UL);
+    const auto kib=std::clamp(env_unsigned("DVE_VIRTUAL_KIB").value_or(2048UL),16UL,65536UL);
     const auto slots=paged ? static_cast<unsigned>(kib*1024ULL/(10*sizeof(EffectsRow))) & ~3U : 0U;
     const auto size=sizeof(EffectsRow)*(pageStart+10ULL*slots);
     if (storage_ && storageBytes_ < size) {
         if (display_) device_.destroy_bind_group(display_);
         device_.destroy_buffer(storage_);
         storage_={}; display_={}; pageGeneration_=0;
+        storage_={}; display_={};
+        // The recreated buffer holds no history; never read reservoirs or
+        // filter banks from it as if the old contents survived.
+        frameNumber_=0; pageGeneration_=0; history_.clear();
     }
     if (!storage_) storageBytes_=size;
     if(!storage_) storage_=device_.create_buffer({size,BufferUsage::Storage|BufferUsage::CopySource|BufferUsage::CopyDestination,
@@ -248,7 +279,7 @@ bool TransportPass::record(const EffectsFrame& f, unsigned flags, std::string* e
     if(!display_) {
         BindGroupDesc d;
         d.layout=image_;
-        d.entries={{0,storage_,{},0,size,{}}};
+        d.entries={{0,storage_,{},0,storageBytes_,{}}};
         display_=device_.create_bind_group(d,error);
         if(!display_) return false;
     }
@@ -309,7 +340,7 @@ bool TransportPass::record(const EffectsFrame& f, unsigned flags, std::string* e
             pageGeneration_+=invalid ? 3U : 1U;
         }
         settings.pages={mode,static_cast<unsigned>(pageStart),slots,pageGeneration_};
-        if(clear && std::getenv("DVE_RENDER_AUDIT"))
+        if(clear && env_is_one("DVE_RENDER_AUDIT"))
             std::fprintf(stderr,"virtual mode=%u cacheBytes=%zu\n",mode,10ULL*slots*sizeof(EffectsRow));
     } else pageGeneration_=0;
     if(!device_.write_buffer(constants_,0,std::as_bytes(std::span(&settings,1)),error)) return false;
@@ -330,8 +361,14 @@ bool TransportPass::record(const EffectsFrame& f, unsigned flags, std::string* e
        !device_.draw_indexed(cmd,3,1,0,0,0,error) || !device_.end_render_pass(cmd,error) ||
        (f.timing && !device_.write_timestamp(cmd,f.timing,1,error))) return false;
     auto fence=device_.submit(cmd,error);
+    // Deferred timing hands the fence to the caller; the profile counters
+    // still need the wait before their readback below.
+    if(!fence || (((f.timing && !f.timingFence) || (flags&1)) && !device_.wait(fence,error))) return false;
+    if (f.timingFence) *f.timingFence=fence;
+    reuseAccepted_=0;
     if(!fence || (((f.timing && !f.timingFence) || (flags&1) || pageAudit) && !device_.wait(fence,error))) return false;
     if (f.timingFence) *f.timingFence=fence;
+    reuseAccepted_=0;
     if(pageAudit) {
         if(!device_.read_buffer(storage_,0,std::as_writable_bytes(std::span(counters)),error)) return false;
         std::fprintf(stderr,"virtual fills/hits voxel=%u/%u texture=%u/%u geometry=%u/%u weather=%u/%u\n",
@@ -340,6 +377,8 @@ bool TransportPass::record(const EffectsFrame& f, unsigned flags, std::string* e
     }
     if(flags&1) {
         if(!device_.read_buffer(storage_,0,std::as_writable_bytes(std::span(counters)),error)) return false;
+        // MotionCount(4)/(6): centre/spatial reservoir samples accepted.
+        reuseAccepted_=std::uint64_t(counters[4][1])+counters[6][1];
         std::fprintf(stderr,"transport,%u,%u",flags,frameNumber_);
         for(auto row:counters) std::fprintf(stderr,",%u",row[0]);
         std::fprintf(stderr,"\n");
@@ -349,6 +388,7 @@ bool TransportPass::record(const EffectsFrame& f, unsigned flags, std::string* e
         for (unsigned i=1;i<=9;++i) std::fprintf(stderr,",%u",counters[i][1]);
         std::fprintf(stderr,"\n");
     }
+    lastFlags_=flags;
     // Commit history only after successful submission.
     if (changed) history_=rows;
     last_=key;

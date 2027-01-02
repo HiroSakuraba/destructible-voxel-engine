@@ -4,9 +4,12 @@
 #include "dve/voxel_object.hpp"
 #include "dve/weather_settings.hpp"
 #include <algorithm>
+#include <array>
+#include <cstddef>
 #include <cmath>
 #include <chrono>
 #include <functional>
+#include <vector>
 #include "photon_tree.hpp"
 #include "dve/rtp_resident.hpp"
 

@@ -1,4 +1,5 @@
 #include "effects_scene.hpp"
+#include "env_switch.hpp"
 #include "polygon_clusters.hpp"
 #include "virtual_transport.hpp"
 
@@ -167,7 +168,7 @@ std::vector<std::uint32_t> build_tree(std::span<const Box> boxes, std::vector<Ef
         }
         nodes.insert(nodes.end(), b.grids.begin(), b.grids.end());
     }
-    if (hybrid && std::getenv("DVE_PATH_BENCH_DIR"))
+    if (hybrid && env_nonempty("DVE_PATH_BENCH_DIR"))
         std::fprintf(stderr, "voxel faces=%zu surface grids=%zu\n", boxes.size(), b.grids.size());
     return std::move(b.order);
 }
@@ -218,8 +219,8 @@ const EffectsScene::Tree& EffectsScene::tree(const EffectsInstance& in, std::uin
             [](const auto& m){return peak(emitted(m))>0 || material_is_refractive(m) || m.blendMode!=MaterialBlendMode::Opaque;})) lod=0;
     key = polygon_geometry_key(asset);
     if (lod) {
-        if (const char* cap=std::getenv("DVE_VIRTUAL_LOD_LEVELS"))
-            lod=std::min(lod,static_cast<unsigned>(std::strtoul(cap,nullptr,10)));
+        if (const auto cap=env_unsigned("DVE_VIRTUAL_LOD_LEVELS"))
+            lod=std::min(lod,static_cast<unsigned>(std::min(*cap,1024UL)));
     }
     Float3 eye{};
     if(lod && in.object) lod=std::min(lod,2U);
@@ -425,7 +426,7 @@ const EffectsScene::Tree& EffectsScene::tree(const EffectsInstance& in, std::uin
             }
             t.corners.swap(compact);
         }
-        if(std::getenv("DVE_RENDER_AUDIT"))
+        if(env_is_one("DVE_RENDER_AUDIT"))
             std::fprintf(stderr,"virtual lod=%u faces=%zu retained=%zu\n",lod,original,faces.size());
     }
     const bool tighten = meshlets && std::none_of(asset.materials.begin(), asset.materials.end(),
@@ -441,7 +442,7 @@ const EffectsScene::Tree& EffectsScene::tree(const EffectsInstance& in, std::uin
     }
     if (meshlets && !order.empty()) {
         pack_meshlets(t, asset, bends, budget.vertices, budget.triangles);
-        if (std::getenv("DVE_PATH_BENCH_DIR"))
+        if (env_nonempty("DVE_PATH_BENCH_DIR"))
             std::fprintf(stderr, "meshlets=%u faces=%zu vertices=%zu animated=%u\n",
                          t.meshlets, order.size(), t.corners.size(), bends ? 1U : 0U);
     }

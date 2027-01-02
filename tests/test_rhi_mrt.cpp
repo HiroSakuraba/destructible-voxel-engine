@@ -65,6 +65,14 @@ void test_linear_formats() {
     require(device.read_texture(image, 0, 0, std::as_writable_bytes(std::span(out)), 48, &error), "FP32 read");
     require(in == out, "FP32 texture bytes changed");
     require(device.destroy_texture(image, &error), "FP32 destroy");
+    // The Detail precision gate needs all four; linear filtering and blending
+    // are separate optional format features, not implied by sampling.
+    const auto fp32 = device.texture_format_capabilities(TextureFormat::RGBA32Float);
+    require(fp32.sampled && fp32.renderTarget && fp32.linearFilter && fp32.blend,
+            "FP32 format capabilities incomplete");
+    const auto depth = device.texture_format_capabilities(TextureFormat::D32Float);
+    require(depth.depthStencil && !depth.linearFilter && !depth.blend,
+            "Depth format capabilities overstated");
 }
 
 void test_four_target_pass() {

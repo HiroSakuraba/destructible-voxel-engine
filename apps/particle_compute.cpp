@@ -203,15 +203,19 @@ void solveWater(std::vector<Row>& water,const Apron& apron) {
         }
     };
     const auto neighbors=[&](unsigned i,auto visit) {
-        const auto pos=xyz(predict[i]); const int center=cell(pos);
-        for(int z=-1;z<=1;z++) for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++)
-            for(int j=head[center+x+24*(y+25*z)];j!=-1;j=next[j]) {
+        const auto pos=xyz(predict[i]);
+        const int cx=int(pos.x/h),cy=int(pos.y/h),cz=int((pos.z+.5F)/h);
+        for(int z=-1;z<=1;z++) for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++) {
+            const int nx=cx+x,ny=cy+y,nz=cz+z;
+            if(nx<0||ny<0||nz<0||nx>=24||ny>=25||nz>=24) continue;
+            for(int j=head[nx+24*(ny+25*nz)];j!=-1;j=next[j]) {
                 if(unsigned(j)==i) continue;
                 auto r=subtract(pos,xyz(predict[j])); const float r2=dot(r,r);
                 if(r2>=h*h || r2<1.e-14F) continue;
                 const float d=std::sqrt(r2),q=d/h;
                 visit(j,q,multiply(r,spiky*(1-q)*(1-q)/d));
             }
+        }
     };
     for(unsigned iter=0;iter<4;iter++) {
         grid();

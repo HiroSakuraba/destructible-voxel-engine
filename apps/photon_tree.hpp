@@ -1,10 +1,13 @@
 #pragma once
 #include "dve/rtp_volume_view.hpp"
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
+#include <cstddef>
 #include <filesystem>
 #include <fstream>
+#include <vector>
 
 namespace dve::player {
 // CPU construction, GPU traversal. Four primitives per leaf. Each node

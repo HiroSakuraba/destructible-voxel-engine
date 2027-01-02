@@ -1,10 +1,10 @@
 # Foundry rendering profiles
 
-Open **Foundry - Realtime.cmd** or **Foundry - Movie.cmd**. Use **F6** to switch while the lab runs. The title bar shows the active mode. The glass turntable and ripple tank launchers also support F6. Use the mouse with a button held to look around and WASD to move.
+Start the lab with `--lab-caustics water --coolant-closeup --lab-quality realtime` (or `movie`; see Command line below). Use **F6** to switch while the lab runs. The title bar shows the active mode. The glass (`--lab-caustics glass`) and pool (`--lab-caustics pool`) scenes also support F6. Use the mouse with a button held to look around and WASD to move.
 
-**Foundry - Performance.cmd** runs the Realtime profile at 960×540 for more headroom. F6 keeps the selected resolution. For maximum detail start with the 720p Movie launcher or set a larger render size on the command line.
+For more headroom run the Realtime profile at `--render-size 960x540`. F6 keeps the selected resolution. For maximum detail start Movie at 1280×720 or set a larger render size on the command line.
 
-The Realtime and Movie launchers use the same 1280×720 resolution, scene, camera, simulated parcel count, 120 Hz liquid substeps and four projection iterations. The movie setting changes the rendering and gas solve budget while retaining the running simulation. Switching never rewinds earlier gas steps. For a reproducible capture, begin in Movie.
+The Realtime and Movie profiles use the same 1280×720 resolution, scene, camera, simulated parcel count, 120 Hz liquid substeps and four projection iterations. The movie setting changes the rendering and gas solve budget while retaining the running simulation. Switching never rewinds earlier gas steps. For a reproducible capture, begin in Movie.
 
 | Setting | Realtime | Movie |
 |---|---|---|
@@ -31,11 +31,11 @@ Both profiles choose GPU gas, particle motion and liquid in the built-in Foundry
 
 ## Testing
 
-**Benchmark Quality.cmd** checks the switch in both directions, then compares the original GPU path, Realtime and Movie. The switch test uses the same switch handler as F6 via `--lab-switch-frame 12`. The test records headless wall time, GPU timestamps and the final frame. It excludes 12 startup frames and calculates FPS from total elapsed render time. Frame-step duration sets simulation time, not the measured rendering speed. Live window presentation, audio and display synchronization can change playback speed.
+`tests/player/foundry_quality.ps1` (from the source tree) checks the switch in both directions, then compares the original GPU path, Realtime and Movie. The switch test uses the same switch handler as F6 via `--lab-switch-frame 12`. The test records headless wall time, GPU timestamps and the final frame. It excludes 12 startup frames and calculates FPS from total elapsed render time. Frame-step duration sets simulation time, not the measured rendering speed. Live window presentation, audio and display synchronization can change playback speed.
 
 ## Native 720p on Intel Arc B580
 
-**Foundry - Realtime.cmd** requests a 1280×720 window and internal resolution with VSync off. Starting in Movie retains the standard material shader and VSync when switching to Realtime. Start in Realtime for the measured configuration. The native throughput test uses a fixed 1/60 s simulation step and VSync off. Press F6 for Movie. The performance launcher is a separate 540p option and is excluded from the 720p test.
+The measured configuration is Realtime at a 1280×720 window and internal resolution with VSync off (`--render-size 1280x720 --no-vsync`). Starting in Movie retains the standard material shader and VSync when switching to Realtime. Start in Realtime for the measured configuration. The native throughput test uses a fixed 1/60 s simulation step and VSync off. Press F6 for Movie. The 540p option is separate and is excluded from the 720p test.
 
 Realtime builds 4×4×4 occupancy tables for resident smoke and volumetric photon beams. Each brick includes the high interpolation border. A zero entry skips the trilinear lookup. Occupied samples use the original locations, lighting and stride. The GPU rebuilds occupancy every frame.
 
@@ -45,12 +45,12 @@ The B580 waits at the scene fence before recording the resident passes. The wait
 
 ### Reproducing the measurements
 
-Run from the installation folder using PowerShell 7. Run one test at a time. The optional lossless picture test writes 150 PNGs. The analysis uses Python, NumPy and Pillow.
+Run from the source tree root using PowerShell 7, pointing `-Player` at an installed or built player. Run one test at a time. The optional lossless picture test writes 150 PNGs. The analysis uses Python, NumPy and Pillow.
 
 ```powershell
-./foundry_realtime.ps1 -Player ./bin/dve_player.exe -Output ./Timing -Frames 600 -Pictures
-python ./foundry_images.py ./Timing
-./foundry_realtime.ps1 -Player ./bin/dve_player.exe -Output ./Window -Frames 960 -Window -CombinedOnly
+./tests/player/foundry_realtime.ps1 -Player ./bin/dve_player.exe -Output ./Timing -Frames 600 -Pictures
+python ./tests/player/foundry_images.py ./Timing
+./tests/player/foundry_realtime.ps1 -Player ./bin/dve_player.exe -Output ./Window -Frames 960 -Window -CombinedOnly
 ```
 
 Each process discards 30 startup frames. FPS uses total frame time including the separately reported step time. A late frame exceeds 1000/60 ms. The baseline includes pacing and the yard shader. Only the two requested sampling options vary from that baseline. The original row disables all four. Image tests run separately from timing. The reference changes only the light emitter to four samples on the original Realtime scene. Motion error is the RMS difference between successive-frame changes and the corresponding changes in the reference. Each series begins with a fresh history.

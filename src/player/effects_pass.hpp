@@ -47,7 +47,14 @@ public:
     explicit TransportPass(rhi::IDevice& d) : device_(d) {}
     ~TransportPass();
     void reset();
+    // The transport shader reads no guide pictures, so none are bound; that
+    // is what lets camera-ray frames skip drawing them.
     bool record(const EffectsFrame&, unsigned, std::string*);
+    // Feature mask actually dispatched last record (0 = raster effects).
+    [[nodiscard]] unsigned last_flags() const noexcept { return lastFlags_; }
+    // Reservoir samples accepted from history last record (profile bit only;
+    // zero when the counters were not read back).
+    [[nodiscard]] std::uint64_t reuse_accepted() const noexcept { return reuseAccepted_; }
 private:
     void clear_scene();
     bool geometry(const EffectsScene&, std::string*);
@@ -64,7 +71,8 @@ private:
     std::size_t pageStart_{};
     rhi::BindGroupLayoutHandle image_{};
     rhi::GraphicsPipelineHandle present_{};
-    unsigned frameNumber_{}, flags_{};
+    unsigned frameNumber_{}, flags_{}, lastFlags_{};
+    std::uint64_t reuseAccepted_{};
     std::size_t storageBytes_{};
     EffectsConstants last_{};
     std::array<float,16> previousView_{};
@@ -86,6 +94,12 @@ public:
     [[nodiscard]] rhi::TextureHandle picture(std::size_t i) const noexcept { return pictures_[i]; }   // rests in RenderTarget
     static bool uses_transport(bool direct, bool indirect);
     [[nodiscard]] bool record(const EffectsFrame& frame, std::string* error);
+    // Transport feature mask actually dispatched last record (0 = raster
+    // effects), and history reservoir samples accepted (profile bit only).
+    [[nodiscard]] unsigned transport_flags() const noexcept { return lastTransportFlags_; }
+    [[nodiscard]] std::uint64_t transport_reuse_accepted() const noexcept {
+        return transport_.reuse_accepted();
+    }
 
 private:
     rhi::IDevice* device_{};
@@ -97,6 +111,7 @@ private:
     std::array<rhi::TextureHandle, kPictures> pictures_{};
     std::array<rhi::TextureViewHandle, kPictures> views_{};
     std::uint32_t width_{}, height_{};
+    unsigned lastTransportFlags_{};
 };
 
 } // namespace dve::player

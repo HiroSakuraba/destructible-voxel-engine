@@ -7,6 +7,7 @@
 
 #include <array>
 #include "../src/render/live_bounds.hpp"
+#include "../src/render/live_visibility.hpp"
 #include <cstring>
 #include <limits>
 #include <iostream>
@@ -78,6 +79,14 @@ dve::CookedPolygonAsset make_triangle() {
 int main() {
     try {
         check_bounds();
+        {
+            // Replacing the visibility scratch (growth/resize) must go
+            // through before_reuse, which defers past in-flight frames on a
+            // real device, not a bare wait_idle drain.
+            dve::rhi::NullDevice visibilityDevice;
+            { dve::render::LiveVisibility visibility(visibilityDevice); }
+            CHECK(visibilityDevice.before_reuse_calls() == 1U);
+        }
         dve::rhi::NullDevice device; std::string error;
         dve::IblBakeSettings bake; bake.irradianceResolution=4U; bake.specularResolution=8U; bake.specularMipLevels=4U; bake.sampleCount=16U; bake.brdfResolution=8U;
         const auto assetLighting = dve::make_default_environment_lighting_asset(bake);

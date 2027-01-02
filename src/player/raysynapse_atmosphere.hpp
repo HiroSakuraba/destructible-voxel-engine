@@ -104,6 +104,8 @@ public:
     bool prepare(const PlayerRenderView& view,bool enabled) {
         const auto& e=view.environment;
         if (!enabled || (!view.weather && e.skyMode!=SkyMode::Physical)) {
+            // Known limit: the baked field/tables stay allocated while
+            // disabled, so re-enabling is cheap at the cost of the memory.
             bool changed=!key_.empty();
             key_.clear(); last_.reset();
             return changed;
@@ -127,12 +129,17 @@ public:
         const float skyLight=view.weather ? weather_light(kind,d,sun,drift(view.weatherSeconds)).sky : 1.F;
         // No per-frame uploads for cloud movement. Only immutable inputs to
         // the atmosphere and cloud textures invalidate their GPU resources.
+        // Known limit: an animated sun/sky crosses the banded key values and
+        // rebakes the tables (and recreates the resolve pipeline) each step;
+        // there is no hysteresis at the deck-formation boundary either.
         const auto band=[](float x){return std::round(x*100);};
-        const std::vector<float> key{shape ? float(*shape) : -1.F,shape ? float(seed&65535) : 0,
+        std::vector<float> key{shape ? float(*shape) : -1.F,shape ? float(seed&65535) : 0,
             shape ? float(seed>>16) : 0,float(kind),float(e.skyMode),band(sun.x),band(sun.y),band(sun.z),
             e.atmosphereRayleighScale,e.atmosphereMieScale,e.atmosphereOzoneScale,e.atmosphereMieAnisotropy,
             e.atmosphereGroundAlbedo,e.observerAltitudeMeters,altitude,range_,e.sunIntensity,e.sunColor.x,
             e.sunColor.y,e.sunColor.z,e.skyColor.x,e.skyColor.y,e.skyColor.z,range_>0 ? skyLight : 0};
+        // A NaN input would never compare equal and would rebake every frame.
+        for (auto& value : key) if (!std::isfinite(value)) value=0;
         if (key_==key) return false;
         if(shape) {
             const bool changed=shape!=shape_ || seed!=seed_;
@@ -177,11 +184,23 @@ public:
         const auto kind=*view.weather;
         const auto w=::rtp::atmo::get_weather_preset(kind);
         const float base=w.cloud_base_m*d.height;
-        const float seed=shape_ ? 0.F : float(weather_seed_meters(d));
+        // Field skies carry the seed in their baked field; noise skies take
+        // it as a drift offset. Decide by preset, as Vulkan's fields_of
+        // does, not by shape_: deck presets gain a Sea formation when the
+        // eye nears the deck, and keying off shape_ dropped the offset at
+        // that boundary and jumped the whole sky sideways.
+        const bool fieldSky=d.shapes>0.5F && (kind==Preset::SunsetTower || kind==Preset::SilverTower ||
+            kind==Preset::CloudSea || kind==Preset::GoldenCloudSea || kind==Preset::Anvil ||
+            kind==Preset::Lenticular || kind==Preset::Virga);
+        const float seed=fieldSky ? 0.F : float(weather_seed_meters(d));
         p[0]={float(kind),wind_,w.cloud_coverage,w.cloud_darkness};
         p[1]={base,d.rain<0 ? w.rain_intensity : d.rain,w.rain_intensity>0 ? w.mist : .05F,w.haze*std::min(d.haze,1.F)};
         p[2]={std::round(e.cloudSteps),d.cover-1,d.density,std::exp2(1-d.darkness)};
-        p[3]={float(drift(view.weatherSeconds))+seed,d.height,std::max(d.haze-1,0.F),1};
+        // w carries the weather seed: the resolve shader derives the Anvil
+        // storm places from it (cloud_storms in cloud_shapes.cpp), as no
+        // constant slot is free for the four coordinates themselves.
+        p[3]={float(drift(view.weatherSeconds))+seed,d.height,std::max(d.haze-1,0.F),
+              float(weather_seed(d))};
         const auto h=high_clouds(kind,d,drift(view.weatherSeconds)+weather_seed_meters(d));
         p[4]={h[0],h[1],h[2],h[3]};
         p[5]={float(view.weatherSeconds*rate_+growthOffset_),std::min(d.change,1.F),seed,0};

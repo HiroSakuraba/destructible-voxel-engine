@@ -6,18 +6,27 @@
 #include "dve/transform.hpp"
 #include "dve/weather_light.hpp"
 #include "../lamp_rows.hpp"
+#include "../env_switch.hpp"
 #include "dve/render/scene_lighting.hpp"
 #include "dve/render/light_kinds.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <deque>
+#include <exception>
+#include <filesystem>
 #include <limits>
+#include <memory>
 #include <numbers>
 #include <stdexcept>
+#include <string>
+#include <string_view>
 #include <unordered_map>
+#include <vector>
 #ifndef NOMINMAX
 #  define NOMINMAX
 #endif
@@ -110,8 +119,10 @@ struct Geometry {
 };
 
 bool enabled(const char* key) {
-    const char* v=std::getenv(key);
-    return !v || std::string_view(v)!="0";
+    bool valid=true;
+    const bool on=env_toggle(key,true,&valid);
+    if (!valid) throw std::runtime_error(std::string(key)+" expects 1 or 0");
+    return on;
 }
 
 std::vector<api::Light> localLights(const RenderEnvironment& e,const render::PolygonCamera& camera) {
@@ -139,11 +150,11 @@ std::vector<api::Light> localLights(const RenderEnvironment& e,const render::Pol
     const auto addLamp=[&](const RenderEnvironment::Lamp& l) {
         if (!(l.strength>0)) return;
         const auto r=lamp_rows(l,camera.position,normalize(subtract(camera.target,camera.position)));
-        const bool spot=r[7]>0;
-        result.push_back({spot ? api::Kind::Spot : api::Kind::Point,
+        const auto angle=lamp_spot_angle(r[7]);
+        result.push_back({angle ? api::Kind::Spot : api::Kind::Point,
             {r[0],r[1],r[2]},{r[4],r[5],r[6]},{},{},
             vec(multiply(l.color,4*pi*pi*l.strength*r[11]*r[11])),
-            2*std::acos(r[7]),.25F,l.radiusMeters});
+            angle.value_or(0.F),.25F,l.radiusMeters});
     };
     addLamp(e.lamp);
     for (const auto& more : e.moreLamps) addLamp(more.lamp);
@@ -224,7 +235,12 @@ Plugin loadPlugin() {
         }
         const auto proc = GetProcAddress(dll,"dve_cycles_render_v3");
         const auto destroy = GetProcAddress(dll,"dve_cycles_destroy_v3");
-        if (!proc || !destroy) throw std::runtime_error("Incompatible Cycles plugin version");
+        if (!proc || !destroy) {
+            // The static stays uninitialized, so every render retries the
+            // load; do not pin the bad module (and bump its refcount) each time.
+            FreeLibrary(dll);
+            throw std::runtime_error("Incompatible Cycles plugin version");
+        }
         return Plugin{reinterpret_cast<api::Render>(proc),reinterpret_cast<api::Destroy>(destroy)};
     }();
     return render;
@@ -274,7 +290,9 @@ public:
             for (const auto& o : view.objects) snapshot.addObject(o,stats_);
             auto e=view.environment;
             const auto& camera=view.camera;
-            if (enabled("DVE_CYCLES_LIGHTS")) render::use_light(e);
+            // Always: use_light also settles sun/sky for the light kind, so
+            // DVE_CYCLES_LIGHTS=0 drops local lamps without restoring day.
+            render::use_light(e);
             const auto lights=localLights(e,camera);
             const auto* device=std::getenv("DVE_CYCLES_DEVICE");
             const std::string_view mode=device ? device : "oneapi";
@@ -293,7 +311,7 @@ public:
             api::Stats update{};
             if (!plugin.draw(&state_,&f,pixels_.data(),&update,message,sizeof(message)))
                 throw std::runtime_error(message);
-            if (std::getenv("DVE_RENDER_AUDIT")) {
+            if (env_is_one("DVE_RENDER_AUDIT")) {
                 int images=0;
                 for (auto& mesh : snapshot.meshes) images+=mesh.imageCount;
                 std::fprintf(stderr,"cycles-stats reuse=%d moved=%d deformed=%d images=%d lights=%d clouds=%d clip=%.1f base=%.1f\n",

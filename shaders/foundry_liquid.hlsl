@@ -130,7 +130,9 @@ void main(uint i:SV_DispatchThreadID) {
     float3 grad=0, delta=0, v0=load3(3,i);
     float lambda=asfloat(words[i*4+3]);
     [loop] for(int z=-1;z<=1;z++) [loop] for(int y=-1;y<=1;y++) [loop] for(int x=-1;x<=1;x++) {
-        uint at=cellStart(c+int3(x,y,z));
+        int3 n=c+int3(x,y,z);
+        if(any(n<0)||any(n>=int3(24,25,24))) continue;
+        uint at=cellStart(n);
         if(dims.y) {
             uint span=words[spanBase+(at-base)/stride];
             [loop]for(uint k=0;k<(span>>16);k++)

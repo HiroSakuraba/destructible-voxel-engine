@@ -2,9 +2,15 @@
 #include "dve/rtp_resident.hpp"
 #include "dve/rhi/vulkan_device.hpp"
 #include "rtp_volume_pass.hpp"
+#include <algorithm>
+#include <array>
 #include <bit>
+#include <cstddef>
 #include <cmath>
 #include <fstream>
+#include <span>
+#include <string>
+#include <vector>
 
 namespace dve::player {
 // Simulation and consumption are ordered by storage barriers on the same
@@ -35,7 +41,7 @@ class ResidentFoundry {
     bool hot_{};
     std::vector<unsigned> source_;
     unsigned count_{},tiles_{},tileWords_{},slotsCount_{},cpuCount_{},root_{};
-    bool liquid_{};
+    bool liquid_{},cpuLiquid_{};
     void drop(Slot& slot) {
         std::string ignored;
         for(auto& b:slot.bindings){
@@ -55,24 +61,24 @@ class ResidentFoundry {
             if(k<3){
                 data_[k]=dev.create_buffer({bytes_[k],BufferUsage::Storage,MemoryDomain::DeviceLocal,
                     files[k],S::ShaderWrite},err);
-                if(!data_[k])return false;
+                if(!data_[k]){release();return false;};
             }
             std::ifstream file(gpu.shaders/files[k],std::ios::binary|std::ios::ate);
-            if(!file || file.tellg()<=0){if(err)*err=std::string("Missing Foundry shader ")+files[k];return false;}
+            if(!file || file.tellg()<=0){if(err)*err=std::string("Missing Foundry shader ")+files[k];release();return false;}
             ComputePipelineDesc pd;
             pd.bytecode.resize(size_t(file.tellg()));file.seekg(0);
-            if(!file.read(reinterpret_cast<char*>(pd.bytecode.data()),pd.bytecode.size()))return false;
+            if(!file.read(reinterpret_cast<char*>(pd.bytecode.data()),pd.bytecode.size())){release();return false;};
             BindGroupLayoutDesc desc;
             desc.bindings={{0,BindingType::UniformBuffer,ShaderStage::Compute},
                            {1,BindingType::StorageBufferReadWrite,ShaderStage::Compute}};
             if(k==Assemble) for(unsigned i=2;i<6;i++)
                 desc.bindings.push_back({i,i==5?BindingType::StorageBufferReadOnly:BindingType::StorageBufferReadWrite,ShaderStage::Compute});
             kernel.layout=dev.create_bind_group_layout(desc,err);
-            if(!kernel.layout)return false;
+            if(!kernel.layout){release();return false;};
             pd.threadsX=64;pd.threadsY=pd.threadsZ=1;
             pd.bindGroupLayouts={kernel.layout}; pd.debugName=files[k];
             kernel.pipeline=dev.create_compute_pipeline(pd,err);
-            if(!kernel.pipeline)return false;
+            if(!kernel.pipeline){release();return false;};
         }
         return true;
     }
@@ -104,6 +110,8 @@ public:
             push(p.emission);source_.push_back(unsigned(p.kind));
         }
         liquid_=g.liquid && (g.mask&8);
+        cpuLiquid_=!liquid_ && std::any_of(v.particles.begin(),v.particles.end(),
+            [](const rtp::LitParticle& p){return p.kind==rtp::ParticleKind::Liquid;});
         cpuCount_=unsigned(v.particles.size());
         slotsCount_=cpuCount_+(g.motion?2145:0)+(liquid_?2048:0);
         tiles_=((w+15)/16)*((h+15)/16);
@@ -147,6 +155,8 @@ public:
         std::array<bool,64> written{};
         auto run=[&](Kind kind,unsigned pass,unsigned count,auto params,unsigned id) {
             if(!count)return true;
+            if(!kernels_[kind].pipeline || !kernels_[kind].layout){
+                if(error)*error="Foundry kernel not initialized";return false;}
             auto& b=slot.bindings.at(id);
             const auto& kernel=kernels_[kind];
             const bool compose=kind==Assemble;
@@ -162,7 +172,7 @@ public:
                     gd.entries.push_back({5,slot.input,{},0,slot.capacity,{}});
                 }
                 b.group=dev.create_bind_group(gd,error);
-                if(!b.group)return false;
+                if(!b.group){std::string ignored;(void)dev.destroy_buffer(b.cb,&ignored);b.cb={};return false;}
             }
             if(!written[id]){
                 params.dims[3]=pass;
@@ -178,7 +188,7 @@ public:
         m.eye=c.cameraPosition;
         m.eye[3]=.5F*height*std::sqrt(matrix[1]*matrix[1]+matrix[5]*matrix[5]+matrix[9]*matrix[9]);
         m.screen={float(width),float(height),dt,float(gpu.seconds)};
-        m.config={unsigned(gpu.gas)+2*unsigned(gpu.motion)+4*unsigned(liquid_)+8*unsigned(c.photons[0]!=0),
+        m.config={unsigned(gpu.gas)+2*unsigned(gpu.motion)+4*unsigned(liquid_)+8*unsigned(c.photons[0]!=0)+16*unsigned(cpuLiquid_),
                   cpuCount_,slotsCount_,tiles_};
         m.offset={2*count_,c.tiles[2],c.tiles[2]+16*slotsCount_,root_};
         const auto& cfg=gpu.grid;
@@ -234,7 +244,7 @@ public:
             }
         } else last_=gpu.seconds;
         if(gpu.motion){
-            Params p{{liquid_?gpu.mask&~8U:gpu.mask,0,0,0}};
+            Params p{{(liquid_||cpuLiquid_)?gpu.mask&~8U:gpu.mask,0,0,0}}; // CPU liquid replaces analytic spray too
             p.data[0][0]=float(std::fmod(gpu.seconds,3600.));
             if(!run(Spray,0,1350,p,32))return false;
         }

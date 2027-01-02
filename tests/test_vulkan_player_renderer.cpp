@@ -10,6 +10,7 @@
 // Writes cpu.ppm / gpu.ppm / diff.ppm to DVE_PLAYER_GPU_DIFF_DIR when set, for inspection.
 //
 // No Vulkan device, no presentation or no compiled shaders -> honest skip (77).
+#include "../src/player/env_switch.hpp"
 #include "dve_test_skip.hpp"
 #include "../src/player/visibility_selector.hpp"
 #include "../src/player/gi_selector.hpp"
@@ -472,6 +473,78 @@ void check_restir_whitewater_gates() {
             "whitewater dispatched without DVE_WHITEWATER_FX opt-in");
 }
 
+// Transport must actually engage when asked, reuse history, stay off for an
+// invalid mask, and run direct-only paths by default with clamped bounces.
+void check_transport_and_direct_paths() {
+    Scene scene;
+    PlayerRenderView view = scene.view(1.5F);
+    std::string error;
+    VulkanPlayerRendererOptions options;
+    options.temporalAntiAliasing = false;
+    auto gpu = make_vulkan_player_renderer(options, &error);
+    require(gpu != nullptr, "transport renderer creation failed: " + error);
+    require(gpu->resize(160U, 106U, &error), error);
+    const auto set_transport = [](const std::string& value) {
+#ifdef _WIN32
+        _putenv_s("DVE_TRANSPORT", value.c_str());
+#else
+        if (value.empty()) unsetenv("DVE_TRANSPORT");
+        else setenv("DVE_TRANSPORT", value.c_str(), 1);
+#endif
+    };
+    const char* saved = std::getenv("DVE_TRANSPORT");
+    const std::string savedValue = saved ? saved : "";
+    struct Restore {
+        decltype(set_transport) set;
+        std::string value;
+        ~Restore() { set(value); }
+    } restore{set_transport, savedValue};
+
+    view.environment.globalIlluminationMode = GlobalIlluminationMode::AmbientHemisphere;
+    view.environment.globalIlluminationIntensity = 1.0F;
+    view.environment.pathTraceBounces = 3U;
+    view.environment.pathTraceSamples = 2U;
+    set_transport("49");   // profile + temporal + spatial reuse
+    for (int frame = 0; frame < 4; ++frame) {
+        require(gpu->render(view, &error) && gpu->present(&error), error);
+        require(gpu->last_stats().transportFlags == 49U,
+                "transport mask 49 was not dispatched");
+        require(gpu->last_stats().transportBounces == 3U, "transport bounce budget");
+    }
+    require(gpu->last_stats().transportReuseAccepted > 0U,
+            "GI reuse accepted no history samples");
+
+    set_transport("abc");
+    require(gpu->render(view, &error) && gpu->present(&error), error);
+    require(gpu->last_stats().transportFlags == 0U,
+            "invalid DVE_TRANSPORT must leave the raster effects path");
+
+    // The filter/stable/GI-probe bits above 8191 are documented masks, not
+    // garbage: the tuned preset mask must dispatch as written.
+    set_transport("67644");
+    require(gpu->render(view, &error) && gpu->present(&error), error);
+    require(gpu->last_stats().transportFlags == 67644U,
+            "tuned transport mask 67644 was not dispatched");
+
+    // The reserved direct-paths bit and undocumented high bits stay unset.
+    for (const char* invalid : {"8192", "131072", "-1", "0x10"}) {
+        set_transport(invalid);
+        require(gpu->render(view, &error) && gpu->present(&error), error);
+        require(gpu->last_stats().transportFlags == 0U,
+                "reserved or undocumented DVE_TRANSPORT bits must stay unset");
+    }
+
+    set_transport("");
+    view.environment.globalIlluminationMode = GlobalIlluminationMode::Off;
+    view.environment.pathTraceBounces = 100000U;
+    view.environment.pathTraceSamples = 1U;
+    require(gpu->render(view, &error) && gpu->present(&error), error);
+    require(gpu->last_stats().transportFlags == 8192U,
+            "direct-only paths did not engage by default");
+    require(gpu->last_stats().transportBounces == 64U,
+            "direct bounce budget was not clamped to the validated bound");
+}
+
 // One draw contains both visible and occluded instances. The occluder
 // disappears without camera motion, then the camera cuts and the target resizes.
 int check_hiz_reveal() {
@@ -548,13 +621,61 @@ int check_hiz_reveal() {
             require(gpu->render(view,&error) && gpu->present(&error) && gpu->readback(),error);
             return gpu->readback()->pixels;
         };
-        auto a = render(fast), b = render(reference);
+        auto a = render(fast);
+        const auto fastStats = fast->last_stats();
+        auto b = render(reference);
         require(a == b, "Hi-Z differs from direct rendering on frame " + std::to_string(frame));
+        if (frame == 0) require(fastStats.meshletClusterBuilds > 0U,
+                                "meshlets were not clustered on first sight");
+        if (frame == 1) {
+            require(fastStats.meshletClusterBuilds == 0U,
+                    "meshlets were re-clustered in steady state");
+            require(fastStats.hizCandidates > 0U, "GPU culling submitted no candidates");
+            require(fastStats.hizRejected > 0U,
+                    "GPU culling rejected nothing behind the wall");
+        }
+        if (frame == 2) require(fastStats.hizRecovered > 0U,
+                                "GPU culling recovered nothing when the wall went");
         if (frame == 2) require(a != prior,"removing the wall must change the image");
         prior = std::move(a);
     }
     std::cout << "Hi-Z reveal: all seven frames match direct rendering\n";
-    if (std::getenv("DVE_TEST_CONES")) {
+    {
+        // Toggling the switch rebuilds clusters once, without a re-upload;
+        // steady frames after that build nothing.
+        const char* saved = std::getenv("DVE_MESHLETS");
+        const std::string savedValue = saved ? saved : "";
+        const auto set_meshlets = [](const std::string& value) {
+#ifdef _WIN32
+            _putenv_s("DVE_MESHLETS", value.c_str());
+#else
+            if (value.empty()) unsetenv("DVE_MESHLETS");
+            else setenv("DVE_MESHLETS", value.c_str(), 1);
+#endif
+        };
+        view.objects = objects;
+        const auto render_both = [&]() {
+            require(fast->render(view,&error) && fast->present(&error) && fast->readback(),error);
+            const auto stats = fast->last_stats();
+            const auto pixels = fast->readback()->pixels;
+            require(reference->render(view,&error) && reference->present(&error) && reference->readback(),error);
+            require(pixels == reference->readback()->pixels,
+                    "meshlet toggle changed the image");
+            return stats;
+        };
+        set_meshlets("0");
+        require(render_both().meshletClusterBuilds > 0U,
+                "turning meshlets off did not drop clusters");
+        require(render_both().meshletClusterBuilds == 0U,
+                "clusters rebuilt while meshlets stayed off");
+        set_meshlets(savedValue.empty() ? "1" : savedValue);
+        require(render_both().meshletClusterBuilds > 0U,
+                "turning meshlets back on did not rebuild clusters");
+        require(render_both().meshletClusterBuilds == 0U,
+                "clusters rebuilt in steady state after toggle");
+        set_meshlets(savedValue);
+    }
+    if (env_is_one("DVE_TEST_CONES")) {
         // Two opposite grids. Viewed head-on, the near sheet covers the far
         // one on both camera cuts. Only the back-facing sheet can be culled.
         auto panels = post;
@@ -601,7 +722,7 @@ int check_hiz_reveal() {
 }
 
 int run() {
-    if (std::getenv("DVE_TEST_HIZ_REVEAL")) return check_hiz_reveal();
+    if (env_is_one("DVE_TEST_HIZ_REVEAL")) return check_hiz_reveal();
     if (!vulkan_player_renderer_available())
         return dve::testing::skip("Vulkan player renderer: built without SPIR-V shaders");
     constexpr std::uint32_t kWidth = 192U, kHeight = 128U;
@@ -635,6 +756,7 @@ int run() {
     check_live_timing();
     check_mesh_gi();
     check_restir_whitewater_gates();
+    check_transport_and_direct_paths();
 
     // Look above the horizon and freeze time independently of the frame count.
     {
@@ -1353,10 +1475,10 @@ int benchmark_transport(const std::filesystem::path& out) {
     std::ofstream csv(out/"frames.csv");
     require(csv.good(),"benchmark output unavailable");
     csv<<"geometry,variant,mask,round,frame,gpu_ms,wall_ms\n";
-    const bool paired=std::getenv("DVE_TRANSPORT_PAIRED")!=nullptr;
-    const unsigned scale=std::getenv("DVE_TRANSPORT_DOUBLE")?2U:1U;
-    const bool smoke=std::getenv("DVE_TRANSPORT_SMOKE")!=nullptr;
-    const bool profile=std::getenv("DVE_TRANSPORT_PROFILE")!=nullptr;
+    const bool paired=env_is_one("DVE_TRANSPORT_PAIRED");
+    const unsigned scale=env_is_one("DVE_TRANSPORT_DOUBLE")?2U:1U;
+    const bool smoke=env_is_one("DVE_TRANSPORT_SMOKE");
+    const bool profile=env_is_one("DVE_TRANSPORT_PROFILE");
     const auto setMode=[](std::string value) {
 #ifdef _WIN32
         _putenv_s("DVE_TRANSPORT",value.c_str());
@@ -1427,7 +1549,7 @@ int benchmark_transport(const std::filesystem::path& out) {
         options.temporalAntiAliasing=false;
         auto gpu=make_vulkan_player_renderer(options,&error);
         require(gpu && gpu->resize(320*scale,180*scale,&error),error);
-        if (std::getenv("DVE_TRANSPORT_MOTION")) {
+        if (env_is_one("DVE_TRANSPORT_MOTION")) {
             // A translated camera, then a moving orbit, a cut, a stationary
             // frame and independent edits. Keep the same seeds in every trial.
             const auto initial=view.camera;
@@ -1456,10 +1578,10 @@ int benchmark_transport(const std::filesystem::path& out) {
             };
             std::vector<Trial> modes={{"off",12},{"temporal",28},{"spatial",44},{"both",60}};
             if(smoke) modes={{"off",12},{"both",60},{"software",48}};
-            const bool timing=std::getenv("DVE_TRANSPORT_MOTION_TIMING")!=nullptr;
-            const bool savings=std::getenv("DVE_TRANSPORT_SAVINGS")!=nullptr;
+            const bool timing=env_is_one("DVE_TRANSPORT_MOTION_TIMING");
+            const bool savings=env_is_one("DVE_TRANSPORT_SAVINGS");
             if (savings) modes={{"both",60},{"shared",2108},{"reuse",4156},{"temporalReuse",4124}};
-            const bool filter=std::getenv("DVE_TRANSPORT_FILTER")!=nullptr;
+            const bool filter=env_is_one("DVE_TRANSPORT_FILTER");
             if (filter) modes={{"shared",2108},{"reuse",4156},{"filtered",18492},{"adaptive",51228},{"steady",53276}};
             std::array<Rgba8Image,4> controls;
             const auto trial=[&](Trial test,int round,bool reference) {
@@ -1611,7 +1733,8 @@ int benchmark_virtual(const std::filesystem::path& out) {
     auto post=bent_post(0);
     post.images[0]=floor.images[0];
     post.contentHash=polygon_asset_content_hash(post);
-    const bool carveField=std::getenv("DVE_VIRTUAL_CARVE_FIELD")!=nullptr;
+    const char* carveEnv=std::getenv("DVE_VIRTUAL_CARVE_FIELD");
+    const bool carveField=carveEnv && std::strcmp(carveEnv,"1")==0;
     VoxelObject field{12};
     for(int x=-30;x<=30;x+=5) for(int z=-30;z<=30;z+=5)
         if(x*x+z*z>250) for(int y=0;y<3+((x+z+60)%9);++y)

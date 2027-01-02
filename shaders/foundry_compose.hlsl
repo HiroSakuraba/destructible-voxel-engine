@@ -162,6 +162,18 @@ void film(uint id){
             h+=.0068*w*w*w;
         }
     }
+    // CPU liquid in a resident frame: pool film from the host particles
+    // (kind 5), same kernel as the GPU-liquid film above.
+    if(config.x&16) [loop] for(uint j=0;j<config.y;j++) {
+        uint k=(config.x&1?NG:NG*2)+j*13;
+        if(host[k+12]!=5) continue;
+        float3 a=readCPU(k).xyz;
+        if(a.y<.085){
+            float2 delta=p-(a.xz-float2(.15,-.45))/.035;
+            float w=saturate(1-dot(delta,delta)/9);
+            h+=.0068*w*w*w;
+        }
+    }
     dst[offsets.w+1+id]=asuint(min(.082,h));
     if(!id)dst[offsets.w]=4097;
 }

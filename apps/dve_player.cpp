@@ -5,8 +5,8 @@
 //
 // This file is only glue: argument parsing, the SDL window/texture presenter and the
 // optional audio device. Everything else is platform-neutral in dve_player_runtime.
-#ifdef DVE_HAVE_SNOWFLAKE_GPU
 #include "dve/player/scene_admission.hpp"
+#ifdef DVE_HAVE_SNOWFLAKE_GPU
 #include "dve/rtp_volume_view.hpp"
 #include "dve/cryo/snowflake_gpu.hpp"
 #endif
@@ -436,7 +436,7 @@ struct Options {
     bool particleLab{},particleOverview{},gpuMotion{},gpuGas{},simAudit{};
     dve::rtp::LabQuality labQuality{dve::rtp::LabQuality::Legacy};
     std::optional<unsigned> labSwitchFrame;
-    bool explicitGas{},explicitMotion{},explicitLiquid{};
+    bool explicitGas{},explicitMotion{},explicitLiquid{},explicitCaustic{},explicitMaskLights{};
     unsigned labCaustics{}, photonBounces{6};
     bool freezeGlass{},coolantCloseup{};
     float photonFog{-1}, photonIndex{-1}, photonAngle{125};
@@ -661,6 +661,7 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
             else if(argument=="--lab-fog" && f>=0 && f<=1) options.photonFog=f;
             else if(argument=="--caustic-angle") options.photonAngle=std::fmod(f,360.F);
             else return bad("Caustic parameter out of range");
+            options.explicitCaustic=true;
         } else if(argument=="--sim-audit") {
             options.simAudit=true;
         } else if (argument=="--particle-lab" || argument=="--particle-overview") {
@@ -673,6 +674,7 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
             const bool lamps=argument=="--particle-lights";
             if(end==v->c_str() || *end || bits>(lamps?3UL:127UL)) return bad("Invalid particle bit mask");
             (lamps?options.particleLights:options.particleMask)=static_cast<unsigned>(bits);
+            options.explicitMaskLights=true;
             options.particleLab=true;
         } else if (argument == "--rtp-preset") {
             if (!(v = value())) return bad("--rtp-preset needs a .rtpp path");
@@ -993,6 +995,24 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
             return bad("unknown argument '" + argument + "'");
         }
     }
+    // Lab companion flags must not silently do nothing: caustic parameters
+    // need a caustic scene, and the glass/pool scenes run no RTP simulation,
+    // so sim/mask/lights/preset/audit flags have nothing to act on there.
+    if((options.freezeGlass || options.explicitCaustic) && !options.labCaustics)
+        return bad("--caustic-* and --lab-fog require --lab-caustics glass, water or pool");
+    if(options.freezeGlass && options.labCaustics==2)
+        return bad("--caustic-freeze applies to --lab-caustics glass or pool, not water");
+    if(options.simAudit && !options.particleLab)
+        return bad("--sim-audit requires the particle lab");
+    if(options.labCaustics==1 || options.labCaustics==3) {
+        if(options.explicitGas || options.explicitMotion || options.explicitLiquid ||
+           options.explicitMaskLights || options.simAudit || !options.rtpPreset.empty())
+            return bad("glass/pool caustic scenes run no particle simulation; drop --particle-sim/--gas-sim/--liquid/--particle-mask/--particle-lights/--sim-audit/--rtp-preset");
+        if(options.coolantCloseup)
+            return bad("--coolant-closeup applies to --lab-caustics water, not glass or pool");
+    }
+    if(options.coolantCloseup && options.particleOverview)
+        return bad("--coolant-closeup and --particle-overview conflict");
     if(options.labSwitchFrame && (options.labQuality==dve::rtp::LabQuality::Legacy ||
         !options.frames || *options.labSwitchFrame>=*options.frames))
         return bad("--lab-switch-frame requires --lab-quality and a frame within --frames");
@@ -1544,7 +1564,7 @@ int run(int argc, char** argv, rainbow::Trial* trial = nullptr) {
         vulkanOptions.halfResolutionClouds = options.halfResolutionClouds && !options.still;
         vulkanOptions.reuseClouds = options.reuseClouds;
         vulkanOptions.quality = options.quality;
-        vulkanOptions.foundryPalette = options.particleLab && options.labQuality==dve::rtp::LabQuality::Realtime;
+        vulkanOptions.foundryPalette = options.particleLab; // palette shader only while Realtime; renderer swaps on F6
         vulkanOptions.globalIlluminationRays = options.giRays;
         vulkanOptions.meshGi = options.meshGi;
         vulkanOptions.gridUploadBytes = options.gridUploadBytes;
@@ -2179,7 +2199,11 @@ int run(int argc, char** argv, rainbow::Trial* trial = nullptr) {
                     trial->cancelled = true;
                     app->request_quit();
                 }
-                if (event.type != platform::EventType::WindowResized) continue;
+                // WindowResized is swallowed too: the window is fixed at
+                // the selected size, and forwarding the drawable size
+                // would let display scaling change the internal
+                // resolution away from the size the report claims.
+                continue;
             }
             if (options.freeCamera) {
                 if (event.type == platform::EventType::WindowFocusLost) {

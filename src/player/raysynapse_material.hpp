@@ -5,7 +5,12 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <initializer_list>
 #include <map>
+#include <utility>
+#include <vector>
 
 namespace dve::player::rs_material {
 namespace rs = engine::render;
@@ -47,6 +52,10 @@ inline Mapping mapping(const PolygonMaterialBinding& b) {
 struct Layout {
     struct Source { std::uint32_t vertex, material; };
     Mapping common{};
+    // Per-material mappings frozen at append time. The initial build may
+    // run on a texture-bound copy of the mesh while pose updates run on
+    // the original; recomputing the mapping then could flip UV0/UV1.
+    std::vector<Mapping> mappings;
     std::vector<Source> sources;
     std::size_t count(const CookedPolygonAsset& mesh) const {
         return sources.empty() ? mesh.vertices.size() : sources.size();
@@ -55,16 +64,26 @@ struct Layout {
         return sources.empty() ? Source{static_cast<std::uint32_t>(index),0U} : sources[index];
     }
     Float2 uv(const CookedPolygonAsset& mesh, Source ref) const {
-        return (sources.empty() ? common : mapping(binding(mesh,ref.material))).apply(mesh.vertices[ref.vertex]);
+        const Mapping& chosen = sources.empty() || ref.material >= mappings.size()
+            ? common : mappings[ref.material];
+        return chosen.apply(mesh.vertices.at(ref.vertex));
     }
     void append(const CookedPolygonAsset& mesh, std::vector<std::uint32_t>& indices, std::uint32_t base) {
         sources.clear();
-        if (!mesh.submeshes.empty()) common=mapping(binding(mesh,mesh.submeshes.front().materialIndex));
+        mappings.clear();
+        common={};
+        for (const auto& part : mesh.submeshes)
+            if (part.materialIndex >= mappings.size()) mappings.resize(part.materialIndex+1U);
+        for (std::size_t i=0;i<mappings.size();++i) mappings[i]=mapping(binding(mesh,i));
+        if (!mesh.submeshes.empty()) common=mappings[mesh.submeshes.front().materialIndex];
         const bool uniform=std::all_of(mesh.submeshes.begin(),mesh.submeshes.end(),[&](const auto& part) {
             return common==mapping(binding(mesh,part.materialIndex));
         });
         if (uniform) {
-            for (auto idx : mesh.indices) indices.push_back(base+idx);
+            for (auto idx : mesh.indices) {
+                (void)mesh.vertices.at(idx); // a bad index is an error, not a later OOB read
+                indices.push_back(base+idx);
+            }
             return;
         }
         std::map<std::pair<std::uint32_t,std::uint32_t>,std::uint32_t> remap;
@@ -74,6 +93,7 @@ struct Layout {
             for (std::size_t j=0;j<part.indexCount;++j) {
                 const auto at=part.firstIndex+j;
                 auto id=mesh.indices.at(at);
+                (void)mesh.vertices.at(id);
                 auto [it,added]=remap.try_emplace(std::pair{id,part.materialIndex},
                     base+static_cast<std::uint32_t>(sources.size()));
                 if (added) sources.push_back({id,part.materialIndex});
@@ -152,7 +172,7 @@ inline int orm(rs::Scene& scene, const CookedPolygonAsset& mesh, const PolygonMa
         const auto* m=mr ? texel(*mr,map,i) : nullptr;
         const float red=ao ? float(texel(*ao,map,i)[0]) : 255.F;
         auto* out=map.rgba8.data()+4*i;
-        out[0]=static_cast<std::uint8_t>(std::lround(255+(red-255)*b.ormOcclusionStrength));
+        out[0]=static_cast<std::uint8_t>(std::lround(255+(red-255)*std::clamp(b.ormOcclusionStrength,0.0F,1.0F)));
         out[1]=m ? m[1] : 255;
         out[2]=m ? m[2] : 255;
         out[3]=255;
@@ -160,7 +180,7 @@ inline int orm(rs::Scene& scene, const CookedPolygonAsset& mesh, const PolygonMa
             const auto* e=texel(*glow,map,i);
             float mask=0;
             for (int k=0;k<3;++k) if (emission[k]>0) mask=std::max(mask,linear[e[k]]/peak[k]);
-            out[3]=static_cast<std::uint8_t>(std::lround(255*mask));
+            out[3]=static_cast<std::uint8_t>(std::lround(255*std::clamp(mask,0.0F,1.0F)));
         }
     }
     return texture(scene,map,rs::Format::rgba8);

@@ -7,10 +7,16 @@ uint FilterRow(uint id,uint prev) {
 // TLAS order can change every frame. Index transforms by stable surface range.
 uint TransformRow(uint first,uint prev) {
     uint count=(FrameRow(0).y-FrameRow(0).x)/kSurfaceRows;
-    return FilterRow(0,gRun.y&1)+8*Pixels()+3*(first+((gRun.y^prev)&1)*count);
+    // A zero-surface instance names the next instance's first surface, and
+    // the last such instance names count itself; clamp so the row stays
+    // inside the transform banks the host allocated.
+    uint slot=count ? min(first,count-1) : 0;
+    return FilterRow(0,gRun.y&1)+8*Pixels()+3*(slot+((gRun.y^prev)&1)*count);
 }
 void SaveTransforms(uint id) {
+    uint count=(FrameRow(0).y-FrameRow(0).x)/kSurfaceRows;
     for(uint i=id;i<FrameRow(2).y;i+=Pixels()) {
+        if (InstanceTrees(i).w>=count) continue; // no surfaces, no transform slot
         uint at=TransformRow(InstanceTrees(i).w,0);
         [unroll] for(uint j=0;j<3;++j) gData[at+j]=FrameRow(FrameRow(2).x+i*kInstanceRows+j);
     }
@@ -40,6 +46,9 @@ void FindHistory(uint2 xy) {
     uint at=FilterRow(uint(pixel.x)+uint(pixel.y)*uint(gViewport.x),1);
     uint4 a=gData[at],b=gData[at+1];
     if (a.w!=filterSurface || b.w!=filterTint) return;
+    // A non-finite stored position passes every comparison below; reject
+    // it so one bad sample cannot keep its history alive forever.
+    if (!all(isfinite(asfloat(a.xyz))) || !all(isfinite(asfloat(b.xyz)))) return;
     float3 difference=asfloat(a.xyz)-p;
     float footprint=max(.0002F,FrameFloat(5).x*clip.w);
     float slope=max(.15F,abs(dot(receiverNormal,normalize(gPreviousEye.xyz-p))));
@@ -52,6 +61,10 @@ void FindHistory(uint2 xy) {
 }
 
 float4 Accumulate(float3 fresh,float4 old,float age,float limit) {
+    // NaN history would otherwise blend into every later frame at any
+    // weight, and one non-finite fresh sample would poison good history.
+    if (!all(isfinite(fresh))) fresh=0;
+    if (!all(isfinite(old))) return float4(fresh,0);
     float a=Luminance3(fresh), b=Luminance3(old.rgb);
     // A single rare lamp sample can be many stops brighter than its
     // neighbors. Bound the old lobe before estimating variance so that the

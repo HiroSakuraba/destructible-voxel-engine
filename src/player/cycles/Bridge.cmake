@@ -3,6 +3,9 @@
 # the upstream checkout or linking the standalone main into DVE.
 include_guard(GLOBAL)
 option(DVE_CYCLES_CLOUD_KERNEL "Specialize the DVE procedural cloud material in the Cycles 5.3 oneAPI kernel" OFF)
+if(DVE_CYCLES_CLOUD_KERNEL AND NOT WITH_CYCLES_DEVICE_ONEAPI)
+    message(FATAL_ERROR "DVE_CYCLES_CLOUD_KERNEL requires WITH_CYCLES_DEVICE_ONEAPI=ON; without it the direct cloud kernel would silently not build")
+endif()
 if(DVE_CYCLES_CLOUD_KERNEL AND WITH_CYCLES_DEVICE_ONEAPI)
     set(DVE_CYCLES_FBM_SOURCE "${CMAKE_SOURCE_DIR}/src/kernel/svm/fractal_noise.h")
     # Re-check the period, precision correction and octave formula on update.

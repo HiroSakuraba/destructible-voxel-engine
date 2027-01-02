@@ -1,6 +1,11 @@
 #pragma once
 #include "cloud_shapes.hpp"
 #include "dve/weather_light.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <optional>
 namespace dve::player {
 inline std::optional<CloudFormation> weather_formation(::rtp::atmo::WeatherPreset preset, const WeatherSettings& dials, float eye) noexcept {
     using ::rtp::atmo::WeatherPreset;

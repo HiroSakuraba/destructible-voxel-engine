@@ -46,12 +46,12 @@ Open `index.html` in the output folder. Drag the slider to compare two captures.
 
 ## GPU simulation and liquid
 
-Use a Vulkan build with DXC and the RTP plugin. The player installs three compute shaders alongside the preset. Keep the `particle_lab` folder next to the executable.
+Use a Vulkan build with DXC and the RTP plugin. The player installs four compute shaders alongside the preset. Keep the `particle_lab` folder next to the executable.
 
 ```powershell
 # GPU smoke, fire and liquid with CPU motion for the smaller emitters
 .\dve_player.exe --particle-lab --free-camera --render-size 1280x720 --gas-sim gpu --liquid gpu
-# Exercise all three compute kernels
+# Exercise all four compute kernels
 .\dve_player.exe --particle-lab --free-camera --render-size 1280x720 --gas-sim gpu --liquid gpu --particle-sim gpu
 ```
 

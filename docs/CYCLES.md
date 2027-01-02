@@ -33,8 +33,45 @@ fails the render. No silent CPU retry occurs.
 * The player keeps a Cycles session per renderer. Each frame gets new
   samples and its own Combined pass. Use `--frames 1` for a still or raise
   the count for a sequence. `--screenshot` saves the last frame only.
-* The player and plugin must both use bridge version 4. Rebuild and install
+* The player and plugin must both use bridge version 5. Rebuild and install
   them together when upgrading.
+
+## Lens and sampling controls
+
+The player reads the same Forge `--camera-profile` vertical field of view and
+linear RGB gains for Vulkan and Cycles. Cycles applies the gains to Combined
+before exposure and tone mapping. Diffusion is outside the Cycles lens model.
+The scene camera still controls orientation and framing. The focal length
+in millimetres is half the sensor height divided by tan(vertical FOV / 2).
+Changing focus, aperture or framing reuses a resident session.
+
+All names in this table take the `--cycles-` prefix. For example, add
+`--cycles-fstop 2.8 --cycles-focus 3 --cycles-blades 7 --cycles-samples 512`
+to a Cycles invocation to focus at three metres with a seven-bladed iris.
+
+| Option | Units and range | Default |
+| --- | --- | --- |
+| sensor-height | millimetres, 1 to 200 | 24 |
+| fstop | 0 for pinhole or 0.1 to 256 | 0 |
+| focus | metres along the optical axis, 0.001 to 10000000 | 10 |
+| blades | 0 for circular or 3 to 64 | 0 |
+| blade-rotation | degrees, −360 to 360 | 0 |
+| aperture-ratio | anamorphic ratio, 0.01 to 100 | 1 |
+| samples | 1 to 1048576, overrides `--path-samples` | scene or path setting |
+| bounces | 0 to 64, overrides `--path-bounces` unless GI is off | 4 or path setting |
+| diffuse, glossy, transmission, volume, transparent | individual path limits, 0 to 64 each | 7 each |
+| adaptive | on or off | on |
+| threshold | adaptive noise threshold, 0 to 1 | 0.01 |
+| min-samples | adaptive minimum, 0 for automatic | 0 |
+| seed | integer from 0 to 2147483647 | 0 |
+| seconds | per-frame time limit, 0 to 86400, zero disables | 0 |
+| clamp-direct, clamp-indirect | sample intensity limits, zero disables | 0 and 10 |
+| reflective-caustics, refractive-caustics, light-tree | on or off | on |
+
+The controls are player overrides. They are not yet saved in an authored
+camera or shared quality profile. Raising the total path limit leaves the
+individual limits unchanged. Transport changes rebuild the Cycles session.
+Run `ctest -R dve_cycles_options` for argument tests without a render device.
 
 ## Scene updates
 
@@ -70,7 +107,7 @@ exposure and tone mapping.
 
 ## Material translation
 
-The v4 bridge maps rough dielectric transmission, IOR, absorption, clear coat,
+The v5 bridge maps rough dielectric transmission, IOR, absorption, clear coat,
 sheen, subsurface, thin film and specular level into Principled BSDF and volume
 nodes. Partial transmission mixes a separate transparent dielectric interface
 with the opaque surface. The base map supplies pigment on the opaque portion.
@@ -86,7 +123,7 @@ Partial iridescence mixes coated and uncoated interfaces at the authored
 thickness. Different integrators need not agree pixel for pixel.
 
 Configure the DVE build with `DVE_BUILD_TESTS=ON` and `DVE_CYCLES_RUNTIME`
-pointing at the v4 runtime. Build `dve_cycles_material_tests` and run
+pointing at the v5 runtime. Build `dve_cycles_material_tests` and run
 `ctest -R dve_cycles_material --output-on-failure`. On a supported oneAPI
 machine enable `DVE_TEST_CYCLES_ONEAPI=ON` to additionally compare both devices.
 The standalone test also accepts the full DLL path followed by `cpu`, `oneapi`

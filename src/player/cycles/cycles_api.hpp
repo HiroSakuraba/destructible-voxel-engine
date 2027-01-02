@@ -51,6 +51,17 @@ struct Light {
 struct Clouds {
     float base, height, threshold, density, scale, offset, steps;
 };
+struct Lens {
+    float sensorHeightMm=24, fStop=0, focusMetres=10;
+    int blades=0;
+    float rotationDegrees=0, ratio=1;
+};
+struct Transport {
+    int diffuse=7, glossy=7, transmission=7, volume=7, transparent=7;
+    int seed=0, minSamples=0;
+    float threshold=.01f, clampDirect=0, clampIndirect=10, seconds=0;
+    bool adaptive=true, reflective=true, refractive=true, lightTree=true;
+};
 struct Frame {
     int width, height, samples, bounces;
     Vec eye, target, up;
@@ -64,6 +75,8 @@ struct Frame {
     const Light* lights;
     int lightCount;
     Clouds clouds;
+    Lens lens{};
+    Transport transport{};
 };
 struct Stats { int reused, moved, deformed; };
 using Render = bool (*)(void** state, const Frame*, float* rgba, Stats*, char* status, int capacity);

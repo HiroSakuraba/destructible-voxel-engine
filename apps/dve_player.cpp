@@ -58,6 +58,7 @@
 #include "dve/rtp_plugin.hpp"
 #endif
 #include "dve/player/player_renderer.hpp"
+#include "dve/player/render_profile.hpp"
 #if defined(DVE_PLAYER_HAVE_CYCLES)
 #include "../src/player/cycles/cycles_renderer.hpp"
 #endif
@@ -207,6 +208,9 @@ window / rendering
   --render-size WxH         CPU render resolution (default 480x270 x settings renderScale)
   --render-scale f          render at window size x f instead of a fixed size
   --threads N               CPU render threads (0 = all cores, default)
+  --render-profile realtime|cinematic|movie|reference
+                            choose defaults for the active scene, explicit flags win
+  --print-render-settings   show player overrides and exit before opening a scene
   --renderer cpu|vulkan|raysynapse|cycles   renderer backend (default cpu)
                             cycles uses the optional Windows Cycles 5.3 plugin for offline renders
                             DVE_CYCLES_DEVICE=oneapi (default) or cpu
@@ -281,8 +285,12 @@ window / rendering
   --film-lut FILE           visible multilayer reflectance table (.dvefilm, Vulkan)
   --film-object ID          restrict film to this object (default all)
   --film-material SLOT      restrict film to this material index (default all)
-  --camera-profile FILE     Forge vertical field of view and RGB response (Vulkan)
+  --camera-profile FILE     Forge vertical field of view and RGB response (Vulkan, Cycles)
   --exposure x              with --vegetation: brightness of the picture (default 1)
+  --cycles-samples N        Cycles sample cap (1..1048576), overrides --path-samples
+  --cycles-bounces N        Cycles path depth (0..64), overrides --path-bounces
+  --cycles-fstop N          lens f-number, zero disables depth of field
+  --cycles-focus M          focus plane distance in metres (see docs/CYCLES.md)
   --denoise intel|off       cycles: Intel Open Image Denoise or raw samples (default off)
   --denoise temporal        RaySynapse motion-compensated HDR filtering, independent of --aa
   --denoise simple|intel|vulkan|off  vulkan: what clears grain and jagged edges: DVE's own mixing of frames,
@@ -383,6 +391,10 @@ struct Options {
     std::vector<LaserEmitter> lasers;
     bool raysynapse{};
     bool cycles{};
+#if defined(DVE_PLAYER_HAVE_CYCLES)
+    CyclesOptions cyclesOptions;
+    bool cyclesOverride{};
+#endif
     bool vsync{true};
     std::filesystem::path vegetation{}, plantStore{};
     std::filesystem::path bakedShadows{}; // kept there between runs
@@ -430,6 +442,8 @@ struct Options {
     std::optional<std::uint32_t> pathBounces, pathSamples;
     std::optional<std::size_t> look; LookMake lookMake{};
     bool qualityGiven{};
+    const RenderProfile* profile{};
+    bool printRenderSettings{};
     std::string skyOverride;        // "" (scene), colors | physical
     std::optional<RenderEnvironment::LightKind> light;
     std::optional<RenderEnvironment::Sight> sight;
@@ -479,6 +493,7 @@ bool parse_size(const std::string& text, std::uint32_t& width, std::uint32_t& he
 
 std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
     Options options;
+    std::string renderer;
     const auto bad = [&](const std::string& message) -> std::optional<Options> {
         std::cerr << "dve_player: " << message << "\n" << kUsage;
         *exitCode = kExitUsage;
@@ -534,21 +549,15 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
             if (!(v = value()) || !parse_cpu_render_quality(*v, options.quality))
                 return bad("--quality must be fast, balanced or reference");
             options.qualityGiven = true;
+        } else if (argument == "--render-profile") {
+            if (!(v=value()) || !(options.profile=find_render_profile(*v)))
+                return bad("--render-profile must be realtime, cinematic, movie or reference");
+        } else if (argument == "--print-render-settings") {
+            options.printRenderSettings=true;
         } else if (argument == "--renderer") {
             if (!(v = value()) || (*v != "cpu" && *v != "vulkan" && *v != "raysynapse" && *v != "cycles"))
                 return bad("--renderer must be cpu, vulkan, raysynapse or cycles");
-            options.cycles = *v == "cycles";
-#if !defined(DVE_PLAYER_HAVE_CYCLES)
-            if (options.cycles) return bad("--renderer cycles needs a Windows build");
-#endif
-#if !defined(DVE_PLAYER_HAVE_RAYSYNAPSE)
-            if (*v == "raysynapse") return bad("RaySynapse requires a Windows build with RAYSYNAPSE_ROOT");
-#endif
-            options.raysynapse = *v == "raysynapse";
-#if !defined(DVE_PLAYER_HAVE_VULKAN)
-            if (*v == "vulkan") return bad("--renderer vulkan: this build has no Vulkan backend");
-#endif
-            options.vulkan = *v == "vulkan";
+            renderer=*v;
         } else if (argument == "--ao") {
             if (!(v = value()) || (*v != "screen" && *v != "voxel" && *v != "off"))
                 return bad("--ao must be screen, voxel or off");
@@ -634,6 +643,12 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
         } else if (argument == "--cloud-reuse") {
             if (!(v = value()) || (*v != "on" && *v != "off")) return bad("--cloud-reuse must be on or off");
             options.reuseClouds = *v == "on";
+#if defined(DVE_PLAYER_HAVE_CYCLES)
+        } else if (argument.starts_with("--cycles-")) {
+            if (!(v=value()) || !options.cyclesOptions.set(std::string_view(argument).substr(9),*v))
+                return bad("Unknown Cycles option or invalid value for "+argument);
+            options.cyclesOverride=true;
+#endif
         } else if (argument == "--path-bounces" || argument == "--path-samples") {
             const bool depth = argument == "--path-bounces";
             if (!(v = value()) || v->empty() || v->find_first_not_of("0123456789") != std::string::npos)
@@ -907,9 +922,40 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
             return bad("unknown argument '" + argument + "'");
         }
     }
+    if (renderer.empty()) renderer=options.profile ? options.profile->renderer : "cpu";
+    options.vulkan=renderer=="vulkan";
+    options.raysynapse=renderer=="raysynapse";
+    options.cycles=renderer=="cycles";
+#if !defined(DVE_PLAYER_HAVE_CYCLES)
+    if (options.cycles) return bad("--renderer cycles needs a Windows build");
+#endif
+#if !defined(DVE_PLAYER_HAVE_RAYSYNAPSE)
+    if (options.raysynapse) return bad("RaySynapse requires a Windows build with RAYSYNAPSE_ROOT");
+#endif
+#if !defined(DVE_PLAYER_HAVE_VULKAN)
+    if (options.vulkan) return bad("--renderer vulkan: this build has no Vulkan backend");
+#endif
+    if (const auto* p=options.profile) {
+        if (!options.qualityGiven) options.quality=p->quality;
+        if ((options.vulkan || options.raysynapse) && !options.antiAliasing)
+            options.antiAliasing=true;
+        if (options.raysynapse) {
+            if (options.denoise.empty()) options.denoise=p->name=="realtime" ? "off" : "temporal";
+        } else if (options.cycles) {
+#if defined(DVE_PLAYER_HAVE_CYCLES)
+            auto& cy=options.cyclesOptions;
+            if (!cy.samples && !options.pathSamples) cy.samples=p->cyclesSamples;
+            if (cy.bounces<0 && !options.pathBounces) cy.bounces=p->cyclesDepth;
+            if (options.denoise.empty()) options.denoise=p->denoiseCycles ? "intel" : "off";
+#endif
+        } else if (options.quality!=CpuRenderQuality::Fast && options.giMode!="off") {
+            if (!options.pathSamples && p->pathSamples) options.pathSamples=p->pathSamples;
+            if (!options.pathBounces && p->pathDepth) options.pathBounces=p->pathDepth;
+        }
+    }
     if (options.headless && options.windowScreenshot) return bad("--window-screenshot needs a window");
     if (options.look && options.lookMake == LookMake::Film) { // what a look itself cannot ask for, unless something else was asked for
-        if (!options.qualityGiven) options.quality = CpuRenderQuality::Balanced;
+        if (!options.qualityGiven && !options.profile) options.quality = CpuRenderQuality::Balanced;
         if (!options.antiAliasing && options.vulkan) options.antiAliasing = true;
     }
     if (options.rayShadows && !options.raysynapse && !options.vulkan && !options.cycles)
@@ -919,7 +965,15 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
     if (options.hasFilm && !options.vulkan) return bad("--film-lut needs --renderer vulkan");
     if (!options.hasFilm && (options.film.material || options.film.object)) return bad("Film selectors need --film-lut");
     if (!options.slide.empty() && !options.vulkan) return bad("--projector needs --renderer vulkan");
-    if (options.cameraFov && !options.vulkan) return bad("--camera-profile needs --renderer vulkan");
+    if (options.cameraFov && !options.vulkan && !options.cycles)
+        return bad("--camera-profile needs Vulkan or Cycles");
+#if defined(DVE_PLAYER_HAVE_CYCLES)
+    if (options.cyclesOverride && !options.cycles) return bad("--cycles-* options need --renderer cycles");
+    const auto& cy=options.cyclesOptions;
+    const int sampleCap=cy.samples ? cy.samples : static_cast<int>(options.pathSamples.value_or(0));
+    if (sampleCap && cy.transport.minSamples>sampleCap)
+        return bad("--cycles-min-samples exceeds the sample limit");
+#endif
     if (options.inverseVoxelPixels>0 && !options.vulkan) return bad("--voxel-lod needs --renderer vulkan");
     if ((options.r3v || options.causticFog || options.gallery) && !options.vulkan) return bad("--r3v needs --renderer vulkan");
     if (options.halfResolutionClouds && !options.vulkan) return bad("--cloud-resolution half needs --renderer vulkan");
@@ -1081,6 +1135,27 @@ int run(int argc, char** argv, rainbow::Trial* trial = nullptr) {
     const std::optional<Options> parsed = parse_arguments(argc, argv, &exitCode);
     if (!parsed) return exitCode;
     const Options& options = *parsed;
+    if (options.printRenderSettings) {
+        const auto renderer=options.cycles ? "cycles" : options.vulkan ? "vulkan" :
+                            options.raysynapse ? "raysynapse" : "cpu";
+        auto samples=options.pathSamples, depth=options.pathBounces;
+#if defined(DVE_PLAYER_HAVE_CYCLES)
+        if (options.cycles) {
+            const auto& cy=options.cyclesOptions;
+            if (cy.samples) samples=static_cast<unsigned>(cy.samples);
+            if (cy.bounces>=0) depth=static_cast<unsigned>(cy.bounces);
+            if (!depth) depth=4;
+            if (options.giMode=="off") depth=0;
+        }
+#endif
+        std::cout<<"profile="<<(options.profile ? options.profile->name : "none")
+                 <<" renderer="<<renderer<<" quality="<<cpu_render_quality_name(options.quality)
+                 <<" samples="<<(samples ? std::to_string(*samples) : "scene")
+                 <<" bounces="<<(depth ? std::to_string(*depth) : "scene")
+                 <<" denoise="<<(options.denoise.empty() ? "default" : options.denoise)
+                 <<" aa="<<(options.antiAliasing ? (*options.antiAliasing ? "on" : "off") : "default")<<'\n';
+        return kExitOk;
+    }
     const bool deterministic = options.frames.has_value();
     const auto log = [](std::string_view line) { std::cerr << "dve_player: " << line << '\n'; };
 
@@ -1492,8 +1567,10 @@ int run(int argc, char** argv, rainbow::Trial* trial = nullptr) {
 #endif
 #if defined(DVE_PLAYER_HAVE_CYCLES)
     if (options.cycles) {
-        renderer = make_cycles_renderer(blitter.get(),options.giMode=="off" ? 0U : options.pathBounces.value_or(4U),
-                                        options.denoise=="intel");
+        const auto& cy=options.cyclesOptions;
+        const auto depth=cy.bounces>=0 ? static_cast<unsigned>(cy.bounces) : options.pathBounces.value_or(4U);
+        renderer = make_cycles_renderer(blitter.get(),options.giMode=="off" ? 0U : depth,
+                                        options.denoise=="intel",cy);
     }
 #endif
     if (!renderer) {

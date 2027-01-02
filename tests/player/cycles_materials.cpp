@@ -3,6 +3,7 @@
 #define NOMINMAX
 #include <windows.h>
 #include "../../src/player/cycles/cycles_material.hpp"
+#include "../../src/player/cycles/cycles_options.hpp"
 #include <array>
 #include <filesystem>
 #include <iostream>
@@ -39,9 +40,9 @@ struct Scene {
     void* state=nullptr;
 
     Scene(HMODULE module,bool cpu) {
-        render=reinterpret_cast<api::Render>(GetProcAddress(module,"dve_cycles_render_v4"));
-        destroy=reinterpret_cast<api::Destroy>(GetProcAddress(module,"dve_cycles_destroy_v4"));
-        require(render && destroy,"Missing Cycles v4 exports");
+        render=reinterpret_cast<api::Render>(GetProcAddress(module,"dve_cycles_render_v5"));
+        destroy=reinterpret_cast<api::Destroy>(GetProcAddress(module,"dve_cycles_destroy_v5"));
+        require(render && destroy,"Missing Cycles v5 exports");
         materials[1]=dve::player::cycles_material({});
         materials[1].emission={3,3,3};
         frame.cpu=cpu;
@@ -81,7 +82,7 @@ struct Scene {
 };
 }
 
-struct Results { std::array<Scene::Measure,5> images; };
+struct Results { std::array<Scene::Measure,7> images; };
 
 Results checkGlass(HMODULE dll,bool cpu) {
     Scene scene(dll,cpu);
@@ -105,10 +106,36 @@ Results checkGlass(HMODULE dll,bool cpu) {
     const auto tint=scene.draw(m);
     require(tint.g>1 && std::abs(tint.r/tint.g-.25)<.05 && std::abs(tint.b/tint.g-.5)<.05,
             "Beer-Lambert tint through 20 cm");
-    return {{round,wide,tall,clear,tint}};
+    // Focus changes must reuse geometry. The apparent emitter is just under
+    // three metres away through this slab. Pulling focus forward blurs it.
+    scene.frame.lens={24,1,2.93f,6,15,1};
+    const auto focused=scene.draw(m,true);
+    scene.frame.lens.focusMetres=.4f;
+    const auto soft=scene.draw(m,true);
+    require(soft.g>1 && soft.xx/soft.g>1.35*focused.xx/focused.g,"Focus pull");
+    scene.frame.transport.transmission=0;
+    const auto blocked=scene.draw(m);
+    require(blocked.g<.01*tint.g,"Transmission bounce limit");
+    return {{round,wide,tall,clear,tint,focused,soft}};
 }
 
 int main(int argc,char** argv) try {
+    if (argc==2 && std::string_view(argv[1])=="options") {
+        dve::player::CyclesOptions opt;
+        require(opt.set("fstop","1.4") && opt.set("focus","3.5") && opt.set("blades","7") &&
+                opt.set("blade-rotation","-15") && opt.set("aperture-ratio","2"),"Physical lens settings");
+        require(!opt.set("focus","nan") && !opt.set("focus","inf") && !opt.set("focus","-1") &&
+                !opt.set("blades","2") && !opt.set("fstop","1.4mm") && !opt.set("aperture-ratio","0") &&
+                opt.lens.focusMetres==3.5f && opt.lens.blades==7 && opt.lens.fStop==1.4f,"Lens validation");
+        require(opt.set("samples","4096") && opt.set("bounces","12") && opt.set("min-samples","64") &&
+                opt.set("adaptive","off") && opt.set("transmission","11") && opt.set("seed","5") &&
+                opt.set("clamp-indirect","0") && opt.set("refractive-caustics","off"),"Transport controls");
+        require(!opt.set("samples","0") && !opt.set("samples","1048577") && !opt.set("seed","-1") &&
+                !opt.set("transmission","2.5") && !opt.set("adaptive","yes") && !opt.set("typo","1") &&
+                !opt.transport.adaptive && !opt.transport.refractive && opt.transport.reflective &&
+                opt.transport.transmission==11 && opt.samples==4096,"Transport validation");
+        return 0;
+    }
     require(argc==3,"Expected plugin path and cpu, oneapi or compare");
     const std::string_view device=argv[2];
     require(device=="cpu" || device=="oneapi" || device=="compare","Unsupported Cycles device");

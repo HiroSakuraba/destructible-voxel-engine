@@ -16,6 +16,12 @@ struct Layout {
         };
         append(&f.width); append(&f.height); append(&f.cpu); append(&f.denoise);
         append(&f.samples); append(&f.bounces); append(&f.sky); append(&f.sunAngle);
+        const auto& t=f.transport;
+        append(&t.diffuse); append(&t.glossy); append(&t.transmission);
+        append(&t.volume); append(&t.transparent); append(&t.seed);
+        append(&t.minSamples); append(&t.threshold); append(&t.adaptive);
+        append(&t.clampDirect); append(&t.clampIndirect); append(&t.seconds);
+        append(&t.reflective); append(&t.refractive); append(&t.lightTree);
         append(&f.sun); append(&f.irradiance);
         append(&f.clouds.base); append(&f.clouds.height); append(&f.clouds.threshold);
         append(&f.clouds.steps); append(&f.clouds.scale); append(&f.clouds.density);
@@ -53,6 +59,7 @@ SessionParams settings(const api::Frame& f) {
     params.background = true;
     params.use_auto_tile = false;
     params.samples = f.samples;
+    params.time_limit = f.transport.seconds;
     const auto type = f.cpu ? DEVICE_CPU : DEVICE_ONEAPI;
     const auto devices = Device::available_devices(DEVICE_MASK(type));
     auto found = std::find_if(devices.begin(),devices.end(),[](const DeviceInfo& d) {
@@ -77,6 +84,17 @@ void syncCamera(Scene& scene,const api::Frame& f) {
     camera->set_matrix(basis(right,cross(right,forward),forward,vec(f.eye)));
     camera->set_fov(f.width >= f.height ? f.fov :
         2.f*std::atan(std::tan(.5f*f.fov)*float(f.width)/f.height));
+    // DVE always specifies the vertical field of view, even on portrait frames.
+    const auto& lens=f.lens;
+    const float sensor=lens.sensorHeightMm*.001f;
+    const float focal=sensor/(2.f*std::tan(.5f*f.fov));
+    camera->set_sensorheight(sensor);
+    camera->set_sensorwidth(sensor*float(f.width)/float(f.height));
+    camera->set_aperturesize(lens.fStop>0 ? focal/(2.f*lens.fStop) : 0.f);
+    camera->set_focaldistance(lens.focusMetres);
+    camera->set_blades(static_cast<unsigned>(lens.blades));
+    camera->set_bladesrotation(lens.rotationDegrees*(M_PI_F/180.f));
+    camera->set_aperture_ratio(lens.ratio);
     camera->compute_auto_viewplane();
     camera->need_device_update=true;
     camera->need_flags_update=true;
@@ -100,7 +118,23 @@ struct State {
         result=output.get();
         session.set_output_driver(std::move(output));
         Scene& scene=*session.scene;
-        scene.integrator->set_max_bounce(f.bounces);
+        const auto& t=f.transport;
+        auto& integrator=*scene.integrator;
+        integrator.set_max_bounce(f.bounces);
+        integrator.set_max_diffuse_bounce(t.diffuse);
+        integrator.set_max_glossy_bounce(t.glossy);
+        integrator.set_max_transmission_bounce(t.transmission);
+        integrator.set_max_volume_bounce(t.volume);
+        integrator.set_transparent_max_bounce(t.transparent);
+        integrator.set_use_adaptive_sampling(t.adaptive);
+        integrator.set_adaptive_min_samples(t.minSamples);
+        integrator.set_adaptive_threshold(t.threshold);
+        integrator.set_seed(t.seed);
+        integrator.set_sample_clamp_direct(t.clampDirect);
+        integrator.set_sample_clamp_indirect(t.clampIndirect);
+        integrator.set_caustics_reflective(t.reflective);
+        integrator.set_caustics_refractive(t.refractive);
+        integrator.set_use_light_tree(t.lightTree);
         scene.integrator->set_use_denoise(f.denoise);
         scene.integrator->set_denoiser_type(DENOISER_OPENIMAGEDENOISE);
         scene.integrator->set_denoise_use_gpu(!f.cpu);

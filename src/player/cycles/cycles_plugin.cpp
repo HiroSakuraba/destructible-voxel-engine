@@ -91,11 +91,11 @@ Mesh* geometry(Scene& scene, const api::Mesh& source) {
 #include "cycles_session.hpp"
 } // namespace
 
-extern "C" __declspec(dllexport) void dve_cycles_destroy_v4(void* handle) {
+extern "C" __declspec(dllexport) void dve_cycles_destroy_v5(void* handle) {
     delete static_cast<State*>(handle);
 }
 
-extern "C" __declspec(dllexport) bool dve_cycles_render_v4(
+extern "C" __declspec(dllexport) bool dve_cycles_render_v5(
         void** handle,const dve_cycles::Frame* frame,float* rgba,dve_cycles::Stats* stats,
         char* status,int capacity) {
     try {
@@ -113,7 +113,7 @@ extern "C" __declspec(dllexport) bool dve_cycles_render_v4(
     } catch (...) {
         std::snprintf(status,capacity,"Cycles rendering failed");
     }
-    dve_cycles_destroy_v4(*handle);
+    dve_cycles_destroy_v5(*handle);
     *handle=nullptr;
     return false;
 }

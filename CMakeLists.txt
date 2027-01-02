@@ -2389,6 +2389,7 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
                 add_executable(dve_cycles_material_tests tests/player/cycles_materials.cpp)
                 target_include_directories(dve_cycles_material_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
                 target_compile_features(dve_cycles_material_tests PRIVATE cxx_std_20)
+                add_test(NAME dve_cycles_options COMMAND dve_cycles_material_tests options)
                 if(DVE_CYCLES_RUNTIME)
                     add_test(NAME dve_cycles_material_cpu COMMAND dve_cycles_material_tests
                         "${DVE_CYCLES_RUNTIME}/dve_cycles.dll" cpu)
@@ -2401,6 +2402,32 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
             endif()
         endif()
         if(DVE_BUILD_TESTS)
+            add_test(NAME dve_profile_realtime COMMAND dve_player --print-render-settings
+                --render-profile realtime --renderer cpu)
+            set_tests_properties(dve_profile_realtime PROPERTIES PASS_REGULAR_EXPRESSION
+                "profile=realtime renderer=cpu quality=fast samples=scene bounces=scene")
+            add_test(NAME dve_profile_cinematic COMMAND dve_player --renderer cpu
+                --render-profile cinematic --print-render-settings)
+            set_tests_properties(dve_profile_cinematic PROPERTIES PASS_REGULAR_EXPRESSION
+                "profile=cinematic renderer=cpu quality=balanced samples=2 bounces=2")
+            add_test(NAME dve_profile_override COMMAND dve_player --path-samples 7 --quality reference
+                --render-profile cinematic --renderer cpu --path-bounces 3 --print-render-settings)
+            set_tests_properties(dve_profile_override PROPERTIES PASS_REGULAR_EXPRESSION
+                "profile=cinematic renderer=cpu quality=reference samples=7 bounces=3")
+            add_test(NAME dve_profile_unknown COMMAND dve_player --render-profile unknown --print-render-settings)
+            set_tests_properties(dve_profile_unknown PROPERTIES WILL_FAIL TRUE)
+            if(WIN32)
+                add_test(NAME dve_profile_movie COMMAND dve_player --render-profile movie --print-render-settings)
+                set_tests_properties(dve_profile_movie PROPERTIES PASS_REGULAR_EXPRESSION
+                    "profile=movie renderer=cycles quality=reference samples=128 bounces=6 denoise=intel")
+                add_test(NAME dve_profile_reference COMMAND dve_player --render-profile reference --print-render-settings)
+                set_tests_properties(dve_profile_reference PROPERTIES PASS_REGULAR_EXPRESSION
+                    "profile=reference renderer=cycles quality=reference samples=1024 bounces=8 denoise=off")
+                add_test(NAME dve_profile_cycles_override COMMAND dve_player --cycles-samples 512
+                    --path-samples 64 --denoise off --render-profile movie --gi off --print-render-settings)
+                set_tests_properties(dve_profile_cycles_override PROPERTIES PASS_REGULAR_EXPRESSION
+                    "profile=movie renderer=cycles quality=reference samples=512 bounces=0 denoise=off")
+            endif()
             add_test(NAME dve_rainbow_list COMMAND dve_player --benchmark rainbow --list)
             set_tests_properties(dve_rainbow_list PROPERTIES
                 PASS_REGULAR_EXPRESSION "rs-dxr" FAIL_REGULAR_EXPRESSION "fatal")

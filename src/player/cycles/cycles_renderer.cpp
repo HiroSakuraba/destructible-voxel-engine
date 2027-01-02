@@ -231,13 +231,13 @@ Plugin loadPlugin() {
             throw std::runtime_error("Cannot load cycles/dve_cycles.dll or its runtime dependencies (Windows "+
                                      std::to_string(code)+"). See docs/CYCLES.md");
         }
-        const auto proc = GetProcAddress(dll,"dve_cycles_render_v4");
-        const auto destroy = GetProcAddress(dll,"dve_cycles_destroy_v4");
+        const auto proc = GetProcAddress(dll,"dve_cycles_render_v5");
+        const auto destroy = GetProcAddress(dll,"dve_cycles_destroy_v5");
         if (!proc || !destroy) {
             // The static stays uninitialized, so every render retries the
             // load; do not pin the bad module (and bump its refcount) each time.
             FreeLibrary(dll);
-            throw std::runtime_error("Incompatible Cycles plugin, rebuild both player and plugin for bridge v4");
+            throw std::runtime_error("Incompatible Cycles plugin, rebuild both player and plugin for bridge v5");
         }
         return Plugin{reinterpret_cast<api::Render>(proc),reinterpret_cast<api::Destroy>(destroy)};
     }();
@@ -253,11 +253,12 @@ class CyclesRenderer final : public IPlayerRenderer {
     bool ready_{};
     unsigned bounces_;
     bool denoise_;
+    CyclesOptions options_;
     void* state_{};
     api::Destroy destroy_{};
 public:
-    CyclesRenderer(IFrameBlitter* blitter,unsigned bounces,bool denoise)
-        : blitter_(blitter),bounces_(bounces),denoise_(denoise) {}
+    CyclesRenderer(IFrameBlitter* blitter,unsigned bounces,bool denoise,CyclesOptions options)
+        : blitter_(blitter),bounces_(bounces),denoise_(denoise),options_(options) {}
     ~CyclesRenderer() override { if (state_) destroy_(state_); }
     std::string_view name() const noexcept override { return "cycles"; }
     PlayerBenchmarkInfo benchmark_info() const override {return {adapter_,true,true,false,false};}
@@ -298,13 +299,13 @@ public:
             const auto weather=view.weather ? weather_light(*view.weather,e.weather,e.sunDirection,0) : WeatherLight{};
             const auto sky=e.skyMode==SkyMode::Physical ? render::sky_radiance(e,{0,1,0}) : e.skyColor;
             api::Frame f{
-                count(image_.width),count(image_.height),count(std::max(1U,e.pathTraceSamples)),count(bounces_),
+                count(image_.width),count(image_.height),options_.samples ? options_.samples : count(std::max(1U,e.pathTraceSamples)),count(bounces_),
                 vec(camera.position),vec(camera.target),vec(camera.up),camera.verticalFieldOfViewRadians,
                 camera.nearPlane,camera.farPlane,vec(multiply(sky,weather.sky)),vec(normalize(e.sunDirection)),
                 vec(multiply(render::sun_irradiance(e),weather.sun*std::numbers::pi_v<float>)),
                 2*e.shadowSoftnessRadians,snapshot.meshes.data(),snapshot.instances.data(),
                 count(snapshot.meshes.size()),count(snapshot.instances.size()),mode=="cpu",denoise_,
-                lights.data(),count(lights.size()),clouds(view)};
+                lights.data(),count(lights.size()),clouds(view),options_.lens,options_.transport};
             char message[512]{};
             api::Stats update{};
             if (!plugin.draw(&state_,&f,pixels_.data(),&update,message,sizeof(message)))
@@ -324,6 +325,10 @@ public:
             }
             const auto done=std::chrono::steady_clock::now();
             stats_.renderMilliseconds=std::chrono::duration<double,std::milli>(done-start).count();
+            if (view.cameraResponse!=std::array<float,3>{1,1,1}) {
+                for (std::size_t i=0;i<pixels_.size();i+=4)
+                    for (std::size_t c=0;c<3;++c) pixels_[i+c]*=view.cameraResponse[c];
+            }
             ready_=render::resolve_bottom_up_rgba(pixels_,image_.width,image_.height,
                 e.exposure>0 ? e.exposure : 1.F,e.tonemapOperator,image_.pixels,error);
             stats_.resolveMilliseconds=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-done).count();
@@ -340,7 +345,7 @@ public:
     PlayerRenderStats last_stats() const noexcept override {return stats_;}
 };
 } // namespace
-std::unique_ptr<IPlayerRenderer> make_cycles_renderer(IFrameBlitter* blitter,unsigned bounces,bool denoise) {
-    return std::make_unique<CyclesRenderer>(blitter,bounces,denoise);
+std::unique_ptr<IPlayerRenderer> make_cycles_renderer(IFrameBlitter* blitter,unsigned bounces,bool denoise,CyclesOptions options) {
+    return std::make_unique<CyclesRenderer>(blitter,bounces,denoise,options);
 }
 } // namespace dve::player

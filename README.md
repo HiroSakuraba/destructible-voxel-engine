@@ -17,6 +17,13 @@ optics into exportable geometry.
 > diagnostic, or still synthetic are labeled as such below and in their docs —
 > nothing here claims more than the code does.
 
+## Benchmark your GPU
+
+[Rainbow Run](docs/RAINBOW_BENCHMARK.md) ships with Lua-enabled player builds. Open
+`rainbow/Benchmark.cmd` on Windows or run `dve_player --benchmark rainbow --list`.
+Compare culling, ray shadows, path tracing and GI reuse on a fixed flight, then
+inspect the scores, frame-time plots and captures in a local HTML report.
+
 ## What it can do
 
 ### Worlds and destruction

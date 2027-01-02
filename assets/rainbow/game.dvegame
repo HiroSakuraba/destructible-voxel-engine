@@ -1,0 +1,7 @@
+DVE_GAME 1
+name=Rainbow Run
+version=1.0.0
+entryScene=scenes/circuit.dvoxscene.json
+startupScript=scripts/flight.lua
+settings=game_settings.txt
+camera=0,16,5 -> 0,14,-5

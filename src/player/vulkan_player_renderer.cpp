@@ -782,6 +782,26 @@ public:
     }
 
     [[nodiscard]] std::string_view name() const noexcept override { return "vulkan"; }
+    PlayerBenchmarkInfo benchmark_info() const override {
+        PlayerBenchmarkInfo info;
+        info.adapter = device_->capabilities().adapterName;
+        info.paths = traced_.on;
+        info.rayShadows = usedRayShadows_;
+        info.hiz = usedHiZ_;
+        info.directXMesh = usedDirectXMesh_;
+        // Clusters actually built, not merely requested: polygon meshlets
+        // for the raster presets, effects-scene meshlets for traced ones.
+        info.clusters = effectsScene_.meshlet_count() > 0U ||
+            std::any_of(polygonMeshes_.begin(), polygonMeshes_.end(),
+                        [](const auto& entry) {
+                            return std::any_of(entry.second.meshlets.begin(),
+                                               entry.second.meshlets.end(),
+                                               [](const auto& part) { return !part.empty(); });
+                        });
+        info.transport = stats_.transportFlags;
+        info.bounces = stats_.transportBounces;
+        return info;
+    }
     void set_trace(bool on) override { traceFrames_ = traceFrames_ || on; }
 
     bool resize(std::uint32_t width, std::uint32_t height, std::string* error) override {
@@ -1512,6 +1532,7 @@ public:
                 RayShadowFrame s; s.cameraPosition = camera.position; s.pixelsPerMeter = 0.5F * static_cast<float>(height_) / std::tan(std::clamp(view.camera.verticalFieldOfViewRadians, 1.0e-3F, 3.1F) * 0.5F);
                 s.draws = draws_; s.depth = depth_; s.depthView = depthView_; s.sampler = depthSampler_; s.screenConstants = aoConstants_; s.screenConstantBytes = 512U; s.triangleIndices = triangleIndices_; s.width = width_; s.height = height_; s.rays = environment.shadowRays; s.lights = exactLights;
                 if (!rayShadows_->record(view, s, error)) return stage_failed("ray-traced shadows", error);
+                usedRayShadows_ = true;
                 f.exact = rayShadows_->view();
                 if (frameIndex_==1 && env_is_one("DVE_RENDER_AUDIT"))
                     std::fprintf(stderr,"vulkan ray shadow pass active on %s\n",device_->capabilities().adapterName.c_str());
@@ -1585,10 +1606,14 @@ public:
         const bool gpuTs = gpu_timestamps_enabled();
         frame.measureGpuTimestamps = gpuTs;
         if (frame.skipHidden && !traced_.on && env_is_one("DVE_GPU_CULL") &&
-            device_->capabilities().maxIndexedIndirectCount) {
+            device_->capabilities().maxIndexedIndirectCount &&
+            device_->capabilities().maxComputeInvocations >= 256U &&
+            !shader_blobs::player_hiz_build_cs().empty() &&
+            !shader_blobs::player_cull_indirect_cs().empty()) {
             frame.hizBuildShader = shader_blobs::player_hiz_build_cs();
             frame.cullShader = shader_blobs::player_cull_indirect_cs();
             frame.hizSampler = depthSampler_;
+            usedHiZ_ = true;
         }
         render::LiveEnvironmentFrameStats liveStats;
         rhi::FenceHandle fence;
@@ -3771,6 +3796,7 @@ private:
                 std::string ignored;
                 if (mesh.mirror->upload_clusters(indices, error ? error : &ignored)) {
                     mesh.reordered = true;
+                    usedDirectXMesh_ = true;
                     if (env_is_one("DVE_GPU_CULL_STATS"))
                         std::fprintf(stderr, "[DirectXMesh] %ux%u triangles=%zu\n",
                                      budget.vertices, budget.triangles, indices.size() / 3);
@@ -4663,6 +4689,7 @@ private:
     std::unique_ptr<VirtualShadowPass> virtualShadows_;
     std::unique_ptr<BakedShadowPass> bakedShadows_;
     std::unique_ptr<StencilShadowPass> stencilShadows_;
+    bool usedHiZ_{}, usedDirectXMesh_{}, usedRayShadows_{};
     std::unique_ptr<RayShadowPass> rayShadows_;
     std::vector<render::LivePolygonDraw> movingDraws_;
     rhi::TextureHandle planarDepth_; rhi::TextureViewHandle planarView_;

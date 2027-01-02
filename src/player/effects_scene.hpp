@@ -61,6 +61,11 @@ public:
     [[nodiscard]] std::uint32_t first_surface(std::size_t instance) const noexcept { return firstSurface_[instance]; }
     [[nodiscard]] std::uint32_t light_count() const noexcept { return lightCount_; }
     [[nodiscard]] bool worn() const noexcept { return worn_; }   // some surface has scratches, flakes, ...
+    [[nodiscard]] std::uint32_t meshlet_count() const noexcept {
+        std::uint32_t total{};
+        for (const auto& [key, tree] : trees_) total += tree.meshlets;
+        return total;
+    }
 
 private:
     struct Tree {

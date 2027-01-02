@@ -1,0 +1,40 @@
+{
+  "format": "DVOXSCENE",
+  "version": 1,
+  "name": "Prism Circuit",
+  "objects": [
+    {
+      "index": 0,
+      "id": 10,
+      "name": "Glider",
+      "file": "glider.dmesh",
+      "nodePath": "/Glider",
+      "extensions": {
+        "version": 1,
+        "geometry": "polygon"
+      },
+      "parent": null,
+      "anchored": true,
+      "structural": false,
+      "generateCollision": false,
+      "worldMatrix": [
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        14,
+        0,
+        1
+      ]
+    }
+  ]
+}

@@ -6,6 +6,8 @@
 // This file is only glue: argument parsing, the SDL window/texture presenter and the
 // optional audio device. Everything else is platform-neutral in dve_player_runtime.
 #ifdef DVE_HAVE_SNOWFLAKE_GPU
+#include "dve/player/scene_admission.hpp"
+#include "dve/rtp_volume_view.hpp"
 #include "dve/cryo/snowflake_gpu.hpp"
 #endif
 #include <SDL3/SDL.h>
@@ -242,12 +244,21 @@ window / rendering
   --placements FILE        load a Stream placement sidecar and its sibling .dmesh prototypes (Vulkan)
   --gi-rays N               vulkan: rays per texel for bounce GI (default 32; half-resolution texels,
                             accumulated over frames; more = smoother, slower)
+  --lab-quality realtime|movie   Foundry GPU presets. F6 switches without restarting
+  --lab-switch-frame N       switch preset once before frame N (zero based)
+  --lab-caustics glass|water|pool|off  Glass turntable, Foundry coolant or ripple tank
+  --coolant-closeup         Focus the lab camera on the jet and wet apron
+  --caustic-freeze          Hold the turntable or tank at its reference pose
+  --caustic-bounces 0..12   Max light path interfaces (default 6, 0 for direct light)
+  --lab-fog 0..1            Scattering density (glass .42, water .12)
+  --caustic-ior 1..2.5      Index of refraction (glass 1.252, water 1.333)
+  --caustic-angle degrees   Turntable angle (default 125)
   --particle-lab            Vulkan foundry scene with RTP, sparks, embers, ash, coolant and clouds
   --particle-overview       overhead RTS camera in Particle Lab
   --particle-sim cpu|gpu    Foundry particle trajectories (default cpu)
   --gas-sim cpu|gpu         Foundry staggered gas grid (default cpu)
   --liquid off|cpu|gpu      Foundry incompressible coolant (off keeps the original spray)
-  --sim-audit               print per-frame simulation timings and diagnostics
+  --sim-audit               use reference transfers and check per-frame simulation diagnostics
   --particle-mask N         smoke 1, fire 2, embers 4, coolant 8, sparks 16, ash 32, clouds 64
   --particle-lights N       0 sun/sky, 1 add fire/debris, 2 add scene lamps, 3 both (default)
   --rtp-preset PATH         play a RealTimeParticle (.rtpp) fire or smoke effect in the scene
@@ -423,6 +434,12 @@ struct Options {
     std::filesystem::path placements{};
     std::string aoMode{"screen"};   // vulkan: screen | voxel | off
     bool particleLab{},particleOverview{},gpuMotion{},gpuGas{},simAudit{};
+    dve::rtp::LabQuality labQuality{dve::rtp::LabQuality::Legacy};
+    std::optional<unsigned> labSwitchFrame;
+    bool explicitGas{},explicitMotion{},explicitLiquid{};
+    unsigned labCaustics{}, photonBounces{6};
+    bool freezeGlass{},coolantCloseup{};
+    float photonFog{-1}, photonIndex{-1}, photonAngle{125};
     std::string liquidMode{"off"};
     unsigned particleMask{127},particleLights{3};
     std::filesystem::path rtpPreset{};
@@ -608,8 +625,42 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
             if(!(v=value()) || (*v!="gpu" && *v!="cpu" && !(argument=="--liquid" && *v=="off")))
                 return bad("Expected cpu or gpu (or off for --liquid)");
             options.particleLab=true;
+            options.explicitGas |= argument=="--gas-sim";
+            options.explicitMotion |= argument=="--particle-sim";
+            options.explicitLiquid |= argument=="--liquid";
             if(argument=="--liquid") options.liquidMode=*v;
             else (argument=="--particle-sim" ? options.gpuMotion : options.gpuGas)=*v=="gpu";
+        } else if(argument=="--lab-quality") {
+            if(!(v=value()) || (*v!="realtime" && *v!="movie")) return bad("--lab-quality expects realtime or movie");
+            options.particleLab=true;
+            options.labQuality=*v=="movie"?dve::rtp::LabQuality::Movie:dve::rtp::LabQuality::Realtime;
+        } else if(argument=="--lab-switch-frame") {
+            if(!(v=value()))return bad("--lab-switch-frame expects a frame number");
+            unsigned frame{};
+            const auto end=v->data()+v->size();
+            const auto result=std::from_chars(v->data(),end,frame);
+            if(result.ec!=std::errc{} || result.ptr!=end)return bad("Invalid lab switch frame");
+            options.labSwitchFrame=frame;
+        } else if(argument=="--lab-caustics") {
+            if(!(v=value()) || (*v!="glass" && *v!="pool" && *v!="water" && *v!="off")) return bad("Expected glass, water, pool or off");
+            options.labCaustics=*v=="glass" ? 1U : *v=="water" ? 2U : *v=="pool" ? 3U : 0U;
+            options.particleLab=true;
+        } else if(argument=="--coolant-closeup") {
+            options.particleLab=true;
+            options.coolantCloseup=true;
+        } else if(argument=="--caustic-freeze") {
+            options.freezeGlass=true;
+        } else if(argument=="--caustic-bounces" || argument=="--caustic-ior" ||
+                  argument=="--lab-fog" || argument=="--caustic-angle") {
+            if(!(v=value())) return bad("Expected a numeric caustic parameter");
+            char* end=nullptr;
+            const float f=std::strtof(v->c_str(),&end);
+            if(end==v->c_str() || *end || !std::isfinite(f)) return bad("Invalid caustic parameter");
+            if(argument=="--caustic-bounces" && f>=0 && f<=12 && f==std::floor(f)) options.photonBounces=unsigned(f);
+            else if(argument=="--caustic-ior" && f>=1 && f<=2.5F) options.photonIndex=f;
+            else if(argument=="--lab-fog" && f>=0 && f<=1) options.photonFog=f;
+            else if(argument=="--caustic-angle") options.photonAngle=std::fmod(f,360.F);
+            else return bad("Caustic parameter out of range");
         } else if(argument=="--sim-audit") {
             options.simAudit=true;
         } else if (argument=="--particle-lab" || argument=="--particle-overview") {
@@ -942,8 +993,16 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
             return bad("unknown argument '" + argument + "'");
         }
     }
+    if(options.labSwitchFrame && (options.labQuality==dve::rtp::LabQuality::Legacy ||
+        !options.frames || *options.labSwitchFrame>=*options.frames))
+        return bad("--lab-switch-frame requires --lab-quality and a frame within --frames");
     if(options.particleLab) {
 #if defined(DVE_ENABLE_RTP_PLUGIN) && defined(DVE_PLAYER_HAVE_VULKAN)
+        if(options.labQuality!=dve::rtp::LabQuality::Legacy && options.labCaustics!=1 && options.labCaustics!=3) {
+            if(!options.explicitGas)options.gpuGas=options.rtpPreset.empty();
+            if(!options.explicitMotion)options.gpuMotion=true;
+            if(!options.explicitLiquid)options.liquidMode="gpu";
+        }
         if((options.rendererGiven && !options.vulkan) || options.cycles || options.raysynapse || options.content || options.gallery || !options.front.empty())
             return bad("Particle Lab uses its own Vulkan project");
 #if !defined(DVE_FOUNDRY_COMPUTE)
@@ -1116,9 +1175,10 @@ std::string format_ms(double value) {
 std::pair<std::uint32_t, std::uint32_t> internal_size(const Options& options, const ui::GameSettings& settings,
                                                       int windowWidth, int windowHeight) {
     if (options.renderSize) return *options.renderSize;
-    if (options.renderScale) {
-        return {std::max(1U, static_cast<std::uint32_t>(static_cast<float>(windowWidth) * *options.renderScale)),
-                std::max(1U, static_cast<std::uint32_t>(static_cast<float>(windowHeight) * *options.renderScale))};
+    if (options.renderScale || settings.scaleToWindow) {
+        const float factor=options.renderScale.value_or(settings.renderScale);
+        return {std::max(1U, static_cast<std::uint32_t>(static_cast<float>(windowWidth) * factor)),
+                std::max(1U, static_cast<std::uint32_t>(static_cast<float>(windowHeight) * factor))};
     }
     if (options.lapidary) return {static_cast<std::uint32_t>(std::max(16, windowWidth)), static_cast<std::uint32_t>(std::max(9, windowHeight))}; // jewels need every pixel
     // Decision D5: 480x270 internal (scaled by the game's renderScale), upscaled to the window.
@@ -1213,19 +1273,44 @@ int run(int argc, char** argv, rainbow::Trial* trial = nullptr) {
     Float3 rtpCenter{};
     std::unique_ptr<ParticleLab> particleLab;
     if(options.particleLab) particleLab=std::make_unique<ParticleLab>();
-    if (particleLab || !options.rtpPreset.empty()) {
+    if(particleLab) particleLab->closeup=options.coolantCloseup;
+    if(options.labCaustics) {
+        const bool glass=options.labCaustics==1;
+        auto& scene=particleLab->optics;
+        scene.mode=options.labCaustics;
+        scene.bounces=options.photonBounces;
+        scene.fog=options.photonFog<0 ? (glass?.42F:.12F) : options.photonFog;
+        scene.index=options.photonIndex<0 ? (glass?1.252F:1.333F) : options.photonIndex;
+        scene.angle=options.photonAngle*.01745329252F;
+        particleLab->freezeGlass=options.freezeGlass;
+        if(glass && !particleLab->tree.glass(location/"suzanne.bin",scene)) {
+            std::fprintf(stderr,"Missing or invalid particle_lab/suzanne.bin\n");
+            return 1;
+        }
+    }
+    if (options.labCaustics!=1 && options.labCaustics!=3 && (particleLab || !options.rtpPreset.empty())) {
         dve::rtp::RtpPluginConfig config;
         config.quality = options.rtpQuality == "low" ? dve::rtp::RtpVolumeQuality::Low
                        : options.rtpQuality == "high" ? dve::rtp::RtpVolumeQuality::High : dve::rtp::RtpVolumeQuality::Medium;
         config.loop = options.rtpLoop;
 #if defined(DVE_FOUNDRY_COMPUTE)
         if(particleLab && (options.gpuMotion || options.gpuGas || options.liquidMode!="off")) {
-            compute=std::make_unique<FoundryCompute>(location,
-                options.gpuMotion || options.gpuGas || options.liquidMode=="gpu",options.simAudit);
-            if(options.liquidMode!="off") compute->setApron(particleLab->yard());
-            if(options.gpuMotion) particleLab->gpuEmit=[&](float t,unsigned mask,auto& out){compute->emit(t,mask,out);};
-            if(options.liquidMode!="off") particleLab->liquid=[&](double t,auto& out){compute->coolant(t,options.liquidMode=="gpu",out);};
-            if(options.gpuGas) config.gridStep=[&](GridFluidState& s,float dt){return compute->advance(s,dt);};
+            auto& gpu=particleLab->gpu;
+            gpu.shaders=location;
+            if(options.gpuGas && !options.rtpPreset.empty() && !options.simAudit)
+                throw std::runtime_error("custom gas presets require --gas-sim cpu or explicit --sim-audit");
+            gpu.motion=options.gpuMotion && !options.simAudit;
+            gpu.liquid=options.liquidMode=="gpu" && !options.simAudit;
+            gpu.gas=options.gpuGas && !options.simAudit && options.rtpPreset.empty();
+            if(particleLab->direct()) particleLab->setupResident();
+            const bool transfer=(options.gpuMotion&&!gpu.motion)||(options.gpuGas&&!gpu.gas)||
+                                (options.liquidMode=="gpu"&&!gpu.liquid);
+            if(transfer || options.liquidMode=="cpu")
+                compute=std::make_unique<FoundryCompute>(location,transfer,options.simAudit);
+            if(options.liquidMode!="off" && !gpu.liquid) compute->setApron(particleLab->yard());
+            if(options.gpuMotion && !gpu.motion) particleLab->gpuEmit=[&](float t,unsigned mask,auto& out){compute->emit(t,mask,out);};
+            if(options.liquidMode!="off" && !gpu.liquid) particleLab->liquid=[&](double t,auto& out){compute->coolant(t,options.liquidMode=="gpu",out);};
+            if(options.gpuGas && !gpu.gas) config.gridStep=[&](GridFluidState& s,float dt){return compute->advance(s,dt);};
         }
 #endif
         if(particleLab && options.rtpPreset.empty()) config.sootOpacity=12.F;
@@ -1459,6 +1544,7 @@ int run(int argc, char** argv, rainbow::Trial* trial = nullptr) {
         vulkanOptions.halfResolutionClouds = options.halfResolutionClouds && !options.still;
         vulkanOptions.reuseClouds = options.reuseClouds;
         vulkanOptions.quality = options.quality;
+        vulkanOptions.foundryPalette = options.particleLab && options.labQuality==dve::rtp::LabQuality::Realtime;
         vulkanOptions.globalIlluminationRays = options.giRays;
         vulkanOptions.meshGi = options.meshGi;
         vulkanOptions.gridUploadBytes = options.gridUploadBytes;
@@ -1623,7 +1709,24 @@ int run(int argc, char** argv, rainbow::Trial* trial = nullptr) {
         return "DVE  |  Caustics "+mode+"  |  F8 on/off   F7 "+(vrPreset?"VR/quality":"real time/quality");
     };
     if (causticKeys && host.has_window()) host.set_window_title(causticTitle());
+    using LabQuality=dve::rtp::LabQuality;
+    auto labQuality=options.labQuality;
+    const auto showLabQuality=[&] {
+        const char* name=labQuality==LabQuality::Movie?"Movie":"Realtime";
+        if(host.has_window())host.set_window_title(std::string("DVE  |  Particle Lab  |  ")+name+"  |  F6  Realtime / Movie");
+        std::fprintf(stderr,"lab_quality=%s frame=%llu\n",name,static_cast<unsigned long long>(framesRendered));
+    };
+    const auto switchLabQuality=[&] {
+        labQuality=labQuality==LabQuality::Movie?LabQuality::Realtime:LabQuality::Movie;
+        showLabQuality();
+    };
+    if(labQuality!=LabQuality::Legacy)showLabQuality();
     const auto causticShortcut=[&](const platform::PlatformEvent& event) {
+        if(options.particleLab && event.key=="f6" &&
+           (event.type==platform::EventType::KeyDown || event.type==platform::EventType::KeyUp)) {
+            if(event.type==platform::EventType::KeyDown && !event.repeat)switchLabQuality();
+            return true;
+        }
         if (!causticKeys || (event.key!="f8" && event.key!="f7") ||
             (event.type!=platform::EventType::KeyDown && event.type!=platform::EventType::KeyUp)) return false;
         if (event.type==platform::EventType::KeyDown && !event.repeat) {
@@ -1684,6 +1787,7 @@ int run(int argc, char** argv, rainbow::Trial* trial = nullptr) {
         scriptMs += phase[1] + phase[8]; physicsMs += phase[3]; animationMs += phase[4];
     };
     const auto render_frame = [&](bool captureWindow) -> bool {
+        if(options.labSwitchFrame && framesRendered==*options.labSwitchFrame)switchLabQuality();
         const auto frameStart = Clock::now();
         const float aspect = static_cast<float>(renderWidth) / static_cast<float>(renderHeight);
         #if defined(DVE_PLAYER_HAVE_AUDIO)
@@ -1948,8 +2052,14 @@ int run(int argc, char** argv, rainbow::Trial* trial = nullptr) {
             // Steady presets already warm up in RtpPlugin. Wait only for the
             // first published volume when launching a window.
             const auto gasStart=std::chrono::steady_clock::now();
-            rtpPlugin->tick(particleLab && deterministic ? static_cast<float>(options.fixedDt) : 1.F/60.F);
-            if(particleLab && !framesRendered) rtpPlugin->finishPendingStep();
+            float simDt=particleLab && deterministic ? static_cast<float>(options.fixedDt) : 1.F/60.F;
+            if(particleLab) particleLab->gpu.dt=simDt;
+            if(particleLab && particleLab->gpu.gas) {
+                if(sceneChanged || !framesRendered) rtpPlugin->describeResident(particleLab->gpu);
+            } else {
+                rtpPlugin->tick(simDt);
+                if(particleLab && !framesRendered) rtpPlugin->finishPendingStep();
+            }
             if(particleLab) {
                 const auto gasMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-gasStart).count();
                 particleLab->animate(view,rtpPlugin->volumeView(),effectsSeconds,options.particleMask,options.particleLights);
@@ -1961,6 +2071,11 @@ int run(int argc, char** argv, rainbow::Trial* trial = nullptr) {
                     options.particleMask,options.particleLights,options.particleOverview?"overview":"ground",
                     view.rtpVolume->particles.size(),view.rtpVolume->maxSmoke,view.rtpVolume->maxTempK,view.rtpVolume->lights.size());
             } else view.rtpVolume = &rtpPlugin->volumeView();
+        }
+        if(particleLab) {
+            particleLab->setQuality(labQuality);
+            if(labQuality==LabQuality::Realtime)
+                view.environment.ambientOcclusionSamples=std::min(view.environment.ambientOcclusionSamples,4u);
         }
 #endif
         if (options.hasFilm) view.structuralFilm=options.film;
@@ -1978,6 +2093,7 @@ int run(int argc, char** argv, rainbow::Trial* trial = nullptr) {
                 view.environment.bloomIntensity = 0.6F * options.cameraDiffusion;
             }
         }
+        if (!dve::player::admit_scene(view.objects,settings,error)) return false;
         if (!renderer->render(view, &error)) return false;
         for (const LightningFlash& f : renderer->lightning()) {
             if (std::find(flashesShown.begin(), flashesShown.end(), f.id) != flashesShown.end()) continue;

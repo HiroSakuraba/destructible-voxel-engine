@@ -417,6 +417,8 @@ void GameplayRuntime::update_character(GameObjectId pawn, CharacterRecord& recor
         record.input.crouchHeld ? CharacterStance::Crouched : CharacterStance::Standing);
 
     Capsule capsule = capsule_for(pawn, record);
+    const Float3 previousFoot=capsule_base(capsule);
+    const float impactSpeed=std::max(0.F,-record.state.velocity.z);
     const GameCapsuleDepenetration depenetration = world_->depenetrate_capsule(
         capsule, pawn, 8U, record.config.skinMeters);
     record.telemetry.depenetrationIterations = static_cast<std::uint32_t>(depenetration.iterations);
@@ -560,7 +562,32 @@ void GameplayRuntime::update_character(GameObjectId pawn, CharacterRecord& recor
     }
 
     record.telemetry.floorRemoved = wasGrounded && !record.state.grounded;
-    world_->set_position(pawn, capsule_base(capsule));
+    const auto foot=capsule_base(capsule);
+    world_->set_position(pawn,foot);
+    if(!record.state.grounded || !record.state.supportObject) record.strideMeters=0;
+    else {
+        const Float3 delta=subtract(subtract(foot,previousFoot),multiply(supportVelocity,dt));
+        const float moved=std::hypot(delta.x,delta.y);
+        if(wasGrounded && moved<2.F && moved>1.e-5F) record.strideMeters+=moved;
+        const bool landing=!wasGrounded && impactSpeed>.9F;
+        if(landing || record.strideMeters>=.67F) {
+            GroundStep step;
+            step.supportObject=record.state.supportObject;
+            step.down={0,0,-1};
+            step.heading=moved>1.e-5F?Float3{delta.x/moved,delta.y/moved,0}:Float3{1,0,0};
+            step.worldPosition=foot;
+            step.worldVelocity={0,0,-(landing?std::min(impactSpeed,6.F):.55F)};
+            const float side=record.rightFoot?.085F:-.085F;
+            step.worldPosition.x-=side*step.heading.y;
+            step.worldPosition.y+=side*step.heading.x;
+            if(!world_->ground_step(step,.8F).hit) {
+                step.worldPosition=foot;
+                (void)world_->ground_step(step,.8F);
+            }
+            record.strideMeters=landing?0.F:std::fmod(record.strideMeters,.67F);
+            record.rightFoot=!record.rightFoot;
+        }
+    }
     record.input.jumpPressed = false;
 }
 

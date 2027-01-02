@@ -7,6 +7,8 @@
 #include <cmath>
 #include <chrono>
 #include <functional>
+#include "photon_tree.hpp"
+#include "dve/rtp_resident.hpp"
 
 namespace dve::player {
 // A small, deterministic industrial accident. No project-side Lua or game
@@ -30,6 +32,20 @@ public:
     std::function<void(float,unsigned,ParticleList&)> gpuEmit;
     std::function<void(double,ParticleList&)> liquid;
     double particleMs{},liquidMs{};
+    PhotonTree tree;
+    rtp::ResidentInputs gpu;
+    void setQuality(rtp::LabQuality quality) { volume_.quality=quality; }
+    bool direct() const { return gpu.motion || gpu.liquid || gpu.gas; }
+    void setupResident() {
+        for(int z=-4;z<18;++z) for(int x=2;x<22;++x) {
+            const unsigned i=(z+4)*20+x-2;
+            unsigned h=0;
+            while(h<3 && yard_.occupied_at({x,int(h),z})) ++h;
+            gpu.apron[i/16]|=h<<((i%16)*2);
+        }
+    }
+    rtp::PhotonScene optics;
+    bool freezeGlass{},closeup{};
     ParticleLab() {
         const auto paint=[&](unsigned id,Float3 c,float rough=.76F,float metal=0.F){
             auto& m=palette_[id]; m.baseColor={c.x,c.y,c.z,1.F}; m.roughness=rough; m.metallic=metal;
@@ -99,11 +115,37 @@ public:
 
     void setView(PlayerRenderView& view,double seconds,unsigned mask,unsigned lights,bool overview) {
         view={};
+        if(optics.mode==1 || optics.mode==3) {
+            // An empty gas cell keeps the standard HDR volume pass and camera controls.
+            if(!volume_.photons.mode) {
+                volume_.gridX=volume_.gridY=volume_.gridZ=1;
+                volume_.density={0}; volume_.flame={0}; volume_.tempK={294};
+                volume_.sunLight={1}; volume_.skyLight={1};
+                volume_.photons=optics;
+            }
+            volume_.photons.angle=optics.angle+(freezeGlass ? 0.F : float(std::fmod(seconds,16.0))*.39269908F);
+            view.camera.position=overview ? Float3{2.7F,2.5F,3.1F} : Float3{.62F,1.16F,3.65F};
+            view.camera.target={-.08F,.18F,.25F};
+            view.camera.verticalFieldOfViewRadians=.875F;
+            if(optics.mode==3) {
+                view.camera.position=overview ? Float3{0,3.9F,.1F} : Float3{.23F,2.12F,2.18F};
+                view.camera.target={.02F,-.25F,-.06F};
+                view.camera.verticalFieldOfViewRadians=.86F;
+            }
+            view.camera.nearPlane=.04F; view.camera.farPlane=80;
+            view.rtpVolume=&volume_;
+            return;
+        }
         view.objects={&object_,1};
         auto& eye=view.camera;
         eye.position=overview ? Float3{4.5F,7.9F,7.8F} : Float3{2.6F,2.05F,6.85F};
         eye.target=overview ? Float3{0,.4F,-.45F} : Float3{0,1.63F,-.25F};
         eye.verticalFieldOfViewRadians=.85F; eye.nearPlane=.04F; eye.farPlane=180;
+        if(closeup && !overview) {
+            eye.position={2.55F,1.67F,3.45F};
+            eye.target={1.01F,.77F,.46F};
+            eye.verticalFieldOfViewRadians=.78F;
+        }
         auto& e=view.environment;
         e.lightingTimeSeconds=seconds;
         e.sunDirection={-.58F,.38F,-.69F};
@@ -126,6 +168,17 @@ public:
                  unsigned mask,unsigned lights) {
         using K=rtp::ParticleKind;
         volume_=source;
+        if(direct()) {
+            volume_.resident=&gpu;
+            gpu.seconds=seconds;
+            gpu.mask=mask;
+            // Raster light lists are built before compute. Approximate their
+            // low frequency energy with bounded proxies, never a grid download.
+            if(gpu.gas && (mask&2) && (lights&1)) {
+                volume_.lights={{{-.87F,.65F,.06F},{3.F,.82F,.18F},.53F},
+                                {{-.71F,1.19F,.12F},{1.3F,.35F,.065F},.4F}};
+            }
+        }
         volume_.receiveSceneLight=(lights&2)!=0;
         volume_.receiveFlameLight=(lights&1)!=0;
         if(!(mask&1)) volume_.smokeExtinction=0;
@@ -157,10 +210,10 @@ public:
         };
         using Timer=std::chrono::steady_clock;
         const bool solveWater=liquid && (mask&8);
-        if(solveWater) mask&=~8U;
+        if(solveWater || gpu.liquid) mask&=~8U;
         const auto start=Timer::now();
         if(gpuEmit) gpuEmit(clock,mask,particles);
-        else for(unsigned i=0;i<1350;++i) {
+        else if(!gpu.motion) for(unsigned i=0;i<1350;++i) {
             float a=random(i*17+1),b=random(i*17+2),c=random(i*17+3),d=random(i*17+4);
             auto cycle=[&](float life){float f=clock/life+d;return f-std::floor(f);};
             float s=std::sin(6.283185F*a),r=std::cos(6.283185F*a);
@@ -233,6 +286,14 @@ public:
                 cluster.radius=.5F;
                 volume_.lights.push_back(cluster);
             }
+        }
+        if(gpu.motion && (lights&1)) {
+            if(mask&4) volume_.lights.push_back({{-.64F,1.4F,.03F},{.13F,.045F,.006F},.5F});
+            if(mask&16) volume_.lights.push_back({{-.72F,.8F,.05F},{.055F,.036F,.006F},.5F});
+        }
+        if(optics.mode==2 && (lights&2) && (gpu.mask&8 || !direct())) {
+            volume_.photons=optics;
+            if(!direct()) tree.water(volume_);
         }
         view.rtpVolume=&volume_;
     }

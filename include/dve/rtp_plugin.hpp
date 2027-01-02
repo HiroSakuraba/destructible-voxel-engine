@@ -147,6 +147,7 @@ public:
     [[nodiscard]] const ::rtp::CompiledSimProfile& activeProfile() const noexcept { return profile_; }
     [[nodiscard]] const ::rtp::destruct::DestructionPbrState& destructionState() const noexcept { return destructState_; }
     [[nodiscard]] const RtpVolumeView& volumeView() const noexcept { return volumeView_; }
+    void describeResident(ResidentInputs&) const;
     [[nodiscard]] bool hasPreset() const noexcept { return hasPreset_; }
 
 private:

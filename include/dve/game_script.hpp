@@ -255,6 +255,7 @@ public:
     // Which level this host runs, for world.level_name() and world.level_data(). Set before the script runs.
     [[nodiscard]] bool set_level(std::string name, std::vector<std::byte> data, std::string* error = nullptr);
     // The display that world.hud_text, hud_bar and hud_panel make, and the fonts (name, content path) of world.hud_font.
+    void set_subtitles_enabled(bool enabled) noexcept;
     [[nodiscard]] const ui::HudCanvas& hud_canvas() const noexcept;
     [[nodiscard]] const std::vector<std::pair<std::string, std::string>>& hud_fonts() const noexcept;
     // Taken once by whoever acts on them.

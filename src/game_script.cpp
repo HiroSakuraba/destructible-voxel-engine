@@ -90,6 +90,7 @@ struct GameScriptHost::Impl {
     GameScriptHost::LevelRequestHandler levelRequests;
     GameScriptHost::DataStore dataStore;
     std::string level; std::vector<std::byte> levelData;
+    bool subtitlesEnabled{true};
     ui::HudCanvas canvas; std::vector<std::pair<std::string, std::string>> fonts;
     std::vector<ScriptSoundCommand> sounds; std::uint64_t nextSound{1};
     std::vector<std::string> pictures; std::string land; bool quit{};
@@ -632,6 +633,12 @@ int l_ground_area(lua_State* L) {
     return 0;
 }
 
+int l_ground_drag(lua_State* L) {
+    const auto a=check_float3(L,1), b=check_float3(L,4);
+    luaL_argcheck(L,std::hypot(a.x-b.x,a.z-b.z)<=32.F,4,"split drags over 32 metres");
+    world_from_state(L).ground_drag(a,b,ground_number(L,7,0.2F,0.05F,0.8F),ground_number(L,8,400,1,10000));
+    return 0;
+}
 int l_ground_tire(lua_State* L) {
     const auto a=check_float3(L,1), b=check_float3(L,4);
     luaL_argcheck(L,std::hypot(a.x-b.x,a.z-b.z)<=32.F,4,"split tracks over 32 metres");
@@ -3927,6 +3934,15 @@ int hud_element(lua_State* L, ui::HudKind kind) {
     if (!set_hud_element(L, kind)) return luaL_error(L, "display: %s", lua_tostring(L, -1));
     return 0;
 }
+int l_hud_caption(lua_State* L) {
+    auto* host=impl_from_state(L);
+    const char* id=luaL_checkstring(L,1);
+    if(!host->subtitlesEnabled) {
+        (void)host->canvas.remove(id);
+        return 0;
+    }
+    return hud_element(L,ui::HudKind::Text);
+}
 int l_hud_text(lua_State* L) { return hud_element(L, ui::HudKind::Text); }
 int l_hud_bar(lua_State* L) { return hud_element(L, ui::HudKind::Bar); }
 int l_hud_panel(lua_State* L) { return hud_element(L, ui::HudKind::Panel); }
@@ -4162,7 +4178,7 @@ void report_spike(lua_State* L, double total, double limit) {
 }
 
 constexpr luaL_Reg kWorldFunctions[] = {
-    {"hud_text", l_hud_text}, {"hud_bar", l_hud_bar}, {"hud_panel", l_hud_panel}, {"hud_remove", l_hud_remove}, {"hud_clear", l_hud_clear}, {"hud_font", l_hud_font},
+    {"hud_caption", l_hud_caption}, {"hud_text", l_hud_text}, {"hud_bar", l_hud_bar}, {"hud_panel", l_hud_panel}, {"hud_remove", l_hud_remove}, {"hud_clear", l_hud_clear}, {"hud_font", l_hud_font},
     {"play_sound", l_play_sound}, {"play_tone", l_play_tone}, {"set_sound", l_set_sound}, {"strike_sound", l_strike_sound}, {"stop_sound", l_stop_sound}, {"stop_sounds", l_stop_sounds}, {"set_volume", l_set_volume},
     {"load_level", l_load_level}, {"level_name", l_level_name}, {"level_data", l_level_data}, {"store_data", l_store_data}, {"stored_data", l_stored_data},
     {"make_voxels", l_make_voxels}, {"spawn_voxels", l_spawn_voxels}, {"run_file", l_run_file}, {"set_land", l_set_land}, {"take_picture", l_take_picture}, {"quit", l_quit},
@@ -4200,7 +4216,7 @@ constexpr luaL_Reg kWorldFunctions[] = {
     {"ground_traffic", l_ground_traffic},
     {"ground_patch", l_ground_patch},
     {"ground_area", l_ground_area},
-    {"ground_tire", l_ground_tire},
+    {"ground_drag", l_ground_drag}, {"ground_tire", l_ground_tire},
     {"ground_instance", l_ground_instance},
     {"ground_clear", l_ground_clear},
     {"rig_info", l_rig_info},
@@ -4747,6 +4763,7 @@ bool GameScriptHost::set_level(std::string name, std::vector<std::byte> data, st
     impl_->level = std::move(name); impl_->levelData = std::move(data);
     return true;
 }
+void GameScriptHost::set_subtitles_enabled(bool enabled) noexcept { impl_->subtitlesEnabled=enabled; }
 const ui::HudCanvas& GameScriptHost::hud_canvas() const noexcept { return impl_->canvas; }
 const std::vector<std::pair<std::string, std::string>>& GameScriptHost::hud_fonts() const noexcept { return impl_->fonts; }
 std::vector<ScriptSoundCommand> GameScriptHost::take_sounds() { return std::exchange(impl_->sounds, {}); }

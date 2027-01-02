@@ -91,6 +91,11 @@ struct GroundStep {
     float footLength{0.27F}, footWidth{0.10F};
     bool tire{};
     float impactSeconds{0.05F};            // Alvarado's characteristic contact time
+    bool drag{};
+    // Controller contacts can specify the actual support and gravity axis.
+    // Scripted probes keep the original Y-up default.
+    std::uint64_t supportObject{};
+    Float3 down{0,-1,0};
 };
 
 // GPU mirror, rebuilt from the CPU state. One-text hash: shaders/common/ground_fields.hlsli.

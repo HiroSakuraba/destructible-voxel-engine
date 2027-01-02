@@ -24,6 +24,7 @@
 #include "grid_stream.hpp"
 #include "sparse_light_grid.hpp"
 #include "rtp_volume_pass.hpp"
+#include "resident_foundry.hpp"
 #include "dve/player/split_rc_probe_layout.hpp"
 #include "dve/player/indirect_lighting_ownership.hpp"
 
@@ -539,6 +540,7 @@ public:
         if (!device_) return;
         device_->before_reuse();
         std::string ignored;
+        resident_.release();
         crystals_.reset(); crystalLight_.reset();
         motion_.reset();
         voxelMeshes_.clear(); sharedVoxelMeshes_.clear(); visualLods_.clear();
@@ -590,9 +592,13 @@ public:
         if (rcDummyView_) (void)device_->destroy_texture_view(rcDummyView_, &ignored);
         if (rcDummy_) (void)device_->destroy_texture(rcDummy_, &ignored);
         for (RtpFrame& frame : rtpFrames_) {
+            if (frame.photonGroup) (void)device_->destroy_bind_group(frame.photonGroup,&ignored);
             if (frame.cells) (void)device_->destroy_buffer(frame.cells, &ignored);
             if (frame.constants) (void)device_->destroy_buffer(frame.constants, &ignored);
         }
+        for(auto p:{photonClear_,photonTrace_,photonResolve_}) if(p) (void)device_->destroy_compute_pipeline(p,&ignored);
+        if(photonLayout_) (void)device_->destroy_bind_group_layout(photonLayout_,&ignored);
+        if(photonMap_) (void)device_->destroy_buffer(photonMap_,&ignored);
         if (rtpPipeline_) (void)device_->destroy_graphics_pipeline(rtpPipeline_, &ignored);
         if (rtpLayout_) (void)device_->destroy_bind_group_layout(rtpLayout_, &ignored);
         if (gridPalette_) (void)device_->destroy_buffer(gridPalette_, &ignored);
@@ -1045,6 +1051,12 @@ public:
     bool render(const PlayerRenderView& view, std::string* error) override {
         DVE_PROFILE_ZONE_N("VulkanPlayerRenderer::render");
         if (traceFrames_) traceStart_ = device_->statistics();
+        // Foundry reuses simulation and render targets every frame. Pace the
+        // host once at the last graphics submission, keeping all of the
+        // current frame's passes asynchronous and the simulation on-device.
+        if (options_.overlapFrames && rendered_ && lastFence_ && view.rtpVolume &&
+            view.rtpVolume->quality!=rtp::LabQuality::Legacy &&
+            !device_->wait(lastFence_,error)) return false;
         device_->begin_frame();
         hud_ = view.hudPainter != nullptr ? view.hud : nullptr; hudPainter_ = view.hudPainter; // until present()
         pass_weather(view); follow_lightning(view); skySun_.reset();
@@ -1208,6 +1220,7 @@ public:
         if (!hdr_) { set_error(error, "renderer has no size; call resize() first"); return false; }
         const auto start = Clock::now();
         stats_ = {};
+        rtpGpuMs_=0.;
         const bool audit=traceFrames_ && std::getenv("DVE_CPU_PROFILE")!=nullptr;
         const auto sample=[&](){ return audit ? milliseconds_since(start) : 0.; };
         const std::uint64_t uploadedBefore = device_->statistics().uploadedBytes, submittedBefore = device_->statistics().commandListsSubmitted;
@@ -1431,6 +1444,10 @@ public:
             if (!render::create_cascaded_shadow_atlas(*device_, plan, atlas_, error) || !make_present_groups(error)) return stage_failed("shadow atlas creation", error);
         }
         if (!live_.valid() && !create_live(error)) return stage_failed("live renderer creation", error);
+        if (!live_.materialResidency->set_image_budget(std::uint64_t(view.textureBudgetMiB)<<20)) {
+            if(error) *error="resident material textures exceed the current texture budget";
+            return false;
+        }
 
         std::array<std::byte, render::kLiveFrameConstantBytes> constants{};
         std::array<float, 24> head{};
@@ -1466,13 +1483,39 @@ public:
 
         if (view.rtpVolume != nullptr && !traced_.lamps) {   // the tracing pass has them among the scene's lights
             render::GpuLivePointLights lamps;
-            const std::size_t lampCount = std::min(view.rtpVolume->lights.size(), lamps.intensity.size());
+            const auto& sources=view.rtpVolume->lights;
+            const auto& fixtures=traced_.environment.lights;
+            const std::size_t fixed=view.rtpVolume->quality==rtp::LabQuality::Realtime ?
+                std::min<std::size_t>(2,fixtures.size()):0;
+            const std::size_t lampCount=std::min(sources.size(),lamps.intensity.size()-fixed);
             lamps.count[0] = static_cast<float>(lampCount);
             for (std::size_t i = 0; i < lampCount; ++i) {
                 const rtp::RtpFlameLight& lamp = view.rtpVolume->lights[i];
                 lamps.positionRadius[i] = {lamp.position[0], lamp.position[1], lamp.position[2], lamp.radius};
                 lamps.intensity[i] = {lamp.intensity[0], lamp.intensity[1], lamp.intensity[2], 0.0F};
             }
+            // Fold the dimmer ember/spark clusters into the closest retained
+            // flame for surface shading. Volume scattering keeps every light.
+            for(std::size_t i=lampCount;lampCount && i<sources.size();++i) {
+                std::size_t nearest=0;
+                float best=std::numeric_limits<float>::max();
+                for(std::size_t j=0;j<lampCount;++j) {
+                    float d=0;
+                    for(int k=0;k<3;++k) {
+                        float dx=sources[i].position[k]-lamps.positionRadius[j][k];
+                        d+=dx*dx;
+                    }
+                    if(d<best){nearest=j;best=d;}
+                }
+                for(int k=0;k<3;++k)lamps.intensity[nearest][k]+=sources[i].intensity[k];
+            }
+            for(std::size_t i=0;i<fixed;++i) {
+                const auto& l=fixtures[i];
+                const auto p=l.positionMeters;
+                lamps.positionRadius[lampCount+i]={p.x,p.y,p.z,.12F};
+                lamps.intensity[lampCount+i]={l.color.x*l.intensity,l.color.y*l.intensity,l.color.z*l.intensity,0.F};
+            }
+            lamps.count[0]=float(lampCount+fixed);
             std::memcpy(constants.data() + render::kLivePointLightsOffset, &lamps, sizeof(lamps));
         }
 
@@ -1736,6 +1779,12 @@ public:
         const auto drawStart=std::chrono::steady_clock::now();
         if (!render::record_live_environment_frame(*device_, lighting_, plan, atlas_, live_, frame, liveStats,
                                                    &fence, error)) return stage_failed("live frame recording", error);
+        // On Arc B580 the previous scene batch competes with the long
+        // resident compute sequence. Pace submissions at the scene fence.
+        // Instrumented frames already resolve this fence inside the live pass.
+        if(view.rtpVolume && view.rtpVolume->quality==rtp::LabQuality::Realtime && options_.overlapFrames &&
+           !gpuTs && fence && labSetting("DVE_LAB_SCENE_WAIT",device_->capabilities().adapterName.find("B580")!=std::string::npos) &&
+           !device_->wait(fence,error)) return false;
         if (automatic) {
             // Include CPU preparation and submission as well as GPU completion.
             const double cost=milliseconds_since(drawStart);
@@ -1936,7 +1985,13 @@ public:
         const bool soft = reference && shadows && e.shadowMode != ShadowMode::Hard;
         traced_.caustics = reference && clear && shadows && options_.causticResolution > 0U &&
             (view.caustics == CausticMode::Project || view.caustics == CausticMode::Quality);
-        traced_.lamps = !e.lights.empty() || e.pathTraceBounces > 0U || flames > render::GpuLivePointLights{}.intensity.size();
+        // Foundry can use the forward shader for its two point fixtures.
+        // Keep explicit transport and non-point sources on the traced path.
+        const bool forward=view.rtpVolume && view.rtpVolume->quality==rtp::LabQuality::Realtime &&
+            e.pathTraceBounces==0 && e.lights.size()<=2 &&
+            std::all_of(e.lights.begin(),e.lights.end(),[](const auto& l){return l.kind==SceneLightKind::Point;});
+        traced_.lamps = !forward && (!e.lights.empty() || e.pathTraceBounces > 0U ||
+            flames > render::GpuLivePointLights{}.intensity.size());
         traced_.on = traced_.lamps || soft || traced_.caustics || ((reference || glass) && followed) || (under && sun && e.subsurfaceMaxDistanceMeters > 0.0F);
         if (!traced_.on) return;
         traced_.lamps = traced_.lamps || flames > 0U;
@@ -2147,7 +2202,8 @@ public:
             layout.debugName = "player RTP volume layout";
             layout.bindings = {{0U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment},
                                {1U, rhi::BindingType::UniformBuffer, rhi::ShaderStage::Fragment},
-                               {2U, rhi::BindingType::StorageBufferReadOnly, rhi::ShaderStage::Fragment}};
+                               {2U, rhi::BindingType::StorageBufferReadOnly, rhi::ShaderStage::Fragment},
+                               {3U, rhi::BindingType::StorageBufferReadOnly, rhi::ShaderStage::Fragment}};
             rtpLayout_ = device_->create_bind_group_layout(layout, error);
             if (!rtpLayout_) return false;
             rhi::GraphicsPipelineDesc desc;
@@ -2170,28 +2226,98 @@ public:
         constants.cameraPosition[0] = camera.position.x;
         constants.cameraPosition[1] = camera.position.y;
         constants.cameraPosition[2] = camera.position.z;
+        const bool movie=volume.quality==rtp::LabQuality::Movie;
+        const bool realtime=volume.quality==rtp::LabQuality::Realtime;
+        // The smoke albedo alpha lane is reserved for the sampling profile.
+        constants.smokeAlbedo[3]=movie?2.F:realtime?1.F:0.F;
+        if(movie) constants.cameraPosition[3]=256.F;
+        if(realtime) constants.cameraPosition[3]=80.F;
         constants.cloudShade=weather_.shade;
         constants.cloudField=weather_.field;
         const bool tiled=!volume.particles.empty();
-        const bool upload=tiled || frame.revision!=volume.revision || !volume.revision || !frame.cells;
+        const auto& photons=volume.photons;
+        const bool resident=volume.resident!=nullptr;
+        const bool active=photons.mode==3 || (photons.mode!=0 && (resident||!photons.tree.empty()));
+        // Receiver-space history is independent of camera coordinates. Leave
+        // glass shadows and the four-sample Movie reference unjittered.
+        const bool adaptive=realtime && labSetting("DVE_LAB_ADAPTIVE",true);
+        const bool reference=active && realtime && labSetting("DVE_LAB_PHOTON_REFERENCE",false);
+        const bool temporal=active && realtime && photons.mode!=1 && !reference &&
+                            labSetting("DVE_LAB_TEMPORAL",true);
+        const bool beams=adaptive && active && photons.fog!=0;
+        const bool paired=temporal && labSetting("DVE_LAB_PAIRED",true);
+        if(temporal) {
+            const double time=resident?volume.resident->seconds:0.;
+            const bool valid=receiver_.length && receiver_.frame+1==frameIndex_ &&
+                receiver_.mode==photons.mode && receiver_.index==photons.index &&
+                receiver_.bounces==photons.bounces && std::abs(photons.angle-receiver_.angle)<.1F &&
+                time>=receiver_.seconds && time-receiver_.seconds<=.1;
+            const unsigned phase=valid ? ((receiver_.phase+1)&3U) : 0;
+            receiver_={frameIndex_,photons.mode,photons.bounces,valid?std::min(paired?2U:4U,receiver_.length+1U):1U,
+                       phase,photons.index,photons.angle,time};
+        } else receiver_={};
+        constants.integration={unsigned(adaptive && resident),receiver_.length,reference?4U:receiver_.phase+(paired?8U:0U),unsigned(beams)};
+        if(std::getenv("DVE_RENDER_AUDIT") && (frameIndex_==1 || receiver_.length==1))
+            std::fprintf(stderr,"Foundry adaptive=%d temporal=%d reference=%d history=%u frame=%llu\n",
+                int(adaptive),int(temporal),int(reference),receiver_.length,static_cast<unsigned long long>(frameIndex_));
+        if(active && !photonMap_) {
+            using B=rhi::BindingType;
+            constexpr auto cs=rhi::ShaderStage::Compute;
+            rhi::BindGroupLayoutDesc layout;
+            layout.bindings={{1,B::UniformBuffer,cs},{2,B::StorageBufferReadOnly,cs},{3,B::StorageBufferReadWrite,cs}};
+            photonLayout_=device_->create_bind_group_layout(layout,error);
+            if(!photonLayout_) return false;
+            rhi::ComputePipelineDesc pd;
+            pd.threadsX=64; pd.threadsY=pd.threadsZ=1;
+            pd.bindGroupLayouts={photonLayout_};
+            pd.bytecode=copy_bytes(shader_blobs::player_photon_clear_cs());
+            pd.debugName="Caustic grid clear";
+            photonClear_=device_->create_compute_pipeline(pd,error);
+            if(!photonClear_) return false;
+            pd.bytecode=copy_bytes(shader_blobs::player_photon_trace_cs());
+            pd.debugName="Caustic paths";
+            photonTrace_=device_->create_compute_pipeline(pd,error);
+            if(!photonTrace_) return false;
+            pd.bytecode=copy_bytes(shader_blobs::player_photon_resolve_cs());
+            pd.debugName="Caustic receiver history and beam occupancy";
+            photonResolve_=device_->create_compute_pipeline(pd,error);
+            if(!photonResolve_) return false;
+            photonMap_=device_->create_buffer({photonWords*4U,rhi::BufferUsage::Storage,rhi::MemoryDomain::DeviceLocal,
+                "Caustic flux, beams and shadow depth",ResourceState::ShaderRead},error);
+            if(!photonMap_) return false;
+        }
+        const bool upload=!resident && (frame.deviceCells || active || frame.usesPhotons || tiled || frame.revision!=volume.revision || !volume.revision || !frame.cells);
         if(upload) {
             pack_rtp_volume_cells(volume,rtpWords_);
             append_rtp_particles(volume,camera.viewProjection,width_,height_,constants,rtpWords_);
+            if(active) {
+                const auto root=static_cast<unsigned>(rtpWords_.size());
+                rtpWords_.insert(rtpWords_.end(),photons.tree.begin(),photons.tree.end());
+                constants.photons={photons.mode,root,static_cast<unsigned>(rtpWords_.size()),photons.bounces};
+                constants.optics={photons.index,photons.fog,std::sin(photons.angle),std::cos(photons.angle)};
+            }
         }
-        const std::size_t bytes=upload ? rtpWords_.size()*sizeof(std::uint32_t) : frame.cellBytes;
+        const std::size_t bytes=resident ? resident_.prepare(volume,width_,height_,constants,active) :
+            upload ? rtpWords_.size()*sizeof(std::uint32_t) : frame.cellBytes;
         if (!frame.constants) {
             frame.constants = device_->create_buffer({sizeof(RtpVolumeConstants), rhi::BufferUsage::Constant, rhi::MemoryDomain::Upload,
                                                       "player RTP volume constants", ResourceState::ShaderRead}, error);
             if (!frame.constants) return false;
         }
-        if (frame.cellBytes < bytes) {
+        if(frame.usesPhotons!=active || frame.deviceCells!=resident || frame.cellBytes<bytes) {
             device_->before_reuse();
             std::string ignored;
-            if (frame.group) { (void)device_->destroy_bind_group(frame.group, &ignored); frame.group = {}; }
+            if(frame.photonGroup) { (void)device_->destroy_bind_group(frame.photonGroup,&ignored); frame.photonGroup={}; }
+            if(frame.group) { (void)device_->destroy_bind_group(frame.group,&ignored); frame.group={}; }
+            frame.usesPhotons=active;
+        }
+        if (frame.cellBytes < bytes || frame.deviceCells!=resident) {
+            frame.deviceCells=resident;
+            std::string ignored;
             if (frame.cells) (void)device_->destroy_buffer(frame.cells, &ignored);
             frame.cellBytes = 0U;
-            const auto capacity=tiled ? bytes+bytes/2 : bytes;
-            frame.cells = device_->create_buffer({capacity, rhi::BufferUsage::Storage, rhi::MemoryDomain::Upload,
+            const auto capacity=resident ? bytes+65536 : tiled ? bytes+bytes/2 : bytes;
+            frame.cells = device_->create_buffer({capacity, rhi::BufferUsage::Storage, resident?rhi::MemoryDomain::DeviceLocal:rhi::MemoryDomain::Upload,
                                                   "player RTP volume cells", ResourceState::ShaderRead}, error);
             if (!frame.cells) return false;
             frame.cellBytes = capacity;
@@ -2203,9 +2329,18 @@ public:
             group.debugName = "player RTP volume group";
             group.entries = {{0U, {}, depthView_, 0U, 0U, depthSampler_},
                              {1U, frame.constants, {}, 0U, sizeof(RtpVolumeConstants), {}},
-                             {2U, frame.cells, {}, 0U, frame.cellBytes, {}}};
+                             {2U, frame.cells, {}, 0U, frame.cellBytes, {}},
+                             {3U, active ? photonMap_ : frame.cells, {}, 0U, active ? photonWords*4U : 4U, {}}};
             frame.group = device_->create_bind_group(group, error);
             if (!frame.group) return false;
+        }
+        if(active && !frame.photonGroup) {
+            rhi::BindGroupDesc group;
+            group.layout=photonLayout_;
+            group.entries={{1U,frame.constants,{},0U,sizeof(RtpVolumeConstants),{}},
+                           {2U,frame.cells,{},0U,frame.cellBytes,{}},{3U,photonMap_,{},0U,photonWords*4U,{}}};
+            frame.photonGroup=device_->create_bind_group(group,error);
+            if(!frame.photonGroup) return false;
         }
         if (upload) {
             if (!device_->write_buffer(frame.cells,0U,std::as_bytes(std::span(rtpWords_)),error)) return false;
@@ -2213,11 +2348,35 @@ public:
         }
         if (frameIndex_==1 && std::getenv("DVE_RENDER_AUDIT"))
             std::fprintf(stderr,"rtp lamps=%u particles=%u grid=%ux%ux%u cloudShade=%.3f\n",
-                constants.gridLights[3],constants.tiles[3],volume.gridX,volume.gridY,volume.gridZ,constants.cloudShade[3]);
+                constants.gridLights[3],constants.tiles[3]&0x7fffffffU,volume.gridX,volume.gridY,volume.gridZ,constants.cloudShade[3]);
         if (!device_->write_buffer(frame.constants, 0U, std::as_bytes(std::span(&constants, 1U)), error)) return false;
 
         const rhi::CommandListHandle commands = device_->begin_commands(rhi::QueueKind::Graphics, "player RTP volume", error);
         if (!commands) return false;
+        const bool timing=gpu_timestamps_enabled() && ensure_gpu_timestamps(error);
+        if(timing && !device_->write_timestamp(commands,gpuTimestamps_,32U,error)) return false;
+        if(resident) {
+            if(!resident_.record(*device_,commands,rtpFrame_,frame.cells,frame.cellBytes,volume,
+                                 constants,camera.viewProjection,width_,height_,error))return false;
+            if(frameIndex_==1 && std::getenv("DVE_RENDER_AUDIT"))
+                std::fprintf(stderr,"Foundry resident gas=%d motion=%d liquid=%d simulation_readback_bytes=0\n",
+                    volume.resident->gas,volume.resident->motion,volume.resident->liquid);
+        }
+        if(timing && !device_->write_timestamp(commands,gpuTimestamps_,33U,error)) return false;
+        if(active) {
+            constexpr auto read=ResourceState::ShaderRead,write=ResourceState::ShaderWrite;
+            if(!device_->transition_buffer(commands,photonMap_,read,write,error) ||
+               !device_->bind_compute_bind_group(commands,0,frame.photonGroup,error) ||
+               !device_->dispatch(commands,photonClear_,photonScratch/64,1,1,error) ||
+               !device_->transition_buffer(commands,photonMap_,write,write,error) ||
+               !device_->dispatch(commands,photonTrace_,photonCount/64,(movie||reference)?4U:(paired?2U:1U),1,error)) return false;
+            if(temporal || beams) {
+                if(!device_->transition_buffer(commands,photonMap_,write,write,error) ||
+                   !device_->dispatch(commands,photonResolve_,temporal?512*512/64:112*72*96/(64*64),1,1,error))return false;
+            }
+            if(!device_->transition_buffer(commands,photonMap_,write,read,error))return false;
+        }
+        if(timing && !device_->write_timestamp(commands,gpuTimestamps_,34U,error)) return false;
         rhi::RenderPassDesc pass;
         pass.debugName = "player RTP volume";
         pass.colors.push_back({rtpTexture_, true, 0.0F, 0.0F, 0.0F, 1.0F});
@@ -2233,6 +2392,7 @@ public:
             !device_->end_render_pass(commands, error) ||
             !device_->transition_texture(commands, rtpTexture_, ResourceState::RenderTarget, ResourceState::ShaderRead, error) ||
             !device_->transition_texture(commands, depth_, ResourceState::ShaderRead, ResourceState::DepthWrite, error)) return false;
+        if(timing && !device_->write_timestamp(commands,gpuTimestamps_,35U,error)) return false;
         if (!device_->submit(commands, error)) return false;
         rtpActive_ = true;
         return true;
@@ -3538,7 +3698,7 @@ private:
     bool ensure_gpu_timestamps(std::string* error) {
         if (!device_ || !device_->capabilities().timestampQueries) return false;
         if (!gpuTimestamps_) {
-            gpuTimestamps_ = device_->create_timestamp_query_pool(32U, "player GPU pass timestamps", error);
+            gpuTimestamps_ = device_->create_timestamp_query_pool(36U, "player GPU pass timestamps", error);
         }
         return static_cast<bool>(gpuTimestamps_);
     }
@@ -3564,7 +3724,7 @@ private:
         const auto& g = stats_.gpu;
         stats_.gpu.totalGpuMs = g.depthPrepassMs + g.aoMs + g.giRaysMs + g.giTemporalMs + g.giUpsampleMs +
                                 g.rcCascadesMs + g.rcGatherMs + g.splitRcSurfaceMs + g.splitRcTotalGpuMs +
-                                g.mainSceneMs + g.cloudMs + g.effectsMs + g.tonemapMs;
+                                g.mainSceneMs + g.cloudMs + g.effectsMs + g.tonemapMs + rtpGpuMs_;
     }
 
     // Bakes the probes around the camera anew when the scene, the lights or the place changed; beside the game, except for stills.
@@ -3659,7 +3819,8 @@ private:
     bool create_live(std::string* error) {
         render::LiveEnvironmentShaderBytecode bytecode;
         bytecode.materialVertex = copy_bytes(shader_blobs::live_ibl_material_vs());
-        bytecode.materialFragment = copy_bytes(shader_blobs::live_ibl_material_ps());
+        const bool yard=options_.foundryPalette && labSetting("DVE_LAB_PALETTE",true);
+        bytecode.materialFragment = copy_bytes(yard?shader_blobs::player_foundry_ps():shader_blobs::live_ibl_material_ps());
         bytecode.skyboxVertex = copy_bytes(shader_blobs::live_environment_skybox_vs());
         bytecode.skyboxFragment = copy_bytes(shader_blobs::live_environment_skybox_ps());
         bytecode.shadowVertex = copy_bytes(shader_blobs::live_csm_caster_vs());
@@ -4532,6 +4693,16 @@ private:
             double tonemapMs = 0.0;
             if (!device_->wait(fence, error) || !resolve_timestamp_pair(0U, 1U, tonemapMs, error)) return false;
             stats_.gpu.valid = true;
+            // Presentation already waited for the queue. Resolve both RTP
+            // stages here without serializing the renderer after each one.
+            if(rtpActive_) {
+                std::array<std::uint64_t,4> ticks{};
+                if(!device_->resolve_timestamps(gpuTimestamps_,32U,ticks,error)) return false;
+                rtpGpuMs_=timestamp_delta_ms(ticks[0],ticks[3]);
+                if(std::getenv("DVE_RENDER_AUDIT"))
+                    std::fprintf(stderr,"rtp_gpu_ms=%.5f photon_gpu_ms=%.5f simulation_gpu_ms=%.5f\n",
+                                 rtpGpuMs_,timestamp_delta_ms(ticks[1],ticks[2]),timestamp_delta_ms(ticks[0],ticks[1]));
+            }
             stats_.gpu.tonemapMs = tonemapMs;
             recompute_gpu_total();
         }
@@ -5110,8 +5281,30 @@ private:
     mutable bool unread_{};    // the card has a newer picture than frame_
     // RealTimeParticle volume: light and transmittance at render size, composited by the present
     // pass. Cell buffers rotate so a frame still in flight keeps the cells it was recorded with.
+    // Same graphics queue as the consuming volume pass. One persistent map
+    // with a read-to-write dependency across frames and no host readback.
+    static constexpr unsigned photonCount=384*384;
+    static constexpr unsigned photonScratch=512*512*3+112*72*96+photonCount;
+    static constexpr unsigned photonWords=photonScratch+512*512*3+112*72*96/64;
+    struct ReceiverHistory {
+        std::uint64_t frame{};
+        unsigned mode{},bounces{},length{},phase{};
+        float index{},angle{};
+        double seconds{};
+    } receiver_;
+    static bool labSetting(const char* name,bool fallback) {
+        const char* s=std::getenv(name);
+        return s ? std::strcmp(s,"0")!=0 : fallback;
+    }
+    ResidentFoundry resident_;
+    double rtpGpuMs_{};
+    rhi::BufferHandle photonMap_{};
+    rhi::BindGroupLayoutHandle photonLayout_{};
+    rhi::ComputePipelineHandle photonTrace_{},photonClear_{},photonResolve_{};
     static constexpr std::size_t kRtpFrames = 3U;
     struct RtpFrame {
+        rhi::BindGroupHandle photonGroup{};
+        bool usesPhotons{},deviceCells{};
         rhi::BufferHandle cells{}, constants{};
         std::size_t cellBytes{};
         rhi::BindGroupHandle group{};

@@ -35,8 +35,12 @@ struct alignas(16) RtpVolumeConstants {
     RtpFloat4 cloudShade{}, cloudField{}, sunDirection{};
     std::array<unsigned,4> tiles{}; // header, columns, particle base, count
     std::array<RtpFloat4, 96> blackbody{};
+    std::array<unsigned,4> photons{}; // mode, root word, end word, interfaces
+    std::array<unsigned,4> integration{}; // smoke bricks, history length, emitter phase, adaptive beams
+    RtpFloat4 optics{}; // IOR, fog, sin and cos of turn
+
 };
-static_assert(sizeof(RtpVolumeConstants) == 2400U);
+static_assert(sizeof(RtpVolumeConstants) == 2448U);
 
 [[nodiscard]] RtpVolumeConstants make_rtp_volume_constants(const rtp::RtpVolumeView& volume,
                                                            const RenderEnvironment& environment);

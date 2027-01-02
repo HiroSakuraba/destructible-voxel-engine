@@ -1,4 +1,5 @@
 #include "dve/player/player_app.hpp"
+#include "dve/camera_runtime.hpp"
 #include "dve/scene_looks.hpp"
 
 #include "dve/game_scene_loader.hpp"
@@ -188,6 +189,13 @@ bool PlayerApp::Impl::build_session(PlayerSession& out, const std::string& scene
         log("scene: " + out.sceneName + " (" + std::to_string(out.sceneObjects) + " objects, " +
             std::to_string(attached) + " attached)");
 
+    auto& cameras=out.world->cameras();
+    cameras.set_output_limits(settings.cameraLimits);
+    auto accessibility=cameras.accessibility();
+    if(settings.reducedMotion) accessibility.preset=camera::CameraAccessibilityPreset::ReducedMotion;
+    accessibility.shakeScale=settings.screenShake;
+    if(!cameras.set_accessibility(accessibility,&stepError)) return fail("camera: "+stepError);
+
     // 6. Scripts (after the scene so the startup script can find scene objects).
     const std::string scriptPath = manifest.startup_script_or_default();
     const bool scriptPresent = content->exists(scriptPath);
@@ -196,6 +204,7 @@ bool PlayerApp::Impl::build_session(PlayerSession& out, const std::string& scene
     if (options.enableScripts) {
         out.script = std::make_unique<GameScriptHost>(*out.world);
         out.script->set_content_source(content.get());
+        out.script->set_subtitles_enabled(settings.subtitles);
         RenderEnvironment begins = out.script->environment();
         if (std::size_t look{}; !settings.look.empty()) { LookMake make{}; if (parse_scene_look(settings.look, look, make)) apply_scene_look(look, make, begins); }
         if (settings.look.empty() || settings.weather != WeatherSettings{}) begins.weather = settings.weather;
@@ -648,6 +657,7 @@ PlayerRenderView PlayerApp::render_view(std::vector<GameRenderObject>& objects, 
         view.waterSpray=impl_->session.prototype->water_spray_effects();}
     view.polygonFrustumCulling = impl_->settings.polygonFrustumCulling;
     view.polygonLodBias = impl_->settings.polygonLodBias;
+    view.textureBudgetMiB=impl_->settings.textureBudgetMiB;
     impl_->session.world->ground_mirror(impl_->ground);
     if (!impl_->ground.cells.empty()) view.ground = &impl_->ground;
     view.surfaceMarks = impl_->session.world->surface_marks();   // the world keeps and saves them

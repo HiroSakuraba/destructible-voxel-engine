@@ -10,7 +10,7 @@ struct GroundCellGpu {
     uint snow;                 // SnowState
     float puddle;
     float snowDepth;           // metres
-    uint tile, flags;
+    uint tile, flags, kind;
 };
 
 // One hash probe sequence, one popcount prefix, one cell load: about 6 loads for a hit.
@@ -47,7 +47,7 @@ GroundCellGpu GroundCellAt(uint2 objectId, int3 voxel, uint face) {
         c.soak = float((v.x >> 16u) & 0xFFu) / 255.0F; c.compaction = float(v.x >> 24u) / 255.0F;
         c.heading = float2(float(int(v.y << 24u) >> 24), float(int(v.y << 16u) >> 24)) / 127.0F;
         c.snow = (v.y >> 16u) & 0xFFu; c.snowDepth = float(v.y >> 24u) * 0.004F;
-        c.tile = v.z & 0xFFFFu; c.flags = (v.z >> 16u) & 0xFFu;
+        c.tile = v.z & 0xFFFFu; c.flags = (v.z >> 16u) & 0xFFu; c.kind=v.z>>24u;
         return c;
     }
     return c;
@@ -101,12 +101,13 @@ void ApplyGround(inout ExtraSurface s, uint owner, float3 position, float3 world
     if (any(scale <= 0.0F)) return;
     const float3 a = abs(normal);
     const bool mesh = FrameFloat(object + 2u).w > 0.F;
-    if (mesh && a.y < 0.5F) return;
-    const uint axis = mesh ? 1u : (a.x > a.y && a.x > a.z ? 0u : (a.y > a.z ? 1u : 2u));
-    const uint face = mesh ? 2u : axis * 2u + (normal[axis] > 0.0F ? 0u : 1u);
+    if (mesh && max(a.y,a.z) < 0.5F) return;
+    const uint axis = mesh ? (a.y >= a.z ? 1u : 2u) : (a.x > a.y && a.x > a.z ? 0u : (a.y > a.z ? 1u : 2u));
+    const uint face = mesh ? axis * 2u : axis * 2u + (normal[axis] > 0.0F ? 0u : 1u);
     float3 v = position / scale;
     if (mesh) {
-        v.y += dot(frac(v.xz)-0.5F,normal.xz)/normal.y - 0.5F;
+        if (axis == 2u) v.z += dot(frac(v.xy)-0.5F,normal.xy)/normal.z - 0.5F;
+        else v.y += dot(frac(v.xz)-0.5F,normal.xz)/normal.y - 0.5F;
     } else v -= normal * 0.5F;
     const GroundCellGpu c = GroundCellAt(FrameRow(object + 3u).xy, int3(floor(v)), face);
     if (!c.found) return;
@@ -127,15 +128,20 @@ void ApplyGround(inout ExtraSurface s, uint owner, float3 position, float3 world
     }
     const float4 setup = FrameFloat(FrameRow(5u).w+1u);
     const float4 finish = FrameFloat(FrameRow(5u).w+2u);
+    const bool top=face==2u || face==4u;
+    const float2 groundPlane=face==4u ? worldPosition.xy : worldPosition.xz;
+    const float3 substrate=s.baseColor;
+    const float substrateRoughness=s.roughness;
+    const float substrateMetal=s.metallic;
     const float blend = setup.x;
-    if (finish.w >= 0.F && face == 2u) {
-        const float noise = GroundGrain(worldPosition.xz*3.F);
+    if (finish.w >= 0.F && top) {
+        const float noise = GroundGrain(groundPlane*3.F);
         s.baseColor = lerp(s.baseColor,finish.xyz*(0.78F+0.44F*noise),0.9F);
         s.roughness = finish.w;
         s.metallic = 0.F;
     }
-    if (blend > 0.F && face == 2u) {
-        const float2 p = worldPosition.xz;
+    if (blend > 0.F && top) {
+        const float2 p = groundPlane;
         const float broad = GroundGrain(p*1.7F);
         const float grit = lerp(GroundGrain(p*39.F),0.5F,saturate(footprint*39.F));
         const float distanceToJoin = abs(dot(setup.yzw,float3(p,1.F)));
@@ -143,15 +149,51 @@ void ApplyGround(inout ExtraSurface s, uint owner, float3 position, float3 world
         const float edge = float(c.flags >> 3u)/31.F;
         const float join = max(lineMask,smoothstep(0.03F,0.94F,edge + edge*(1.F-edge)*(broad-0.5F)));
         const float mask = lerp(blend * smoothstep(0.14F,0.8F,broad*0.73F + grit*0.27F + c.traffic*0.25F),1.F,join);
-        s.normal = normalize(lerp(s.normal,float3(0,1,0),join*0.6F));
+        s.normal = normalize(lerp(s.normal,mul(rotation,axis==1u?float3(0,1,0):float3(0,0,1)),join*0.6F));
         const float3 soil = finish.w >= 0.F ? finish.xyz*(0.45F+grit) :
             lerp(float3(0.075,0.044,0.022),float3(0.36,0.245,0.13),grit);
         s.baseColor = lerp(s.baseColor,soil,mask);
         s.roughness = lerp(s.roughness,finish.w >= 0.F ? saturate(finish.w+0.1F-0.2F*grit) : 0.93F-0.2F*grit,mask);
         s.metallic *= 1.F-mask;
     }
-    const GroundSnowLook snow = GroundSnowShade(c.snow, c.snowDepth);
-    const float cover = saturate(c.snowDepth / 0.03F);
+    // The mirror carries StepKind, independent of the local palette slot.
+    // Both painted and simulated traffic drive the same material response.
+    // StepKind order in ground_query.hpp. (albedo at mid/high traffic,
+    // roughness at mid/high traffic). The water row leaves wet shading in control.
+    static const float4 wearResponse[16]={
+        float4(.92,1.03,.82,.64), float4(.89,.97,.85,.73),  // stone, concrete
+        float4(.92,.76,.82,.64), float4(1.08,1.03,.53,.40), // wood, metal
+        float4(.81,.66,.77,.58), float4(.86,.77,.92,.84),   // asphalt, gravel
+        float4(.82,.66,.93,.86), float4(.79,.64,.88,.74),   // grass, soil
+        float4(.76,.58,.68,.46), float4(.89,.79,.93,.84),   // mud, sand
+        float4(.91,.78,.72,.42), float4(1.06,1.11,.58,.35), // snow, ice
+        float4(1.02,1.09,1.15,1.32), float4(.87,.81,.96,.88), // glass, carpet
+        float4(.75,.61,.83,.69), float4(1,1,1,1)            // leaves, water
+    };
+    const float4 response=wearResponse[min(c.kind,15u)];
+    const bool organic=c.kind==6u || c.kind==14u;
+    const bool wood=c.kind==2u;
+    const float exposure=(c.flags&1u)?0.65F:1.F;
+    const float alignment=saturate(length(c.heading));
+    const float wear=saturate(c.traffic*(.62F+.22F*exposure+.16F*alignment));
+    const float stain=GroundCurve4(wear,1.F,lerp(1.F,response.x,.65F),response.x,response.y,.2F,.68F);
+    const float polish=GroundCurve4(wear,1.F,lerp(1.F,response.z,.24F),response.z,response.w,.18F,.72F);
+    s.baseColor*=stain;
+    s.roughness=saturate(s.roughness*polish);
+    if(organic) s.baseColor=lerp(s.baseColor,float3(.16,.095,.048),smoothstep(.32F,.95F,wear));
+    if(wood) s.baseColor=lerp(s.baseColor,s.baseColor*float3(1.44,1.18,.88),smoothstep(.58F,.96F,wear));
+    // An imprint displaces powder and cuts through a painted finish.
+    // Retain the original surface in the trough and bank loose snow on its rim.
+    const float cut=max(0.F,imprint.x-imprint.y);
+    const float reveal=smoothstep(.002F,.018F,cut)*saturate(.65F+c.compaction);
+    if ((finish.w>=0.F || blend>0.F) && top) {
+        s.baseColor=lerp(s.baseColor,substrate*stain,reveal);
+        s.roughness=lerp(s.roughness,substrateRoughness*polish,reveal);
+        s.metallic=lerp(s.metallic,substrateMetal,reveal);
+    }
+    const float depth=max(0.F,c.snowDepth-cut)+min(c.snowDepth,imprint.y);
+    const GroundSnowLook snow = GroundSnowShade(c.snow, depth);
+    const float cover = saturate(depth / 0.03F);
     s.baseColor = s.baseColor * (1.0F - cover) + snow.albedo.xxx;
     s.metallic *= 1.0F - cover;
     s.roughness = lerp(s.roughness, snow.roughness, cover);
@@ -159,12 +201,11 @@ void ApplyGround(inout ExtraSurface s, uint owner, float3 position, float3 world
     water.film = c.film;
     water.soak = c.soak;
     const GroundWetLook wet = GroundWetShade(water, 1.0F - s.metallic);
-    const float wear = c.traffic * (0.7F + 0.3F * length(c.heading));
-    s.baseColor *= wet.darken * (1.0F - 0.22F * wear - 0.36F * saturate(imprint.x * 100.0F)
+    s.baseColor *= wet.darken * (1.0F - 0.36F * saturate(imprint.x * 100.0F)
                                  + 0.14F * saturate(imprint.y * 150.0F));
     const float pool = saturate(c.puddle / 0.02F);
     s.specular = lerp(s.specular, 0.25F, pool);
     s.baseColor *= 1.0F - 0.18F * pool;
-    s.roughness = lerp(max(0.04F, s.roughness * (1.0F - 0.35F * wear - 0.2F * c.compaction)), lerp(0.08F, 0.025F, pool), wet.gloss);
+    s.roughness = lerp(max(0.04F, s.roughness * (1.0F - 0.2F * c.compaction)), lerp(0.08F, 0.025F, pool), wet.gloss);
 }
 #endif

@@ -227,6 +227,8 @@ private:
         CharacterControllerState state{};
         CharacterInput input{};
         CharacterMoveTelemetry telemetry{};
+        float strideMeters{};
+        bool rightFoot{};
     };
     struct TriggerRecord {
         TriggerVolumeDesc desc{};

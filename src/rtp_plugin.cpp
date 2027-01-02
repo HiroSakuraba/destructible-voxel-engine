@@ -1,4 +1,5 @@
 #include "dve/rtp_plugin.hpp"
+#include "dve/rtp_resident.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -611,6 +612,15 @@ void RtpPlugin::setColliders(std::vector<RtpCollider> colliders) {
 void RtpPlugin::triggerImpact(Float3 worldPosition, float radiusMeters) {
     if (!simulation_ || !(radiusMeters > 0.0F)) return;
     if (pendingImpacts_.size() < 16U) pendingImpacts_.push_back({worldPosition, radiusMeters});
+}
+
+void RtpPlugin::describeResident(ResidentInputs& input) const {
+    if(!simulation_) return;
+    input.grid=simulation_->fluid.settings;
+    input.radius=simulation_->emitterRadius;
+    input.turbulence=simulation_->turbulence;
+    input.solid.assign(sceneSolids_.begin(),sceneSolids_.end());
+    input.solid.resize(simulation_->fluid.density.size());
 }
 
 void RtpPlugin::restart() {

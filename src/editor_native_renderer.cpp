@@ -3258,7 +3258,9 @@ void render_native_editor(const IEditorCanvas& painter, NativeEditorController& 
     const EditorColor border = highContrast ? rgb(255,255,255) : light ? rgb(130,140,154) : rgb(76,83,96);
     const EditorColor text = highContrast || !light ? rgb(235,238,244) : rgb(25,32,44);
     const EditorColor muted = highContrast ? rgb(210,210,210) : light ? rgb(78,89,105) : rgb(160,168,181);
-    const EditorColor accent = rgb(64,147,255);
+    const auto vision = std::get<std::string>(controller.workspace().settings().value("accessibility.color_vision"));
+    const EditorColor accent = vision=="tritanopia" ? rgb(255,127,156)
+        : vision=="protanopia" ? rgb(95,205,255) : vision=="deuteranopia" ? rgb(255,186,68) : rgb(64,147,255);
 
     painter.fill({0,0,width,height}, background);
     const NativeEditorLayout& layout = controller.layout();

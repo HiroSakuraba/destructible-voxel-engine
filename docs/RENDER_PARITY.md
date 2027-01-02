@@ -46,6 +46,19 @@ rate target. A missing backend or device is an error.
 | 8. Optics | Pending | Spectral transport, advanced caustics and polarization |
 | 9. Regression | DVE CPU and Vulkan BSDF checks, Cycles CPU and oneAPI optical fixtures | Shared scene image baselines across all renderers and profiles, moving sequences and temporal stability |
 
+## Intel XeSS goal
+
+The Windows Vulkan player now supports optional XeSS Super Resolution for
+Realtime and Cinematic. It requests input dimensions from Intel's SDK,
+supplies depth, camera and animated motion, and reconstructs before HUD
+drawing. Captures use the full output dimensions.
+
+Arc B580 checks covered native AA, all six upscaling modes, a missing DLL,
+the original AA path, camera changes and output resizing. Longer sequences,
+windowed presentation, responsive masks and other GPUs still need testing.
+Frame generation and Xe Low Latency are separate SDK components.
+See [the integration notes](XESS.md) for build and validation commands.
+
 ## Verification
 
 Run the CPU material suite and require Vulkan on a Vulkan host. Run the

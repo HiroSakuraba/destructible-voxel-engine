@@ -201,6 +201,7 @@ inline constexpr Format FormatR8G8B8A8Unorm = 37;
 inline constexpr Format FormatR8G8B8A8Srgb = 43;
 inline constexpr Format FormatB8G8R8A8Unorm = 44;
 inline constexpr Format FormatR16G16Uint = 81;
+inline constexpr Format FormatR16G16Sfloat = 83;
 inline constexpr Format FormatR16G16B16A16Sfloat = 97;
 inline constexpr Format FormatR32Uint = 98;
 inline constexpr Format FormatR32Sint = 99;

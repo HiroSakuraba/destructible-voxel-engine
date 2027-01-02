@@ -208,6 +208,8 @@ window / rendering
   --render-size WxH         CPU render resolution (default 480x270 x settings renderScale)
   --render-scale f          render at window size x f instead of a fixed size
   --threads N               CPU render threads (0 = all cores, default)
+  --xess MODE               Vulkan XeSS-SR, off (default), aa, ultra-quality-plus,
+                            ultra-quality, quality, balanced, performance or ultra-performance
   --render-profile realtime|cinematic|movie|reference
                             choose defaults for the active scene, explicit flags win
   --print-render-settings   show player overrides and exit before opening a scene
@@ -444,6 +446,7 @@ struct Options {
     bool qualityGiven{};
     const RenderProfile* profile{};
     bool printRenderSettings{};
+    std::string xess{"off"};
     std::string skyOverride;        // "" (scene), colors | physical
     std::optional<RenderEnvironment::LightKind> light;
     std::optional<RenderEnvironment::Sight> sight;
@@ -549,6 +552,11 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
             if (!(v = value()) || !parse_cpu_render_quality(*v, options.quality))
                 return bad("--quality must be fast, balanced or reference");
             options.qualityGiven = true;
+        } else if (argument == "--xess") {
+            if (!(v=value()) || (*v!="off" && *v!="aa" && *v!="ultra-quality-plus" &&
+                *v!="ultra-quality" && *v!="quality" && *v!="balanced" &&
+                *v!="performance" && *v!="ultra-performance")) return bad("Invalid --xess mode");
+            options.xess=*v;
         } else if (argument == "--render-profile") {
             if (!(v=value()) || !(options.profile=find_render_profile(*v)))
                 return bad("--render-profile must be realtime, cinematic, movie or reference");
@@ -922,7 +930,15 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
             return bad("unknown argument '" + argument + "'");
         }
     }
-    if (renderer.empty()) renderer=options.profile ? options.profile->renderer : "cpu";
+    if (renderer.empty()) renderer=options.profile ? options.profile->renderer :
+                                   (options.xess!="off" ? "vulkan" : "cpu");
+    if (options.xess!="off") {
+        if (renderer!="vulkan") return bad("--xess requires Vulkan");
+        if (options.antiAliasing==false || options.still || (!options.denoise.empty() && options.denoise!="off"))
+            return bad("XeSS replaces temporal AA and denoising. Remove --aa off, --still or --denoise");
+        options.antiAliasing=true;
+        options.denoise="off";
+    }
     options.vulkan=renderer=="vulkan";
     options.raysynapse=renderer=="raysynapse";
     options.cycles=renderer=="cycles";
@@ -1153,7 +1169,7 @@ int run(int argc, char** argv, rainbow::Trial* trial = nullptr) {
                  <<" samples="<<(samples ? std::to_string(*samples) : "scene")
                  <<" bounces="<<(depth ? std::to_string(*depth) : "scene")
                  <<" denoise="<<(options.denoise.empty() ? "default" : options.denoise)
-                 <<" aa="<<(options.antiAliasing ? (*options.antiAliasing ? "on" : "off") : "default")<<'\n';
+                 <<" xess="<<options.xess<<" aa="<<(options.antiAliasing ? (*options.antiAliasing ? "on" : "off") : "default")<<'\n';
         return kExitOk;
     }
     const bool deterministic = options.frames.has_value();
@@ -1492,6 +1508,7 @@ int run(int argc, char** argv, rainbow::Trial* trial = nullptr) {
                 return kExitRuntimeError;
             }
         }
+        vulkanOptions.xess=options.xess;
         vulkanOptions.temporalAntiAliasing = options.antiAliasing.value_or(plants != nullptr);
         // An explicit --aa wins over the denoise choice; otherwise the
         // denoise choice implies frame mixing on (or off).

@@ -36,6 +36,7 @@ std::size_t texture_pixel_bytes(TextureFormat format) noexcept {
     case TextureFormat::RGBA32Float:
     case TextureFormat::RGBA32Sint: return 16U;
     case TextureFormat::RGBA16Float: return 8U;
+    case TextureFormat::RG16Float:
     case TextureFormat::RG16Uint: return 4U;
     case TextureFormat::BC1RGBAUnorm:
     case TextureFormat::BC1RGBASrgb:

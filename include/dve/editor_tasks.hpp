@@ -58,6 +58,7 @@ public:
     void wait_idle();
 private:
     struct Job;
+    void stop_workers() noexcept;
     void worker_loop();
     std::size_t maximumQueued_{};
     std::size_t maximumCompleted_{};

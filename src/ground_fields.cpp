@@ -2,6 +2,7 @@
 #include "dve/ground_fields.hpp"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -486,7 +487,10 @@ float standing_water(const GroundWorld& world, const GroundPage& page, Int3 v, f
         const auto grid = build_puddle_grid(world, page.key.objectId, {origin.x-apron,0,origin.z-apron},
                                              width,width,origin.y-4,origin.y+11);
         const auto basins = find_puddle_basins(grid);
-        auto& columns = page.drainage.emplace();
+        // Clang + libstdc++ rejects optional<array<T,N>>::emplace() because
+        // is_constructible_v<array<T,N>> is false in this standard library.
+        page.drainage = std::array<GroundPage::Drainage, 64>{};
+        auto& columns = *page.drainage;
         for (int z = 0; z < 8; ++z) {
             for (int x = 0; x < 8; ++x) {
                 const int column = (z+apron)*width + x+apron;

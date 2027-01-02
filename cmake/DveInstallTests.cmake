@@ -23,7 +23,7 @@ endif()
 # sanitizer runtimes (libasan, libubsan) and pull in extra shared libraries, which the
 # notices, install-tree and packaging checks below rightly flag as unlisted bundled libraries.
 # Those checks run in the non-sanitized CI presets, so they are not registered here.
-if(DVE_ENABLE_SANITIZERS)
+if(DVE_SANITIZERS_ACTIVE OR DVE_ENABLE_SANITIZERS OR DVE_ENABLE_TSAN)
     message(STATUS "DVE: sanitizer build, skipping the notices, install-tree and packaging tests")
     return()
 endif()

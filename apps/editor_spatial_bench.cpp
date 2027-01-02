@@ -9,6 +9,14 @@
 #include <random>
 #include <vector>
 namespace { std::atomic<std::size_t> allocations{}; }
+#if defined(__SANITIZE_THREAD__)
+#define DVE_BENCH_TSAN 1
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#define DVE_BENCH_TSAN 1
+#endif
+#endif
+#if !defined(DVE_BENCH_TSAN)
 void* operator new(std::size_t n) {
     allocations.fetch_add(1, std::memory_order_relaxed);
     if (void* p = std::malloc(n ? n : 1)) return p;
@@ -16,6 +24,7 @@ void* operator new(std::size_t n) {
 }
 void operator delete(void* p) noexcept { std::free(p); }
 void operator delete(void* p, std::size_t) noexcept { std::free(p); }
+#endif
 int main() {
     using namespace dve;
     using namespace dve::editor;

@@ -5,6 +5,7 @@
 #include "dve/audio/steam_audio.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -12,6 +13,8 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
+#include <stdexcept>
 #include <span>
 #include <string>
 #include <thread>
@@ -80,6 +83,15 @@ void test_assets(const std::filesystem::path& temp) {
     require(readFrames > 0, "stream worker did not publish frames");
     require(std::any_of(output.begin(), output.end(), [](float value) { return std::abs(value) > 1.0e-4F; }),
             "stream output was silent");
+
+    // Keep reading while the decoder discards queued samples on rewind.
+    // TSan checks that a reset never frees slots still being copied.
+    for (int i = 0; i < 256; ++i) {
+        stream.request_rewind();
+        const auto frames = stream.read(output.data(), output.size());
+        require(frames <= output.size(), "stream read exceeded the output buffer");
+        std::this_thread::sleep_for(std::chrono::microseconds(100));
+    }
 
     dve::audio::AudioMixer mixer(48000);
     const dve::audio::StreamSampleId streamId = mixer.register_streamed_sample(streamed, 4096, &error);
@@ -361,6 +373,35 @@ void test_steam_contract_and_mixer_controls() {
             "callback profiler did not record render calls");
 }
 
+void test_stream_ring_reset_races_reader() {
+    // A reader that starts while reset() publishes the new cursor must not
+    // resurrect discarded frames or move the cursor backward: once the
+    // reader stops, a reset ring stays empty until the next write.
+    for (int round = 0; round < 200; ++round) {
+        dve::audio::AudioStreamRing ring(1, 64);
+        std::array<float, 64> input{};
+        input.fill(1.0F);
+        require(ring.write(input) == input.size(), "ring rejected a full write");
+        std::atomic<bool> stop{false};
+        std::thread reader([&] {
+            std::array<float, 16> output{};
+            while (!stop.load(std::memory_order_relaxed)) {
+                const std::size_t frames = ring.read(output);
+                require(frames <= output.size(), "ring read exceeded the output buffer");
+            }
+        });
+        ring.reset();
+        stop.store(true, std::memory_order_relaxed);
+        reader.join();
+        require(ring.available_read_frames() == 0, "reset ring resurrected discarded frames");
+        std::array<float, 4> fresh{2.0F, 3.0F, 4.0F, 5.0F};
+        require(ring.write(fresh) == fresh.size(), "ring rejected write after reset");
+        std::array<float, 4> output{};
+        require(ring.read(output) == output.size() && output == fresh,
+                "ring returned stale frames after reset");
+    }
+}
+
 } // namespace
 
 int main() {
@@ -368,6 +409,14 @@ int main() {
     std::filesystem::remove_all(temp);
     std::filesystem::create_directories(temp);
     test_assets(temp);
+    try {
+        // Multiplying this frame count by two channels would wrap to zero.
+        dve::audio::AudioStreamRing huge(2, std::numeric_limits<std::size_t>::max() / 2 + 1);
+        require(false, "stream ring accepted an overflowing capacity");
+    } catch (const std::length_error&) {
+        // Rejected before allocation.
+    }
+    test_stream_ring_reset_races_reader();
     test_event_assets(temp);
     test_destruction_runtime();
     test_destruction_ingress();

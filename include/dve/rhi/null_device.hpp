@@ -133,10 +133,12 @@ public:
     [[nodiscard]] bool fence_complete(FenceHandle fence) const noexcept override;
     bool wait(FenceHandle fence, std::string* error = nullptr) override;
     void wait_idle() noexcept override;
+    void before_reuse() noexcept override;
 
     void simulate_device_loss(std::string reason);
     // Test observability: number of wait_idle() calls (frames are fenced asynchronously on real devices).
     [[nodiscard]] std::uint64_t wait_idle_calls() const noexcept { return waitIdleCalls_; }
+    [[nodiscard]] std::uint64_t before_reuse_calls() const noexcept { return beforeReuseCalls_; }
 
 private:
     struct BufferSlot {
@@ -252,6 +254,7 @@ private:
     std::uint64_t nextFence_{1};
     std::uint64_t completedFence_{};
     std::uint64_t waitIdleCalls_{};
+    std::uint64_t beforeReuseCalls_{};
     std::uint64_t syntheticTimestamp_{1000};
 };
 

@@ -75,7 +75,8 @@ image and emitter counts and active volumes. Use `--frame-times times.csv`
 and a fixed simulation step. Compare the same scene and frame count across
 runs. Report the first frame separately from the median of subsequent frames.
 
-Set one variable to `0` per run to isolate its cost. All four default to on.
+Set one variable to `0` per run to isolate its cost. All four default to on;
+any value other than `1` or `0` is rejected rather than guessed at.
 
 | Variable | Effect when disabled |
 | --- | --- |

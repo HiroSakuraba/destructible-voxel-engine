@@ -32,7 +32,25 @@ float3 slotUV(float3 uvw) { return uvw*float3(1,2,1); }
 #define gGrow frame.inverseSun.y
 #define gAbove float4(frame.inverseSun.z.xy,0,0)
 #define gRainGrid float4(0,0,frame.inverseSun.z.zw)
-#define gStorms float4(0,0,0,0)
+// Where the two Anvil storms stand, derived from the weather seed in
+// gCloudPlace.w. This mirrors cloud_storms() and its Dice in
+// src/player/cloud_shapes.cpp call for call; keep the two in step.
+uint stormMixed(uint v) { v ^= v >> 16; v *= 0x7FEB352Du; v ^= v >> 15; v *= 0x846CA68Bu; return v ^ (v >> 16); }
+float4 cloudStorms() {
+    uint seed = uint(gCloudPlace.w);
+    if (seed == 0) return float4(1.0, -11.5, -11.8, 1.5);
+    uint state = stormMixed(seed * 0x9E3779B1u + 97u);
+    float roll[5];
+    float2 range[5] = {float2(0, 6.2832), float2(0, 1), float2(1.45, 2.1), float2(10.6, 11.6), float2(10.4, 11.8)};
+    for (int i = 0; i < 5; ++i) {
+        state = stormMixed(state + 0x9E3779B9u);
+        roll[i] = range[i].x + (range[i].y - range[i].x) * (float(state >> 8) / 16777216.0);
+    }
+    float a = roll[0];
+    float b = a + (roll[1] < 0.5 ? -1.0 : 1.0) * roll[2];
+    return float4(roll[3] * cos(a), roll[3] * sin(a), roll[4] * cos(b), roll[4] * sin(b));
+}
+#define gStorms cloudStorms()
 #include "common/player_weather.hlsli"
 
 float3 atmosphere(float3 direction,float2 pixel) {

@@ -5,6 +5,7 @@
 #include <span>
 #include <vector>
 
+#include "env_switch.hpp"
 #include "player_shader_blobs.hpp"
 
 namespace dve::player {
@@ -52,18 +53,30 @@ bool EffectsPass::resize(std::uint32_t width, std::uint32_t height, std::string*
 }
 
 bool EffectsPass::uses_transport(bool direct, bool indirect) {
-    const auto* mode=std::getenv("DVE_TRANSPORT");
-    return direct || (indirect && mode && *mode);
+    // Strict mask parsing: garbage values count as unset, not as a path.
+    return direct || (indirect && transport_env_flags().has_value());
 }
 
 bool EffectsPass::record(const EffectsFrame& frame, std::string* error) {
     using rhi::ResourceState;
-    const char* mode = std::getenv("DVE_TRANSPORT");
-    if (frame.scene && uses_transport(frame.directPaths, frame.constants.viewport[2] > 0)) {
-        unsigned flags=mode && *mode ? static_cast<unsigned>(std::strtoul(mode,nullptr,0)) : 0U;
+    const auto mode = transport_env_flags();
+    // The direct path is on by default, so a build without the transport
+    // shaders must fall back to the raster effects shader, not fail.
+    const bool transportBlob = !shader_blobs::player_transport_cs().empty() &&
+                               !shader_blobs::player_transport_ps().empty() &&
+                               !shader_blobs::player_present_vs().empty();
+    if (frame.scene && transportBlob &&
+        (frame.directPaths || (mode && frame.constants.viewport[2] > 0))) {
+        unsigned flags = mode.value_or(0U);
+        // Direct paths keep the filter bits; the GI probe bit needs
+        // indirect paths and is dropped here.
         if (frame.directPaths) flags=(flags & (1U|2U|4U|8U|2048U|16384U|32768U)) | 8192U;
-        return transport_.record(frame, flags, error);
+        lastTransportFlags_ = flags;
+        const bool recorded = transport_.record(frame, flags, error);
+        if (!recorded) lastTransportFlags_ = 0U;
+        return recorded;
     }
+    lastTransportFlags_ = 0U;
     auto& pipeline = pipelines_[(frame.hybrid ? 2U : 0U) + (frame.worn ? 1U : 0U)];
     if (!pipeline) {
         constexpr auto fragment = rhi::ShaderStage::Fragment;

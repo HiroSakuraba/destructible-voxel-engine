@@ -3,6 +3,7 @@
 #include <array>
 #include <algorithm>
 #include <cmath>
+#include <optional>
 
 namespace dve::player {
 // A lamp as shaders/live_ibl_material_ps.hlsl reads it: place and strength, way and cone, colour and reach.
@@ -17,5 +18,13 @@ inline std::array<float, 12> lamp_rows(const RenderEnvironment::Lamp& l, Float3 
     }
     pitch = std::clamp(pitch, -1.5707F, 1.5707F);
     return {at.x, at.y, at.z, l.strength, std::sin(yaw) * std::cos(pitch), std::sin(pitch), -std::cos(yaw) * std::cos(pitch), l.coneDegrees >= 179.0F ? -1.0F : std::cos(l.coneDegrees * d), l.color.x, l.color.y, l.color.z, std::max(l.reachMeters, 0.05F)};
+}
+// Full spot angle for a lamp row's cos(cone half-angle), or nothing for the
+// omni sentinel (exactly -1, cone >= 179 degrees). A wide cone past 90
+// degrees has cos <= 0 but is still a spot; spot angles stop at a
+// hemisphere, so clamp there instead of collapsing the lamp to a point.
+inline std::optional<float> lamp_spot_angle(float cosCone) noexcept {
+    if (!(cosCone > -1.0F)) return std::nullopt;
+    return 2.0F * std::acos(std::clamp(cosCone, 0.0F, 1.0F));
 }
 } // namespace dve::player

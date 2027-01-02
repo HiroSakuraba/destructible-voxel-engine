@@ -294,6 +294,12 @@ struct TextureFormatCapabilities {
     bool storageAtomic{};
     bool renderTarget{};
     bool depthStencil{};
+    // Sampled with a linear filter (Vulkan SAMPLED_IMAGE_FILTER_LINEAR);
+    // optional for FP32 formats even where plain sampling works.
+    bool linearFilter{};
+    // Blended into as a colour attachment (COLOR_ATTACHMENT_BLEND), likewise
+    // optional for FP32 formats.
+    bool blend{};
 };
 
 struct BufferDesc {

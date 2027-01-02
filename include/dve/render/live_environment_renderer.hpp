@@ -356,6 +356,7 @@ struct LiveEnvironmentFrameStats {
     std::uint64_t dynamicShadowDraws{};
     std::uint64_t staticShadowDrawsSkipped{};
     std::uint64_t hiddenSubmeshes{};    // skipHidden: seen by neither the camera nor a shadow map
+    std::uint64_t hizCandidates{}, hizRejected{}, hizRecovered{};   // GPU culling, stats env only
     std::uint32_t shadowMapsKept{};
     std::uint64_t shadowDepthRegionsCleared{};
     std::uint64_t staticAtlasPasses{};

@@ -1,4 +1,5 @@
 #include "effects_scene.hpp"
+#include "env_switch.hpp"
 #include "polygon_clusters.hpp"
 
 #include <algorithm>
@@ -166,7 +167,7 @@ std::vector<std::uint32_t> build_tree(std::span<const Box> boxes, std::vector<Ef
         }
         nodes.insert(nodes.end(), b.grids.begin(), b.grids.end());
     }
-    if (hybrid && std::getenv("DVE_PATH_BENCH_DIR"))
+    if (hybrid && env_nonempty("DVE_PATH_BENCH_DIR"))
         std::fprintf(stderr, "voxel faces=%zu surface grids=%zu\n", boxes.size(), b.grids.size());
     return std::move(b.order);
 }
@@ -341,7 +342,7 @@ const EffectsScene::Tree& EffectsScene::tree(const EffectsInstance& in, std::uin
     }
     if (meshlets && !order.empty()) {
         pack_meshlets(t, asset, bends, budget.vertices, budget.triangles);
-        if (std::getenv("DVE_PATH_BENCH_DIR"))
+        if (env_nonempty("DVE_PATH_BENCH_DIR"))
             std::fprintf(stderr, "meshlets=%u faces=%zu vertices=%zu animated=%u\n",
                          t.meshlets, order.size(), t.corners.size(), bends ? 1U : 0U);
     }

@@ -1,7 +1,9 @@
 # Measuring rendering precision
 
 Vulkan selects **Detail** for `--quality reference` on devices supporting
-sampled FP32 render targets. It keeps temporal AA history and cloud textures
+sampled FP32 render targets with linear filtering and colour-attachment
+blending (both optional Vulkan format features for RGBA32F; without them
+Detail keeps FP16 storage). It keeps temporal AA history and cloud textures
 in FP32 to reduce visible errors on moving edges and in the sky. External
 denoisers keep their required FP16 history upload. Fast and balanced modes
 retain FP16 for all six groups. Shader arithmetic stays FP32 by default.
@@ -54,7 +56,8 @@ Circuit project. The optional last switch includes native arithmetic.
 ./tests/player/precision_smoke.ps1 -Player "$prefix/bin/dve_player.exe" -Output "$prefix/precision" -NativeHalf
 ```
 
-Each isolation run selects FP32 for all groups except the one under test.
+The script runs eleven configurations, twelve with `-NativeHalf`. Each
+isolation run selects FP32 for all groups except the one under test.
 The script also captures the reference, default and higher-detail settings.
 Compare captures with the reference and with an unmodified player. Include
 consecutive frames when evaluating temporal errors. Use several orders for

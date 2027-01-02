@@ -36,12 +36,18 @@ while IFS=$'\t' read -r file stage entry profile; do
             ;;
     esac
     # glslang's HLSL front end knows no ray queries: DXC checks those, where there is one.
-    if [ "${profile##*_6_}" -ge 5 ] 2>/dev/null; then
+    # The native-FP16 GI filter is likewise DXC-only in the build (ps_6_2 with
+    # -enable-16bit-types, see CMakeLists.txt), so validate it the same way.
+    dxc_flags=()
+    if [ "$file" = "player_gi_half_ps.hlsl" ]; then
+        dxc_flags=(-enable-16bit-types)
+    fi
+    if [ "${profile##*_6_}" -ge 5 ] 2>/dev/null || [ "${#dxc_flags[@]}" -gt 0 ]; then
         if ! command -v dxc >/dev/null 2>&1; then
             echo "SKIP: $file needs dxc ($profile)"
         else
             checked=$((checked + 1))
-            if ! output=$(dxc -spirv -fspv-target-env=vulkan1.2 -fvk-use-dx-layout -T "$profile" -E "$entry" -I "$SHADER_DIR" "$SHADER_DIR/$file" 2>&1 >/dev/null) || [ -n "$output" ]; then
+            if ! output=$(dxc -spirv -fspv-target-env=vulkan1.2 -fvk-use-dx-layout -T "$profile" -E "$entry" -I "$SHADER_DIR" "${dxc_flags[@]}" "$SHADER_DIR/$file" 2>&1 >/dev/null) || [ -n "$output" ]; then
                 echo "FAIL: $file"
                 echo "$output"
                 failures=$((failures + 1))

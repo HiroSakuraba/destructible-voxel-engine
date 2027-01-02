@@ -128,11 +128,11 @@ std::vector<TextureFormat> resolved_color_formats(const GraphicsPipelineDesc& de
 }
 
 TextureFormatCapabilities NullDevice::texture_format_capabilities(TextureFormat format) const noexcept {
-    if (is_depth_format(format)) return {false, false, false, false, true};
+    if (is_depth_format(format)) return {false, false, false, false, true, false, false};
     if (is_block_compressed(format) || format == TextureFormat::RGBA8Srgb)
-        return {true, false, false, false, false};
+        return {true, false, false, false, false, true, false};
     const bool integerAtomic = format == TextureFormat::R32Uint || format == TextureFormat::R32Sint;
-    return {true, true, integerAtomic, true, false};
+    return {true, true, integerAtomic, true, false, true, true};
 }
 
 NullDevice::NullDevice() {
@@ -1073,6 +1073,7 @@ bool NullDevice::wait(FenceHandle fence, std::string* error) {
     completedFence_ = std::max(completedFence_, fence.value); return true;
 }
 void NullDevice::wait_idle() noexcept { ++waitIdleCalls_; completedFence_ = nextFence_ > 0U ? nextFence_ - 1U : 0U; }
+void NullDevice::before_reuse() noexcept { ++beforeReuseCalls_; wait_idle(); }
 void NullDevice::simulate_device_loss(std::string reason) {
     status_ = DeviceStatus::Lost; lossReason_ = reason.empty() ? "simulated device loss" : std::move(reason);
 }

@@ -8,6 +8,7 @@
 #include "dve/render/polygon_lod.hpp"
 #include "dve/player/vulkan_player_renderer.hpp"
 #include "effects_scene.hpp"
+#include "env_switch.hpp"
 #include "effects_pass.hpp"
 #include "finish_pass.hpp"
 #include "cloud_formation.hpp"
@@ -497,9 +498,17 @@ struct Precision {
             }
             if (end == std::string_view::npos) break;
             list.remove_prefix(end+1);
+            if (list.empty()) {
+                set_error(error, "DVE_FP32 expects all, none or a list of hdr,raw,history,taa,clouds,sky");
+                return false;
+            }
         }
-        const auto* v = std::getenv("DVE_FP16_MATH");
-        halfMath = v && std::strcmp(v,"1")==0;
+        bool valid = true;
+        halfMath = env_toggle("DVE_FP16_MATH", false, &valid);
+        if (!valid) {
+            set_error(error, "DVE_FP16_MATH expects 1 or 0");
+            return false;
+        }
         return true;
     }
     static unsigned bits(Format f) { return f==Format::RGBA32Float ? 32U : 16U; }
@@ -637,19 +646,24 @@ public:
             return false;
         }
         // A non-empty override is a complete selection, even at reference quality.
+        // FP32 clouds/TAA are sampled with the default linear sampler and the
+        // fading-cloud pass blends into the clouds target; linear filtering and
+        // colour-attachment blending are optional Vulkan format features for
+        // RGBA32Float, so both belong in the capability gate.
         const char* list = std::getenv("DVE_FP32");
         if ((!list || !*list) && options_.quality == CpuRenderQuality::Reference) {
             const auto features = device_->texture_format_capabilities(rhi::TextureFormat::RGBA32Float);
-            if (features.sampled && features.renderTarget) {
+            if (features.sampled && features.renderTarget && features.linearFilter && features.blend) {
                 precision_.clouds = rhi::TextureFormat::RGBA32Float;
                 // External denoisers upload an already packed FP16 history.
                 if (!options_.denoiser) precision_.taa = rhi::TextureFormat::RGBA32Float;
-            } else if (std::getenv("DVE_RENDER_AUDIT")) {
+            } else if (env_is_one("DVE_RENDER_AUDIT")) {
                 std::fprintf(stderr, "Detail unavailable on this device, keeping FP16 storage\n");
             }
         } else if (list && *list && std::strcmp(list,"none") != 0) {
             const auto features = device_->texture_format_capabilities(rhi::TextureFormat::RGBA32Float);
-            if (!features.sampled || !features.renderTarget ||
+            if (!features.sampled || !features.renderTarget || !features.linearFilter ||
+                (precision_.clouds == rhi::TextureFormat::RGBA32Float && !features.blend) ||
                 (precision_.hdr == rhi::TextureFormat::RGBA32Float && !features.storage)) {
                 set_error(error, "Device lacks the selected FP32 reference texture capabilities");
                 return false;
@@ -666,7 +680,7 @@ public:
                 return false;
             }
         }
-        if (std::getenv("DVE_RENDER_AUDIT")) {
+        if (env_is_one("DVE_RENDER_AUDIT")) {
             const auto& p = precision_;
             std::fprintf(stderr, "precision device=%s hdr=%u raw=%u history=%u taa=%u clouds=%u sky=%u math=%u\n",
                 caps.adapterName.c_str(), p.bits(p.hdr), p.bits(p.raw), p.bits(p.history),
@@ -878,7 +892,26 @@ public:
 
     [[nodiscard]] std::string_view name() const noexcept override { return "vulkan"; }
     PlayerBenchmarkInfo benchmark_info() const override {
-        return {device_->capabilities().adapterName, traced_.on, bool(rayShadows_), usedHiZ_, usedDirectXMesh_};
+        PlayerBenchmarkInfo info;
+        info.adapter = device_->capabilities().adapterName;
+        info.paths = traced_.on;
+        info.rayShadows = usedRayShadows_;
+        info.hiz = usedHiZ_;
+        info.directXMesh = usedDirectXMesh_;
+        // Clusters actually built, not merely requested: polygon meshlets
+        // for the raster presets, effects-scene meshlets for traced ones.
+        info.clusters = effectsScene_.meshlet_count() > 0U ||
+            std::any_of(polygonMeshes_.begin(), polygonMeshes_.end(),
+                        [](const auto& entry) {
+                            return std::any_of(entry.second.meshlets.begin(),
+                                               entry.second.meshlets.end(),
+                                               [](const auto& part) { return !part.empty(); });
+                        });
+        info.transport = stats_.transportFlags;
+        info.bounces = stats_.transportBounces;
+        info.autoCulling = autoCullingDecided_;
+        info.autoGi = autoGiDecided_;
+        return info;
     }
     void set_trace(bool on) override { traceFrames_ = traceFrames_ || on; }
 
@@ -1207,7 +1240,7 @@ public:
         if (!hdr_) { set_error(error, "renderer has no size; call resize() first"); return false; }
         const auto start = Clock::now();
         stats_ = {};
-        const bool audit=traceFrames_ && std::getenv("DVE_CPU_PROFILE")!=nullptr;
+        const bool audit=traceFrames_ && env_is_one("DVE_CPU_PROFILE");
         const auto sample=[&](){ return audit ? milliseconds_since(start) : 0.; };
         const std::uint64_t uploadedBefore = device_->statistics().uploadedBytes, submittedBefore = device_->statistics().commandListsSubmitted;
         ++frameIndex_;
@@ -1336,6 +1369,8 @@ public:
             if (!mesh) return false;
             const auto* asset = mesh->bound ? mesh->bound.get() : entry.prototype;
             render::LivePolygonDraw draw{mesh->mirror.get(), asset, 1U};
+            draw.meshlets = mesh->meshlets;
+            draw.reorderedMeshlets = mesh->reordered;
             draw.objectToWorld = rigid_matrix(entry.transform);
             for (std::size_t i = 0; i < 3; ++i) {
                 draw.objectToWorld[i] *= entry.scale.x;
@@ -1613,8 +1648,9 @@ public:
                 RayShadowFrame s; s.cameraPosition = camera.position; s.pixelsPerMeter = 0.5F * static_cast<float>(height_) / std::tan(std::clamp(view.camera.verticalFieldOfViewRadians, 1.0e-3F, 3.1F) * 0.5F);
                 s.draws = draws_; s.depth = depth_; s.depthView = depthView_; s.sampler = depthSampler_; s.screenConstants = aoConstants_; s.screenConstantBytes = 512U; s.triangleIndices = triangleIndices_; s.width = width_; s.height = height_; s.rays = environment.shadowRays; s.lights = exactLights;
                 if (!rayShadows_->record(view, s, error)) return stage_failed("ray-traced shadows", error);
+                usedRayShadows_ = true;
                 f.exact = rayShadows_->view();
-                if (frameIndex_==1 && std::getenv("DVE_RENDER_AUDIT"))
+                if (frameIndex_==1 && env_is_one("DVE_RENDER_AUDIT"))
                     std::fprintf(stderr,"vulkan ray shadow pass active on %s\n",device_->capabilities().adapterName.c_str());
             } else rayShadows_.reset();
             if (!screenShadows_->record(view, f, error)) return stage_failed("screen shadows", error);
@@ -1701,16 +1737,20 @@ public:
         }
         const bool gpuTs = gpu_timestamps_enabled();
         const bool automatic=automaticVisibility() && options_.skipHidden && !traced_.on;
-        const char* hiz = std::getenv("DVE_GPU_CULL");
+        bool hizWanted=env_is_one("DVE_GPU_CULL");
         if (automatic) {
             const auto& caps=device_->capabilities();
             const auto mode=visibilitySelector_.select(width_,height_,frame.polygonDraws.size(),
-                caps.maxIndexedIndirectCount && caps.maxComputeInvocations>=256U,
+                caps.maxIndexedIndirectCount && caps.maxComputeInvocations>=256U &&
+                !shader_blobs::player_hiz_build_cs().empty() &&
+                !shader_blobs::player_cull_indirect_cs().empty(),
                 std::any_of(frame.polygonDraws.begin(),frame.polygonDraws.end(),
                     [](const auto& d){return !d.meshlets.empty();}));
             frame.skipHidden=mode!=VisibilitySelector::Direct;
-            if (mode<VisibilitySelector::HiZ) hiz=nullptr;
+            hizWanted=mode>=VisibilitySelector::HiZ;
             if (mode==VisibilitySelector::HiZ) {
+                // Per-frame draw copies only; the cached meshlets stay for
+                // the Meshlets trial and a Meshlets winner.
                 auto& items=onlyMoving ? movingDraws_ : draws_;
                 for (auto& draw : items) { draw.meshlets={}; draw.reorderedMeshlets=false; }
             }
@@ -1719,11 +1759,19 @@ public:
         frame.measureGpuTimestamps = gpuTs || (automatic && visibilitySelector_.probing());
         // The final timestamped command on this graphics queue covers the
         // preceding scene, transport and cloud submissions. Keep the timing
-        // slots distinct so the CPU can record ahead of the GPU.
-        frame.deferMainTiming = gpuTs && traced_.on && camera_transport() && device_->capabilities().timestampQueries;
+        // slots distinct so the CPU can record ahead of the GPU. A GI probe
+        // (transport bit 65536) defers the same way even without the GPU
+        // timestamp display, so probing does not fence-wait every frame;
+        // record_effects still decides whether the probe actually runs.
+        const bool giProbe=(transport_env_flags().value_or(0U)&65536U)!=0U;
+        frame.deferMainTiming = (gpuTs || giProbe) && traced_.on && camera_transport() && device_->capabilities().timestampQueries;
         rhi::FenceHandle transportDone{};
-        if (frame.skipHidden && !traced_.on && hiz && std::strcmp(hiz, "0") != 0 &&
-            device_->capabilities().maxIndexedIndirectCount) {
+        deferTimingResolve_=frame.deferMainTiming;
+        if (frame.skipHidden && !traced_.on && hizWanted &&
+            device_->capabilities().maxIndexedIndirectCount &&
+            device_->capabilities().maxComputeInvocations >= 256U &&
+            !shader_blobs::player_hiz_build_cs().empty() &&
+            !shader_blobs::player_cull_indirect_cs().empty()) {
             frame.hizBuildShader = shader_blobs::player_hiz_build_cs();
             frame.cullShader = shader_blobs::player_cull_indirect_cs();
             frame.hizSampler = depthSampler_;
@@ -1738,8 +1786,10 @@ public:
         if (automatic) {
             // Include CPU preparation and submission as well as GPU completion.
             const double cost=milliseconds_since(drawStart);
-            if (visibilitySelector_.record(cost, liveStats.cameraTests,liveStats.cameraRejects,
-                    liveStats.indirectTests,liveStats.indirectRejects) && std::getenv("DVE_RENDER_AUDIT")) {
+            const bool decided=visibilitySelector_.record(cost, liveStats.cameraTests,liveStats.cameraRejects,
+                    liveStats.indirectTests,liveStats.indirectRejects);
+            if (decided) autoCullingDecided_=true;
+            if (decided && env_is_one("DVE_RENDER_AUDIT")) {
                 std::fprintf(stderr,"auto culling selected=%s source=%s",VisibilitySelector::name(visibilitySelector_.winner()),
                              liveStats.gpuTimestampsValid ? "CPU+GPU" : "CPU");
                 for (auto mode : {VisibilitySelector::Direct,VisibilitySelector::Frustum,VisibilitySelector::HiZ,VisibilitySelector::Meshlets})
@@ -1857,16 +1907,27 @@ public:
             if (!drawnBolt) return stage_failed("lightning", error);
         }
         if (!record_finish(view, camera, error)) return stage_failed("water and bloom", error);
-        if (transportDone) {
-            std::array<std::uint64_t,2> sceneTicks{};
-            if (!device_->wait(transportDone,error) ||
-                !device_->resolve_timestamps(live_.timestampPool,0U,sceneTicks,error) ||
-                !resolve_timestamp_pair(0U,1U,stats_.gpu.effectsMs,error)) return false;
-            stats_.gpu.mainSceneMs=timestamp_delta_ms(sceneTicks[0],sceneTicks[1]);
-            stats_.gpu.valid=true;
+        if (transportDone || cloudTimingFence_) {
+            // Main-scene ticks exist only when the timestamp display asked
+            // for them; a probe-only deferral must not publish stale ones.
+            if (transportDone && !device_->wait(transportDone,error)) return false;
+            if (transportDone && gpuTs) {
+                std::array<std::uint64_t,2> sceneTicks{};
+                if (!device_->resolve_timestamps(live_.timestampPool,0U,sceneTicks,error)) return false;
+                stats_.gpu.mainSceneMs=timestamp_delta_ms(sceneTicks[0],sceneTicks[1]);
+                stats_.gpu.valid=true;
+            }
+            if (transportDone && !resolve_timestamp_pair(0U,1U,stats_.gpu.effectsMs,error)) return false;
+            if (cloudTimingFence_) {
+                if (!device_->wait(cloudTimingFence_,error) ||
+                    !resolve_timestamp_pair(28U,29U,stats_.gpu.cloudMs,error)) return false;
+                cloudTimingFence_={};
+                stats_.gpu.valid=true;
+            }
             recompute_gpu_total();
             if (pendingGiCost_) record_gi_cost();
         }
+        deferTimingResolve_=false;
         if (foliageDrawn_) {
             const FoliageStats& plants = foliage_->stats();
             stats_.vegetationCopies = plants.copies; stats_.vegetationTriangles = plants.triangles; stats_.vegetationShadowTriangles = plants.shadowTriangles;
@@ -1877,6 +1938,7 @@ public:
         stats_.polygons.submittedInstances = draws_.size();
         stats_.polygons.submittedTriangles = liveStats.materialTriangles;
         stats_.objectDraws = liveStats.materialDraws; stats_.shadowDraws = liveStats.shadowDraws; stats_.hiddenSurfaces = liveStats.hiddenSubmeshes;
+        stats_.hizCandidates = liveStats.hizCandidates; stats_.hizRejected = liveStats.hizRejected; stats_.hizRecovered = liveStats.hizRecovered;
         const rhi::DeviceStatistics now = device_->statistics();
         stats_.uploadedBytes = now.uploadedBytes - uploadedBefore; stats_.submissions = now.commandListsSubmitted - submittedBefore;
         stats_.renderMilliseconds = milliseconds_since(start);
@@ -2005,7 +2067,11 @@ public:
         c.shadow = {!shadows ? 0.0F : soft ? 2.0F : 1.0F, std::tan(e.shadowSoftnessRadians), soft ? samples : 1.0F,
                     e.shadowMode == ShadowMode::Contact ? e.contactShadowDistanceMeters : e.shadowMaxDistanceMeters};
         const std::uint32_t paths = std::clamp(e.pathTraceSamples, 1U, 256U), lamps = std::clamp(e.localLightSamples, 1U, 64U);
-        c.budget = {static_cast<float>(lamps), static_cast<float>(paths), static_cast<float>(f.directPaths ? e.pathTraceBounces : std::max(traced_.bounces, 1U)), e.pathTraceRoulette ? 1.0F : 0.0F};
+        // Scene/script values can exceed the validated bound (64); clamp like
+        // paths/lamps so one dispatch cannot run an unbounded bounce budget.
+        const std::uint32_t bounces = std::clamp(f.directPaths ? e.pathTraceBounces
+                                                               : std::max(traced_.bounces, 1U), 1U, 64U);
+        c.budget = {static_cast<float>(lamps), static_cast<float>(paths), static_cast<float>(bounces), e.pathTraceRoulette ? 1.0F : 0.0F};
         c.indirect = {traced_.bounces > 0U ? e.globalIlluminationIntensity : 0.0F, e.globalIlluminationMaxDistanceMeters, e.shadowBiasMeters, e.shadowMaxDistanceMeters};
         const bool cube = e.skyMode == SkyMode::Physical || e.studioLamps;
         c.sky = {e.skyColor.x, e.skyColor.y, e.skyColor.z, cube ? 1.0F : 0.0F};
@@ -2019,10 +2085,9 @@ public:
         f.hybrid = hybridPaths_;
         const double lampRays = traced_.lamps ? static_cast<double>(lamps) : 0.0;
         const double followed = traced_.cameraBounces > 0U ? static_cast<double>(paths) * std::min(traced_.cameraBounces, 6U) * (3.0 + lampRays) : 0.0;
-        const double rays = lampRays + (shadows ? c.shadow[2] + 1.0 : 0.0) + (traced_.bounces > 0U ? static_cast<double>(paths) * traced_.bounces * (2.0 + lampRays) : 0.0) + followed;
+        const double rays = lampRays + (shadows ? c.shadow[2] + 1.0 : 0.0) + ((traced_.bounces > 0U || f.directPaths) ? static_cast<double>(paths) * bounces * (2.0 + lampRays) : 0.0) + followed;
         f.tiles = static_cast<std::uint32_t>(std::ceil(std::sqrt(rays * width_ * height_ / 2.0e7)));
-        const char* transport=std::getenv("DVE_TRANSPORT");
-        const auto flags=transport ? static_cast<unsigned>(std::strtoul(transport,nullptr,0)) : 0U;
+        const unsigned flags=transport_env_flags().value_or(0U);
         const bool tune=(flags&65536U) && (flags&16U) && !(flags&(64|128|256|1024|4096)) &&
             !f.directPaths && paths==2 && c.viewport[2]>0 && !options_.liveGpuTimings &&
             device_->capabilities().timestampQueries;
@@ -2030,14 +2095,21 @@ public:
         if ((gpu_timestamps_enabled() || (tune && giSelector_.probing())) && ensure_gpu_timestamps(error))
             f.timing = gpuTimestamps_;
         if (tune && giSelector_.probing() && !f.timing) return false;
-        if (f.timing && frameIndex_ == 1U && (std::getenv("DVE_PATH_BENCH_DIR") || std::getenv("DVE_TRANSPORT_BENCH_DIR"))) {
+        if (f.timing && frameIndex_ == 1U && (env_nonempty("DVE_PATH_BENCH_DIR") || env_nonempty("DVE_TRANSPORT_BENCH_DIR"))) {
             std::fprintf(stderr, "effects bulk bytes=%zu\n", effectsScene_.bulk().size() * sizeof(EffectsRow));
             std::fprintf(stderr, "effects adapter=%s bounces=%u paths=%u camera=%u tiles=%u\n",
                          device_->capabilities().adapterName.c_str(), traced_.bounces, paths, traced_.cameraBounces, f.tiles);
         }
-        if (deferred && !f.timing) return false;
+        // A GI-probe deferral with no probe running has no timing to
+        // defer; drop it instead of failing or handing back a fence whose
+        // timestamps were never written.
+        if (deferred && gpu_timestamps_enabled() && !f.timing) return false;
+        if (!f.timing) deferred=nullptr;
         f.timingFence=deferred;
         if (!effects_->record(f, error)) return false;
+        stats_.transportFlags = effects_->transport_flags();
+        stats_.transportBounces = stats_.transportFlags ? bounces : 0U;
+        stats_.transportReuseAccepted = effects_->transport_reuse_accepted();
         if (f.timing && !deferred) {
             if (!resolve_timestamp_pair(0U, 1U, stats_.gpu.effectsMs, error)) return false;
             if (gpu_timestamps_enabled()) {
@@ -2051,7 +2123,9 @@ public:
     }
 
     void record_gi_cost() {
-        if (giSelector_.record(stats_.gpu.effectsMs) && std::getenv("DVE_RENDER_AUDIT"))
+        const bool decided=giSelector_.record(stats_.gpu.effectsMs);
+        if (decided) autoGiDecided_=true;
+        if (decided && env_is_one("DVE_RENDER_AUDIT"))
             std::fprintf(stderr,"auto GI selected=%s shared=%.4fms selective=%.4fms\n",
                 giSelector_.efficient() ? "selective" : "shared",giSelector_.shared(),giSelector_.reduced());
     }
@@ -2108,8 +2182,7 @@ public:
         const char* hybrid = std::getenv("DVE_PATH_HYBRID");
         hybridPaths_ = hybrid && std::strcmp(hybrid, "1") == 0;
         options.hybrid = hybridPaths_;
-        if (const char* run = std::getenv("DVE_TRANSPORT"))
-            options.lampTree = (std::strtoul(run, nullptr, 0) & 4U) != 0U;
+        options.lampTree = (transport_env_flags().value_or(0U) & 4U) != 0U;
         const char* meshlets = std::getenv("DVE_MESHLETS");
         options.meshlets = meshlets && (!std::strcmp(meshlets,"1") || !std::strcmp(meshlets,"dx"));
         options.rays = traced_.on; options.caustics = traced_.caustics; options.causticResolution = options_.causticResolution;
@@ -2691,7 +2764,9 @@ public:
         const char* mode = std::getenv("DVE_SPARSE_GRID");
         // Default to packing only when the producer already has a sparse
         // child mask. The explicit modes can also try denser grids.
-        const bool automatic = !mode || std::strcmp(mode,"auto")==0;
+        // Unknown values fall back to auto rather than forcing the dense grid.
+        const bool automatic = !mode || std::strcmp(mode,"auto")==0 ||
+            (std::strcmp(mode,"0")!=0 && std::strcmp(mode,"1")!=0 && std::strcmp(mode,"2")!=0);
         const bool sparse = automatic ? !requested.child_masks().empty() :
                             (std::strcmp(mode,"1")==0 || std::strcmp(mode,"2")==0);
         std::vector<std::uint8_t> padded;
@@ -2713,7 +2788,7 @@ public:
             padded.insert(padded.end(), coarse.begin(), coarse.end());
             padded.resize((padded.size() + 3U) & ~std::size_t{3U});
         }
-        if (std::getenv("DVE_GRID_STATS"))
+        if (env_is_one("DVE_GRID_STATS"))
             std::fprintf(stderr,"[grid] %ux%ux%u cells=%zu upload=%zu mode=%s\n",dims[0],dims[1],dims[2],
                          cells.size(),padded.size(),layout == -2 ? "hierarchy" : layout == -1 ? "packed" : "dense");
         const auto palette = requested.palette();
@@ -3301,7 +3376,7 @@ public:
                     stats_.restirSamplesDispatched = static_cast<std::size_t>(halfWidth()) * halfHeight();
                     stats_.restirMilliseconds = stats_.gpu.giRaysMs;
                 }
-                if (!precisionLogged_ && std::getenv("DVE_RENDER_AUDIT")) {
+                if (!precisionLogged_ && env_is_one("DVE_RENDER_AUDIT")) {
                     precisionLogged_ = true;
                     std::fprintf(stderr, "precision-pass gi=%ux%u hdr=%ux%u taa=%d field=%ux%ux%u physical=%d\n",
                         halfWidth(),halfHeight(),width_,height_,int(options_.temporalAntiAliasing),
@@ -3431,6 +3506,7 @@ private:
         std::unique_ptr<render::MeshRhiMirror> mirror;
         std::uint64_t lastFrame{};
         std::vector<std::vector<render::LiveMeshlet>> meshlets;
+        std::uint64_t clusterKey{};   // env/eligibility the meshlets were built for
         bool reordered{};
         std::unique_ptr<CookedPolygonAsset> bound;   // a copy whose materials' own pictures are bound as textures
     };
@@ -3953,52 +4029,84 @@ private:
         return pictures ^ (asset.contentHash * 0x9E3779B97F4A7C15ULL);
     }
 
-    // Keep each meshlet contiguous in the uploaded index buffer. Closing at
-    // either budget keeps UV splits intact without reordering depth ties.
-    static void cluster_rigid_mesh(PolygonMesh& mesh, const CookedPolygonAsset& asset) {
+    // What clustering this mesh should have right now: 0 = none, 1 = rigid
+    // contiguous ranges, >=2 = DirectXMesh with budget/cones folded in.
+    // Permanent ineligibility (culling off, no indirect/compute support, no
+    // cull shaders) is part of the key, so no clustering work is spent when
+    // GPU culling can never run; transient states (traced light, glass in
+    // frame) are not, since cached meshlets are reused when culling returns.
+    std::uint64_t cluster_key(const CookedPolygonAsset& asset) const {
+        if (!options_.skipHidden || asset.deformation || asset.indices.size() <= 192U) return 0;
+        const auto caps = device_->capabilities();
+        if (!caps.maxIndexedIndirectCount || caps.maxComputeInvocations < 256U) return 0;
+        if (shader_blobs::player_hiz_build_cs().empty() ||
+            shader_blobs::player_cull_indirect_cs().empty()) return 0;
+        const char* backend = std::getenv("DVE_MESHLETS");
+        // Automatic culling measures the Meshlets mode, so clusters must be
+        // built for it even though DVE_GPU_CULL is "auto", not "1"; without
+        // an explicit backend it attempts DirectXMesh where available and
+        // falls back to rigid ranges (rebuild_clusters).
+        const bool automatic = automaticVisibility();
+        if ((!automatic && !env_is_one("DVE_GPU_CULL")) ||
+            (backend && std::strcmp(backend, "1") && std::strcmp(backend, "dx")) ||
+            (!backend && !automatic)) return 0;
+#if defined(_WIN32) && defined(_MSC_VER)
+        if ((backend && !std::strcmp(backend, "dx")) || (!backend && automatic)) {
+            const auto budget = cluster_budget(asset);
+            return 2ULL | (std::uint64_t(budget.vertices) << 8U) |
+                   (std::uint64_t(budget.triangles) << 24U) |
+                   (env_is_one("DVE_MESHLET_CONES") ? (1ULL << 40U) : 0ULL);
+        }
+#endif
+        return 1;
+    }
+
+    // (Re)build meshlets for `want`. The original index buffer stays
+    // resident, so dropping clusters needs no restore upload. A failed
+    // clustered upload degrades to unclustered drawing instead of losing
+    // the mesh; clusterKey still records `want` so it is not retried until
+    // the key changes.
+    bool rebuild_clusters(PolygonMesh& mesh, const CookedPolygonAsset& asset,
+                          std::uint64_t want, std::string* error) {
+        ++stats_.meshletClusterBuilds;
         mesh.meshlets.clear();
-        if (asset.deformation || asset.indices.size() <= 192U) return;
-        const char* on = std::getenv("DVE_MESHLETS");
-        const char* cull = std::getenv("DVE_GPU_CULL");
-        if ((!on && !automaticVisibility()) || (on && std::strcmp(on, "1") && std::strcmp(on,"dx")) ||
-            !cull || !std::strcmp(cull, "0")) return;
-        std::vector<std::uint32_t> stamp(asset.vertices.size());
-        mesh.meshlets.resize(asset.submeshes.size());
-        std::uint32_t group = 0;
-        for (std::size_t s = 0; s < asset.submeshes.size(); ++s) {
-            const auto& sub = asset.submeshes[s];
-            if (sub.indexCount <= 192U) continue;
-            const auto end = sub.firstIndex + sub.indexCount;
-            for (auto at = sub.firstIndex; at < end;) {
-                const auto p = asset.vertices[asset.indices[at]].position;
-                render::LiveMeshlet part{p, p, at, 0U};
-                std::uint32_t vertices = 0;
-                ++group;
-                while (at < end && part.indexCount < 192U) {
-                    unsigned extra = 0;
-                    for (unsigned k = 0; k < 3; ++k) extra += stamp[asset.indices[at + k]] != group;
-                    if (vertices + extra > 64U) break;
-                    for (unsigned k = 0; k < 3; ++k) {
-                        const auto id = asset.indices[at++];
-                        if (stamp[id] == group) continue;
-                        stamp[id] = group;
-                        ++vertices;
-                        const auto v = asset.vertices[id].position;
-                        part.low = {std::min(part.low.x,v.x),std::min(part.low.y,v.y),std::min(part.low.z,v.z)};
-                        part.high = {std::max(part.high.x,v.x),std::max(part.high.y,v.y),std::max(part.high.z,v.z)};
-                    }
-                    part.indexCount += 3U;
+        mesh.reordered = false;
+        if (want >= 2ULL) {
+            const auto budget = cluster_budget(asset);
+            std::vector<std::uint32_t> indices;
+            if (directx_clusters(asset, budget, env_is_one("DVE_MESHLET_CONES"),
+                                 mesh.meshlets, indices)) {
+                std::string ignored;
+                if (mesh.mirror->upload_clusters(indices, error ? error : &ignored)) {
+                    mesh.reordered = true;
+                    usedDirectXMesh_ = true;
+                    if (env_is_one("DVE_GPU_CULL_STATS"))
+                        std::fprintf(stderr, "[DirectXMesh] %ux%u triangles=%zu\n",
+                                     budget.vertices, budget.triangles, indices.size() / 3);
+                    return true;
                 }
-                mesh.meshlets[s].push_back(part);
+                mesh.meshlets.clear();
+                if (error) error->clear();
             }
         }
+        if (want != 0ULL) (void)rigid_clusters(asset, mesh.meshlets);
+        return true;
     }
 
     PolygonMesh* polygon_mesh(const CookedPolygonAsset& asset, std::string* error) {
         auto& mesh = polygonMeshes_[mesh_key(asset)];
         mesh.lastFrame = frameIndex_;
         const bool compatible = mesh.mirror && mesh.contentHash == asset.contentHash;
-        if (compatible && mesh.deformation == asset.deformation) return &mesh;
+        const std::uint64_t want = cluster_key(asset);
+        if (compatible && mesh.deformation == asset.deformation) {
+            // Steady state: no re-clustering. Only an env/eligibility change
+            // rebuilds, and that needs no vertex re-upload.
+            if (!asset.deformation && mesh.clusterKey != want) {
+                if (!rebuild_clusters(mesh, asset, want, error)) return nullptr;
+                mesh.clusterKey = want;
+            }
+            return &mesh;
+        }
         const auto start = traceFrames_ ? Clock::now() : Clock::time_point{};
         const auto before = mesh.mirror ? mesh.mirror->stats().uploadedBytes : 0;
         if (compatible) {
@@ -4023,24 +4131,13 @@ private:
             mesh.contentHash = asset.contentHash;
             mesh.deformation = asset.deformation;
         }
-        mesh.reordered = false;
-        const char* backend = std::getenv("DVE_MESHLETS");
-        const char* gpuCull = std::getenv("DVE_GPU_CULL");
-        if (((backend && !std::strcmp(backend,"dx")) || (!backend && automaticVisibility())) &&
-            gpuCull && std::strcmp(gpuCull,"0") &&
-            !asset.deformation && asset.indices.size() > 192U) {
-            const char* flag = std::getenv("DVE_MESHLET_CONES");
-            const auto budget = cluster_budget(asset);
-            std::vector<std::uint32_t> indices;
-            if (directx_clusters(asset,budget,flag && !std::strcmp(flag,"1"),mesh.meshlets,indices)) {
-                if (!mesh.mirror->upload_clusters(indices,error)) { mesh.mirror.reset(); return nullptr; }
-                mesh.reordered = true;
-                usedDirectXMesh_ = true;
-                if (std::getenv("DVE_GPU_CULL_STATS"))
-                    std::fprintf(stderr,"[DirectXMesh] %ux%u triangles=%zu\n",budget.vertices,budget.triangles,indices.size()/3);
-            }
+        // A pose of the same mesh keeps its meshlets: they are built from the
+        // rigid topology/bounds, and want is 0 while deformed, so a return
+        // to the rigid pose reuses them instead of re-clustering.
+        if (!(compatible && (asset.deformation || mesh.clusterKey == want))) {
+            if (!rebuild_clusters(mesh, asset, want, error)) return nullptr;
+            mesh.clusterKey = want;
         }
-        if (!mesh.reordered) cluster_rigid_mesh(mesh, asset);
         if (traceFrames_) {
             ++stats_.trace.polygonUploads;
             stats_.trace.polygonBytes += mesh.mirror->stats().uploadedBytes - before;
@@ -4274,7 +4371,7 @@ private:
         if (cloudView_) return true;
         const std::uint32_t part = options_.halfResolutionClouds ? 2U : 1U;
         cloudWidth_ = (width_ + part - 1U) / part; cloudHeight_ = (height_ + part - 1U) / part;
-        if (std::getenv("DVE_RENDER_AUDIT"))
+        if (env_is_one("DVE_RENDER_AUDIT"))
             std::fprintf(stderr, "precision-cloud cache=%ux%u bits=%u\n",cloudWidth_,cloudHeight_,Precision::bits(precision_.clouds));
         const auto picture = [&](const char* name, rhi::TextureHandle& texture, rhi::TextureViewHandle& view) {
             rhi::TextureDesc desc;
@@ -4429,7 +4526,12 @@ private:
         if (!drawn || (timing && !device_->write_timestamp(commands, gpuTimestamps_, 29U, error)) || !device_->transition_texture(commands, depth_, ResourceState::ShaderRead, ResourceState::DepthWrite, error)) return false;
         const auto fence = device_->submit(commands, error);
         if (!fence) return false;
-        if (timing) {
+        if (timing && deferTimingResolve_) {
+            // Waiting here would also wait out the deferred transport
+            // submission ahead of the clouds on this queue; the caller
+            // resolves slots 28/29 with the other deferred ticks.
+            cloudTimingFence_ = fence;
+        } else if (timing) {
             if (!device_->wait(fence, error) || !resolve_timestamp_pair(28U, 29U, stats_.gpu.cloudMs, error)) return false;
             stats_.gpu.valid = true;
             recompute_gpu_total();
@@ -4853,10 +4955,13 @@ private:
     std::unique_ptr<VirtualShadowPass> virtualShadows_;
     std::unique_ptr<BakedShadowPass> bakedShadows_;
     std::unique_ptr<StencilShadowPass> stencilShadows_;
-    bool usedHiZ_{}, usedDirectXMesh_{};
+    bool usedHiZ_{}, usedDirectXMesh_{}, usedRayShadows_{};
     VisibilitySelector visibilitySelector_;
     GiSelector giSelector_;
     bool pendingGiCost_{};
+    bool autoCullingDecided_{}, autoGiDecided_{};
+    bool deferTimingResolve_{};
+    rhi::FenceHandle cloudTimingFence_{};
     static bool automaticVisibility() {
         const auto* flag=std::getenv("DVE_GPU_CULL");
         return flag && std::strcmp(flag,"auto")==0;

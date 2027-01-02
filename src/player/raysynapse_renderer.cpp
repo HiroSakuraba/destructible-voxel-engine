@@ -1,3 +1,4 @@
+#include "env_switch.hpp"
 #include "raysynapse_renderer.hpp"
 #include "raysynapse_material.hpp"
 #include "raysynapse_atmosphere.hpp"
@@ -203,8 +204,10 @@ class RaySynapseRenderer final : public IPlayerRenderer {
         const bool dxr=rays && view.environment.pathTraceBounces>0;
         const bool directOnly=view.environment.globalIlluminationMode==GlobalIlluminationMode::Off;
         if (rays!=rayShadows_ || dxr!=dxr_ || directOnly!=directOnly_) pipeline_.reset();
-        const auto* overrideSky=std::getenv("DVE_RS_ATMOSPHERE");
-        if(atmosphere_.prepare(view,!overrideSky || std::strcmp(overrideSky,"0")!=0)) pipeline_.reset();
+        bool valid=true;
+        const bool atmosphereOn=env_toggle("DVE_RS_ATMOSPHERE",true,&valid);
+        if (!valid) throw std::runtime_error("DVE_RS_ATMOSPHERE expects 1 or 0");
+        if(atmosphere_.prepare(view,atmosphereOn)) pipeline_.reset();
         directOnly_=directOnly;
         rayShadows_=rays;
         dxr_=dxr;
@@ -376,7 +379,7 @@ public:
             pipeline_->draw(input, light, effects);
             if (rayShadows_ && pipeline_->shadowTechnique()!=gpu::ShadowTechnique::rayTraced)
                 throw std::runtime_error("RaySynapse shadow fallback: "+std::string(pipeline_->rayShadows().reason));
-            if (std::getenv("DVE_RENDER_AUDIT") && (++reported_==1 || reported_==5 || reported_%60==0)) {
+            if (env_is_one("DVE_RENDER_AUDIT") && (++reported_==1 || reported_==5 || reported_%60==0)) {
                 std::fprintf(stderr,"RaySynapse draws=%zu vertices=%zu update_ms=%.3f total_ms=%.3f technique=%s\n",
                     scene_.draws.size(),scene_.vertices.size(),std::chrono::duration<double,std::milli>(updated-start).count(),
                     std::chrono::duration<double,std::milli>(Clock::now()-start).count(),

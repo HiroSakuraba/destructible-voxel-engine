@@ -2671,7 +2671,9 @@ TextureFormatCapabilities VulkanDevice::texture_format_capabilities(TextureForma
         (features & vk::FormatFeatureStorageImageBit) != 0U,
         (features & vk::FormatFeatureStorageImageAtomicBit) != 0U,
         (features & vk::FormatFeatureColorAttachmentBit) != 0U,
-        (features & vk::FormatFeatureDepthStencilAttachmentBit) != 0U};
+        (features & vk::FormatFeatureDepthStencilAttachmentBit) != 0U,
+        (features & vk::FormatFeatureSampledImageFilterLinearBit) != 0U,
+        (features & vk::FormatFeatureColorAttachmentBlendBit) != 0U};
 }
 DeviceStatistics VulkanDevice::statistics() const noexcept { return impl_->statistics; }
 DeviceStatus VulkanDevice::status() const noexcept { return impl_->status; }

@@ -1,11 +1,16 @@
 #pragma once
 
 #include "dve/render/live_environment_renderer.hpp"
+#include <algorithm>
 #include <array>
 #include <bit>
-#include <algorithm>
-#include <cstdlib>
+#include <cstddef>
+#include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <span>
+#include <string>
 #include <vector>
 
 namespace dve::render {
@@ -51,7 +56,10 @@ public:
     LiveVisibility& operator=(const LiveVisibility&) = delete;
 
     ~LiveVisibility() {
-        device.wait_idle();
+        // Growth/resize replaces this object mid-frame; before_reuse defers
+        // destruction past in-flight work when frames overlap and only
+        // waits when they do not, instead of draining the GPU every time.
+        device.before_reuse();
         for (auto g : {buildGroup, cullGroups[0], cullGroups[1], cullGroups[2]})
             if (g) (void)device.destroy_bind_group(g);
         for (auto p : {buildPipeline, cullPipeline})
@@ -192,13 +200,16 @@ public:
                device.transition_texture(cmd,depth,State::ShaderRead,State::DepthWrite,error);
     }
 
-    void submitted(const Matrix& eye, std::span<const Candidate> list, std::uint32_t batches) {
+    struct Counts { std::uint64_t candidates{}, rejected{}, recovered{}; };
+    Counts submitted(const Matrix& eye, std::span<const Candidate> list, std::uint32_t batches) {
         previous = eye;
         history = true;
-        // Diagnostics only. No readback or fence wait on the normal frame path.
-        if (!std::getenv("DVE_GPU_CULL_STATS")) return;
+        // Diagnostics only. No readback or fence wait on the normal frame
+        // path; exactly "1" opts in, so "=0" does not pay the stall either.
+        const char* stats = std::getenv("DVE_GPU_CULL_STATS");
+        if (!stats || std::strcmp(stats, "1") != 0) return {};
         std::vector<std::uint32_t> data(words * list.size());
-        if (!device.read_buffer(args,0,std::as_writable_bytes(std::span(data)),nullptr)) return;
+        if (!device.read_buffer(args,0,std::as_writable_bytes(std::span(data)),nullptr)) return {};
         unsigned kept=0, repaired=0, meshlets=0, visibleMeshlets=0, spheres=0, cones=0;
         for (unsigned i=0; i<batches; ++i) {
             const auto& batch = list[i];
@@ -219,6 +230,7 @@ public:
                                    meshlets,visibleMeshlets,meshlets-visibleMeshlets,spheres,cones);
         std::fprintf(stderr,"[Hi-Z] candidates=%zu batches=%u visible=%u rejected=%zu recovered=%u\n",
                      list.size(),batches,kept,list.size()-kept,repaired);
+        return {list.size(), list.size()-kept, repaired};
     }
 };
 } // namespace dve::render

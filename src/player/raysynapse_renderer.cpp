@@ -1,3 +1,4 @@
+#include "env_switch.hpp"
 #include "raysynapse_renderer.hpp"
 #include "dve/render/voxel_surface_mesher.hpp"
 #include "dve/render/atmosphere.hpp"
@@ -391,7 +392,7 @@ public:
             pipeline_->draw(input, light, effects);
             if (rayShadows_ && pipeline_->shadowTechnique()!=gpu::ShadowTechnique::rayTraced)
                 throw std::runtime_error("RaySynapse shadow fallback: "+std::string(pipeline_->rayShadows().reason));
-            if (std::getenv("DVE_RENDER_AUDIT") && (++reported_==1 || reported_==5 || reported_%60==0)) {
+            if (env_is_one("DVE_RENDER_AUDIT") && (++reported_==1 || reported_==5 || reported_%60==0)) {
                 std::fprintf(stderr,"RaySynapse draws=%zu vertices=%zu update_ms=%.3f total_ms=%.3f technique=%s\n",
                     scene_.draws.size(),scene_.vertices.size(),std::chrono::duration<double,std::milli>(updated-start).count(),
                     std::chrono::duration<double,std::milli>(Clock::now()-start).count(),

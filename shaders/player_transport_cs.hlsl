@@ -212,7 +212,8 @@ DVE_NOINLINE float3 Resolve(Walk w, float3 avg, float variance, bool budget, out
             float m=min(float(meta&31u), i ? 2.0F : (gRun.z>=2 ? 4.0F : 8.0F));
             float weight=Luminance3(value)*old.w*m*jac;
             // Zero-weight samples still contribute to the sample count.
-            if (!(weight>0)) { M+=m; continue; }
+            // Non-finite weights (an overflowed stored W) never enter total.
+            if (!(weight>0) || !isfinite(weight)) { M+=m; continue; }
             total+=weight; M+=m;
             if (rng.Next()*total<weight) { selected=value; endpoint=target; n2=norm; secondary=meta>>8; age=oldAge+1; }
             Count(7);
@@ -227,7 +228,10 @@ DVE_NOINLINE float3 Resolve(Walk w, float3 avg, float variance, bool budget, out
             }
         }
     }
-    float W=total/max(1e-8F,M*Luminance3(selected));
+    // A black selected sample has no meaningful normalization; storing
+    // total/1e-8 would overflow next frame's weight to inf/NaN.
+    float denom=M*Luminance3(selected);
+    float W=(denom>0 && isfinite(total)) ? min(total/denom,1.0e6F) : 0.0F;
     float3 gi=selected*W;
     if (trusted) {
         // Preserve a fresh estimate at every pixel. Shorten the filter when

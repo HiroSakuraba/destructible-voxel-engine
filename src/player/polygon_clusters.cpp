@@ -1,14 +1,21 @@
+#include "polygon_clusters.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <vector>
+
+#include "dve/voxel_displacement.hpp"
+
 #if defined(_WIN32) && defined(_MSC_VER)
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include "../../third_party/directxmesh_may2026/DirectXMesh.h"
 #endif
-#include "polygon_clusters.hpp"
-#include <algorithm>
-#include <cmath>
-#include <cstdlib>
-#include <cstring>
 
 namespace dve::player {
 
@@ -20,6 +27,65 @@ ClusterBudget cluster_budget(const CookedPolygonAsset& asset) {
     if (!std::strcmp(size,"auto") && asset.indices.size() > 384U)
         return asset.vertices.size() <= asset.indices.size()/2U ? ClusterBudget{64,124} : ClusterBudget{128,128};
     return {};
+}
+
+namespace {
+// Only rigid, solid coverage is a safe GPU-cull candidate; this mirrors the
+// per-draw gate in live_environment_renderer.cpp so clustering work is not
+// spent on submeshes culling must refuse anyway.
+bool cullable(const CookedPolygonAsset& asset, const PolygonSubmesh& sub) {
+    if (sub.indexCount <= 192U || sub.materialIndex >= asset.materials.size() ||
+        std::uint64_t(sub.firstIndex) + sub.indexCount > asset.indices.size())
+        return false;
+    const auto& material = asset.materials[sub.materialIndex];
+    return material.blendMode == MaterialBlendMode::Opaque && material.transmission == 0.0F &&
+           !material_has_displacement(material);
+}
+} // namespace
+
+bool rigid_clusters(const CookedPolygonAsset& asset,
+                    std::vector<std::vector<render::LiveMeshlet>>& parts) {
+    parts.clear();
+    if (asset.deformation || asset.indices.size() <= 192U) return false;
+    std::vector<std::uint32_t> stamp(asset.vertices.size());
+    std::vector<std::vector<render::LiveMeshlet>> result(asset.submeshes.size());
+    bool any = false;
+    std::uint32_t group = 0;
+    for (std::size_t s = 0; s < asset.submeshes.size(); ++s) {
+        const auto& sub = asset.submeshes[s];
+        if (!cullable(asset, sub)) continue;
+        const auto end = sub.firstIndex + sub.indexCount;
+        for (auto at = sub.firstIndex; at < end;) {
+            if (asset.indices[at] >= asset.vertices.size()) return false;
+            const auto p = asset.vertices[asset.indices[at]].position;
+            render::LiveMeshlet part{p, p, at, 0U};
+            std::uint32_t vertices = 0;
+            ++group;
+            while (at < end && part.indexCount < 192U) {
+                unsigned extra = 0;
+                for (unsigned k = 0; k < 3; ++k) {
+                    if (at + k >= end || asset.indices[at + k] >= asset.vertices.size()) return false;
+                    extra += stamp[asset.indices[at + k]] != group;
+                }
+                if (vertices + extra > 64U) break;
+                for (unsigned k = 0; k < 3; ++k) {
+                    const auto id = asset.indices[at++];
+                    if (stamp[id] == group) continue;
+                    stamp[id] = group;
+                    ++vertices;
+                    const auto v = asset.vertices[id].position;
+                    part.low = {std::min(part.low.x,v.x),std::min(part.low.y,v.y),std::min(part.low.z,v.z)};
+                    part.high = {std::max(part.high.x,v.x),std::max(part.high.y,v.y),std::max(part.high.z,v.z)};
+                }
+                part.indexCount += 3U;
+            }
+            if (part.indexCount == 0U) return false;   // one triangle over budget: malformed
+            result[s].push_back(part);
+            any = true;
+        }
+    }
+    if (any) parts.swap(result);
+    return any;
 }
 
 #if defined(_WIN32) && defined(_MSC_VER)
@@ -75,9 +141,11 @@ bool directx_clusters(const CookedPolygonAsset& asset, ClusterBudget budget, boo
     bool any = false;
     for (std::size_t s=0; s<asset.submeshes.size(); ++s) {
         const auto& sub = asset.submeshes[s];
-        if (sub.indexCount <= 192U) continue;
-        const auto& mat = asset.materials[sub.materialIndex];
-        if (mat.blendMode != MaterialBlendMode::Opaque || mat.transmission > 0) continue;
+        if (!cullable(asset, sub)) continue;
+        bool indicesValid = true;
+        for (std::uint32_t i = sub.firstIndex; i < sub.firstIndex + sub.indexCount; ++i)
+            indicesValid = indicesValid && asset.indices[i] < asset.vertices.size();
+        if (!indicesValid) return false;
         std::vector<DirectX::Meshlet> groups;
         std::vector<std::uint8_t> bytes;
         std::vector<DirectX::MeshletTriangle> local;

@@ -216,6 +216,16 @@ struct PlayerRenderStats {
     double restirMilliseconds{};
     std::uint64_t whitewaterSamplesDispatched{};
     double whitewaterMilliseconds{};
+    // Transport feature mask actually dispatched (0 = raster effects), the
+    // clamped bounce budget it ran with, and history reservoir samples it
+    // accepted (profile bit only). Hi-Z counts are candidates submitted to
+    // GPU culling and how many it rejected/recovered (stats env only, since
+    // they need a readback; zero otherwise).
+    std::uint32_t transportFlags{};
+    std::uint32_t transportBounces{};
+    std::uint64_t transportReuseAccepted{};
+    std::uint64_t hizCandidates{}, hizRejected{}, hizRecovered{};
+    std::uint64_t meshletClusterBuilds{};   // cluster (re)builds this frame; 0 in steady state
     GpuPassTimings gpu;
     // Per-frame counters for DVE_FRAME_TRACE. The upload scope includes
     // material rebinding and waits, so these timings can overlap.

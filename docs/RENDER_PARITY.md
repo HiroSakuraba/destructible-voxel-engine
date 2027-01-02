@@ -44,7 +44,7 @@ rate target. A missing backend or device is an error.
 | 6. Simulation | Existing mesh and cloud updates | Deterministic caches, particles, OpenVDB and NanoVDB, fire, smoke, water, foam and destruction |
 | 7. Detail | Pending | Hair, fur, cloth, vegetation and microdisplacement |
 | 8. Optics | Pending | Spectral transport, advanced caustics and polarization |
-| 9. Regression | DVE CPU and Vulkan BSDF checks, Cycles CPU and oneAPI optical fixtures, RaySynapse D3D12 glass images | Shared scene image baselines across all renderers and profiles, moving sequences and temporal stability |
+| 9. Regression | DVE CPU and Vulkan BSDF checks, Cycles CPU and oneAPI optical fixtures, RaySynapse D3D12 glass images and six Cinematic paths on Prism Circuit | Additional scenes and profiles, moving sequences and temporal stability |
 
 ## Intel XeSS goal
 
@@ -77,8 +77,30 @@ PPM comparison, and checks that the animated pose changed without rebuilding.
 ./tests/player/cycles_frame_parity.ps1 -Player "$build/dve_player.exe" -Output "$build/frame-parity"
 ```
 
-These checks compare devices within each rendering system. A shared
-cross-renderer image comparison is still needed.
+### Shared Cinematic regression
+
+The Windows player with RaySynapse, XeSS and Cycles enabled can compare the
+same Prism Circuit pose on DVE CPU, Vulkan, Vulkan with XeSS Quality,
+RaySynapse raster, Cycles CPU and Cycles oneAPI. It needs the Lua demo,
+all three optional runtimes, a D3D12 device and a compatible Intel GPU.
+
+```powershell
+./tests/player/renderer_frame_parity.ps1 -Player "$build/dve_player.exe" -Output "$build/shared-circuit"
+./tests/player/renderer_frame_parity.ps1 -CheckOnly -Output "$build/shared-circuit"
+```
+
+With PowerShell 7 available, enabling all three GPU test options
+(`DVE_TEST_XESS`, `DVE_TEST_RAYSYNAPSE_GPU`, `DVE_TEST_CYCLES_ONEAPI`)
+in that build also registers `dve_renderer_frame_parity` in CTest.
+
+The script checks the second fixed simulation step, glider position,
+three track colours and adapter selection. It compares 8 by 8 pixel blocks
+against the DVE CPU frame at 256 by 144. Brightness correlation must reach
+0.84 and the cosine similarity of the RGB differences from grey must reach
+0.90. The Arc B580 run measured at least 0.91 and 0.96 respectively. The
+test uses four raw Cycles samples with three bounces to keep it small.
+It tolerates different lighting and sky models. It does not establish
+matching exposure, pixel equality, fine detail or temporal stability.
 
 Keep image checks independent of timing. Before collecting performance
 numbers, sample CPU and GPU engine utilization and defer when either is busy.

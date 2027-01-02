@@ -3903,6 +3903,16 @@ if(DVE_BUILD_TESTS)
                     set_property(TARGET dve_xess_resize_tests PROPERTY EXCLUDE_FROM_ALL FALSE)
                     add_test(NAME dve_xess_resize COMMAND dve_xess_resize_tests)
                     set_tests_properties(dve_xess_resize PROPERTIES FAIL_REGULAR_EXPRESSION "VUID-|dve vulkan error")
+                    if(DVE_ENABLE_LUA AND TARGET dve_raysynapse_glass_tests AND
+                       DVE_CYCLES_RUNTIME AND DVE_TEST_CYCLES_ONEAPI)
+                        find_program(DVE_PARITY_PWSH NAMES pwsh)
+                        if(DVE_PARITY_PWSH)
+                            add_test(NAME dve_renderer_frame_parity COMMAND "${DVE_PARITY_PWSH}" -NoProfile
+                                -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/player/renderer_frame_parity.ps1"
+                                -Player "$<TARGET_FILE:dve_player>" -Output "${CMAKE_CURRENT_BINARY_DIR}/shared-circuit-test")
+                            set_tests_properties(dve_renderer_frame_parity PROPERTIES RUN_SERIAL TRUE)
+                        endif()
+                    endif()
                 endif()
             endif()
             add_executable(dve_vulkan_player_renderer_tests tests/test_vulkan_player_renderer.cpp)

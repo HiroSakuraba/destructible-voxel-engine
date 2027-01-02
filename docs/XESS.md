@@ -53,6 +53,8 @@ For the native camera-cut and resize test, build the optional
 `-DDVE_TEST_XESS=ON` on a compatible host to include it in the normal build
 and register it with CTest.
 
+The [shared Cinematic regression](RENDER_PARITY.md#shared-cinematic-regression) also checks XeSS Quality against the CPU scene and verifies that the input was smaller than the output.
+
 The PowerShell test renders six fixed simulation steps of Prism Circuit for each of
 three modes. It checks dimensions, distinct output hashes, shadows,
 highlights and colour. Inspect the images for fine edges and movement.

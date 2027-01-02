@@ -2,6 +2,10 @@
 
 [Compare Vulkan storage formats and GI shader precision](RENDERING_PRECISION.md) with the Windows player.
 
+The [render profiles](RENDER_PARITY.md) select common player defaults.
+For [Intel XeSS Super Resolution](XESS.md) on Windows Vulkan, use
+`--render-profile realtime --xess quality` with a XeSS-enabled build.
+
 ## Cycles on Windows
 
 Use the [native Cycles 5.3 reference renderer](CYCLES.md) for offline polygon and voxel captures with `--renderer cycles`. It needs the optional Cycles runtime.

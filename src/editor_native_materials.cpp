@@ -185,14 +185,16 @@ std::vector<MaterialPresetControl> NativeEditorController::material_panel_contro
         // Wear dials with worn materials, or all of them under Advanced to wear any other
         if(unsigned(c.property)>=unsigned(MaterialPresetProperty::Wear)){if(materialPanel_.advanced||material_has_wear(m))r.push_back(c);continue;}
         const bool texturing=unsigned(c.property)>=unsigned(MaterialPresetProperty::TextureTile);
-        if(!materialPanel_.advanced && !texturing && unsigned(c.property)>=unsigned(MaterialPresetProperty::DetailSpace) && m.surfaceDetail.pattern==SurfacePattern::NoPattern)continue;
+        const bool glassControl = c.property==MaterialPresetProperty::TransmissionAnisotropy ||
+                                  c.property==MaterialPresetProperty::TransmissionRotation;
+        if(!materialPanel_.advanced && !texturing && !glassControl && unsigned(c.property)>=unsigned(MaterialPresetProperty::DetailSpace) && m.surfaceDetail.pattern==SurfacePattern::NoPattern)continue;
         // Texture-set controls only with a texture set; displacement only with a height source.
         if(!materialPanel_.advanced && texturing){
             const bool displacement=c.property==MaterialPresetProperty::DisplacementDepth||c.property==MaterialPresetProperty::DisplacementMode;
             if(displacement?!material_has_height_source(m):!material_has_textures(m))continue;
         }
         if(!materialPanel_.advanced){
-            if(m.transmission==0&&(c.property==MaterialPresetProperty::Ior||c.property==MaterialPresetProperty::AbsorptionDistance))continue;
+            if(m.transmission==0&&(glassControl||c.property==MaterialPresetProperty::Ior||c.property==MaterialPresetProperty::AbsorptionDistance))continue;
             if(m.clearCoat==0&&c.property==MaterialPresetProperty::CoatRoughness)continue;
         }r.push_back(c);
     }return r;

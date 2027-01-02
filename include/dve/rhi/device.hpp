@@ -104,7 +104,8 @@ enum class TextureFormat : std::uint8_t {
     ASTC8x8RGBAUnorm, ASTC8x8RGBASrgb,
     // Depth with eight bits that count (stencil). Only as an attachment, or its depth sampled.
     D32FloatS8Uint,
-    RGBA32Float
+    RGBA32Float,
+    RG16Float, // two signed half-float motion components
 };
 [[nodiscard]] constexpr bool is_depth_format(TextureFormat format) noexcept { return format == TextureFormat::D32Float || format == TextureFormat::D32FloatS8Uint; }
 

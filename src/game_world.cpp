@@ -3266,6 +3266,10 @@ void state_hash_material(std::uint64_t& hash, const VoxelMaterialDefinition& m) 
         state_hash_value(hash, layer.blendMode); state_hash_value(hash, layer.enabled);
     }
     if (material_has_optics(m)) {   // only then, so older state hashes stay the same
+        if (material_has_transmission_anisotropy(m)) {
+            state_hash_value(hash, m.transmissionAnisotropy);
+            state_hash_value(hash, m.transmissionRotationDegrees);
+        }
         state_hash_value(hash, m.transmission); state_hash_value(hash, m.indexOfRefraction);
         state_hash_float3(hash, m.attenuationColor); state_hash_value(hash, m.attenuationDistanceMeters);
     }

@@ -1,4 +1,5 @@
 #include "dve/environment_lighting.hpp"
+#include "dve/hdri.hpp"
 #include "dve/irradiance_probe_grid.hpp"
 #include "dve/render/local_light_probes_gpu.hpp"
 
@@ -12,6 +13,42 @@ namespace {
 #define CHECK(x) do { if(!(x)) throw std::runtime_error(std::string("CHECK failed: ") + #x + " at " + std::to_string(__LINE__)); } while(false)
 bool close(float a,float b,float e=2.0e-2F){return std::abs(a-b)<=e;}
 float luminance(dve::Float3 v){return 0.2126F*v.x+0.7152F*v.y+0.0722F*v.z;}
+
+void test_panorama(){
+    using namespace dve;
+    const auto decode=[](const std::string& bytes) {
+        return read_radiance_hdr(std::as_bytes(std::span(bytes.data(),bytes.size())));
+    };
+    const std::string header="#?RADIANCE\r\nFORMAT=32-bit_rle_rgbe\r\n\r\n";
+    const std::string row{"\x02\x02\x00\x08\x88\x80\x88\x40\x88\x20\x88\x83",12};
+    auto image=decode(header+"-Y 2 +X 8\n"+row+row);
+    const auto constant=Hdri::make(image,.5F);
+    CHECK(close(constant->radiance({1,0,0}).x,2));
+    CHECK(close(constant->diffuse({0,1,0}).y,1));
+    CHECK(close(constant->diffuse({0,-1,0}).z,.5F));
+    const std::string r{"\x80\x00\x00\x81",4},b{"\x00\x00\x80\x81",4},run{"\x01\x01\x01\x03",4};
+    const auto flipped=decode(header+"+Y 2 -X 4\n"+r+run+b+r+b+r);
+    CHECK(flipped.pixels[0].x==1 && flipped.pixels[1].z==1 && flipped.pixels[7].x==1);
+    for (const auto& bad: {header+"-Y 2 +X 8\n"+row, header+"-Y 2 +X 8\n"+row+row.substr(0,4)+"\x89",
+                          header+"-Y 2 +X 4\n"+run, header+"-Y 16384 +X 16384\n",std::string("bad")}) {
+        bool rejected=false;
+        try { (void)decode(bad); } catch (const std::runtime_error&) { rejected=true; }
+        CHECK(rejected);
+    }
+    for (unsigned y=0;y<2;++y) for(unsigned x=0;x<8;++x)
+        image.pixels[8*y+x]=(x==3 || x==4) ? Float3{4,0,0} : Float3{0,0,1};
+    const auto east=Hdri::make(image);
+    const auto south=Hdri::make(image,1,90);
+    CHECK(east->content_key()!=south->content_key());
+    CHECK(close(east->radiance({1,0,0}).x,4) && close(south->radiance({0,0,1}).x,4));
+    CHECK(close(south->radiance({1,0,0}).z,1) && close(south->radiance({0,0,-1}).z,1));
+    CHECK(east->diffuse({1,0,0}).x>2 && east->diffuse({-1,0,0}).x<.001F);
+    CHECK(close(Hdri::make(image,1,22.5F)->radiance({1,0,-1}).x,1));
+    EnvironmentImage2D bright{512,256,std::vector<Float3>(512*256)};
+    bright.pixels[128*512+256]={4096,0,0};
+    const auto pin=Hdri::make(std::move(bright));
+    CHECK(pin->filtered({1,0,0}).x>1 && pin->diffuse({1,0,0}).x>.1F);
+}
 
 void test_cube_coordinates(){
     using namespace dve;
@@ -267,4 +304,4 @@ void test_bounded_local_probe_mixing(){
 }
 }
 
-int main(){try{test_cube_coordinates();test_constant_environment_bake();test_equirectangular_and_probes();test_bounded_local_probe_mixing();test_local_probe_gpu_abi();test_irradiance_probe_sh9_bake();test_probe_grid_capture_driver();test_visibility_gated_irradiance();test_irradiance_probe_grid();std::cout<<"dve_environment_lighting_tests: PASS\n";return 0;}catch(const std::exception& e){std::cerr<<"dve_environment_lighting_tests: FAIL: "<<e.what()<<'\n';return 1;}}
+int main(){try{test_panorama();test_cube_coordinates();test_constant_environment_bake();test_equirectangular_and_probes();test_bounded_local_probe_mixing();test_local_probe_gpu_abi();test_irradiance_probe_sh9_bake();test_probe_grid_capture_driver();test_visibility_gated_irradiance();test_irradiance_probe_grid();std::cout<<"dve_environment_lighting_tests: PASS\n";return 0;}catch(const std::exception& e){std::cerr<<"dve_environment_lighting_tests: FAIL: "<<e.what()<<'\n';return 1;}}

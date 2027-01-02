@@ -418,6 +418,10 @@ void write_material(ByteWriter& writer, const VoxelMaterialDefinition& material,
         writer.write_u8(material_has_wear(material) ? 1U : 0U);
         if (material_has_wear(material)) for (const float v : surface_wear_values(material.wear)) writer.write_float(v);
     }
+    if (minor >= 15U) {
+        writer.write_float(material.transmissionAnisotropy);
+        writer.write_float(material.transmissionRotationDegrees);
+    }
 }
 
 [[nodiscard]] VoxelMaterialDefinition read_material(ByteReader& reader, std::uint16_t minor) {
@@ -558,6 +562,11 @@ void write_material(ByteWriter& writer, const VoxelMaterialDefinition& material,
         set_surface_wear_values(material.wear, values);
         if (!surface_wear_valid(material.wear)) throw std::runtime_error("invalid DVOX surface wear");
     }
+    if (minor >= 15U) {
+        material.transmissionAnisotropy = reader.read_float();
+        material.transmissionRotationDegrees = reader.read_float();
+        if (!material_optics_valid(material)) throw std::runtime_error("invalid DVOX transmission anisotropy");
+    }
     return material;
 }
 
@@ -606,7 +615,8 @@ bool write_dvox(
                                        [](const VoxelMaterialDefinition& m) { return material_has_rules(m); });
         const bool worn = std::any_of(asset.materials.begin(), asset.materials.end(),
                                       [](const VoxelMaterialDefinition& m) { return material_has_wear(m); });
-        const std::uint16_t versionMinor = worn ? 14 : rules ? 13 : solid ? 12 : displacement ? 11 : textures ? 10 : iridescence ? 9 : sheen ? 8 : details ? 7 : origins ? 6 : normalMaps ? 5 : optics ? 4 : unit_voxel_scale(asset.voxelScale) ? kVersionMinor : 3;
+        const std::uint16_t versionMinor = std::any_of(asset.materials.begin(), asset.materials.end(),
+            material_has_transmission_anisotropy) ? 15 : worn ? 14 : rules ? 13 : solid ? 12 : displacement ? 11 : textures ? 10 : iridescence ? 9 : sheen ? 8 : details ? 7 : origins ? 6 : normalMaps ? 5 : optics ? 4 : unit_voxel_scale(asset.voxelScale) ? kVersionMinor : 3;
         const std::uint32_t headerSize=kHeaderSize+(versionMinor>=3 ? 12 : 0);
         ByteWriter materials;
         for (const VoxelMaterialDefinition& material : asset.materials) {
@@ -703,7 +713,7 @@ namespace {
         if (magic != kMagic) throw std::runtime_error("invalid DVOX magic");
         const std::uint16_t major = reader.read_u16();
         const std::uint16_t minor = reader.read_u16();
-        if (major != kVersionMajor || minor > 14) {
+        if (major != kVersionMajor || minor > 15) {
             throw std::runtime_error("unsupported DVOX version");
         }
         const std::uint32_t flags = reader.read_u32();

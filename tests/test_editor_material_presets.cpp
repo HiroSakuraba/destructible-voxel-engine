@@ -26,8 +26,13 @@ void catalog_and_files(){
     auto m=instantiate_material_preset(*c.find("dve.glass.clear"),{});require(m.baseColor.w==1&&m.transmission==1&&m.roughness==0&&m.indexOfRefraction==1.5F,"solid glass contract");
     auto old=m;require(!set_material_preset_value(m,MaterialPresetProperty::Roughness,std::numeric_limits<float>::quiet_NaN(),&e)&&m.roughness==old.roughness,"invalid edit does not mutate");
     ok(set_material_preset_value(m,MaterialPresetProperty::Roughness,.17F,&e),e);
+    static_assert(material_preset_override_bit(MaterialPresetProperty::TextureTile) == (1ULL << 40));
+    static_assert(material_preset_override_bit(MaterialPresetProperty::Wear) == (1ULL << 45));
+    ok(set_material_preset_value(m,MaterialPresetProperty::TransmissionAnisotropy,.7F,&e),e);
+    ok(set_material_preset_value(m,MaterialPresetProperty::TransmissionRotation,65,&e),e);
     auto newer=*c.find(m.preset.id);newer.revision=2;newer.defaults.indexOfRefraction=1.6F;newer.defaults.roughness=.3F;newer.requirements.push_back(MaterialPresetFeature::RoughTransmission);
     ok(update_material_preset(m,newer,true,&e),e);require(m.roughness==.17F&&m.indexOfRefraction==1.6F&&m.preset.revision==2,"explicit update preserves overrides");
+    require(m.transmissionAnisotropy == .7F && m.transmissionRotationDegrees == 65, "preserve glass axes on update");
     require(!reset_material_preset_property(m,c,MaterialPresetProperty::Ior,&e),"missing old revision never silently resets");
     {   // Wear dials: the last of them share one override bit
         const auto& look=*c.find("dve.wear.flake-blue-waxed");auto paint=instantiate_material_preset(look,{});require(material_has_wear(paint)&&paint.clearCoat>0,"layered paint");

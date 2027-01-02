@@ -1302,7 +1302,7 @@ PixelRays pixel_rays(const PolygonCamera& camera, const PolygonRenderTarget& tar
 } // namespace
 
 std::uint64_t paint_sky_background(PolygonRenderTarget& target, const PolygonCamera& camera, const RenderEnvironment& environment) {
-    if (environment.skyMode != SkyMode::Physical || !target.valid()) return 0U;
+    if ((!environment.hdri && environment.skyMode != SkyMode::Physical) || !target.valid()) return 0U;
     const PixelRays rays = pixel_rays(camera, target);
     std::uint64_t painted = 0U;
     for (std::uint32_t y = 0; y < target.height; ++y)

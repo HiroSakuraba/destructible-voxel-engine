@@ -52,6 +52,7 @@
 #include "dve/player/frame_image.hpp"
 #include "dve/player/lapidary_bench.hpp"
 #include "rainbow_benchmark.hpp"
+#include "player_world.hpp"
 #include "dve/player/player_app.hpp"
 #include "dve/render/light_kinds.hpp"
 #include "dve/render/image_denoiser.hpp"
@@ -64,6 +65,7 @@
 #endif
 #endif
 #include "dve/player/player_renderer.hpp"
+#include "dve/player/render_profile.hpp"
 #if defined(DVE_PLAYER_HAVE_CYCLES)
 #include "../src/player/cycles/cycles_renderer.hpp"
 #endif
@@ -213,6 +215,11 @@ window / rendering
   --render-size WxH         CPU render resolution (default 480x270 x settings renderScale)
   --render-scale f          render at window size x f instead of a fixed size
   --threads N               CPU render threads (0 = all cores, default)
+  --xess MODE               Vulkan XeSS-SR, off (default), aa, ultra-quality-plus,
+                            ultra-quality, quality, balanced, performance or ultra-performance
+  --render-profile realtime|cinematic|movie|reference
+                            choose defaults for the active scene, explicit flags win
+  --print-render-settings   show player overrides and exit before opening a scene
   --renderer cpu|vulkan|raysynapse|cycles   renderer backend (default cpu)
                             cycles uses the optional Windows Cycles 5.3 plugin for offline renders
                             DVE_CYCLES_DEVICE=oneapi (default) or cpu
@@ -253,7 +260,7 @@ window / rendering
   --lab-fog 0..1            Scattering density (glass .42, water .12)
   --caustic-ior 1..2.5      Index of refraction (glass 1.252, water 1.333)
   --caustic-angle degrees   Turntable angle (default 125)
-  --particle-lab            Vulkan foundry scene with RTP, sparks, embers, ash, coolant and clouds
+  --particle-lab            Foundry with RTP, sparks, embers, ash and coolant (Vulkan or Cycles)
   --particle-overview       overhead RTS camera in Particle Lab
   --particle-sim cpu|gpu    Foundry particle trajectories (default cpu)
   --gas-sim cpu|gpu         Foundry staggered gas grid (default cpu)
@@ -304,8 +311,21 @@ window / rendering
   --film-lut FILE           visible multilayer reflectance table (.dvefilm, Vulkan)
   --film-object ID          restrict film to this object (default all)
   --film-material SLOT      restrict film to this material index (default all)
-  --camera-profile FILE     Forge vertical field of view and RGB response (Vulkan)
+  --camera-profile FILE     Forge vertical field of view and RGB response (Vulkan, Cycles)
   --exposure x              with --vegetation: brightness of the picture (default 1)
+  --cycles-exr FILE         scene-linear .exr, use {frame} for numbered sequences
+  --cycles-frame-start N    first frame to trace, simulate preceding steps through --frames
+  --cycles-resume on|off    reuse matching complete EXR frames
+  --cycles-exr-precision P  half (default) or float
+  --cycles-passes LIST      beauty (default), all, or data,lighting,denoise,crypto,groups,aov
+  --cycles-shadow-catcher NAME  use matching scene objects as shadow catchers
+  --cycles-film-transparent on|off  transparent environment behind the scene
+  --cycles-samples N        Cycles sample cap (1..1048576), overrides --path-samples
+  --cycles-bounces N        Cycles path depth (0..64), overrides --path-bounces
+  --cycles-fstop N          lens f-number, zero disables depth of field
+  --cycles-shutter DEG      trailing exposure (0 off, 180 half frame, 360 full frame)
+  --cycles-rolling-shutter N  top-to-bottom scan fraction of exposure (0 global, 1 instantaneous rows)
+  --cycles-focus M          focus plane distance in metres (see docs/CYCLES.md)
   --denoise intel|off       cycles: Intel Open Image Denoise or raw samples (default off)
   --denoise temporal        RaySynapse motion-compensated HDR filtering, independent of --aa
   --denoise simple|intel|vulkan|off  vulkan: what clears grain and jagged edges: DVE's own mixing of frames,
@@ -343,6 +363,10 @@ window / rendering
                             pink-cloud-sea, golden-cloud-sea, soft-overcast, misty-morning, storm-light,
                             moonlit-night, studio. Drawn for games, or with :film for stills (docs/SCENE_LOOKS.md);
                             --sun, --weather, --exposure and the rest still change it
+  --hdri FILE               linear Radiance HDR or OpenEXR world panorama
+  --hdri-strength N         nonnegative world light multiplier (default 1)
+  --hdri-rotation DEG       rotate panorama from +X toward +Z (default 0)
+  --hdri-sun on|off         retain the scene sun with a panorama (default on)
   --sky colors|physical     override the scene's sky model (physical: atmosphere sky, sun colour and
                             sky light from the engine's atmosphere model)
   --free-camera             Maya-style Alt+mouse orbit/pan/dolly; RMB look; WASD move
@@ -406,6 +430,10 @@ struct Options {
     std::vector<LaserEmitter> lasers;
     bool raysynapse{};
     bool cycles{};
+#if defined(DVE_PLAYER_HAVE_CYCLES)
+    CyclesOptions cyclesOptions;
+    bool cyclesOverride{};
+#endif
     bool vsync{true};
     std::filesystem::path vegetation{}, plantStore{};
     std::filesystem::path bakedShadows{}; // kept there between runs
@@ -462,6 +490,10 @@ struct Options {
     std::optional<std::uint32_t> pathBounces, pathSamples;
     std::optional<std::size_t> look; LookMake lookMake{};
     bool qualityGiven{};
+    const RenderProfile* profile{};
+    bool printRenderSettings{};
+    std::string xess{"off"};
+    WorldOptions world;
     std::string skyOverride;        // "" (scene), colors | physical
     std::optional<RenderEnvironment::LightKind> light;
     std::optional<RenderEnvironment::Sight> sight;
@@ -511,6 +543,7 @@ bool parse_size(const std::string& text, std::uint32_t& width, std::uint32_t& he
 
 std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
     Options options;
+    std::string renderer;
     const auto bad = [&](const std::string& message) -> std::optional<Options> {
         std::cerr << "dve_player: " << message << "\n" << kUsage;
         *exitCode = kExitUsage;
@@ -566,22 +599,21 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
             if (!(v = value()) || !parse_cpu_render_quality(*v, options.quality))
                 return bad("--quality must be fast, balanced or reference");
             options.qualityGiven = true;
+        } else if (argument == "--xess") {
+            if (!(v=value()) || (*v!="off" && *v!="aa" && *v!="ultra-quality-plus" &&
+                *v!="ultra-quality" && *v!="quality" && *v!="balanced" &&
+                *v!="performance" && *v!="ultra-performance")) return bad("Invalid --xess mode");
+            options.xess=*v;
+        } else if (argument == "--render-profile") {
+            if (!(v=value()) || !(options.profile=find_render_profile(*v)))
+                return bad("--render-profile must be realtime, cinematic, movie or reference");
+        } else if (argument == "--print-render-settings") {
+            options.printRenderSettings=true;
         } else if (argument == "--renderer") {
             if (!(v = value()) || (*v != "cpu" && *v != "vulkan" && *v != "raysynapse" && *v != "cycles"))
                 return bad("--renderer must be cpu, vulkan, raysynapse or cycles");
             options.rendererGiven = true;
-            options.cycles = *v == "cycles";
-#if !defined(DVE_PLAYER_HAVE_CYCLES)
-            if (options.cycles) return bad("--renderer cycles needs a Windows build");
-#endif
-#if !defined(DVE_PLAYER_HAVE_RAYSYNAPSE)
-            if (*v == "raysynapse") return bad("RaySynapse requires a Windows build with RAYSYNAPSE_ROOT");
-#endif
-            options.raysynapse = *v == "raysynapse";
-#if !defined(DVE_PLAYER_HAVE_VULKAN)
-            if (*v == "vulkan") return bad("--renderer vulkan: this build has no Vulkan backend");
-#endif
-            options.vulkan = *v == "vulkan";
+            renderer=*v;
         } else if (argument == "--ao") {
             if (!(v = value()) || (*v != "screen" && *v != "voxel" && *v != "off"))
                 return bad("--ao must be screen, voxel or off");
@@ -722,6 +754,12 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
         } else if (argument == "--cloud-reuse") {
             if (!(v = value()) || (*v != "on" && *v != "off")) return bad("--cloud-reuse must be on or off");
             options.reuseClouds = *v == "on";
+#if defined(DVE_PLAYER_HAVE_CYCLES)
+        } else if (argument.starts_with("--cycles-")) {
+            if (!(v=value()) || !options.cyclesOptions.set(std::string_view(argument).substr(9),*v))
+                return bad("Unknown Cycles option or invalid value for "+argument);
+            options.cyclesOverride=true;
+#endif
         } else if (argument == "--path-bounces" || argument == "--path-samples") {
             const bool depth = argument == "--path-bounces";
             if (!(v = value()) || v->empty() || v->find_first_not_of("0123456789") != std::string::npos)
@@ -739,6 +777,23 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
                 if (*end != '\0' || steps < 4UL || steps > 256UL) return bad("--cloud-steps must be auto or 4..256");
             }
             options.cloudSteps = static_cast<float>(steps);
+        } else if (argument=="--hdri") {
+            if (!(v=value()) || v->empty() || v->starts_with("--")) return bad("--hdri needs a panorama path");
+            options.world.file=*v;
+        } else if (argument=="--hdri-strength" || argument=="--hdri-rotation") {
+            if (!(v=value())) return bad(argument+" needs a number");
+            float number=0;
+            const char* end=v->data()+v->size();
+            const auto parsed=std::from_chars(v->data(),end,number);
+            if (parsed.ec!=std::errc{} || parsed.ptr!=end || !std::isfinite(number))
+                return bad(argument+" needs a finite number");
+            if (argument=="--hdri-strength") {
+                if (number<0) return bad("--hdri-strength cannot be negative");
+                options.world.strength=number;
+            } else options.world.rotation=number;
+        } else if (argument=="--hdri-sun") {
+            if (!(v=value()) || (*v!="on" && *v!="off")) return bad("--hdri-sun expects on or off");
+            options.world.sun=*v=="on";
         } else if (argument == "--sky") {
             if (!(v = value()) || (*v != "colors" && *v != "physical")) return bad("--sky must be colors or physical");
             options.skyOverride = *v;
@@ -995,6 +1050,45 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
             return bad("unknown argument '" + argument + "'");
         }
     }
+    if (renderer.empty()) renderer=options.profile ? options.profile->renderer :
+                                   (options.xess!="off" ? "vulkan" : "cpu");
+    if (options.xess!="off") {
+        if (renderer!="vulkan") return bad("--xess requires Vulkan");
+        if (options.antiAliasing==false || options.still || (!options.denoise.empty() && options.denoise!="off"))
+            return bad("XeSS replaces temporal AA and denoising. Remove --aa off, --still or --denoise");
+        options.antiAliasing=true;
+        options.denoise="off";
+    }
+    options.vulkan=renderer=="vulkan";
+    options.raysynapse=renderer=="raysynapse";
+    options.cycles=renderer=="cycles";
+#if !defined(DVE_PLAYER_HAVE_CYCLES)
+    if (options.cycles) return bad("--renderer cycles needs a Windows build");
+#endif
+#if !defined(DVE_PLAYER_HAVE_RAYSYNAPSE)
+    if (options.raysynapse) return bad("RaySynapse requires a Windows build with RAYSYNAPSE_ROOT");
+#endif
+#if !defined(DVE_PLAYER_HAVE_VULKAN)
+    if (options.vulkan) return bad("--renderer vulkan: this build has no Vulkan backend");
+#endif
+    if (const auto* p=options.profile) {
+        if (!options.qualityGiven) options.quality=p->quality;
+        if ((options.vulkan || options.raysynapse) && !options.antiAliasing)
+            options.antiAliasing=true;
+        if (options.raysynapse) {
+            if (options.denoise.empty()) options.denoise=p->name=="realtime" ? "off" : "temporal";
+        } else if (options.cycles) {
+#if defined(DVE_PLAYER_HAVE_CYCLES)
+            auto& cy=options.cyclesOptions;
+            if (!cy.samples && !options.pathSamples) cy.samples=p->cyclesSamples;
+            if (cy.bounces<0 && !options.pathBounces) cy.bounces=p->cyclesDepth;
+            if (options.denoise.empty()) options.denoise=p->denoiseCycles ? "intel" : "off";
+#endif
+        } else if (options.quality!=CpuRenderQuality::Fast && options.giMode!="off") {
+            if (!options.pathSamples && p->pathSamples) options.pathSamples=p->pathSamples;
+            if (!options.pathBounces && p->pathDepth) options.pathBounces=p->pathDepth;
+        }
+    }
     // Lab companion flags must not silently do nothing: caustic parameters
     // need a caustic scene, and the glass/pool scenes run no RTP simulation,
     // so sim/mask/lights/preset/audit flags have nothing to act on there.
@@ -1023,14 +1117,18 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
             if(!options.explicitMotion)options.gpuMotion=true;
             if(!options.explicitLiquid)options.liquidMode="gpu";
         }
-        if((options.rendererGiven && !options.vulkan) || options.cycles || options.raysynapse || options.content || options.gallery || !options.front.empty())
-            return bad("Particle Lab uses its own Vulkan project");
+        if((options.rendererGiven && !options.vulkan && !options.cycles) || options.raysynapse || options.content || options.gallery || !options.front.empty())
+            return bad("Particle Lab uses its own Vulkan or Cycles project");
+        if(options.cycles && (options.gpuGas || options.gpuMotion || options.liquidMode=="gpu" ||
+           options.labCaustics || options.simAudit || options.labQuality!=dve::rtp::LabQuality::Legacy ||
+           options.particleLights!=3))
+            return bad("Cycles Particle Lab requires CPU simulation, default lights and no Vulkan lab quality, audit or photon modes");
 #if !defined(DVE_FOUNDRY_COMPUTE)
         if(options.gpuMotion || options.gpuGas || options.liquidMode!="off")
             return bad("Foundry compute requires a build with DXC");
 #endif
-        options.vulkan=true;
-        if(!options.qualityGiven) options.quality=CpuRenderQuality::Reference;
+        options.vulkan=!options.cycles;
+        if(!options.qualityGiven && !options.profile) options.quality=CpuRenderQuality::Reference;
         if(!options.rtpPosition) options.rtpPosition=Float3{-.85F,.12F,.05F};
         if(!options.rtpHalfWidth) options.rtpHalfWidth=1.65F;
 #else
@@ -1039,7 +1137,7 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
     }
     if (options.headless && options.windowScreenshot) return bad("--window-screenshot needs a window");
     if (options.look && options.lookMake == LookMake::Film) { // what a look itself cannot ask for, unless something else was asked for
-        if (!options.qualityGiven) options.quality = CpuRenderQuality::Balanced;
+        if (!options.qualityGiven && !options.profile) options.quality = CpuRenderQuality::Balanced;
         if (!options.antiAliasing && options.vulkan) options.antiAliasing = true;
     }
     if (options.rayShadows && !options.raysynapse && !options.vulkan && !options.cycles)
@@ -1049,7 +1147,24 @@ std::optional<Options> parse_arguments(int argc, char** argv, int* exitCode) {
     if (options.hasFilm && !options.vulkan) return bad("--film-lut needs --renderer vulkan");
     if (!options.hasFilm && (options.film.material || options.film.object)) return bad("Film selectors need --film-lut");
     if (!options.slide.empty() && !options.vulkan) return bad("--projector needs --renderer vulkan");
-    if (options.cameraFov && !options.vulkan) return bad("--camera-profile needs --renderer vulkan");
+    if (options.world.specified() && !options.skyOverride.empty())
+        return bad("Choose --sky or HDR environment options");
+    if (options.cameraFov && !options.vulkan && !options.cycles)
+        return bad("--camera-profile needs Vulkan or Cycles");
+#if defined(DVE_PLAYER_HAVE_CYCLES)
+    if (options.cyclesOverride && !options.cycles) return bad("--cycles-* options need --renderer cycles");
+    auto& cy=options.cyclesOptions;
+    if (cy.shutter.rolling>0 && cy.shutter.angle==0) return bad("--cycles-rolling-shutter needs a positive --cycles-shutter");
+    cy.initialPreview=options.load.has_value();
+    if (cy.firstFrame>1 && (!options.headless || !options.frames || cy.firstFrame>*options.frames))
+        return bad("--cycles-frame-start needs --headless and --frames at least as large as the start");
+    if ((cy.outputOptions || cy.firstFrame>1 || cy.film.resume) && cy.exrPath.empty()) return bad("Cycles output options need --cycles-exr");
+    if (!cy.exrPath.empty() && options.frames.value_or(1)>1 && cy.exrPath.find("{frame}")==std::string::npos)
+        return bad("Use {frame} in --cycles-exr for multi-frame output");
+    const int sampleCap=cy.samples ? cy.samples : static_cast<int>(options.pathSamples.value_or(0));
+    if (sampleCap && cy.transport.minSamples>sampleCap)
+        return bad("--cycles-min-samples exceeds the sample limit");
+#endif
     if (options.inverseVoxelPixels>0 && !options.vulkan) return bad("--voxel-lod needs --renderer vulkan");
     if ((options.r3v || options.causticFog || options.gallery) && !options.vulkan) return bad("--r3v needs --renderer vulkan");
     if (options.halfResolutionClouds && !options.vulkan) return bad("--cloud-resolution half needs --renderer vulkan");
@@ -1212,6 +1327,27 @@ int run(int argc, char** argv, rainbow::Trial* trial = nullptr) {
     const std::optional<Options> parsed = parse_arguments(argc, argv, &exitCode);
     if (!parsed) return exitCode;
     const Options& options = *parsed;
+    if (options.printRenderSettings) {
+        const auto renderer=options.cycles ? "cycles" : options.vulkan ? "vulkan" :
+                            options.raysynapse ? "raysynapse" : "cpu";
+        auto samples=options.pathSamples, depth=options.pathBounces;
+#if defined(DVE_PLAYER_HAVE_CYCLES)
+        if (options.cycles) {
+            const auto& cy=options.cyclesOptions;
+            if (cy.samples) samples=static_cast<unsigned>(cy.samples);
+            if (cy.bounces>=0) depth=static_cast<unsigned>(cy.bounces);
+            if (!depth) depth=4;
+            if (options.giMode=="off") depth=0;
+        }
+#endif
+        std::cout<<"profile="<<(options.profile ? options.profile->name : "none")
+                 <<" renderer="<<renderer<<" quality="<<cpu_render_quality_name(options.quality)
+                 <<" samples="<<(samples ? std::to_string(*samples) : "scene")
+                 <<" bounces="<<(depth ? std::to_string(*depth) : "scene")
+                 <<" denoise="<<(options.denoise.empty() ? "default" : options.denoise)
+                 <<" xess="<<options.xess<<" aa="<<(options.antiAliasing ? (*options.antiAliasing ? "on" : "off") : "default")<<'\n';
+        return kExitOk;
+    }
     const bool deterministic = options.frames.has_value();
     const auto log = [](std::string_view line) { std::cerr << "dve_player: " << line << '\n'; };
 
@@ -1258,6 +1394,10 @@ int run(int argc, char** argv, rainbow::Trial* trial = nullptr) {
         return kExitContentError;
     }
 
+    const PlayerWorld world=options.skyOverride.empty() ? PlayerWorld::load(*content,options.world) : PlayerWorld{};
+    if (world.map)
+        std::cerr<<"HDR world "<<world.map->image().width<<'x'<<world.map->image().height
+                 <<" sun="<<(world.sun ? "on" : "off")<<'\n';
     PlayerBootOptions bootOptions;
     bootOptions.sceneOverride = options.scene;
     bootOptions.enableScripts = !options.noScript;
@@ -1593,6 +1733,7 @@ int run(int argc, char** argv, rainbow::Trial* trial = nullptr) {
                 return kExitRuntimeError;
             }
         }
+        vulkanOptions.xess=options.xess;
         vulkanOptions.temporalAntiAliasing = options.antiAliasing.value_or(plants != nullptr);
         // An explicit --aa wins over the denoise choice; otherwise the
         // denoise choice implies frame mixing on (or off).
@@ -1668,8 +1809,10 @@ int run(int argc, char** argv, rainbow::Trial* trial = nullptr) {
 #endif
 #if defined(DVE_PLAYER_HAVE_CYCLES)
     if (options.cycles) {
-        renderer = make_cycles_renderer(blitter.get(),options.giMode=="off" ? 0U : options.pathBounces.value_or(4U),
-                                        options.denoise=="intel");
+        const auto& cy=options.cyclesOptions;
+        const auto depth=cy.bounces>=0 ? static_cast<unsigned>(cy.bounces) : options.pathBounces.value_or(4U);
+        renderer = make_cycles_renderer(blitter.get(),options.giMode=="off" ? 0U : depth,
+                                        options.denoise=="intel",cy);
     }
 #endif
     if (!renderer) {
@@ -1695,7 +1838,7 @@ int run(int argc, char** argv, rainbow::Trial* trial = nullptr) {
     FrameTimes frameTimes;
     FrameTimes tickTimes;
     std::vector<GpuPassTimings> gpuFrames;
-    std::uint64_t framesRendered = 0;
+    std::uint64_t framesRendered = 0, preparedFrames = 0;
     VideoWriter video;
     bool recordFrames = true; // off for the --load frame shown before the first step: each recorded frame is one fixed step
     bool recordFailed = false;
@@ -1742,7 +1885,7 @@ int run(int argc, char** argv, rainbow::Trial* trial = nullptr) {
     };
     if(labQuality!=LabQuality::Legacy)showLabQuality();
     const auto causticShortcut=[&](const platform::PlatformEvent& event) {
-        if(options.particleLab && event.key=="f6" &&
+        if(options.particleLab && !options.cycles && event.key=="f6" &&
            (event.type==platform::EventType::KeyDown || event.type==platform::EventType::KeyUp)) {
             if(event.type==platform::EventType::KeyDown && !event.repeat)switchLabQuality();
             return true;
@@ -1832,7 +1975,7 @@ int run(int argc, char** argv, rainbow::Trial* trial = nullptr) {
         view.preserveTileContrast = options.preserveTileContrast;
         const double viewMs = timing ? std::chrono::duration<double, std::milli>(Clock::now()-viewStart).count() : 0;
         if (!options.bakedShadows.empty()) view.bakedShadowFolder = &options.bakedShadows;
-        const double effectsSeconds = options.still ? options.at : deterministic ? static_cast<double>(framesRendered) * options.fixedDt
+        const double effectsSeconds = options.still ? options.at : deterministic ? static_cast<double>(framesRendered + preparedFrames) * options.fixedDt
                                                                          : std::chrono::duration<double>(frameStart - effectsStart).count();
 #if defined(DVE_ENABLE_RTP_PLUGIN)
         if(particleLab) particleLab->setView(view,effectsSeconds,options.particleMask,options.particleLights,options.particleOverview);
@@ -2029,6 +2172,7 @@ int run(int argc, char** argv, rainbow::Trial* trial = nullptr) {
         if (chosenLight) view.environment.lightKind = *chosenLight;
         if (chosenSight) view.environment.vision.sight = *chosenSight;
         shownLight = view.environment.lightKind; shownSight = view.environment.vision.sight;
+        world.apply(view.environment);
         if (!options.skyOverride.empty())
             view.environment.skyMode = options.skyOverride == "physical" ? SkyMode::Physical : SkyMode::Colors;
 #if defined(DVE_ENABLE_RTP_PLUGIN)
@@ -2072,7 +2216,7 @@ int run(int argc, char** argv, rainbow::Trial* trial = nullptr) {
             // Steady presets already warm up in RtpPlugin. Wait only for the
             // first published volume when launching a window.
             const auto gasStart=std::chrono::steady_clock::now();
-            float simDt=particleLab && deterministic ? static_cast<float>(options.fixedDt) : 1.F/60.F;
+            float simDt=deterministic ? static_cast<float>(options.fixedDt) : 1.F/60.F;
             if(particleLab) particleLab->gpu.dt=simDt;
             if(particleLab && particleLab->gpu.gas) {
                 if(sceneChanged || !framesRendered) rtpPlugin->describeResident(particleLab->gpu);
@@ -2115,6 +2259,12 @@ int run(int argc, char** argv, rainbow::Trial* trial = nullptr) {
         }
         if (!dve::player::admit_scene(view.objects,settings,error)) return false;
         if (!renderer->render(view, &error)) return false;
+#if defined(DVE_PLAYER_HAVE_CYCLES)
+        if (options.cycles && recordFrames && preparedFrames+1 < options.cyclesOptions.firstFrame) {
+            ++preparedFrames;
+            return true;
+        }
+#endif
         for (const LightningFlash& f : renderer->lightning()) {
             if (std::find(flashesShown.begin(), flashesShown.end(), f.id) != flashesShown.end()) continue;
             flashesShown.push_back(f.id); if (flashesShown.size() > 64U) flashesShown.erase(flashesShown.begin());

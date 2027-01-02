@@ -1,4 +1,6 @@
 #include "lamp_rows.hpp"
+#include "xess.hpp"
+#include "dve/hdri.hpp"
 #include "dve/profiling.hpp"
 #include "dve/inverse_voxel_lod.hpp"
 #include "dve/weather_light.hpp"
@@ -280,7 +282,7 @@ struct SkySampler {
 };
 
 EnvironmentLightingAsset sky_environment_asset(const SkySampler& sky, bool studio) {
-    const bool physical = sky.physical;
+    const bool physical = sky.physical || sky.environment.hdri;
     const std::uint32_t kResolution = studio ? 64U : physical ? 32U : 16U;
     EnvironmentLightingAsset asset;
     asset.name = "Player sky";
@@ -294,7 +296,7 @@ EnvironmentLightingAsset sky_environment_asset(const SkySampler& sky, bool studi
                 // Colours mode: the sky/ground blend; Physical: the atmosphere (same convention).
                 asset.sourceRadiance.texels[asset.sourceRadiance.face_offset(static_cast<CubeFace>(face)) +
                                             static_cast<std::size_t>(y) * kResolution + x] =
-                    sky.radiance(d);
+                    sky.environment.hdri ? sky.environment.hdri->filtered(d) : sky.radiance(d);
             }
     IblBakeSettings settings;
     settings.irradianceResolution = 8U;
@@ -547,7 +549,9 @@ public:
 
     ~VulkanPlayerRenderer() override {
         if (!device_) return;
-        device_->before_reuse();
+        // The SDK owns resources referenced by the in-flight command buffers.
+        if (xess_) device_->wait_idle();
+        else device_->before_reuse();
         std::string ignored;
         resident_.release();
         crystals_.reset(); crystalLight_.reset();
@@ -560,7 +564,9 @@ public:
         bubbles_.reset();
         fog_.reset(); wetMap_.reset(); lightning_.reset(); hudPass_.reset(); screenShadows_.reset(); virtualShadows_.reset(); bakedShadows_.reset(); stencilShadows_.reset(); rayShadows_.reset(); effects_.reset(); finish_.reset();
         destroy_targets();
-        for (auto p : {aaPipeline_, aaCopyOffscreen_, aaCopySwapchain_}) if (p) (void)device_->destroy_graphics_pipeline(p, &ignored);
+        xess_.reset();
+        if (linearConstants_) (void)device_->destroy_buffer(linearConstants_, &ignored);
+        for (auto p : {aaPipeline_, aaCopyOffscreen_, aaCopySwapchain_, velocityPipeline_}) if (p) (void)device_->destroy_graphics_pipeline(p, &ignored);
         for (auto b : aaConstants_) if (b) (void)device_->destroy_buffer(b, &ignored);
         if (aaLayout_) (void)device_->destroy_bind_group_layout(aaLayout_, &ignored);
         if (presentPipelineSwapchain_) (void)device_->destroy_graphics_pipeline(presentPipelineSwapchain_, &ignored);
@@ -593,6 +599,7 @@ public:
         if (aerialTransmittance_) (void)device_->destroy_texture(aerialTransmittance_, &ignored);
         if (aerialInscatter_) (void)device_->destroy_texture(aerialInscatter_, &ignored);
         if (aerialSampler_) (void)device_->destroy_sampler(aerialSampler_, &ignored);
+        drop_world();
         if (skyRadianceView_) (void)device_->destroy_texture_view(skyRadianceView_, &ignored);
         if (skyIrradianceView_) (void)device_->destroy_texture_view(skyIrradianceView_, &ignored);
         if (skyRadianceTexture_) (void)device_->destroy_texture(skyRadianceTexture_, &ignored);
@@ -640,7 +647,16 @@ public:
             set_error(error, "this build has no compiled Vulkan player shaders (DXC with SPIR-V output was not found at configure time)");
             return false;
         }
-        device_ = options_.pipelineCacheFile.empty() ? std::make_unique<rhi::VulkanDevice>() : std::make_unique<rhi::VulkanDevice>(options_.pipelineCacheFile);
+        if (options_.xess!="off") {
+            if (options_.denoiser) {set_error(error,"XeSS and network denoising cannot run together"); return false;}
+            options_.temporalAntiAliasing=true;
+            std::string why;
+            xess_=load_xess(options_.xess,why);
+            if (!xess_) {set_error(error,why); return false;}
+            auto cache=options_.pipelineCacheFile;
+            if (const char* file=std::getenv("DVE_PSO_CACHE_FILE"); cache.empty() && file && *file) cache=file;
+            device_=std::make_unique<rhi::VulkanDevice>(std::move(cache),*xess_);
+        } else device_ = options_.pipelineCacheFile.empty() ? std::make_unique<rhi::VulkanDevice>() : std::make_unique<rhi::VulkanDevice>(options_.pipelineCacheFile);
         device_->build_pipelines_in_background(true); // the first start of a game waits for the slowest shader, not for all of them in turn
         if (device_->status() != rhi::DeviceStatus::Ready) {
             set_error(error, "Vulkan device unavailable: " + std::string(device_->device_loss_reason()));
@@ -927,9 +943,21 @@ public:
             set_error(error, "Vulkan render size must be between 1x1 and 8192x8192");
             return false;
         }
-        if (width == width_ && height == height_ && hdr_) return true;
-        device_->before_reuse();
+        if (width == frame_.width && height == frame_.height && hdr_) return true;
+        if (xess_) device_->wait_idle();
+        else device_->before_reuse();
         destroy_targets();
+        frame_.width=width;
+        frame_.height=height;
+        if (xess_) {
+            std::string why;
+            if (!xess_->resize(device_->native_handles(),frame_.width,frame_.height,width,height,why)) {
+                set_error(error,why); return false;
+            }
+            jitterPeriod_=static_cast<unsigned>(std::ceil(16.0*frame_.width*frame_.height/(double(width)*height)));
+            std::fprintf(stderr,"XeSS-SR mode=%s input=%ux%u output=%ux%u\n",
+                         options_.xess.c_str(),width,height,frame_.width,frame_.height);
+        }
         width_ = width;
         height_ = height;
         rhi::TextureDesc color;
@@ -963,7 +991,6 @@ public:
         historyValid_ = false;
         if (!rebuild_ao_group(error)) return false;
         if (options_.temporalAntiAliasing && !create_aa_targets(error)) return false;
-        frame_.width = width; frame_.height = height;
         frame_.pixels.clear();
         rendered_ = captured_ = unread_ = false;
         return true;
@@ -990,7 +1017,7 @@ public:
         if (capture_) return true;
         rhi::TextureDesc ldr;
         ldr.format = rhi::TextureFormat::RGBA8Unorm;
-        ldr.width = width_; ldr.height = height_;
+        ldr.width = frame_.width; ldr.height = frame_.height;
         ldr.usage = rhi::TextureUsage::RenderTarget | rhi::TextureUsage::CopySource;
         ldr.initialState = ResourceState::RenderTarget;
         ldr.debugName = "player capture";
@@ -1279,14 +1306,23 @@ public:
             if (environment.lightKind == RenderEnvironment::LightKind::Moonlight) { const Float3 m = sky_sun(environment); night_[0] = m.x; night_[1] = m.y; night_[2] = m.z; }
         }
 
-        const float aspect = static_cast<float>(width_) / static_cast<float>(height_);
+        // SDK rounding of the internal pixel grid must not change the lens.
+        const float aspect = static_cast<float>(frame_.width) / static_cast<float>(frame_.height);
         CameraFrame camera = camera_frame(view.camera, aspect);
+        if (xess_) {
+            // Do not carry the previous view through a teleport or a sharp cut.
+            const auto delta=vsub(camera.position,aaEye_);
+            if (vdot(delta,delta)>400.f || vdot(camera.forward,previousForward_)<.5f ||
+                std::abs(previousFov_-view.camera.verticalFieldOfViewRadians)>.35f) aaHasHistory_=false;
+            previousForward_=camera.forward;
+            previousFov_=view.camera.verticalFieldOfViewRadians;
+        }
         // Edges resolved over time: every frame lies a fraction of a pixel beside the last one
         aaSteady_ = camera.viewProjection; aaEye_ = camera.position;
         if (options_.temporalAntiAliasing) {
             aaAveraged_ = view.averageFrames ? aaAveraged_ + 1U : 0U;
             const auto halton = [](std::uint32_t i, std::uint32_t base) { float f = 1.0F, r = 0.0F; for (; i > 0U; i /= base) { f /= static_cast<float>(base); r += f * static_cast<float>(i % base); } return r; };
-            const std::uint32_t step = view.averageFrames ? aaAveraged_ : static_cast<std::uint32_t>(frameIndex_ % 16U) + 1U;
+            const std::uint32_t step = view.averageFrames ? aaAveraged_ : static_cast<std::uint32_t>(frameIndex_ % jitterPeriod_) + 1U;
             const float jx = (halton(step, 2U) - 0.5F) * 2.0F / static_cast<float>(width_), jy = (halton(step, 3U) - 0.5F) * 2.0F / static_cast<float>(height_);
             aaJitter_ = {0.5F * jx * static_cast<float>(width_), 0.5F * jy * static_cast<float>(height_)};
             for (std::size_t c = 0; c < 4U; ++c) { camera.viewProjection[c * 4U] += jx * camera.viewProjection[c * 4U + 3U]; camera.viewProjection[c * 4U + 1U] += jy * camera.viewProjection[c * 4U + 3U]; }
@@ -1294,7 +1330,7 @@ public:
         }
         const Float3 loss = environment.waterExtinction;
         const bool submerged = loss.x > 0.0F || loss.y > 0.0F || loss.z > 0.0F;
-        if (skies || submerged || environment.skyMode == SkyMode::Physical || environment.vision.heat() || night(environment) || lamplight(environment)) { // lamplight too: its stars are drawn from these
+        if (skies || submerged || environment.hdri || environment.skyMode == SkyMode::Physical || environment.vision.heat() || night(environment) || lamplight(environment)) { // lamplight too: its stars are drawn from these
             presentSky_.inverseViewProjection = invert(seen_from(camera.viewProjection, camera.position));
             presentSky_.cameraPosition = {camera.position.x, camera.position.y, camera.position.z, 0.0F};
         }
@@ -1306,11 +1342,13 @@ public:
             if (!ensure_shapes(sky_sun(environment), camera.position.y, error)) return stage_failed("cloud fields", error);
             sky_rows(presentSky_, sky_now_, view);
         }
-        if (skies || environment.skyMode == SkyMode::Physical) {
+        if (skies || environment.hdri || environment.skyMode == SkyMode::Physical) {
             const Float3 sun = sky_sun(environment);
             presentSky_.sunDirection = {sun.x, sun.y, sun.z, 2.0F};
         }
-        if (environment.skyMode == SkyMode::Physical) {
+        if (environment.hdri) {
+            presentSky_.background = 3U;
+        } else if (environment.skyMode == SkyMode::Physical) {
             presentSky_.background = 3U;
             presentSky_.sunDirection[3] = std::cos(render::kSunAngularRadius);
             if (!update_aerial(view, environment, error)) return false;
@@ -2137,7 +2175,7 @@ public:
                                                                : std::max(traced_.bounces, 1U), 1U, 64U);
         c.budget = {static_cast<float>(lamps), static_cast<float>(paths), static_cast<float>(bounces), e.pathTraceRoulette ? 1.0F : 0.0F};
         c.indirect = {traced_.bounces > 0U ? e.globalIlluminationIntensity : 0.0F, e.globalIlluminationMaxDistanceMeters, e.shadowBiasMeters, e.shadowMaxDistanceMeters};
-        const bool cube = e.skyMode == SkyMode::Physical || e.studioLamps;
+        const bool cube = e.hdri || e.skyMode == SkyMode::Physical || e.studioLamps;
         c.sky = {e.skyColor.x, e.skyColor.y, e.skyColor.z, cube ? 1.0F : 0.0F};
         c.ground = {e.groundColor.x, e.groundColor.y, e.groundColor.z, camera.farPlane};
         c.under = {e.subsurfaceMaxDistanceMeters, 16.0F, traced_.caustics ? 1.0F : 0.0F, shadows && e.shadowMode == ShadowMode::Hybrid ? e.contactShadowDistanceMeters : 0.0F};
@@ -3434,7 +3472,7 @@ public:
                 sunTint = {reaching.x / environment.sunIntensity, reaching.y / environment.sunIntensity,
                            reaching.z / environment.sunIntensity};
             }
-            constants.skyMode = {environment.skyMode == SkyMode::Physical ? 1.0F : 0.0F, 0.0F, 0.0F, 0.0F};
+            constants.skyMode = {environment.hdri || environment.skyMode == SkyMode::Physical ? 1.0F : 0.0F, 0.0F, 0.0F, 0.0F};
             constants.sunColor = {sunTint.x, sunTint.y, sunTint.z, std::max(environment.shadowMaxDistanceMeters, 0.1F)};
             constants.skyColor = {environment.skyColor.x, environment.skyColor.y, environment.skyColor.z,
                                   environment.globalIlluminationMaxDistanceMeters};
@@ -3627,7 +3665,7 @@ public:
         if (capture) {
             if (!ensure_capture_target(error)) return false;
             if (!tonemap_into(capture_, ResourceState::RenderTarget, options_.temporalAntiAliasing ? aaCopyOffscreen_ : presentPipelineOffscreen_,
-                              width_, height_, readBack, error, options_.temporalAntiAliasing)) return false;
+                              frame_.width, frame_.height, readBack, error, options_.temporalAntiAliasing)) return false;
         }
         stats_.resolveMilliseconds = milliseconds_since(start);
         if (swapchain_) {
@@ -3913,7 +3951,7 @@ private:
     // most every 300 ms so holding the elevation key does not rebuild the atmosphere every frame.
     void update_sky(const RenderEnvironment& environment) {
         sky_.environment = environment;
-        sky_.physical = environment.skyMode == SkyMode::Physical; sky_.sunShare = weather_.sun; sky_.skyShare = weather_.sky;
+        sky_.physical = !environment.hdri && environment.skyMode == SkyMode::Physical; sky_.sunShare = weather_.sun; sky_.skyShare = weather_.sky;
         if (!sky_.physical) return;
         const Float3 sun = unit(environment.sunDirection, {0.0F, 1.0F, 0.0F});
         const int elevation = static_cast<int>(std::lround(std::asin(std::clamp(sun.y, -1.0F, 1.0F)) * 57.29578F));
@@ -4013,6 +4051,40 @@ private:
         return true;
     }
 
+    void drop_world() {
+        std::string ignored;
+        if (worldView_) (void)device_->destroy_texture_view(worldView_,&ignored);
+        if (worldTexture_) (void)device_->destroy_texture(worldTexture_,&ignored);
+        worldView_={}; worldTexture_={};
+    }
+
+    // The small, energy-filtered GI table is too coarse for camera rays.
+    // Keep the original resolution for presentation, including XeSS input.
+    bool upload_world(const Hdri* world,std::string* error) {
+        drop_present_groups();
+        drop_world();
+        if (world) {
+            const auto& image=world->image();
+            rhi::TextureDesc desc;
+            desc.format=precision_.sky;
+            desc.width=image.width; desc.height=image.height;
+            desc.usage=rhi::TextureUsage::Sampled | rhi::TextureUsage::CopyDestination;
+            desc.initialState=ResourceState::ShaderRead;
+            desc.debugName="HDR world background";
+            worldTexture_=device_->create_texture(desc,error);
+            if (!worldTexture_) return false;
+            worldView_=device_->create_texture_view({worldTexture_,0U,1U,0U,1U,desc.debugName},error);
+            if (!worldView_) return false;
+            RadiancePixels pixels;
+            pixels.resize(image.pixels.size()*4U,desc.format);
+            for (std::size_t i=0;i<image.pixels.size();++i) pixels.rgb(4*i,image.pixels[i]);
+            if (!device_->write_texture(worldTexture_,0U,0U,pixels.bytes(),pixels.pitch(image.width),error))
+                return false;
+        }
+        cloudKey_.clear();
+        return make_present_groups(error);
+    }
+
     bool ensure_environment(const RenderEnvironment& environment, std::string* error) {
         update_sky(environment);
         const bool physical = sky_.physical;
@@ -4032,9 +4104,14 @@ private:
             const Float3 sunLight = sky_.sun_light();
             key.insert(key.end(), {sunLight.x, sunLight.y, sunLight.z, environment.sunDisc});
         }
-        if (lighting_.valid() && key == skyKey_) return poll_she_fit(error);
+        if (bakedHdri_ != environment.hdri || skyKey_.empty()) {
+            historyValid_=aaHasHistory_=false;
+            ++worldRevision_;
+        }
+        key.push_back(float(worldRevision_));
+        if (lighting_.valid() && bakedHdri_ == environment.hdri && key == skyKey_) return poll_she_fit(error);
         device_->before_reuse();
-        const bool studio = environment.studioLamps && !physical, sameSize = studio == bakedStudio_;
+        const bool studio = environment.hdri || (environment.studioLamps && !physical), sameSize = studio == bakedStudio_;
         const EnvironmentLightingAsset asset = sky_environment_asset(sky_, studio);
         // A new sky (the sun moved, ...) rewrites the baked cubes in place: the live renderer's
         // pipelines and bind groups keep pointing at the same textures.
@@ -4052,12 +4129,17 @@ private:
             if (lighting_.valid()) { if (!render::refresh_environment_lighting(*device_, asset, lighting_, error)) return false; }
             else if (!render::upload_environment_lighting(*device_, asset, lighting_, error)) return false;
         }
-        if (physical && !upload_sky_tables(error)) return false;
+        if ((physical || environment.hdri) && !upload_sky_tables(error)) return false;
+        if ((environment.hdri!=bakedHdri_ || (skyKey_.empty() && !presentGroup_)) && !upload_world(environment.hdri.get(),error)) {
+            skyKey_.clear();
+            return false;
+        }
         if(options_.sheGlossyReflections) {
             sheSourceRadiance_=asset.sourceRadiance;
             currentSheSourceHash_=environment_radiance_hash(sheSourceRadiance_);
             sheFitFailedForSky_=false;
         }
+        bakedHdri_ = environment.hdri;
         skyKey_ = std::move(key);
         return poll_she_fit(error);
     }
@@ -4071,7 +4153,8 @@ private:
                     const float phi = ((static_cast<float>(x) + 0.5F) / static_cast<float>(w) - 0.5F) * 2.0F * std::numbers::pi_v<float>;
                     const float theta = (static_cast<float>(y) + 0.5F) / static_cast<float>(h) * std::numbers::pi_v<float>;
                     const Float3 d{std::sin(theta) * std::cos(phi), std::cos(theta), std::sin(theta) * std::sin(phi)};
-                    const Float3 value = irradiance ? sky_.irradiance(d) : sky_.radiance(d);
+                    const Float3 value = irradiance ? sky_.irradiance(d) :
+                        sky_.environment.hdri ? sky_.environment.hdri->filtered(d) : sky_.radiance(d);
                     texels.rgb((std::size_t(y) * w + x) * 4U, value);
                 }
             return device_->write_texture(texture, 0U, 0U, texels.bytes(), texels.pitch(w), error);
@@ -4574,7 +4657,7 @@ private:
         group.layout = presentLayout_;
         group.debugName = "player present group";
         group.entries = {{0U, {}, light, 0U, 0U, presentSampler_}, {1U, constants, {}, 0U, kPresentBytes, {}},
-                         {2U, {}, depthView_, 0U, 0U, depthSampler_}, {3U, {}, skyRadianceView_, 0U, 0U, skySampler_},
+                         {2U, {}, depthView_, 0U, 0U, depthSampler_}, {3U, {}, worldView_ ? worldView_ : skyRadianceView_, 0U, 0U, skySampler_},
                          {4U, {}, aerialTransmittanceView_, 0U, 0U, aerialSampler_},
                          {5U, {}, aerialInscatterView_, 0U, 0U, aerialSampler_},
                          {6U, {}, over, 0U, 0U, presentSampler_},
@@ -4822,13 +4905,21 @@ private:
                            {4U, rhi::BindingType::SampledTexture, rhi::ShaderStage::Fragment}};
         if (!(aaLayout_ = device_->create_bind_group_layout(layout, error))) return false;
         const char* flag = std::getenv("DVE_MOTION");
-        if (!options_.denoiser && (!flag || std::strcmp(flag, "0") != 0)) {
+        if (!options_.denoiser && (xess_ || !flag || std::strcmp(flag, "0") != 0)) {
             motion_ = std::make_unique<MotionPass>(*device_);
             if (!motion_->initialize(error)) return false;
         }
         for (rhi::BufferHandle& b : aaConstants_)
             if (!(b = device_->create_buffer({sizeof(AaConstants), rhi::BufferUsage::Constant, rhi::MemoryDomain::Upload, "player edge smoothing constants", ResourceState::ShaderRead}, error))) return false;
-        AaConstants copy{}; copy.mode = {1.0F, 2.0F, 0.0F, 0.0F};
+        AaConstants copy{}; copy.mode = {1.0F, xess_ ? 3.0F : 2.0F, 0.0F, 0.0F};
+        if (xess_) {
+            AaConstants linear{};
+            linear.mode[1]=5.0F;
+            linearConstants_=device_->create_buffer({sizeof(AaConstants),rhi::BufferUsage::Constant,
+                rhi::MemoryDomain::Upload,"XeSS linear input",ResourceState::ShaderRead},error);
+            if (!linearConstants_ || !device_->write_buffer(linearConstants_,0U,
+                std::as_bytes(std::span(&linear,1U)),error)) return false;
+        }
         if (!device_->write_buffer(aaConstants_[1], 0U, std::as_bytes(std::span(&copy, 1U)), error)) return false;
         const auto make = [&](rhi::TextureFormat format, const char* name) {
             rhi::GraphicsPipelineDesc d; d.debugName = name;
@@ -4836,7 +4927,8 @@ private:
             d.bindGroupLayouts = {aaLayout_}; d.colorFormat = format; d.depthFormat = std::nullopt; d.cullMode = rhi::CullMode::Disabled; d.depthTest = false; d.depthWrite = false;
             return device_->create_graphics_pipeline(d, error);
         };
-        if (!(aaPipeline_ = make(precision_.taa, "player edge smoothing")) || !(aaCopyOffscreen_ = make(rhi::TextureFormat::RGBA8Unorm, "player smoothed frame (offscreen)"))) return false;
+        if (xess_ && !(velocityPipeline_=make(rhi::TextureFormat::RG16Float,"XeSS velocity"))) return false;
+        if (!(aaPipeline_ = make(xess_ ? rhi::TextureFormat::RGBA16Float : precision_.taa, "player edge smoothing")) || !(aaCopyOffscreen_ = make(rhi::TextureFormat::RGBA8Unorm, "player smoothed frame (offscreen)"))) return false;
         return !swapchain_ || (aaCopySwapchain_ = make(swapchainFormat_, "player smoothed frame (swapchain)"));
     }
 
@@ -4855,12 +4947,25 @@ private:
             if (!motionView_) return false;
             d.debugName = "player smoothed frame";
         }
-        d.format = precision_.taa;
-        for (std::size_t i = 0; i < 2U; ++i)
+        if (xess_) {
+            d.format=rhi::TextureFormat::RG16Float;
+            velocity_=device_->create_texture(d,error);
+            if (!velocity_) return false;
+            velocityView_=device_->create_texture_view({velocity_,0U,1U,0U,1U,"XeSS pixel motion"},error);
+            if (!velocityView_) return false;
+        }
+        d.format = xess_ ? rhi::TextureFormat::RGBA16Float : precision_.taa;
+        for (std::size_t i = 0; i < 2U; ++i) {
+            // XeSS owns its history. Slot zero is the linear input, slot one the reconstructed output.
+            if (xess_ && i==1) {
+                d.width=frame_.width; d.height=frame_.height;
+                d.usage=rhi::TextureUsage::Storage | rhi::TextureUsage::Sampled;
+            }
             if (!(aaHistory_[i] = device_->create_texture(d, error)) || !(aaHistoryViews_[i] = device_->create_texture_view({aaHistory_[i], 0U, 1U, 0U, 1U, "player smoothed frame view"}, error))) return false;
+        }
         for (std::size_t i = 0; i < 2U; ++i) {
             rhi::BindGroupDesc g; g.layout = aaLayout_; g.debugName = "player edge smoothing group";
-            g.entries = {{0U, {}, aaFrameView_, 0U, 0U, presentSampler_}, {1U, {}, aaHistoryViews_[i], 0U, 0U, presentSampler_}, {2U, {}, depthView_, 0U, 0U, depthSampler_}, {3U, aaConstants_[0], {}, 0U, sizeof(AaConstants), {}}};
+            g.entries = {{0U, {}, aaFrameView_, 0U, 0U, presentSampler_}, {1U, {}, aaHistoryViews_[i], 0U, 0U, presentSampler_}, {2U, {}, depthView_, 0U, 0U, depthSampler_}, {3U, xess_ && i==1 ? linearConstants_ : aaConstants_[0], {}, 0U, sizeof(AaConstants), {}}};
             g.entries.push_back({4U, {}, motion_ ? motionView_ : aaFrameView_, 0U, 0U, depthSampler_});
             if (!(aaGroups_[i] = device_->create_bind_group(g, error))) return false;
             g.entries = {{0U, {}, aaHistoryViews_[i], 0U, 0U, presentSampler_}, {1U, {}, aaHistoryViews_[i], 0U, 0U, presentSampler_}, {2U, {}, depthView_, 0U, 0U, depthSampler_}, {3U, aaConstants_[1], {}, 0U, sizeof(AaConstants), {}}};
@@ -4879,6 +4984,9 @@ private:
             if (aaHistory_[i]) (void)device_->destroy_texture(aaHistory_[i], &ignored);
             aaHistoryViews_[i] = {}; aaHistory_[i] = {};
         }
+        if (velocityView_) (void)device_->destroy_texture_view(velocityView_,&ignored);
+        if (velocity_) (void)device_->destroy_texture(velocity_,&ignored);
+        velocityView_={}; velocity_={};
         if (aaFrameView_) (void)device_->destroy_texture_view(aaFrameView_, &ignored);
         if (aaFrame_) (void)device_->destroy_texture(aaFrame_, &ignored);
         aaFrameView_ = {}; aaFrame_ = {};
@@ -4976,9 +5084,10 @@ private:
         if (motion_ && !motion_->prepare(draws_, sceneInstances_, aaJittered_, aaPrevious_, frameIndex_, error))
             return stage_failed("motion history", error);
         AaConstants c{};
-        c.inverseViewProjection = invert(seen_from(aaSteady_, aaEye_)); c.previousViewProjection = seen_from(aaPrevious_, aaEye_);
+        c.inverseViewProjection = invert(seen_from(aaSteady_, aaEye_));
+        c.previousViewProjection = seen_from(aaHasHistory_ ? aaPrevious_ : aaSteady_, aaEye_);
         c.size = {static_cast<float>(width_), static_cast<float>(height_), 1.0F / static_cast<float>(width_), 1.0F / static_cast<float>(height_)};
-        const bool averaging = aaAveraged_ > 0U;
+        const bool averaging = !xess_ && aaAveraged_ > 0U;
         c.mode = {!aaHasHistory_ || aaAveraged_ == 1U ? 1.0F : averaging ? 1.0F / static_cast<float>(aaAveraged_) : 0.1F, averaging ? 1.0F : 0.0F, 0.0F, 0.0F};
         if (motion_ && !averaging) {
             c.mode[2] = motion_->active() ? 1.0F : 0.0F;
@@ -4987,25 +5096,60 @@ private:
         // The strokes of a flash are two or three frames apart: what was before must not smear them into one glow.
         const float bright = strike_.light + strike_.glow; if (!averaging) c.mode[0] = std::max(c.mode[0], std::min(1.5F * std::abs(bright - strikeBefore_) / (0.15F + std::max(bright, strikeBefore_)), 1.0F));
         strikeBefore_ = bright;
+        if (xess_) {
+            c.mode[1]=4.0F;
+            c.mode[0]=aaJitter_[0];
+            c.mode[3]=aaJitter_[1];
+        }
         if (!device_->write_buffer(aaConstants_[0], 0U, std::as_bytes(std::span(&c, 1U)), error)) return false;
         const std::size_t next = 1U - aaLatest_;
         const auto commands = device_->begin_commands(rhi::QueueKind::Graphics, "player edge smoothing", error);
         if (!commands) return false;
         if (motion_ && !averaging && !motion_->record(commands, motionTarget_, depth_, width_, height_, error))
             return stage_failed("motion pass", error);
-        rhi::RenderPassDesc pass; pass.debugName = "player edge smoothing"; pass.colors.push_back({aaHistory_[next], true, 0.0F, 0.0F, 0.0F, 1.0F});
-        if (!device_->transition_texture(commands, aaFrame_, ResourceState::RenderTarget, ResourceState::ShaderRead, error) ||
-            !device_->transition_texture(commands, depth_, ResourceState::DepthWrite, ResourceState::ShaderRead, error) ||
-            !device_->transition_texture(commands, aaHistory_[next], ResourceState::ShaderRead, ResourceState::RenderTarget, error) ||
-            !device_->begin_render_pass(commands, pass, error) || !device_->bind_graphics_pipeline(commands, aaPipeline_, error) ||
-            !device_->bind_graphics_bind_group(commands, 0U, aaGroups_[aaLatest_], error) ||
-            !device_->set_viewport(commands, {0.0F, 0.0F, static_cast<float>(width_), static_cast<float>(height_), 0.0F, 1.0F}, error) ||
-            !device_->set_scissor(commands, {0, 0, width_, height_}, error) || !device_->bind_index_buffer(commands, triangleIndices_, 0U, rhi::IndexFormat::Uint32, error) ||
-            !device_->draw_indexed(commands, 3U, 1U, 0U, 0, 0U, error) || !device_->end_render_pass(commands, error) ||
-            !device_->transition_texture(commands, aaHistory_[next], ResourceState::RenderTarget, ResourceState::ShaderRead, error) ||
-            !device_->transition_texture(commands, depth_, ResourceState::ShaderRead, ResourceState::DepthWrite, error) ||
-            !device_->transition_texture(commands, aaFrame_, ResourceState::ShaderRead, ResourceState::RenderTarget, error) || !device_->submit(commands, error)) return false;
-        aaLatest_ = next; aaPrevious_ = aaSteady_; aaHasHistory_ = true; aaResolved_ = frameIndex_;
+        const auto transition=[&](rhi::TextureHandle image,ResourceState from,ResourceState to) {
+            return device_->transition_texture(commands,image,from,to,error);
+        };
+        const auto draw=[&](rhi::TextureHandle target,rhi::GraphicsPipelineHandle pipeline,rhi::BindGroupHandle group) {
+            rhi::RenderPassDesc pass;
+            pass.debugName="player edge smoothing";
+            pass.colors.push_back({target,true,0,0,0,1});
+            return transition(target,ResourceState::ShaderRead,ResourceState::RenderTarget) &&
+                device_->begin_render_pass(commands,pass,error) &&
+                device_->bind_graphics_pipeline(commands,pipeline,error) &&
+                device_->bind_graphics_bind_group(commands,0U,group,error) &&
+                device_->set_viewport(commands,{0,0,float(width_),float(height_),0,1},error) &&
+                device_->set_scissor(commands,{0,0,width_,height_},error) &&
+                device_->bind_index_buffer(commands,triangleIndices_,0U,rhi::IndexFormat::Uint32,error) &&
+                device_->draw_indexed(commands,3U,1U,0U,0,0U,error) && device_->end_render_pass(commands,error) &&
+                transition(target,ResourceState::RenderTarget,ResourceState::ShaderRead);
+        };
+        if (!transition(aaFrame_,ResourceState::RenderTarget,ResourceState::ShaderRead) ||
+            !transition(depth_,ResourceState::DepthWrite,ResourceState::ShaderRead)) return false;
+        std::string why;
+        bool ran=false;
+        if (xess_) {
+            XeFrame frame{};
+            frame.reset=!aaHasHistory_;
+            frame.jitter=aaJitter_;
+            if (!device_->native_texture(aaHistory_[0],aaHistoryViews_[0],frame.color) ||
+                !device_->native_texture(velocity_,velocityView_,frame.velocity) ||
+                !device_->native_texture(depth_,depthView_,frame.depth) ||
+                !device_->native_texture(aaHistory_[1],aaHistoryViews_[1],frame.output)) {
+                set_error(error,"Missing XeSS Vulkan views"); return false;
+            }
+            // The callback runs synchronously while submit records the native command buffer.
+            if (!draw(aaHistory_[0],aaPipeline_,aaGroups_[1]) ||
+                !draw(velocity_,velocityPipeline_,aaGroups_[0]) ||
+                !transition(aaHistory_[1],ResourceState::ShaderRead,ResourceState::ShaderWrite) ||
+                !device_->record_native_callback(commands,[&,frame](void* cb){ran=xess_->execute(cb,frame,why);},error) ||
+                !transition(aaHistory_[1],ResourceState::ShaderWrite,ResourceState::ShaderRead)) return false;
+        } else if (!draw(aaHistory_[next],aaPipeline_,aaGroups_[aaLatest_])) return false;
+        if (!transition(depth_,ResourceState::ShaderRead,ResourceState::DepthWrite) ||
+            !transition(aaFrame_,ResourceState::ShaderRead,ResourceState::RenderTarget) ||
+            !device_->submit(commands,error)) return false;
+        if (xess_ && !ran) {set_error(error,why); return false;}
+        aaLatest_ = xess_ ? 1U : next; aaPrevious_ = aaSteady_; aaHasHistory_ = true; aaResolved_ = frameIndex_;
         return true;
     }
 
@@ -5133,6 +5277,14 @@ private:
     VulkanPlayerRendererOptions options_;
     ScatterStream scatter_;
     std::unique_ptr<rhi::VulkanDevice> device_;
+    std::unique_ptr<XeSS> xess_;
+    rhi::TextureHandle velocity_{};
+    rhi::TextureViewHandle velocityView_{};
+    rhi::GraphicsPipelineHandle velocityPipeline_{};
+    rhi::BufferHandle linearConstants_{};
+    unsigned jitterPeriod_{16};
+    Float3 previousForward_{};
+    float previousFov_{};
     rhi::TimestampQueryPoolHandle gpuTimestamps_{};
     rhi::SwapchainHandle swapchain_{};
     rhi::TextureFormat swapchainFormat_{rhi::TextureFormat::BGRA8Unorm};
@@ -5325,6 +5477,10 @@ private:
     render::EnvironmentLightingGpuResources lighting_{}, otherLighting_{}; // the other: with studio lamps, or without
     render::CascadedShadowAtlasResources atlas_{};
     render::LiveEnvironmentRendererResources live_{};
+    rhi::TextureHandle worldTexture_{};
+    rhi::TextureViewHandle worldView_{};
+    std::shared_ptr<const Hdri> bakedHdri_;
+    std::uint32_t worldRevision_{};
     bool livePalette_{}; // material shader live_ was built with (F6 swaps it)
     std::vector<float> skyKey_;
     EnvironmentCube sheSourceRadiance_;

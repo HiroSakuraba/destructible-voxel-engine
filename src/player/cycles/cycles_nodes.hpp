@@ -1,5 +1,37 @@
 // Cycles-side scene translation. Included only by cycles_plugin.cpp.
 // Cycles can request pixels after DVE has released its frame snapshot.
+class WorldPixels final : public ImageLoader {
+    int width_,height_;
+    std::vector<float> data_;
+public:
+    explicit WorldPixels(const api::Panorama& src) : width_(src.width),height_(src.height),
+        data_(std::size_t(width_)*height_*3) {
+        const auto* bytes=static_cast<const unsigned char*>(src.rgb);
+        const auto row=std::size_t(width_)*3;
+        for (int y=0;y<height_;++y)
+            std::memcpy(data_.data()+y*row,bytes+(height_-1-y)*row*sizeof(float),row*sizeof(float));
+    }
+    bool load_metadata(ImageMetaData& m,const ImageLoaderParams&,Progress&) override {
+        m.width=width_; m.height=height_; m.channels=4; m.type=IMAGE_DATA_TYPE_FLOAT4;
+        return true;
+    }
+    bool load_pixels(const ImageMetaData& m,void* out) override {
+        if (m.type!=IMAGE_DATA_TYPE_FLOAT4) return false;
+        auto* pixels=static_cast<float*>(out);
+        for (std::size_t i=0;i<data_.size()/3;++i) {
+            std::copy_n(data_.data()+3*i,3,pixels+4*i);
+            pixels[4*i+3]=1.f;
+        }
+        m.conform_pixels(out);
+        return true;
+    }
+    string name() const override {return "DVE HDR panorama";}
+    bool equals(const ImageLoader& other) const override {
+        const auto& im=static_cast<const WorldPixels&>(other);
+        return width_==im.width_ && height_==im.height_ && data_==im.data_;
+    }
+};
+
 class Pixels final : public ImageLoader {
     int w_, h_;
     std::vector<std::uint8_t> data_;
@@ -34,7 +66,7 @@ ShaderOutput* mathSocket(ShaderGraph& g,NodeMathType op,ShaderOutput* in,float f
 }
 
 void textureGraph(Scene& scene,ShaderGraph& graph,PrincipledBsdfNode* bsdf,
-                  const api::Mesh& source,const api::Material& m) {
+                  const api::Mesh& source,const api::Material& m,bool glass) {
     auto texture=[&](const api::Map& map) {
         auto* uv=graph.create_node<UVMapNode>();
         if (map.uv) uv->set_attribute(ustring("UV1"));
@@ -69,7 +101,7 @@ void textureGraph(Scene& scene,ShaderGraph& graph,PrincipledBsdfNode* bsdf,
     ShaderOutput* alpha=nullptr;
     if (m.base.image>=0) {
         auto* base=texture(m.base);
-        color(base,m.color,"Base Color");
+        if (!glass) color(base,m.color,"Base Color");
         if (m.cutoff>=-1) alpha=base->output("Alpha");
     }
     if (m.cutoff>=-1 && m.opacity.image>=0) {
@@ -85,7 +117,7 @@ void textureGraph(Scene& scene,ShaderGraph& graph,PrincipledBsdfNode* bsdf,
     if (m.orm.image>=0) {
         auto* channels=separate(m.orm);
         graph.connect(mathSocket(graph,NODE_MATH_MULTIPLY,channels->output("Green"),m.roughness),bsdf->input("Roughness"));
-        graph.connect(mathSocket(graph,NODE_MATH_MULTIPLY,channels->output("Blue"),m.metallic),bsdf->input("Metallic"));
+        if (!glass) graph.connect(mathSocket(graph,NODE_MATH_MULTIPLY,channels->output("Blue"),m.metallic),bsdf->input("Metallic"));
     }
     if (m.normal.image>=0) {
         auto* normal=graph.create_node<NormalMapNode>();
@@ -97,7 +129,7 @@ void textureGraph(Scene& scene,ShaderGraph& graph,PrincipledBsdfNode* bsdf,
 }
 
 void textureCoordinates(Mesh& mesh,const api::Mesh& source) {
-    if (!source.imageCount) return;
+    if (!source.corners) return;
     auto& a=mesh.attributes;
     auto* uv=a.add(ATTR_STD_UV)->data_for_write<float2>();
     auto* uv1=a.add(ustring("UV1"),TypeFloat2,ATTR_ELEMENT_CORNER)->data_for_write<float2>();
@@ -156,6 +188,26 @@ void syncLight(Scene& scene,Object* object,const api::Light& l) {
     object->tag_update(&scene);
 }
 
+Object* volumeBox(Scene& scene,Shader* shader,float3 lo,float3 hi) {
+    auto* mesh=scene.create_node<Mesh>();
+    array<Node*> shaders;
+    shaders.push_back_slow(shader);
+    mesh->set_used_shaders(shaders);
+    mesh->resize_mesh(8,12);
+    auto* pos=mesh->get_position_for_write();
+    for(int i=0;i<8;++i) pos[i]=make_float3(i&1 ? hi.x:lo.x,i&2 ? hi.y:lo.y,i&4 ? hi.z:lo.z);
+    constexpr int faces[]={0,2,1,1,2,3,4,5,6,5,7,6,0,1,4,1,5,4,2,6,3,3,6,7,0,4,2,2,4,6,1,3,5,3,7,5};
+    std::copy_n(faces,36,mesh->get_triangles().data());
+    std::ranges::fill(mesh->get_shader(),0);
+    std::ranges::fill(mesh->get_smooth(),false);
+    mesh->tag_triangles_modified();
+    mesh->tag_shader_modified();
+    mesh->tag_smooth_modified();
+    auto* obj=scene.create_node<Object>();
+    obj->set_geometry(mesh);
+    return obj;
+}
+
 // Closed volume boundary, with no surface shader. Object coordinates keep
 // the noise in metres and allow the deck to drift by moving just one instance.
 Object* makeClouds(Scene& scene,const api::Clouds& c) {
@@ -195,22 +247,7 @@ Object* makeClouds(Scene& scene,const api::Clouds& c) {
     // procedural volumes. Convert the requested vertical step count to that scale.
     shader->set_volume_step_rate(c.height/c.steps/(.1f*(4*span+c.height)/3.f));
     shader->tag_update(&scene);
-    auto* mesh=scene.create_node<Mesh>();
-    array<Node*> shaders;
-    shaders.push_back_slow(shader);
-    mesh->set_used_shaders(shaders);
-    mesh->resize_mesh(8,12);
-    auto* pos=mesh->get_position_for_write();
-    for(int i=0;i<8;++i) pos[i]=make_float3(i&1 ? span:-span,i&2 ? half:-half,i&4 ? span:-span);
-    constexpr int faces[]={0,2,1,1,2,3,4,5,6,5,7,6,0,1,4,1,5,4,2,6,3,3,6,7,0,4,2,2,4,6,1,3,5,3,7,5};
-    std::copy_n(faces,36,mesh->get_triangles().data());
-    std::ranges::fill(mesh->get_shader(),0);
-    std::ranges::fill(mesh->get_smooth(),false);
-    mesh->tag_triangles_modified();
-    mesh->tag_shader_modified();
-    mesh->tag_smooth_modified();
-    auto* obj=scene.create_node<Object>();
-    obj->set_geometry(mesh);
+    auto* obj=volumeBox(scene,shader,make_float3(-span,-half,-span),make_float3(span,half,span));
 #ifdef DVE_CYCLES_DIRECT_CLOUD
     // Reserved pass ID and unused object inputs for cloud_volume.h.in.
     // Keep the full graph for other devices and unmodified Cycles kernels.

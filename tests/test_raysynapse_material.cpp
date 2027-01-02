@@ -77,5 +77,51 @@ int main() {
     m.clearCoat=.75F;
     mat=adapter::material(scene,mesh,1);
     check(!mat.unlit && mat.coat==.75F,"clear coat");
+    check(mat.lobes.coatRoughness==.1F,"independent coat roughness");
+
+    CookedPolygonAsset pane;
+    pane.materials.resize(1);
+    pane.vertices={{{0,0,0}},{{1,0,0}},{{0,.8F,.6F}},
+                   {{0,.12F,-.16F}},{{1,.12F,-.16F}},{{0,.92F,.44F}}};
+    pane.indices={0,1,2,5,4,3};
+    pane.submeshes={{"front",0,3,0}};
+    check(adapter::transmission_depths(pane).empty(),"no slab processing for opaque surfaces");
+    check(!adapter::material(scene,pane,0).lobes.active(),"stock raster pipeline for defaults");
+    auto& g=pane.materials[0];
+    g.specular=.25F;
+    g.sheenColor={.1F,.2F,.3F};
+    g.sheenRoughness=.34F;
+    mat=adapter::material(scene,pane,0);
+    check(mat.lobes.specular==.5F && mat.lobes.sheenColour.z==.3F &&
+          mat.lobes.sheenRoughness==.34F,"low dielectric reflectance and sheen");
+    g.specular=1;
+    g.shadingModel=MaterialShadingModel::Subsurface;
+    g.subsurfaceScatterDistanceMeters=.01F;
+    g.subsurfaceColor={0,.5F,1};
+    mat=adapter::material(scene,pane,0);
+    const float root=(mat.lobes.ior-1)/(mat.lobes.ior+1);
+    check(std::abs(root*root-.08F)<1.e-6F && mat.lobes.specular==1,"high dielectric reflectance");
+    check(mat.lobes.scatter==1 && mat.lobes.scatterDistance.y==.005F,"scatter radius");
+    engine::render::lobes::validate(mat.lobes,"skin");
+    g.transmission=.9F;
+    g.indexOfRefraction=1.6F;
+    g.transmissionAnisotropy=.84F;
+    g.transmissionRotationDegrees=-90;
+    g.blendMode=MaterialBlendMode::Translucent;
+    g.attenuationColor={.25F,1,.5F};
+    check(adapter::transmission_depths(pane).at(0)==0,"thin tilted glass");
+    check(std::isinf(adapter::material(scene,pane,0).lobes.attenuationDistance),"absorption disabled");
+    g.attenuationDistanceMeters=.4F;
+    pane.submeshes.push_back({"back",3,3,0});
+    const float depth=adapter::transmission_depths(pane).at(0);
+    check(std::abs(depth-.2F)<1.e-6F,"tilted slab across submeshes");
+    mat=adapter::material(scene,pane,0,depth);
+    engine::render::lobes::validate(mat.lobes,"glass");
+    const auto& l=mat.lobes;
+    check(!mat.blend && l.scatter==0 && l.transmission==.9F && l.ior==1.6F,"refractive raster pass");
+    check(l.attenuationDistance==.4F && l.attenuationColour.x==.25F && l.thickness==depth,"Beer absorption");
+    check(l.anisotropy==.84F && std::abs(l.anisotropyRotation+1.5707963F)<1.e-6F,"signed brush angle");
+    mat=adapter::material(scene,pane,0,depth,false);
+    check(mat.blend && !mat.lobes.active(),"DXR uses stock material");
     return failures ? 1 : 0;
 }

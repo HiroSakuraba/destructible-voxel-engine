@@ -3,6 +3,7 @@
 #include <memory>
 #include <filesystem>
 #include <functional>
+#include <vector>
 #include <cstdint>
 
 #include "dve/rhi/device.hpp"
@@ -55,12 +56,24 @@ struct VulkanNativeTexture {
     std::uint32_t height{};
 };
 
+// Called synchronously during creation. Interop providers may request extensions
+// and patch the writable VkPhysicalDeviceFeatures2 chain before vkCreateDevice.
+// Extension strings and added structures must survive the constructor.
+struct VulkanRequirements {
+    virtual ~VulkanRequirements() = default;
+    virtual bool instance_requirements(std::uint32_t& minimumApi, std::vector<const char*>& extensions,
+                                       std::string& error) = 0;
+    virtual bool device_requirements(void* instance, void* physicalDevice, void*& features,
+                                    std::vector<const char*>& extensions, std::string& error) = 0;
+};
+
 class VulkanDevice final : public IDevice {
 public:
     VulkanDevice();
     // Empty path = in-memory cache only. Nonempty path opts into validated
     // persistent cache; DVE_PSO_CACHE_FILE provides the default constructor's path.
     explicit VulkanDevice(std::filesystem::path pipelineCacheFile);
+    VulkanDevice(std::filesystem::path pipelineCacheFile, VulkanRequirements& requirements);
     [[nodiscard]] VulkanNativeHandles native_handles() const noexcept;
     // Creates a buffer with VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT and memory allocated
     // with VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT for interop (e.g. oidnNewSharedBufferFromVulkan).

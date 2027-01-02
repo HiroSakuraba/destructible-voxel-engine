@@ -33,13 +33,181 @@ fails the render. No silent CPU retry occurs.
 * The player keeps a Cycles session per renderer. Each frame gets new
   samples and its own Combined pass. Use `--frames 1` for a still or raise
   the count for a sequence. `--screenshot` saves the last frame only.
-* The player and plugin must both use bridge version 3. Rebuild and install
+* The player and plugin must both use bridge version 9. Rebuild and install
   them together when upgrading.
+
+## Scene-linear film and sequences
+
+Use the Movie or Reference profile, or select Cycles explicitly. The example
+renders two frames of Prism Circuit. Replace the project with the shot to
+render. Frame numbers start at 1 and use at least four digits.
+
+```powershell
+$env:DVE_CYCLES_DEVICE = 'oneapi'
+& "$build/dve_player.exe" --render-profile movie --project ./assets/rainbow `
+  --headless --no-audio --frames 2 --fixed-dt 0.041666667 --render-size 1920x1080 `
+  --cycles-exr 'E:/renders/circuit/shot-{frame}.exr' --cycles-passes all `
+  --cycles-exr-precision half --cycles-film-transparent on --cycles-resume on
+```
+
+Use a single `still.exr` for `--frames 1`. A fixed multi-frame run needs
+`{frame}` in the path. The renderer creates the directory and replaces each
+destination after successfully writing a sibling temporary file. Use a new
+output directory for a new shot. An interactive run without a frame token
+updates the same file on each render.
+
+The ZIP-compressed scanline EXR holds named `ViewLayer` channels in scene-linear
+RGB with Rec. 709 primaries and associated alpha. It precedes Forge gains,
+exposure, display tone mapping and HUD. The optional PNG screenshot uses
+display colour and straight alpha. Transparent film removes the visible
+environment while retaining illumination and reflections. Volumes remain
+visible. Use `--cycles-film-transparent on` for compositing. The unrelated
+`--cycles-transparent` setting limits transparent bounces.
+
+`--cycles-exr-precision half` is the default. Half values are limited to the
+finite range of ±65504. Depth, position, vector, object index and Cryptomatte
+always use 32-bit floats. Use `float` to keep all channels at full precision.
+Choose `--cycles-passes beauty` (the default), `all`, or a comma-separated
+list of the following groups. Combined RGBA is always included.
+
+| Group | Additional passes |
+| --- | --- |
+| `data` | Depth in metres, Mist, Normal, Position, UV, Vector, IndexOB and Roughness |
+| `lighting` | Diffuse, glossy and transmission direct, indirect and colour, volume direct and indirect, Emit, Env and AO |
+| `groups` | Combined_Sun, Combined_World, Combined_Local and Combined_Emission, plus Noisy Image when denoising |
+| `aov` | Base Color, Metallic and Transmission from the Principled surface inputs |
+| `denoise` | Denoising Albedo, Normal and Depth, plus Noisy Image when denoising |
+| `crypto` | CryptoObject and CryptoMaterial, each with six ID/coverage pairs and a manifest |
+
+The fixed light groups contain raw radiance. On transparent film subtract
+Env from their sum to compare against the raw beauty pass. OIDN affects
+Combined. Material AOVs describe the base interface before coat, sheen and
+film. Object mattes use the authored name and game object ID. Unnamed
+materials fall back to mesh and slot numbers. Materials sharing a name
+share a matte. IndexOB is the one-based instance index in the snapshot.
+Use Cryptomatte for selection across frames.
+
+`--cycles-mist-start` and `--cycles-mist-depth` control the start and length
+of the linear ramp in metres, defaulting to 0 and 100. Add
+`--cycles-shadow-catcher lane` to turn all objects named exactly `lane` into
+receivers and include Shadow Catcher and Shadow Catcher Matte. An unmatched
+name fails the frame. No object is changed in the authored scene.
+
+Vector XY is displacement in pixels toward the previous frame in Cycles
+raster coordinates. It includes camera and lens framing changes. Moving
+rigid objects use the same unfiltered hit as Position and IndexOB. The
+first frame of a new session has no history. Future pose samples are
+unavailable, so ZW holds the current pose and is effectively zero. Deformation
+velocity is unavailable. Keep persistence enabled for temporal passes.
+
+### Motion blur
+
+Add `--cycles-shutter 180` for a half-frame exposure on Cycles CPU or
+oneAPI. At 24 frames per second this spans the last 1/48 second before the
+current pose. Use a fixed simulation step for consistent timing. The default
+of zero keeps the image sharp. Cycles samples motion along the light path,
+so reflected and transmitted images can also blur. When the shutter is
+open, Cycles disables Vector. DVE omits its four channels from `data` and
+`all`. Render a separate sharp sequence if the compositor needs vectors.
+
+The sensor normally exposes all rows together. Add
+`--cycles-rolling-shutter 0.25` to spend a quarter of the shutter interval
+scanning from top to bottom. Each row integrates for the remaining three
+quarters. At 1 each row samples a single instant. A nonzero scan requires
+a positive shutter angle. The EXR header records `dve:shutterDegrees`
+and `dve:rollingFraction`.
+
+The bridge interpolates camera and rigid transforms, field of view,
+fixed-topology vertex positions and authored smooth normals between two
+consecutive snapshots. The first pose in a session is sharp. A scene
+rebuild restarts history, including changes to topology, instance identity,
+materials, texture coordinates, sun, sky or sampling settings. Start a new
+session at a camera cut. Keep `DVE_CYCLES_PERSIST` enabled. Aperture,
+focus, lighting and cloud offsets use their closing values. Fast curved
+motion between snapshots and changing topology need additional samples.
+
+### Frame ranges and recovery
+
+For a worker assigned frames 101 to 200, use `--headless --cycles-frame-start 101
+--frames 200`. The player simulates earlier steps and prepares scene state
+without tracing those frames. Assign disjoint ranges to separate players with
+the same project, initial state, inputs and fixed delta. Give each worker a
+separate save directory. This provides range rendering without a farm scheduler.
+
+`--cycles-resume on` checks the EXR window, channel types, completeness and
+a cache key covering scene inputs, device type, transport, lens, frame and
+film settings. Motion passes and shutter exposures also include the
+preceding frame key. A hit restores
+the preview from Combined and skips tracing. Half precision may round the
+restored preview. Unreadable, truncated or mismatched frames render again.
+The key is local to this bridge version and does not track driver or kernel
+changes. Use a new directory after updating them. Recovery operates on
+whole frames. There is no mid-frame sample checkpoint.
+
+The plugin holds a full film in memory. All groups together need considerably
+more RAM and device memory than beauty alone. Select only required groups
+for large frames. These pass controls currently apply to Cycles CPU and
+oneAPI. Other renderers retain their existing output formats.
+
+### Film regression
+
+The optional reader test needs Python with OpenEXR 3.3 or newer, NumPy
+and Pillow. It checks half and full precision, bright pixels, orientation,
+alpha, pass contents, light recomposition, matte manifests, denoising,
+shadow catching, shutter history, exposure metadata and recovery. Run it directly or enable
+`-DDVE_TEST_CYCLES_FILM=ON` in a Lua-enabled player build with
+`DVE_CYCLES_RUNTIME`. CTest adds the GPU comparison when
+`DVE_TEST_CYCLES_ONEAPI` is on.
+
+```powershell
+py -3 -B tests/player/cycles_film.py --player "$build/dve_player.exe" --output "$build/film-check" --oneapi
+```
+
+## Lens and sampling controls
+
+The player reads the same Forge `--camera-profile` vertical field of view and
+linear RGB gains for Vulkan and Cycles. Cycles applies the gains to Combined
+before exposure and tone mapping. Diffusion is outside the Cycles lens model.
+The scene camera still controls orientation and framing. The focal length
+in millimetres is half the sensor height divided by tan(vertical FOV / 2).
+Changing focus, aperture or framing reuses a resident session.
+
+All names in this table take the `--cycles-` prefix. For example, add
+`--cycles-fstop 2.8 --cycles-focus 3 --cycles-blades 7 --cycles-samples 512`
+to a Cycles invocation to focus at three metres with a seven-bladed iris.
+
+| Option | Units and range | Default |
+| --- | --- | --- |
+| sensor-height | millimetres, 1 to 200 | 24 |
+| fstop | 0 for pinhole or 0.1 to 256 | 0 |
+| focus | metres along the optical axis, 0.001 to 10000000 | 10 |
+| blades | 0 for circular or 3 to 64 | 0 |
+| blade-rotation | degrees, −360 to 360 | 0 |
+| aperture-ratio | anamorphic ratio, 0.01 to 100 | 1 |
+| shutter | trailing exposure angle in degrees, 0 to 360 | 0 |
+| rolling-shutter | top-to-bottom scan fraction, 0 to 1 | 0 |
+| samples | 1 to 1048576, overrides `--path-samples` | scene or path setting |
+| bounces | 0 to 64, overrides `--path-bounces` unless GI is off | 4 or path setting |
+| diffuse, glossy, transmission, volume, transparent | individual path limits, 0 to 64 each | 7 each |
+| adaptive | on or off | on |
+| threshold | adaptive noise threshold, 0 to 1 | 0.01 |
+| min-samples | adaptive minimum, 0 for automatic | 0 |
+| seed | integer from 0 to 2147483647 | 0 |
+| seconds | per-frame time limit, 0 to 86400, zero disables | 0 |
+| clamp-direct, clamp-indirect | sample intensity limits, zero disables | 0 and 10 |
+| reflective-caustics, refractive-caustics, light-tree | on or off | on |
+
+The controls are player overrides. They are not yet saved in an authored
+camera or shared quality profile. Raising the total path limit leaves the
+individual limits unchanged. Transport changes rebuild the Cycles session.
+Run `ctest -R dve_cycles_options` for argument tests without a render device.
 
 ## Scene updates
 
 The renderer updates the camera, rigid transforms, vertex positions and
-normals, cloud drift and local light parameters between completed frames.
+normals, cloud drift, local lights, gas fields and particle attributes
+between completed frames. Changing grid dimensions, bounds, smoke albedo
+or switching between zero and nonzero particles starts a new session.
 It rebuilds for changes to topology, surface bindings, texture bytes,
 instance layout, light count or kind, sun, sky, cloud structure, device or
 render settings. The bridge compares snapshots on the host. Large maps add
@@ -47,8 +215,9 @@ memory and comparison costs even when GPU resources stay resident.
 
 DVE snapshots enabled polygons and converts voxels with the surface mesher.
 Instances share geometry. Cycles receives the perspective camera, Principled
-materials, a distant sun and a uniform sky colour or physical zenith radiance.
-Weather scales the sky and sun. The linear Combined pass goes through DVE
+materials, a distant sun and a [shared HDR world](HDRI.md) when configured.
+Otherwise the sky uses a uniform colour or physical zenith radiance.
+Weather scales the fallback sky and the sun. The linear Combined pass goes through DVE
 exposure and tone mapping.
 
 * RGBA8 images support base colour, emission, tangent-space normal,
@@ -66,7 +235,74 @@ exposure and tone mapping.
   unless the scene specifies a budget. The allowed range is 4 to 256.
   Active volumes extend camera far clipping to at least 70 km, which can
   expose distant geometry too. Noise and lighting differ from Vulkan.
-  Precipitation, particles, HUD overlays and streamed placements are omitted.
+  Precipitation, HUD overlays and streamed placements are omitted.
+
+## Foundry and fire presets
+
+With the RTP plugin enabled, use `--rtp-preset` on a project to place a
+smoke or fire simulation. The bundled Particle Lab also requires the Vulkan
+build target for the Foundry project. Both Cycles devices can trace the
+same host simulation. For a two-frame shot run the following command from
+the player directory.
+
+```powershell
+.\dve_player.exe --renderer cycles --particle-lab --particle-mask 63 --headless --no-audio --fixed-dt 0.033333 --frames 2 --render-size 640x360 --cycles-samples 32 --cycles-passes lighting,crypto --cycles-exr "foundry-{frame}.exr"
+```
+
+The player samples the same soot blackbody table as CPU and Vulkan. The
+bridge converts cell values into emitted radiance and scattering and
+absorption coefficients per metre. CPU and oneAPI trace those fields inside
+the simulation bounds. XY slices use bilinear filtering with interpolation
+between Z slices, so this path works without an OpenVDB build. Cycles
+evaluates lighting and shadows along the ray. It omits the preview's
+precomputed sun and sky visibility and clustered flame lamps. Expect
+lighting differences, especially at low sample counts. Gas selects ray
+marching for the scene, including any procedural cloud deck.
+
+Particle Lab streaks use up to 16 overlapping Cycles point spheres per
+segment. The points carry colour, emission, roughness and opacity, and
+share one object and one material matte. Coolant and mist are particle
+approximations. There is no continuous water surface, particle velocity
+blur or interpolation of gas across shutter samples. Use CPU simulation,
+default particle lights and no Vulkan lab quality, audit or photon modes.
+GPU-resident simulation buffers and VDB file interchange are unsupported.
+
+Headless renders advance the simulation synchronously using `--fixed-dt`
+(default 1/60 s, with RTP's existing 1/15 s step cap). EXR resume includes
+the gas and point contents. It still runs the simulation to reconstruct a
+frame. Enable `DVE_TEST_CYCLES_FILM` and run `ctest -R dve_cycles_foundry`
+for the two-frame EXR regression in a Lua-enabled Foundry build. Enable
+`DVE_TEST_CYCLES_ONEAPI` for the device comparison.
+
+## Material translation
+
+The v9 bridge maps rough dielectric transmission, IOR, absorption, clear coat,
+sheen, subsurface, thin film and specular level into Principled BSDF and volume
+nodes. Partial transmission mixes a separate transparent dielectric interface
+with the opaque surface. The base map supplies pigment on the opaque portion.
+Alpha remains coverage. Closed solids use absorption per metre computed from
+the material attenuation color and distance. Zero distance disables absorption.
+An exactly black channel uses a transmittance floor of 1e-8 at the reference
+distance. Anisotropy uses the [DVE world-space glass axes](anisotropic-transmission.md)
+even on geometry without UVs. Set roughness to zero for polished glass.
+
+Coat, sheen and subsurface are look approximations. Cycles uses subsurface color
+as relative scattering radii and scatter distance as the scale in metres.
+Partial iridescence mixes coated and uncoated interfaces at the authored
+thickness. Different integrators need not agree pixel for pixel.
+
+Configure the DVE build with `DVE_BUILD_TESTS=ON` and `DVE_CYCLES_RUNTIME`
+pointing at the v9 runtime. Build `dve_cycles_material_tests` and run
+`ctest -R dve_cycles_material --output-on-failure`. On a supported oneAPI
+machine enable `DVE_TEST_CYCLES_ONEAPI=ON` to additionally compare both devices.
+The standalone test also accepts the full DLL path followed by `cpu`, `oneapi`
+or `compare`. It measures linear RGB energy and horizontal and vertical second
+moments of the footprint behind a 20 cm glass slab, checks rotation, polished
+glass, absorption and cache invalidation, and compares both devices to 3%.
+The moving emitter tests check a 30-pixel path, exposure length and centre,
+deformation, camera translation, zoom, rolling scan direction and stopping.
+They compare CPU and oneAPI footprints as well as the expected projections.
+This test measures appearance only.
 
 ## Measure a sequence
 

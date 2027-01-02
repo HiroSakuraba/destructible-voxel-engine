@@ -26,7 +26,7 @@ namespace {
 
 constexpr std::array<char, 8> kMagic{'D','V','E','M','E','S','H','1'};
 constexpr std::uint16_t kMajor = 1;
-constexpr std::uint16_t kMinor = 13;   // 11: ORM strength; 12: surface wear; 13: separate AO
+constexpr std::uint16_t kMinor = 14;   // 14: anisotropic glass   // 11: ORM strength; 12: surface wear; 13: separate AO
 // Files without material optics are still written as v1.3 (byte-identical to before).
 constexpr std::uint16_t kMinorWithoutOptics = 3;
 constexpr std::uint64_t kFnvOffset = 1469598103934665603ULL;
@@ -112,6 +112,10 @@ void hash_material(std::uint64_t& h, const VoxelMaterialDefinition& m) noexcept 
     if(material_has_textures(m)){for(const auto* map:{m.baseColorMap.get(),m.ormMap.get(),m.heightMap.get(),m.emissiveMap.get()})hash_scalar(h,map?map->contentHash:std::uint64_t{0});hash_scalar(h,m.textureTileMeters);hash_scalar(h,m.textureSharpness);}
     if(material_has_displacement_settings(m)){hash_scalar(h,m.displacementDepthMeters);hash_scalar(h,m.displacementMode);}
     if(material_has_rules(m))hash_scalar(h,material_rules_hash(m));
+    if(material_has_transmission_anisotropy(m)) {
+        hash_scalar(h,m.transmissionAnisotropy);
+        hash_scalar(h,m.transmissionRotationDegrees);
+    }
     if(material_has_wear(m))hash_scalar(h,surface_wear_hash(m.wear));
 }
 
@@ -186,6 +190,7 @@ void write_material(Writer& w,const VoxelMaterialDefinition& m,std::uint16_t min
     // 10: layer rules and texture anti-tiling.
     if(minor>=10U){w.f32(m.textureAntiTiling);for(const auto& l:m.layers){w.u8(l.rules.enabled?1U:0U);if(!l.rules.enabled)continue;w.u32(l.rules.seed);for(float v:material_layer_rule_values(l.rules))w.f32(v);}}
     if(minor>=12U){w.u8(material_has_wear(m)?1U:0U);if(material_has_wear(m))for(float v:surface_wear_values(m.wear))w.f32(v);}
+    if(minor>=14U){w.f32(m.transmissionAnisotropy);w.f32(m.transmissionRotationDegrees);}
 
 }
 VoxelMaterialDefinition read_material(Reader& r,std::uint16_t minor){
@@ -214,6 +219,11 @@ VoxelMaterialDefinition read_material(Reader& r,std::uint16_t minor){
     if(minor>=10U){m.textureAntiTiling=r.f32();for(auto& l:m.layers){l.rules.enabled=r.u8()!=0;if(!l.rules.enabled)continue;l.rules.seed=r.u32();std::array<float,kMaterialLayerRuleFloatCount> values{};for(float& v:values)v=r.f32();set_material_layer_rule_values(l.rules,values);}
         if(!material_rules_valid(m))throw std::runtime_error("DMESH material layer rules invalid");}
     if(minor>=12U){const auto has=r.u8();if(has>1)throw std::runtime_error("DMESH surface wear flag invalid");if(has){std::array<float,kSurfaceWearFloatCount> values{};for(float& v:values)v=r.f32();set_surface_wear_values(m.wear,values);if(!surface_wear_valid(m.wear))throw std::runtime_error("DMESH surface wear invalid");}}
+    if(minor>=14U){
+        m.transmissionAnisotropy=r.f32();
+        m.transmissionRotationDegrees=r.f32();
+        if(!material_optics_valid(m))throw std::runtime_error("DMESH transmission anisotropy invalid");
+    }
     return m;
 }
 
@@ -545,7 +555,7 @@ CookedPolygonAsset cook_polygon_scene(const ImportedScene& scene,const PolygonCo
 std::optional<std::vector<std::byte>> encode_dmesh(const CookedPolygonAsset& input,std::string* error){
     try{CookedPolygonAsset a=input;a.deformation=0;a.contentHash=polygon_asset_content_hash(a);const auto valid=validate_polygon_asset(a);if(!valid)throw std::runtime_error(valid.message);const bool extended=std::any_of(a.materials.begin(),a.materials.end(),[](const auto& m){return !m.preset.id.empty() || material_has_normal_map(m);});const bool details=std::any_of(a.materials.begin(),a.materials.end(),[](const auto& m){return m.surfaceDetail.pattern!=SurfacePattern::NoPattern;});const bool sheen=std::any_of(a.materials.begin(),a.materials.end(),[](const auto& m){return material_has_sheen(m);});const bool irid=std::any_of(a.materials.begin(),a.materials.end(),[](const auto& m){return material_has_iridescence(m);});const bool solid=std::any_of(a.materials.begin(),a.materials.end(),[](const auto& m){return surface_pattern_is_solid_texture(m.surfaceDetail.pattern);});const bool rules=std::any_of(a.materials.begin(),a.materials.end(),[](const auto& m){return material_has_rules(m);});const bool worn=std::any_of(a.materials.begin(),a.materials.end(),[](const auto& m){return material_has_wear(m);});const bool separateAo = std::any_of(a.materialBindings.begin(), a.materialBindings.end(),
             [](const auto& b) { return b.occlusion.texture.has_value(); });
-        const std::uint16_t minor=separateAo?13:worn?12:std::any_of(a.materialBindings.begin(),a.materialBindings.end(),[](const auto& b){return b.ormOcclusionStrength>0;})?11:rules?10:solid?9:irid?8:sheen?7:details?6:extended?5:std::any_of(a.materials.begin(),a.materials.end(),[](const auto& m){return material_has_optics(m);})?4:kMinorWithoutOptics;Writer w;w.bytes(kMagic.data(),kMagic.size());w.u16(kMajor);w.u16(minor);w.u64(a.objectId);w.u64(a.contentHash);w.u32(static_cast<std::uint32_t>(a.materials.size()));w.u32(static_cast<std::uint32_t>(a.images.size()));w.u32(static_cast<std::uint32_t>(a.samplers.size()));w.u32(static_cast<std::uint32_t>(a.textures.size()));w.u64(a.vertices.size());w.u64(a.indices.size());w.u32(static_cast<std::uint32_t>(a.submeshes.size()));w.u32(0);
+        const std::uint16_t minor=std::any_of(a.materials.begin(),a.materials.end(),material_has_transmission_anisotropy)?14:separateAo?13:worn?12:std::any_of(a.materialBindings.begin(),a.materialBindings.end(),[](const auto& b){return b.ormOcclusionStrength>0;})?11:rules?10:solid?9:irid?8:sheen?7:details?6:extended?5:std::any_of(a.materials.begin(),a.materials.end(),[](const auto& m){return material_has_optics(m);})?4:kMinorWithoutOptics;Writer w;w.bytes(kMagic.data(),kMagic.size());w.u16(kMajor);w.u16(minor);w.u64(a.objectId);w.u64(a.contentHash);w.u32(static_cast<std::uint32_t>(a.materials.size()));w.u32(static_cast<std::uint32_t>(a.images.size()));w.u32(static_cast<std::uint32_t>(a.samplers.size()));w.u32(static_cast<std::uint32_t>(a.textures.size()));w.u64(a.vertices.size());w.u64(a.indices.size());w.u32(static_cast<std::uint32_t>(a.submeshes.size()));w.u32(0);
         for(std::size_t i=0;i<a.materials.size();++i){
             write_material(w,a.materials[i],minor);const auto& b=a.materialBindings[i];
             w.u8(b.doubleSided?1U:0U);w.u8(0);w.u16(0);w.f32(b.alphaCutoff);w.f32(b.normalScale);

@@ -239,6 +239,7 @@ add_library(dve_core
     src/procedural_noise.cpp
     src/material_authoring.cpp
     src/environment_lighting.cpp
+    src/hdri.cpp
     src/spherical_harmonic_exponentials.cpp
     src/environment_lighting_asset.cpp
     src/gpu_material_parameter_collection.cpp
@@ -2215,6 +2216,18 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
         endif()
         target_link_libraries(dve_player_runtime PUBLIC dve::rhi_vulkan)
         target_compile_definitions(dve_player_runtime PUBLIC DVE_PLAYER_HAVE_VULKAN=1)
+        target_sources(dve_player_runtime PRIVATE src/player/xess.cpp)
+        set(DVE_XESS_ROOT "" CACHE PATH "Optional Intel XeSS SDK directory for the Windows Vulkan player")
+        if(DVE_XESS_ROOT)
+            if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8 OR
+               NOT EXISTS "${DVE_XESS_ROOT}/inc/xess/xess_vk.h" OR NOT EXISTS "${DVE_XESS_ROOT}/bin/libxess.dll")
+                message(FATAL_ERROR "XeSS requires Windows x64 and DVE_XESS_ROOT pointing at Intel's XeSS SDK")
+            endif()
+            find_path(DVE_XESS_VULKAN_INCLUDE vulkan/vulkan.h HINTS "$ENV{VULKAN_SDK}/Include" REQUIRED)
+            set_property(SOURCE src/player/xess.cpp APPEND PROPERTY COMPILE_DEFINITIONS DVE_HAVE_XESS=1)
+            set_property(SOURCE src/player/xess.cpp APPEND PROPERTY INCLUDE_DIRECTORIES
+                "${DVE_XESS_ROOT}/inc" "${DVE_XESS_VULKAN_INCLUDE}")
+        endif()
         find_program(DVE_DXC_EXECUTABLE NAMES dxc HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin")
         set(_dve_player_dxc OFF)
         if(DVE_DXC_EXECUTABLE)
@@ -2430,8 +2443,80 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
         if(WIN32)
             target_sources(dve_player PRIVATE src/player/cycles/cycles_renderer.cpp)
             target_compile_definitions(dve_player PRIVATE DVE_PLAYER_HAVE_CYCLES=1)
+            if(DVE_BUILD_TESTS)
+                add_executable(dve_cycles_material_tests tests/player/cycles_materials.cpp)
+                target_include_directories(dve_cycles_material_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+                target_compile_features(dve_cycles_material_tests PRIVATE cxx_std_20)
+                add_test(NAME dve_cycles_options COMMAND dve_cycles_material_tests options)
+                add_test(NAME dve_cycles_missing_exr COMMAND dve_player --renderer cycles --cycles-passes all --print-render-settings)
+                add_test(NAME dve_cycles_missing_pattern COMMAND dve_player --renderer cycles --cycles-exr still.exr --frames 2 --print-render-settings)
+                add_test(NAME dve_cycles_invalid_range COMMAND dve_player --renderer cycles --cycles-frame-start 3
+                    --headless --cycles-exr "frame-{frame}.exr" --frames 2 --print-render-settings)
+                set_tests_properties(dve_cycles_missing_exr dve_cycles_missing_pattern dve_cycles_invalid_range
+                    PROPERTIES WILL_FAIL TRUE)
+                if(DVE_CYCLES_RUNTIME)
+                    add_test(NAME dve_cycles_material_cpu COMMAND dve_cycles_material_tests
+                        "${DVE_CYCLES_RUNTIME}/dve_cycles.dll" cpu)
+                    option(DVE_TEST_CYCLES_ONEAPI "Compare CPU and oneAPI Cycles glass on supported hardware" OFF)
+                    option(DVE_TEST_CYCLES_FILM "Inspect multilayer EXR with Python OpenEXR, NumPy and Pillow" OFF)
+                    if(DVE_TEST_CYCLES_FILM AND DVE_ENABLE_LUA)
+                        find_package(Python3 COMPONENTS Interpreter REQUIRED)
+                        add_test(NAME dve_cycles_film COMMAND "${Python3_EXECUTABLE}" -B
+                            "${CMAKE_CURRENT_SOURCE_DIR}/tests/player/cycles_film.py"
+                            --player "$<TARGET_FILE:dve_player>" --output "${CMAKE_CURRENT_BINARY_DIR}/cycles-film"
+                            $<$<BOOL:${DVE_TEST_CYCLES_ONEAPI}>:--oneapi> COMMAND_EXPAND_LISTS)
+                        set_tests_properties(dve_cycles_film PROPERTIES RUN_SERIAL TRUE)
+                        if(DVE_ENABLE_RTP_PLUGIN AND TARGET dve_rhi_vulkan)
+                            add_test(NAME dve_cycles_foundry COMMAND "${Python3_EXECUTABLE}" -B
+                                "${CMAKE_CURRENT_SOURCE_DIR}/tests/player/cycles_foundry.py"
+                                --player "$<TARGET_FILE:dve_player>" --output "${CMAKE_CURRENT_BINARY_DIR}/cycles-foundry"
+                                $<$<BOOL:${DVE_TEST_CYCLES_ONEAPI}>:--oneapi> COMMAND_EXPAND_LISTS)
+                            set_tests_properties(dve_cycles_foundry PROPERTIES RUN_SERIAL TRUE)
+                        endif()
+                    endif()
+                    if(DVE_TEST_CYCLES_ONEAPI)
+                        add_test(NAME dve_cycles_material_parity COMMAND dve_cycles_material_tests
+                            "${DVE_CYCLES_RUNTIME}/dve_cycles.dll" compare)
+                    endif()
+                endif()
+            endif()
         endif()
         if(DVE_BUILD_TESTS)
+            add_test(NAME dve_xess_invalid COMMAND dve_player --xess unknown --print-render-settings)
+            add_test(NAME dve_xess_wrong_renderer COMMAND dve_player --renderer cpu --xess quality --print-render-settings)
+            add_test(NAME dve_xess_incompatible COMMAND dve_player --xess quality --aa off --print-render-settings)
+            set_tests_properties(dve_xess_invalid dve_xess_wrong_renderer dve_xess_incompatible PROPERTIES WILL_FAIL TRUE)
+            if(TARGET dve_rhi_vulkan)
+                add_test(NAME dve_xess_profile COMMAND dve_player --xess balanced --render-profile cinematic --print-render-settings)
+                set_tests_properties(dve_xess_profile PROPERTIES PASS_REGULAR_EXPRESSION
+                    "renderer=vulkan quality=balanced .*xess=balanced aa=on")
+            endif()
+            add_test(NAME dve_profile_realtime COMMAND dve_player --print-render-settings
+                --render-profile realtime --renderer cpu)
+            set_tests_properties(dve_profile_realtime PROPERTIES PASS_REGULAR_EXPRESSION
+                "profile=realtime renderer=cpu quality=fast samples=scene bounces=scene")
+            add_test(NAME dve_profile_cinematic COMMAND dve_player --renderer cpu
+                --render-profile cinematic --print-render-settings)
+            set_tests_properties(dve_profile_cinematic PROPERTIES PASS_REGULAR_EXPRESSION
+                "profile=cinematic renderer=cpu quality=balanced samples=2 bounces=2")
+            add_test(NAME dve_profile_override COMMAND dve_player --path-samples 7 --quality reference
+                --render-profile cinematic --renderer cpu --path-bounces 3 --print-render-settings)
+            set_tests_properties(dve_profile_override PROPERTIES PASS_REGULAR_EXPRESSION
+                "profile=cinematic renderer=cpu quality=reference samples=7 bounces=3")
+            add_test(NAME dve_profile_unknown COMMAND dve_player --render-profile unknown --print-render-settings)
+            set_tests_properties(dve_profile_unknown PROPERTIES WILL_FAIL TRUE)
+            if(WIN32)
+                add_test(NAME dve_profile_movie COMMAND dve_player --render-profile movie --print-render-settings)
+                set_tests_properties(dve_profile_movie PROPERTIES PASS_REGULAR_EXPRESSION
+                    "profile=movie renderer=cycles quality=reference samples=128 bounces=6 denoise=intel")
+                add_test(NAME dve_profile_reference COMMAND dve_player --render-profile reference --print-render-settings)
+                set_tests_properties(dve_profile_reference PROPERTIES PASS_REGULAR_EXPRESSION
+                    "profile=reference renderer=cycles quality=reference samples=1024 bounces=8 denoise=off")
+                add_test(NAME dve_profile_cycles_override COMMAND dve_player --cycles-samples 512
+                    --path-samples 64 --denoise off --render-profile movie --gi off --print-render-settings)
+                set_tests_properties(dve_profile_cycles_override PROPERTIES PASS_REGULAR_EXPRESSION
+                    "profile=movie renderer=cycles quality=reference samples=512 bounces=0 denoise=off")
+            endif()
             add_test(NAME dve_rainbow_list COMMAND dve_player --benchmark rainbow --list)
             set_tests_properties(dve_rainbow_list PROPERTIES
                 PASS_REGULAR_EXPRESSION "rs-dxr" FAIL_REGULAR_EXPRESSION "fatal")
@@ -2465,6 +2550,15 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
                 VERBATIM)
         endif()
         target_link_libraries(dve_player PRIVATE dve::player_runtime dve::platform_sdl3)
+        if(TARGET dve_rhi_vulkan AND DVE_XESS_ROOT)
+            set(_xess_files "${DVE_XESS_ROOT}/bin/libxess.dll" "${DVE_XESS_ROOT}/LICENSE.txt"
+                "${DVE_XESS_ROOT}/third-party-programs.txt")
+            add_custom_command(TARGET dve_player POST_BUILD
+                COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:dve_player>/xess"
+                COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${_xess_files} "$<TARGET_FILE_DIR:dve_player>/xess"
+                VERBATIM)
+            install(FILES ${_xess_files} DESTINATION "${CMAKE_INSTALL_BINDIR}/xess" COMPONENT RuntimeDeps)
+        endif()
         if(TARGET dve_cryo_gpu) # snow presets grow on the card
             target_link_libraries(dve_player PRIVATE dve::cryo_gpu)
         endif()
@@ -2486,10 +2580,21 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
                 add_executable(dve_raysynapse_material_tests tests/test_raysynapse_material.cpp)
                 target_link_libraries(dve_raysynapse_material_tests PRIVATE dve::player_runtime engine::device)
                 add_test(NAME dve_raysynapse_material_tests COMMAND dve_raysynapse_material_tests)
+                option(DVE_TEST_RAYSYNAPSE_GPU "Run offscreen RaySynapse glass regressions on D3D12" OFF)
+                if(DVE_TEST_RAYSYNAPSE_GPU)
+                    add_executable(dve_raysynapse_glass_tests tests/player/raysynapse_glass.cpp
+                        src/player/raysynapse_renderer.cpp)
+                    target_link_libraries(dve_raysynapse_glass_tests PRIVATE dve::player_runtime engine::device PNG::PNG)
+                    add_dependencies(dve_raysynapse_glass_tests dve_player)
+                    add_test(NAME dve_raysynapse_glass COMMAND dve_raysynapse_glass_tests
+                        "$<TARGET_FILE_DIR:dve_player>/shaders")
+                endif()
             endif()
             target_compile_definitions(dve_player PRIVATE DVE_PLAYER_HAVE_RAYSYNAPSE=1)
             engine_stage_pipeline(dve_player)
             engine_stage_photometric(dve_player)
+            engine_stage_lobes(dve_player)
+            engine_stage_scatter(dve_player)
             engine_stage_sky(dve_player)
             engine_stage_ray_shadows(dve_player)
             # Build a DVE-only entry point against the selected SDK. The SDK
@@ -2510,6 +2615,13 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
                 COMMAND "${CMAKE_COMMAND}" "-DSOURCE=${_rs_shaders}/transport.slang"
                     "-DOUTPUT=${_dve_ray}" -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/RaySynapseTransport.cmake"
                 DEPENDS "${_rs_shaders}/transport.slang" cmake/RaySynapseTransport.cmake VERBATIM)
+            set(_dve_lobes "${CMAKE_CURRENT_BINARY_DIR}/dve-rs-lobes.slang")
+            add_custom_command(OUTPUT "${_dve_lobes}"
+                COMMAND "${CMAKE_COMMAND}" "-DSOURCE=${_rs_shaders}" "-DOUTPUT=${_dve_lobes}"
+                    -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/RaySynapseLobes.cmake"
+                DEPENDS "${_rs_shaders}/transport.slang" "${_rs_shaders}/mesh.slang"
+                    "${_rs_shaders}/lobes.slang" cmake/RaySynapseLobes.cmake
+                    shaders/raysynapse_transmission.slang shaders/common/glass_frame.hlsli VERBATIM)
             function(dve_rs_fragment name source entry)
                 set(out "${CMAKE_CURRENT_BINARY_DIR}/dve-rs-${name}.dxil")
                 add_custom_command(OUTPUT "${out}"
@@ -2533,19 +2645,22 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
                         shaders/common/sky_weather_types.hlsli
                         shaders/common/sky_shapes.hlsli
                         "${_rs_shaders}/resolve.slang"
-                        "${_rs_shaders}/common/tonemap_curves.hlsli"
+                        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common/tonemap_curves.hlsli"
                     DEPFILE "${out}.d" VERBATIM)
                 add_custom_target(dve_rs_${name} DEPENDS "${out}")
                 add_dependencies(dve_player dve_rs_${name})
                 set_property(TARGET dve_player APPEND PROPERTY LINK_DEPENDS "${out}")
                 set(staged "physical-${name}-ps.dxil")
-                if(name STREQUAL "atmosphere")
+                if(name MATCHES "^lobes-")
+                    set(staged "${name}-ps.dxil")
+                elseif(name STREQUAL "atmosphere")
                     set(staged "custom-resolve-ps.dxil")
                 endif()
                 add_custom_command(TARGET dve_player POST_BUILD
                     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${out}"
                         "$<TARGET_FILE_DIR:dve_player>/shaders/${staged}")
             endfunction()
+            dve_rs_fragment(lobes-scene "${_dve_lobes}" psScene -DLOBES=1 -DOCCLUSION=1)
             dve_rs_fragment(ray "${_dve_ray}" psScene -DRAY=1)
             dve_rs_fragment(resolve "${CMAKE_CURRENT_SOURCE_DIR}/shaders/raysynapse_resolve.slang" dveResolve)
             dve_rs_fragment(atmosphere "${CMAKE_CURRENT_SOURCE_DIR}/shaders/raysynapse_resolve.slang" dveResolve -DDVE_ATMOSPHERE=1)
@@ -3134,8 +3249,11 @@ if(DVE_BUILD_TESTS)
                     COMMAND dve_gpu_split_rc_screen_tests "${_split_rc_screen_shader}" "${_split_rc_upsample_shader}")
                 set(_surface_shader_dir "${CMAKE_CURRENT_BINARY_DIR}/surface-shaders")
                 file(GLOB _surface_shader_headers CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common/*.hlsli")
+                list(APPEND _surface_shader_headers
+                    "${CMAKE_CURRENT_SOURCE_DIR}/shaders/effects/scene_bsdf.hlsli"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/shaders/effects/scene_rays.hlsli")
                 set(_surface_shader_outputs)
-                foreach(_shader IN ITEMS live_ibl_material_vs live_ibl_material_ps live_csm_caster_vs live_csm_caster_ps live_environment_skybox_vs live_environment_skybox_ps material_surface_detail_reference live_clear_glass_ps clear_glass_reference)
+                foreach(_shader IN ITEMS live_ibl_material_vs live_ibl_material_ps live_csm_caster_vs live_csm_caster_ps live_environment_skybox_vs live_environment_skybox_ps material_surface_detail_reference live_clear_glass_ps clear_glass_reference glass_transport_reference)
                     if(_shader MATCHES "_vs$")
                         set(_profile vs_6_0)
                     elseif(_shader MATCHES "_ps$")
@@ -3844,6 +3962,37 @@ if(DVE_BUILD_TESTS)
         target_compile_definitions(dve_player_runtime_tests PRIVATE DVE_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
         add_test(NAME dve_player_runtime_tests COMMAND dve_player_runtime_tests)
         if(TARGET dve_rhi_vulkan)
+            if(WIN32 AND DVE_XESS_ROOT AND TARGET dve_player)
+                option(DVE_TEST_XESS "Run XeSS-SR GPU regressions on a supported Vulkan device" OFF)
+                add_executable(dve_xess_resize_tests EXCLUDE_FROM_ALL tests/player/xess_resize.cpp)
+                target_link_libraries(dve_xess_resize_tests PRIVATE dve::player_runtime)
+                add_dependencies(dve_xess_resize_tests dve_player)
+                if(DVE_TEST_XESS)
+                    set_property(TARGET dve_xess_resize_tests PROPERTY EXCLUDE_FROM_ALL FALSE)
+                    add_test(NAME dve_xess_resize COMMAND dve_xess_resize_tests)
+                    set_tests_properties(dve_xess_resize PROPERTIES FAIL_REGULAR_EXPRESSION "VUID-|dve vulkan error")
+                    find_program(DVE_PARITY_PWSH NAMES pwsh)
+                    if(DVE_ENABLE_LUA AND DVE_PARITY_PWSH)
+                        add_test(NAME dve_xess_modes COMMAND "${DVE_PARITY_PWSH}" -NoProfile
+                            -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/player/xess_smoke.ps1"
+                            -Player "$<TARGET_FILE:dve_player>" -Output "${CMAKE_CURRENT_BINARY_DIR}/xess-modes")
+                        set_tests_properties(dve_xess_modes PROPERTIES RUN_SERIAL TRUE)
+                        if(TARGET dve_raysynapse_glass_tests AND DVE_CYCLES_RUNTIME AND DVE_TEST_CYCLES_ONEAPI)
+                            add_test(NAME dve_renderer_frame_parity COMMAND "${DVE_PARITY_PWSH}" -NoProfile
+                                -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/player/renderer_frame_parity.ps1"
+                                -Player "$<TARGET_FILE:dve_player>" -Output "${CMAKE_CURRENT_BINARY_DIR}/shared-circuit-test")
+                            set_tests_properties(dve_renderer_frame_parity PROPERTIES RUN_SERIAL TRUE)
+                            if(DVE_TEST_CYCLES_FILM AND TARGET dve_pack)
+                                add_test(NAME dve_world_parity COMMAND "${Python3_EXECUTABLE}" -B
+                                    "${CMAKE_CURRENT_SOURCE_DIR}/tests/player/world_parity.py"
+                                    --player "$<TARGET_FILE:dve_player>" --pack "$<TARGET_FILE:dve_pack>"
+                                    --output "${CMAKE_CURRENT_BINARY_DIR}/world-parity")
+                                set_tests_properties(dve_world_parity PROPERTIES RUN_SERIAL TRUE)
+                            endif()
+                        endif()
+                    endif()
+                endif()
+            endif()
             add_executable(dve_vulkan_player_renderer_tests tests/test_vulkan_player_renderer.cpp)
             target_link_libraries(dve_vulkan_player_renderer_tests PRIVATE dve::player_runtime)
             add_test(NAME dve_vulkan_player_renderer_tests COMMAND dve_vulkan_player_renderer_tests)

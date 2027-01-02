@@ -61,6 +61,8 @@ constexpr std::array<MaterialPresetControl, unsigned(MaterialPresetProperty::Wea
     {MaterialPresetProperty::Iridescence,"Thin-film weight","","Blend ordinary Fresnel with thin-film reflection",0,1,0.05F,false},
     {MaterialPresetProperty::FilmIor,"Film IOR","","Refractive index of the film itself",1,3,0.025F,false},
     {MaterialPresetProperty::FilmThickness,"Film thickness","nm","Physical thin-film thickness; zero removes the film",0,100000,10.0F,false},
+    {MaterialPresetProperty::TransmissionAnisotropy,"Transmission anisotropy","","Stretch rough glass along the selected axis",0,1,.025F,false},
+    {MaterialPresetProperty::TransmissionRotation,"Transmission angle","deg","Rotate the rough glass axis in the surface plane",0,180,5,false},
     {MaterialPresetProperty::TextureTile,"Texture repeat","m","One repeat of the texture set (colour, ORM, height, emission maps)",.0001F,10000,.05F,false},
     {MaterialPresetProperty::TextureSharpness,"Texture blend","","Triplanar blend exponent: higher keeps each face's projection crisper",1,64,1,true},
     {MaterialPresetProperty::TextureAntiTiling,"Anti-tiling","tiles","Randomly offset tiles blended across this band; 0 shows the plain repeat",0,.5F,.05F,false},
@@ -89,6 +91,7 @@ float material_preset_value(const VoxelMaterialDefinition& m, MaterialPresetProp
 #define VALUE(P,V) case MaterialPresetProperty::P:return m.V;
     VALUE(ColorR,baseColor.x) VALUE(ColorG,baseColor.y) VALUE(ColorB,baseColor.z)
     VALUE(Roughness,roughness) VALUE(Metallic,metallic) VALUE(Specular,specular) VALUE(Coverage,baseColor.w)
+    VALUE(TransmissionAnisotropy,transmissionAnisotropy) VALUE(TransmissionRotation,transmissionRotationDegrees)
     VALUE(Transmission,transmission) VALUE(Ior,indexOfRefraction)
     VALUE(AbsorptionR,attenuationColor.x) VALUE(AbsorptionG,attenuationColor.y) VALUE(AbsorptionB,attenuationColor.z)
     VALUE(AbsorptionDistance,attenuationDistanceMeters) VALUE(Coat,clearCoat) VALUE(CoatRoughness,clearCoatRoughness)
@@ -121,6 +124,7 @@ bool set_material_preset_value(VoxelMaterialDefinition& m,MaterialPresetProperty
 #define SET(P,V) case MaterialPresetProperty::P:edited.V=v;break;
     SET(ColorR,baseColor.x) SET(ColorG,baseColor.y) SET(ColorB,baseColor.z)
     SET(Roughness,roughness) SET(Metallic,metallic) SET(Specular,specular) SET(Coverage,baseColor.w)
+    SET(TransmissionAnisotropy,transmissionAnisotropy) SET(TransmissionRotation,transmissionRotationDegrees)
     SET(Transmission,transmission) SET(Ior,indexOfRefraction)
     SET(AbsorptionR,attenuationColor.x) SET(AbsorptionG,attenuationColor.y) SET(AbsorptionB,attenuationColor.z)
     SET(AbsorptionDistance,attenuationDistanceMeters) SET(Coat,clearCoat) SET(CoatRoughness,clearCoatRoughness)

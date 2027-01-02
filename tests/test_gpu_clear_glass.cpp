@@ -1,4 +1,6 @@
 #include "dve_test_skip.hpp"
+#include "dve/render/material_bsdf.hpp"
+#include <bit>
 #include "dve/render/live_environment_renderer.hpp"
 #include "dve/render/live_optical_scene.hpp"
 #include "dve/render/optical_scene.hpp"
@@ -91,19 +93,109 @@ void builder_checks(){
     std::cout<<"Optical scene closure, containment, cache/edit/lifetime and refusal checks passed\n";
 }
 std::vector<std::byte> load(const std::filesystem::path& p){std::ifstream in(p,std::ios::binary|std::ios::ate);check(bool(in),"Missing shader "+p.string());const auto size=in.tellg();std::vector<std::byte> bytes(static_cast<std::size_t>(size));in.seekg(0);in.read(reinterpret_cast<char*>(bytes.data()),size);check(bool(in),"Shader read");return bytes;}
+std::vector<Float4> run_probes(VulkanDevice& d, const std::filesystem::path& shader,
+                               std::span<const std::byte> data, unsigned count, unsigned rows) {
+    const auto make = [&](std::size_t size) {
+        BufferDesc desc;
+        desc.bytes = size;
+        desc.usage = BufferUsage::Storage | BufferUsage::CopySource | BufferUsage::CopyDestination;
+        desc.memory = MemoryDomain::Upload;
+        desc.initialState = ResourceState::ShaderRead;
+        return d.create_buffer(desc, &error);
+    };
+    std::vector<Float4> actual(count * rows);
+    const auto bytes = std::as_writable_bytes(std::span(actual));
+    const auto input = make(data.size()), output = make(bytes.size());
+    check(input && output && d.write_buffer(input, 0, data, &error), "Dielectric upload");
+    BindGroupLayoutDesc ld;
+    ld.bindings = {{0,BindingType::StorageBufferReadOnly,ShaderStage::Compute},
+                   {1,BindingType::StorageBufferReadWrite,ShaderStage::Compute}};
+    const auto layout = d.create_bind_group_layout(ld, &error);
+    BindGroupDesc gd;
+    gd.layout = layout;
+    gd.entries = {{0,input,{},0,data.size(),{}}, {1,output,{},0,bytes.size(),{}}};
+    const auto group = d.create_bind_group(gd, &error);
+    ComputePipelineDesc pd;
+    pd.bytecode = load(shader);
+    pd.bindGroupLayouts = {layout};
+    const auto pipeline = d.create_compute_pipeline(pd, &error);
+    check(layout && group && pipeline, "Dielectric compute pipeline");
+    auto commands = d.begin_commands(QueueKind::Compute, "Dielectric conformance", &error);
+    check(d.bind_compute_bind_group(commands,0,group,&error) &&
+          d.dispatch(commands,pipeline,(count + 63)/64,1,1,&error), "Dielectric dispatch");
+    auto fence = d.submit(commands,&error);
+    check(fence && d.wait(fence,&error), "Dielectric fence");
+    check(d.read_buffer(output,0,bytes,&error), "Dielectric readback");
+    check(d.destroy_compute_pipeline(pipeline,&error) && d.destroy_bind_group(group,&error) &&
+          d.destroy_bind_group_layout(layout,&error) && d.destroy_buffer(input,&error) &&
+          d.destroy_buffer(output,&error), "Dielectric cleanup");
+    return actual;
+}
+
+void transport_probes(VulkanDevice& d, const std::filesystem::path& root) {
+    // Test data occupies unused texture rows in each player surface. Use independent
+    // light directions for evaluation so a matching sampler bug cannot hide a PDF error.
+    std::vector<Float4> frame(1), expected;
+    constexpr unsigned stride = 17;
+    for (float strength : {0.F, .65F, 1.F})
+    for (float angle : {0.F, 37.F, 90.F})
+    for (float roughness : {0.F, .28F, .65F})
+    for (float ni : {1.F, 1.5F})
+    for (unsigned i = 0; i < 16; ++i) {
+        const float nt = ni == 1 ? 1.5F : 1.F;
+        auto m = glass();
+        m.roughness = roughness;
+        m.transmissionAnisotropy = strength;
+        m.transmissionRotationDegrees = angle;
+        const Float3 n = i & 1 ? Float3{0,0,1} : Float3{0,1,0};
+        const Float3 v = add3(n, {i & 2 ? 1.3F : .3F,0,0});
+        const Float3 l = add3(scale3(n, i & 4 ? 1.F : -1.F), {-.24F,.09F,.12F});
+        const float u = (.5F + i) / 16, w = (i * 7 % 16 + .5F) / 16, coin = i & 8 ? .95F : 0.F;
+        const auto s = sample_material_bsdf(m,n,v,ni,nt,0,u,w,coin);
+        const auto e = evaluate_material_bsdf(m,n,v,l,ni,nt);
+        const auto at = frame.size();
+        frame.resize(at + stride);
+        frame[at+2].x = roughness;
+        frame[at+4] = {0,0,1,1.5F};
+        frame[at+10] = {n.x,n.y,n.z,ni};
+        frame[at+11] = {v.x,v.y,v.z,nt};
+        frame[at+12] = {0,u,w,coin};
+        frame[at+13] = {l.x,l.y,l.z,0};
+        frame[at+16] = {strength,angle,0,0};
+        expected.push_back({s.direction.x,s.direction.y,s.direction.z,s.pdf});
+        const float flags = s.valid ? 1.F + (s.transmitted ? 2.F : 0.F) + (s.delta ? 4.F : 0.F) : 0.F;
+        expected.push_back({s.weight.x,s.weight.y,s.weight.z,flags});
+        expected.push_back({e.value.specular.x,e.value.specular.y,e.value.specular.z,e.pdf});
+    }
+    const unsigned count = static_cast<unsigned>(expected.size()/3);
+    frame[0] = {std::bit_cast<float>(1U),std::bit_cast<float>(count),0,0};
+    const auto actual = run_probes(d, root/"glass_transport_reference.spv", std::as_bytes(std::span(frame)), count, 3);
+    for (unsigned i = 0; i < count; ++i) {
+        const auto compare = [&](float gpu, float cpu, const char* field) {
+            check(std::isfinite(gpu) && std::abs(gpu - cpu) <= 2e-5F + .001F * std::abs(cpu),
+                  "glass probe " + std::to_string(i) + " " + field + " GPU " + std::to_string(gpu) +
+                  " CPU " + std::to_string(cpu));
+        };
+        compare(actual[3*i+1].w, expected[3*i+1].w, "flags");
+        for (unsigned k = 0; k < 3; ++k) {
+            if (k < 2 && !expected[3*i+1].w) continue;
+            const auto a = actual[3*i+k], b = expected[3*i+k];
+            const char* label = k == 0 ? "direction" : k == 1 ? "weight" : "evaluation";
+            compare(a.x,b.x,label); compare(a.y,b.y,label); compare(a.z,b.z,label);
+            if (k != 1) compare(a.w,b.w,k == 0 ? "sample PDF" : "evaluation PDF");
+        }
+    }
+    std::cout << count << " glass transport probes matched CPU and Vulkan\n";
+}
 void math_probes(VulkanDevice& d,const std::filesystem::path& root){
     struct Probe {float cosI,n1,n2,distance;Float3 color;float reference;};static_assert(sizeof(Probe)==32);
     std::vector<Probe> probes;for(float n1:{1.F,1.333F,1.5F,2.4F})for(float n2:{1.F,1.333F,1.5F})for(float cosine:{0.F,.001F,.2F,.5F,.7F,.9F,1.F})probes.push_back({cosine,n1,n2,.27F,{0,.25F,1},.1F});
-    const auto make=[&](std::size_t size){BufferDesc desc;desc.bytes=size;desc.usage=BufferUsage::Storage|BufferUsage::CopySource|BufferUsage::CopyDestination;desc.memory=MemoryDomain::Upload;desc.initialState=ResourceState::ShaderRead;return d.create_buffer(desc,&error);};
-    auto input=make(probes.size()*sizeof(Probe)),output=make(probes.size()*sizeof(Float4)*2);check(input&&output,"Dielectric buffers");check(d.write_buffer(input,0,std::as_bytes(std::span(probes)),&error),"Dielectric upload");
-    BindGroupLayoutDesc ld;ld.bindings={{0,BindingType::StorageBufferReadOnly,ShaderStage::Compute},{1,BindingType::StorageBufferReadWrite,ShaderStage::Compute}};const auto layout=d.create_bind_group_layout(ld,&error);BindGroupDesc gd;gd.layout=layout;gd.entries={{0,input,{},0,probes.size()*sizeof(Probe),{}},{1,output,{},0,probes.size()*sizeof(Float4)*2,{}}};const auto group=d.create_bind_group(gd,&error);
-    ComputePipelineDesc pd;pd.bytecode=load(root/"clear_glass_reference.spv");pd.bindGroupLayouts={layout};const auto pipeline=d.create_compute_pipeline(pd,&error);check(layout&&group&&pipeline,"Dielectric compute pipeline");auto commands=d.begin_commands(QueueKind::Compute,"Dielectric conformance",&error);check(d.bind_compute_bind_group(commands,0,group,&error)&&d.dispatch(commands,pipeline,static_cast<unsigned>((probes.size()+63)/64),1,1,&error),"Dielectric dispatch");auto fence=d.submit(commands,&error);check(fence&&d.fence_complete(fence),"Dielectric fence");
-    std::vector<Float4> actual(probes.size()*2);check(d.read_buffer(output,0,std::as_writable_bytes(std::span(actual)),&error),"Dielectric readback");
+    const auto actual = run_probes(d, root/"clear_glass_reference.spv", std::as_bytes(std::span(probes)),
+                                   static_cast<unsigned>(probes.size()), 2);
     for(unsigned i=0;i<probes.size();++i){const auto& p=probes[i];const auto t=refract_direction({std::sqrt(1-p.cosI*p.cosI),0,-p.cosI},{0,0,1},p.n1/p.n2);const auto& a=actual[i*2];
         check(std::abs(a.x-dielectric_fresnel(p.cosI,p.n1,p.n2))<2e-5F,"Exact dielectric Fresnel");check((a.w>.5F)==bool(t),"Total internal reflection classification");if(t)check(std::abs(a.y-t->x)+std::abs(a.z-t->z)<2e-4F,"Snell direction");
         auto m=glass(p.n1,p.color,p.reference);const auto expected=medium_transmittance(m,p.distance,1);const auto& absorption=actual[i*2+1];check(std::abs(absorption.x-expected.x)+std::abs(absorption.y-expected.y)+std::abs(absorption.z-expected.z)<1e-5F,"Beer-Lambert absorption");}
-    check(d.destroy_compute_pipeline(pipeline,&error)&&d.destroy_bind_group(group,&error)&&d.destroy_bind_group_layout(layout,&error)&&d.destroy_buffer(input,&error)&&d.destroy_buffer(output,&error),"Dielectric cleanup");
-    std::cout<<probes.size()<<" GPU Fresnel/Snell/TIR/absorption probes passed\n";
+
 }
 // Independent reference uses the existing CPU OpticalScene and optics functions,
 // with an independent hierarchy and a larger total path budget.
@@ -188,5 +280,5 @@ int main(int argc,char** argv){try{
     if(argc<2){if(std::getenv("DVE_REQUIRE_VULKAN"))throw std::runtime_error("DXC shaders required");return dve::testing::skip("GPU clear glass test: configure DXC or pass a shader directory");}const std::filesystem::path root=argv[1];
 #endif
     VulkanDevice d;if(d.status()!=DeviceStatus::Ready){if(std::getenv("DVE_REQUIRE_VULKAN"))throw std::runtime_error(std::string(d.device_loss_reason()));return dve::testing::skip("GPU clear glass test: Vulkan unavailable");}
-    math_probes(d,root);live_images(d,root,argc>2?argv[2]:std::filesystem::path{});std::cout<<"GPU clear glass passed\n";return dve::testing::exit_code(false);
+    math_probes(d,root);transport_probes(d,root);live_images(d,root,argc>2?argv[2]:std::filesystem::path{});std::cout<<"GPU clear glass passed\n";return dve::testing::exit_code(false);
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

@@ -710,6 +710,7 @@ bool EffectsScene::build(const PlayerRenderView& view, const RenderEnvironment& 
             const float texel = m.heightMap ? tile / static_cast<float>(std::max({m.heightMap->width, m.heightMap->height, 1U})) : std::max(m.surfaceDetail.periodMeters, 1.0e-5F) * 0.01F;
             r[14] = row(b.mapping.baseTransform.rotationRadians, 1.0F / tile, texel, view.preserveTileContrast ? 1.0F : 0.0F);
             r[15] = {b.baseColor.colorSpace == PolygonTextureColorSpace::Srgb ? 1U : 0U, b.emissive.colorSpace == PolygonTextureColorSpace::Srgb ? 1U : 0U, static_cast<std::uint32_t>(in.objectId & 0xFFFFFFFFU), 0U};
+            r[16] = row(m.transmissionAnisotropy, m.transmissionRotationDegrees, 0.F, 0.F);
             if (material_has_wear(m)) {   // shaders/common/paint_wear.hlsli, PaintWear: nine rows in the order of its fields
                 const SurfaceWear& w = m.wear;
                 const bool coated = m.shadingModel == MaterialShadingModel::ClearCoat && m.clearCoat > 0.0F;

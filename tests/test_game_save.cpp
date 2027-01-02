@@ -303,6 +303,8 @@ void test_material_optics() {
     if (!glassObject) return;
     VoxelMaterialDefinition& glass = glassObject->materials.back();
     glass.transmission = 0.9F;
+    glass.transmissionAnisotropy = .75F;
+    glass.transmissionRotationDegrees = 55;
     glass.indexOfRefraction = 1.33F;
     glass.attenuationColor = {0.4F, 0.8F, 0.9F};
     glass.attenuationDistanceMeters = 3.0F;
@@ -318,7 +320,8 @@ void test_material_optics() {
     for (const auto& object : decoded->world.objects)
         if (object.id == glassObject->id) {
             const auto& m = object.materials.back();
-            found = m.transmission == 0.9F && m.indexOfRefraction == 1.33F && m.attenuationColor.y == 0.8F &&
+            found = m.transmissionAnisotropy == .75F && m.transmissionRotationDegrees == 55 &&
+                    m.transmission == 0.9F && m.indexOfRefraction == 1.33F && m.attenuationColor.y == 0.8F &&
                     m.attenuationDistanceMeters == 3.0F;
         }
     CHECK(found);

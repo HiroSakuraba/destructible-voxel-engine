@@ -44,7 +44,7 @@ struct EffectsSceneOptions {
 };
 
 // Pixels whose first surface is glass, water or a mirror are followed by rays from the camera.
-inline constexpr std::uint32_t kEffectsRowsPerSurface = 16U;
+inline constexpr std::uint32_t kEffectsRowsPerSurface = 17U;
 
 class EffectsScene {
 public:

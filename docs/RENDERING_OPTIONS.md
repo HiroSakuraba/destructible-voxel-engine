@@ -2,9 +2,13 @@
 
 [Compare Vulkan storage formats and GI shader precision](RENDERING_PRECISION.md) with the Windows player.
 
+The [render profiles](RENDER_PARITY.md) select common player defaults.
+For [Intel XeSS Super Resolution](XESS.md) on Windows Vulkan, use
+`--render-profile realtime --xess quality` with a XeSS-enabled build.
+
 ## Cycles on Windows
 
-Use the [native Cycles 5.3 reference renderer](CYCLES.md) for offline polygon and voxel captures with `--renderer cycles`. It needs the optional Cycles runtime.
+Use the [native Cycles 5.3 reference renderer](CYCLES.md) for offline polygon and voxel captures with `--renderer cycles`. It needs the optional Cycles runtime. See [film and sequences](CYCLES.md#scene-linear-film-and-sequences) for scene-linear EXR output, compositing passes and frame ranges.
 
 ## RaySynapse on Windows
 
@@ -36,7 +40,40 @@ Keep `physical-ray-ps.dxil`, `physical-resolve-ps.dxil` and `custom-resolve-ps.d
 
 The adapter selects UV0 or UV1 per submesh, applies the base texture transform and splits shared vertices where the mappings differ. Pose updates follow the original vertex. One material still shares one UV stream across all its textures. If channel bindings disagree, the first bound map in base colour, opacity, normal, metallic/roughness, emission and occlusion order determines the UV set. DVE triplanar and procedural effects remain separate.
 
-Opacity multiplies albedo alpha. Occlusion, roughness and metalness occupy RGB in the packed linear texture. Its alpha carries emissive intensity. A constant hue can be represented as an RGB peak multiplied by this mask. Texture patterns with changing hue are approximated, and packed channels at different resolutions use nearest texel centres. Unlit materials display the base colour. Emissive materials add glow to their base colour. Clear coat uses the stock RaySynapse coat strength. The stock BRDF still differs from DVE.
+Opacity multiplies albedo alpha. Occlusion, roughness and metalness occupy RGB in the packed linear texture. Its alpha carries emissive intensity. A constant hue can be represented as an RGB peak multiplied by this mask. Texture patterns with changing hue are approximated, and packed channels at different resolutions use nearest texel centres. Unlit materials display the base colour. Emissive materials add glow to their base colour. The stock BRDF still differs from DVE.
+
+### RaySynapse raster materials
+
+The D3D12 raster path activates the SDK's extra material lobes on demand.
+It carries coat roughness, sheen, dielectric reflectance, subsurface radius,
+IOR, transmission, absorption and directional roughness. Scatter uses a
+screen-space blur with a maximum per-channel radius of one metre. A surface
+with both transmission and subsurface scattering uses transmission. Unlit
+and emissive materials skip these lobes.
+
+Keep DVE's staged `lobes-scene-ps.dxil` beside the other shader binaries.
+The build specializes a private copy of the SDK shader. The tangent frame
+and roughness aspect ratio follow DVE CPU and Vulkan. Raster transmission
+samples a mip chain of the opaque scene along the projected major axis.
+It estimates one local-space thickness per material from the span normal
+to the largest triangle. One flat pane stays thin. Curved surfaces and
+disconnected slabs can give inaccurate path lengths. The copy cannot see
+offscreen geometry or additional glass layers. DXR path tracing on this
+SDK revision retains the alpha fallback and stock material shading.
+
+Enable the optional D3D12 test on a host with a compatible adapter. To
+inspect the images, pass an existing output directory as a second argument
+to the test executable after the shader directory.
+
+```powershell
+cmake -S . -B build -DDVE_BUILD_TESTS=ON -DDVE_TEST_RAYSYNAPSE_GPU=ON
+cmake --build build --target dve_raysynapse_material_tests dve_raysynapse_glass_tests
+ctest --test-dir build -R dve_raysynapse --output-on-failure
+```
+
+The glass test checks a sharp target, near-zero roughness, isotropic blur,
+0, 45 and 90 degree footprints, repeated highlights and absorption.
+The test reuses a single renderer across material changes.
 
 Build and run `dve_raysynapse_material_tests` in a RaySynapse build (`RAYSYNAPSE_ROOT` set) with `DVE_BUILD_TESTS` enabled to check mapping seams, animated vertices, opacity, emission, material flags and weather formation selection without creating a GPU device.
 

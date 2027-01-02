@@ -9,6 +9,8 @@
 #include <cstdint>
 #include <initializer_list>
 #include <map>
+#include <numbers>
+#include <limits>
 #include <utility>
 #include <vector>
 
@@ -186,7 +188,85 @@ inline int orm(rs::Scene& scene, const CookedPolygonAsset& mesh, const PolygonMa
     return texture(scene,map,rs::Format::rgba8);
 }
 
-inline rs::Material material(rs::Scene& scene, const CookedPolygonAsset& mesh, std::size_t index) {
+// RaySynapse raster has one thickness per material in local mesh units.
+// Use the span normal to the largest face. A single tilted pane stays thin,
+// and parallel faces give the slab thickness regardless of camera direction.
+inline std::vector<float> transmission_depths(const CookedPolygonAsset& mesh) {
+    if (std::none_of(mesh.materials.begin(),mesh.materials.end(),[](const auto& m){return m.transmission>0;}))
+        return {};
+    struct Slab {
+        glm::vec3 normal{};
+        float area2{}, lo=std::numeric_limits<float>::max(), hi=-std::numeric_limits<float>::max();
+    };
+    std::vector<Slab> slabs(mesh.materials.size());
+    const auto position=[&](std::size_t i) {
+        const auto p=mesh.vertices.at(mesh.indices.at(i)).position;
+        return glm::vec3(p.x,p.y,p.z);
+    };
+    for (const auto& part : mesh.submeshes) {
+        if (mesh.materials.at(part.materialIndex).transmission<=0) continue;
+        auto& s=slabs[part.materialIndex];
+        for (std::size_t j=0;j+2<part.indexCount;j+=3) {
+            const auto i=part.firstIndex+j;
+            const auto p=position(i);
+            const auto n=glm::cross(position(i+1)-p,position(i+2)-p);
+            const float area2=glm::dot(n,n);
+            if (area2>s.area2) {
+                s.area2=area2;
+                s.normal=n/std::sqrt(area2);
+            }
+        }
+    }
+    for (const auto& part : mesh.submeshes) {
+        auto& s=slabs.at(part.materialIndex);
+        if (!s.area2) continue;
+        for (std::size_t j=0;j<part.indexCount;++j) {
+            const float x=glm::dot(s.normal,position(part.firstIndex+j));
+            s.lo=std::min(s.lo,x); s.hi=std::max(s.hi,x);
+        }
+    }
+    std::vector<float> depth(slabs.size());
+    for (std::size_t i=0;i<slabs.size();++i) {
+        const auto& s=slabs[i];
+        if (s.hi>s.lo+1.e-6F) depth[i]=std::min(1000.F,s.hi-s.lo);
+    }
+    return depth;
+}
+
+inline void surface_lobes(rs::Material& dst, const VoxelMaterialDefinition& m, float thickness) {
+    if (dst.unlit) return;
+    auto& l=dst.lobes;
+    l.sheenColour={m.sheenColor.x,m.sheenColor.y,m.sheenColor.z};
+    l.sheenRoughness=m.sheenRoughness;
+    if (dst.coat>0) l.coatRoughness=m.clearCoatRoughness;
+    if (m.transmission>0) {
+        l.transmission=m.transmission;
+        l.ior=m.indexOfRefraction;
+        l.thickness=thickness;
+        l.anisotropy=m.transmissionAnisotropy;
+        l.anisotropyRotation=m.transmissionRotationDegrees*(std::numbers::pi_v<float>/180.F);
+        if (m.attenuationDistanceMeters>0) {
+            l.attenuationDistance=m.attenuationDistanceMeters;
+            l.attenuationColour={m.attenuationColor.x,m.attenuationColor.y,m.attenuationColor.z};
+        }
+    } else {
+        // DVE F0 = .08 * specular. Scale the stock 4% below the midpoint
+        // and invert the dielectric Fresnel equation above it.
+        if (m.specular<=.5F) l.specular=2*m.specular;
+        else {
+            const float root=std::sqrt(.08F*m.specular);
+            l.ior=(1+root)/(1-root);
+        }
+        if (m.shadingModel==MaterialShadingModel::Subsurface && m.subsurfaceScatterDistanceMeters>0) {
+            l.scatter=1;
+            const auto c=m.subsurfaceColor;
+            l.scatterDistance=glm::clamp(glm::vec3(c.x,c.y,c.z)*m.subsurfaceScatterDistanceMeters,1.e-6F,1.F);
+        }
+    }
+}
+
+inline rs::Material material(rs::Scene& scene, const CookedPolygonAsset& mesh, std::size_t index,
+                             float thickness=0, bool raster=true) {
     const auto& m = mesh.materials[index];
     const auto& b = binding(mesh,index);
     rs::Material result;
@@ -197,11 +277,14 @@ inline rs::Material material(rs::Scene& scene, const CookedPolygonAsset& mesh, s
     result.metallic = m.metallic;
     result.normalScale = b.normalScale;
     result.cutoff = m.blendMode == MaterialBlendMode::Masked ? b.alphaCutoff : 0;
-    result.blend = m.blendMode == MaterialBlendMode::Translucent || m.transmission > 0;
+    // Raster holds glass out until the opaque scene has been copied. Alpha
+    // blending would bypass that pass. DXR only supports the stock surface.
     result.doubleSided = b.doubleSided;
     result.unlit=m.shadingModel==MaterialShadingModel::Unlit || m.shadingModel==MaterialShadingModel::Emissive;
     if (m.shadingModel==MaterialShadingModel::Unlit) result.emissive=glm::vec3(0);
     if (m.shadingModel==MaterialShadingModel::ClearCoat) result.coat=m.clearCoat;
+    if (raster) surface_lobes(result,m,thickness);
+    result.blend = m.transmission>0 ? result.lobes.transmission==0 : m.blendMode==MaterialBlendMode::Translucent;
     result.albedo=albedo(scene,mesh,b);
     if (const auto* normal = image(mesh, b.normal)) result.normal = texture(scene, *normal, rs::Format::rgba8);
     result.orm = orm(scene, mesh, b, result.emissive);

@@ -1,5 +1,6 @@
 #pragma once
 #include "cloud_formation.hpp"
+#include "dve/hdri.hpp"
 #include "dve/player/player_renderer.hpp"
 #include "dve/render/atmosphere.hpp"
 #include "dve/weather_light.hpp"
@@ -34,6 +35,7 @@ class RayAtmosphere {
     std::array<float,3> lightDirection_{};
     std::vector<float> field_;
     std::vector<float> key_;
+    std::shared_ptr<const Hdri> world_;
     float range_{};
     double offset_{}, growthOffset_{};
     float wind_{}, rate_{};
@@ -66,13 +68,16 @@ class RayAtmosphere {
         };
         for (unsigned i=0;i<3;++i) {
             auto& image=textures_[3+i];
-            image.width=i==0 ? 256 : 144;
-            image.height=i==0 ? 128 : 24;
+            image.width=i==0 ? (env.hdri ? env.hdri->image().width : 256U) : 144U;
+            image.height=i==0 ? (env.hdri ? env.hdri->image().height : 128U) : 24U;
             tables_[i].resize(4*image.width*image.height);
             image.rgba16f=tables_[i];
         }
         const bool physical=env.skyMode==SkyMode::Physical;
-        for (unsigned y=0;y<128;++y) {
+        if (env.hdri) {
+            const auto& pixels=env.hdri->image().pixels;
+            for (std::size_t i=0;i<pixels.size();++i) store(0,i,pixels[i]);
+        } else for (unsigned y=0;y<128;++y) {
             const float theta=pi*(y+.5F)/128;
             for (unsigned x=0;x<256;++x) {
                 const float phi=2*pi*((x+.5F)/256-.5F);
@@ -103,11 +108,11 @@ public:
     double drift(double t) const {return offset_+wind_*t;}
     bool prepare(const PlayerRenderView& view,bool enabled) {
         const auto& e=view.environment;
-        if (!enabled || (!view.weather && e.skyMode!=SkyMode::Physical)) {
+        if (!enabled || (!view.weather && !e.hdri && e.skyMode!=SkyMode::Physical)) {
             // Known limit: the baked field/tables stay allocated while
             // disabled, so re-enabling is cheap at the cost of the memory.
             bool changed=!key_.empty();
-            key_.clear(); last_.reset();
+            key_.clear(); last_.reset(); world_.reset();
             return changed;
         }
         const auto kind=view.weather.value_or(Preset{});
@@ -140,7 +145,7 @@ public:
             e.sunColor.y,e.sunColor.z,e.skyColor.x,e.skyColor.y,e.skyColor.z,range_>0 ? skyLight : 0};
         // A NaN input would never compare equal and would rebake every frame.
         for (auto& value : key) if (!std::isfinite(value)) value=0;
-        if (key_==key) return false;
+        if (key_==key && world_==e.hdri) return false;
         if(shape) {
             const bool changed=shape!=shape_ || seed!=seed_;
             if(changed) {
@@ -163,6 +168,7 @@ public:
         seed_=seed;
         tables(e,altitude,skyLight);
         key_=key;
+        world_=e.hdri;
         return true;
     }
 

@@ -27,6 +27,8 @@ float word(const EffectsRow& row, std::size_t at) { return std::bit_cast<float>(
 int main() {
     std::vector<VoxelMaterialDefinition> materials(4);
     materials[1].transmission = 1.0F; materials[1].roughness = 0.0F; materials[1].indexOfRefraction = 1.5F;
+    materials[1].transmissionAnisotropy = .8F;
+    materials[1].transmissionRotationDegrees = 67;
     materials[1].baseColor = {1, 1, 1, 1};
     materials[2].baseColor = {0.8F, 0.1F, 0.1F, 1.0F}; materials[2].emissive = {2.0F, 0.0F, 0.0F};
     materials[3].baseColor = {0.1F, 0.8F, 0.1F, 1.0F}; materials[3].emissive = {0.0F, 2.0F, 0.0F};
@@ -65,6 +67,8 @@ int main() {
     const std::uint32_t surfacesAt = scene.frame()[0][0], objectsAt = scene.frame()[0][1];
     check(surfacesAt == 6U && (objectsAt - surfacesAt) / kEffectsRowsPerSurface == 5U, "enclosed materials get surface records");
     const std::uint32_t first = scene.first_surface(0);
+    const auto shape = scene.frame()[surfacesAt + first * kEffectsRowsPerSurface + 16U];
+    check(word(shape, 0) == .8F && word(shape, 1) == 67, "glass transmission axes reach the GPU frame");
     const auto record = [&](std::uint32_t at) { return scene.frame()[surfacesAt + (first + at) * kEffectsRowsPerSurface]; };
     check(word(record(0), 0) == 1.0F, "first record is the glass");
     check(word(record(2), 0) == 0.8F && word(record(2), 1) == 0.1F, "the enclosed red keeps its own record, not the glass's");

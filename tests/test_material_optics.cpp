@@ -53,7 +53,9 @@ VoxelMaterialDefinition glass() {
     return m;
 }
 bool same_optics(const VoxelMaterialDefinition& a, const VoxelMaterialDefinition& b) {
-    return a.transmission == b.transmission && a.indexOfRefraction == b.indexOfRefraction &&
+    return a.transmissionAnisotropy == b.transmissionAnisotropy &&
+           a.transmissionRotationDegrees == b.transmissionRotationDegrees &&
+           a.transmission == b.transmission && a.indexOfRefraction == b.indexOfRefraction &&
            a.attenuationColor.x == b.attenuationColor.x && a.attenuationColor.y == b.attenuationColor.y &&
            a.attenuationColor.z == b.attenuationColor.z && a.attenuationDistanceMeters == b.attenuationDistanceMeters;
 }
@@ -63,13 +65,15 @@ void test_defaults_and_validation() {
     check(!material_has_optics(m) && !material_is_refractive(m) && material_optics_valid(m), "defaults: no optics");
     m = glass();
     check(material_has_optics(m) && material_is_refractive(m) && material_optics_valid(m), "glass");
-    for (int which = 0; which < 5; ++which) {
+    for (int which = 0; which < 7; ++which) {
         VoxelMaterialDefinition b = glass();
         if (which == 0) b.indexOfRefraction = 0.5F;
         if (which == 1) b.transmission = 1.5F;
         if (which == 2) b.attenuationColor.y = -0.1F;
         if (which == 3) b.attenuationDistanceMeters = -1.0F;
         if (which == 4) b.indexOfRefraction = 4.0F;
+        if (which == 5) b.transmissionAnisotropy = 1.01F;
+        if (which == 6) b.transmissionRotationDegrees = -1;
         check(!material_optics_valid(b), "out of range refused");
     }
 }
@@ -111,7 +115,33 @@ CookedPolygonAsset triangle(const VoxelMaterialDefinition& material) {
     return a;
 }
 
+void test_anisotropic_assets(const fs::path& dir) {
+    auto m = glass();
+    m.transmissionAnisotropy = .83F;
+    m.transmissionRotationDegrees = 41;
+    std::string error;
+    CookedVoxelAsset vox(13);
+    vox.materials = {{}, m};
+    vox.object.set_voxel({0,0,0}, 1);
+    check(write_dvox(dir / "axes.dvox", vox, {}, &error), "write anisotropic DVOX");
+    const auto v = read_dvox(dir / "axes.dvox");
+    check(v.success && file_minor(dir / "axes.dvox", 6) == 15 &&
+          same_optics(v.asset.materials.at(1), m), "DVOX anisotropic glass: " + v.error);
+    auto mesh = triangle(m);
+    check(polygon_asset_content_hash(mesh) != polygon_asset_content_hash(triangle(glass())),
+          "anisotropy invalidates cached surface records");
+    check(write_dmesh(dir / "axes.dmesh", mesh, &error), "write anisotropic DMESH");
+    const auto p = read_dmesh(dir / "axes.dmesh");
+    check(p && file_minor(dir / "axes.dmesh", 10) == 14 && same_optics(p.asset.materials.at(0), m),
+          "DMESH anisotropic glass: " + p.error);
+    EditorMaterialLibrary library;
+    const auto id = library.next_available_id();
+    check(library.upsert({id,m,false}, &error) && library.save(dir / "axes.txt", &error), "save anisotropic library");
+    const auto back = EditorMaterialLibrary::load(dir / "axes.txt", &error);
+    check(back && back->find(id) && same_optics(back->find(id)->definition, m), "editor anisotropic glass: " + error);
+}
 void test_dmesh(const fs::path& dir) {
+    test_anisotropic_assets(dir);
     VoxelMaterialDefinition plainMaterial;
     plainMaterial.name = "Plain";
     const CookedPolygonAsset plain = triangle(plainMaterial);

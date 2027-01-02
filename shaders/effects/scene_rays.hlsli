@@ -205,6 +205,7 @@ struct SurfacePoint {
     float3 baseColor; float opacity;
     float3 emissive; float metallic;
     float roughness, specular, transmission, cutoff;
+    float2 transmissionShape; // strength, angle in degrees
     uint model, blend;
     float3 attenuation; float attenuationDistance;
     float3 subsurface; float subsurfaceDistance;
@@ -217,6 +218,7 @@ SurfacePoint LoadSurface(uint surface) {
     SurfacePoint s;
     s.baseColor = r0.rgb; s.opacity = r0.a; s.emissive = r1.rgb; s.metallic = r1.w;
     s.roughness = r2.x; s.specular = r2.y; s.model = asuint(r2.z); s.blend = asuint(r2.w);
+    s.transmissionShape = FrameFloat(at + 16u).xy;
     s.transmission = r4.z; s.cutoff = r6.y;
     s.attenuation = r9.rgb; s.attenuationDistance = r9.w;
     s.subsurface = r3.rgb; s.subsurfaceDistance = r3.w;

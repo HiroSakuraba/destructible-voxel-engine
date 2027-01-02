@@ -59,6 +59,10 @@ void hash_material(std::uint64_t& hash, const VoxelMaterialDefinition& material)
     hash_float(hash, material.clearCoat);
     hash_float(hash, material.clearCoatRoughness);
     hash_byte(hash, material.transparent ? 1U : 0U);
+    if (material_has_transmission_anisotropy(material)) {
+        hash_float(hash, material.transmissionAnisotropy);
+        hash_float(hash, material.transmissionRotationDegrees);
+    }
     if (material_has_optics(material)) {   // only then, so older palette hashes stay the same
         hash_float(hash, material.transmission);
         hash_float(hash, material.indexOfRefraction);

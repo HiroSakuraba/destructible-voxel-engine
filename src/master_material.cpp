@@ -99,6 +99,10 @@ void map_reserved_parameters(MaterialResolveResult& result, const MaterialInstan
         result.definition.foliageWrap = it->second;
     if (const auto it = result.resolvedScalars.find(std::string(kTransmissionParam)); it != result.resolvedScalars.end())
         result.definition.transmission = it->second;
+    if (const auto it = result.resolvedScalars.find(std::string(kTransmissionAnisotropyParam)); it != result.resolvedScalars.end())
+        result.definition.transmissionAnisotropy = it->second;
+    if (const auto it = result.resolvedScalars.find(std::string(kTransmissionRotationParam)); it != result.resolvedScalars.end())
+        result.definition.transmissionRotationDegrees = it->second;
     if (const auto it = result.resolvedScalars.find(std::string(kIndexOfRefractionParam)); it != result.resolvedScalars.end())
         result.definition.indexOfRefraction = it->second;
     if (const auto it = result.resolvedVectors.find(std::string(kAttenuationColorParam)); it != result.resolvedVectors.end())
@@ -324,6 +328,8 @@ VoxelMaterialDefinition blend_material_layer(const VoxelMaterialDefinition& base
         out.foliageTransmittance = lerp(base.foliageTransmittance, layer.foliageTransmittance, t);
         out.foliageWrap = lerp(base.foliageWrap, layer.foliageWrap, t);
         out.transmission = lerp(base.transmission, layer.transmission, t);
+        out.transmissionAnisotropy = lerp(base.transmissionAnisotropy, layer.transmissionAnisotropy, t);
+        out.transmissionRotationDegrees = lerp(base.transmissionRotationDegrees, layer.transmissionRotationDegrees, t);
         out.indexOfRefraction = lerp(base.indexOfRefraction, layer.indexOfRefraction, t);
         out.attenuationColor = lerp(base.attenuationColor, layer.attenuationColor, t);
         out.attenuationDistanceMeters = lerp(base.attenuationDistanceMeters, layer.attenuationDistanceMeters, t);
@@ -568,6 +574,8 @@ void MaterialLibrary::apply_runtime_overrides(MaterialId materialId, VoxelMateri
             else if (name == kClearCoatRoughnessParam) definition.clearCoatRoughness = value;
             else if (name == kFoliageTransmittanceParam) definition.foliageTransmittance = value;
             else if (name == kFoliageWrapParam) definition.foliageWrap = value;
+            else if (name == kTransmissionAnisotropyParam) definition.transmissionAnisotropy = std::clamp(value, 0.F, 1.F);
+            else if (name == kTransmissionRotationParam) definition.transmissionRotationDegrees = std::clamp(value, 0.F, 180.F);
             else if (name == kTransmissionParam) definition.transmission = std::clamp(value, 0.0F, 1.0F);
             else if (name == kIndexOfRefractionParam) definition.indexOfRefraction = std::clamp(value, 1.0F, 3.0F);
             else if (name == kAttenuationDistanceParam) definition.attenuationDistanceMeters = std::max(value, 0.0F);

@@ -186,6 +186,7 @@ vk::Format vulkan_format(TextureFormat format) noexcept {
     case TextureFormat::RGBA32Sint: return vk::FormatR32G32B32A32Sint;
     case TextureFormat::RGBA16Float: return vk::FormatR16G16B16A16Sfloat;
     case TextureFormat::RG16Uint: return vk::FormatR16G16Uint;
+    case TextureFormat::RG16Float: return vk::FormatR16G16Sfloat;
     case TextureFormat::BC1RGBAUnorm: return vk::FormatBc1RgbaUnormBlock;
     case TextureFormat::BC1RGBASrgb: return vk::FormatBc1RgbaSrgbBlock;
     case TextureFormat::BC3RGBAUnorm: return vk::FormatBc3UnormBlock;
@@ -275,6 +276,7 @@ std::size_t texture_pixel_bytes(TextureFormat format) noexcept {
     case TextureFormat::RGBA32Float:
     case TextureFormat::RGBA32Sint: return 16U;
     case TextureFormat::RGBA16Float: return 8U;
+    case TextureFormat::RG16Float:
     case TextureFormat::RG16Uint: return 4U;
     case TextureFormat::BC1RGBAUnorm:
     case TextureFormat::BC1RGBASrgb:
@@ -786,13 +788,13 @@ struct VulkanDevice::Impl {
     std::uint64_t nextFence{1U};
     std::uint64_t completedFence{};
 
-    explicit Impl(std::filesystem::path path) : pipelineCacheFile(std::move(path)) {
+    explicit Impl(std::filesystem::path path, VulkanRequirements* requirements=nullptr) : pipelineCacheFile(std::move(path)) {
         capabilities.backend = Backend::Vulkan;
         capabilities.adapterName = "Vulkan 1.0 offscreen graphics device";
         capabilities.presentation = false;
         capabilities.timestampQueries = false;
         capabilities.timestampValidBits = 0U;
-        initialize();
+        initialize(requirements);
     }
 
     ~Impl() { shutdown(); }
@@ -854,7 +856,7 @@ struct VulkanDevice::Impl {
         return check(built.result, "vkCreateGraphicsPipelines", error);
     }
 
-    void initialize() {
+    void initialize(VulkanRequirements* requirements) {
         loader = open_vulkan_loader();
         if (!loader) { reason = "Vulkan loader was not found"; return; }
         fn.getInstanceProcAddr = function_pointer<vk::GetInstanceProcAddr>(
@@ -927,12 +929,18 @@ struct VulkanDevice::Impl {
         // DVE's shaders are compiled for the Vulkan 1.2 environment (dxc -fspv-target-env=vulkan1.2,
         // SPIR-V 1.5), which a Vulkan 1.0 instance may not consume. Ask for 1.2 whenever the loader
         // is 1.1+ (vkEnumerateInstanceVersion exists); 1.0 loaders keep the 1.0 instance.
+        std::uint32_t minimumApi = vk::ApiVersion10;
+        if (requirements && !requirements->instance_requirements(minimumApi, enabledExtensions, reason)) return;
         std::uint32_t apiVersion = vk::ApiVersion10;
         if (const auto enumerateVersion = function_pointer<vk::PFN_EnumerateInstanceVersion>(
                 fn.getInstanceProcAddr(nullptr, "vkEnumerateInstanceVersion"))) {
             std::uint32_t loaderVersion = vk::ApiVersion10;
             if (enumerateVersion(&loaderVersion) == vk::Success && loaderVersion >= vk::ApiVersion12)
-                apiVersion = vk::ApiVersion12;
+                apiVersion = std::min(loaderVersion, std::max(minimumApi, vk::ApiVersion12));
+        }
+        if (apiVersion < minimumApi) {
+            reason = "Vulkan loader does not meet the requested interop API version";
+            return;
         }
         requestedApiVersion = apiVersion;
         const vk::ApplicationInfo application{
@@ -1218,11 +1226,22 @@ struct VulkanDevice::Impl {
                 }
             }
         }
+        void* chain=(bufferDeviceAddressEnabled || capabilities.maxIndexedIndirectCount || capabilities.shaderFloat16)
+                    ? &core12 : nullptr;
+        vk::PhysicalDeviceFeatures2 root{vk::StructureTypePhysicalDeviceFeatures2, chain, enabledFeatures};
+        if (requirements) {
+            if (capabilities.apiVersion < minimumApi) {
+                reason = "Vulkan adapter does not meet the requested interop API version";
+                return;
+            }
+            chain=&root;
+            if (!requirements->device_requirements(instance, physicalDevice, chain, deviceExtensions, reason)) return;
+        }
         const vk::DeviceCreateInfo deviceInfo{
-            vk::StructureTypeDeviceCreateInfo, (bufferDeviceAddressEnabled || capabilities.maxIndexedIndirectCount || capabilities.shaderFloat16) ? &core12 : nullptr, 0U,
+            vk::StructureTypeDeviceCreateInfo, chain, 0U,
             static_cast<std::uint32_t>(queueInfos.size()), queueInfos.data(),
             0U, nullptr, static_cast<std::uint32_t>(deviceExtensions.size()),
-            deviceExtensions.empty() ? nullptr : deviceExtensions.data(), &enabledFeatures};
+            deviceExtensions.empty() ? nullptr : deviceExtensions.data(), requirements ? nullptr : &enabledFeatures};
         if (!check(fn.createDevice(physicalDevice, &deviceInfo, nullptr, &device),
                    "vkCreateDevice")) return;
 
@@ -2639,6 +2658,8 @@ VulkanDevice::VulkanDevice() : VulkanDevice([] {
     const char* env=std::getenv("DVE_PSO_CACHE_FILE");
     return env && *env ? std::filesystem::path(env) : std::filesystem::path{};
 }()) {}
+VulkanDevice::VulkanDevice(std::filesystem::path file, VulkanRequirements& requirements)
+    : impl_(std::make_unique<Impl>(std::move(file), &requirements)) {}
 VulkanDevice::VulkanDevice(std::filesystem::path file)
     : impl_(std::make_unique<Impl>(std::move(file))) {}
 VulkanPipelineCacheStats VulkanDevice::pipeline_cache_stats() const noexcept {

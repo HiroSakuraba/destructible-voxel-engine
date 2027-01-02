@@ -6,7 +6,7 @@
 namespace dve::player {
 
 // Compare shared visibility against selective continuation at equal path
-// budgets. ABBA ordering limits drift as the camera moves. Both use the
+// budgets. Shared/selective/shared blocks limit drift as the camera moves. Both use the
 // same reservoir records, so changing the budget never discards history.
 class GiSelector {
 public:

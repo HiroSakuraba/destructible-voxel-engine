@@ -23,7 +23,7 @@ The adapter selects UV0 or UV1 per submesh, applies the base texture transform a
 
 Opacity multiplies albedo alpha. Occlusion, roughness and metalness occupy RGB in the packed linear texture. Its alpha carries emissive intensity. A constant hue can be represented as an RGB peak multiplied by this mask. Texture patterns with changing hue are approximated, and packed channels at different resolutions use nearest texel centres. Unlit materials display the base colour. Emissive materials add glow to their base colour. Clear coat uses the stock RaySynapse coat strength. The stock BRDF still differs from DVE.
 
-Build and run `dve_raysynapse_material_tests` with `DVE_BUILD_TESTS` enabled to check mapping seams, animated vertices, opacity, emission and material flags without creating a GPU device.
+Build and run `dve_raysynapse_material_tests` in a RaySynapse build (`RAYSYNAPSE_ROOT` set) with `DVE_BUILD_TESTS` enabled to check mapping seams, animated vertices, opacity, emission and material flags without creating a GPU device.
 
 For windowed screenshots, the native capture API requires an offscreen
 device. DVE draws the last pose once on that device without temporal

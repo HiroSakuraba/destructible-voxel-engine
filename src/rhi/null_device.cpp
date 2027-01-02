@@ -1072,6 +1072,7 @@ bool NullDevice::wait(FenceHandle fence, std::string* error) {
     completedFence_ = std::max(completedFence_, fence.value); return true;
 }
 void NullDevice::wait_idle() noexcept { ++waitIdleCalls_; completedFence_ = nextFence_ > 0U ? nextFence_ - 1U : 0U; }
+void NullDevice::before_reuse() noexcept { ++beforeReuseCalls_; wait_idle(); }
 void NullDevice::simulate_device_loss(std::string reason) {
     status_ = DeviceStatus::Lost; lossReason_ = reason.empty() ? "simulated device loss" : std::move(reason);
 }

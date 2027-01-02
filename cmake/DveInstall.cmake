@@ -146,12 +146,15 @@ dve_install_program(dve_player Runtime)
 if(TARGET dve_player AND DVE_ENABLE_LUA)
     install(DIRECTORY "${PROJECT_SOURCE_DIR}/assets/rainbow"
         DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT Runtime)
-    if(RAYSYNAPSE_ROOT)
-        install(DIRECTORY "$<TARGET_FILE_DIR:dve_player>/shaders"
-            DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT Runtime)
-        install(FILES "$<TARGET_FILE_DIR:dve_player>/RaySynapse-LICENSE.txt"
-            DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT Runtime)
-    endif()
+endif()
+# The staged RaySynapse shaders and licence belong with the executable
+# whether or not Lua (and with it the rainbow assets) is enabled.
+if(TARGET dve_player AND RAYSYNAPSE_ROOT AND WIN32 AND EXISTS "${RAYSYNAPSE_ROOT}/LICENSE"
+   AND EXISTS "${RAYSYNAPSE_ROOT}/engine/CMakeLists.txt")
+    install(DIRECTORY "$<TARGET_FILE_DIR:dve_player>/shaders"
+        DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT Runtime)
+    install(FILES "$<TARGET_FILE_DIR:dve_player>/RaySynapse-LICENSE.txt"
+        DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT Runtime)
 endif()
 
 # Editor.

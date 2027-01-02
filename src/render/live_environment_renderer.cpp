@@ -1379,7 +1379,12 @@ bool record_live_environment_frame(rhi::IDevice& device,
     const auto submitted = device.submit(commands, error);
     if (!submitted) return fail();
     maps_drawn();
-    if (batches) renderer.visibility->submitted(eye,candidates,batches,frame.sampleRejection,stats);
+    if (batches) {
+        const auto counts = renderer.visibility->submitted(eye,candidates,batches,frame.sampleRejection,stats);
+        stats.hizCandidates = counts.candidates;
+        stats.hizRejected = counts.rejected;
+        stats.hizRecovered = counts.recovered;
+    }
     if (wantTimestamps && !frame.deferMainTiming) {
         std::array<std::uint64_t, 2> ticks{};
         if (!device.wait(submitted, error) ||

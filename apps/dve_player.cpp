@@ -1953,7 +1953,11 @@ int run(int argc, char** argv, rainbow::Trial* trial = nullptr) {
                     trial->cancelled = true;
                     app->request_quit();
                 }
-                if (event.type != platform::EventType::WindowResized) continue;
+                // WindowResized is swallowed too: the window is fixed at
+                // the selected size, and forwarding the drawable size
+                // would let display scaling change the internal
+                // resolution away from the size the report claims.
+                continue;
             }
             if (options.freeCamera) {
                 if (event.type == platform::EventType::WindowFocusLost) {

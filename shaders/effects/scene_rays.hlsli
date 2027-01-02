@@ -50,6 +50,7 @@ float3 SafeInverse(float3 d) {
 // and the same grazing tolerance as BoxEntry. Never treat a cell as a hit.
 bool OverlapsSurfaceGrid(float3 low, float3 high, float3 o, float3 d, float3 inv,
                          float enter, float limit, uint4 grid) {
+    if (any(high - low <= 1.0e-6F)) return true;   // degenerate grid: visit, as the CPU packer requires extent
     const float3 farPlane = max((low - o) * inv, (high - o) * inv);
     const float leave = min(limit, min(farPlane.x, min(farPlane.y, farPlane.z)));
     const float3 scale = 4.0F / (high - low);

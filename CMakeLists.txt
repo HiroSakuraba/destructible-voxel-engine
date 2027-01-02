@@ -2412,16 +2412,24 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
         add_executable(dve_player apps/dve_player.cpp apps/rainbow_benchmark.cpp)
         if(DVE_BUILD_TESTS)
             add_test(NAME dve_rainbow_list COMMAND dve_player --benchmark rainbow --list)
-            set_tests_properties(dve_rainbow_list PROPERTIES PASS_REGULAR_EXPRESSION "rs-dxr")
+            set_tests_properties(dve_rainbow_list PROPERTIES
+                PASS_REGULAR_EXPRESSION "rs-dxr" FAIL_REGULAR_EXPRESSION "fatal")
+            # Match the rejection message itself: WILL_FAIL would also pass
+            # on a crash, and the message is only printed on the clean
+            # invalid-argument path.
             add_test(NAME dve_rainbow_invalid COMMAND dve_player --benchmark rainbow --preset raster,raster)
-            set_tests_properties(dve_rainbow_invalid PROPERTIES WILL_FAIL TRUE)
+            set_tests_properties(dve_rainbow_invalid PROPERTIES
+                PASS_REGULAR_EXPRESSION "Unknown or duplicate Rainbow preset")
             if(DVE_ENABLE_LUA)
                 add_test(NAME dve_rainbow_scene COMMAND dve_player
                     --project "$<TARGET_FILE_DIR:dve_player>/rainbow" --headless --no-audio
                     --renderer cpu --quality fast --render-size 32x18 --frames 3
                     --fixed-dt 0.033333 --save-dir "${CMAKE_CURRENT_BINARY_DIR}/rainbow_test_saves")
+                # Require the success line after the circuit marker too, so
+                # a crash mid-flight cannot pass on the marker alone (the
+                # regex replaces the exit-code check).
                 set_tests_properties(dve_rainbow_scene PROPERTIES
-                    PASS_REGULAR_EXPRESSION "CIRCUIT 1" TIMEOUT 120)
+                    PASS_REGULAR_EXPRESSION "CIRCUIT 1(.|\n)*dve_player: PASS" TIMEOUT 120)
             endif()
         endif()
         # Ship the deterministic flight with the Lua player. Keep it separate from
@@ -2430,6 +2438,7 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
             file(GLOB_RECURSE _rainbow_files CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/rainbow/*")
             set_property(TARGET dve_player APPEND PROPERTY LINK_DEPENDS "${_rainbow_files}")
             add_custom_command(TARGET dve_player POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E remove_directory "$<TARGET_FILE_DIR:dve_player>/rainbow"
                 COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/assets/rainbow"
                         "$<TARGET_FILE_DIR:dve_player>/rainbow"
                 VERBATIM)
@@ -2463,8 +2472,16 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
             engine_stage_ray_shadows(dve_player)
             # Build a DVE-only entry point against the selected SDK. The SDK
             # checkout and its own staged programs remain unchanged.
-            get_filename_component(_dve_slang_dir "${SLANGC}" DIRECTORY)
-            find_program(DVE_RS_SLANGC NAMES slangc HINTS "${_dve_slang_dir}" REQUIRED)
+            # Honour the exact compiler the user named; a cached find_program
+            # result would silently keep a stale one after SLANGC changes.
+            if(SLANGC AND EXISTS "${SLANGC}")
+                set(DVE_RS_SLANGC "${SLANGC}")
+            else()
+                find_program(DVE_RS_SLANGC NAMES slangc)
+                if(NOT DVE_RS_SLANGC)
+                    message(FATAL_ERROR "RaySynapse needs slangc: pass -DSLANGC=<path to slangc> or put slangc on PATH")
+                endif()
+            endif()
             set(_rs_shaders "${RAYSYNAPSE_ROOT}/engine/device/shaders")
             set(_dve_ray "${CMAKE_CURRENT_BINARY_DIR}/dve-rs-ray.slang")
             add_custom_command(OUTPUT "${_dve_ray}"
@@ -2479,7 +2496,12 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
                         -DPHOTOMETRIC=1 ${ARGN} -I "${RAYSYNAPSE_ROOT}"
                         -I "${_rs_shaders}" -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
                         -depfile "${out}.d" -o "${out}"
+                    # Explicit SDK includes too: the depfile only exists
+                    # after the first build, and a spelling mismatch in it
+                    # would otherwise leave stale DXIL.
                     DEPENDS "${source}" shaders/raysynapse_reflection.slang
+                        "${_rs_shaders}/resolve.slang"
+                        "${_rs_shaders}/common/tonemap_curves.hlsli"
                     DEPFILE "${out}.d" VERBATIM)
                 add_custom_target(dve_rs_${name} DEPENDS "${out}")
                 add_dependencies(dve_player dve_rs_${name})

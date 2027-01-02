@@ -132,6 +132,79 @@ place the installed Cycles runtime directory there under the name `cycles`.
 Keep the runtime license files. The optional bridge uses the [Apache-licensed
 standalone renderer](https://www.cycles-renderer.org/) and its dependencies.
 
+## Optional oneAPI cloud kernel
+
+For Cycles 5.3.0, configure the standalone build with
+`-DDVE_CYCLES_CLOUD_KERNEL=ON`. This is a build option. Compare two
+install directories to switch between kernels. Each install needs its own
+copy of the matching `cycles_kernel_oneapi_jit.dll`. The first run after a
+kernel change can spend several minutes compiling oneAPI code. Preserve
+the same writable SYCL cache and warm both installs before timing.
+
+The bridge marks the procedural deck with a reserved negative object pass
+ID and stores scale, threshold, density and inverse half-height in the unused
+object color and alpha fields. The matching oneAPI kernel evaluates that
+specific material directly instead of interpreting the graph at each sample.
+Keep the direct formula in sync with `makeClouds`, including the taper,
+scatter color and anisotropy. Other volumes and other devices still use the
+graph. Set `DVE_CYCLES_GENERIC_CLOUD=1` to test the generic graph in this
+build. This leaves the noise optimization enabled.
+
+The oneAPI include overlay specializes normalized 3D fBm with five octaves,
+roughness 0.56 and lacunarity 2. The highest frequency is 16. For coordinates
+strictly inside ±6250 on all axes, every octave stays within the first
+100000-unit noise period. Cycles' coordinate wrap is then the identity and
+the large-coordinate correction is zero. The fast path evaluates the same
+Perlin function in the same octave order. Other parameters, coordinates
+and dimensions delegate to the original implementation. Ray steps, paths,
+volume scattering and sampling settings are unchanged.
+
+The build checks the upstream noise and volume shader headers before enabling
+this specialization. Review changes to the dispatch, bounds and normalization
+or disable the option. The test target checks the scalar calculation
+on the CPU, including boundary and fallback cases. Run the GPU comparison
+as well to detect differences from device compilation.
+
+```powershell
+cmake -S $source -B "$root/build" -DDVE_CYCLES_CLOUD_KERNEL=ON
+cmake --build "$root/build" --target dve_cloud_noise_test dve_cycles --parallel 4
+& "$root/build/bin/dve_cloud_noise_test.exe"
+cmake --install "$root/build"
+# After installing the candidate runtime in its own player directory
+./tests/player/cycles_cloud_compare.ps1 -Original "$baseline/bin/dve_player.exe" -Candidate "$candidate/bin/dve_player.exe" -Output "$root/compare"
+```
+
+The script alternates install order at 640 × 360, 8 samples, four bounces
+and 24 vertical cloud steps. It checks the last frame at native resolution
+(mean channel error ≤ 0.05 and maximum ≤ 1 on an 8-bit scale) and reports the median render time of frames two through six. Denoising is
+off unless `-Denoise intel` is supplied. Use `-Project` for other cloudy scenes.
+
+### Arc B580 measurements
+
+On Cycles 5.3.0 oneAPI, three alternating pairs per scene at the settings
+above with Intel denoising gave these warm whole-scene render times.
+Each entry is the median of three trial medians. The baseline is the
+unmodified kernel. First-frame costs, including device compilation, are
+excluded.
+
+| Scene | Baseline | Direct material | Time saved |
+| --- | ---: | ---: | ---: |
+| Prism Circuit | 546.7 ms | 310.3 ms | 43.2% |
+| Rainbow Run | 1164.8 ms | 803.2 ms | 31.0% |
+
+All six pairs improved, with time savings ranging from 26% to 61%.
+Specializing only noise and increasing queue size did not give consistent
+gains. For the final kernel, RGB errors in frames 3–6 of each first pair
+peaked at one 8-bit level per channel, both with and without denoising.
+The mean absolute errors with denoising were 0.017 and 0.026 levels.
+A separate 1280 × 720 check used 16 samples and Intel denoising. In one
+three-frame pair per scene, the mean of the two warm render times fell
+from 3704 to 1632 ms in Prism Circuit and from 6809 to 3207 ms in Rainbow
+Run. Both last-frame comparisons stayed within one level per channel.
+
+These samples cover two scenes on one GPU. Recheck other hardware and
+materials before enabling this build option by default.
+
 ## Verification
 
 Run the installed player with the bundled Lua Prism Circuit project. The smoke

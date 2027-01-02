@@ -535,10 +535,22 @@ std::size_t AudioStreamRing::write(std::span<const float> interleaved) noexcept 
     return frames;
 }
 std::size_t AudioStreamRing::read(std::span<float> interleaved) noexcept {
-    // Publish that a copy is in flight before sampling the epoch so reset()
-    // cannot recycle slots this reader is still copying.
+    // Odd epoch means reset() is publishing a new cursor: return silence
+    // rather than sample the old cursor and store it back over the reset.
+    // Publish that a copy is in flight, then recheck the epoch, so reset()
+    // cannot recycle slots this reader is still copying (seq_cst Dekker pair
+    // with reset()'s epoch bump + consumerInRead_ check).
+    const std::uint64_t epoch = epoch_.load(std::memory_order_seq_cst);
+    if ((epoch & 1U) != 0U) {
+        std::fill(interleaved.begin(), interleaved.end(), 0.0F);
+        return 0;
+    }
     consumerInRead_.store(true, std::memory_order_seq_cst);
-    const std::uint64_t epoch = epoch_.load(std::memory_order_acquire);
+    if (epoch_.load(std::memory_order_seq_cst) != epoch) {
+        consumerInRead_.store(false, std::memory_order_seq_cst);
+        std::fill(interleaved.begin(), interleaved.end(), 0.0F);
+        return 0;
+    }
     const std::size_t requested = interleaved.size() / channels_;
     const std::uint64_t read = readFrame_.load(std::memory_order_relaxed);
     const std::uint64_t write = writeFrame_.load(std::memory_order_acquire);
@@ -547,7 +559,7 @@ std::size_t AudioStreamRing::read(std::span<float> interleaved) noexcept {
         const std::size_t source = static_cast<std::size_t>((read + frame) % capacityFrames_) * channels_;
         std::copy_n(data_.data() + source, channels_, interleaved.data() + frame * channels_);
     }
-    const bool stale = epoch_.load(std::memory_order_acquire) != epoch;
+    const bool stale = epoch_.load(std::memory_order_seq_cst) != epoch;
     if (!stale) {
         readFrame_.store(read + frames, std::memory_order_release);
     }
@@ -559,15 +571,18 @@ std::size_t AudioStreamRing::read(std::span<float> interleaved) noexcept {
     return frames;
 }
 void AudioStreamRing::reset() noexcept {
-    // Producer-side rewind. Bump the epoch first so an overlapping reader
-    // discards its copy, then wait until that reader leaves before moving
-    // readFrame_ and allowing later writes to reuse the slots.
+    // Producer-side rewind. Bump the epoch to odd first so overlapping and
+    // newly starting readers discard/skip, then wait until any in-flight
+    // reader leaves before moving readFrame_. Publish the cursor before
+    // returning the epoch to even, so no reader can sample the old cursor
+    // under the new epoch and store it back over this reset.
     epoch_.fetch_add(1U, std::memory_order_seq_cst);
     while (consumerInRead_.load(std::memory_order_seq_cst)) {
         std::this_thread::yield();
     }
     const std::uint64_t write = writeFrame_.load(std::memory_order_acquire);
     readFrame_.store(write, std::memory_order_release);
+    epoch_.fetch_add(1U, std::memory_order_seq_cst);
 }
 
 struct CookedAudioStream::Impl {

@@ -384,6 +384,7 @@ public:
     void ground_patch(Float3 center, int radius);
     void ground_area(Float3 center, float radius, float feather, float pitch);
     void ground_tire(Float3 from, Float3 to, float width, float load);
+    void ground_drag(Float3 from, Float3 to, float width, float load, bool tread=false);
     void ground_traffic(Float3 position, float amount);
     void ground_mirror(GroundGpuMirror& mirror) const;
 

@@ -2,6 +2,7 @@
 #include "dve/ground_fields.hpp"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -421,7 +422,10 @@ void GroundFields::stamp(const GroundWorld& world, const GroundSample& s, const 
             const float along = pu * hu + pv * hv, across = -pu * hv + pv * hu;
             const float qa = std::abs(along) - halfLong, qc = std::abs(across);
             float sdf = std::sqrt(std::max(qa, 0.0F) * std::max(qa, 0.0F) + qc * qc) - radius;
-            if (step.tire) {
+            if (step.drag) {
+                // A flat skidding edge sweeps a continuous trough without tire lugs.
+                sdf=std::max(qc-radius,std::abs(along)-step.footLength*.5F);
+            } else if (step.tire) {
                 // Anchor chevrons in terrain coordinates so successive wheel samples agree.
                 const float run = along + vm*(axis(*centre,u)*hu + axis(*centre,v)*hv);
                 const float lug = std::abs(std::remainder(run + qc*0.55F, 0.095F));
@@ -577,7 +581,7 @@ void GroundFields::build_gpu_mirror(const GroundWorld& world, GroundGpuMirror& m
             }
             m.cells.push_back({static_cast<std::uint32_t>(c.traffic >> 8U) | static_cast<std::uint32_t>(c.film >> 8U) << 8U | static_cast<std::uint32_t>(c.soak >> 8U) << 16U | static_cast<std::uint32_t>(c.compaction >> 8U) << 24U,
                                static_cast<std::uint32_t>(static_cast<std::uint8_t>(c.headX)) | static_cast<std::uint32_t>(static_cast<std::uint8_t>(c.headY)) << 8U | static_cast<std::uint32_t>(c.snow) << 16U | std::min<std::uint32_t>(c.snowDepthMm / 4U, 255U) << 24U,
-                               tile | static_cast<std::uint32_t>(c.flags) << 16U | static_cast<std::uint32_t>(c.material) << 24U,
+                               tile | static_cast<std::uint32_t>(c.flags) << 16U | static_cast<std::uint32_t>(world.step_data(p.key.objectId,c.material).kind) << 24U,
                                std::bit_cast<std::uint32_t>(standing_water(world, p, voxel_of(p.key.brick, c.local), unq16(c.film)))});
         }
     }

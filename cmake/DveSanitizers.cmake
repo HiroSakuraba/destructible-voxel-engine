@@ -14,15 +14,21 @@
 include_guard(GLOBAL)
 
 option(DVE_ENABLE_TSAN "Enable ThreadSanitizer for race detection" OFF)
-set(DVE_SANITIZE "off" CACHE STRING "Sanitizer: off, address, undefined, thread, or address,undefined")
+# Empty default means "unset": an explicit DVE_SANITIZE (including off) is
+# authoritative, and a conflicting historical alias is an error rather than
+# being silently dropped. Aliases only decide when DVE_SANITIZE is unset.
+set(DVE_SANITIZE "" CACHE STRING "Sanitizer: off, address, undefined, thread, or address,undefined")
 set_property(CACHE DVE_SANITIZE PROPERTY STRINGS off address undefined thread "address,undefined")
 
 set(_dve_sanitize "${DVE_SANITIZE}")
 string(TOLOWER "${_dve_sanitize}" _dve_sanitize)
 string(REPLACE "+" "," _dve_sanitize "${_dve_sanitize}")
 string(REPLACE " " "" _dve_sanitize "${_dve_sanitize}")
+if(_dve_sanitize STREQUAL "none")
+    set(_dve_sanitize "off")
+endif()
 
-if(_dve_sanitize STREQUAL "" OR _dve_sanitize STREQUAL "off" OR _dve_sanitize STREQUAL "none")
+if(_dve_sanitize STREQUAL "")
     if(DVE_ENABLE_SANITIZERS AND DVE_ENABLE_TSAN)
         message(FATAL_ERROR "ASan and TSan require separate build directories. Enable only one sanitizer mode.")
     elseif(DVE_ENABLE_TSAN)
@@ -32,6 +38,18 @@ if(_dve_sanitize STREQUAL "" OR _dve_sanitize STREQUAL "off" OR _dve_sanitize ST
     else()
         set(_dve_sanitize "off")
     endif()
+elseif(_dve_sanitize STREQUAL "thread")
+    if(DVE_ENABLE_SANITIZERS)
+        message(FATAL_ERROR "DVE_SANITIZE=thread conflicts with DVE_ENABLE_SANITIZERS=ON; set only one sanitizer mode.")
+    endif()
+elseif(_dve_sanitize STREQUAL "off")
+    if(DVE_ENABLE_SANITIZERS OR DVE_ENABLE_TSAN)
+        message(FATAL_ERROR "DVE_SANITIZE=off conflicts with DVE_ENABLE_SANITIZERS/DVE_ENABLE_TSAN=ON; set only one sanitizer mode.")
+    endif()
+else()
+    if(DVE_ENABLE_TSAN)
+        message(FATAL_ERROR "DVE_SANITIZE=${_dve_sanitize} conflicts with DVE_ENABLE_TSAN=ON; TSan cannot be combined with ASan/UBSan and is not silently dropped.")
+    endif()
 endif()
 
 set(DVE_SANITIZERS_ACTIVE OFF)
@@ -40,15 +58,6 @@ set(DVE_SANITIZER_KIND "off")
 
 if(_dve_sanitize STREQUAL "off")
     return()
-endif()
-
-if(DVE_ENABLE_SANITIZERS AND DVE_ENABLE_TSAN)
-    message(FATAL_ERROR "ASan and TSan require separate build directories. Enable only one sanitizer mode.")
-endif()
-if(_dve_sanitize STREQUAL "thread" AND (DVE_ENABLE_SANITIZERS OR DVE_SANITIZE MATCHES "address|undefined"))
-    if(NOT DVE_SANITIZE STREQUAL "thread" AND NOT DVE_SANITIZE STREQUAL "off")
-        message(FATAL_ERROR "ThreadSanitizer cannot be combined with AddressSanitizer or UndefinedBehaviorSanitizer")
-    endif()
 endif()
 
 if(MSVC OR NOT CMAKE_CXX_COMPILER_ID MATCHES "^(Clang|AppleClang|GNU)$")
@@ -69,10 +78,6 @@ elseif(_dve_sanitize STREQUAL "address,undefined" OR _dve_sanitize STREQUAL "und
     set(_dve_want_undefined ON)
 else()
     message(FATAL_ERROR "DVE_SANITIZE must be off, address, undefined, thread, or address,undefined (got '${DVE_SANITIZE}')")
-endif()
-
-if(_dve_want_thread AND (_dve_want_address OR _dve_want_undefined OR DVE_ENABLE_SANITIZERS))
-    message(FATAL_ERROR "ThreadSanitizer cannot be combined with AddressSanitizer or UndefinedBehaviorSanitizer")
 endif()
 
 set(_dve_flag_list "")

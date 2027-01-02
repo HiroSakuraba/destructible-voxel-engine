@@ -692,6 +692,12 @@ void GameCameraRuntime::update_presentation(const GameWorld& world,float elapsed
         if(accessibility_.preset==CameraAccessibilityPreset::Photosensitive)bloomScale=std::min(bloomScale,0.15F);
         post.bloomIntensity*=bloomScale;
         post.depthOfFieldWeight=std::min(post.depthOfFieldWeight,accessibility_.maximumDepthOfFieldWeight);
+        auto& film=post.cinematic.film;
+        auto& lens=post.cinematic.lens;
+        if (outputLimits_&1u) { film.grainIntensity=0; lens.gateWeavePixels=0; }
+        if (outputLimits_&2u) { film.motionBlurWeight=0; film.shutterAngleDegrees=0; }
+        if (outputLimits_&4u) { lens.anamorphicFlareIntensity=0; film.halationIntensity=0; post.bloomIntensity*=.15F; }
+        if (outputLimits_&8u) lens.fisheyeStrength=std::min(lens.fisheyeStrength,.15F);
         if(accessibility_.preset==CameraAccessibilityPreset::Photosensitive){
             post.depthOfFieldWeight=std::min(post.depthOfFieldWeight,0.25F);
             post.vignette=std::min(post.vignette,0.2F);

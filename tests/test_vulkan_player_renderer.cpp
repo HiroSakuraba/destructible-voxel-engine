@@ -1688,6 +1688,117 @@ int benchmark_transport(const std::filesystem::path& out) {
     return 0;
 }
 
+// Separate geometry classes, identical camera motion and lighting. Repeated
+// edits of one object exercise invalidation while static shapes stay resident.
+int benchmark_virtual(const std::filesystem::path& out) {
+    std::filesystem::create_directories(out);
+    std::ofstream csv(out/"frames.csv");
+    csv<<"scene,frame,effects_ms,wall_ms\n";
+    require(csv.good(),"Cannot write virtual benchmark");
+    VulkanPlayerRendererOptions options;
+    options.quality=CpuRenderQuality::Reference;
+    options.temporalAntiAliasing=false;
+    std::string error;
+    auto gpu=make_vulkan_player_renderer(options,&error);
+    require(gpu && gpu->resize(384,216,&error),error);
+    Scene scene;
+    std::vector<std::uint8_t> rgba;
+    for (unsigned y=0;y<128;++y) for(unsigned x=0;x<128;++x) {
+        const auto a=static_cast<std::uint8_t>(((x/8+y/8)%2)?210:85);
+        rgba.insert(rgba.end(),{a,static_cast<std::uint8_t>(100+x),static_cast<std::uint8_t>(90+y),255});
+    }
+    std::vector<VoxelMaterialDefinition> palette(10);
+    for(unsigned i : {3U,9U}) {
+        palette[i]=default_voxel_material(i);
+        palette[i].baseColorMap=make_voxel_image("checks",128,128,rgba,VoxelImageRole::Color);
+        palette[i].textureTileMeters=1.F;
+    }
+    auto floor=bent_post(0);
+    floor.indices.clear(); floor.vertices.clear();
+    floor.images[0]={"checks","image/raw",128U,128U,rgba};
+    floor.bounds.minimum={-4,0,-4}; floor.bounds.maximum={4,0,4};
+    for(int x=-16;x<16;++x) for(int z=-16;z<16;++z) {
+        unsigned first=static_cast<unsigned>(floor.vertices.size());
+        for(unsigned i : {0U,1U,3U,2U}) {
+            PolygonVertex v;
+            v.position={.25F*float(x+int(i>>1)),0,.25F*float(z+int(i&1))};
+            v.normal={0,1,0}; v.tangent={1,0,0,1}; v.color={1,1,1,1};
+            v.texcoord={.125F*float((x+16)/4),.125F*float((z+16)/4)};
+            floor.vertices.push_back(v);
+        }
+        for(unsigned i:{0U,1U,2U,0U,2U,3U}) floor.indices.push_back(first+i);
+    }
+    floor.submeshes[0].indexCount=static_cast<unsigned>(floor.indices.size());
+    floor.contentHash=polygon_asset_content_hash(floor);
+    auto post=bent_post(0);
+    post.images[0]=floor.images[0];
+    post.contentHash=polygon_asset_content_hash(post);
+    const char* carveEnv=std::getenv("DVE_VIRTUAL_CARVE_FIELD");
+    const bool carveField=carveEnv && std::strcmp(carveEnv,"1")==0;
+    VoxelObject field{12};
+    for(int x=-30;x<=30;x+=5) for(int z=-30;z<=30;z+=5)
+        if(x*x+z*z>250) for(int y=0;y<3+((x+z+60)%9);++y)
+            (void)field.set_voxel({x,y,z},9);
+    for(int x=-32;x<32;++x) for(int z=-32;z<32;++z) (void)scene.ground.set_voxel({x,-1,z},3);
+    for(auto& o:scene.objects) {o.materials=palette; o.voxelSizeMeters=.125F;}
+    auto objects=scene.objects;
+    auto fence=objects.back(); fence.id=12; fence.voxels=&field; fence.transform.position={};
+    objects.push_back(fence);
+    for(bool voxels:{false,true}) {
+        auto view=scene.view(16.F/9.F);
+        auto& e=view.environment;
+        e.pathTraceBounces=3; e.pathTraceSamples=2; e.pathTraceRoulette=false;
+        e.globalIlluminationIntensity=1; e.globalIlluminationMaxDistanceMeters=40;
+        e.shadowMode=ShadowMode::Hard;
+        view.weather=::rtp::atmo::WeatherPreset::Storm;
+        view.weatherSeconds=8;
+        std::vector<GameRenderObject> items;
+        const std::string name=voxels ? "voxels" : "polygons";
+        if(voxels) items=objects;
+        else {
+            GameRenderObject mesh;
+            mesh.kind=GameGeometryKind::Polygon; mesh.id=20; mesh.polygon=&floor;
+            items.push_back(mesh);
+            mesh.polygon=&post;
+            for(int i=-3;i<=3;++i) {
+                ++mesh.id; mesh.transform.position={float(i)*.7F,0,-.6F};
+                items.push_back(mesh);
+            }
+            ++mesh.id; mesh.transform.position={.4F,0,.5F};
+            items.push_back(mesh);
+        }
+        CookedPolygonAsset pose;
+        for(int i=-5;i<18;++i) {
+            const bool edit=i>=0 && i%3==0;
+            if(edit && voxels) {
+                if(carveField) {
+                    // Six different columns in the same sparse multi-brick object.
+                    const int x=-15+5*(i/3);
+                    for(int y=0;y<12;++y) (void)field.set_voxel({x,y,-20},kAirMaterial);
+                } else {
+                    for(int j=0;j<8;++j) (void)scene.tower.set_voxel({j,15-i/3,7},kAirMaterial);
+                }
+            } else if(edit) {
+                pose=bent_post(.06F*float(1+i/3));
+                pose.images[0]=floor.images[0];
+                pose.contentHash=polygon_asset_content_hash(pose);
+                items.back().polygon=&pose;
+            }
+            view.objects=items;
+            view.camera.position={2.6F+.025F*float(i),2.F,3.4F};
+            view.weatherSeconds=8.+.032*double(i);
+            const auto begin=std::chrono::steady_clock::now();
+            require(gpu->render(view,&error) && gpu->present(&error) && gpu->readback(),error);
+            const double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count();
+            const auto timing=gpu->last_stats().gpu.effectsMs;
+            require(timing>0,"Enable DVE_GPU_TIMESTAMPS=1");
+            csv<<name<<','<<i<<','<<timing<<','<<ms<<std::endl;
+            if(i>=0) save_ppm(out/(name+std::to_string(i)+".ppm"),*gpu->readback());
+        }
+    }
+    return 0;
+}
+
 int benchmark_paths(const std::filesystem::path& out) {
     std::filesystem::create_directories(out);
     std::ofstream csv(out / "frames.csv");
@@ -1809,6 +1920,7 @@ int main() {
     try {
         check_visibility_selection();
         if(const char* dir=std::getenv("DVE_TRANSPORT_BENCH_DIR"); dir && *dir) return benchmark_transport(dir);
+        if (const char* dir = std::getenv("DVE_VIRTUAL_BENCH_DIR"); dir && *dir) return benchmark_virtual(dir);
         if (const char* dir = std::getenv("DVE_PATH_BENCH_DIR"); dir && *dir) return benchmark_paths(dir);
         return run();
     } catch (const std::exception& exception) {

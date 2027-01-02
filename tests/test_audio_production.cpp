@@ -5,6 +5,7 @@
 #include "dve/audio/steam_audio.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -372,6 +373,35 @@ void test_steam_contract_and_mixer_controls() {
             "callback profiler did not record render calls");
 }
 
+void test_stream_ring_reset_races_reader() {
+    // A reader that starts while reset() publishes the new cursor must not
+    // resurrect discarded frames or move the cursor backward: once the
+    // reader stops, a reset ring stays empty until the next write.
+    for (int round = 0; round < 200; ++round) {
+        dve::audio::AudioStreamRing ring(1, 64);
+        std::array<float, 64> input{};
+        input.fill(1.0F);
+        require(ring.write(input) == input.size(), "ring rejected a full write");
+        std::atomic<bool> stop{false};
+        std::thread reader([&] {
+            std::array<float, 16> output{};
+            while (!stop.load(std::memory_order_relaxed)) {
+                const std::size_t frames = ring.read(output);
+                require(frames <= output.size(), "ring read exceeded the output buffer");
+            }
+        });
+        ring.reset();
+        stop.store(true, std::memory_order_relaxed);
+        reader.join();
+        require(ring.available_read_frames() == 0, "reset ring resurrected discarded frames");
+        std::array<float, 4> fresh{2.0F, 3.0F, 4.0F, 5.0F};
+        require(ring.write(fresh) == fresh.size(), "ring rejected write after reset");
+        std::array<float, 4> output{};
+        require(ring.read(output) == output.size() && output == fresh,
+                "ring returned stale frames after reset");
+    }
+}
+
 } // namespace
 
 int main() {
@@ -386,6 +416,7 @@ int main() {
     } catch (const std::length_error&) {
         // Rejected before allocation.
     }
+    test_stream_ring_reset_races_reader();
     test_event_assets(temp);
     test_destruction_runtime();
     test_destruction_ingress();

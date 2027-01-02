@@ -21,6 +21,25 @@ struct RtpFlameLight {
 };
 inline constexpr std::size_t kMaximumFlameLights = 4U;
 
+// World-space inputs to the depth-tested Vulkan volume compositor. A short
+// segment models a streak. Equal endpoints describe a round particle.
+enum class ParticleKind : std::uint32_t { Ember, Spark, Ash, Droplet, Mist, Liquid };
+struct LitParticle {
+    std::array<float,3> center{}, tail{}, color{1,1,1};
+    float radius{.01F}, opacity{1}, emission{};
+    ParticleKind kind{ParticleKind::Ash};
+};
+
+// Optional Vulkan lab light transport. Linear BVH nodes and primitive data
+// are stored in depth-first order. The optical path lives in world space.
+struct PhotonScene {
+    std::vector<std::uint32_t> tree;
+    std::uint32_t mode{}, bounces{6};
+    float index{1.252F}, fog{.42F}, angle{};
+};
+
+enum class LabQuality : std::uint8_t { Legacy, Realtime, Movie };
+struct ResidentInputs;
 struct RtpVolumeView {
     std::uint32_t gridX{0U};
     std::uint32_t gridY{0U};
@@ -52,6 +71,12 @@ struct RtpVolumeView {
     std::array<float, 3> smokeAlbedo{0.78F, 0.78F, 0.78F};
     bool          combustionEnabled{false};
     std::string   presetName{};
+    std::vector<LitParticle> particles{};
+    bool receiveSceneLight{true};
+    bool receiveFlameLight{true};
+    PhotonScene photons{};
+    const ResidentInputs* resident{}; // borrowed for the duration of the render call
+    LabQuality quality{LabQuality::Legacy};
 
     [[nodiscard]] bool valid() const noexcept {
         const std::size_t expected = static_cast<std::size_t>(gridX) * gridY * gridZ;

@@ -9,6 +9,7 @@ namespace dve::player::shader_blobs {
 [[nodiscard]] bool available() noexcept;
 [[nodiscard]] std::span<const std::byte> live_ibl_material_vs() noexcept;
 [[nodiscard]] std::span<const std::byte> live_ibl_material_ps() noexcept;
+[[nodiscard]] std::span<const std::byte> player_foundry_ps() noexcept;
 [[nodiscard]] std::span<const std::byte> live_environment_skybox_vs() noexcept;
 [[nodiscard]] std::span<const std::byte> live_environment_skybox_ps() noexcept;
 [[nodiscard]] std::span<const std::byte> live_csm_caster_vs() noexcept;
@@ -17,6 +18,9 @@ namespace dve::player::shader_blobs {
 [[nodiscard]] std::span<const std::byte> player_present_ps() noexcept;
 [[nodiscard]] std::span<const std::byte> player_cloud_ps() noexcept;
 [[nodiscard]] std::span<const std::byte> player_rtp_volume_ps() noexcept;
+[[nodiscard]] std::span<const std::byte> player_photon_clear_cs() noexcept;
+[[nodiscard]] std::span<const std::byte> player_photon_trace_cs() noexcept;
+[[nodiscard]] std::span<const std::byte> player_photon_resolve_cs() noexcept;
 [[nodiscard]] std::span<const std::byte> player_fog_ps() noexcept;
 [[nodiscard]] std::span<const std::byte> player_r3v_ps() noexcept;
 [[nodiscard]] std::span<const std::byte> player_r3v_field_cs() noexcept;
@@ -36,6 +40,7 @@ namespace dve::player::shader_blobs {
 [[nodiscard]] std::span<const std::byte> player_effects_hybrid_ps() noexcept;
 [[nodiscard]] std::span<const std::byte> player_transport_cs() noexcept;
 [[nodiscard]] std::span<const std::byte> player_transport_hw_cs() noexcept;
+[[nodiscard]] std::span<const std::byte> player_transport_virtual_cs() noexcept;
 [[nodiscard]] std::span<const std::byte> player_transport_ps() noexcept;
 [[nodiscard]] std::span<const std::byte> player_effects_worn_ps() noexcept;
 [[nodiscard]] std::span<const std::byte> player_effects_hybrid_worn_ps() noexcept;

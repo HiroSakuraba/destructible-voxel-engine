@@ -1,0 +1,6 @@
+DVE_GAME 1
+name=Particle Lab
+version=1.0.0
+entryScene=yard.dvoxscene.json
+settings=game_settings.txt
+camera=6,3,8 -> 0,1,0

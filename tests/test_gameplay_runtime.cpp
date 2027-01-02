@@ -90,6 +90,7 @@ void test_walk_step_wall_jump_crouch() {
     }
     const auto position = world.position(fixture.pawn).value();
     require(position.x > 1.0F, "character did not walk");
+    require(!world.ground_sounds().empty(),"walking did not emit a ground contact");
     require(stepped || maximumHeight > 0.40F, "step-up path was not exercised");
 
     tick(world, 120);

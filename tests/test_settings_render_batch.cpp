@@ -37,6 +37,27 @@ void set(EditorSettingsRegistry& settings, std::string_view id, SettingValue val
 }
 
 void test_environment_resolver() {
+    {
+        auto prefs=EditorSettingsRegistry::make_default();
+        ui::GameSettings original;
+        original.renderScale=.8F;
+        require(near(polygon_game_settings(prefs,original).renderScale,.8F),"default overwrote game scale");
+        set(prefs,"render.resolution_profile",std::string{"uwqhd"});
+        set(prefs,"render.resolution_scale",.75);
+        set(prefs,"render.texture_budget_mb",std::int64_t{128});
+        set(prefs,"voxel.brick_budget",std::int64_t{2048});
+        set(prefs,"accessibility.subtitles",false);
+        set(prefs,"accessibility.color_vision",std::string{"tritanopia"});
+        set(prefs,"camera.accessibility_reduce_blur",true);
+        set(prefs,"camera.accessibility_disable_grain",true);
+        const auto saved=ui::GameSettings::parse(polygon_game_settings(prefs).serialize());
+        require(saved && saved->width==3440 && saved->height==1440 && saved->scaleToWindow &&
+            near(saved->renderScale,.75F) && saved->textureBudgetMiB==128 && saved->brickBudget==2048 &&
+            saved->cameraLimits==3 && !saved->subtitles && saved->colorVisionMode=="tritanopia","profile round trip");
+        auto invalid=*saved;
+        invalid.textureBudgetMiB=1;
+        require(!invalid.validate(),"accepted undersized texture budget");
+    }
     auto registry = EditorSettingsRegistry::make_default();
     const auto defaults = render_environment_settings(registry);
     require(near(defaults.exposure, 1.0F), "default exposure changed");
@@ -405,6 +426,24 @@ void test_sampler_policy() {
     const auto asset = make_sampler_asset();
     std::string error;
 
+    {
+        rhi::NullDevice device;
+        MaterialResourceResidency residency(device);
+        auto textured=asset;
+        textured.images={{"square","",2,2,std::vector<std::uint8_t>(16,255)}};
+        textured.contentHash=polygon_asset_content_hash(textured);
+        require(residency.retain_asset(textured.contentHash,&error),error.c_str());
+        rhi::TextureViewHandle texture;
+        require(residency.set_image_budget(16) && !residency.ensure_image(textured,0,texture,&error),
+                "mip chain ignored texture budget");
+        require(residency.stats().residentImageBytes==0,"failed upload left a reservation");
+        require(residency.set_image_budget(20) && residency.ensure_image(textured,0,texture,&error),
+                "texture rejected at exact limit");
+        require(!residency.set_image_budget(19),"accepted invalid budget reduction");
+        require(residency.release_asset(textured.contentHash,&error) && residency.stats().residentImageBytes==0,
+                "last release did not free image budget");
+        error.clear();
+    }
     {   // Defaults: no override, authored sampling untouched.
         rhi::NullDevice device;
         MaterialResourceResidency residency(device);

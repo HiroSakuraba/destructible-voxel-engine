@@ -25,8 +25,15 @@ DVE_LIVE_BIND(0,0) cbuffer PlayerEffectsConstants : register(b0) {
     uint4 gRun; // bits, frame, history (0 reset, 1 stationary, 2 camera, 3 rigid motion), lamp tree footer
     float4x4 gPreviousView;
     float4 gPreviousEye;
+#ifdef DVE_VIRTUAL_PAGES
+    uint4 gVirtual; // pool mask, base after history, slots, generation
+#endif
 #endif
 };
+DVE_LIVE_BIND(8,0) StructuredBuffer<uint4> gEffectsBulk : register(t8);
+#ifdef DVE_VIRTUAL_PAGES
+#include "effects/virtual_pages.hlsli"
+#endif
 #include "common/cloud_shade.hlsli"
 float CloudsLeave(float3 p) { return lerp(1.0F, CloudShade(p, gCloudShade, gCloudField), saturate(gSunLight.w)); }
 DVE_LIVE_IMAGE(1,0) Texture2D<float> gSceneDepth : register(t1);
@@ -42,7 +49,7 @@ DVE_LIVE_IMAGE(5,0) SamplerState gGivenSampler : register(s5);
 DVE_LIVE_IMAGE(6,0) TextureCube<float4> gSkyCube : register(t6);
 DVE_LIVE_IMAGE(6,0) SamplerState gSkyCubeSampler : register(s6);
 DVE_LIVE_BIND(7,0) StructuredBuffer<uint4> gEffectsFrame : register(t7);
-DVE_LIVE_BIND(8,0) StructuredBuffer<uint4> gEffectsBulk : register(t8);
+
 
 #include "common/surface_tables.hlsli"
 #ifdef DVE_TRANSPORT
@@ -162,10 +169,23 @@ float Balanced(float a, float b) { return a * a / max(a * a + b * b, 1.0e-30F); 
 DVE_NOINLINE DirectLobes LampLight(float3 p, float3 n, float3 geometric, float3 view, SurfacePoint m, inout Rng rng, bool weigh, float ni, float nt) {
     DirectLobes sum;
     sum.diffuse = sum.specular = 0.0F.xxx;
-    const uint count = (uint)gBudget.x;
-    if (FrameRow(1u).w == 0u) return sum;
+    const uint budget = (uint)gBudget.x, lamps = FrameRow(1u).w;
+    if (lamps == 0u) return sum;
+    // Small clusters of point lights can be integrated exactly within the
+    // existing direct-light budget. Preserve MIS and area-light sampling.
+    bool exactPoints = false;
+#if !defined(DVE_TRANSPORT) && !defined(DVE_EFFECTS_WEAR)
+    if (!weigh && lamps <= budget && lamps == FrameRow(3u).w) {
+        exactPoints = true;
+        [loop] for (uint j = 0u; j < lamps; ++j)
+            if (FrameFloat(FrameRow(1u).z + j * kLightRows + 1u).w > 0.0F) exactPoints = false;
+    }
+#endif
+    const uint count = exactPoints ? lamps : budget;
     [loop] for (uint i = 0u; i < count; ++i) {
-        const Lamp l = LoadLamp(PickLamp(rng.Next()));
+        uint index = i;
+        if (!exactPoints) index = PickLamp(rng.Next());
+        const Lamp l = LoadLamp(index);
         float3 q = l.place;
         if (l.area > 0.0F) {
             float a = rng.Next(), b = rng.Next();
@@ -202,7 +222,7 @@ DVE_NOINLINE DirectLobes LampLight(float3 p, float3 n, float3 geometric, float3 
             h.u = (qu * vv - qv * uv) / det; h.v = (qv * uu - qu * uv) / det;
             light = Emitted(LoadScenePoint(h, q, d).material);
         }
-        const float3 li = light * seen * (factor / density / float(count));
+        const float3 li = light * seen * (exactPoints ? factor : factor / density / float(count));
 #ifdef DVE_TRANSPORT
         // There is no competing BSDF technique for diffuse light in direct-only mode.
         if (Enabled(8192) && weigh && l.area>0)

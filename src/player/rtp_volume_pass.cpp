@@ -8,6 +8,7 @@
 
 #include "dve/render/atmosphere.hpp"
 #include "dve/render/blackbody.hpp"
+#include "dve/render/scene_lighting.hpp"
 
 namespace dve::player {
 namespace {
@@ -70,7 +71,7 @@ RtpVolumeConstants make_rtp_volume_constants(const rtp::RtpVolumeView& volume, c
     c.boundsMinimumCell = {volume.worldMin[0], volume.worldMin[1], volume.worldMin[2], cell};
     c.boundsMaximumEmission = {volume.worldMax[0], volume.worldMax[1], volume.worldMax[2],
                                volume.combustionEnabled ? volume.emissionScale : 0.0F};
-    const std::size_t lights = std::min(volume.lights.size(), rtp::kMaximumFlameLights);
+    const std::size_t lights = volume.receiveFlameLight ? std::min(volume.lights.size(), rtp::kMaximumFlameLights) : 0U;
     c.gridLights = {volume.gridX, volume.gridY, volume.gridZ, static_cast<std::uint32_t>(lights)};
     c.extinction = {volume.smokeExtinction, volume.flameExtinction, render::kBlackbodyTableMinimumKelvin,
                     render::kBlackbodyTableMaximumKelvin - render::kBlackbodyTableMinimumKelvin};
@@ -84,7 +85,32 @@ RtpVolumeConstants make_rtp_volume_constants(const rtp::RtpVolumeView& volume, c
     for (std::size_t i = 0U; i < lights; ++i) {
         const rtp::RtpFlameLight& light = volume.lights[i];
         c.lightPositionRadius[i] = {light.position[0], light.position[1], light.position[2], light.radius};
-        c.lightIntensity[i] = {light.intensity[0], light.intensity[1], light.intensity[2], 0.0F};
+        c.lightIntensity[i] = {light.intensity[0], light.intensity[1], light.intensity[2], -2.0F};
+    }
+    c.sunDirection=rgb(normalize(environment.sunDirection));
+    // Match the scene's linear light units and candle timing. Rank by
+    // contribution at the plume. Area emitters use a softened point.
+    const Float3 middle{(volume.worldMin[0]+volume.worldMax[0])*.5F,
+                        (volume.worldMin[1]+volume.worldMax[1])*.5F,
+                        (volume.worldMin[2]+volume.worldMax[2])*.5F};
+    std::vector<std::pair<float,const SceneLight*>> candidates;
+    if(volume.receiveSceneLight) for(const auto& l:environment.lights) {
+        const float rank=l.intensity*std::max({l.color.x,l.color.y,l.color.z})/
+                         (.04F+length_squared(subtract(l.positionMeters,middle)));
+        if(rank>0) candidates.emplace_back(rank,&l);
+    }
+    std::stable_sort(candidates.begin(),candidates.end(),[](const auto& a,const auto& b){return a.first>b.first;});
+    for(const auto& candidate:candidates) {
+        if(c.gridLights[3]>=lights+8U) break;
+        const auto& l=*candidate.second;
+        const unsigned i=c.gridLights[3]++;
+        const bool spot=l.kind==SceneLightKind::Spot;
+        const bool area=l.kind==SceneLightKind::Quad || l.kind==SceneLightKind::Disc;
+        const float radius=area ? .25F*std::sqrt(length_squared(l.edgeU)+length_squared(l.edgeV)) : .12F;
+        c.lightPositionRadius[i]=rgb(l.positionMeters,std::max(radius,.01F));
+        c.lightIntensity[i]=rgb(multiply(l.color,l.intensity*render::candle_light_multiplier(l,environment.lightingTimeSeconds)),
+                                spot?std::cos(l.outerConeRadians):-2.F);
+        if(spot) c.lightAxis[i]=rgb(normalize(l.direction),std::cos(l.innerConeRadians));
     }
     const render::BlackbodyTable& table = render::blackbody_table();
     static_assert(render::kBlackbodyTableSize == 96U);
@@ -100,6 +126,50 @@ void pack_rtp_volume_cells(const rtp::RtpVolumeView& volume, std::vector<std::ui
         words[i * 2U + 1U] = to_unorm(volume.tempK[i] / 4096.0F, 65535.0F) |
                              (to_unorm(volume.sunLight[i], 255.0F) << 16U) | (to_unorm(volume.skyLight[i], 255.0F) << 24U);
     }
+}
+
+void append_rtp_particles(const rtp::RtpVolumeView& volume,const std::array<float,16>& m,
+                          unsigned width,unsigned height,RtpVolumeConstants& c,std::vector<std::uint32_t>& words) {
+    c.tiles={};
+    if(volume.particles.empty() || !width || !height) return;
+    using Record=std::array<float,16>;
+    std::vector<Record> records;
+    const auto project=[&](const std::array<float,3>& p) {
+        const auto f=[&](unsigned r){return m[r]*p[0]+m[r+4]*p[1]+m[r+8]*p[2]+m[r+12];};
+        const float w=f(3);
+        if(!(w>.01F)) return RtpFloat4{};
+        return RtpFloat4{(.5F+.5F*f(0)/w)*width,(.5F+.5F*f(1)/w)*height,w,f(2)/w};
+    };
+    const float focal=.5F*height*std::sqrt(m[1]*m[1]+m[5]*m[5]+m[9]*m[9]);
+    for(const auto& p:volume.particles) {
+        const auto a=project(p.center),b=project(p.tail);
+        if(a[2]<=0 || b[2]<=0 || a[3]<0 || a[3]>1 || p.opacity<=0 || p.radius<=0) continue;
+        const float r=std::max(.75F,p.radius*focal/a[2]);
+        Float3 d{p.center[0]-c.cameraPosition[0],p.center[1]-c.cameraPosition[1],p.center[2]-c.cameraPosition[2]};
+        Record v{a[0],a[1],b[0],b[1],p.center[0],p.center[1],p.center[2],std::sqrt(length_squared(d)),
+                 p.color[0],p.color[1],p.color[2],p.opacity,r,p.emission,static_cast<float>(p.kind),p.radius};
+        if(std::ranges::all_of(v,[](float x){return std::isfinite(x);})) records.push_back(v);
+    }
+    if(records.empty()) return;
+    std::stable_sort(records.begin(),records.end(),[](const Record& a,const Record& b){return a[7]<b[7];});
+    const unsigned nx=(width+15)/16,ny=(height+15)/16;
+    std::vector<std::vector<unsigned>> bins(nx*ny);
+    for(unsigned i=0;i<records.size();++i) {
+        const auto& v=records[i];
+        const auto tile=[](float x,unsigned n){return static_cast<unsigned>(std::clamp(std::floor(x/16.F),0.F,float(n)));};
+        const unsigned x0=tile(std::min(v[0],v[2])-v[12],nx),x1=tile(std::max(v[0],v[2])+v[12]+16,nx);
+        const unsigned y0=tile(std::min(v[1],v[3])-v[12],ny),y1=tile(std::max(v[1],v[3])+v[12]+16,ny);
+        for(unsigned y=y0;y<y1;++y) for(unsigned x=x0;x<x1;++x) bins[y*nx+x].push_back(i);
+    }
+    c.tiles={static_cast<unsigned>(words.size()),nx,0,static_cast<unsigned>(records.size())};
+    words.resize(words.size()+2*bins.size());
+    for(unsigned i=0;i<bins.size();++i) {
+        words[c.tiles[0]+2*i]=static_cast<unsigned>(words.size());
+        words[c.tiles[0]+2*i+1]=static_cast<unsigned>(bins[i].size());
+        words.insert(words.end(),bins[i].begin(),bins[i].end());
+    }
+    c.tiles[2]=static_cast<unsigned>(words.size());
+    for(const auto& item:records) for(float x:item) words.push_back(std::bit_cast<unsigned>(x));
 }
 
 std::uint64_t composite_rtp_volume_hdr(const rtp::RtpVolumeView& volume, const render::PolygonCamera& camera,
@@ -158,17 +228,21 @@ std::uint64_t composite_rtp_volume_hdr(const rtp::RtpVolumeView& volume, const r
             incoming = add(incoming, multiply({c.groundRadiance[0], c.groundRadiance[1], c.groundRadiance[2]}, 0.25F + 0.25F * s.sky));
             for (std::uint32_t i = 0U; i < c.gridLights[3]; ++i) {
                 const RtpFloat4& q = c.lightPositionRadius[i];
-                const float squared = length_squared(subtract(p, {q[0], q[1], q[2]})) + q[3] * q[3];
+                const Float3 delta=subtract(p,{q[0],q[1],q[2]});
+                const float squared=length_squared(delta)+q[3]*q[3];
+                const auto& axis=c.lightAxis[i];
+                const float outer=c.lightIntensity[i][3];
+                const float cone=outer < -1.F ? 1.F : std::clamp((dot(delta,{axis[0],axis[1],axis[2]})/
+                    std::sqrt(std::max(length_squared(delta),1.e-8F))-outer)/std::max(axis[3]-outer,1.e-5F),0.F,1.F);
                 incoming = add(incoming, multiply({c.lightIntensity[i][0], c.lightIntensity[i][1], c.lightIntensity[i][2]},
-                                                  0.25F * std::numbers::inv_pi_v<float> / squared));
+                                                  cone * 0.25F * std::numbers::inv_pi_v<float> / std::max(squared,1.e-8F)));
             }
             const Float3 glow = multiply(lookup_blackbody(c, s.kelvin), c.boundsMaximumEmission[3]);
             const float keep = std::exp(-extinction * stride);
             const float share = transmittance * (1.0F - keep) / extinction;
-            // Kirchhoff: what absorbs also glows, so a thick flame tends to the blackbody colour
-            // and no brighter.
+            // Burning soot also scatters a small fraction of incident light.
             const auto channel = [&](float in, float hot, float albedo, float cold) {
-                return share * (smoke * (albedo * in + (1.0F - albedo) * hot) + flame * (hot + cold));
+                return share * (smoke * (albedo * in + (1.0F - albedo) * hot) + flame * (hot + cold + .04F * in));
             };
             light.x += channel(incoming.x, glow.x, c.smokeAlbedo[0], c.flameGlow[0]);
             light.y += channel(incoming.y, glow.y, c.smokeAlbedo[1], c.flameGlow[1]);

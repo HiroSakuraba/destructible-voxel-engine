@@ -359,7 +359,8 @@ struct MechaGame::Impl {
  }
  void release_support(FootState& f){f.supportObject=0;f.localAnchor={};}
  void update_feet(float horizontalMeters,float dt,bool snap=false){
-  if(legs.empty())return;
+  // Foot contacts drive gameplay even on a single-mesh chassis. Only publish()
+  // needs visual leg segments for IK.
   for(const int side:{-1,1}){
    auto& f=feet[foot_index(side)];
    const auto home=neutral_ankle(side);
@@ -463,6 +464,13 @@ struct MechaGame::Impl {
       const float speed=std::hypot(motor.velocity.x,motor.velocity.y);
       footstepEvents.push_back({f.ankle,f.normal,f.supportObject,
           std::clamp(speed/config.maximumSpeed,.15F,1.F),side});
+      GroundStep contact;
+      contact.worldPosition=f.ankle;contact.down={0,0,-1};contact.supportObject=f.supportObject;
+      contact.massKg=1800.F;contact.footLength=.88F;contact.footWidth=.49F;
+      contact.heading=speed>.001F?Float3{motor.velocity.x/speed,motor.velocity.y/speed,0}:Float3{1,0,0};
+      contact.worldVelocity={0,0,-footstepEvents.back().intensity};
+      contact.support=.55F;
+      (void)world.ground_step(contact,.8F);
       // M8 immediate preview on the existing portable impact-visual path.
       // Future VFX graph consumers can replace the generic dust with terrain presets.
       effect(f.ankle,false);

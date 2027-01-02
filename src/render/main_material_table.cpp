@@ -1,3 +1,4 @@
+#include <bit>
 #include "dve/render/main_material_table.hpp"
 
 #include <algorithm>
@@ -247,7 +248,10 @@ bool MainMaterialDescriptorTable::ensure_asset_records(const CookedPolygonAsset&
         // textures do not imply an occlusion channel and must not be darkened.
         if (asset.materials[index].ormMap && asset.materialBindings[index].metallicRoughness.texture)
             mappingRecord.mappingFlags |= kGpuMaterialMappingVoxelOrmOcclusion;
-        const auto surfaceRecord=pack_gpu_material_surface_detail(asset.materials[index].surfaceDetail);
+        auto surfaceRecord=pack_gpu_material_surface_detail(asset.materials[index].surfaceDetail);
+        // Surface detail spare words keep the stable material table and layer strides intact.
+        surfaceRecord.reserved0 = std::bit_cast<std::uint32_t>(asset.materials[index].transmissionAnisotropy);
+        surfaceRecord.reserved1 = std::bit_cast<std::uint32_t>(asset.materials[index].transmissionRotationDegrees);
         if (!device_.write_buffer(created.materialRecords, index * created.materialStride,
                                   std::as_bytes(std::span(&materialRecord, 1U)), &local) ||
             !device_.write_buffer(created.mappingRecords, index * created.mappingStride,

@@ -983,6 +983,10 @@ void hash_transform(std::uint64_t& hash, const RigidTransform& transform) noexce
             hash_value(hash, layer.blendMode);
             hash_value(hash, layer.enabled);
         }
+        if (material_has_transmission_anisotropy(material)) {
+            hash_value(hash, std::bit_cast<std::uint32_t>(material.transmissionAnisotropy));
+            hash_value(hash, std::bit_cast<std::uint32_t>(material.transmissionRotationDegrees));
+        }
         if (material_has_optics(material)) {   // only then, so older hashes stay the same
             hash_value(hash, std::bit_cast<std::uint32_t>(material.transmission));
             hash_value(hash, std::bit_cast<std::uint32_t>(material.indexOfRefraction));

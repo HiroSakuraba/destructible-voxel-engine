@@ -315,12 +315,20 @@ struct VoxelMaterialDefinition {
     // Scratches, flakes, wax, chips and the rest of what use and paint do (dve/surface_wear.hpp).
     // Written and hashed only when there is something to see.
     SurfaceWear wear;
+    // Rough dielectric interface. Zero preserves isotropic glass. Rotation is measured
+    // in the normal-derived surface frame, with 180 degrees equivalent to zero.
+    float transmissionAnisotropy{};         // 0..1
+    float transmissionRotationDegrees{};   // 0..180
 };
+
+[[nodiscard]] inline bool material_has_transmission_anisotropy(const VoxelMaterialDefinition& m) noexcept {
+    return m.transmissionAnisotropy != 0 || m.transmissionRotationDegrees != 0;
+}
 
 // True when any optical field differs from its default (formats write the optics block, hashes
 // include it, only then, so materials without optics keep their old bytes and hashes).
 [[nodiscard]] inline bool material_has_optics(const VoxelMaterialDefinition& m) noexcept {
-    return m.transmission != 0.0F || m.indexOfRefraction != 1.5F || m.attenuationColor.x != 1.0F ||
+    return material_has_transmission_anisotropy(m) || m.transmission != 0.0F || m.indexOfRefraction != 1.5F || m.attenuationColor.x != 1.0F ||
            m.attenuationColor.y != 1.0F || m.attenuationColor.z != 1.0F || m.attenuationDistanceMeters != 0.0F;
 }
 // Sheen is present (any non-black sheen colour). Written and hashed only then.
@@ -405,7 +413,8 @@ inline constexpr std::uint32_t kMaximumVoxelNormalMapDimension = 4096U;
 // Optical fields in range: transmission 0..1, IOR 1..3, colour 0..1, distance >= 0, all finite.
 [[nodiscard]] inline bool material_optics_valid(const VoxelMaterialDefinition& m) noexcept {
     const auto in = [](float v, float lo, float hi) { return v >= lo && v <= hi; };   // false for NaN
-    return in(m.transmission, 0.0F, 1.0F) && in(m.indexOfRefraction, 1.0F, 3.0F) && in(m.attenuationColor.x, 0.0F, 1.0F) &&
+    return in(m.transmissionAnisotropy, 0.F, 1.F) && in(m.transmissionRotationDegrees, 0.F, 180.F) &&
+           in(m.transmission, 0.0F, 1.0F) && in(m.indexOfRefraction, 1.0F, 3.0F) && in(m.attenuationColor.x, 0.0F, 1.0F) &&
            in(m.attenuationColor.y, 0.0F, 1.0F) && in(m.attenuationColor.z, 0.0F, 1.0F) &&
            in(m.attenuationDistanceMeters, 0.0F, 3.4e38F);
 }

@@ -3,7 +3,7 @@
 // Rows that src/player/effects_scene.cpp packs. The includer declares, before this file,
 //   StructuredBuffer<uint4> gEffectsFrame   (rebuilt every frame) and
 //   StructuredBuffer<uint4> gEffectsBulk    (trees, triangles, pictures, voxel grids).
-static const uint kSurfaceRows = 16u;
+static const uint kSurfaceRows = 17u;
 static const uint kNoRow = 0xFFFFFFFFu;
 
 uint4 FrameRow(uint i) { return gEffectsFrame[i]; }

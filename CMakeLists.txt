@@ -3089,8 +3089,11 @@ if(DVE_BUILD_TESTS)
                     COMMAND dve_gpu_split_rc_screen_tests "${_split_rc_screen_shader}" "${_split_rc_upsample_shader}")
                 set(_surface_shader_dir "${CMAKE_CURRENT_BINARY_DIR}/surface-shaders")
                 file(GLOB _surface_shader_headers CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common/*.hlsli")
+                list(APPEND _surface_shader_headers
+                    "${CMAKE_CURRENT_SOURCE_DIR}/shaders/effects/scene_bsdf.hlsli"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/shaders/effects/scene_rays.hlsli")
                 set(_surface_shader_outputs)
-                foreach(_shader IN ITEMS live_ibl_material_vs live_ibl_material_ps live_csm_caster_vs live_csm_caster_ps live_environment_skybox_vs live_environment_skybox_ps material_surface_detail_reference live_clear_glass_ps clear_glass_reference)
+                foreach(_shader IN ITEMS live_ibl_material_vs live_ibl_material_ps live_csm_caster_vs live_csm_caster_ps live_environment_skybox_vs live_environment_skybox_ps material_surface_detail_reference live_clear_glass_ps clear_glass_reference glass_transport_reference)
                     if(_shader MATCHES "_vs$")
                         set(_profile vs_6_0)
                     elseif(_shader MATCHES "_ps$")

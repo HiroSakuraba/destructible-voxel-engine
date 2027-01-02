@@ -46,6 +46,7 @@ constexpr std::string_view kMaterialSheenSection = "dve.material_sheen";
 // Iridescence (KHR_materials_iridescence) of inline materials: another optional section.
 constexpr std::string_view kMaterialIridescenceSection = "dve.material_iridescence";
 // Scratches, flakes, wax and the like (dve/surface_wear.hpp) of inline materials.
+constexpr std::string_view kMaterialTransmissionShape = "dve.material_transmission_shape";
 constexpr std::string_view kMaterialWearSection = "dve.material_wear";
 constexpr std::string_view kMaterialSurfaceDetailSection = "dve.material_surface_detail";
 constexpr std::string_view kMaterialNormalMapSection = "dve.material_normal_maps";
@@ -280,6 +281,10 @@ std::vector<std::byte> material_bytes(const std::vector<VoxelMaterialDefinition>
         if(m.surfaceDetail.pattern!=SurfacePattern::NoPattern)w.u64(material_surface_detail_hash(m.surfaceDetail));
         // Only for the "same as the source" comparison: optics and normal maps count too.
         if (material_has_optics(m)) write_material_optics(w, m);
+        if (material_has_transmission_anisotropy(m)) {
+            w.f32(m.transmissionAnisotropy);
+            w.f32(m.transmissionRotationDegrees);
+        }
         if (material_has_sheen(m)) { w.float3(m.sheenColor); w.f32(m.sheenRoughness); }
         if (material_has_iridescence(m)) { w.f32(m.iridescence); w.f32(m.iridescenceIor); w.f32(m.iridescenceThicknessNm); }
         if (material_has_normal_map(m)) {
@@ -1246,6 +1251,22 @@ std::optional<SaveGameDocument> GameSaveCodec::to_document(
             for (const auto& [id, index, material] : optics) { w.u64(id); w.u32(index); write_material_optics(w, *material); }
             if (w.failed()) return fail(error, w.failure()), std::nullopt;
             document.sections.emplace(std::string(kMaterialOpticsSection), std::move(w.bytes()));
+            const auto shaped = std::count_if(optics.begin(), optics.end(), [](const auto& entry) {
+                return material_has_transmission_anisotropy(*std::get<2>(entry));
+            });
+            if (shaped > 0) {
+                Writer shape(limits_);
+                shape.count(static_cast<std::size_t>(shaped), limits_.maximumObjects * limits_.maximumMaterialsPerObject, "transmission anisotropy");
+                for (const auto& [id, index, material] : optics) {
+                    if (!material_has_transmission_anisotropy(*material)) continue;
+                    shape.u64(id);
+                    shape.u32(index);
+                    shape.f32(material->transmissionAnisotropy);
+                    shape.f32(material->transmissionRotationDegrees);
+                }
+                if (shape.failed()) return fail(error, shape.failure()), std::nullopt;
+                document.sections.emplace(std::string(kMaterialTransmissionShape), std::move(shape.bytes()));
+            }
         } else if (!sourceOptics) {
             document.schemaVersion = kGameSaveSchemaVersionWithoutOptics;   // readable by older builds
         }
@@ -1903,6 +1924,24 @@ std::optional<GameSaveData> GameSaveCodec::from_document(const SaveGameDocument&
         if (!r.finish()) return corrupt(r);
     }
 
+    if (const auto* bytes = section(kMaterialTransmissionShape)) {
+        Reader r(*bytes, kMaterialTransmissionShape, limits_);
+        std::uint32_t count{};
+        if (!r.count(count, limits_.maximumObjects * limits_.maximumMaterialsPerObject, "transmission anisotropy")) return corrupt(r);
+        for (std::uint32_t i = 0; i < count; ++i) {
+            GameObjectId id{};
+            std::uint32_t index{};
+            if (!(r.u64(id) && r.u32(index))) return corrupt(r);
+            const auto found = indexById.find(id);
+            if (found == indexById.end() || index >= world.objects[found->second].materials.size())
+                return fail(error, "invalid transmission material index"), std::nullopt;
+            auto& m = world.objects[found->second].materials[index];
+            if (!(r.f32(m.transmissionAnisotropy) && r.f32(m.transmissionRotationDegrees))) return corrupt(r);
+            if (!material_optics_valid(m)) return fail(error, "invalid transmission anisotropy"), std::nullopt;
+        }
+        if (!r.finish()) return corrupt(r);
+    }
+
     if (const auto* bytes = section(kMaterialWearSection)) {
         Reader r(*bytes, kMaterialWearSection, limits_);
         std::uint32_t count{};
@@ -2292,7 +2331,7 @@ std::optional<GameSaveData> GameSaveCodec::from_document(const SaveGameDocument&
                 name != kScriptSection && name != kGameplaySection && name != kCameraSection &&
                 name != kAnimationSection && name != kRagdollSection && name != kHairSection && name != kClockSection && name != kRootMotionSection && name != kAxisSection &&
                 name != kMaterialOpticsSection && name != kMaterialNormalMapSection && name != kMaterialTextureSection && name != kMaterialDisplacementSection && name != kMaterialRulesSection && name != kGroundSection && name != kSurfaceMarksSection && name != kMaterialSurfaceDetailSection &&
-                name != kMaterialSheenSection && name != kMaterialIridescenceSection && name != kMaterialWearSection && name != kRigSection)
+                name != kMaterialSheenSection && name != kMaterialIridescenceSection && name != kMaterialTransmissionShape && name != kMaterialWearSection && name != kRigSection)
                 return fail(error, "save has an unknown engine section '" + name + "'"), std::nullopt;
             continue;
         }

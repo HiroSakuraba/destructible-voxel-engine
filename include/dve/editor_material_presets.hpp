@@ -13,14 +13,19 @@ enum class MaterialPresetProperty : unsigned {
     AbsorptionR, AbsorptionG, AbsorptionB, AbsorptionDistance, Coat, CoatRoughness,
     DetailScale, DetailStrength, Pattern, DetailSpace, PatternScale,
     PatternRotationX, PatternRotationY, PatternRotationZ, GrainStretch, ColorVariation,
-    RoughnessVariation, BumpHeight, PatternSeed, UvTileMeters, ScatterDistance, ScatterR, ScatterG, ScatterB, SheenR, SheenG, SheenB, SheenRoughness, Iridescence, FilmIor, FilmThickness,
+    RoughnessVariation, BumpHeight, PatternSeed, UvTileMeters, ScatterDistance, ScatterR, ScatterG, ScatterB, SheenR, SheenG, SheenB, SheenRoughness, Iridescence, FilmIor, FilmThickness, TransmissionAnisotropy, TransmissionRotation,
     TextureTile, TextureSharpness, TextureAntiTiling, DisplacementDepth, DisplacementMode,
     Wear, // the first of the dials of dve/surface_wear.hpp, in their order
     Count = Wear + unsigned(kSurfaceWearFloatCount)
 };
 // The bit of MaterialPresetOrigin::overrides that says a value was changed by hand. The last wear dials share one.
 [[nodiscard]] constexpr std::uint64_t material_preset_override_bit(MaterialPresetProperty p) noexcept {
-    return std::uint64_t(1) << (unsigned(p) < 63U ? unsigned(p) : 63U);
+    // Preserve the persisted texture and wear bits. The two glass controls
+    // share the transmission override, just as late wear dials share bit 63.
+    if (p == MaterialPresetProperty::TransmissionAnisotropy || p == MaterialPresetProperty::TransmissionRotation)
+        p = MaterialPresetProperty::Transmission;
+    const unsigned bit = unsigned(p) - (p >= MaterialPresetProperty::TextureTile ? 2U : 0U);
+    return std::uint64_t(1) << (bit < 63U ? bit : 63U);
 }
 struct MaterialPresetControl {
     MaterialPresetProperty property;

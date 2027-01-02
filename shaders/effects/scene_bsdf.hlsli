@@ -1,6 +1,7 @@
 #ifndef DVE_EFFECTS_SCENE_BSDF_HLSLI
 #define DVE_EFFECTS_SCENE_BSDF_HLSLI
 #include "../common/compiler.hlsli"
+#include "../common/glass_frame.hlsli"
 // How surfaces scatter light, for sampling and for weighing samples: src/render/material_bsdf.cpp, function for function.
 
 float Luminance3(float3 c) { return dot(c, float3(0.2126F, 0.7152F, 0.0722F)); }
@@ -14,17 +15,17 @@ float SmithG2(float v, float l, float a) { const float x = SmithG1(v, a), y = Sm
 float FacetShare(float nh, float a) { if (nh <= 0.0F) return 0.0F; const float q = nh * nh * (a * a - 1.0F) + 1.0F; return a * a / (kPi * q * q); }
 float HalfDensity(float3 n, float3 v, float3 h, float a) { const float nv = dot(n, v); return nv > 0.0F ? FacetShare(dot(n, h), a) * SmithG1(nv, a) * abs(dot(v, h)) / nv : 0.0F; }
 
-float3 VisibleNormal(float3 n, float3 view, float a, float u1, float u2) {
-    float3 t, b;
-    BasisAround(n, t, b);
+float3 VisibleNormal(float3 n, float3 view, float a, float2 shape, float u1, float u2) {
+    const GlassFrame f = MakeGlassFrame(n, a, shape);
+    const float3 t = f.t, b = f.b;
     const float3 v = float3(dot(view, t), dot(view, b), dot(view, n));
-    const float3 vh = normalize(float3(a * v.x, a * v.y, max(v.z, 1.0e-7F)));
+    const float3 vh = normalize(float3(f.alpha * v.xy, max(v.z, 1.0e-7F)));
     const float len = dot(vh.xy, vh.xy);
     const float3 t1 = len > 0.0F ? float3(-vh.y, vh.x, 0.0F) / sqrt(len) : float3(1, 0, 0), t2 = cross(vh, t1);
     const float radius = sqrt(min(u1, 0.99999994F)), phi = 2.0F * kPi * u2, x = radius * cos(phi), s = 0.5F * (1.0F + vh.z);
     const float y = (1.0F - s) * sqrt(max(0.0F, 1.0F - x * x)) + s * radius * sin(phi);
     const float3 h = t1 * x + t2 * y + vh * sqrt(max(0.0F, 1.0F - x * x - y * y));
-    const float3 m = normalize(float3(a * h.x, a * h.y, max(0.0F, h.z)));
+    const float3 m = normalize(float3(f.alpha * h.xy, max(0.0F, h.z)));
     return normalize(t * m.x + b * m.y + n * m.z);
 }
 
@@ -78,7 +79,19 @@ DVE_NOINLINE Scattered EvaluateSurface(SurfacePoint m, float3 n, float3 v, float
         if (dot(n, h) < 0.0F) h = -h;
         const float vh = dot(v, h), lh = dot(l, h);
         if (vh > 0.0F && (back ? lh > 0.0F : lh < 0.0F)) {
-            const float a = RoughSquared(m.roughness), D = FacetShare(dot(n, h), a), G = SmithG2(nv, nl, a), ph = HalfDensity(n, v, h, a);
+            const float a = RoughSquared(m.roughness);
+            float D, G, ph;
+            if (m.transmissionShape.x > 0 || a < .001F) {
+                const GlassFrame f = MakeGlassFrame(n, a, m.transmissionShape);
+                D = GlassD(f, h, dot(n, h));
+                const float gv = GlassG1(f, v, nv), gl = GlassG1(f, l, nl);
+                G = gv > 0 && gl > 0 ? 1 / (1 / gv + 1 / gl - 1) : 0;
+                ph = D * gv * vh / nv;
+            } else {
+                D = FacetShare(dot(n, h), a);
+                G = SmithG2(nv, nl, a);
+                ph = HalfDensity(n, v, h, a);
+            }
             const float3 F = InterfaceReflectance(m, vh, ni, nt);
             const float share = back ? Luminance3(F) : 1.0F - Luminance3(F), den = vh + eta * lh;
             if (share > 0.0F && (back || abs(den) >= 1.0e-12F)) {
@@ -99,7 +112,7 @@ DVE_NOINLINE Bounce SampleSurface(SurfacePoint m, float3 n, float3 v, float ni, 
     const float t = saturate(m.transmission);
     if (choose < t) {
         const bool delta = Polished(m) || ni == nt;
-        const float3 h = delta ? n : VisibleNormal(n, v, RoughSquared(m.roughness), u1, u2);
+        const float3 h = delta ? n : VisibleNormal(n, v, RoughSquared(m.roughness), m.transmissionShape, u1, u2);
         const float3 F = InterfaceReflectance(m, dot(v, h), ni, nt);
         const float share = Luminance3(F);
         float3 refracted;
@@ -131,7 +144,7 @@ DVE_NOINLINE Bounce SampleSurface(SurfacePoint m, float3 n, float3 v, float ni, 
             o.direction = normalize(x * (radius * cos(phi)) + y * (radius * sin(phi)) + n * sqrt(max(0.0F, 1.0F - u1)));
         } else {
             float3 h;
-            if (q.w <= 0.0F || r < q.x + q.y + q.z) h = VisibleNormal(n, v, RoughSquared(max(r < q.x + q.y ? m.roughness : m.layers.clearCoatRoughness, 0.02F)), u1, u2);
+            if (q.w <= 0.0F || r < q.x + q.y + q.z) h = VisibleNormal(n, v, RoughSquared(max(r < q.x + q.y ? m.roughness : m.layers.clearCoatRoughness, 0.02F)), float2(0, 0), u1, u2);
             else {
                 float3 x, y;
                 BasisAround(n, x, y);

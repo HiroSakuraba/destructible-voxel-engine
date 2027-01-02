@@ -237,8 +237,11 @@ bool EditorMaterialLibrary::write_stream(std::ostream& output,std::string* error
         const bool solid=std::any_of(entries_.begin(),entries_.end(),[](const auto& e){return surface_pattern_is_solid_texture(e.second.definition.surfaceDetail.pattern);});
         // Version 13: layer rules and texture anti-tiling.
         const bool rules=std::any_of(entries_.begin(),entries_.end(),[](const auto& e){return material_has_rules(e.second.definition);});
-        const bool worn=std::any_of(entries_.begin(),entries_.end(),[](const auto& e){return material_has_wear(e.second.definition);});
-        output << "DVE_EDITOR_MATERIALS " << (worn ? 14 : rules ? 13 : solid ? 12 : displacement ? 11 : textures ? 10 : iridescence ? 9 : sheen ? 8 : details ? 7 : origins ? 6 : normalMaps ? 5 : 4) << "\n" << entries_.size() << "\n" << std::setprecision(9);
+        const bool anisotropic=std::any_of(entries_.begin(),entries_.end(),[](const auto& e){
+            return material_has_transmission_anisotropy(e.second.definition);
+        });
+        const bool worn=anisotropic || std::any_of(entries_.begin(),entries_.end(),[](const auto& e){return material_has_wear(e.second.definition);});
+        output << "DVE_EDITOR_MATERIALS " << (anisotropic ? 15 : worn ? 14 : rules ? 13 : solid ? 12 : displacement ? 11 : textures ? 10 : iridescence ? 9 : sheen ? 8 : details ? 7 : origins ? 6 : normalMaps ? 5 : 4) << "\n" << entries_.size() << "\n" << std::setprecision(9);
         for (const auto& [id, entry] : entries_) {
             const auto& m = entry.definition;
             output << static_cast<unsigned>(id) << ' ' << std::quoted(m.name) << ' '
@@ -309,6 +312,7 @@ bool EditorMaterialLibrary::write_stream(std::ostream& output,std::string* error
                 output << ' ' << (material_has_wear(m) ? 1 : 0);
                 if (material_has_wear(m)) for (const float v : surface_wear_values(m.wear)) output << ' ' << v;
             }
+            if (anisotropic) output << ' ' << m.transmissionAnisotropy << ' ' << m.transmissionRotationDegrees;
             output << '\n';
         }
     if(!output){if(error)*error="Failed to write material stream";return false;}return true;
@@ -346,7 +350,7 @@ std::optional<EditorMaterialLibrary> EditorMaterialLibrary::read_stream(std::ist
         unsigned version{};
         std::size_t count{};
         input >> magic >> version >> count;
-        if (magic != "DVE_EDITOR_MATERIALS" || (version < 1 || version > 14) || count > 256)
+        if (magic != "DVE_EDITOR_MATERIALS" || (version < 1 || version > 15) || count > 256)
             throw std::runtime_error("unsupported material library");
         EditorMaterialLibrary result(false);
         for (std::size_t index = 0; index < count; ++index) {
@@ -491,6 +495,7 @@ std::optional<EditorMaterialLibrary> EditorMaterialLibrary::read_stream(std::ist
                 }
                 if (!input || has < 0 || has > 1 || !surface_wear_valid(m.wear)) throw std::runtime_error("invalid material wear record");
             }
+            if (version >= 15) input >> m.transmissionAnisotropy >> m.transmissionRotationDegrees;
             if (version == 1 && m.transparent) m.blendMode = MaterialBlendMode::Translucent;
             if (!input || rawId > 255) throw std::runtime_error("malformed material record");
             entry.id = static_cast<MaterialId>(rawId);

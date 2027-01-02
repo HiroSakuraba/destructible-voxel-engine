@@ -45,11 +45,38 @@ float distribution(float nh, float a) {
     const float q = nh * nh * (a * a - 1) + 1;
     return a * a / (pi * q * q);
 }
-// Isotropic GGX visible-normal sampling in a stretched view frame (Heitz's disk construction).
-Float3 visible_normal(Float3 n, Float3 view, float a, float u1, float u2) {
-    Basis basis(n);
+// Mirror of GlassFrame in shaders/common/glass_frame.hlsli. Preserve the geometric
+// mean slope, and keep the physical axes fixed when a ray exits the same interface.
+struct GlassFrame {
+    Basis basis;
+    float ax, ay;
+    GlassFrame(Float3 n, const VoxelMaterialDefinition& m) : basis(n), ax(alpha(m.roughness)), ay(ax) {
+        if (!(m.transmissionAnisotropy > 0)) return;
+        const float aspect = std::sqrt(1 - .9F * (std::min)(m.transmissionAnisotropy, 1.F));
+        ax /= aspect;
+        ay *= aspect;
+        const float side = std::abs(n.z) >= std::abs(n.x) && std::abs(n.z) >= std::abs(n.y)
+                               ? n.z : std::abs(n.x) >= std::abs(n.y) ? n.x : n.y;
+        const float angle = m.transmissionRotationDegrees * (pi / 180) * (side < 0 ? -1.F : 1.F);
+        basis.t = plus(times(basis.t, std::cos(angle)), times(basis.b, std::sin(angle)));
+        basis.b = cp(basis.n, basis.t);
+    }
+    float density(Float3 h) const {
+        const auto p = basis.local(h);
+        if (p.z <= 0) return 0;
+        const float x = p.x / ax, y = p.y / ay, q = x*x + y*y + p.z*p.z;
+        return 1 / (pi * ax * ay * q * q);
+    }
+    float smith(Float3 w) const {
+        const auto p = basis.local(w);
+        const float x = ax * p.x, y = ay * p.y, z = std::abs(p.z);
+        return z > 0 ? 2*z / (z + std::sqrt(x*x + y*y + z*z)) : 0;
+    }
+};
+// GGX visible-normal sampling in a stretched view frame (Heitz's disk construction).
+Float3 visible_normal(const Basis& basis, Float3 view, float ax, float ay, float u1, float u2) {
     const auto v = basis.local(view);
-    const auto vh = norm({a * v.x, a * v.y, (std::max)(v.z, 1e-7F)});
+    const auto vh = norm({ax * v.x, ay * v.y, (std::max)(v.z, 1e-7F)});
     const float lensq = vh.x * vh.x + vh.y * vh.y;
     const auto t1 = lensq > 0 ? times(Float3{-vh.y, vh.x, 0}, 1 / std::sqrt(lensq)) : Float3{1, 0, 0};
     const auto t2 = cp(vh, t1);
@@ -60,7 +87,7 @@ Float3 visible_normal(Float3 n, Float3 view, float a, float u1, float u2) {
     y = (1 - s) * std::sqrt((std::max)(0.F, 1 - x * x)) + s * y;
     const auto h =
         plus(plus(times(t1, x), times(t2, y)), times(vh, std::sqrt((std::max)(0.F, 1 - x * x - y * y))));
-    return norm(basis.world(norm({a * h.x, a * h.y, (std::max)(0.F, h.z)})));
+    return norm(basis.world(norm({ax * h.x, ay * h.y, (std::max)(0.F, h.z)})));
 }
 float half_pdf(Float3 n, Float3 v, Float3 h, float a) {
     const float nv = dp(n, v);
@@ -117,8 +144,20 @@ MaterialBsdfEvaluation dielectric_eval(const VoxelMaterialDefinition &m, Float3 
     const float vh = dp(v, h), lh = dp(l, h);
     if (vh <= 0 || (reflection ? lh <= 0 : lh >= 0))
         return out;
-    const float a = alpha(m.roughness), D = distribution(dp(n, h), a), G = g2(nv, nl, a),
-                ph = half_pdf(n, v, h, a);
+    float D, G, ph;
+    const float a = alpha(m.roughness);
+    if (m.transmissionAnisotropy > 0 || a < .001F) {
+        // The local form also avoids cancellation in 1 + (a*a - 1) near polished glass.
+        const GlassFrame frame(n, m);
+        D = frame.density(h);
+        const float gv = frame.smith(v), gl = frame.smith(l);
+        G = gv > 0 && gl > 0 ? 1 / (1 / gv + 1 / gl - 1) : 0;
+        ph = D * gv * vh / nv;
+    } else {
+        D = distribution(dp(n, h), a);
+        G = g2(nv, nl, a);
+        ph = half_pdf(n, v, h, a);
+    }
     const auto reflectance=material_interface_reflectance(m,vh,ni,nt);
     const float F=lum(reflectance);
     float value = 0;
@@ -188,7 +227,11 @@ MaterialBsdfSample sample_material_bsdf(const VoxelMaterialDefinition &m, Float3
     const bool glass = choose < t;
     if (glass) {
         const bool delta = smooth(m) || ni == nt;
-        const auto h = delta ? n : visible_normal(n, v, alpha(m.roughness), u1, u2);
+        auto h = n;
+        if (!delta) {
+            const GlassFrame frame(n, m);
+            h = visible_normal(frame.basis, v, frame.ax, frame.ay, u1, u2);
+        }
         const auto reflectance=material_interface_reflectance(m,dp(v,h),ni,nt);
         const float F=lum(reflectance);
         const auto refracted = refract_direction(times(v, -1), h, ni / nt);
@@ -231,7 +274,8 @@ MaterialBsdfSample sample_material_bsdf(const VoxelMaterialDefinition &m, Float3
                 {radius * std::cos(phi), radius * std::sin(phi), std::sqrt((std::max)(0.F, 1 - u1))}));
         } else if (q.sheen <= 0 || r < q.diffuse + q.specular + q.coat) {   // no sheen lobe: rounding at r ~ 1 stays on the coat/specular lobes
             const float rough = r < q.diffuse + q.specular ? m.roughness : m.clearCoatRoughness;
-            const auto h = visible_normal(n, v, alpha((std::max)(rough, .02F)), u1, u2);
+            const float a = alpha((std::max)(rough, .02F));
+            const auto h = visible_normal(Basis(n), v, a, a, u1, u2);
             out.direction = reflect_direction(times(v, -1), h);
             if (dp(n, out.direction) <= 0)
                 return {};

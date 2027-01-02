@@ -92,10 +92,48 @@ void interfaces() {
     auto equal = sample_material_bsdf(glass(.7F), {0, 0, 1}, {0, 0, 1}, 1, 1, 0, .2F, .4F, .99F);
     check(equal.valid && equal.transmitted && equal.delta, "equal IOR straight interface");
 }
+void anisotropic_glass() {
+    const Float3 n{0, 0, 1};
+    auto m = glass(.48F);
+    const auto eval = [&](float x, float y) {
+        return evaluate_material_bsdf(m, n, n, {x, y, -1}, 1, 1.5F);
+    };
+    const auto iso = eval(.12F, 0);
+    m.transmissionRotationDegrees = 90;
+    near(eval(0, .12F).pdf, iso.pdf, 1e-5F, "zero anisotropy ignores angle");
+    m.transmissionAnisotropy = .9F;
+    m.transmissionRotationDegrees = 0;
+    const auto broad = eval(.12F, 0), narrow = eval(0, .12F);
+    check(broad.pdf > 10 * narrow.pdf && broad.value.specular.x > 10 * narrow.value.specular.x,
+          "glass stretches both transmitted energy and probability along tangent");
+    m.transmissionRotationDegrees = 90;
+    near(eval(0, .12F).pdf, broad.pdf, 1e-4F, "quarter turn swaps axes");
+    near(eval(.12F, 0).value.specular.x, narrow.value.specular.x, 1e-5F, "rotated narrow axis");
+    m.transmissionRotationDegrees = 37;
+    auto reverse = evaluate_material_bsdf(m, {0,0,-1}, {0,0,-1}, {.08F,.06F,1}, 1, 1.5F);
+    near(reverse.pdf, eval(.08F,.06F).pdf, 1e-4F, "normal reversal preserves physical axes");
+    m.transmissionRotationDegrees = 0;
+    // At normal incidence the visible slope disk has radius sqrt(u / (1-u)).
+    // A sample on the tangent must have the analytically stretched slope.
+    const auto t = sample_material_bsdf(m, n, n, 1, 1.5F, 0, .5F, 0, .99F);
+    check(t.valid && t.transmitted && !t.delta, "anisotropic glass transmits");
+    near(t.direction.x / (t.direction.z + 1 / 1.5F), .48F * .48F / std::sqrt(.19F),
+         1e-5F, "sampled transmission slope");
+    m.transmissionAnisotropy = 1;
+    m.roughness = .005F;
+    check(std::isfinite(eval(0, 0).pdf) && eval(0, 0).pdf > 0, "finite near-polished peak");
+    m.roughness = 0;
+    const auto smooth = sample_material_bsdf(m, n, n, 1, 1.5F, 0, .5F, 0, .99F);
+    check(smooth.valid && smooth.transmitted && smooth.delta && smooth.direction.z == -1,
+          "anisotropy leaves polished glass unchanged");
+}
 void roughness_and_energy() {
     Random rng;
+    for (float strength : {0.F, .85F})
     for (float rough : {.04F, .2F, .6F, 1.F}) {
         auto m = glass(rough);
+        m.transmissionAnisotropy = strength;
+        m.transmissionRotationDegrees = 33;
         double energy = 0;
         unsigned transmitted = 0;
         for (unsigned i = 0; i < 40000; ++i) {
@@ -390,6 +428,7 @@ void backface_sheet_keeps_mapped_normal() {
 int main() {
     try {
         interfaces();
+        anisotropic_glass();
         roughness_and_energy();
         slab_transport();
         voxel_glass();

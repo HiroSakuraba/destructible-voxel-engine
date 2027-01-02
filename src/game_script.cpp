@@ -2193,6 +2193,8 @@ int l_get_material_parameter(lua_State* L) {
         if (field == kClearCoatRoughnessParam) { lua_pushnumber(L, resolved->clearCoatRoughness); return 1; }
         if (field == kFoliageTransmittanceParam) { lua_pushnumber(L, resolved->foliageTransmittance); return 1; }
         if (field == kFoliageWrapParam) { lua_pushnumber(L, resolved->foliageWrap); return 1; }
+        if (field == kTransmissionAnisotropyParam) { lua_pushnumber(L, resolved->transmissionAnisotropy); return 1; }
+        if (field == kTransmissionRotationParam) { lua_pushnumber(L, resolved->transmissionRotationDegrees); return 1; }
         if (field == kTransmissionParam) { lua_pushnumber(L, resolved->transmission); return 1; }
         if (field == kIndexOfRefractionParam) { lua_pushnumber(L, resolved->indexOfRefraction); return 1; }
         if (field == kAttenuationDistanceParam) { lua_pushnumber(L, resolved->attenuationDistanceMeters); return 1; }
@@ -4044,6 +4046,10 @@ bool read_voxel_material(lua_State* L, int table, VoxelMaterialDefinition& m, st
     if (r.color("color", c)) m.baseColor = {linear(c.r), linear(c.g), linear(c.b), 1.0F};
     float glow = 0.0F; r.number("glow", glow); glow = std::clamp(glow, 0.0F, 100.0F); if (glow > 0.0F) { ui::HudColor g = c; (void)r.color("glow_color", g); m.emissive = {glow * linear(g.r), glow * linear(g.g), glow * linear(g.b)}; }
     r.number("roughness", m.roughness); r.number("metallic", m.metallic); r.number("specular", m.specular); r.number("clear_coat", m.clearCoat); r.number("clear_coat_roughness", m.clearCoatRoughness);
+    r.number("transmission_anisotropy", m.transmissionAnisotropy);
+    r.number("transmission_rotation_degrees", m.transmissionRotationDegrees);
+    m.transmissionAnisotropy = std::clamp(m.transmissionAnisotropy, 0.F, 1.F);
+    m.transmissionRotationDegrees = std::clamp(m.transmissionRotationDegrees, 0.F, 180.F);
     r.number("iridescence", m.iridescence); r.number("iridescence_nm", m.iridescenceThicknessNm); r.number("density", m.densityKilogramsPerCubicMeter); r.text("name", m.name);
     // Glass and gems: how much light passes, how it bends, and the colour it takes on after `depth` metres inside
     r.number("transmission", m.transmission); r.number("ior", m.indexOfRefraction); r.number("depth", m.attenuationDistanceMeters);

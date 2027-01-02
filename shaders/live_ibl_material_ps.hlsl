@@ -15,6 +15,7 @@
 DVE_LIVE_BIND(6,0) StructuredBuffer<uint4> gEffectsFrame : register(t47);
 DVE_LIVE_BIND(7,0) StructuredBuffer<uint4> gEffectsBulk : register(t48);
 #include "common/surface_layers.hlsli"
+#include "common/glass_frame.hlsli"
 #include "common/surface_tables.hlsli"
 #include "common/surface_extras.hlsli"
 #include "common/ground_fields.hlsli"
@@ -602,9 +603,25 @@ float4 main(float4 position : SV_Position, float3 worldPosition : TEXCOORD0,
         const float eta = 1.0F / max(material.indexOfRefraction, 1.001F);
         float3 refracted = refract(-V, shadingNormal, eta);
         if (dot(refracted, refracted) < 1.0e-6F) refracted = -V;
-        const float3 through = gSpecularPrefilter.SampleLevel(gSpecularSampler,
+        float3 through = gSpecularPrefilter.SampleLevel(gSpecularSampler,
             RotateEnvironmentDirectionY(normalize(refracted), gEnvironmentParameters.x),
             saturate(roughness) * gEnvironmentParameters.w).rgb;
+        // Approximate the elliptical lobe with three taps along the wide axis,
+        // using the narrow axis for the prefiltered mip. Traced paths use the VNDF.
+        const SurfaceDetailRecord detail = gLiveSurfaceDetails[0];
+        const float2 shape = asfloat(uint2(detail.reserved0, detail.reserved1));
+        [branch] if (shape.x > 0 && eta < 1) {
+            const GlassFrame frame = MakeGlassFrame(shadingNormal, roughness * roughness, shape);
+            const float mip = saturate(sqrt(frame.alpha.y)) * gEnvironmentParameters.w;
+            const float spread = sqrt(max(0, frame.alpha.x * frame.alpha.x - frame.alpha.y * frame.alpha.y));
+            through = 0;
+            [unroll] for (int tap = -1; tap <= 1; ++tap) {
+                float3 h = normalize(shadingNormal + (tap * spread) * frame.t);
+                float3 ray = dot(V, h) > 0 ? refract(-V, h, eta) : refracted;
+                through += (tap == 0 ? .5F : .25F) * gSpecularPrefilter.SampleLevel(gSpecularSampler,
+                    RotateEnvironmentDirectionY(normalize(ray), gEnvironmentParameters.x), mip).rgb;
+            }
+        }
         const float facing = saturate(dot(shadingNormal, V));
         const float f0 = pow((material.indexOfRefraction - 1.0F) / (material.indexOfRefraction + 1.0F), 2.0F);
         const float fres = f0 + (1.0F - f0) * pow(1.0F - facing, 5.0F);

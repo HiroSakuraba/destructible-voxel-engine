@@ -28,9 +28,16 @@ run_checks() {
 }
 
 analyze() {
+    # `all` configures linux-clang-asan before this runs. That preset exports
+    # compile_commands.json; linux-clang-debug is never configured by this script.
+    local build_dir=out/build/linux-clang-asan
+    if [[ ! -f "$build_dir/compile_commands.json" ]]; then
+        echo "clang-tidy needs $build_dir/compile_commands.json; run the memory checks first." >&2
+        exit 1
+    fi
     # Padding is a layout recommendation. The audio ring intentionally separates
     # its producer and consumer counters on different cache lines.
-    "${CLANG_TIDY:-clang-tidy}" -p out/build/linux-clang-debug \
+    "${CLANG_TIDY:-clang-tidy}" -p "$build_dir" \
         --checks='-*,bugprone-*,concurrency-*,clang-analyzer-*,-clang-analyzer-optin.performance.Padding,cppcoreguidelines-pro-bounds-*' \
         --header-filter='.*include/dve/.*' \
         src/job_system.cpp src/editor_tasks.cpp src/voxel_object.cpp src/brick.cpp \

@@ -2,6 +2,16 @@
 // blur over the 3x3 nearest half-resolution texels, so edges do not bleed across surfaces.
 #include "common/player_gi_common.hlsli"
 
+// Quantize only the tap product. Keep rejection, depth, the radiance
+// sum and the final normalization in float, including very bright taps.
+float3 weightedTap(float3 color, float weight) {
+#ifdef DVE_HALF_FILTER
+    if (all(abs(color) <= 65504.0F / max(1.0F, abs(weight))))
+        return float3(half3(color) * half(weight));
+#endif
+    return color * weight;
+}
+
 float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0 {
     const int2 pixel = int2(position.xy);
     bool ok;
@@ -44,7 +54,7 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0 {
                         exp(-planeDifference/max(planeSigma,1.0e-5F))*
                         exp(-depthDifference/max(.03F,.04F*distanceToCamera))*
                         exp(-abs(lum-refLum)/lumSigma);
-                    irradiance+=w*sample.rgb;
+                    irradiance+=weightedTap(sample.rgb,w);
                     sumWeight+=w;
                 }
             }
@@ -63,7 +73,7 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0 {
                 if (sample.a <= 0.0F) continue;
                 const float depthError = (sample.a - distanceToCamera) / tolerance;
                 const float w = exp(-0.5F * float(x * x + y * y)) * exp(-depthError * depthError);
-                sum += sample.rgb * w;
+                sum += weightedTap(sample.rgb,w);
                 total += w;
             }
         }

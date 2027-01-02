@@ -1,4 +1,5 @@
 #include "dve/render/polygon_renderer.hpp"
+#include "dve/render/linear_resolve.hpp"
 #include "dve/render/polygon_lod.hpp"
 #include "dve/render/scene_lighting.hpp"
 #include "dve/voxel_normal_map.hpp"
@@ -1839,6 +1840,33 @@ bool composite_hybrid_layers(const PolygonRenderTarget& voxelLayer,const Polygon
     }
     return true;}
 
+static inline void resolve_rgb(Float3 c, float exposure, TonemapOperator op, std::uint8_t* out) {
+    const auto mapped = tonemap_color({c.x * exposure, c.y * exposure, c.z * exposure}, op);
+    out[0] = srgb(mapped.x);
+    out[1] = srgb(mapped.y);
+    out[2] = srgb(mapped.z);
+    out[3] = 255U;
+}
+
+bool resolve_bottom_up_rgba(std::span<const float> linear, std::uint32_t width,
+                            std::uint32_t height, float exposure, TonemapOperator op,
+                            std::span<std::uint8_t> output, std::string* error) {
+    if (!width || !height || linear.size() != output.size() ||
+        linear.size() % 4 || linear.size() / 4 != std::uint64_t(width) * height ||
+        !(exposure > 0) || !std::isfinite(exposure)) {
+        if (error) *error = "invalid linear image or exposure";
+        return false;
+    }
+    const auto stride = std::size_t(width) * 4;
+    auto* out = output.data();
+    for (std::size_t y = height; y > 0; --y) {
+        const auto* row = linear.data() + (y - 1) * stride;
+        for (std::size_t x = 0; x < stride; x += 4, out += 4)
+            resolve_rgb({row[x], row[x+1], row[x+2]}, exposure, op, out);
+    }
+    return true;
+}
+
 bool resolve_polygon_render_rgba8(const PolygonRenderTarget& target, float exposure,
                                   std::vector<std::uint8_t>& rgba, std::string* error) {
     return resolve_polygon_render_rgba8(target, exposure, TonemapOperator::ACES, rgba, error);
@@ -1854,12 +1882,7 @@ bool resolve_polygon_render_rgba8(const PolygonRenderTarget& target, float expos
     rgba.resize(target.hdrColor.size() * 4U);
     std::uint8_t* out = rgba.data();
     for (const Float4& c : target.hdrColor) {
-        const Float3 mapped = tonemap_color({c.x * exposure, c.y * exposure, c.z * exposure},
-                                            tonemapOperator);
-        out[0] = srgb(mapped.x);
-        out[1] = srgb(mapped.y);
-        out[2] = srgb(mapped.z);
-        out[3] = 255U;
+        resolve_rgb({c.x, c.y, c.z}, exposure, tonemapOperator, out);
         out += 4;
     }
     return true;

@@ -3,6 +3,7 @@
 // render.shadow_softness, render.texture_filter, render.anisotropy, and the
 // environment completion batch (bloom, GI mode/quality/intensity/distance,
 // shadow mode, contact shadow distance, material subsurface).
+#include "dve/render/linear_resolve.hpp"
 #include "dve/editor_runtime_settings.hpp"
 #include "dve/game_script.hpp"
 #include "dve/render/material_resource_residency.hpp"
@@ -278,6 +279,25 @@ void test_tonemap_reference() {
             require(rgba[pixel * 4U + 3U] == 255U, "alpha must be opaque");
         }
     }
+    // The Cycles readback starts on the bottom row and contains unused alpha.
+    PolygonRenderTarget topDown;
+    topDown.resize(2,2);
+    topDown.hdrColor = target.hdrColor;
+    std::vector<float> bottomUp;
+    for (unsigned i : {2U,3U,0U,1U}) {
+        const auto& c = topDown.hdrColor[i];
+        bottomUp.insert(bottomUp.end(), {c.x,c.y,c.z,0.F});
+    }
+    std::vector<std::uint8_t> directPixels(16), reference;
+    for (const auto op : {TonemapOperator::ACES, TonemapOperator::Reinhard, TonemapOperator::Clamp,
+                          TonemapOperator::AgX, TonemapOperator::PBRNeutral}) {
+        require(resolve_polygon_render_rgba8(topDown,1.5F,op,reference,&error), "reference resolve failed");
+        require(resolve_bottom_up_rgba(bottomUp,2,2,1.5F,op,directPixels,&error), "direct resolve failed");
+        require(reference == directPixels, "direct resolve changed pixels or orientation");
+    }
+    require(!resolve_bottom_up_rgba(bottomUp,1,2,1.F,TonemapOperator::ACES,directPixels,&error),
+            "incorrect image size accepted");
+    error.clear();
     // The legacy overload stays byte-identical to the ACES operator path.
     std::vector<std::uint8_t> legacy, aces;
     require(resolve_polygon_render_rgba8(target, 1.5F, legacy, &error), error.c_str());

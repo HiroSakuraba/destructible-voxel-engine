@@ -56,6 +56,7 @@ namespace dve::player::shader_blobs {
 [[nodiscard]] std::span<const std::byte> player_rc_gather_ps() noexcept;
 [[nodiscard]] std::span<const std::byte> player_gi_temporal_ps() noexcept;
 [[nodiscard]] std::span<const std::byte> player_gi_upsample_ps() noexcept;
+[[nodiscard]] std::span<const std::byte> player_gi_half_ps() noexcept;
 [[nodiscard]] std::span<const std::byte> player_split_rc_surface_cs() noexcept;
 [[nodiscard]] std::span<const std::byte> player_split_rc_trace_cs() noexcept;
 [[nodiscard]] std::span<const std::byte> player_split_rc_upsample_cs() noexcept;

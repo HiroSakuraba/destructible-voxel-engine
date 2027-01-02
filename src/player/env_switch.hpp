@@ -15,6 +15,20 @@ inline bool env_is_one(const char* name) {
     return value != nullptr && std::strcmp(value, "1") == 0;
 }
 
+// Strict boolean toggle: unset takes the fallback, "1" is on and "0" is
+// off. Anything else ("false", "off", "2", "") is a typo: it takes the
+// fallback and, when valid is given, reports *valid == false so the caller
+// can surface it instead of silently flipping the feature either way.
+inline bool env_toggle(const char* name, bool fallback, bool* valid = nullptr) {
+    const char* value = std::getenv(name);
+    if (valid != nullptr) *valid = true;
+    if (value == nullptr) return fallback;
+    if (std::strcmp(value, "1") == 0) return true;
+    if (std::strcmp(value, "0") == 0) return false;
+    if (valid != nullptr) *valid = false;
+    return fallback;
+}
+
 // A directory-valued switch counts only when it names somewhere.
 inline bool env_nonempty(const char* name) {
     const char* value = std::getenv(name);

@@ -1,4 +1,5 @@
 #include "../src/player/raysynapse_material.hpp"
+#include "../src/player/cloud_formation.hpp"
 #include <iostream>
 
 int main() {
@@ -8,6 +9,23 @@ int main() {
     const auto check=[&](bool value,const char* why) {
         if (!value) { std::cerr<<"FAIL: "<<why<<'\n'; ++failures; }
     };
+    {
+        using namespace dve::player;
+        using ::rtp::atmo::WeatherPreset;
+        WeatherSettings w;
+        w.shapes=1;
+        check(weather_formation(WeatherPreset::GoldenCloudSea,w,0)==CloudFormation::Sea,"golden cloud deck");
+        check(weather_formation(WeatherPreset::SunsetTower,w,0)==CloudFormation::Towers,"tower field");
+        check(weather_formation(WeatherPreset::Virga,w,0)==CloudFormation::Banks,"virga banks");
+        const float boundary=::rtp::atmo::get_weather_preset(WeatherPreset::Coastal).cloud_base_m*w.height-400;
+        check(!weather_formation(WeatherPreset::Coastal,w,boundary),"procedural coastal layer");
+        check(weather_formation(WeatherPreset::Coastal,w,boundary+1)==CloudFormation::Sea,"coastal layer from above");
+        w.shapes=0;
+        check(!weather_formation(WeatherPreset::GoldenCloudSea,w,0),"shapes disabled");
+        const Float3 sun{0,1,0};
+        const auto zenith=weather_sun_way(sun,weather_sun_height(WeatherPreset::Lenticular,sun));
+        check(std::abs(zenith[1]-1.F)<1e-5F,"finite vertical sunlight");
+    }
     CookedPolygonAsset mesh;
     mesh.materials.resize(2);
     mesh.materialBindings.resize(2);

@@ -1,3 +1,8 @@
+#ifndef DVE_FIELD
+#define DVE_FIELD(p) gCloudField.SampleLevel(gCloudFieldSampler, p, 0.0)
+#define DVE_NOISE(p) gCloudNoise.SampleLevel(gCloudNoiseSampler, p, 0.0)
+#define DVE_SUN(p) gCloudSun.SampleLevel(gCloudSunSampler, p, 0.0)
+#endif
 // Clouds as fields: towers and seas of clouds that stand in the world, to be seen from every side, from above and from
 // within. src/player/cloud_shapes.cpp bakes a distance field, by which rays leap through empty air, a density field, into
 // which noise eats billows and wisps, and how much cloud lies towards the sun. After Schneider, Nubis Cubed, SIGGRAPH 2023.
@@ -29,11 +34,11 @@ float3 FieldAt(float3 p, float rows) { // two formations stand on top of each ot
 
 // x kilometres to the nearest cloud, y density without its details, z how round its edges are
 float3 CloudField(float3 p, uint kind) {
-    float3 f = gCloudField.SampleLevel(gCloudFieldSampler, FieldAt(p, 64.0), 0.0).xyz; float more = CloudMore(0.5);
+    float3 f = DVE_FIELD(FieldAt(p, 64.0)).xyz; float more = CloudMore(0.5);
     f.x += max(p.y - 0.5 * kFieldWide, 0.0) + (Closed(kind) ? 0.0 : max(-p.y, 0.0));       // above and below the block
     if (gGrow.y > 0.0) { // here a cloud swells, there one shrinks. Far from all of them only the most that it can be counts
         const float most = 0.17 * gGrow.y;
-        if (f.x > 0.6) f.x -= most; else more += most * clamp(3.2 * (gCloudNoise.SampleLevel(gCloudNoiseSampler, float3(p.x, 0.0, p.z) / kFieldWide + float3(0.3, gGrow.x / 2400.0, 0.7), 0.0).x - 0.5), -1.0, 1.0);
+        if (f.x > 0.6) f.x -= most; else more += most * clamp(3.2 * (DVE_NOISE(float3(p.x, 0.0, p.z) / kFieldWide + float3(0.3, gGrow.x / 2400.0, 0.7)).x - 0.5), -1.0, 1.0);
     }
     // What has grown is thin at its new rim, so that the wisps and heads can eat into it
     if (f.y > 0.0 || more > 0.0) f.y = saturate(f.y + (more - max(f.x, 0.0)) / 0.62);
@@ -53,16 +58,16 @@ float CloudDensity(float3 p, float3 field, uint kind, float away, bool close, ou
     const bool streaks = kind == kVirga && field.z < 0.15;
     if (kind == kLenticular) p = float3(0.34 * (p.x - CloudDrift() * 0.001), p.y, 0.6 * p.z); // the wind blows through it
     else if (streaks) p = float3(1.9 * (p.x + 0.55 * p.y), 0.13 * p.y, 1.9 * p.z);            // falling, and left behind
-    const float4 large = gCloudNoise.SampleLevel(gCloudNoiseSampler, p / float3(6.0, 3.0, 6.0) + 0.37, 0.0);
+    const float4 large = DVE_NOISE(p / float3(6.0, 3.0, 6.0) + 0.37);
     const float core = pow(field.y, 0.25);
     const float soft = smoothstep(9.0, 34.0, away); // far off the smallest heads are smaller than a pixel: only what they eat on average
     float wispy = lerp(large.x, lerp(large.y, 0.5, soft), field.y), billowy = lerp(large.z, lerp(large.w, 0.52, soft), 0.35 * core);
     crease = large.z;
     [branch] if (close && away < 26.0) {
-        const float4 fine = gCloudNoise.SampleLevel(gCloudNoiseSampler, p.zxy / (kFieldWide / float3(13, 26, 13)) + 0.11 + 0.06 * large.x, 0.0); const float part = 1.0 - smoothstep(7.0, 26.0, away);
+        const float4 fine = DVE_NOISE(p.zxy / (kFieldWide / float3(13, 26, 13)) + 0.11 + 0.06 * large.x); const float part = 1.0 - smoothstep(7.0, 26.0, away);
         wispy += 0.45 * (fine.x - 0.5) * part; billowy += 0.42 * (fine.z - 0.62) * part; crease = lerp(crease, fine.z, 0.4 * part);
         [branch] if (away < 9.0) {
-            const float4 near = gCloudNoise.SampleLevel(gCloudNoiseSampler, p.yzx / (kFieldWide / float3(51, 102, 51)) + 0.15 * fine.y, 0.0); const float share = 1.0 - smoothstep(3.0, 9.0, away);
+            const float4 near = DVE_NOISE(p.yzx / (kFieldWide / float3(51, 102, 51)) + 0.15 * fine.y); const float share = 1.0 - smoothstep(3.0, 9.0, away);
             wispy += 0.26 * (near.y - 0.5) * share; billowy += 0.20 * (near.z - 0.62) * share;
         }
     }
@@ -155,7 +160,7 @@ float4 ShapeMarch(float3 ray, float reach, float2 pixel, uint kind) {
         float crease; const float density = CloudDensity(p, field, kind, t, true, crease);
         [branch] if (density > 0.004) {
             // The cloud towards the sun: two looks nearby for billows that shade each other, the baked sum for all the rest
-            float deep = gCloudSun.SampleLevel(gCloudSunSampler, FieldAt(p + sun * 0.42, 32.0), 0.0).x, other;
+            float deep = DVE_SUN(FieldAt(p + sun * 0.42, 32.0)).x, other;
             const float3 one = p + sun * 0.11, two = p + sun * 0.29; const float3 fieldOne = CloudField(one, kind), fieldTwo = CloudField(two, kind);
             deep += 0.17 * CloudDensity(one, fieldOne, kind, t, false, other) + 0.22 * CloudDensity(two, fieldTwo, kind, t, false, other);
             const float d = 7.5 * deep * min(gClouds.z, 2.0), first = exp(-d), many = 0.46 * exp(-0.26 * d); // light that was thrown about gets further

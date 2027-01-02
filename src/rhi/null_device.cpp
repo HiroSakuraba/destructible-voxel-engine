@@ -33,6 +33,7 @@ bool range_fits(std::size_t offset, std::size_t bytes, std::size_t capacity) noe
 std::size_t texture_pixel_bytes(TextureFormat format) noexcept {
     if (is_block_compressed(format)) return 0U;
     switch (format) {
+    case TextureFormat::RGBA32Float:
     case TextureFormat::RGBA32Sint: return 16U;
     case TextureFormat::RGBA16Float: return 8U;
     case TextureFormat::RG16Uint: return 4U;
@@ -127,11 +128,11 @@ std::vector<TextureFormat> resolved_color_formats(const GraphicsPipelineDesc& de
 }
 
 TextureFormatCapabilities NullDevice::texture_format_capabilities(TextureFormat format) const noexcept {
-    if (is_depth_format(format)) return {false, false, false, false, true};
+    if (is_depth_format(format)) return {false, false, false, false, true, false, false};
     if (is_block_compressed(format) || format == TextureFormat::RGBA8Srgb)
-        return {true, false, false, false, false};
+        return {true, false, false, false, false, true, false};
     const bool integerAtomic = format == TextureFormat::R32Uint || format == TextureFormat::R32Sint;
-    return {true, true, integerAtomic, true, false};
+    return {true, true, integerAtomic, true, false, true, true};
 }
 
 NullDevice::NullDevice() {

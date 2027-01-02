@@ -43,6 +43,38 @@ GraphicsPipelineHandle pipeline(NullDevice& device, std::size_t targetCount) {
     return handle;
 }
 
+void test_linear_formats() {
+    static_assert(texture_row_bytes(TextureFormat::RGBA16Float, 3) == 24);
+    static_assert(texture_row_bytes(TextureFormat::RGBA32Float, 3) == 48);
+    NullDevice device;
+    TextureDesc d;
+    d.format = TextureFormat::RGBA32Float;
+    d.width = 3;
+    d.height = 2;
+    d.usage = TextureUsage::CopyDestination | TextureUsage::CopySource | TextureUsage::Sampled;
+    d.initialState = ResourceState::ShaderRead;
+    std::string error;
+    const auto image = device.create_texture(d, &error);
+    require(bool(image), "Cannot allocate reference texture");
+    std::array<float,24> in{}, out{};
+    in[0] = 1.00001F;
+    in[11] = -0.0001F;
+    in[12] = 65536.F;
+    in[23] = 0.75F;
+    require(device.write_texture(image, 0, 0, std::as_bytes(std::span(in)), 48, &error), "FP32 upload");
+    require(device.read_texture(image, 0, 0, std::as_writable_bytes(std::span(out)), 48, &error), "FP32 read");
+    require(in == out, "FP32 texture bytes changed");
+    require(device.destroy_texture(image, &error), "FP32 destroy");
+    // The Detail precision gate needs all four; linear filtering and blending
+    // are separate optional format features, not implied by sampling.
+    const auto fp32 = device.texture_format_capabilities(TextureFormat::RGBA32Float);
+    require(fp32.sampled && fp32.renderTarget && fp32.linearFilter && fp32.blend,
+            "FP32 format capabilities incomplete");
+    const auto depth = device.texture_format_capabilities(TextureFormat::D32Float);
+    require(depth.depthStencil && !depth.linearFilter && !depth.blend,
+            "Depth format capabilities overstated");
+}
+
 void test_four_target_pass() {
     NullDevice device;
     std::string error;
@@ -164,6 +196,7 @@ void test_separate_image_and_sampler_bindings() {
 
 int main() {
     try {
+        test_linear_formats();
         test_four_target_pass();
         test_pipeline_compatibility_and_limits();
         test_separate_image_and_sampler_bindings();

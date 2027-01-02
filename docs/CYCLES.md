@@ -1,0 +1,144 @@
+# Cycles 5.3 reference renderer
+
+The Windows player can render an active game scene with the standalone
+[Cycles 5.3.0 source](https://projects.blender.org/blender/cycles/src/tag/v5.3.0).
+The optional DLL runs in the player process. It needs neither Blender nor
+Python at runtime. Other renderers work without the plugin.
+
+## Render a frame
+
+Run from the installed player directory in PowerShell.
+
+```powershell
+$env:DVE_CYCLES_DEVICE = 'oneapi'
+$env:SYCL_CACHE_DIR = "$PWD/cycles-cache"
+$env:SYCL_CACHE_PERSISTENT = '1'
+.\dve_player.exe --renderer cycles --project .\rainbow --quality reference --headless --no-audio --render-size 960x540 --frames 1 --path-samples 24 --path-bounces 4 --denoise intel --screenshot .\cycles.png
+```
+
+The default device is oneAPI. The bridge prefers an Arc B580 if present and
+otherwise selects the first available oneAPI device. Set `DVE_CYCLES_DEVICE=cpu`
+to request the Cycles CPU device. Check the adapter, samples, bounce limit,
+denoising mode, polygon and voxel counts in stderr. A missing plugin or device
+fails the render. No silent CPU retry occurs.
+
+* The first oneAPI render may spend several minutes compiling kernels. Keep
+  the same writable SYCL cache across launches and allow for recompilation
+  after driver or kernel changes. Measure warm frames separately.
+* `--path-samples` sets samples per pixel. The default uses the scene value.
+  `--path-bounces` defaults to four. `--gi off` sets the maximum bounce count
+  to zero. Cycles casts its own shadows.
+* `--denoise intel` requests Cycles Open Image Denoise. The default is
+  `--denoise off`. RaySynapse temporal and Vulkan denoisers are separate.
+* The player keeps a Cycles session per renderer. Each frame gets new
+  samples and its own Combined pass. Use `--frames 1` for a still or raise
+  the count for a sequence. `--screenshot` saves the last frame only.
+* The player and plugin must both use bridge version 3. Rebuild and install
+  them together when upgrading.
+
+## Scene updates
+
+The renderer updates the camera, rigid transforms, vertex positions and
+normals, cloud drift and local light parameters between completed frames.
+It rebuilds for changes to topology, surface bindings, texture bytes,
+instance layout, light count or kind, sun, sky, cloud structure, device or
+render settings. The bridge compares snapshots on the host. Large maps add
+memory and comparison costs even when GPU resources stay resident.
+
+DVE snapshots enabled polygons and converts voxels with the surface mesher.
+Instances share geometry. Cycles receives the perspective camera, Principled
+materials, a distant sun and a uniform sky colour or physical zenith radiance.
+Weather scales the sky and sun. The linear Combined pass goes through DVE
+exposure and tone mapping.
+
+* RGBA8 images support base colour, emission, tangent-space normal,
+  metallic (blue), roughness (green) and opacity (red). The bridge uses
+  UV0 or UV1, the base UV transform, colour space, alpha cutoff and blending.
+  Both axes use the sampler's S wrap mode. Detail layers, triplanar
+  mapping and vertex colours are omitted.
+* Scene lights support point, spot, quad, disc and flickering candle sources.
+  Two-sided areas use two emitters. Environment lamps use the same camera
+  placement as Vulkan. Brightness and falloff are approximate across engines.
+* Weather presets with cloud cover produce a drifting, scattering 3D volume.
+  Cloud seas sit below the course. Use `--weather` and `--weather-dials`
+  to adjust the preset, cover, height, density, darkness and wind.
+  `--cloud-steps 8` is a faster preview. Auto targets 24 steps vertically
+  unless the scene specifies a budget. The allowed range is 4 to 256.
+  Active volumes extend camera far clipping to at least 70 km, which can
+  expose distant geometry too. Noise and lighting differ from Vulkan.
+  Precipitation, particles, HUD overlays and streamed placements are omitted.
+
+## Measure a sequence
+
+Set `DVE_RENDER_AUDIT=1` to log reuse, moved instances, changed meshes,
+image and emitter counts and active volumes. Use `--frame-times times.csv`
+and a fixed simulation step. Compare the same scene and frame count across
+runs. Report the first frame separately from the median of subsequent frames.
+
+Set one variable to `0` per run to isolate its cost. All four default to on;
+any value other than `1` or `0` is rejected rather than guessed at.
+
+| Variable | Effect when disabled |
+| --- | --- |
+| `DVE_CYCLES_PERSIST` | Recreate the session for every frame |
+| `DVE_CYCLES_TEXTURES` | Use only material factors |
+| `DVE_CYCLES_LIGHTS` | Omit additional lights |
+| `DVE_CYCLES_CLOUDS` | Omit the volume while retaining weather lighting |
+
+For comparison, set `DVE_CYCLES_VOLUME_TRACKING=1` before launching the
+player to select native volume tracking in place of ray marching.
+
+## Build on Windows x64
+
+Use an x64 Visual Studio developer PowerShell with CMake, Ninja and Git LFS.
+From the DVE root choose a new build directory outside the checkout. The
+commands use Cycles' Windows dependency submodule. Its LFS downloads are
+limited to libraries needed for this configuration.
+
+```powershell
+$dve = (Get-Location).Path.Replace('\','/')
+$root = 'E:/build/cycles-5.3'
+$source = "$root/cycles"
+git clone --branch v5.3.0 --depth 1 https://projects.blender.org/blender/cycles.git $source
+if ($LASTEXITCODE -or (git -C $source rev-parse HEAD) -ne 'b3f6262640f1a2f2d10b55b6ffccbf310ce0f981') { throw 'Check Cycles release' }
+$env:GIT_LFS_SKIP_SMUDGE = '1'
+try {
+    git -C $source submodule update --init --checkout --depth 1 lib/windows_x64
+    if ($LASTEXITCODE) { throw 'Windows dependency checkout failed' }
+} finally {
+    Remove-Item Env:GIT_LFS_SKIP_SMUDGE
+}
+$lib = "$source/lib/windows_x64"
+git -C $lib lfs pull --include="abseil,fmt,imath,jpeg,OpenImageIO,openexr,openjph,openjpeg,png,pthreads,pugixml,tbb,zlib,zstd,level-zero,dpcpp,embree,openimagedenoise,opencolorio,pystring,brotli,webp,aom"
+if ($LASTEXITCODE) { throw 'Windows dependency download failed' }
+$disabled = 'DEVICE_CUDA','DEVICE_HIP','DEVICE_OPTIX','USD','HYDRA_RENDER_DELEGATE','ALEMBIC','OPENVDB','NANOVDB','OSL','OPENSUBDIV'
+$flags = $disabled | ForEach-Object { "-DWITH_CYCLES_$_=OFF" }
+cmake -S $source -B "$root/build" -G Ninja -DCMAKE_BUILD_TYPE=Release `
+    "-DCMAKE_INSTALL_PREFIX=$root/install" "-DCMAKE_PROJECT_INCLUDE=$dve/src/player/cycles/Bridge.cmake" `
+    "-DLEVEL_ZERO_LIBRARY=$lib/level-zero/lib/ze_loader.lib" "-DLEVEL_ZERO_INCLUDE_DIR=$lib/level-zero/include" `
+    -DWITH_CYCLES_DEVICE_ONEAPI=ON -DWITH_CYCLES_ONEAPI_BINARIES=OFF -DWITH_CYCLES_NATIVE_ONLY=ON @flags
+if ($LASTEXITCODE) { throw 'Cycles configuration failed' }
+cmake --build "$root/build" --target cycles dve_cycles --parallel 6
+if ($LASTEXITCODE) { throw 'Cycles build failed' }
+cmake --install "$root/build"
+```
+
+The native CPU option targets the build host. Review the CPU instruction set
+before deploying elsewhere. Configure the existing DVE player build with
+`-DDVE_CYCLES_RUNTIME=E:/build/cycles-5.3/install`, rebuild `dve_player`,
+then install the Runtime and RuntimeDeps components to the same prefix.
+The player loads only `cycles/dve_cycles.dll` beside its executable. Alternatively
+place the installed Cycles runtime directory there under the name `cycles`.
+Keep the runtime license files. The optional bridge uses the [Apache-licensed
+standalone renderer](https://www.cycles-renderer.org/) and its dependencies.
+
+## Verification
+
+Run the installed player with the bundled Lua Prism Circuit project. The smoke
+test compares raw and OIDN output hashes for a two-frame moving scene, checks
+device selection, session reuse, motion, clouds, both geometry types and timings.
+
+```powershell
+./tests/player/cycles_smoke.ps1 -Player "$prefix/bin/dve_player.exe" -Output "$prefix/tests" -Device oneapi
+./tests/player/cycles_smoke.ps1 -Player "$prefix/bin/dve_player.exe" -Output "$prefix/tests" -Device cpu
+```

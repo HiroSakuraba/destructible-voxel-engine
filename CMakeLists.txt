@@ -2236,7 +2236,7 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
             set(_dve_player_spv)
             foreach(_shader IN ITEMS live_ibl_material_vs live_ibl_material_ps live_environment_skybox_vs
                                      live_environment_skybox_ps live_csm_caster_vs live_csm_caster_ps
-                                     player_present_vs player_present_ps player_cloud_ps player_wet_map_ps player_lightning_vs player_lightning_ps player_hud_vs player_hud_ps player_rtp_volume_ps player_fog_ps player_r3v_ps player_r3v_field_cs player_screen_shadow_ps player_ray_shadow_ps player_stencil_volume_vs player_stencil_depth_ps player_stencil_mark_ps player_virtual_shadow_pages_cs player_crystal_light_cs player_finish_ps player_effects_ps player_effects_worn_ps player_effects_hybrid_ps player_effects_hybrid_worn_ps player_transport_cs player_transport_hw_cs player_transport_ps player_crystal_vs player_crystal_ps player_stone_ps player_clear_ps player_gem_ps player_opal_ps player_crystal_guide_ps player_crystal_depth_ps player_crystal_copy_ps player_ssao_ps player_traced_ao_ps player_traced_gi_ps player_rc_cascade_ps player_rc_gather_ps player_gi_temporal_ps player_gi_upsample_ps player_split_rc_surface_cs player_split_rc_trace_cs player_split_rc_upsample_cs player_split_rc_clear_cs player_split_rc_prepare_cs player_split_rc_weighted_merge_cs player_scatter_cs split_rc_probe_assign_cs split_rc_intervals_cs split_rc_compact_offsets_cs split_rc_build_queries_cs split_rc_accumulate_cs split_rc_resolve_cs split_rc_spatial_merge_cs split_rc_scatter_cs split_rc_diffuse_gather_cs player_foliage_vs player_foliage_shadow_vs player_foliage_depth_ps player_foliage_ps player_temporal_aa_ps player_motion_vs player_motion_ps openpbr_restir_shade_cs water_whitewater_fx_cs atmosphere_sky_irradiance player_bubble_vs player_bubble_ps player_bubble_film_cs player_hiz_build_cs player_cull_indirect_cs player_restir_gi_ps)
+                                     player_present_vs player_present_ps player_cloud_ps player_wet_map_ps player_lightning_vs player_lightning_ps player_hud_vs player_hud_ps player_rtp_volume_ps player_fog_ps player_r3v_ps player_r3v_field_cs player_screen_shadow_ps player_ray_shadow_ps player_stencil_volume_vs player_stencil_depth_ps player_stencil_mark_ps player_virtual_shadow_pages_cs player_crystal_light_cs player_finish_ps player_effects_ps player_effects_worn_ps player_effects_hybrid_ps player_effects_hybrid_worn_ps player_transport_cs player_transport_hw_cs player_transport_ps player_crystal_vs player_crystal_ps player_stone_ps player_clear_ps player_gem_ps player_opal_ps player_crystal_guide_ps player_crystal_depth_ps player_crystal_copy_ps player_ssao_ps player_traced_ao_ps player_traced_gi_ps player_rc_cascade_ps player_rc_gather_ps player_gi_temporal_ps player_gi_upsample_ps player_gi_half_ps player_split_rc_surface_cs player_split_rc_trace_cs player_split_rc_upsample_cs player_split_rc_clear_cs player_split_rc_prepare_cs player_split_rc_weighted_merge_cs player_scatter_cs split_rc_probe_assign_cs split_rc_intervals_cs split_rc_compact_offsets_cs split_rc_build_queries_cs split_rc_accumulate_cs split_rc_resolve_cs split_rc_spatial_merge_cs split_rc_scatter_cs split_rc_diffuse_gather_cs player_foliage_vs player_foliage_shadow_vs player_foliage_depth_ps player_foliage_ps player_temporal_aa_ps player_motion_vs player_motion_ps openpbr_restir_shade_cs water_whitewater_fx_cs atmosphere_sky_irradiance player_bubble_vs player_bubble_ps player_bubble_film_cs player_hiz_build_cs player_cull_indirect_cs player_restir_gi_ps)
                 if(_shader MATCHES "_vs$")
                     set(_profile vs_6_0)
                 elseif(_shader MATCHES "_cs$" OR _shader STREQUAL "atmosphere_sky_irradiance")
@@ -2264,6 +2264,11 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
                 endif()
                 if(_shader STREQUAL "player_r3v_ps")
                     list(APPEND _shader_headers "${CMAKE_CURRENT_SOURCE_DIR}/shaders/player_fog_ps.hlsl")
+                endif()
+                if(_shader STREQUAL "player_gi_half_ps")
+                    set(_profile ps_6_2)
+                    list(APPEND _shader_defines -enable-16bit-types)
+                    list(APPEND _shader_headers "${CMAKE_CURRENT_SOURCE_DIR}/shaders/player_gi_upsample_ps.hlsl")
                 endif()
                 if(_shader STREQUAL "player_cloud_ps")
                     list(APPEND _shader_headers "${CMAKE_CURRENT_SOURCE_DIR}/shaders/player_present_ps.hlsl")
@@ -2377,6 +2382,10 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
         add_executable(dve_render_finishes apps/dve_render_finishes.cpp)
         target_link_libraries(dve_render_finishes PRIVATE dve::player_runtime)
         add_executable(dve_player apps/dve_player.cpp apps/rainbow_benchmark.cpp)
+        if(WIN32)
+            target_sources(dve_player PRIVATE src/player/cycles/cycles_renderer.cpp)
+            target_compile_definitions(dve_player PRIVATE DVE_PLAYER_HAVE_CYCLES=1)
+        endif()
         if(DVE_BUILD_TESTS)
             add_test(NAME dve_rainbow_list COMMAND dve_player --benchmark rainbow --list)
             set_tests_properties(dve_rainbow_list PROPERTIES
@@ -2424,6 +2433,7 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
                 set(ENGINE_EXPERIMENTAL_VULKAN OFF)
                 add_subdirectory("${RAYSYNAPSE_ROOT}/engine" raysynapse EXCLUDE_FROM_ALL)
             endblock()
+            include(cmake/RaySynapseAtmosphere.cmake)
             find_package(PNG REQUIRED)
             target_sources(dve_player PRIVATE src/player/raysynapse_renderer.cpp)
             target_link_libraries(dve_player PRIVATE engine::device PNG::PNG)
@@ -2467,18 +2477,33 @@ if(DVE_BUILD_PLAYER AND DVE_BUILD_RHI AND DVE_BUILD_PLATFORM)
                     # after the first build, and a spelling mismatch in it
                     # would otherwise leave stale DXIL.
                     DEPENDS "${source}" shaders/raysynapse_reflection.slang
+                        shaders/raysynapse_atmosphere.slang
+                        shaders/common/player_weather.hlsli
+                        shaders/common/cloud_shade.hlsli
+                        shaders/common/rain_shelter.hlsli
+                        shaders/common/sky_layers.hlsli
+                        shaders/common/sky_high.hlsli
+                        shaders/common/sky_formations.hlsli
+                        shaders/common/sky_cloudscapes.hlsli
+                        shaders/common/sky_weather_types.hlsli
+                        shaders/common/sky_shapes.hlsli
                         "${_rs_shaders}/resolve.slang"
                         "${_rs_shaders}/common/tonemap_curves.hlsli"
                     DEPFILE "${out}.d" VERBATIM)
                 add_custom_target(dve_rs_${name} DEPENDS "${out}")
                 add_dependencies(dve_player dve_rs_${name})
                 set_property(TARGET dve_player APPEND PROPERTY LINK_DEPENDS "${out}")
+                set(staged "physical-${name}-ps.dxil")
+                if(name STREQUAL "atmosphere")
+                    set(staged "custom-resolve-ps.dxil")
+                endif()
                 add_custom_command(TARGET dve_player POST_BUILD
                     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${out}"
-                        "$<TARGET_FILE_DIR:dve_player>/shaders/physical-${name}-ps.dxil")
+                        "$<TARGET_FILE_DIR:dve_player>/shaders/${staged}")
             endfunction()
             dve_rs_fragment(ray "${_dve_ray}" psScene -DRAY=1)
             dve_rs_fragment(resolve "${CMAKE_CURRENT_SOURCE_DIR}/shaders/raysynapse_resolve.slang" dveResolve)
+            dve_rs_fragment(atmosphere "${CMAKE_CURRENT_SOURCE_DIR}/shaders/raysynapse_resolve.slang" dveResolve -DDVE_ATMOSPHERE=1)
             add_custom_command(TARGET dve_player POST_BUILD
                 COMMAND ${CMAKE_COMMAND} -E copy_if_different "${RAYSYNAPSE_ROOT}/LICENSE"
                         "$<TARGET_FILE_DIR:dve_player>/RaySynapse-LICENSE.txt")

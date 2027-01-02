@@ -182,6 +182,7 @@ vk::Format vulkan_format(TextureFormat format) noexcept {
     case TextureFormat::BGRA8Unorm: return vk::FormatB8G8R8A8Unorm;
     case TextureFormat::R32Uint: return vk::FormatR32Uint;
     case TextureFormat::R32Sint: return vk::FormatR32Sint;
+    case TextureFormat::RGBA32Float: return vk::FormatR32G32B32A32Sfloat;
     case TextureFormat::RGBA32Sint: return vk::FormatR32G32B32A32Sint;
     case TextureFormat::RGBA16Float: return vk::FormatR16G16B16A16Sfloat;
     case TextureFormat::RG16Uint: return vk::FormatR16G16Uint;
@@ -271,6 +272,7 @@ std::int32_t vulkan_stencil(StencilOp op) noexcept {
 std::size_t texture_pixel_bytes(TextureFormat format) noexcept {
     if (is_block_compressed(format)) return 0U;
     switch (format) {
+    case TextureFormat::RGBA32Float:
     case TextureFormat::RGBA32Sint: return 16U;
     case TextureFormat::RGBA16Float: return 8U;
     case TextureFormat::RG16Uint: return 4U;
@@ -1194,7 +1196,9 @@ struct VulkanDevice::Impl {
                 const bool indirect = core12.drawIndirectCount && supportedFeatures.multiDrawIndirect &&
                                       supportedFeatures.drawIndirectFirstInstance;
                 // Querying returns every supported feature. Enable only those we consume.
+                capabilities.shaderFloat16 = core12.shaderFloat16 != 0U;
                 core12 = {};
+                core12.shaderFloat16 = capabilities.shaderFloat16;
                 core12.sType = vk::StructureTypeVulkan12Features;
                 core12.bufferDeviceAddress = bufferDeviceAddressEnabled;
                 core12.pNext = capabilities.rayQueries ? &structureFeature : nullptr;
@@ -1215,7 +1219,7 @@ struct VulkanDevice::Impl {
             }
         }
         const vk::DeviceCreateInfo deviceInfo{
-            vk::StructureTypeDeviceCreateInfo, (bufferDeviceAddressEnabled || capabilities.maxIndexedIndirectCount) ? &core12 : nullptr, 0U,
+            vk::StructureTypeDeviceCreateInfo, (bufferDeviceAddressEnabled || capabilities.maxIndexedIndirectCount || capabilities.shaderFloat16) ? &core12 : nullptr, 0U,
             static_cast<std::uint32_t>(queueInfos.size()), queueInfos.data(),
             0U, nullptr, static_cast<std::uint32_t>(deviceExtensions.size()),
             deviceExtensions.empty() ? nullptr : deviceExtensions.data(), &enabledFeatures};
@@ -2667,7 +2671,9 @@ TextureFormatCapabilities VulkanDevice::texture_format_capabilities(TextureForma
         (features & vk::FormatFeatureStorageImageBit) != 0U,
         (features & vk::FormatFeatureStorageImageAtomicBit) != 0U,
         (features & vk::FormatFeatureColorAttachmentBit) != 0U,
-        (features & vk::FormatFeatureDepthStencilAttachmentBit) != 0U};
+        (features & vk::FormatFeatureDepthStencilAttachmentBit) != 0U,
+        (features & vk::FormatFeatureSampledImageFilterLinearBit) != 0U,
+        (features & vk::FormatFeatureColorAttachmentBlendBit) != 0U};
 }
 DeviceStatistics VulkanDevice::statistics() const noexcept { return impl_->statistics; }
 DeviceStatus VulkanDevice::status() const noexcept { return impl_->status; }
